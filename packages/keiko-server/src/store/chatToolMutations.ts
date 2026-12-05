@@ -298,7 +298,7 @@ function retryableAttachment(
 
 /** Only registered providers able to prove a non-effect can reuse an effect key in another turn. */
 const RETRYABLE_MANAGED_EFFECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["keiko-github", new Set([GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT])],
+  ["keiko-github", new Set([GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT, "github.write"])],
 ]);
 
 function supportsRetryableEffect(source: ChatToolMutationIntent | ChatToolMutationRecord): boolean {
@@ -309,18 +309,25 @@ function supportsRetryableEffect(source: ChatToolMutationIntent | ChatToolMutati
   );
 }
 
-function canReprepareNonEffect(
-  prior: ChatToolMutationRecord,
-  next: ChatToolMutationIntent,
-): boolean {
+function reusableManagedOutcome(prior: ChatToolMutationRecord): boolean {
+  if (
+    prior.phase === "prepared" ||
+    prior.outcome === "rejected" ||
+    prior.outcome === "not-dispatched"
+  )
+    return true;
+  // A new human turn may ask for the same change again (for example close after reopen).
+  // Only independently verified everyday writes can repeat after a successful effect.
+  return prior.operation === "github.write" && prior.outcome === "succeeded";
+}
+
+function canReprepareEffect(prior: ChatToolMutationRecord, next: ChatToolMutationIntent): boolean {
   return (
     supportsRetryableEffect(prior) &&
     prior.operation === next.operation &&
     prior.actionDigest === next.actionDigest &&
     (prior.chatId !== next.chatId || prior.turnRef !== next.turnRef) &&
-    (prior.phase === "prepared" ||
-      prior.outcome === "rejected" ||
-      prior.outcome === "not-dispatched")
+    reusableManagedOutcome(prior)
   );
 }
 
@@ -333,7 +340,7 @@ function effectConflict(
   const sameTurn = prior.chatId === intent.chatId && prior.turnRef === intent.turnRef;
   const compatible = sameTurn
     ? prior.phase === "prepared" && sameMutationIdentity(prior, intent)
-    : canReprepareNonEffect(prior, intent);
+    : canReprepareEffect(prior, intent);
   return compatible ? undefined : "identity-conflict";
 }
 
@@ -460,9 +467,9 @@ class MutationStore implements ChatToolMutationStore {
       if (blocked !== undefined) return blocked;
       const existingInvocation = this.find(intent.invocationId);
       if (existingInvocation !== undefined) {
-        if (!retryAcrossTurns || !canReprepareNonEffect(existingInvocation, intent))
+        if (!retryAcrossTurns || !canReprepareEffect(existingInvocation, intent))
           throw journalConflict();
-        this.archiveNonEffectAttempt(existingInvocation);
+        this.archiveSettledAttempt(existingInvocation);
       }
       const createdAt = timestamp(this.now);
       this.insertPrepared(intent, createdAt);
@@ -472,7 +479,7 @@ class MutationStore implements ChatToolMutationStore {
     return result;
   }
   /** Keep the historical attempt and free the effect id for a fresh human turn. */
-  private archiveNonEffectAttempt(record: ChatToolMutationRecord): void {
+  private archiveSettledAttempt(record: ChatToolMutationRecord): void {
     const archivedId = createHash("sha256")
       .update(JSON.stringify([record.invocationId, record.chatId, record.turnRef]))
       .digest("hex");

@@ -1290,3 +1290,33 @@ it.each(["missing", "error", "success"] as const)(
     }
   },
 );
+
+it.each(["unknown", "succeeded"] as const)(
+  "preserves an everyday GitHub %s when a new human turn requests the same effect",
+  (outcome) => {
+    const f = fixture();
+    const first = githubEffect(f.intent, "github.write");
+    expect(f.journal.prepareRetryableEffect(first).kind).toBe("prepared");
+    expect(f.journal.beginDispatch(first.invocationId, () => true)).toBe(true);
+    if (outcome === "succeeded") f.journal.acknowledgeMcp(first.invocationId, true);
+    f.journal.settle(first.invocationId, outcome);
+    f.store.failChatTurn(f.intent.chatId, "synthetic-turn");
+    const second = githubEffect(
+      intentFor(f.store, f.intent.chatId, "second-change"),
+      "github.write",
+    );
+    if (outcome === "unknown") {
+      expect(f.journal.checkRetryableEffect(second)).toBe("identity-conflict");
+      expect(() => f.journal.prepareRetryableEffect(second)).toThrow("conflicts");
+    } else {
+      expect(f.journal.checkRetryableEffect(second)).toBeUndefined();
+      expect(f.journal.prepareRetryableEffect(second).kind).toBe("prepared");
+      expect(f.journal.beginDispatch(second.invocationId, () => true)).toBe(true);
+    }
+    expect(
+      f.db
+        .prepare("SELECT phase, outcome FROM chat_tool_mutations WHERE turn_ref=?")
+        .get(first.turnRef),
+    ).toMatchObject({ phase: "settled", outcome });
+  },
+);

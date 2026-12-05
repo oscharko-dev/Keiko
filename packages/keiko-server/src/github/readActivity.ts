@@ -1,3 +1,7 @@
+import {
+  isEverydayGitHubRead,
+  recordEverydayGitHubRead,
+} from "@oscharko-dev/keiko-connector-runtime";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
   GitHubReadObservation,
@@ -100,6 +104,10 @@ export function recordGitHubRead(
   operation: GitHubReadTool,
   observation: GitHubReadObservation,
 ): void {
+  if (isEverydayGitHubRead(operation)) {
+    recordEverydayGitHubRead(log, correlationId, operation, observation);
+    return;
+  }
   log?.write(
     activityLogEvent(
       GITHUB_READ,

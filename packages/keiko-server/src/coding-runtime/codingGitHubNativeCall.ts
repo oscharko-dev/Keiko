@@ -6,7 +6,11 @@ import {
 
 export const CODING_GITHUB_SERVER_NAME = "keiko-github";
 export const GITHUB_NATIVE_CALL_FIELD = "__keikoGitHubNativeCall";
-const WRITE_TOOLS: readonly string[] = [GITHUB_SUBMIT_REVIEW, GITHUB_REPLY_TO_REVIEW_COMMENT];
+const WRITE_TOOLS: readonly string[] = [
+  GITHUB_SUBMIT_REVIEW,
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  "github.resolve-thread",
+];
 export const GITHUB_NATIVE_WRITE_ACTIONS = WRITE_TOOLS.map((tool) =>
   mcpToolAction(CODING_GITHUB_SERVER_NAME, tool),
 );

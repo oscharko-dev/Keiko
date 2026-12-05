@@ -21,6 +21,7 @@ export interface ChatToolWriteActionIdentity {
   readonly actionDigest: string;
 }
 export interface JiraChatWriteActionIdentity extends ChatToolWriteActionIdentity {
+  readonly reciprocalLink?: true;
   readonly operation: JiraMutationOperation;
   /** The reviewed file of a `jira.attach` approval; never part of the action's identity (#4176). */
   readonly attachment?: JiraAttachmentPreview;
@@ -36,6 +37,8 @@ export interface ChatWriteApprovalEntry {
   readonly subject: ChatToolAuthoritySubject;
   readonly authority: EditorAgentGovernedAuthorityReference;
   readonly approvalProofDigest: string | null;
+  /** Private marker binding the Jira leg of a cross-Pod link to mandatory confirmation. */
+  readonly reciprocalLink?: true;
   /**
    * Item refs of the reviewed backlog draft. Server-side only: it is never projected to the
    * client and lets the registry validate a human deselection before any state changes (#4178).
@@ -72,7 +75,8 @@ function matchesApprovalSubject(entry: ChatWriteApprovalEntry): boolean {
   if (subject.kind === "github-pod" || subject.kind === "configured-mcp")
     return (
       approval.kind === "mcp-chat-write" &&
-      (approval.githubReview !== undefined) === (subject.kind === "github-pod") &&
+      (approval.githubReview !== undefined || approval.githubMutation !== undefined) ===
+        (subject.kind === "github-pod") &&
       sameReadGrantSubject(entry, subject) &&
       approval.chatId === subject.chatId &&
       approval.configurationDigest === subject.configurationDigest
@@ -126,6 +130,7 @@ export function snapshotWriteApproval(
         envelopeDigest: entry.authority.envelopeDigest,
       }),
       approvalProofDigest: entry.approvalProofDigest,
+      ...(entry.reciprocalLink === true ? { reciprocalLink: true as const } : {}),
       ...(entry.draftItemRefs === undefined
         ? {}
         : { draftItemRefs: Object.freeze([...entry.draftItemRefs]) }),

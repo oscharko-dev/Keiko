@@ -4,7 +4,10 @@ import {
   type JiraOperationBinding,
 } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
-import { gitHubReviewApprovalDigest } from "../github/reviewApprovalDigest.js";
+import {
+  gitHubMutationApprovalDigest,
+  gitHubReviewApprovalDigest,
+} from "../github/reviewApprovalDigest.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   type ChatClaimNotice,
@@ -343,6 +346,8 @@ function approvalActionDigest(
   sourceDigest?: string,
   humanInputRevision?: string,
 ): string {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return gitHubMutationApprovalDigest(argumentsDigest, approval.githubMutation);
   if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
     return gitHubReviewApprovalDigest(approval.operation, argumentsDigest, approval.githubReview);
   return approval.kind === "jira-chat-write"

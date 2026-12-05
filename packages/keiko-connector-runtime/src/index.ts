@@ -12,3 +12,9 @@ export * from "./targetAdmission.js";
 export * from "./httpObservability.js";
 export * from "./httpPort.js";
 export * from "./httpRequestLifecycle.js";
+
+export {
+  recordEverydayGitHubWrite,
+  recordEverydayGitHubRead,
+  isEverydayGitHubRead,
+} from "./githubEverydayActivity.js";

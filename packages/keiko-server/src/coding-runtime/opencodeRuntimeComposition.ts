@@ -5015,12 +5015,41 @@ function githubWriteAsk(
   signal: AbortSignal | undefined,
 ): Promise<ReviewedAsk> {
   const tool = run.mcp?.actions.get(request.permission)?.mutation;
+  if (tool?.serverName === CODING_GITHUB_SERVER_NAME && tool.toolName === "github.resolve-thread")
+    return Promise.resolve(threadResolutionAsk(decision, request, deps.githubWriteReview, signal));
   if (
     tool?.serverName !== CODING_GITHUB_SERVER_NAME ||
     (tool.toolName !== GITHUB_SUBMIT_REVIEW && tool.toolName !== GITHUB_REPLY_TO_REVIEW_COMMENT)
   )
     return Promise.resolve({ decision: withJiraWriteReview(decision, run, request, deps) });
   return exactGitHubWriteAsk(decision, tool.toolName, request, deps.githubWriteReview, signal);
+}
+
+function threadResolutionAsk(
+  decision: Ask,
+  request: OpenCodeNativePolicyRequest,
+  owner: CodingGitHubReviewAdmission | undefined,
+  signal: AbortSignal | undefined,
+): ReviewedAsk {
+  const args = request.mcpInput === undefined ? undefined : jsonArguments(request.mcpInput);
+  const preview = args === undefined ? undefined : owner?.previewThread?.(args);
+  const action = decision.event.nativeAction;
+  if (!preview || !action || signal?.aborted) return { reason: "confirmation-required" };
+  return {
+    proof: preview.proof,
+    decision: {
+      ...decision,
+      event: {
+        ...decision.event,
+        approvalDigest: preview.proof.digest,
+        nativeAction: {
+          ...action,
+          resources: preview.resources,
+          githubThreadDigest: preview.proof.digest,
+        },
+      },
+    },
+  };
 }
 
 async function exactGitHubWriteAsk(

@@ -71,6 +71,59 @@ describe("Jira Chat write approvals", () => {
     expect(screen.queryByText("Jira change confirmed")).toBeNull();
     expect(await axe(container)).toHaveNoViolations();
   });
+  it("presents the bound GitHub merge strategy, base and head before the person decides", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "github.write",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      githubMutation: {
+        operation: "github.merge-pull-request",
+        repository: "fixture/project",
+        repositoryId: 9,
+        merge: {
+          number: 3,
+          strategy: "squash",
+          baseRef: "dev",
+          baseSha: "b".repeat(40),
+          headSha: "d".repeat(40),
+        },
+      },
+    };
+    const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { number: 3, strategy: "squash" } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const value of [
+      "Source commit",
+      "Target commit",
+      "Merge strategy",
+      "fixture/project",
+      "squash",
+      "dev",
+      "d".repeat(40),
+      "b".repeat(40),
+    ])
+      expect(details).toHaveTextContent(value);
+    expect(screen.getByText("Merge pull request")).toBeVisible();
+    expect(decide).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+    expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
+  });
   it("keeps a failed decision unavailable until a state-only refresh and never retries the POST", async () => {
     const diagnostic = vi.spyOn(diagnostics, "reportClientDiagnostic");
     const view = approval();

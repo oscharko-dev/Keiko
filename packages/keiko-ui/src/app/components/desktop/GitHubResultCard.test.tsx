@@ -68,6 +68,28 @@ interface ResultFixture {
 
 const RESULT_FIXTURES: readonly ResultFixture[] = [
   {
+    operation: "github.issue",
+    title: ["GitHub issue", "GitHub-Issue"],
+    item: {
+      number: 33,
+      title: "Test",
+      labels: ["design"],
+      assignees: ["fixture"],
+      milestone: "Winter",
+    },
+    facts: [
+      ["Labels: design", "Labels: design"],
+      ["Assignees: fixture", "Zuständige: fixture"],
+      ["Milestone: Winter", "Meilenstein: Winter"],
+    ],
+  },
+  {
+    operation: "github.search-code",
+    title: ["GitHub code search", "GitHub-Codesuche"],
+    item: { path: "lib/synthetic.ts" },
+    facts: [["lib/synthetic.ts", "lib/synthetic.ts"]],
+  },
+  {
     operation: "github.pull-request",
     title: ["GitHub pull request", "GitHub-Pull-Request"],
     item: { number: 33, state: "open", fileCount: 2 },
@@ -235,6 +257,28 @@ function renderTranscript(
     </I18nProvider>,
   );
 }
+
+it("shows a verified change only for the write dispatcher's completed readback", () => {
+  const read = readExchange({
+    operation: "github.create-issue",
+    outcome: "completed",
+    number: 3,
+    repository: "fixture/project",
+  });
+  if (read.result === undefined) throw new Error("Missing synthetic result");
+  const write: ChatToolExchange = {
+    call: { ...call, name: "github_write" },
+    result: {
+      ...read.result,
+      toolRef: { ...identity.toolRef, canonicalId: "keiko.github.write" as CanonicalToolId },
+    },
+  };
+  const rendered = renderTranscript(write);
+  expect(screen.getByText("Change verified on GitHub for #3.")).toBeVisible();
+  rendered.unmount();
+  renderTranscript(read);
+  expect(screen.queryByText("Change verified on GitHub for #3.")).toBeNull();
+});
 
 const FOLDER_WITH_BACKTICK = "src/version`_draft_";
 const FOLDER_CODE_SPAN = "``" + FOLDER_WITH_BACKTICK + "``";

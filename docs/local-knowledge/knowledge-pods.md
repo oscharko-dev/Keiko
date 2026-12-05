@@ -452,6 +452,24 @@ on write and again on read; malformed or unsafe stored metadata is rejected inst
 being silently dropped. Canonical operator evidence still lives in the existing context
 packs, retrieval diagnostics, and redacted evidence manifests.
 
+## Everyday GitHub work in Chat
+
+Select the GitHub Pod in the Chat’s connector menu. Ask for issue or PR details, search its
+repositories for issues, pull requests or code, or inspect branches, commit history and comparisons.
+A named repository must belong to this Pod. A search without a repository can continue across
+the set; each result page identifies the repository it came from.
+
+Chat shows the proposed action before creating or editing an issue, commenting, changing its
+assignees, labels or milestone, opening or editing a PR, changing reviewers or thread resolution,
+or creating or deleting a remote branch. The approval includes the repository and submitted
+arguments. After confirmation the provider reads the result back. For an explicit merge request,
+for example `Squash merge pull request #42 in example/project`, the approval also identifies the
+head, base and strategy. A blocked or uncertain operation is shown in its result card.
+
+To link a Jira issue to a PR, select both Pods, paste the two links into the same message and ask
+to link them in both systems. Jira receives a remote link and the PR receives a conversation
+comment. Each write has its own confirmation and readback.
+
 ## Local-only scope
 
 Knowledge Pod indexes and state remain local. Remote, federated, ephemeral, shared,

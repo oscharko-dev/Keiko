@@ -1,8 +1,10 @@
+import { recordEverydayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import {
   createGitHubReadProvider,
   GITHUB_REVIEW_WORKFLOW,
+  GITHUB_RESOLVE_THREAD,
   githubPodReadOperations,
   type GitHubReadProviderOptions,
   type GitHubTemplateSourceOptions,
@@ -97,6 +99,7 @@ const MAX_LIVE_PODS = 32;
 const TOOLS = Object.freeze(
   Object.fromEntries([
     ...githubPodReadOperations().map(({ tool }) => [tool, "read" as const] as const),
+    [GITHUB_RESOLVE_THREAD.name, GITHUB_RESOLVE_THREAD.risk] as const,
     ...GITHUB_REVIEW_WORKFLOW.map(({ name, risk }) => [name, risk] as const),
     ["github.review-templates", "read"] as const,
     ["github.review-summary", "read"] as const,
@@ -314,6 +317,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
       return this.#entry(binding, authority).reviews;
     };
     return {
+      previewThread: (args) => reviews()?.previewThread(args),
       preview: (tool, args, signal) =>
         reviews()?.preview(tool, args, signal) ??
         Promise.resolve({ reason: "confirmation-required" }),
@@ -417,6 +421,9 @@ class CodingGitHubPodService implements CodingGitHubPods {
         createGitHubReadProvider({
           binding: (context) => current(context)?.binding,
           maxTextBytes: () => 12_000,
+          ...(reviews === undefined
+            ? {}
+            : { writeSurface: "resolve-thread" as const, everydayWrite: reviews.resolveThread }),
           ...this.#reviewTools(reviews, current, log, lifetime),
           request: (_binding, operation, context) =>
             dependencies.request(
@@ -429,6 +436,9 @@ class CodingGitHubPodService implements CodingGitHubPods {
               },
             ),
           activity: {
+            recordWrite: (id, tool, outcome, reason): void => {
+              recordEverydayGitHubWrite(log, id, tool, outcome, reason);
+            },
             recordRead: (correlationId, operation, observation): void => {
               recordGitHubRead(log, correlationId, operation, observation);
             },

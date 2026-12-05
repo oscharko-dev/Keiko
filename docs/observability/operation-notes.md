@@ -1611,6 +1611,13 @@ continuation belongs to could not be named. The correlation joins the request, p
 transport records without retaining the repository name, pull request number, author text or
 credential.
 
+Each Release 2 issue, pull request, reviewer, branch, thread and search operation records its own
+typed `github.*` event when it finishes. Reads include the hidden-content count and trimming flag.
+Writes record the result of the confirmed action and independent readback. A refused operation
+records its closed reason. An uncertain write records `outcome-unknown` and unknown completeness.
+The correlation joins the operation to the approval and transport. Arguments, identities, titles,
+comments, search terms and branch names are excluded from these events.
+
 `github.review.template` records the phase of a template operation, its source tier, a closed
 outcome, the read refusal or parse error code, and the count of paths, parse findings or matches.
 The selection phase records `template-not-selected` when a draft requests a named template that

@@ -1,3 +1,4 @@
+import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type {
   ChatToolAuthorityEnvelope,
   ChatToolWriteApprovalView,
@@ -23,6 +24,7 @@ import {
   publishGitHubReviewReply,
   validateGitHubReviewPublication,
   validateGitHubReviewReplyPublication,
+  type GitHubEverydayWriteInput,
   type GitHubReviewDraft,
   type GitHubReviewSubmitFailure,
   type GitHubReviewSubmitResult,
@@ -39,7 +41,11 @@ import {
   type GitHubReviewWriteIdentity,
   type GitHubWaitForConsent,
 } from "./reviewApproval.js";
-import { gitHubReviewApprovalDigest } from "./reviewApprovalDigest.js";
+import { executeChatGitHubWrite } from "./chatEverydayWrites.js";
+import {
+  gitHubMutationApprovalDigest,
+  gitHubReviewApprovalDigest,
+} from "./reviewApprovalDigest.js";
 import {
   recordGitHubReviewStageRefusal,
   recordGitHubReviewStage,
@@ -78,6 +84,12 @@ export type GitHubPublicationAction =
     };
 
 export interface GitHubChatReviews {
+  readonly write?: (
+    input: GitHubEverydayWriteInput,
+    actionId: string,
+    signal: AbortSignal,
+    beforeEffect: () => boolean,
+  ) => Promise<ManagedMcpToolResult>;
   readonly forInvocation: (
     actionId: string,
     signal: AbortSignal,
@@ -88,7 +100,8 @@ export interface GitHubChatReviews {
   readonly allows: (operation: string) => boolean;
 }
 
-type ReviewOperation = typeof GITHUB_SUBMIT_REVIEW | typeof GITHUB_REPLY_TO_REVIEW_COMMENT;
+type ReviewOperation =
+  typeof GITHUB_SUBMIT_REVIEW | typeof GITHUB_REPLY_TO_REVIEW_COMMENT | "github.write";
 function writeIdentity(
   invocationId: string,
   operation: ReviewOperation,
@@ -173,7 +186,7 @@ function unconfirmedReplyGuard(
   options: ChatReviewOptions,
   action: GitHubReviewWriteIdentity,
 ): ConfirmationDecision {
-  const target = action.githubReview.replyTo;
+  const target = action.githubReview?.replyTo;
   return target !== undefined && requestedReplyComment(options.message.content, true) === target.id
     ? { current: options.current, consume: options.current }
     : { reason: "confirmation-required" };
@@ -471,6 +484,44 @@ function allowsReviewOperation(
   );
 }
 
+function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReviews["write"]> {
+  return async (input, invocationId, signal, beforeEffect) => {
+    const current = (): boolean => options.current() && beforeEffect() && !signal.aborted;
+    const invocation = { ...options, current };
+    const ports = chatWritePorts(invocation, "github.write", signal);
+    const store = options.deps.store.chatToolMutations;
+    if (ports === undefined || store === undefined)
+      return {
+        isError: true,
+        data: {
+          outcome: "refused",
+          operation: input.operation,
+          reason: "confirmation-unavailable",
+        },
+      };
+    return executeChatGitHubWrite(input, {
+      configurationDigest: options.subject.configurationDigest,
+      recordError: ports.failureLog.record,
+      text: options.message.content,
+      store,
+      journal: ports.journal,
+      read: ports.read,
+      write: ports.write,
+      confirm: (githubMutation) =>
+        takeApproval(
+          invocation,
+          {
+            invocationId,
+            operation: "github.write",
+            githubMutation,
+            actionDigest: gitHubMutationApprovalDigest(input.argumentsDigest, githubMutation),
+          },
+          signal,
+        ),
+    });
+  };
+}
+
 export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatReviews {
   const { deps, subject, correlationId } = options;
   const drafts = gitHubReviewDrafts(
@@ -480,8 +531,10 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
   );
   const log = deps.githubConnections?.activityLog;
   return {
+    write: everydayWrite(options),
     publication: () => publicationAction(options, drafts),
-    allows: (operation) => allowsReviewOperation(options, drafts, operation),
+    allows: (operation) =>
+      operation === "github.write" || allowsReviewOperation(options, drafts, operation),
     guidance: (): string | undefined => {
       const current = drafts.latest();
       return current === undefined ? undefined : reviewGuidance(options, current);

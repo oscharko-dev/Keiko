@@ -1,3 +1,5 @@
+import { recordEverydayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
+import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ToolDefinition } from "@oscharko-dev/keiko-contracts";
 import type {
   CatalogJsonObject,
@@ -12,6 +14,8 @@ import {
   createGitHubChatProvider,
   githubChatDeclarations,
   githubRepositorySlug,
+  type GitHubEverydayWriteInput,
+  type GitHubReadProviderOptions,
   type GitHubPersonalTemplate,
   type GitHubFileListBinding,
   type GitHubFileListTarget,
@@ -58,6 +62,7 @@ const GITHUB_CHAT_GUIDANCE = [
   "Call github_discover and github_describe for additional reads, then pass the named arguments to github_read.",
   "Use github_stage_review when offered and the person asks for a draft. For a named template, first call github_read with github_review_templates and the exact template name. Let the draft card carry the draft identifier and digest. In Chat, refer to the draft and the verdict buttons.",
   "Use github_submit_review with the staged id and digest only when offered and the person asks to publish. Keiko presents the exact review for confirmation.",
+  "For an issue, pull request, branch or review thread change, use github_discover and github_describe to find the operation. Submit its arguments to github_write. The person confirms the exact change in Chat. For a merge, first read the pull request head and choose the requested supported strategy.",
   "When a result says truncated, say how much you read and that the rest was left out. When GitHub refuses a diff, say so. Use one changed-file page for a refused diff or the file at the reviewed commit for a missing patch.",
 ].join(" ");
 
@@ -79,6 +84,7 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
   readonly reviewLanguage?: GitHubReviewLanguage;
   readonly personalReviewTemplates?: () => readonly GitHubPersonalTemplate[];
   readonly reviews?: GitHubChatReviews;
+  readonly writeTarget?: (input: GitHubEverydayWriteInput) => boolean;
   /**
    * The pull request the person linked. A read of its number is about the linked repository
    * whatever repository the model supplies, unless the model names one of `others`: the
@@ -198,6 +204,7 @@ export function githubCatalogAdmission(
 
 const GITHUB_REVIEW_WRITES: ReadonlySet<string> = new Set([
   "github.stage-review",
+  "github.write",
   "github.submit-review",
   "github.reply-to-review-comment",
 ]);
@@ -388,7 +395,8 @@ const fileListBinding: GitHubFileListBinding<GitHubCatalogContext> = {
 
 export function githubChatToolDefinitions(): readonly ToolDefinition[] {
   const declarations = githubChatDeclarations().filter(
-    ({ name }) => name === "github.stage-review" || !GITHUB_REVIEW_WRITES.has(name),
+    ({ name }) =>
+      name === "github.stage-review" || name === "github.write" || !GITHUB_REVIEW_WRITES.has(name),
   );
   return managedCatalogToolDefinitions(
     declarations.map(({ name }) => route(name)),
@@ -429,6 +437,37 @@ function chatReadBinding(context: Invocation): GitHubReadBinding | undefined {
   return { ...binding, reviewScope };
 }
 
+function everydayWriteForInvocation(
+  input: GitHubEverydayWriteInput,
+  context: Invocation,
+): Promise<ManagedMcpToolResult> {
+  const { actionId } = context.mutationGuard;
+  if (context.continuation !== undefined || context.writeTarget?.(input) !== true)
+    return Promise.resolve({
+      isError: true,
+      data: { operation: input.operation, outcome: "refused", reason: "invalid-arguments" },
+    });
+  return actionId !== undefined && context.reviews?.write !== undefined
+    ? context.reviews.write(input, actionId, context.signal, context.beforeEffect)
+    : Promise.resolve({
+        isError: true,
+        data: { operation: input.operation, outcome: "refused", reason: "confirmation-required" },
+      });
+}
+
+function chatGitHubActivity(
+  connections: GitHubConnectionRuntime,
+): GitHubReadProviderOptions<Invocation>["activity"] {
+  return {
+    recordWrite: (id, operation, outcome, reason): void => {
+      recordEverydayGitHubWrite(connections.activityLog, id, operation, outcome, reason);
+    },
+    recordRead: (correlationId, operation, observation): void => {
+      recordGitHubRead(connections.activityLog, correlationId, operation, observation);
+    },
+  };
+}
+
 export function createGitHubChatCatalogRuntime(
   connections: GitHubConnectionRuntime,
   diagnostics: ServerDiagnosticSink | undefined,
@@ -455,13 +494,10 @@ export function createGitHubChatCatalogRuntime(
       context.continuation !== undefined && "operation" in context.continuation
         ? context.continuation.reviewPageReference
         : undefined,
+    everydayWrite: everydayWriteForInvocation,
     reviewSession: reviewsForInvocation,
     request: (_binding, operation, context) => sendGitHubRequest(connections, operation, context),
-    activity: {
-      recordRead: (correlationId, operation, observation): void => {
-        recordGitHubRead(connections.activityLog, correlationId, operation, observation);
-      },
-    },
+    activity: chatGitHubActivity(connections),
   });
   const provider = createGitHubChatProvider(read);
   return createManagedChatCatalogRuntime(githubChatToolDefinitions, () =>

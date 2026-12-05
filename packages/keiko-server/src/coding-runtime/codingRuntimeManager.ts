@@ -3358,7 +3358,10 @@ function sidecarRuntimeEvent(
   if (!validation.ok) {
     return runtimeEvent(active, sequence, "failure-redacted", invalidSidecarEventDetails());
   }
-  if (event.nativeAction?.githubReview !== undefined)
+  if (
+    event.nativeAction?.githubReview !== undefined ||
+    event.nativeAction?.githubThreadDigest !== undefined
+  )
     return githubReviewPermissionEvent(active, sequence, event, request);
   const unavailable = unavailableRuntimeActionEvent(active, sequence, event, request);
   if (unavailable !== undefined) return unavailable;
@@ -3396,6 +3399,17 @@ function governedPermissionEvent(
   });
 }
 
+function validNativeGitHubPreview(event: SidecarPermissionEvent): boolean {
+  const thread = event.nativeAction?.githubThreadDigest;
+  if (thread !== undefined)
+    return /^[a-f0-9]{64}$/u.test(thread) && thread === event.approvalDigest;
+  const preview = event.nativeAction?.githubReview;
+  return (
+    isGitHubReviewConfirmation(preview) &&
+    gitHubNativeReviewDigest(preview) === event.approvalDigest
+  );
+}
+
 /** The native GitHub owner already applied the live policy and requires an exact decision in every mode. */
 function githubReviewPermissionEvent(
   active: ActiveRuntime,
@@ -3405,12 +3419,10 @@ function githubReviewPermissionEvent(
 ): CodingWorkbenchRuntimeEvent {
   const unavailable = unavailableRuntimeActionEvent(active, sequence, event, request);
   if (unavailable !== undefined) return unavailable;
-  const preview = event.nativeAction?.githubReview;
   if (
     request.nativePermission !== "mcp" ||
     request.actionClass !== "network-egress" ||
-    !isGitHubReviewConfirmation(preview) ||
-    event.approvalDigest !== gitHubNativeReviewDigest(preview) ||
+    !validNativeGitHubPreview(event) ||
     !observeAskWithReview(active, event, undefined)
   )
     return supervisedPolicyFailureEvent(active, sequence, "approval-proof-stale");

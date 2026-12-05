@@ -1,4 +1,9 @@
 import { mintChatSourceWithGitHub } from "../github/chatSourceRegistration.js";
+import {
+  planJiraPullLink,
+  jiraPullLinkGuidance,
+  jiraPullLinkCallAllowed,
+} from "../github/jiraPullLink.js";
 import { mixedJiraCatalog } from "../github/mixedJiraCatalog.js";
 import { createJiraChatHumanInput } from "./jiraChatHumanInput.js";
 import { createJiraPrivateLifetime } from "./httpPrivateIdentity.js";
@@ -53,6 +58,7 @@ import type { UiHandlerDeps } from "../deps.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { requireDispatch } from "../tool-catalog/catalogToolErrors.js";
 import {
+  currentJiraChatCredential,
   mintAcceptedJiraChatAuthority,
   prepareAcceptedJiraChatAuthority,
   reserveCurrentJiraChatAuthority,
@@ -531,6 +537,7 @@ type JiraConsentPorts = Pick<
 >;
 
 function jiraCatalogBinder(
+  links: ReturnType<typeof planJiraPullLink>,
   options: JiraChatTurnOptions,
   sourcePreparation: JiraChatSourcePreparation,
   consumerPort: ReturnType<typeof createJiraChatCatalogConsumerPort>,
@@ -547,6 +554,7 @@ function jiraCatalogBinder(
         invocationRegistry,
         consumerPort,
         admission: createJiraChatCatalogAdmission({
+          reciprocalLink: links?.kind === "links",
           deps: options.deps,
           context: () => current,
           now: Date.now,
@@ -561,6 +569,7 @@ function jiraCatalogBinder(
 }
 
 function jiraInvocationPorts(
+  links: ReturnType<typeof planJiraPullLink>,
   source: JiraChatSourcePreparation,
   humanInput: ReturnType<typeof createJiraChatHumanInput>,
   lifetime: ReturnType<typeof createJiraPrivateLifetime>,
@@ -574,6 +583,7 @@ function jiraInvocationPorts(
       actionId,
       ports,
     ): Promise<{ readonly sourceDigest?: string } | undefined> => {
+      requireDispatch(jiraPullLinkCallAllowed(links, call), "denied", "authority-invalid");
       const prepared = await source.prepareInvocation(call, actionId);
       await humanInput.prepare(call, actionId, ports);
       return prepared;
@@ -614,18 +624,36 @@ export function prepareJiraTurn(options: JiraChatTurnOptions): JiraTurnPreparati
   return { context, humanInput, privateLifetime, sourcePreparation, consumerPort };
 }
 
+function jiraPullLinkPlan(options: JiraChatTurnOptions): ReturnType<typeof planJiraPullLink> {
+  const github = options.deps.chatGitHubSupplement;
+  const context = github?.active()?.context;
+  if (!context) return undefined;
+  const jira = currentJiraChatCredential(options.deps, options.message.chatId);
+  if (!jira) return undefined;
+  const binding = context.pod.binding;
+  return planJiraPullLink({
+    text: options.message.content,
+    jiraBase: jira.baseUrl,
+    githubBase: binding.endpoints.webUrl,
+    scope: binding.scope,
+    target: context.explicitPull,
+    retained: github.retainsObservations(),
+  });
+}
+
 function jiraSelectionPorts(
+  links: ReturnType<typeof planJiraPullLink>,
   options: JiraChatTurnOptions,
   bind: (selected: ManagedProviderCatalog<JiraChatCatalogConsumer>) => JiraTurnBind,
 ): Pick<ChatToolTurnOptions<JiraChatCatalogContext>, "guidance" | "selectTools"> {
   const { deps, message, correlationId } = options;
   return {
-    guidance: jiraTurnGuidance(
-      deps.connectorDraftStore,
-      message.chatId,
-      deps.activityLog,
-      correlationId,
-    ),
+    guidance: [
+      jiraTurnGuidance(deps.connectorDraftStore, message.chatId, deps.activityLog, correlationId),
+      jiraPullLinkGuidance(links),
+    ]
+      .filter(Boolean)
+      .join(" "),
     selectTools: async (
       identities,
     ): ReturnType<NonNullable<ChatToolTurnOptions<JiraChatCatalogContext>["selectTools"]>> => {
@@ -650,7 +678,9 @@ export class JiraChatToolTurn extends ChatToolTurn<JiraChatCatalogContext> {
     const { authority, deps, managed, correlationId, message } = jiraOptions;
     const { context, humanInput, privateLifetime, sourcePreparation, consumerPort } =
       prepareJiraTurn(jiraOptions);
+    const links = jiraPullLinkPlan(jiraOptions);
     const bind = jiraCatalogBinder(
+      links,
       jiraOptions,
       sourcePreparation,
       consumerPort,
@@ -667,9 +697,9 @@ export class JiraChatToolTurn extends ChatToolTurn<JiraChatCatalogContext> {
       context,
       correlationId,
       budget: authority.envelope.budget,
-      ...jiraSelectionPorts(jiraOptions, bind),
+      ...jiraSelectionPorts(links, jiraOptions, bind),
       bind: bind(managed),
-      ...jiraInvocationPorts(sourcePreparation, humanInput, privateLifetime),
+      ...jiraInvocationPorts(links, sourcePreparation, humanInput, privateLifetime),
     });
     this.sourcePreparation = sourcePreparation;
     this.humanInput = humanInput;

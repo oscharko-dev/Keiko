@@ -3,11 +3,13 @@ import { afterEach, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
+  ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
 import {
   createGitHubReadProvider,
   createGitHubRepositoryScope,
+  type GitHubEverydayWriteInput,
   type GitHubReviewDraft,
   type GitHubTemplateSourceOptions,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -472,3 +474,219 @@ it("publishes the confirmed draft even when the template checker finds an empty 
     { native_effect_id: 21 },
   ]);
 });
+
+function ordinaryInput(): GitHubEverydayWriteInput {
+  return {
+    binding: POD.binding,
+    repository: REPO,
+    operation: "github.update-issue",
+    arguments: { number: 7, state: "closed" },
+    argumentsDigest: DIGEST,
+  };
+}
+
+it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+  "confirms one exact issue change and refuses its repeat in %s",
+  async (mode) => {
+    const shown = deferred<Parameters<GitHubWaitForConsent>[0]>();
+    const decision = deferred<undefined>();
+    const f = fixture(mode, "Close issue #7", async (view) => {
+      shown.resolve(view);
+      await decision.promise;
+    });
+    const write = f.reviews.write;
+    if (write === undefined) throw new Error("Missing GitHub change session");
+    f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+    f.request.mockResolvedValue(native({ id: 8, number: 7, state: "closed" }));
+    const execute = (): Promise<Awaited<ReturnType<typeof write>>> =>
+      write(ordinaryInput(), "exact-intent", f.signal, () => true);
+    const change = execute();
+    const view = await Promise.race([
+      shown.promise,
+      change.then(() => {
+        throw new Error("No confirmation requested");
+      }),
+    ]);
+    try {
+      expect(view).toMatchObject({
+        operation: "github.write",
+        githubMutation: {
+          operation: "github.update-issue",
+          repository: "fixture/review",
+          repositoryId: REPO.id,
+        },
+      });
+      expect(f.write).not.toHaveBeenCalled();
+      expect(
+        f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+          .ok,
+      ).toBe(true);
+      expect(f.write).not.toHaveBeenCalled();
+      decision.resolve(undefined);
+      await expect(change).resolves.toMatchObject({ data: { outcome: "completed", number: 7 } });
+      await expect(execute()).resolves.toMatchObject({ isError: true });
+      expect(f.write).toHaveBeenCalledOnce();
+      expect(f.request).toHaveBeenCalledOnce();
+    } finally {
+      decision.resolve(undefined);
+    }
+  },
+);
+
+it("refuses a model's unrequested merge before preflight or a confirmation", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Summarize PR #7", consent);
+  const input = {
+    ...ordinaryInput(),
+    operation: "github.merge-pull-request" as const,
+    arguments: { number: 7, strategy: "squash", head: HEAD },
+  };
+  await expect(f.reviews.write?.(input, "merge", f.signal, () => true)).resolves.toMatchObject({
+    isError: true,
+    data: { reason: "confirmation-required" },
+  });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.request).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+function mergeFixtureRead(f: ApprovalFixture): void {
+  const page = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
+  const pull = {
+    number: 7,
+    state: "OPEN",
+    headRefOid: HEAD,
+    baseRefOid: BASE,
+    headRefName: "feature",
+    baseRefName: "dev",
+    isDraft: false,
+    mergeStateStatus: "CLEAN",
+    reviewDecision: null,
+    isInMergeQueue: false,
+    isMergeQueueEnabled: false,
+    baseRef: { branchProtectionRule: null },
+    commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts: page } } }] },
+  };
+  const repository = {
+    databaseId: REPO.id,
+    squashMergeAllowed: true,
+    rebaseMergeAllowed: true,
+    mergeCommitAllowed: true,
+    pullRequest: pull,
+  };
+  f.request.mockImplementation((_identity, query) => {
+    if (query.kind === "merge-readiness")
+      return Promise.resolve(native({ data: { node: repository } }));
+    if (query.kind !== "rest") throw new Error("Unexpected merge transport");
+    if (query.path === "/repositories/8")
+      return Promise.resolve(native({ id: REPO.id, full_name: "fixture/review", node_id: "R_8" }));
+    if (query.path.includes("/rules/")) return Promise.resolve(native([]));
+    if (query.path.includes("/branches/"))
+      return Promise.resolve(native({ name: "dev", protected: false, commit: { sha: BASE } }));
+    if (query.path.endsWith("/pulls/7"))
+      return Promise.resolve(
+        native({
+          number: 7,
+          merged: true,
+          merge_commit_sha: "c".repeat(40),
+          head: { sha: HEAD },
+          base: { ref: "dev", repo: { id: REPO.id } },
+        }),
+      );
+    throw new Error("Unexpected merge read");
+  });
+  f.write.mockResolvedValue(native({ merged: true, sha: "c".repeat(40) }));
+}
+
+it.each([
+  ["governed-assist", "Merge PR #7 in fixture/review with squash"],
+  ["supervised-coding", "Bitte merge den Pull Request fixture/review#7 mit Squash"],
+  [
+    "autonomous-delivery",
+    "Could you please squash-merge https://github.com/fixture/review/pull/7?",
+  ],
+] as const)(
+  "waits for the person's merge decision in %s, then verifies the pinned PR",
+  async (mode, command) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture(mode, command, consent);
+    mergeFixtureRead(f);
+    consent.mockImplementation((view) => {
+      expect(view).toMatchObject({
+        githubMutation: {
+          operation: "github.merge-pull-request",
+          repository: "fixture/review",
+          merge: { number: 7, headSha: HEAD, baseSha: BASE, baseRef: "dev", strategy: "squash" },
+        },
+      });
+      expect(f.write).not.toHaveBeenCalled();
+      expect(
+        f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+          .ok,
+      ).toBe(true);
+      return Promise.resolve();
+    });
+    const input: GitHubEverydayWriteInput = {
+      ...ordinaryInput(),
+      operation: "github.merge-pull-request",
+      arguments: { number: 7, head: HEAD, strategy: "squash" },
+    };
+    await expect(f.reviews.write?.(input, "merge", f.signal, () => true)).resolves.toMatchObject({
+      data: { outcome: "completed", number: 7, sha: "c".repeat(40) },
+    });
+    expect(consent).toHaveBeenCalledOnce();
+    expect(f.write).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  "Merge PR owner/other#7 with squash",
+  "Please merge #7 with rebase",
+  "Do not merge #7",
+  "Merge #7 when the checks pass",
+])("refuses a mismatched or deferred merge instruction: %s", async (text) => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", text, consent);
+  const input: GitHubEverydayWriteInput = {
+    ...ordinaryInput(),
+    operation: "github.merge-pull-request",
+    arguments: { number: 7, strategy: "squash", head: HEAD },
+  };
+  await expect(f.reviews.write?.(input, "merge", f.signal, () => true)).resolves.toMatchObject({
+    isError: true,
+  });
+  expect(f.request).not.toHaveBeenCalled();
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
+  "settles an everyday %s in the durable journal and refuses an automatic repeat",
+  async (failure) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture("autonomous-delivery", "Close issue #7", consent);
+    consent.mockImplementation((view) => {
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST);
+      return Promise.resolve();
+    });
+    if (failure === "throw-write")
+      f.write.mockRejectedValue(new Error("synthetic transport failure"));
+    if (failure === "throw-readback") {
+      f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+      f.request.mockRejectedValue(new Error("synthetic readback failure"));
+    }
+    const invoke = (): Promise<ManagedMcpToolResult> | undefined =>
+      f.reviews.write?.(ordinaryInput(), "exact-intent", f.signal, () => true);
+    const unknown = failure !== "native-rejection";
+    await expect(invoke()).resolves.toMatchObject({
+      isError: true,
+      data: { reason: unknown ? "outcome-unknown" : "access-forbidden" },
+    });
+    expect(f.db.prepare("SELECT phase, outcome FROM chat_tool_mutations").all()).toEqual([
+      { phase: "settled", outcome: unknown ? "unknown" : "rejected" },
+    ]);
+    await expect(invoke()).resolves.toMatchObject({ isError: true });
+    expect(consent).toHaveBeenCalledOnce();
+    expect(f.write).toHaveBeenCalledOnce();
+  },
+);

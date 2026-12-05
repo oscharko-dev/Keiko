@@ -1717,6 +1717,29 @@ describe("ordinary Chat exact-action write approval admission", () => {
   });
 
   it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "requires the person's decision for a Jira pull-request link in %s",
+    (mode) => {
+      store.updateChat(chat.id, { toolMode: mode });
+      registerCurrentAuthority();
+      grantRead();
+      const requested = requestJiraChatWriteApproval(
+        { ...deps, atlassianActionApprovalRegistry: approvals },
+        chat.id,
+        reference,
+        { ...action, operation: "jira.upsert-remote-link", reciprocalLink: true },
+        CHAT_AUTHORITY_TEST_NOW,
+        "link-write-admission",
+      );
+      expect(requested.kind).toBe("review-required");
+      if (requested.kind !== "review-required") throw new Error("Missing link approval");
+      expect(approvals.getChatWriteApproval(requested.approval.approvalId)?.reciprocalLink).toBe(
+        true,
+      );
+      expect(requested.approval).not.toHaveProperty("reciprocalLink");
+    },
+  );
+
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
     "requires current read consent before writes and obeys the %s policy",
     (mode) => {
       store.updateChat(chat.id, { toolMode: mode });

@@ -2,7 +2,10 @@ import type {
   ChatToolWriteApprovalView,
   EditorAgentGovernedAuthorityReference,
 } from "@oscharko-dev/keiko-contracts";
-import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubMutationConfirmation,
+  GitHubReviewConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   ChatToolWriteActionIdentity,
   ChatWriteApprovalEntry,
@@ -19,9 +22,11 @@ import { gitHubReplyRequiresConfirmation } from "./reviewIntent.js";
 type Current = ReturnType<ReturnType<typeof createGitHubChatAuthority>["resolve"]>;
 type Envelope = Extract<Current, { ok: true }>["envelope"];
 
-export interface GitHubReviewWriteIdentity extends ChatToolWriteActionIdentity {
-  readonly githubReview: GitHubReviewConfirmation;
-}
+export type GitHubReviewWriteIdentity = ChatToolWriteActionIdentity &
+  (
+    | { readonly githubReview: GitHubReviewConfirmation; readonly githubMutation?: never }
+    | { readonly githubMutation: GitHubMutationConfirmation; readonly githubReview?: never }
+  );
 
 function pending(
   facts: ChatWriteFacts<Envelope>,
@@ -57,7 +62,7 @@ const owner = createChatWriteApprovalOwner<UiHandlerDeps, Envelope, GitHubReview
   matchesEntry: ({ subject, approval }) =>
     subject.kind === "github-pod" &&
     approval.kind === "mcp-chat-write" &&
-    approval.githubReview !== undefined,
+    (approval.githubReview !== undefined || approval.githubMutation !== undefined),
   policy: (entry, envelope) => {
     if (!envelope.connectorScopes.includes("source-control.write")) return "denied";
     return entry.approval.operation === "github.reply-to-review-comment" &&

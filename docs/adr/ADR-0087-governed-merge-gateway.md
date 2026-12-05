@@ -46,6 +46,13 @@ does not amend this product-feature boundary. The Governed Merge Gateway continu
 an explicit, approval-gated merge request after visible readiness evaluation; it does not arm,
 schedule, or background-monitor provider auto-merge.
 
+**GitHub Pod in Chat (#4613).** The connector registers an explicit merge request that reuses the
+neutral readiness and strategy contracts. Chat identifies the repository through its bound Pod and
+uses the existing connector publication confirmation in every autonomy mode. The confirmation shows
+the target PR, head and base revisions, base branch and strategy. After approval, the provider
+rechecks readiness, sends the guarded merge for that head and reads the PR back from GitHub.
+An uncertain outcome stays in the existing durable publication journal to prevent a replay.
+
 ### Cross-branch ADR numbering
 
 The governed-git feat branch uses ADR numbers 0058–0065. An independent voice-digital-twin / editor feat branch independently reused some of these numbers. These are non-conflicting while the branches are un-merged to `dev`; numbers are per-branch-local until a feat-to-dev PR is opened. The merge coordinator must verify global ADR sequencing on `dev` before merging.

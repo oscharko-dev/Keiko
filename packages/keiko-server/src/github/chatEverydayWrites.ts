@@ -1,0 +1,307 @@
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { GitHubMutationConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  parseGitHubPullLink,
+  nativeRefusalStatus,
+  executeGitHubMutation,
+  executeGitHubMerge,
+  previewGitHubMerge,
+  type GitHubEverydayWriteInput,
+  type GitHubMergePin,
+  type GitHubReviewJournal,
+  type GitHubReviewSubmitPorts,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import type { ChatToolMutationStore } from "../store/chatToolMutationTypes.js";
+
+type Guard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
+type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current">;
+interface Prepared {
+  readonly confirmation: GitHubMutationConfirmation;
+  readonly pin?: GitHubMergePin;
+}
+interface ChatWriteSession {
+  readonly configurationDigest: string;
+  readonly recordError: (error: unknown) => void;
+  readonly text: string;
+  readonly journal: GitHubReviewJournal;
+  readonly store: ChatToolMutationStore;
+  readonly read: Transport["read"];
+  readonly confirm: (
+    preview: GitHubMutationConfirmation,
+  ) => Promise<Guard | { readonly reason: string }>;
+  readonly write: (
+    query: Parameters<Transport["write"]>[0],
+    current: Guard["current"],
+  ) => ReturnType<Transport["write"]>;
+}
+
+function refusal(
+  input: GitHubEverydayWriteInput,
+  reason: string,
+  blockers?: readonly string[],
+): ManagedMcpToolResult {
+  return {
+    isError: true,
+    data: {
+      operation: input.operation,
+      outcome: "refused",
+      reason,
+      ...(blockers === undefined ? {} : { blockers }),
+    },
+  };
+}
+
+const POLITE = /^(?:(?:please|bitte|can you|could you|would you|kannst du|würdest du)\s+){1,2}/iu;
+const PULL_NOUN = /^(?:(?:the|den|diesen)\s+)?(?:pull[ -]?request|pr)\s*/iu;
+
+const MERGE_SUFFIXES = new Set(["", "bitte", "please", "zusammen"]);
+
+function mergeSuffix(text: string, input: GitHubEverydayWriteInput): boolean {
+  const repository = /^(?:in|im|on|of|von|aus)\s+([\w.-]+\/[\w.-]+)(?:\s+|$)/iu.exec(text);
+  if (
+    repository !== null &&
+    repository[1]?.toLowerCase() !==
+      `${input.repository.owner}/${input.repository.name}`.toLowerCase()
+  )
+    return false;
+  const suffix = text
+    .slice(repository?.[0].length ?? 0)
+    .trim()
+    .toLowerCase();
+  if (MERGE_SUFFIXES.has(suffix)) return true;
+  const strategy =
+    /^(?:using|with|via|mit|as|als) (?:a |einem )?(squash|rebase|merge(?:[ -]commit)?)(?:[ -]merge)?$/u.exec(
+      suffix,
+    )?.[1];
+  return (
+    strategy !== undefined &&
+    (strategy.startsWith("merge") ? "merge-commit" : strategy) === input.arguments.strategy
+  );
+}
+
+/** A merge starts with an affirmative human command and its exact numbered PR, in this turn. */
+function requestedMerge(text: string, input: GitHubEverydayWriteInput): boolean {
+  const command = text
+    .trim()
+    .replace(POLITE, "")
+    .replace(/[.!?]$/u, "");
+  const verb = /^(?:(squash|rebase)[ -])?(?:merge(?: bitte)?|führe|merg[e]? bitte)\s+/iu.exec(
+    command,
+  );
+  if (
+    verb === null ||
+    (verb[1] !== undefined && verb[1].toLowerCase() !== input.arguments.strategy)
+  )
+    return false;
+  const target = command.slice(verb[0].length).replace(PULL_NOUN, "");
+  const [reference, ...rest] = target.split(/\s+/u);
+  return (
+    reference !== undefined &&
+    matchesMergeTarget(reference, input) &&
+    mergeSuffix(rest.join(" "), input)
+  );
+}
+
+function matchesMergeTarget(reference: string, input: GitHubEverydayWriteInput): boolean {
+  const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
+  const link = parseGitHubPullLink(reference, input.binding.endpoints);
+  if (link !== undefined) return link.repository === slug && link.number === input.arguments.number;
+  const target = /^(?:([\w.-]+\/[\w.-]+)#|#?)([1-9]\d{0,14})$/u.exec(reference);
+  return (
+    target !== null &&
+    Number(target[2]) === input.arguments.number &&
+    (target[1] === undefined || target[1].toLowerCase() === slug)
+  );
+}
+
+async function prepare(
+  input: GitHubEverydayWriteInput,
+  session: ChatWriteSession,
+): Promise<Prepared | ManagedMcpToolResult> {
+  const { operation, repository } = input;
+  const confirmation = {
+    operation,
+    repository: `${repository.owner}/${repository.name}`,
+    repositoryId: repository.id,
+  };
+  if (operation !== "github.merge-pull-request") return { confirmation };
+  if (!requestedMerge(session.text, input)) return refusal(input, "confirmation-required");
+  const ready = await previewGitHubMerge(input.binding, input.arguments, session.read);
+  if ("reason" in ready) return refusal(input, ready.reason);
+  if (!ready.readiness.mergeable)
+    return refusal(
+      input,
+      "merge-blocked",
+      ready.readiness.blockers.map(({ code }) => code),
+    );
+  const { pin } = ready;
+  return {
+    pin,
+    confirmation: {
+      ...confirmation,
+      merge: {
+        number: pin.number,
+        headSha: pin.head,
+        baseSha: pin.base,
+        baseRef: pin.baseRef,
+        strategy: pin.strategy,
+      },
+    },
+  };
+}
+
+function transport(
+  session: ChatWriteSession,
+  guard: Guard,
+  key: string,
+): {
+  readonly ports: Transport;
+  readonly started: () => boolean;
+  readonly notDispatched: () => boolean;
+  readonly rejectedStatus: () => number | undefined;
+} {
+  let started = false;
+  let notDispatched = false;
+  let rejectedStatus: number | undefined;
+  return {
+    started: () => started,
+    notDispatched: () => notDispatched,
+    rejectedStatus: () => rejectedStatus,
+    ports: {
+      current: guard.current,
+      read: session.read,
+      write: async (request): ReturnType<Transport["write"]> => {
+        if (started || session.journal.begin(key, guard.consume) !== undefined)
+          return { kind: "cancelled", notDispatched: true };
+        started = true;
+        const response = await session.write(request, guard.current);
+        notDispatched = "notDispatched" in response && response.notDispatched;
+        if (response.kind === "response") rejectedStatus = nativeRefusalStatus(response);
+        return response;
+      },
+    },
+  };
+}
+
+async function execute(
+  input: GitHubEverydayWriteInput,
+  prepared: Prepared,
+  ports: Transport,
+): Promise<ManagedMcpToolResult> {
+  if (input.operation === "github.merge-pull-request") {
+    if (prepared.pin === undefined) return refusal(input, "confirmation-required");
+    const result = await executeGitHubMerge(input.binding, input.arguments, prepared.pin, ports);
+    if (result.outcome === "unknown") return refusal(input, result.reason);
+    if (result.outcome === "refused")
+      return refusal(
+        input,
+        result.reason,
+        result.readiness?.blockers.map(({ code }) => code),
+      );
+    return {
+      data: {
+        operation: input.operation,
+        repository: prepared.confirmation.repository,
+        outcome: "completed",
+        sha: result.mergeCommit,
+        number: prepared.pin.number,
+      },
+    };
+  }
+  const result = await executeGitHubMutation(
+    input.operation,
+    input.arguments,
+    input.binding,
+    ports,
+  );
+  return result.outcome === "refused"
+    ? refusal(input, result.reason)
+    : {
+        data: {
+          ...result,
+          operation: input.operation,
+          repository: prepared.confirmation.repository,
+        },
+      };
+}
+
+function settle(
+  session: ChatWriteSession,
+  key: string,
+  dispatch: ReturnType<typeof transport>,
+  result: ManagedMcpToolResult,
+): void {
+  if (!dispatch.started()) return;
+  const rejected = dispatch.rejectedStatus();
+  if (dispatch.notDispatched())
+    session.store.settleManagedNonEffect(key, { kind: "not-dispatched" });
+  else if (rejected !== undefined)
+    session.store.settleManagedNonEffect(key, { kind: "rejected", status: rejected });
+  else if (result.isError === true) session.store.settle(key, "unknown");
+  else {
+    session.store.acknowledgeMcp(key, true);
+    session.store.settle(key, "succeeded");
+  }
+}
+
+async function dispatchConfirmed(
+  input: GitHubEverydayWriteInput,
+  prepared: Prepared,
+  session: ChatWriteSession,
+  key: string,
+  guard: Guard,
+): Promise<ManagedMcpToolResult> {
+  const dispatch = transport(session, guard, key);
+  let result: ManagedMcpToolResult;
+  try {
+    result = await execute(input, prepared, dispatch.ports);
+  } catch (error) {
+    session.recordError(error);
+    result = refusal(input, dispatch.started() ? "outcome-unknown" : "storage-unavailable");
+  }
+  try {
+    settle(session, key, dispatch, result);
+    return result;
+  } catch (error) {
+    session.recordError(error);
+    return refusal(input, "outcome-unknown");
+  }
+}
+
+function previousEffect(session: ChatWriteSession, key: string): string | undefined {
+  const conflict = session.journal.check(key);
+  if (conflict !== undefined) {
+    const prior = session.store.find(key);
+    const uncertain =
+      prior?.phase === "dispatched" ||
+      prior?.phase === "acknowledged" ||
+      prior?.outcome === "unknown" ||
+      prior?.outcome === "succeeded-unconfirmed";
+    return uncertain ? "outcome-unknown" : conflict;
+  }
+  return undefined;
+}
+
+export async function executeChatGitHubWrite(
+  input: GitHubEverydayWriteInput,
+  session: ChatWriteSession,
+): Promise<ManagedMcpToolResult> {
+  const prepared = await prepare(input, session);
+  if ("data" in prepared) return prepared;
+  // Normalizing repository and operation prevents a repeat with a different spelling or call ID.
+  const key = sha256Hex(
+    canonicalise({
+      scope: session.configurationDigest,
+      instance: input.binding.endpoints.restUrl,
+      account: input.binding.accountId,
+      target: prepared.confirmation,
+      fields: { ...input.arguments, repository: prepared.confirmation.repository },
+    }),
+  );
+  const conflict = previousEffect(session, key);
+  if (conflict !== undefined) return refusal(input, conflict);
+  const guard = await session.confirm(prepared.confirmation);
+  if ("reason" in guard) return refusal(input, guard.reason);
+  return dispatchConfirmed(input, prepared, session, key, guard);
+}

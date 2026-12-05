@@ -1,0 +1,142 @@
+import { expect, it, vi } from "vitest";
+import {
+  createGitHubReadProvider,
+  createGitHubChatProvider,
+  createGitHubRepositoryScope,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import {
+  isEverydayGitHubRead,
+  recordEverydayGitHubRead,
+  recordEverydayGitHubWrite,
+} from "./githubEverydayActivity.js";
+
+const PROOFS = {
+  "github.branches": (line: string) => expectActivityLogProof("github.branches.body-free", line),
+  "github.comment-issue": (line: string) =>
+    expectActivityLogProof("github.comment-issue.body-free", line),
+  "github.commits": (line: string) => expectActivityLogProof("github.commits.body-free", line),
+  "github.create-branch": (line: string) =>
+    expectActivityLogProof("github.create-branch.body-free", line),
+  "github.create-issue": (line: string) =>
+    expectActivityLogProof("github.create-issue.body-free", line),
+  "github.create-pull-request": (line: string) =>
+    expectActivityLogProof("github.create-pull-request.body-free", line),
+  "github.delete-branch": (line: string) =>
+    expectActivityLogProof("github.delete-branch.body-free", line),
+  "github.issue": (line: string) => expectActivityLogProof("github.issue.body-free", line),
+  "github.mark-ready": (line: string) =>
+    expectActivityLogProof("github.mark-ready.body-free", line),
+  "github.merge-pull-request": (line: string) =>
+    expectActivityLogProof("github.merge-pull-request.body-free", line),
+  "github.remove-reviewers": (line: string) =>
+    expectActivityLogProof("github.remove-reviewers.body-free", line),
+  "github.reopen-thread": (line: string) =>
+    expectActivityLogProof("github.reopen-thread.body-free", line),
+  "github.request-reviewers": (line: string) =>
+    expectActivityLogProof("github.request-reviewers.body-free", line),
+  "github.resolve-thread": (line: string) =>
+    expectActivityLogProof("github.resolve-thread.body-free", line),
+  "github.search-code": (line: string) =>
+    expectActivityLogProof("github.search-code.body-free", line),
+  "github.search-issues": (line: string) =>
+    expectActivityLogProof("github.search-issues.body-free", line),
+  "github.search-pulls": (line: string) =>
+    expectActivityLogProof("github.search-pulls.body-free", line),
+  "github.update-issue": (line: string) =>
+    expectActivityLogProof("github.update-issue.body-free", line),
+  "github.update-pull-request": (line: string) =>
+    expectActivityLogProof("github.update-pull-request.body-free", line),
+} as const;
+const context = {
+  correlationId: "synthetic-github-op",
+  invocationId: "synthetic-github-op",
+  signal: new AbortController().signal,
+  beforeEffect: () => true,
+};
+it.each(Object.entries(PROOFS))(
+  "persists one body-free failure for %s",
+  async (operation, prove): Promise<void> => {
+    const emitted: object[] = [];
+    const log = {
+      write: (event: object): void => {
+        emitted.push(event);
+      },
+    };
+    const request = vi.fn();
+    const everydayWrite = vi.fn();
+    const provider = createGitHubReadProvider({
+      binding: () => ({
+        accountId: 7,
+        endpoints: {
+          deployment: "github-com",
+          webUrl: "https://github.com",
+          restUrl: "https://api.github.com",
+          graphqlUrl: "https://api.github.com/graphql",
+        },
+        scope: createGitHubRepositoryScope(
+          [{ id: 17, owner: "fixture", name: "repository" }],
+          17,
+          1,
+        ),
+      }),
+      maxTextBytes: () => 4096,
+      request,
+      everydayWrite,
+      activity: {
+        recordWrite: (id, tool, outcome, reason): void => {
+          recordEverydayGitHubWrite(log, id, tool, outcome, reason);
+        },
+        recordRead: (id, tool, result) => {
+          if (isEverydayGitHubRead(tool)) recordEverydayGitHubRead(log, id, tool, result);
+        },
+      },
+    });
+    const reader = provider.tools().find(({ name }) => name === operation);
+    const writer = createGitHubChatProvider(provider)
+      .tools()
+      .find(({ name }) => name === "github.write");
+    const tool = reader ?? writer;
+    if (!tool) throw new Error("Missing registered GitHub operation");
+    await tool.execute(
+      { ...(reader ? {} : { operation }), invalid: "sensitive synthetic payload" },
+      context,
+    );
+    expect(request).not.toHaveBeenCalled();
+    expect(everydayWrite).not.toHaveBeenCalled();
+    expect(emitted).toHaveLength(1);
+    const event = emitted[0];
+    if (!event) throw new Error("Missing operation event");
+    const line = formatActivityLogProofLine(event);
+    expect(prove(line)).toMatchObject({
+      op: operation,
+      correlationId: context.correlationId,
+      outcome: "refused",
+      reason: "invalid-arguments",
+      errorKind: "invalid-request",
+    });
+    expect(line).not.toContain("sensitive synthetic payload");
+  },
+);
+
+it("marks an uncertain mutation as unknown using closed evidence", () => {
+  const write = vi.fn<(event: object) => void>();
+  recordEverydayGitHubWrite(
+    { write },
+    context.correlationId,
+    "github.create-issue",
+    "uncertain",
+    "outcome-unknown",
+  );
+  const event = write.mock.calls[0]?.[0];
+  if (!event) throw new Error("Missing GitHub mutation event");
+  expect(JSON.parse(formatActivityLogProofLine(event))).toMatchObject({
+    op: "github.create-issue",
+    outcome: "uncertain",
+    completeness: "unknown",
+    errorKind: "unknown",
+  });
+});
