@@ -1178,7 +1178,7 @@ describe("conversation memory routes with the memory switches", () => {
         status: 403,
         body: { error: { code: "MEMORY_DISABLED", message } },
       });
-      expect(listAllMemories(vault, { includeExpired: true }).length).toBe(before);
+      expect(listAllMemories(vault, { includeExpired: true })).toHaveLength(before);
     },
   );
 });
