@@ -106,7 +106,10 @@ it("rejects negated, hypothetical, conflicting and compound merge requests for t
         endpoints.webUrl + "/team/first/pull/" + String(number),
       ]) {
         const bare = "merge " + reference;
+        const german = "Führe " + reference;
         const full = bare + " " + (whereFirst ? location + " " + how : how + " " + location);
+        expect(permitted(`${german} mit ${strategy} zusammen`, expected)).toBe(true);
+        accepted++;
         for (const valid of [bare, bare + " " + location, bare + " " + how, full]) {
           expect(permitted(valid, expected)).toBe(true);
           accepted++;
@@ -127,6 +130,10 @@ it("rejects negated, hypothetical, conflicting and compound merge requests for t
           bare + " " + how + " and " + alternate,
           strategy + " " + bare + " using " + alternate,
           full + " and delete the branch",
+          german + " nicht zusammen",
+          "Soll ich " + reference + " zusammenführen?",
+          "Wenn ich " + reference + " zusammenführe",
+          `${german} mit ${strategy} und mit ${alternate} zusammen`,
         ]) {
           expect(permitted(bad, expected), bad).toBe(false);
           rejected++;
@@ -135,8 +142,8 @@ it("rejects negated, hypothetical, conflicting and compound merge requests for t
     },
   });
   const runs = propertySettings({ name }).runs;
-  expect(accepted).toBe(12 * runs);
-  expect(rejected).toBe(66 * runs);
+  expect(accepted).toBe(15 * runs);
+  expect(rejected).toBe(78 * runs);
 });
 it("refuses an ambiguous same-number mutation whichever allowed repository the model selects", async () => {
   const name = "ambiguous repository-number pairs never authorize one write";
