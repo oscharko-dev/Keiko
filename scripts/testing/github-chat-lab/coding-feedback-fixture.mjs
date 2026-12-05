@@ -120,7 +120,11 @@ async function inspect(fixture) {
   const native = expectGitHub(await api(commentsRoot), 200, "feedback-review-read-refused");
   const replies = native.filter((row) => row.in_reply_to_id === comment);
   requireLab(
-    replies.every((row) => row.body === "Addressed in the verified commit."),
+    replies.every(
+      (row) =>
+        row.user?.id === fixture.reviewerId &&
+        row.body === "Addressed in the verified commit.\n\nPrepared with Keiko",
+    ),
     "feedback-reply-readback-mismatch",
   );
   return {
@@ -166,7 +170,6 @@ export async function makeFixture(session, signal) {
       pull.user.id === roles.author.id,
     "feedback-pull-identity-mismatch",
   );
-  const comment = await sourceComment(roles.reviewerApi, root, pull);
   const fixture = {
     root,
     repo,
@@ -174,7 +177,8 @@ export async function makeFixture(session, signal) {
     pull: pull.number,
     initial: pull.head.sha,
     api: roles.reviewerApi,
-    ...comment,
+    reviewerId: roles.reviewer.id,
+    ...(await sourceComment(roles.reviewerApi, root, pull)),
     signal,
   };
   const thread = await nativeThread(fixture);

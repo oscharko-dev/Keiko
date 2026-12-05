@@ -26,21 +26,33 @@ const OPERATION = "github-everyday-browser";
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "taken-over", "recovery-required"]);
 const MODE = "supervised-coding";
 
-function observedThreadRead(directory) {
-  const files = listActivityLogFiles(directory);
-  return files.some(({ path }) =>
-    readFileSync(path, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .some((line) => {
-        const event = JSON.parse(line);
-        return (
-          event.op === "github.operation.read" &&
-          event.operation === "github.review-threads" &&
-          event.outcome === "completed"
-        );
-      }),
+function pushTerminal(event) {
+  return (
+    event.op === "git.draft-delivery" &&
+    event.phase === "pushed" &&
+    event.sameBranch === true &&
+    event.reason === "completed"
   );
+}
+
+function feedbackTerminal(event) {
+  if (pushTerminal(event)) return "push";
+  if (event.outcome !== "completed") return undefined;
+  if (event.op === "github.operation.read" && event.operation === "github.review-threads")
+    return "read";
+  if (event.op === "github.review.workflow" && event.phase === "reply") return "reply";
+  return event.op === "github.resolve-thread" ? "resolve" : undefined;
+}
+
+function feedbackTerminals(directory) {
+  const found = new Set();
+  for (const { path } of listActivityLogFiles(directory)) {
+    for (const line of readFileSync(path, "utf8").split("\n").filter(Boolean)) {
+      const step = feedbackTerminal(JSON.parse(line));
+      if (step !== undefined) found.add(step);
+    }
+  }
+  return found;
 }
 
 async function select(workbench, controlName, name) {
@@ -188,11 +200,17 @@ async function walk(installation, fixture) {
     const prompts = feedbackPrompts(fixture);
     const run = await startRun(page, installation, fixture, prompts.change);
     const sha = await awaitEffect(run, "change");
-    requireLab(observedThreadRead(installation.directory), "feedback-thread-read-missing");
+    const change = feedbackTerminals(installation.directory);
+    requireLab(change.has("read") && change.has("push"), "feedback-thread-read-or-push-missing");
     for (const stage of ["reply", "resolve"]) {
       await follow(run.workbench, prompts[stage]);
       requireLab((await awaitEffect(run, stage)) === sha, "feedback-head-drift");
     }
+    const published = feedbackTerminals(installation.directory);
+    requireLab(
+      published.has("reply") && published.has("resolve"),
+      "feedback-publication-terminal-missing",
+    );
     return sha;
   } finally {
     fixture.signal.removeEventListener("abort", abort);
@@ -237,6 +255,7 @@ function writeReceipt(session, sha) {
           fixture: "coding-feedback",
           state: MODE,
           passed: true,
+          persisted: true,
           headDigest: createHash("sha256").update(sha).digest("hex"),
         },
       ],

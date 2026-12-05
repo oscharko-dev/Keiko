@@ -719,21 +719,50 @@ node scripts/testing/github-chat-lab/everyday-browser.mjs "$LAB_DIRECTORY" --scr
 
 A single group can replace `all`. Each confirmed write requires the displayed repository and
 exact proposed fields to match the synthetic request before the runner chooses a decision.
-It checks each result against separate native GitHub calls. The branch and pull groups use
+It checks each result against separate native GitHub calls and requires one new persisted Activity
+Log terminal for the operation and its outcome. The branch and pull groups use
 disposable refs and the reviews group resolves only a thread with an existing reply.
 
-| Group      | Ordinary Chat actions and independent checks                                                                                                                                                                                                |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `issues`   | Decline a create and verify absence on both sides of the decision. Create, read, comment, edit, assign, label, set a milestone, close and reopen an issue.                                                                                  |
-| `branches` | Create and delete a branch pinned to a Git commit. Verify branches, commit history and the native commit comparison.                                                                                                                        |
-| `pulls`    | Open a draft PR, change its title, description and base, set its assignee and label, and mark it ready.                                                                                                                                     |
-| `reviews`  | Request and remove a reviewer, read the review thread and resolve and reopen it.                                                                                                                                                            |
-| `searches` | Compare issue, pull and code searches to native results. Verify zero GitHub requests for an outside pull. Add its marked repository with the person-facing Pod action, then follow a search across both repositories without selecting one. |
+| Group      | Ordinary Chat actions and independent checks                                                                                                                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `smoke`    | With the verified local model, decline one issue create, approve another and verify both outcomes directly in GitHub.                                                                                                                    |
+| `issues`   | Decline a create and verify absence on both sides of the decision. Create, read, comment, edit, assign, label, set a milestone, close and reopen. Decline then approve clearing all three fields, checking the preview and native issue. |
+| `bodies`   | Read back Markdown hard breaks, CRLF, emoji, a combining character and a final newline, then empty and 65,536-character descriptions.                                                                                                    |
+| `branches` | Create and delete a branch pinned to a Git commit. Verify branches, commit history and the native commit comparison.                                                                                                                     |
+| `pulls`    | Create both an ordinary and a draft PR, change title, description and base, set the assignee and label, and mark the draft ready.                                                                                                        |
+| `reviews`  | Request and remove a reviewer, read the review thread and resolve and reopen it.                                                                                                                                                         |
+| `searches` | Compare issue, PR and code searches to native rows, including code paths and blob IDs. Refuse an outside PR before any GitHub request, add its marked repository, then follow every family across the two-repository Pod.                |
 
 Each completed case is recorded in `everyday-evidence.json` in the run's private state
 directory. A partial receipt lists only the independently verified cases. The final receipt
 marks the selected group passed after all its cases finish. The session lock and host resource
 guard also apply to these walks.
+
+## Native Coding Workbench feedback (#4613)
+
+The native feedback walk uses the same private, marker-verified GitHub lab and its author and reviewer roles. From a built checkout on macOS, stage the supported dev Coding runtime and run the walk with the private session directory.
+
+```sh
+npm run dev:coding-runtime:stage
+node scripts/testing/github-chat-lab/coding-feedback-browser.mjs "$session"
+```
+
+A scripted model drives the ordinary Workbench in **Supervised workspace**. The browser binds the
+GitHub Pod, reads a review thread, edits the fixture and runs its repository test. The Workbench
+stages and signs the reviewed file, then pushes the single verified commit to the fixture branch.
+A loopback Git transport checks the repository path, branch, old head, parent and changed file
+before forwarding the push with the synthetic credential. The browser starts a new human turn
+for each subsequent action. The operator chooses **Publish reply**, then **Approve once** for the
+resolution after the reply appears on GitHub. Independent GitHub reads verify the new head, file,
+exact reply with its disclosure, and resolved state. The receipt contains a commit digest and
+the result.
+
+On 2026-12-05, signed backend `f29db421d66819e6158909d16b46628aa6cbc3f6` with the
+`a92cd4905` static UI passed the full journey. The QA files had composite SHA-256
+`5817aff2422b6dff698e372ddc2e489247fb8f0f44e8fba9f0ff4e31fe815f1a`. The Activity Log
+recorded the native thread read, successful push with `sameBranch: true`, confirmed and verified
+reply, and completed resolution. Body-free receipt SHA-256
+`b659161b3a01d19c5211868ef3ca1a0119c2d3ace5141cda6c495d503e36961d`.
 
 ## Release 2 developer work in Chat (#4613)
 
@@ -749,6 +778,9 @@ node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "
 node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" branches
 node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" pulls
 node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" reviews
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" smoke governed-assist
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" smoke supervised-coding
+node scripts/testing/github-chat-lab/everyday-browser.mjs "$session" "$config" "$model" smoke autonomous-delivery
 node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" governed-assist
 node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" supervised-coding
 node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" autonomous-delivery
@@ -760,6 +792,54 @@ request, and verifies the merged commit in GitHub. The dual-Pod walk checks both
 link and the GitHub PR comment. The scope test counts outbound GitHub requests during the refused
 turn and checks the observer against a permitted read. Each case records its result only after
 independent readback succeeds.
+
+The `smoke` group uses the same ordinary create command in each mode. Its receipt records the
+selected mode and the observed number of decisions from the Chat transcript. Ask for approval
+and Supervised workspace each present a decision. Full access executes the exact request with
+zero additional decisions.
+
+### Issue creation, updates and removal previews — 2026-12-05
+
+The scripted model exercised eight ordinary Chat cases against GitHub.com with the server and
+static UI built from `0e6afed794210b111ceeb17fda22d2973b559053`. The QA overlay containing the
+issue walk, approval interaction and persisted-terminal checks had composite SHA-256
+`ac574ebc7fcbe0ce0cd43a73be598746e29619f55488dd850b0b884a341d287b`.
+
+| Ordinary Chat action                             | Independent GitHub readback                                                                                                                                                   |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Decline issue creation                           | The proposed issue was absent before the decision and remained absent afterwards.                                                                                             |
+| Create issue                                     | Number, immutable issue ID, author ID, title and description matched the new issue.                                                                                           |
+| Read issue                                       | The card's number, title and text matched the native issue.                                                                                                                   |
+| Comment                                          | The native issue comment matched the returned comment ID and exact text.                                                                                                      |
+| Update, assign, label, set milestone and close   | The native issue showed the edited title and description, expected assignee ID, label and milestone number, and closed state.                                                 |
+| Reopen                                           | The native issue returned to open state.                                                                                                                                      |
+| Decline clearing labels, assignees and milestone | Before the decision, the preview identified the existing label and assignee plus milestone number and title. Native reads before and after the decline found the same fields. |
+| Approve the same clear                           | The preview identified the same removals. After approval, native label and assignee lists were empty and the milestone was null.                                              |
+
+Each case persisted exactly one terminal event for its operation and outcome. The private
+receipt SHA-256 was `032003c28e6821fd47606a3ab7e228ecdc0e939869001e8cd010a20dded89348`.
+
+### Reviewer requests and review threads — 2026-12-05
+
+The scripted model drove ordinary Chromium Chat on server revision
+`36943bfdd` with the static UI built at `6dfcdc2d6`. The QA runner used the persisted-terminal
+check and resumed its own previously closed, unmerged synthetic pull request. The runner verified
+the author, repository identities, source ref, changed file and empty comment history before
+restoring the fixture. The loaded QA files had composite SHA-256
+`bdb146687b5b53bf57d4801e8436bd9b0bccafa65988c58c722eaae77a259ef7`. This digest hashes each
+sorted file name, a zero byte and the SHA-256 bytes of its contents.
+
+| Ordinary Chat action | Independent GitHub readback                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Request reviewer     | The native requested-reviewers list changed from zero matching accounts to one matching immutable account ID. |
+| Remove reviewer      | The same account was absent from the native requested-reviewers list after approval.                          |
+| Read review threads  | The returned thread matched the native thread ID and unresolved state.                                        |
+| Resolve thread       | The native thread had a reply before approval and reported resolved afterwards.                               |
+| Reopen thread        | The same native thread reported unresolved again after approval.                                              |
+
+All five cases persisted exactly one terminal event for the expected operation and outcome.
+The private receipt SHA-256 was
+`01a7d815abae8af797c551625c994d0a09350a967bbdeb73f67c10c521b68d2c`.
 
 ### Explicit merge in all three modes — 2026-12-05
 
@@ -780,6 +860,23 @@ an independent GitHub read matched the PR number, approved head and base branch,
 The private lab directory contains one body-free receipt per mode under
 `release-2-4613-merge-<mode>-evidence.json`.
 
+A fresh generation ran all three modes with the backend and static UI from signed revision
+`c8128a4dd3021f791d4f9e94ebcaa9b211d0ad60`. Each run verified that decline kept the PR open,
+approval merged the requested PR, the result matched GitHub's exact merge commit, and both
+decisions produced the expected typed Activity Log terminal. The QA runner SHA-256 was
+`189d4dd09ede03547a81ec958cf2168da940db01a9b0a04e6641339873874182`.
+
+| Chat access          | Body-free receipt SHA-256                                          |
+| -------------------- | ------------------------------------------------------------------ |
+| Ask for approval     | `e0af3f993c0a95e881ed8dd7e49d3bf989f9248c465ee0948b255b2621126010` |
+| Supervised workspace | `b02d76e3fc48af4338f28eb763e09139b5045fe2e6c49ec94f4475ba1603b75f` |
+| Full access          | `be1ff84f2d7a5234daf749bce16a547bbe063a067dd9087f73405f18a4e569c7` |
+
+A separate stale-approval run advanced the disposable base ref while the confirmation was pending.
+GitHub still returned the earlier base SHA in its PR summary. Keiko refused the approval and an
+independent native read confirmed that the PR remained open. Body-free receipt SHA-256
+`3d7c44699119d78c55ae4e11ae9b38ede630408a0ce4f99bccf7bfb9630c4e3c`.
+
 ### Reciprocal Jira and GitHub link — 2026-12-05
 
 One ordinary Chromium Chat with a verified Jira Pod and GitHub Pod completed the link using the
@@ -794,3 +891,23 @@ PR URL and title. The PR had no corresponding comment at that point. The final i
 list and detail reads returned HTTP 200 on both systems. Jira contained one matching PR link and
 the GitHub PR contained one matching comment with the Jira issue URL. The private receipt is
 `release-2-4613-merge-dual-link-evidence.json`.
+
+A fresh generation repeated the walk on signed revision
+`6dfcdc2d6052c54d03f3e882881e1d2f675e9a53` with the scripted model. The first Chat declined
+the Jira action. The script then requested the GitHub comment, and the turn ended after its single
+decision. Independent Jira and GitHub API reads found both links absent. A fresh Chat approved
+each action in order. Separate list and detail requests verified one exact Jira remote link and
+one exact PR comment. The private final receipt SHA-256 was
+`0019e12d2a66c4f0d3b2bbe8589579736fcd92c0b409135dfaacea62c6cd0ba7`.
+
+### Branch deletion safeguards — 2026-12-05
+
+The scripted model exercised eight branch cases in ordinary Chromium Chat against the marked
+GitHub.com repository. The default branch and the target of an open PR each produced a visible
+refusal before a confirmation appeared. Independent GitHub reads found both refs at their original
+commits. The source branch of one open PR showed its commit and an affected PR count of one.
+After **Decline this action**, the PR remained open and its source ref was intact. A disposable
+branch with no open PRs was created, confirmed for deletion and independently returned HTTP 404.
+The `branches` receipt also verified the branch list, commit history and comparison.
+The SHA-256 over the tested provider, request transport, Chat adapter, browser runner and built UI
+JavaScript assets was `2d964d004c2d5778bc7a1301164d023ea1b060eb76c1402f0c02167b5b4a18ad`.
