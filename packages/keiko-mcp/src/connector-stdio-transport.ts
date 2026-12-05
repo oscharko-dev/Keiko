@@ -1,51 +1,47 @@
 import {
-  UnsupportedProtocolVersionError,
   isInitializeRequest,
+  isJSONRPCRequest,
+  isJSONRPCResultResponse,
   type JSONRPCMessage,
+  type RequestId,
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { MANAGED_MCP_PROTOCOL_VERSION } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 
-const LEGACY_VERSIONS = [
-  "2025-11-25",
-  "2025-06-18",
-  "2025-03-26",
-  "2024-11-05",
-  "2024-10-07",
-] as const;
-
-export const CONNECTOR_MCP_PROTOCOL_VERSIONS: readonly string[] = Object.freeze([
-  MANAGED_MCP_PROTOCOL_VERSION,
-  ...LEGACY_VERSIONS,
-]);
-
-function unsupportedVersion(message: JSONRPCMessage): string | undefined {
-  if (!isInitializeRequest(message)) return undefined;
-  const requested = message.params.protocolVersion;
-  if (CONNECTOR_MCP_PROTOCOL_VERSIONS.includes(requested)) return undefined;
-  return /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : "invalid";
-}
-
-/** Leave legacy negotiation to the SDK after rejecting revisions outside the shipped list. */
+/** Observe the SDK's legacy handshake so confirmation uses the negotiated capability. */
 export class ConnectorStdioTransport extends StdioServerTransport {
+  #offered: { readonly id: RequestId; readonly form: boolean } | undefined;
+  #forms: boolean | undefined;
+
+  public get legacyForms(): boolean | undefined {
+    return this.#forms;
+  }
+
   public override start(): Promise<void> {
-    const receive = this.onmessage;
+    const deliver = this.onmessage;
     this.onmessage = (message): void => {
-      const requested = unsupportedVersion(message);
-      if (requested === undefined || !("id" in message)) {
-        receive?.(message);
-        return;
-      }
-      const error = new UnsupportedProtocolVersionError({
-        requested,
-        supported: [...CONNECTOR_MCP_PROTOCOL_VERSIONS],
-      });
-      void this.send({
-        jsonrpc: "2.0",
-        id: message.id,
-        error: { code: error.code, message: error.message, data: error.data },
-      }).catch(() => this.onerror?.(new Error("MCP protocol response unavailable")));
+      if ("method" in message && message.method === "initialize") this.#observeOffer(message);
+      deliver?.(message);
     };
     return super.start();
+  }
+
+  #observeOffer(message: JSONRPCMessage): void {
+    if (this.#offered !== undefined || this.#forms !== undefined) return;
+    if (!isJSONRPCRequest(message) || !isInitializeRequest(message)) return;
+    const { elicitation } = message.params.capabilities;
+    const form =
+      elicitation !== undefined && ("form" in elicitation || Object.keys(elicitation).length === 0);
+    this.#offered = { id: message.id, form };
+  }
+
+  public override send(message: JSONRPCMessage): Promise<void> {
+    const offer = this.#offered;
+    if (offer !== undefined && isJSONRPCResultResponse(message) && message.id === offer.id) {
+      const { protocolVersion } = message.result;
+      this.#forms =
+        offer.form && (protocolVersion === "2025-11-25" || protocolVersion === "2025-06-18");
+      this.#offered = undefined;
+    }
+    return super.send(message);
   }
 }

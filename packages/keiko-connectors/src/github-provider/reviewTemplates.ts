@@ -371,6 +371,28 @@ export async function loadGitHubReviewTemplates(
   return choice;
 }
 
+/** Show templates before a pull request is selected. Staging still checks its actual branch and labels. */
+export async function listGitHubReviewTemplateCatalog(
+  options: TemplateOptions,
+  repository: GitHubRepository,
+): Promise<GitHubReviewTemplateSelection> {
+  const work: SelectionWork = {
+    templates: [],
+    errors: [],
+    unavailable: [],
+    diagnosticsTruncated: false,
+  };
+  await remoteTemplates(options, repository, "repository", work);
+  const organization = usableOrganization(options, repository);
+  if (organization !== undefined && work.errors.length === 0 && work.unavailable.length === 0)
+    await remoteTemplates(options, organization, "organization-repository", work);
+  if (work.errors.length === 0 && work.unavailable.length === 0) personalTemplates(options, work);
+  return {
+    ...work,
+    templates: work.errors.length === 0 && work.unavailable.length === 0 ? work.templates : [],
+  };
+}
+
 async function selectRemoteSources(
   options: TemplateOptions,
   subject: GitHubTemplateSubject,

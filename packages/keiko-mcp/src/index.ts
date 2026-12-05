@@ -1,6 +1,11 @@
 export { createManagedMcpHost } from "./host.js";
-export { serveConnectorStdio } from "./connector-stdio.js";
-export { CONNECTOR_MCP_PROTOCOL_VERSIONS } from "./connector-stdio-transport.js";
+export {
+  CONNECTOR_MCP_PROTOCOL_VERSIONS,
+  serveConnectorStdio,
+  executeConnectorMcpOperation,
+} from "./connector-stdio.js";
+export type { ConnectorConfirmation, ConnectorMcpInvocation } from "./connector-confirmation.js";
+export type { ConnectorTemplate, ConnectorTemplates } from "./connector-templates.js";
 export { ManagedMcpError, MANAGED_MCP_TOOLS_MAX, noEffectError } from "./definitions.js";
 export { connectExternalMcp, MCP_EXTERNAL_CALL_MAX_MS } from "./external-client.js";
 export { supportsOwnedMcpStdio, assertMcpNativeStdioOwner } from "./owned-stdio.js";

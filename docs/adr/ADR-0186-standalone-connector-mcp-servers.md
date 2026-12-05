@@ -1,0 +1,68 @@
+# ADR-0186: Standalone connector MCP servers
+
+- Status: Accepted
+- Date: 2026-12-05
+- Issues: #4601, #4610 Part B, #4611
+
+## Context
+
+People use the Jira and GitHub connectors from ordinary Keiko and from other MCP clients. The
+standalone processes need their own fixed configuration, local state and credential references.
+The same native operations, template rules, readback and mutation journal govern both hosts.
+
+## Decisions
+
+### D1 — Composition and distribution
+
+`keiko-connector-mcp` supplies the two stdio entry points. It imports the shared protocol host,
+providers, governed transport and journal, tool metadata, credential boundary, and Activity Log
+writer. Architecture rules keep UI, BFF, CLI, and model-provider SDKs beyond its dependency
+boundary. Its durable journal uses the same SQL state machine with a standalone consumer
+admission function. Draft storage uses the same in-process rules and a SQLite-backed record port.
+
+Both entry points ship as `@oscharko-dev/keiko-mcp-connectors`. The distributable bundles the
+reachable shared code and declares its exact external dependencies. It has no install hooks.
+Keiko contains both connectors internally and has no dependency on the standalone package.
+The release owner authorizes and performs the npm first-publication bootstrap separately.
+
+### D2 — A bounded stdio profile and shared operations
+
+The stdio host accepts protocol revisions 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26,
+2024-11-05 and 2024-10-07 through the pinned SDK. Modern requests use request metadata and
+discovery. Legacy versions use SDK initialization and its prescribed version negotiation.
+Each small default tool list offers a direct read and fixed discovery, description, and read
+execution tools. An enabled write profile adds the fixed write executor. Executors bind each
+request to the registered operation's identity, digest, typed arguments and limits.
+Connections carry no discovery selection state.
+
+The provider instructions tell the client how to find the full workflow. Structured results use
+the operation contracts. Legacy clients also receive a bounded text copy. Prompts and the MCP
+skills extension expose templates using the same source admission as the providers.
+
+### D3 — Authority, confirmation and durable evidence
+
+The person selects the instance, credentials and profile in a local configuration file. GitHub
+requests stay within the explicitly configured repository IDs. Writes start disabled. Enabling
+writes requires both the write profile and the write switch. Jira enforces its template checks
+and prompts capable clients. GitHub requires an accepted protocol confirmation for every review
+or reply. Its request identifies the target, head, review kind and exact text. Modern confirmation
+state is signed, bound to the exact invocation and consumed once. Legacy clients use form
+elicitation when their negotiated revision and capabilities support it. The connector sees the
+answer supplied by the client. Whether a client displayed it to a person is outside the protocol.
+
+GitHub loads the team template from the default branch and applies the same template selection,
+facts, checker, provenance, readback and uncertainty rules used by Keiko. An unsupported client
+can read and stage the same text and the person can publish it directly in GitHub.
+
+Each process opens an owner-private state directory and uses the existing Activity Log writer.
+The connector logs closed outcomes, correlation identifiers and action digests. Credentials come
+from references and stay in the governed transport boundary. Tool results, diagnostics, receipts
+and process arguments carry no credential material.
+
+## Verification
+
+The protocol tests exercise every served revision. Provider tests cover template rejection,
+confirmation, repository admission and retry behavior. The package builder checks its emitted
+module graph and packs both bins without npm lifecycle scripts. Follow the [operator guide](
+../standalone-connector-mcp.md) and [lab qualification](../qa/github-connector-lab.md) for
+installation, third-party client runs and body-free receipts.

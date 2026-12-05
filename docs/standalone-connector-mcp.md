@@ -1,0 +1,103 @@
+# Standalone Jira and GitHub MCP servers
+
+`@oscharko-dev/keiko-mcp-connectors` provides two local MCP servers for clients that start a
+command over stdio. Each starts independently of Keiko. Jira connects to Jira Data Center.
+GitHub connects to GitHub.com, Enterprise Cloud with data residency, or Enterprise Server.
+
+## Install
+
+Use the Node version required by the package. Once published, install it with
+`npm install --global @oscharko-dev/keiko-mcp-connectors`. During qualification, install the
+local tarball built by `npm run package:standalone-mcp`. The two commands are `keiko-jira-mcp`
+and `keiko-github-mcp`. On Windows, use the installed command shim or configure the client to
+start `node` with the absolute path to the matching installed `.mjs` entry.
+
+## Configure a connection
+
+Save a JSON file in a directory you control. Relative paths are relative to that file. Keep
+each server's state in a separate owner-private directory.
+
+```json
+{
+  "url": "https://jira.example.org",
+  "stateDirectory": "./jira-state",
+  "credential": { "kind": "file", "path": "./jira-token" },
+  "templateDirectory": "./jira-templates"
+}
+```
+
+For GitHub, choose the repository scope using the numeric repository IDs reported by GitHub.
+Use `defaultRepositoryId` for whichever repository should be selected when a read omits it.
+
+```json
+{
+  "url": "https://github.com",
+  "stateDirectory": "./github-state",
+  "credential": { "kind": "file", "path": "./github-token" },
+  "repositories": [{ "id": 123456, "owner": "example-org", "name": "example-repo" }],
+  "defaultRepositoryId": 123456,
+  "language": "en"
+}
+```
+
+An owner-only credential file holds the token as plain text; keep the directory and file
+private (Unix `0700` and `0600`, or an owner-only Windows ACL). The same field can instead
+reference an existing environment variable with `{"kind":"environment","name":"JIRA_PAT"}`
+or a macOS Keychain entry with `{"kind":"keychain","service":"jira-lab","account":"reviewer"}`.
+Use an owner-only file on Windows if the application cannot pass an environment reference.
+If the server uses a private certificate authority, set `caBundle` to the trusted PEM file.
+
+## Connect a client
+
+Pass only the configuration file path to the command. Here is a Claude Code stdio entry.
+Use the same command and arguments in any local client that supports stdio.
+
+```json
+{
+  "mcpServers": {
+    "keiko-jira": {
+      "command": "keiko-jira-mcp",
+      "args": ["--config", "/path/to/private/jira.json"]
+    }
+  }
+}
+```
+
+In Codex, the equivalent server entry sets `command` and `args` under
+`[mcp_servers.keiko-jira]` in its configuration. To add GitHub, use a second entry with the
+GitHub command and GitHub configuration path.
+
+Jira's default `everyday` profile offers issue reads. GitHub's `review` profile offers
+pull request reads and local review staging. Use `connector_discover` to search the rest of the
+profile. `connector_describe` returns the operation's schema and contract digest. The read
+executor accepts that identity and digest together with the typed arguments.
+
+## Templates, drafts, and publishing
+
+For Jira, put Markdown skills exported from Keiko in `templateDirectory`. The Jira provider
+applies the same template rules used in Keiko before dispatching a create.
+
+For GitHub, Keiko reads `.github/review-templates` from the default branch. The optional
+`organizationTemplateRepositoryId` points to one of the repositories already in scope. Use
+`templateDirectory` for the local Markdown fallback. GitHub stages the assembled text with the
+same headings, facts and provenance as Keiko. Prompts and the MCP skills extension expose
+templates for clients that support them. The discovery tools and explicit template name also
+work in clients without those features.
+
+Enable writes by setting both `"profile": "write"` and `"writesEnabled": true`. The write
+executor appears only when both settings are present. On GitHub, select a review kind and
+submit by draft ID and digest. A compatible client displays a confirmation with the target,
+head and exact review text, including inline comments. Replies use the same confirmation
+exchange. Confirm only after checking what will be published. The server sees the client's
+answer and cannot verify that the client showed the request to a person.
+
+GitHub requires an accepted protocol confirmation even when writes are enabled. If the client
+cannot relay one, copy the staged text and publish it directly in GitHub. Jira asks for
+confirmation when the client supports it and enforces the configured write profile and
+template rules on every client. When a write result is uncertain, check the native record in
+Jira or GitHub before taking any other action. Keiko retains the journal across restarts and
+will not repeat the same uncertain write.
+
+The server uses stdout for MCP frames and stderr for short diagnostics. Its standalone
+state holds the drafts, the mutation journal and the body-free Activity Log. Protect the
+state directory as you would your local connector credentials.

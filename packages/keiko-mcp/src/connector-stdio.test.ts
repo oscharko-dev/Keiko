@@ -6,11 +6,9 @@ import type {
   CatalogDigest,
   ToolDescriptor,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import type {
-  ManagedMcpInvocationContext,
-  ManagedMcpTool,
-} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { ManagedMcpTool } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { serveConnectorStdio } from "./index.js";
+import type { ConnectorMcpInvocation } from "./connector-confirmation.js";
 
 const modern = "2026-07-28";
 const legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
@@ -36,26 +34,44 @@ const descriptor: ToolDescriptor = {
   cancellation: "before-effect",
 };
 
-type ToolHandler = ManagedMcpTool<ManagedMcpInvocationContext>["execute"];
+type ToolHandler = ManagedMcpTool<ConnectorMcpInvocation>["execute"];
 interface Fixture {
   readonly execute: Mock<ToolHandler>;
   readonly write: Mock<ToolHandler>;
   readonly log: { readonly write: Mock };
-  request(method: string, params: object, version?: string): Promise<unknown>;
+  request(
+    method: string,
+    params: object,
+    version?: string,
+    capabilities?: object,
+  ): Promise<unknown>;
+  send(method: string, params: object, version?: string, capabilities?: object): number;
+  next(): Promise<unknown>;
+  reply(id: number, result: object): void;
   initialized(): void;
   close(): Promise<void>;
 }
 
-function fixture(writesEnabled = false): Fixture {
+function fixture(
+  writesEnabled = false,
+  writeHandler?: ToolHandler,
+  readHandler?: ToolHandler,
+): Fixture {
   const input = new PassThrough();
   const output = new PassThrough();
   const lines = createInterface({ input: output });
   const responses = lines[Symbol.asyncIterator]();
-  const execute = vi.fn<ToolHandler>((args) => Promise.resolve({ data: { key: args.key ?? "" } }));
-  const write = vi.fn<ToolHandler>((args, context) => {
-    expect(context.beforeEffect()).toBe(true);
-    return Promise.resolve({ data: { key: args.key ?? "" } });
-  });
+  const execute = vi.fn<ToolHandler>(
+    readHandler ??
+      ((args): ReturnType<ToolHandler> => Promise.resolve({ data: { key: args.key ?? "" } })),
+  );
+  const write = vi.fn<ToolHandler>(
+    writeHandler ??
+      ((args, context): ReturnType<ToolHandler> => {
+        expect(context.beforeEffect()).toBe(true);
+        return Promise.resolve({ data: { key: args.key ?? "" } });
+      }),
+  );
   const log = { write: vi.fn() };
   const server = serveConnectorStdio({
     server: { name: "fixture", version: "1" },
@@ -70,7 +86,7 @@ function fixture(writesEnabled = false): Fixture {
           risk: "write",
           descriptor: {
             ...descriptor,
-            idempotency: "not-idempotent",
+            idempotency: "server-key-required",
           },
           execute: write,
         },
@@ -81,29 +97,45 @@ function fixture(writesEnabled = false): Fixture {
     streams: { input, output },
   });
   let id = 0;
+  const send = (method: string, params: object, version?: string, capabilities = {}): number => {
+    const meta =
+      version === undefined
+        ? {}
+        : {
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": version,
+              "io.modelcontextprotocol/clientCapabilities": capabilities,
+              "io.modelcontextprotocol/clientInfo": identity,
+            },
+          };
+    input.write(
+      JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params: { ...params, ...meta } }) + "\n",
+    );
+    return id;
+  };
+  const next = async (): Promise<unknown> => {
+    const response = await responses.next();
+    expect(response.done).toBe(false);
+    return JSON.parse(response.value ?? "") as unknown;
+  };
   return {
     execute,
     write,
     log,
-    async request(method: string, params: object, version?: string): Promise<unknown> {
-      const envelope =
-        version === undefined
-          ? {}
-          : {
-              _meta: {
-                "io.modelcontextprotocol/protocolVersion": version,
-                "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": identity,
-              },
-            };
-      input.write(
-        JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params: { ...params, ...envelope } }) +
-          "\n",
-      );
-      const response = await responses.next();
-      expect(response.done).toBe(false);
-      const value: unknown = JSON.parse(response.value ?? "");
-      expect(value).toMatchObject({ jsonrpc: "2.0", id });
+    send,
+    next,
+    reply: (requestId, result): void => {
+      input.write(JSON.stringify({ jsonrpc: "2.0", id: requestId, result }) + "\n");
+    },
+    async request(
+      method: string,
+      params: object,
+      version?: string,
+      capabilities?: object,
+    ): Promise<unknown> {
+      const requestId = send(method, params, version, capabilities);
+      const value = await next();
+      expect(value).toMatchObject({ jsonrpc: "2.0", id: requestId });
       return value;
     },
     initialized(): void {
@@ -168,7 +200,18 @@ it.each([modern, ...legacy])(
           protocol,
         ),
       ).toMatchObject({
-        result: { structuredContent: argumentsValue, content: [{ type: "text" }] },
+        result: {
+          structuredContent: argumentsValue,
+          content: [
+            {
+              type: "text",
+              text:
+                version === modern
+                  ? "Connector operation completed. See the structured result."
+                  : JSON.stringify(argumentsValue),
+            },
+          ],
+        },
       });
       expect(
         await f.request(
@@ -202,7 +245,7 @@ it.each([modern, ...legacy])(
   },
 );
 
-it("refuses unsupported modern and handshake revisions before serving a supported request", async () => {
+it("refuses an unsupported modern revision and negotiates the SDK's legacy fallback", async () => {
   const f = fixture();
   try {
     const unsupported = "2099-01-01";
@@ -216,11 +259,165 @@ it("refuses unsupported modern and handshake revisions before serving a supporte
         capabilities: {},
       }),
     ).toMatchObject({
-      error: { code: -32022, data: { requested: unsupported, supported: [modern, ...legacy] } },
+      result: { protocolVersion: legacy[0] },
     });
-    await negotiate(f, modern);
+    f.initialized();
     expect(f.execute).not.toHaveBeenCalled();
   } finally {
     await f.close();
   }
 });
+
+it("records an invalid argument refusal before the provider runs", async () => {
+  const f = fixture();
+  try {
+    await negotiate(f, modern);
+    await f.request("tools/call", { name: "fixture_read", arguments: {} }, modern);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.log.write).toHaveBeenCalledOnce();
+    expect(f.log.write.mock.calls[0]?.[0]).toMatchObject({
+      op: "mcp.managed.lifecycle",
+      extra: { phase: "failed", reason: "invalid-arguments", dispatched: false },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("returns a deadline refusal while an uncooperative provider is still pending", async () => {
+  const deferred = new Promise<Awaited<ReturnType<ToolHandler>>>(() => undefined);
+  const f = fixture(false, undefined, (): ReturnType<ToolHandler> => deferred);
+  try {
+    await negotiate(f, modern);
+    const response = await f.request(
+      "tools/call",
+      { name: "fixture_read", arguments: { key: "SYN-1" } },
+      modern,
+    );
+    expect(response).toMatchObject({ result: { isError: true } });
+    expect(f.log.write.mock.calls[1]?.[0]).toMatchObject({
+      extra: { reason: "deadline-exceeded" },
+    });
+    expect(f.execute).toHaveBeenCalledOnce();
+  } finally {
+    await f.close();
+  }
+});
+
+const WRITE = { name: "fixture_write", arguments: { key: "SYN-1" } };
+const CONFIRM_CAPABILITY = { elicitation: { form: {} } };
+const ACCEPT = { action: "accept", content: { approve: true } };
+
+function confirmedWrite(effect: () => void): ToolHandler {
+  return async (args, context) => {
+    const key = args.key;
+    if (typeof key !== "string") throw new TypeError("Expected the validated fixture key");
+    const confirmation = await context.confirm({
+      digest: "fixture",
+      message: `Confirm the exact synthetic write to ${key}.`,
+    });
+    if (confirmation.decision !== "accepted" || !confirmation.consume())
+      return { isError: true, data: { key } };
+    effect();
+    return { data: { key } };
+  };
+}
+
+function echoedState(value: unknown): string {
+  const state = (value as { result?: { requestState?: unknown } }).result?.requestState;
+  if (typeof state !== "string") throw new Error("Missing signed confirmation state");
+  return state;
+}
+
+it("binds a modern confirmation to exact arguments and permits a single dispatch", async () => {
+  const effect = vi.fn();
+  const f = fixture(true, confirmedWrite(effect));
+  try {
+    await negotiate(f, modern);
+    const first = await f.request("tools/call", WRITE, modern, CONFIRM_CAPABILITY);
+    expect(first).toMatchObject({
+      result: {
+        resultType: "input_required",
+        inputRequests: {
+          confirm: {
+            method: "elicitation/create",
+            params: { message: "Confirm the exact synthetic write to SYN-1." },
+          },
+        },
+      },
+    });
+    const resume = {
+      ...WRITE,
+      requestState: echoedState(first),
+      inputResponses: { confirm: ACCEPT },
+    };
+    await f.request(
+      "tools/call",
+      { ...resume, arguments: { key: "SYN-2" } },
+      modern,
+      CONFIRM_CAPABILITY,
+    );
+    expect(effect).not.toHaveBeenCalled();
+    expect(await f.request("tools/call", resume, modern, CONFIRM_CAPABILITY)).toMatchObject({
+      result: { isError: false, structuredContent: { key: "SYN-1" } },
+    });
+    expect(await f.request("tools/call", resume, modern, CONFIRM_CAPABILITY)).toMatchObject({
+      result: { isError: true },
+    });
+    expect(effect).toHaveBeenCalledOnce();
+  } finally {
+    await f.close();
+  }
+});
+
+it.each(["2025-11-25", "2025-06-18"])(
+  "relays exact form confirmation through the legacy %s SDK shim",
+  async (version) => {
+    const effect = vi.fn();
+    const f = fixture(true, confirmedWrite(effect));
+    try {
+      await f.request("initialize", {
+        protocolVersion: version,
+        capabilities: CONFIRM_CAPABILITY,
+        clientInfo: identity,
+      });
+      f.initialized();
+      const invocationId = f.send("tools/call", WRITE);
+      const prompt = await f.next();
+      expect(prompt).toMatchObject({
+        method: "elicitation/create",
+        params: { message: "Confirm the exact synthetic write to SYN-1." },
+      });
+      const promptId = (prompt as { id?: unknown }).id;
+      if (typeof promptId !== "number") throw new Error("Missing legacy elicitation request ID");
+      expect(effect).not.toHaveBeenCalled();
+      f.reply(promptId, ACCEPT);
+      expect(await f.next()).toMatchObject({
+        id: invocationId,
+        result: { isError: false, structuredContent: { key: "SYN-1" } },
+      });
+      expect(effect).toHaveBeenCalledOnce();
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+it.each([modern, ...legacy])(
+  "refuses a required signature without client form support on %s",
+  async (version) => {
+    const effect = vi.fn();
+    const f = fixture(true, confirmedWrite(effect));
+    try {
+      await negotiate(f, version);
+      expect(
+        await f.request("tools/call", WRITE, version === modern ? modern : undefined),
+      ).toMatchObject({
+        result: { isError: true },
+      });
+      expect(effect).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  },
+);

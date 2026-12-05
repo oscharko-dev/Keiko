@@ -21,6 +21,13 @@ credential of that model (a configuration saved again keeps every unchanged mode
 A tool-calling proof is never inferred from the record. Activation stays the person's act: Keiko
 never activates a model by itself. Amends ADR-0171 D2.
 
+## Standalone connector distribution (2026-12-02)
+
+The standalone Jira and GitHub MCP servers ship as one shared npm package beside the Keiko product
+bundle. Keiko itself contains both connectors and requires only its own installation. The
+standalone package contains two stdio entry points and uses the same connector implementations.
+The release owner decides how to bootstrap the first npm publication. See [ADR-0186](adr/ADR-0186-standalone-connector-mcp-servers.md).
+
 ## Repository credential relay (2026-11-22)
 
 In every mode a native Coding run reads dependencies from the Maven and npm repositories the person

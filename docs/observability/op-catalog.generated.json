@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ed63955fcfb8beb0aa204f5776288f5c423956f51bd94d4079c2e99a1baf6534",
+    "catalogDigest": "319bd68c5608db028c4bbd7519a797fb45ea07dbfeed218ca593b70c225fa585",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21595,6 +21595,85 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/process-log-sink.ts:118",
         "emitterSites": ["packages/keiko-server/src/process-log-sink.ts:192"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "connector.standalone.lifecycle",
+        "category": "process",
+        "owner": "keiko-connector-mcp",
+        "emitter": "activity.recordStandalone",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "connector": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["jira", "github"]
+          },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "startup",
+              "stdio",
+              "target-admission",
+              "credential-floor",
+              "operation",
+              "mutation",
+              "template"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["ready", "refused", "failed"]
+          },
+          "journalEvent": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["prepared", "replayed", "dispatched", "response", "settled"]
+          },
+          "journalOutcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "none",
+              "not-dispatched",
+              "rejected",
+              "succeeded",
+              "succeeded-unconfirmed",
+              "unknown"
+            ]
+          },
+          "actionDigest": {
+            "type": "string",
+            "dataClass": "digest",
+            "required": false,
+            "maxLength": 64
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["standalone-connector"],
+        "proofIds": ["connector.standalone.lifecycle.line"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:35",
+        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:90"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -56071,6 +56150,27 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "standalone-connector",
+        "requiredProductSurfaces": ["keiko-connector-mcp"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": ["connector.standalone.lifecycle"],
+          "end": [],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["connector.standalone.lifecycle"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["connector.standalone.lifecycle"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["connector.standalone.lifecycle"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "knowledge-citation-editor-target",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -68534,8 +68634,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 427,
-      "completeClassCount": 427,
+      "supportedClassCount": 428,
+      "completeClassCount": 428,
       "completeness": "complete",
       "classes": [
         {
@@ -120986,6 +121086,86 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "standalone-connector",
+          "requirementContract": "standalone-connector",
+          "productSurfaces": ["keiko-connector-mcp"],
+          "lifecycleTransitions": ["state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": ["connector.standalone.lifecycle"],
+            "end": [],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "connector.standalone.lifecycle",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["connector.standalone.lifecycle"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "connector.standalone.lifecycle",
+              "owner": "keiko-connector-mcp",
+              "category": "process",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "actionDigest",
+                  "type": "string",
+                  "dataClass": "digest",
+                  "required": false
+                },
+                {
+                  "name": "connector",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "journalEvent",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "journalOutcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["connector.standalone.lifecycle.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "startup-recovery-failed",
           "requirementContract": "startup-recovery-failed",
           "productSurfaces": ["keiko-cli"],
@@ -127676,7 +127856,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 110,
+    "dynamicCount": 106,
     "unknownCategoryCount": 85,
     "authoritative": false
   },
@@ -128352,6 +128532,12 @@
       "category": "diagnostic",
       "site": "packages/keiko-cli/src/ui.ts:240",
       "package": "keiko-cli"
+    },
+    {
+      "op": "connector.standalone.lifecycle",
+      "category": "process",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:38",
+      "package": "keiko-connector-mcp"
     },
     {
       "op": "github.transport.failed",
@@ -129713,34 +129899,6 @@
       "op": "<dynamic>",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/atlassian/jiraChatApprovalProjects.ts:144",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "<dynamic>",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatMutation.ts:147",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "<dynamic>",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatMutation.ts:279",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "<dynamic>",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatMutation.ts:305",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "<dynamic>",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatMutation.ts:311",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -133860,7 +134018,7 @@
     {
       "op": "jira.mutation-execution-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatMutation.ts:65",
+      "site": "packages/keiko-server/src/atlassian/jiraChatMutation.ts:25",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135690,6 +135848,7 @@
     "coding.jira-pod.catalog-cleanup",
     "coding.runtime.discover",
     "command.terminated",
+    "connector.standalone.lifecycle",
     "consolidation.log.sink-failed",
     "consolidation.summary.fallback",
     "credential.migration",

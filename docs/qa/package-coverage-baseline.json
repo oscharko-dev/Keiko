@@ -29,8 +29,20 @@
         "functions": 94.35
       }
     },
+    "keiko-connector-mcp": {
+      "files": 17,
+      "uncoveredFiles": 4,
+      "uncoveredLines": 173,
+      "totalLines": 467,
+      "coverage": {
+        "lines": 62.96,
+        "statements": 61.96,
+        "branches": 55.1,
+        "functions": 70.86
+      }
+    },
     "keiko-connector-runtime": {
-      "files": 14,
+      "files": 21,
       "uncoveredFiles": 0,
       "uncoveredLines": 37,
       "totalLines": 672,
@@ -42,7 +54,7 @@
       }
     },
     "keiko-connectors": {
-      "files": 405,
+      "files": 407,
       "uncoveredFiles": 5,
       "uncoveredLines": 730,
       "totalLines": 18100,
@@ -138,7 +150,7 @@
       }
     },
     "keiko-mcp": {
-      "files": 14,
+      "files": 19,
       "uncoveredFiles": 0,
       "uncoveredLines": 33,
       "totalLines": 904,

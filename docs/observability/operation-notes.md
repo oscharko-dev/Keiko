@@ -1556,6 +1556,15 @@ paths, URLs and credential values are excluded. A known configuration refusal on
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
 
+## Standalone connector lifecycle
+
+`connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio
+startup, target admission, credential-floor failures, provider operations and template loading.
+Mutation records carry the action digest, journal transition and settled outcome. The
+correlation identifier joins these lines to the shared transport and MCP host diagnostics.
+Standalone state contains its own Activity Log segments. Result bodies, draft text, native
+addresses and credentials are excluded from these events.
+
 ## GitHub connection settings
 
 `github.connection.activity` records list, create, verify, update, delete and retired-credential

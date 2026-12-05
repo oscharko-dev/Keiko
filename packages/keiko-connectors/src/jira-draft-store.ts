@@ -86,6 +86,7 @@ export interface JiraDraftStoreOptions {
   readonly idleTtlMs?: number;
   readonly maxTotalBytes?: number;
   readonly maxDraftsPerOwner?: number;
+  readonly records?: ConnectorDraftRecords;
 }
 
 export const JIRA_DRAFT_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
@@ -93,7 +94,16 @@ export const JIRA_DRAFT_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
 export const JIRA_DRAFT_STORE_MAX_BYTES = 96 * 1024 * 1024;
 export const JIRA_DRAFT_OWNER_DRAFTS_MAX = 8;
 
-type Drafts = Map<string, StagedJiraDraft>;
+/** Storage port for the same draft owners, expiry, bounds and digest checks in either host. */
+export interface ConnectorDraftRecords extends Iterable<readonly [string, StagedJiraDraft]> {
+  readonly size: number;
+  readonly get: (id: string) => StagedJiraDraft | undefined;
+  readonly set: (id: string, value: StagedJiraDraft) => void;
+  readonly has: (id: string) => boolean;
+  readonly delete: (id: string) => boolean;
+  readonly values: () => Iterable<StagedJiraDraft>;
+}
+type Drafts = ConnectorDraftRecords;
 
 /** The exact staged payload and private revisions the approval commits to. */
 export function jiraDraftDigest(
@@ -285,7 +295,7 @@ export function createConnectorDraftStore(
   const maxTotalBytes = options.maxTotalBytes ?? JIRA_DRAFT_STORE_MAX_BYTES;
   const maxDraftBytes = options.maxDraftBytes ?? JIRA_DRAFT_STAGE_BYTES_MAX;
   const perOwner = options.maxDraftsPerOwner ?? JIRA_DRAFT_OWNER_DRAFTS_MAX;
-  const drafts: Drafts = new Map();
+  const drafts: Drafts = options.records ?? new Map();
   const swept = sweeper(drafts, { now, idleTtlMs, maxTotalBytes });
   const peek = (id: string, owner: string): StagedJiraDraft | undefined => {
     const draft = swept().get(id);

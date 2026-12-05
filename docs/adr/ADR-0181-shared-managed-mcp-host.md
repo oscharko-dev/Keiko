@@ -29,6 +29,11 @@ for each protocol exchange. That is request isolation, not a server/process/list
 configuration per Pod. The injected fetch invokes the handler directly and refuses any
 other address or method. The internal `.invalid` URL is never dialed.
 
+[ADR-0186](ADR-0186-standalone-connector-mcp-servers.md) adds stdio in the same SDK-owning
+package. The entry points compose existing providers with validated tool contracts, the SDK's
+protocol negotiation, prompts and skills, and protocol-owned confirmation. Stdio exposes a
+local owner's configured connector profile.
+
 The host-agnostic Jira provider in `keiko-connectors` owns discovery metadata and on-demand
 descriptor compilation ([ADR-0185](ADR-0185-host-agnostic-jira-provider.md)). The server dependency
 graph composes the managed Jira catalog and owns its admitted selections. Concurrent callers
