@@ -3443,17 +3443,40 @@ segment and are refused as `delivery-reserved` in every mode. The reservation re
 whitespace tokens and the words a shell reads, so `git 'push'` and `g''it push` are `git push`.
 
 The reservation is also fail-closed where the shell, not the classifier, builds the word that runs.
-When the executable is not statically known (`$g push`, `$(command -v git) push`, a glob), when Git
-or gh carries a subcommand the shell builds (`git $(echo push)`, `git ${X:-push}`, `git {push,x}`,
-a Git alias set with `-c alias.*` or `GIT_CONFIG_*`), or when a launcher, shell, `eval`, `source`,
-alias or function definition, or a shell fed by a here-string, here-document or pipe (`sh -c`, `eval`,
-`echo … | sh`) carries text that is not statically readable, the command is refused as
-`delivery-reserved` in every mode like the literal operation. Static text handed to `sh -c`, `eval`
-or a here-document is read as commands and judged on its own, and a command whose executable is
-statically something else keeps its ordinary classification whatever its arguments expand to. This
-is a source-text classifier: a script the model writes and then runs, a build tool or an interpreter
-that calls Git itself, and a copy or link of Git under another name are outside it and stay with the
-sandbox and the delivery path.
+A small expansion-aware reader lists every command a text may run (substitutions, sub-shells,
+here-documents, `case` clauses and arithmetic included) and marks the words the shell builds. When the
+executable is not statically known (`$g push`, a glob), when Git or gh carries a subcommand the shell
+builds (`git $(echo push)`, `git ${X:-push}`, `git {push,x}`), or when a launcher, shell, `eval`,
+`trap`, `cmd /c`, `powershell -Command`, a shell fed by a here-string, here-document, pipe or process
+substitution, or a runner that substitutes a placeholder (`xargs -I`, `parallel`) carries text that is
+not statically readable, the command is refused as `delivery-reserved` in every mode like the literal
+operation. A command that carries Git, gh or hub by name among its words after a launcher the policy
+does not know is judged from that word on, so a wrapper never hides the subcommand it launches.
+Programs match without case and without `.exe`, `hub` counts as Git, and the subcommands that perform
+a reserved operation under another name (`bisect`, `subtree`, `svn`, `lfs`, `fetch-pack`, `http-fetch`)
+are reserved with the rest. Git configuration and environment that make Git run a program, resolve
+another subcommand or read another configuration file (`-c alias.*`, `core.fsmonitor`,
+`core.sshCommand`, `diff.external`, `credential.helper`, `include.path`, `url.*.insteadOf`, the
+`GIT_CONFIG_*` forms, `GIT_SSH_COMMAND`, `GIT_PAGER`, `GIT_EXEC_PATH`, ...) are refused beside a Git
+invocation in the same text.
+
+Static text handed to `sh -c`, `eval` or a here-document is read as commands and judged on its own.
+The script of `sh -c` is the first operand after its options (`bash -c -- '…'`). A command whose
+executable is statically something else keeps its ordinary classification whatever its arguments
+expand to: a variable after a statically named program (`timeout "$T" npm test`, `xargs grep "$X"`),
+a dynamic path to `source`, a static option prefix with a dynamic value (`git --git-dir="$GD" log`),
+a script text that only uses a variable (`sh -c "npm run $SCRIPT"`), `$(command -v X)` for a program
+X other than Git, an arithmetic expansion, an array assignment, and an alias or function whose name
+shadows no program and whose body is not itself reserved are ordinary work. A variable where the
+program would be (`sudo $CMD`, `timeout 5 $X`), `eval "$(…)"`, and a shell fed by a pipe or
+redirect stay refused.
+
+A text classifier cannot be complete. It reads what the text says and cannot know what a file, a
+tool or a renamed program does once it runs. The classes that stay outside it, and with the sandbox
+and the delivery path, are scripts and configuration files that the model writes and then uses, build
+tools and interpreters that call Git on their own, and a copy, link or rename of Git under another
+name. Closing one more spelling never makes the class closed; the refusal protects the delivery
+path, it is not a security boundary.
 
 A read or edit path is checked where it physically resolves as well as lexically. The deepest
 existing ancestor is resolved with `realpath`, the containment and sensitive-path rules run again on

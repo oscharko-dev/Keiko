@@ -41,11 +41,17 @@ import {
 } from "./opencodeNativePolicyPlugin.js";
 import { physicalWorkspacePath, workspaceRelative } from "./opencodeNativePaths.js";
 import {
+  ASSIGNMENT_WORD,
   commandTokens,
+  dashedGitSubcommand,
+  GH_OPTIONS_WITH_VALUE,
+  GIT_OPTIONS_WITH_VALUE,
   invocationTokens,
+  isOrdinaryProgram,
   isVettedCommandSegment,
   parseShellProgram,
   pathOptionLeavesWorkspace,
+  programIdentity,
   shellSegments,
   shellWords,
   subcommandOf,
@@ -307,6 +313,13 @@ export const RESERVED_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "fast-import",
   "send-pack",
   "http-push",
+  // Subcommands that run or perform a reserved operation under another name.
+  "bisect",
+  "subtree",
+  "svn",
+  "lfs",
+  "fetch-pack",
+  "http-fetch",
 ]);
 /** The package managers whose `test`, `run` and script shorthands are project checks. */
 const VETTED_PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
@@ -1869,12 +1882,106 @@ function isReadOnlyGitForm(subcommand: string, args: readonly string[]): boolean
   return form?.(args) === true;
 }
 
+/** Configuration keys (any case) that make Git run a program, resolve another subcommand or load a file. */
+const EXECUTING_CONFIG_KEYS: readonly RegExp[] = [
+  /^alias\..+/iu,
+  /^help\.autocorrect$/iu,
+  /^core\.(?:fsmonitor|sshcommand|hookspath|pager|editor|askpass|gitproxy)$/iu,
+  /^sequence\.editor$/iu,
+  /^diff\.external$/iu,
+  /^diff\..+\.(?:textconv|command)$/iu,
+  /^(?:difftool|mergetool)\..+\.(?:cmd|path)$/iu,
+  /^merge\..+\.driver$/iu,
+  /^filter\..+\.(?:clean|smudge|process)$/iu,
+  /^credential(?:\..+)?\.helper$/iu,
+  /^gpg\.program$/iu,
+  /^gpg\..+\.program$/iu,
+  /^pager\..+/iu,
+  /^include\.path$/iu,
+  /^includeif\..+/iu,
+  /^remote\..+\.(?:uploadpack|receivepack)$/iu,
+  /^url\..+\.(?:insteadof|pushinsteadof)$/iu,
+  /^uploadpack\.packobjectshook$/iu,
+  /^(?:browser|man|trailer)\..+\.cmd$/iu,
+  /^web\.browser$/iu,
+];
+
+function configKeyExecutes(assignment: string): boolean {
+  const equals = assignment.indexOf("=");
+  const key = equals < 0 ? assignment : assignment.slice(0, equals);
+  return EXECUTING_CONFIG_KEYS.some((pattern) => pattern.test(key));
+}
+
+/** The `<key>=…` a global option carries: `-c <key>=…`, `--config-env <key>=…` or `--config-env=<key>=…`. */
+function configAssignment(tokens: readonly string[], index: number): string | undefined {
+  const token = tokens[index] ?? "";
+  if (token.startsWith("--config-env=")) return token.slice(13);
+  return token === "-c" || token === "--config-env" ? tokens[index + 1] : undefined;
+}
+
+/** A `-c <key>=…` or `--config-env <key>=…` among Git's global options whose key runs a program. */
+function gitConfigExecutes(tokens: readonly string[]): boolean {
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index] ?? "";
+    if (!token.startsWith("-")) return false;
+    const assignment = configAssignment(tokens, index);
+    if (assignment !== undefined && configKeyExecutes(assignment)) return true;
+    if (GIT_OPTIONS_WITH_VALUE.has(token)) index += 1;
+  }
+  return false;
+}
+
+/** Git options that may precede the subcommand without changing what runs; anything else is risky. */
+const GIT_KNOWN_FLAGS: ReadonlySet<string> = new Set([
+  "--no-pager",
+  "--no-optional-locks",
+  "-P",
+  "-p",
+  "--paginate",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs",
+  "--no-replace-objects",
+  "--no-lazy-fetch",
+  "--no-advice",
+  "--bare",
+  "--version",
+  "--help",
+  "-v",
+  "-h",
+  "--html-path",
+  "--man-path",
+  "--info-path",
+]);
+const GH_KNOWN_FLAGS: ReadonlySet<string> = new Set(["--help", "--version", "-h"]);
+const OPTION_WITH_ATTACHED_VALUE =
+  /^(?:--git-dir|--work-tree|--namespace|--exec-path|--attr-source|--super-prefix|--config-env|--repo|--hostname)=/u;
+
+/**
+ * Fail closed before the subcommand: an option of Git or gh that is on no closed list may take a
+ * value of its own, and then the word after it would be read as the subcommand wrongly.
+ */
+function unknownLeadingOption(tokens: readonly string[], program: "git" | "gh"): boolean {
+  const known = program === "git" ? GIT_KNOWN_FLAGS : GH_KNOWN_FLAGS;
+  const withValue = program === "git" ? GIT_OPTIONS_WITH_VALUE : GH_OPTIONS_WITH_VALUE;
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index] ?? "";
+    if (!token.startsWith("-")) return false;
+    if (withValue.has(token)) index += 1;
+    else if (!known.has(token) && !OPTION_WITH_ATTACHED_VALUE.test(token)) return true;
+  }
+  return false;
+}
+
 function reservedTokens(tokens: readonly string[]): boolean {
   const [program] = tokens;
+  if ((program === "git" || program === "gh") && unknownLeadingOption(tokens, program)) return true;
+  if (program === "git" && gitConfigExecutes(tokens)) return true;
   const subcommand = subcommandOf(tokens);
   if (subcommand === undefined) return false;
   if (program === "gh") return RESERVED_GH_SUBCOMMANDS.has(subcommand);
-  if (program !== "git" || !RESERVED_GIT_SUBCOMMANDS.has(subcommand)) return false;
+  if (program !== "git" || !RESERVED_GIT_SUBCOMMANDS.has(subcommand.toLowerCase())) return false;
   return !isReadOnlyGitForm(subcommand, tokens.slice(tokens.indexOf(subcommand) + 1));
 }
 
@@ -1956,11 +2063,14 @@ const MAX_INDIRECTION = 6;
 const LINE_CONTINUATION = /\\\r?\n/gu;
 const GIT_HINT = /git|\bgh\b|[$`]/iu;
 /** Stand-ins for a word the shell builds: whole as one word, or possibly split into several. */
-const OPAQUE = "";
-const SPLITTING = "";
+const OPAQUE = "\uE000";
+const SPLITTING = "\uE001";
 const GIT_ALIAS_OPTION =
   /(?:^|\s)(?:-c|--config-env)[\s=]?(?:[Aa][Ll][Ii][Aa][Ss]\.|[\uE000\uE001])|(?:^|\s)-c[Aa][Ll][Ii][Aa][Ss]\./u;
 const GIT_CONFIG_ENVIRONMENT = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_|VALUE_)/u;
+/** Git environment that makes Git run a program or read another configuration file. */
+const GIT_EXECUTING_ENVIRONMENT =
+  /^(?:GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_PROXY_COMMAND|GIT_CONFIG|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)\+?=/iu;
 const CONTROL_WORDS = new Set([
   "if",
   "then",
@@ -1973,7 +2083,6 @@ const CONTROL_WORDS = new Set([
   "{",
   "coproc",
 ]);
-const ASSIGNMENT_WORD = /^[A-Za-z_]\w*=/u;
 const SHELL_COMMAND_OPTION = /^-[A-Za-z]*c[A-Za-z]*$/u;
 const STDIN_SCRIPT = /^(?:\/dev\/(?:stdin|fd\/\d+)|\/proc\/self\/fd\/\d+)$/u;
 const FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/u;
@@ -1989,16 +2098,59 @@ interface Launch {
 }
 type ProgramRisk = (words: readonly ShellWord[], launch: Launch) => boolean;
 
+/** The static text before a word's first expansion when it ends in `=` (`--git-dir=`, `color.ui=`). */
+function staticPrefix(word: ShellWord): string {
+  const cut = word.text.search(/[$`]/u);
+  const prefix = cut < 0 ? "" : word.text.slice(0, cut);
+  return prefix.endsWith("=") ? prefix : "";
+}
+
+/**
+ * A word as the classifier reads it once the shell has expanded it. A word that stays one word keeps
+ * its static option prefix (`--git-dir=…`), so only its value is unknown; one that may split into
+ * several is wholly unknown.
+ */
 function placeholder(word: ShellWord): string {
   if (!word.dynamic) return word.text;
-  return word.splits ? SPLITTING : OPAQUE;
+  return word.splits ? SPLITTING : staticPrefix(word) + OPAQUE;
+}
+
+/** A program by name: basename, without case or `.exe`, `hub` as `git`; `/usr/bin/Git.exe` is `git`. */
+function programKey(written: string): string {
+  return programIdentity(written)
+    .toLowerCase()
+    .replace(/\.exe$/u, "");
 }
 
 /** The program a word names by its basename; undefined when the shell decides it at run time. */
 function programName(word: ShellWord): string | undefined {
-  const tail = word.text.slice(word.text.lastIndexOf("/") + 1);
-  if (!word.dynamic) return tail;
-  return /^[\w.+-]+$/u.test(tail) ? tail : undefined;
+  const tail = word.text.slice(
+    Math.max(word.text.lastIndexOf("/"), word.text.lastIndexOf("\\")) + 1,
+  );
+  if (word.dynamic && !/^[\w.+-]+$/u.test(tail)) return undefined;
+  return programKey(tail);
+}
+
+const GIT_FAMILY: ReadonlySet<string> = new Set(["git", "gh"]);
+
+/** A static word that names Git or gh as a program (an option such as `--git-dir=/x/git` does not). */
+function namesGit(word: ShellWord): boolean {
+  return !word.dynamic && !word.text.startsWith("-") && GIT_FAMILY.has(programKey(word.text));
+}
+
+const LOOKUP_SUBSTITUTION =
+  /^(?:\$\(\s*(?:command\s+-v|which|type\s+-p)\s+([\w.+-]+)\s*\)|`\s*(?:command\s+-v|which|type\s+-p)\s+([\w.+-]+)\s*`)$/u;
+
+/**
+ * `$(command -v X)` and `$(which X)` name the program X: read as the static word X, unless X is Git
+ * or gh, which keeps the word dynamic (a path to Git the shell builds is never an ordinary program).
+ */
+function resolveLookup(word: ShellWord): ShellWord {
+  if (!word.dynamic) return word;
+  const match = LOOKUP_SUBSTITUTION.exec(word.text);
+  const name = match?.[1] ?? match?.[2];
+  if (name === undefined || GIT_FAMILY.has(programKey(name))) return word;
+  return { text: name, dynamic: false, splits: false };
 }
 
 function withoutPrefix(words: readonly ShellWord[]): readonly ShellWord[] {
@@ -2008,29 +2160,89 @@ function withoutPrefix(words: readonly ShellWord[]): readonly ShellWord[] {
   return first < 0 ? [] : words.slice(first);
 }
 
+const hasSplitting = (tokens: readonly string[]): boolean =>
+  tokens.some((token) => token.includes(SPLITTING));
+
 /** Git or gh whose subcommand, or a word before it, the shell decides at run time. */
 function gitRisk(name: string, words: readonly ShellWord[], launch: Launch): boolean {
   const tokens = [name, ...words.slice(1).map(placeholder)];
   if (GIT_ALIAS_OPTION.test(tokens.join(" "))) return true;
   const subcommand = subcommandOf(tokens);
-  if (subcommand === undefined) return launch.openEnded || tokens.includes(SPLITTING);
-  if (subcommand === OPAQUE || subcommand === SPLITTING) return true;
-  if (tokens.slice(0, tokens.lastIndexOf(subcommand)).includes(SPLITTING)) return true;
+  if (subcommand === undefined) return launch.openEnded || hasSplitting(tokens);
+  if (subcommand.includes(OPAQUE) || subcommand.includes(SPLITTING)) return true;
+  if (hasSplitting(tokens.slice(0, tokens.lastIndexOf(subcommand)))) return true;
   return reservedTokens(tokens);
+}
+
+/** Options of a shell that take a separate value, so the value is never the script. */
+const SHELL_VALUE_OPTIONS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
+
+/** The script of `sh -c`: the first operand after the options that follow `-c` (`--` ends them). */
+function shellScript(args: readonly ShellWord[], from: number): ShellWord | undefined {
+  for (let index = from; index < args.length; index += 1) {
+    const word = args[index];
+    if (word === undefined) break;
+    if (word.dynamic || !/^[-+]./u.test(word.text)) return word;
+    if (word.text === "--") return args[index + 1];
+    if (SHELL_VALUE_OPTIONS.has(word.text)) index += 1;
+  }
+  return undefined;
+}
+
+/**
+ * The script text a shell is given. A word the invoking shell builds is read as the text it was
+ * written as, its expansions standing for words of the script; a script that is missing here
+ * arrives on standard input after an `xargs`.
+ */
+function scriptRisk(script: ShellWord | undefined, launch: Launch): boolean {
+  if (script === undefined) return launch.openEnded;
+  return textRisk(script.text, launch.depth);
 }
 
 function shellRisk(words: readonly ShellWord[], launch: Launch): boolean {
   const args = words.slice(1);
+  if (args.some((word) => word.dynamic && word.text.startsWith("<("))) return true;
   const option = args.findIndex((word) => !word.dynamic && SHELL_COMMAND_OPTION.test(word.text));
-  if (option >= 0) {
-    const script = args[option + 1];
-    return script !== undefined && (script.dynamic || textRisk(script.text, launch.depth));
-  }
+  if (option >= 0) return scriptRisk(shellScript(args, option + 1), launch);
   const readsStdin =
     args.some((word) => !word.dynamic && word.text === "-s") ||
     !args.some((word) => word.dynamic || !word.text.startsWith("-"));
   if (!readsStdin) return false;
   return launch.stdin === undefined || textRisk(launch.stdin, launch.depth);
+}
+
+/** `trap '<script>' SIGNAL…`: the first operand after the options is a script the shell runs later. */
+function trapRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const script = words.slice(1).find((word) => word.dynamic || !word.text.startsWith("-"));
+  return script !== undefined && textRisk(script.text, launch.depth);
+}
+
+/** `cmd /c <command line>`: everything after the switch is the command line. */
+function cmdRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const index = words.findIndex(
+    (word, at) => at > 0 && !word.dynamic && /^\/[ck]$/iu.test(word.text),
+  );
+  if (index < 0) return false;
+  return textRisk(
+    words
+      .slice(index + 1)
+      .map((word) => word.text)
+      .join(" "),
+    launch.depth,
+  );
+}
+
+const POWERSHELL_ENCODED = /^-e(?:c|nc|ncodedcommand)?$/iu;
+
+/** `powershell -Command <text>` and `pwsh <text>`: the operands are command text; an encoded one is opaque. */
+function powershellRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const args = words.slice(1);
+  if (args.some((word) => !word.dynamic && POWERSHELL_ENCODED.test(word.text))) return true;
+  const script = args
+    .filter((word) => word.dynamic || !word.text.startsWith("-"))
+    .map((word) => word.text)
+    .join(" ");
+  return textRisk(script, launch.depth);
 }
 
 function evalRisk(words: readonly ShellWord[], launch: Launch): boolean {
@@ -2041,10 +2253,15 @@ function evalRisk(words: readonly ShellWord[], launch: Launch): boolean {
   );
 }
 
+/**
+ * `source FILE`: a path the shell builds is no more opaque than a static one, so only the places
+ * the script text itself can come from are read: a process substitution, or standard input.
+ */
 function sourceRisk(words: readonly ShellWord[], launch: Launch): boolean {
   const [, file] = words;
   if (file === undefined) return false;
-  if (file.dynamic) return true;
+  if (file.dynamic && file.text.startsWith("<(")) return true;
+  if (file.dynamic) return launch.stdin !== undefined && textRisk(launch.stdin, launch.depth);
   if (!STDIN_SCRIPT.test(file.text)) return false;
   return launch.stdin === undefined || textRisk(launch.stdin, launch.depth);
 }
@@ -2063,33 +2280,95 @@ function isLaunched(name: string | undefined): boolean {
   );
 }
 
-function dynamicMayBeCommand(word: ShellWord, named: boolean, failClosed: boolean): boolean {
-  return failClosed || (!named && !ASSIGNMENT_WORD.test(word.text));
+interface LauncherSpec {
+  /** Options that take a separate value: the value is never read as the program. */
+  readonly valueOptions: ReadonlySet<string>;
+  /** Leading operands that are not the program (`timeout 5 …`, `flock file …`). */
+  readonly operands: number;
+}
+
+const optionWords = (list: string): ReadonlySet<string> =>
+  new Set(list.split(/\s+/u).filter((entry) => entry.length > 0));
+const runnerSpec = (valueOptions: string, operands = 0): LauncherSpec => ({
+  valueOptions: optionWords(valueOptions),
+  operands,
+});
+
+const WRAPPER_SPEC: LauncherSpec = { valueOptions: WRAPPER_OPTIONS_WITH_VALUE, operands: 0 };
+/** Runners with their own options that take a value, so the value is not mistaken for the program. */
+const RUNNER_SPECS: Readonly<Record<string, LauncherSpec>> = {
+  xargs: runnerSpec(
+    `-a --arg-file -d --delimiter -E --eof -I -J -L -n --max-args -P --max-procs -R -S -s
+     --max-chars --max-lines --process-slot-var`,
+  ),
+  parallel: runnerSpec("-j --jobs -N -n -a --arg-file -L -S -I -d --colsep -C"),
+  timeout: runnerSpec("-s --signal -k --kill-after", 1),
+  watch: runnerSpec("-n --interval"),
+  setsid: runnerSpec(""),
+  stdbuf: runnerSpec("-i --input -o --output -e --error"),
+  ionice: runnerSpec("-c --class -n --classdata -p --pid -P --pgid -u --uid"),
+  chrt: runnerSpec("-p"),
+  taskset: runnerSpec("-c --cpu-list"),
+  flock: runnerSpec("-w --timeout -E --conflict-exit-code", 1),
+  strace: runnerSpec("-e -o --output -p -s -u -E -a -O -P"),
+  sudo: runnerSpec(
+    `-u --user -g --group -h --host -p --prompt -C --close-from -D --chdir -R --chroot
+     -T --command-timeout -U --other-user -r --role -t --type`,
+  ),
+  doas: runnerSpec("-u -C"),
+  wsl: runnerSpec("-d --distribution -u --user --cd"),
+};
+
+const PROGRAM_LIKE = /^[A-Za-z_./~][\w.+/~-]*$/u;
+const EXPANSION_TEXT = /\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z_]\w*|\$[@*#?$!0-9-]/gu;
+
+/** `NAME=value`, also when the shell builds it as one word: a runner reads it as an assignment. */
+function assignmentLike(word: ShellWord): boolean {
+  if (ASSIGNMENT_WORD.test(word.text)) return true;
+  return word.dynamic && !word.splits && word.text.replaceAll(EXPANSION_TEXT, "").includes("=");
+}
+
+interface Scan {
+  /** A static program has been named: the words after it are its own arguments. */
+  named: boolean;
+  operands: number;
+}
+
+function operandVerdict(word: ShellWord, scan: Scan): "risk" | "launched" | "next" {
+  if (!word.dynamic && isLaunched(programName(word))) return "launched";
+  if (scan.operands > 0) {
+    scan.operands -= 1;
+    return "next";
+  }
+  if (word.dynamic) return scan.named ? "next" : "risk";
+  scan.named ||= PROGRAM_LIKE.test(word.text);
+  return "next";
 }
 
 /**
  * A program that runs another command given in its own arguments. The scan stops at the first
  * argument that names Git or a program with a risk of its own, which then judges the rest. A word
- * the shell builds before that point may be the command; a runner that takes its command from
- * anywhere (`failClosed`) treats every such word that way.
+ * the shell builds before a program is named may be the command itself; once a static program is
+ * named, the words after it are that program's own arguments.
  */
-function launcherRisk(words: readonly ShellWord[], launch: Launch, failClosed: boolean): boolean {
-  let named = false;
+function launcherRisk(words: readonly ShellWord[], launch: Launch, spec: LauncherSpec): boolean {
+  const scan: Scan = { named: false, operands: spec.operands };
   for (let index = 1; index < words.length; index += 1) {
     const word = words[index];
     if (word === undefined) break;
-    if (word.dynamic) {
-      if (dynamicMayBeCommand(word, named, failClosed)) return true;
-    } else if (word.text.startsWith("-")) {
-      index += WRAPPER_OPTIONS_WITH_VALUE.has(word.text) ? 1 : 0;
-    } else if (!ASSIGNMENT_WORD.test(word.text)) {
-      if (isLaunched(programName(word)))
+    if (!word.dynamic && word.text.startsWith("-"))
+      index += spec.valueOptions.has(word.text) ? 1 : 0;
+    else if (!assignmentLike(word)) {
+      const verdict = operandVerdict(word, scan);
+      if (verdict === "risk") return true;
+      if (verdict === "launched")
         return invocationRisk(words.slice(index), { ...launch, depth: launch.depth + 1 });
-      named = true;
     }
   }
   return false;
 }
+
+const wrapperRisk: ProgramRisk = (words, launch) => launcherRisk(words, launch, WRAPPER_SPEC);
 
 function envRisk(words: readonly ShellWord[], launch: Launch): boolean {
   const index = words.findIndex(
@@ -2101,37 +2380,156 @@ function envRisk(words: readonly ShellWord[], launch: Launch): boolean {
     const script = attached === "" ? words[index + 1] : { ...split, text: attached };
     if (script === undefined || script.dynamic || textRisk(script.text, launch.depth)) return true;
   }
-  return launcherRisk(words, launch, false);
+  return wrapperRisk(words, launch);
 }
 
 function commandBuiltinRisk(words: readonly ShellWord[], launch: Launch): boolean {
   if (words.some((word) => !word.dynamic && COMMAND_LOOKUP_OPTION.test(word.text))) return false;
-  return launcherRisk(words, launch, false);
+  return wrapperRisk(words, launch);
 }
 
 function packageRunnerRisk(words: readonly ShellWord[], launch: Launch): boolean {
   const [, subcommand] = words;
   if (subcommand === undefined || subcommand.dynamic) return false;
   return PACKAGE_RUNNER_SUBCOMMANDS.has(subcommand.text)
-    ? launcherRisk(words.slice(1), launch, false)
+    ? launcherRisk(words.slice(1), launch, WRAPPER_SPEC)
     : false;
 }
 
-const always: ProgramRisk = () => true;
-const wrapperRisk: ProgramRisk = (words, launch) => launcherRisk(words, launch, false);
-const runnerRisk: ProgramRisk = (words, launch) => launcherRisk(words, launch, true);
-const stdinRunnerRisk: ProgramRisk = (words, launch) =>
-  launcherRisk(words, { ...launch, openEnded: true }, true);
+// ---------------------------------------------------------------------------------------------
+// Replacement runners: `xargs -I{} git {}`, `parallel git {}`
+// ---------------------------------------------------------------------------------------------
+
+const REPLACE_OPTION = /^(?:-I(.+)|-i(.*)|--replace(?:=(.*))?)$/u;
+const PARALLEL_PLACEHOLDER = /\{[\w./#%+-]*\}/gu;
+/** What a replacement placeholder stands for in the text the runner launches: any word at all. */
+const REPLACED = "$_";
+
+interface Replacement {
+  readonly marker: string;
+  /** The option words (and a separate value) the runner consumes itself. */
+  readonly drop: ReadonlySet<number>;
+}
+
+function separateReplacement(words: readonly ShellWord[], index: number): Replacement | undefined {
+  const value = words[index + 1];
+  if (value === undefined || value.dynamic) return undefined;
+  return { marker: value.text, drop: new Set([index, index + 1]) };
+}
+
+function replacementOption(words: readonly ShellWord[], index: number): Replacement | undefined {
+  const word = words[index];
+  if (word === undefined || word.dynamic) return undefined;
+  if (word.text === "-I" || word.text === "-J") return separateReplacement(words, index);
+  const match = REPLACE_OPTION.exec(word.text);
+  if (match === null) return undefined;
+  const marker = match[1] ?? match[2] ?? match[3] ?? "";
+  return { marker: marker === "" ? "{}" : marker, drop: new Set([index]) };
+}
+
+/** The replacement option among the runner's own options (they end at the command). */
+function findReplacement(
+  words: readonly ShellWord[],
+  valueOptions: ReadonlySet<string>,
+): Replacement | undefined {
+  for (let index = 1; index < words.length; index += 1) {
+    const word = words[index];
+    if (word === undefined || word.dynamic || !word.text.startsWith("-")) return undefined;
+    const found = replacementOption(words, index);
+    if (found !== undefined) return found;
+    if (valueOptions.has(word.text)) index += 1;
+  }
+  return undefined;
+}
+
+function replacedWord(word: ShellWord, replaced: string): ShellWord {
+  return word.dynamic || replaced === word.text
+    ? word
+    : { text: replaced, dynamic: true, splits: true };
+}
+
+/** The words a replacement runner launches, each word holding its placeholder made dynamic. */
+function replacementWords(words: readonly ShellWord[], name: string): readonly ShellWord[] {
+  if (name === "parallel") {
+    const cut = words.findIndex(
+      (word, index) => index > 0 && !word.dynamic && word.text.startsWith(":::"),
+    );
+    return (cut < 0 ? words : words.slice(0, cut)).map((word, index) =>
+      index === 0 ? word : replacedWord(word, word.text.replaceAll(PARALLEL_PLACEHOLDER, REPLACED)),
+    );
+  }
+  const found = findReplacement(words, RUNNER_SPECS[name]?.valueOptions ?? NO_VALUE_OPTIONS);
+  if (found === undefined) return words;
+  return words
+    .filter((_word, index) => !found.drop.has(index))
+    .map((word, index) =>
+      index === 0 ? word : replacedWord(word, word.text.replaceAll(found.marker, REPLACED)),
+    );
+}
+
+const NO_VALUE_OPTIONS: ReadonlySet<string> = new Set();
+
+/** Runners whose arguments continue on standard input or after `:::`: a missing subcommand may arrive there. */
+function stdinRunner(name: string): ProgramRisk {
+  const spec = RUNNER_SPECS[name] ?? runnerSpec("");
+  return (words, launch) =>
+    launcherRisk(replacementWords(words, name), { ...launch, openEnded: true }, spec);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Definitions: aliases and functions
+// ---------------------------------------------------------------------------------------------
+
+/** A definition of a name the policy reads by (Git, gh, a launcher, a shell) changes what it runs. */
+function shadowsProgram(name: ShellWord | undefined): boolean {
+  return name === undefined || name.dynamic || isLaunched(programKey(name.text));
+}
+
+function aliasValueRisk(value: string, depth: number): boolean {
+  if (textRisk(value, depth)) return true;
+  const [first] = parseShellProgram(value).commands[0]?.words ?? [];
+  return first !== undefined && (first.dynamic || isLaunched(programName(first)));
+}
+
+/** `alias NAME=VALUE`: refused when NAME shadows a program or VALUE starts with Git or a launcher. */
+function aliasRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  return words.slice(1).some((word) => {
+    if (!word.dynamic && word.text.startsWith("-")) return false;
+    const equals = word.text.indexOf("=");
+    const name = equals < 0 ? word.text : word.text.slice(0, equals);
+    if (/[$`]/u.test(name) || isLaunched(programKey(name))) return true;
+    return equals >= 0 && aliasValueRisk(word.text.slice(equals + 1), launch.depth);
+  });
+}
+
+/** `function NAME …`: refused when NAME shadows a program or the body itself is reserved. */
+function functionRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const [, name, ...body] = words;
+  return shadowsProgram(name) || wordsRisk(body, launch);
+}
+
+/** `NAME() …`: the same rule for the definition form (the body follows in the same command). */
+function definitionRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const [name, ...body] = words;
+  return shadowsProgram(name) || wordsRisk(body, launch);
+}
+
+const stdinRunnerNames = ["xargs", "parallel"];
+const launcherNames = Object.keys(RUNNER_SPECS).filter((name) => !stdinRunnerNames.includes(name));
 
 const PROGRAM_RISKS: Readonly<Record<string, ProgramRisk>> = Object.freeze({
-  alias: always,
-  function: always,
+  alias: aliasRisk,
+  function: functionRisk,
   eval: evalRisk,
   source: sourceRisk,
   ".": sourceRisk,
   find: findRisk,
   env: envRisk,
   command: commandBuiltinRisk,
+  trap: trapRisk,
+  cmd: cmdRisk,
+  powershell: powershellRisk,
+  pwsh: powershellRisk,
   ...Object.fromEntries(
     ["exec", "nice", "nohup", "time", "builtin", "npx", "bunx", "pnpx"].map((name) => [
       name,
@@ -2144,21 +2542,13 @@ const PROGRAM_RISKS: Readonly<Record<string, ProgramRisk>> = Object.freeze({
     ),
   ),
   ...Object.fromEntries(
-    [
-      "timeout",
-      "watch",
-      "setsid",
-      "stdbuf",
-      "ionice",
-      "chrt",
-      "taskset",
-      "flock",
-      "strace",
-      "sudo",
-      "doas",
-    ].map((name) => [name, runnerRisk]),
+    launcherNames.map((name) => [
+      name,
+      (words: readonly ShellWord[], launch: Launch): boolean =>
+        launcherRisk(words, launch, RUNNER_SPECS[name] ?? WRAPPER_SPEC),
+    ]),
   ),
-  ...Object.fromEntries(["xargs", "parallel"].map((name) => [name, stdinRunnerRisk])),
+  ...Object.fromEntries(stdinRunnerNames.map((name) => [name, stdinRunner(name)])),
   ...Object.fromEntries([...VETTED_PACKAGE_MANAGERS].map((name) => [name, packageRunnerRisk])),
 });
 
@@ -2172,23 +2562,104 @@ function invocationRisk(words: readonly ShellWord[], launch: Launch): boolean {
   return Object.hasOwn(PROGRAM_RISKS, name) && PROGRAM_RISKS[name]?.(words, launch) === true;
 }
 
-function commandRisk(command: ShellCommand, depth: number): boolean {
-  const { words } = command;
-  if (command.definition || words.some((word) => GIT_CONFIG_ENVIRONMENT.test(word.text)))
-    return true;
-  const launch = { depth, openEnded: false, stdin: command.stdin };
-  const effective = withoutPrefix(words);
+/** Programs that read their words as data: Git named among them is an argument, not a command. */
+const DATA_PROGRAMS = optionWords(`
+  printf cp mv rm mkdir touch ln chmod chown test [ [[ true false sleep export declare typeset
+  local readonly unset set shift read type whereis man open tee sed awk tar zip unzip less more
+  vim vi nano code
+`);
+
+/**
+ * Any other program, a launcher the policy does not know (`caffeinate git push`, `xcrun git push`),
+ * that carries Git by name among its words: Git's own reading of the words from there on decides.
+ * A quoted mention is one word that does not name Git, and the programs above read their words as
+ * data, so neither counts.
+ */
+function strayGitRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const [head] = words;
+  if (head === undefined) return false;
+  const name = programName(head);
+  if (
+    name !== undefined &&
+    (isLaunched(name) || isOrdinaryProgram(name) || DATA_PROGRAMS.has(name))
+  )
+    return false;
+  const index = words.findIndex(
+    (word, at) =>
+      at > 0 && (namesGit(word) || (!word.dynamic && dashedGitSubcommand(word.text) !== undefined)),
+  );
+  const found = words[index];
+  if (found === undefined) return false;
+  const rest = expandDashedGit(words.slice(index));
+  return gitRisk(programKey(rest[0]?.text ?? "git"), rest, launch);
+}
+
+/** `git-push origin x` as the words `git push origin x`. */
+function expandDashedGit(words: readonly ShellWord[]): readonly ShellWord[] {
+  const [head, ...rest] = words;
+  const dashed = head === undefined || head.dynamic ? undefined : dashedGitSubcommand(head.text);
+  if (dashed === undefined) return words;
+  return [
+    { text: "git", dynamic: false, splits: false },
+    { text: dashed, dynamic: false, splits: false },
+    ...rest,
+  ];
+}
+
+function wordsRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const effective = expandDashedGit(withoutPrefix(words).map(resolveLookup));
   return (
     reservedInvocation(invocationTokens(words.map(placeholder))) ||
-    invocationRisk(effective, launch)
+    invocationRisk(effective, launch) ||
+    strayGitRisk(effective, launch)
   );
+}
+
+function commandRisk(command: ShellCommand, depth: number): boolean {
+  const { words } = command;
+  if (words.some((word) => GIT_CONFIG_ENVIRONMENT.test(word.text))) return true;
+  const launch = { depth, openEnded: false, stdin: command.stdin };
+  return command.definition ? definitionRisk(words, launch) : wordsRisk(words, launch);
+}
+
+/** Whether a command carries Git by name, or starts with a word the shell builds. */
+function mentionsGit(command: ShellCommand): boolean {
+  const [head] = withoutPrefix(command.words);
+  return head?.dynamic === true || command.words.some(namesGit);
+}
+
+/**
+ * Environment that makes Git run a program or read another configuration file (`GIT_SSH_COMMAND`,
+ * `GIT_CONFIG_GLOBAL`, `GIT_EXEC_PATH`, …) set in the same text as a Git invocation, as a prefix or
+ * through `export`.
+ */
+function gitEnvironmentRisk(commands: readonly ShellCommand[]): boolean {
+  return (
+    commands.some((command) =>
+      command.words.some((word) => GIT_EXECUTING_ENVIRONMENT.test(word.text)),
+    ) && commands.some(mentionsGit)
+  );
+}
+
+/**
+ * The readings of a text. The reader joins a backslash-newline like a line continuation, except in
+ * a comment, where it ends the comment: a text that has both is read without joining as well.
+ */
+function readingsOf(text: string): readonly string[] {
+  const joined = text.replaceAll(LINE_CONTINUATION, "");
+  return joined !== text && text.includes("#") ? [joined, text] : [joined];
+}
+
+function readingRisk(reading: string, depth: number): boolean {
+  const program = parseShellProgram(reading);
+  if (program.commands.some((command) => commandRisk(command, depth + 1))) return true;
+  if (gitEnvironmentRisk(program.commands)) return true;
+  return !program.complete && GIT_HINT.test(reading);
 }
 
 function textRisk(text: string, depth: number): boolean {
   if (depth >= MAX_INDIRECTION) return true;
-  const program = parseShellProgram(text.replaceAll(LINE_CONTINUATION, ""));
-  if (program.commands.some((command) => commandRisk(command, depth + 1))) return true;
-  return !program.complete && GIT_HINT.test(text);
+  return readingsOf(text).some((reading) => readingRisk(reading, depth));
 }
 
 /** Whether the shell could run Git or gh for this text although no literal reserved word shows. */

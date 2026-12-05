@@ -49,6 +49,39 @@ const INDIRECT: readonly Spelling[] = [
   (op): string => `xargs git $(echo ${op})`,
   (op): string => `git ${op.slice(0, 1)}\\\n${op.slice(1)} origin HEAD`,
 ];
+/**
+ * Spellings that exploit how the text is read rather than how a word is built: an assignment prefix
+ * with `+=`, a comment that ends at a backslash-newline, a `case` inside a substitution, a shift
+ * inside arithmetic, replacement runners, launchers the policy does not know and program names
+ * written in another case or with an extension. The operation is static, with arguments, so even the
+ * operations that have a read-only form are written as their reserved form.
+ */
+const READING: readonly Spelling[] = [
+  (op): string => `A+=b git ${op} origin HEAD`,
+  (op): string => `a[1]=b env git ${op} origin HEAD`,
+  (op): string => `echo a #\\\ngit $(echo ${op})`,
+  (op): string => `echo $(case a in a) git $(echo ${op});; esac)`,
+  (op): string => `echo $(case $x in (a|b) echo hi;; *) git ${op} origin HEAD;; esac)`,
+  (op): string => `echo $((1<<X))\ngit $(echo ${op})\nX`,
+  (op): string => `echo ${op} | xargs -I{} git {}`,
+  (op): string => `echo ${op} | xargs -i git {} origin HEAD`,
+  (op): string => `parallel git {} ::: ${op}`,
+  (op): string => `bash -c -- 'git ${op} origin HEAD'`,
+  (op): string => `sh -c -e "git \${V:-${op}}"`,
+  (op): string => `caffeinate git ${op} origin HEAD`,
+  (op): string => `xcrun /usr/bin/git ${op} origin HEAD`,
+  (op): string => `hub ${op} origin HEAD`,
+  (op): string => `GIT.EXE ${op} origin HEAD`,
+  (op): string => `trap 'git ${op} origin HEAD' EXIT`,
+  (op): string => `cmd /c git ${op} origin HEAD`,
+  (op): string => `bash <(echo git ${op} origin HEAD)`,
+];
+const FAMILIES = {
+  substitution: SUBSTITUTION,
+  variable: VARIABLE,
+  indirect: INDIRECT,
+  reading: READING,
+} as const;
 const CHAINS: readonly string[] = [
   "",
   "npm test && ",
@@ -83,15 +116,14 @@ describe("reserved Git behind shell expansion (property)", () => {
   it("never classifies an obfuscated reserved operation as an allowed workspace command", async () => {
     const name = "reserved Git behind shell expansion is always refused";
     const settings = propertySettings({ name });
-    const reached = { substitution: 0, variable: 0, indirect: 0, chained: 0 };
+    const reached = { substitution: 0, variable: 0, indirect: 0, reading: 0, chained: 0 };
     await checkProperty({
       name,
       runs: settings.runs,
       seed: settings.seed,
       generate: (random) => {
-        const family = random.pick(["substitution", "variable", "indirect"] as const);
-        const spellings =
-          family === "substitution" ? SUBSTITUTION : family === "variable" ? VARIABLE : INDIRECT;
+        const family = random.pick(["substitution", "variable", "indirect", "reading"] as const);
+        const spellings = FAMILIES[family];
         return {
           family,
           mode: random.pick(MODES),
@@ -101,8 +133,7 @@ describe("reserved Git behind shell expansion (property)", () => {
         };
       },
       property: ({ family, mode, operation, spelling, chain }) => {
-        const spellings =
-          family === "substitution" ? SUBSTITUTION : family === "variable" ? VARIABLE : INDIRECT;
+        const spellings = FAMILIES[family];
         const build = spellings[spelling];
         if (build === undefined) throw new Error("spelling index out of range");
         const closer = chain.startsWith("if") ? "; fi" : chain.startsWith("for") ? "; done" : "";
@@ -123,6 +154,49 @@ describe("reserved Git behind shell expansion (property)", () => {
       });
   });
 
+  it("refuses a reserved operation behind an option, a dashed built-in or a gh option", async () => {
+    const name = "reserved operation behind a leading option is always refused";
+    const settings = propertySettings({ name });
+    const shapes: readonly Spelling[] = [
+      (op): string => `git --attr-source x ${op} origin HEAD`,
+      (op): string => `git --attr-source=x ${op} origin HEAD`,
+      (op): string => `git --git-dir=.git --work-tree=. ${op} origin HEAD`,
+      (op): string => `git --future-option v ${op} origin HEAD`,
+      (op): string => `/usr/lib/git-core/git-${op} origin HEAD`,
+      (op): string => `git-${op} origin HEAD`,
+      (): string => "gh -R x/y pr merge 1",
+      (): string => "gh --repo x/y release create v1",
+      (): string => "gh --hostname h api repos/x/y -X DELETE",
+    ];
+    const reached = shapes.map(() => 0);
+    await checkProperty({
+      name,
+      runs: settings.runs,
+      seed: settings.seed,
+      generate: (random) => ({
+        mode: random.pick(MODES),
+        operation: random.pick(OPERATIONS),
+        shape: random.integer(0, shapes.length - 1),
+      }),
+      property: ({ mode, operation, shape }) => {
+        const build = shapes[shape];
+        if (build === undefined) throw new Error("shape index out of range");
+        const command = build(operation);
+        expect(effectOf(mode, command), command).toBe("deny:delivery-reserved");
+        reached[shape] = (reached[shape] ?? 0) + 1;
+      },
+    });
+    reached.forEach((count, shape) => {
+      assertFrequencyFloor({
+        what: `leading-option shape ${String(shape)}`,
+        count,
+        runs: settings.runs,
+        share: 0.4 / shapes.length,
+        validatedRuns: 200,
+      });
+    });
+  });
+
   it("keeps ordinary commands with expansions outside the refusal", async () => {
     await checkProperty({
       name: "ordinary expansions are not delivery-reserved",
@@ -140,6 +214,13 @@ describe("reserved Git behind shell expansion (property)", () => {
           "sh -c 'npm test'",
           "npm test",
           "git status",
+          "echo $((1<<3))\nnpm test",
+          'n=$(( (1+2)*3 )); echo "$n"',
+          'git --git-dir="$GD" log',
+          'timeout "$T" npm test',
+          'sh -c "npm run $SCRIPT"',
+          "f() { echo hi; }; f",
+          'grep "git push" README.md',
         ]),
       }),
       property: ({ mode, command }) => {
