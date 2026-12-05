@@ -66,7 +66,7 @@ function scopedTransport(
       (context): Read =>
       async (request) => {
         if (!context.beforeEffect()) return { kind: "stale-connection" };
-        return requestGatewayGitHubRead(
+        return await requestGatewayGitHubRead(
           callOptions(source, context, context.beforeEffect),
           target,
           request,
@@ -82,7 +82,11 @@ function scopedTransport(
           !config.scope.repositories.some(({ id }) => id === request.repositoryId)
         )
           return { kind: "cancelled", notDispatched: true };
-        return requestGatewayGitHubWrite(callOptions(source, context, current), target, request);
+        return await requestGatewayGitHubWrite(
+          callOptions(source, context, current),
+          target,
+          request,
+        );
       },
   };
 }

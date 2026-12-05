@@ -193,8 +193,8 @@ async function executeJiraWrite(
   if (previous === "unavailable") return jiraMutationToolResult("pending", "unavailable");
   if (previous === "conflict") return jiraMutationToolResult("not-dispatched", "conflict");
   if (previous === "replay")
-    return executeJournaledJiraMutation({ ...base, beforeMutation: () => false });
-  return executeFreshJiraWrite(write, base, config, call);
+    return await executeJournaledJiraMutation({ ...base, beforeMutation: () => false });
+  return await executeFreshJiraWrite(write, base, config, call);
 }
 
 async function executeFreshJiraWrite(
