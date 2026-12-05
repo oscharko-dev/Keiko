@@ -60,7 +60,7 @@ function lookupTurn(messages, scenarios) {
   return { messages: messages.slice(index + 1), scenario: scenarios.get(messages[index]?.content) };
 }
 
-function toolCall(name, args, index) {
+export function toolCall(name, args, index) {
   return {
     role: "assistant",
     content: null,
@@ -131,28 +131,29 @@ function sendCompletion(res, body, message) {
   res.end("data: [DONE]\n\n");
 }
 
-async function reply(req, res, scenarios, token, observations) {
+async function reply(req, res, respond, token, observations) {
   if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
     res.writeHead(404);
     res.end();
     return;
   }
   const body = await parseRequest(req, Array.isArray(token) ? token : [token]);
-  const message = scriptedReply(body, scenarios, observations.calls);
+  const message = await respond(body, observations.calls);
   sendCompletion(res, body, message);
 }
 
-async function configAt(port, verifyToolCalling) {
+async function configAt(port, verifyToolCalling, nativeWorkbench) {
   const provider = {
     modelId: BROWSER_MODEL_ID,
     baseUrl: `http://127.0.0.1:${String(port)}/v1`,
     apiKey: "fixture".repeat(4),
-    timeoutMs: 15_000,
+    timeoutMs: nativeWorkbench ? 120_000 : 15_000,
     maxRetries: 0,
     retryBaseDelayMs: 1,
   };
   const capability = {
     ...createDefaultChatCapability(provider.modelId),
+    ...(nativeWorkbench ? { preferredUseCases: ["Chat", "Coding"] } : {}),
     toolCalling: verifyToolCalling,
     streaming: true,
     structuredOutput: true,
@@ -182,9 +183,23 @@ export async function withScriptedBrowserModel(
   run,
   { verifyToolCalling = true } = {},
 ) {
+  return withLoopbackModel(
+    (body, calls) => scriptedReply(body, scenarios, calls),
+    token,
+    run,
+    verifyToolCalling,
+    false,
+  );
+}
+
+export function withWorkbenchLabModel(respond, credentials, run) {
+  return withLoopbackModel(respond, credentials, run, true, true);
+}
+
+async function withLoopbackModel(respond, token, run, verifyToolCalling, nativeWorkbench) {
   const observations = { calls: [], failures: 0 };
   const server = createServer((req, res) => {
-    void reply(req, res, scenarios, token, observations).catch(() => {
+    void reply(req, res, respond, token, observations).catch(() => {
       observations.failures += 1;
       res.writeHead(500);
       res.end();
@@ -194,7 +209,7 @@ export async function withScriptedBrowserModel(
   server.listen(0, "127.0.0.1");
   try {
     await ready;
-    const raw = await configAt(server.address().port, verifyToolCalling);
+    const raw = await configAt(server.address().port, verifyToolCalling, nativeWorkbench);
     return await run(raw, observations);
   } finally {
     server.closeAllConnections();
