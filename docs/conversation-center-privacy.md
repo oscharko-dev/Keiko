@@ -79,6 +79,13 @@ MemoriaViva exposes separate lifecycle controls:
   history row only when a later value of the fact exists that the person did not reject. Picking a history row in the Memory window forgets only that
   value and leaves the newer one. Without an operator retention policy, history stays until the
   person forgets it.
+- **Copies in the chat history.** A stored answer from a Knowledge Pod or a
+  connected folder keeps no copy of the memories that were sent for it. The live
+  response carries them for the disclosure of the latest answer; the chat store
+  does not. Versions before this rule stored that copy with the answer; the
+  store removes it from every existing row when it is upgraded
+  (`store.grounded-memory.purged` reports the count). The person's own message
+  and the answer's text stay in the chat history until the chat is deleted.
 - **Tombstone retention** purges expired tombstones through the local vault port
   when a tombstone-retention threshold is configured.
 

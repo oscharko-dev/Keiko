@@ -6,6 +6,10 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
 import {
+  GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+  purgeStoredGroundedMemory,
+} from "./groundedMemoryPurge.js";
+import {
   CHAT_DOCUMENT_HISTORY_SEARCH_SCHEMA,
   CHAT_HISTORY_SEARCH_SCHEMA,
 } from "./chatHistorySearchSchema.js";
@@ -14,7 +18,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 90;
+export const SCHEMA_VERSION = 91;
 
 interface Migration {
   readonly version: number;
@@ -3712,6 +3716,15 @@ export const MIGRATIONS: readonly Migration[] = [
       WHERE github_native_effect_id IS NOT NULL AND source_kind = 'configured-mcp'
         AND server_name = 'keiko-github' AND protocol_outcome = 'success';
     ALTER TABLE chat_tool_mutations DROP COLUMN github_native_effect_id;`,
+  },
+  {
+    version: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+    // #4215: a grounded answer is no longer stored with the memory result of its turn. Remove what
+    // rows written before this version already hold; no table changes shape.
+    sql: "",
+    apply: (db, activityLog): void => {
+      purgeStoredGroundedMemory(db, activityLog);
+    },
   },
 ];
 

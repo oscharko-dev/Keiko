@@ -20,6 +20,17 @@ import {
   type UiStore,
   type WorkflowStatus,
 } from "./index.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { processServerLogSink } from "../process-log-sink.js";
+import {
+  GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+  purgeStoredGroundedMemory,
+} from "./groundedMemoryPurge.js";
+import { runMigrations } from "./schema.js";
+import { rewindSchemaFixture } from "./legacySchemaTestFixture.js";
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
 
 let tmp: string;
@@ -1442,5 +1453,199 @@ describe("listMessages", () => {
   it("returns an empty array for an unknown chatId (no throw)", () => {
     expect(store.listMessages("nope")).toEqual([]);
     expect(store.countMessages("nope")).toBe(0);
+  });
+});
+
+describe("stored grounded answers carry no memory text (#4215)", () => {
+  const MEMORY_TEXT = "PRIVATE-MEMORY-BODY-FINGERPRINT";
+  const memoryResult = (): NonNullable<GroundedAnswer["memory"]> => ({
+    context: {
+      enabled: true,
+      text: `# Relevant memories\n- ${MEMORY_TEXT}`,
+      memories: [
+        {
+          memoryId: "mem-1",
+          bodyExcerpt: MEMORY_TEXT,
+          inclusionReason: "semantic",
+          sourceKind: "explicit-user-instruction",
+          sensitivity: "public",
+          confidence: 1,
+          status: "accepted",
+          capturedAt: 1,
+          earlierValues: [`earlier ${MEMORY_TEXT}`],
+        },
+      ],
+      budget: { tokens: 10, used: 5 },
+      profile: { entries: [{ memoryId: "mem-2", text: `profile ${MEMORY_TEXT}` }], tokens: 3 },
+    },
+    actions: [
+      {
+        kind: "candidate",
+        proposalId: "p1",
+        body: MEMORY_TEXT,
+        scopeLabel: "user",
+        requiresApproval: false,
+        status: "accepted",
+      },
+    ],
+  });
+
+  function rawGroundedJson(dbPath: string, messageId: string): string {
+    const db = new DatabaseSync(dbPath);
+    try {
+      const row = db
+        .prepare("SELECT grounded_answer_json AS raw FROM chat_messages WHERE id = ?")
+        .get(messageId) as { raw: string };
+      return row.raw;
+    } finally {
+      db.close();
+    }
+  }
+
+  function assistantMessage(fixture: { store: UiStore; chatId: string }, timestamp: number) {
+    return {
+      chatId: fixture.chatId,
+      role: "assistant" as const,
+      content: "Answer.",
+      timestamp,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+  }
+
+  it("does not store the memory result when a grounded answer is attached", () => {
+    const fixture = createOnDiskStoreFixture();
+    try {
+      const assistant = fixture.store.createMessage(assistantMessage(fixture, 500));
+      const attached = fixture.store.attachGroundedAnswer(
+        assistant.id,
+        groundedAnswer({ assistantMessageId: assistant.id, memory: memoryResult() }),
+      );
+      expect(attached.groundedAnswer).not.toHaveProperty("memory");
+      expect(rawGroundedJson(fixture.dbPath, assistant.id)).not.toContain(MEMORY_TEXT);
+      expect(fixture.store.findMessageById(assistant.id)?.groundedAnswer).not.toHaveProperty(
+        "memory",
+      );
+    } finally {
+      fixture.store.close();
+    }
+  });
+
+  it("does not store the memory result when a message is created with its grounded answer", () => {
+    const fixture = createOnDiskStoreFixture();
+    try {
+      const created = fixture.store.createMessage({
+        ...assistantMessage(fixture, 501),
+        groundedAnswer: groundedAnswer({ memory: memoryResult() }),
+      });
+      expect(created.groundedAnswer).toBeDefined();
+      expect(created.groundedAnswer).not.toHaveProperty("memory");
+      expect(rawGroundedJson(fixture.dbPath, created.id)).not.toContain(MEMORY_TEXT);
+    } finally {
+      fixture.store.close();
+    }
+  });
+  it("removes the memory result from an older row, keeps the answer loadable, and is idempotent", () => {
+    const fixture = createOnDiskStoreFixture();
+    const assistant = fixture.store.createMessage(assistantMessage(fixture, 502));
+    fixture.store.attachGroundedAnswer(
+      assistant.id,
+      groundedAnswer({ assistantMessageId: assistant.id }),
+    );
+    const stored = fixture.store.findMessageById(assistant.id)?.groundedAnswer;
+    fixture.store.close();
+    tamperGroundedAnswerJson(
+      fixture.dbPath,
+      assistant.id,
+      JSON.stringify({ ...stored, memory: memoryResult() }),
+    );
+    expect(rawGroundedJson(fixture.dbPath, assistant.id)).toContain(MEMORY_TEXT);
+
+    const db = new DatabaseSync(fixture.dbPath);
+    try {
+      expect(purgeStoredGroundedMemory(db)).toBe(1);
+      expect(purgeStoredGroundedMemory(db)).toBe(0);
+    } finally {
+      db.close();
+    }
+    expect(rawGroundedJson(fixture.dbPath, assistant.id)).not.toContain(MEMORY_TEXT);
+    const reopened = createNodeUiStore(fixture.dbPath);
+    try {
+      const loaded = reopened.findMessageById(assistant.id)?.groundedAnswer;
+      expect(loaded).toEqual(stored);
+      expect(loaded).not.toHaveProperty("memory");
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("leaves a row whose stored answer is not valid JSON as it is, without failing", () => {
+    const fixture = createOnDiskStoreFixture();
+    const assistant = fixture.store.createMessage(assistantMessage(fixture, 503));
+    fixture.store.attachGroundedAnswer(
+      assistant.id,
+      groundedAnswer({ assistantMessageId: assistant.id }),
+    );
+    fixture.store.close();
+    tamperGroundedAnswerJson(fixture.dbPath, assistant.id, '{"memory":');
+    const db = new DatabaseSync(fixture.dbPath);
+    try {
+      expect(purgeStoredGroundedMemory(db)).toBe(0);
+    } finally {
+      db.close();
+    }
+    expect(rawGroundedJson(fixture.dbPath, assistant.id)).toBe('{"memory":');
+  });
+
+  it("runs the removal in the store migration and logs a body-free count", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    rewindSchemaFixture(db, GROUNDED_MEMORY_PURGE_SCHEMA_VERSION - 1);
+    db.exec(
+      "INSERT INTO projects (path, name, favorite, created_at, last_opened_at) VALUES ('/p', 'p', 0, 1, 1)",
+    );
+    db.exec(
+      "INSERT INTO chats (id, project_path, title, selected_model, created_at, updated_at) VALUES ('c1', '/p', 't', 'm', 1, 1)",
+    );
+    const insert = db.prepare(
+      "INSERT INTO chat_messages (id, chat_id, role, content, timestamp, grounded_answer_json) VALUES (?, 'c1', 'assistant', 'x', ?, ?)",
+    );
+    insert.run(
+      "a1",
+      2,
+      JSON.stringify({ groundingKind: "connected-context", memory: memoryResult() }),
+    );
+    insert.run("a2", 3, JSON.stringify({ groundingKind: "connected-context" }));
+    insert.run("a3", 4, null);
+    const write = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
+    try {
+      runMigrations(db, processServerLogSink());
+      const event = write.mock.calls
+        .map((call) => call[0])
+        .find((candidate) => candidate.op === "store.grounded-memory.purged");
+      if (event === undefined) throw new Error("expected a purge event");
+      const line = formatActivityLogProofLine(event);
+      expect(expectActivityLogProof("store.grounded-memory.purged.count", line)).toMatchObject({
+        purgedCount: 1,
+        storeSchemaVersion: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+      });
+      expect(line).not.toContain(MEMORY_TEXT);
+      const rows = db
+        .prepare("SELECT id, grounded_answer_json AS raw FROM chat_messages ORDER BY id")
+        .all() as { id: string; raw: string | null }[];
+      expect(rows.map((row) => row.raw)).toEqual([
+        JSON.stringify({ groundingKind: "connected-context" }),
+        JSON.stringify({ groundingKind: "connected-context" }),
+        null,
+      ]);
+      const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
+      expect(version.user_version).toBe(GROUNDED_MEMORY_PURGE_SCHEMA_VERSION);
+    } finally {
+      write.mockRestore();
+      db.close();
+    }
   });
 });

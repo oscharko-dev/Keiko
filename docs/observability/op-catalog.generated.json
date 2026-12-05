@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ed63955fcfb8beb0aa204f5776288f5c423956f51bd94d4079c2e99a1baf6534",
+    "catalogDigest": "b8097a733cc20899d3eb436575a51f7e411b1d88bfb246397baf10ac5947b62a",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -51660,6 +51660,44 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "store.grounded-memory.purged",
+        "category": "setup",
+        "owner": "keiko-server",
+        "emitter": "store.groundedMemoryPurge.purgeStoredGroundedMemory",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "purgedCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "storeSchemaVersion": {
+            "type": "integer",
+            "dataClass": "safe-version",
+            "required": true
+          }
+        },
+        "causal": "none",
+        "lifecycle": "end",
+        "analyzerProjection": "capability",
+        "failureClasses": ["ui-store-migration"],
+        "proofIds": ["store.grounded-memory.purged.count"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/store/groundedMemoryPurge.ts:16",
+        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:48"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "store.journey-outcomes.migration",
         "category": "setup",
         "owner": "keiko-server",
@@ -67578,15 +67616,21 @@
         "requiredLifecycleOperations": {
           "start": [],
           "state": [],
-          "end": ["store.journey-outcomes.migration"],
+          "end": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
           "failure": [],
           "loss": []
         },
         "requiredCausalOperations": [],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["store.journey-outcomes.migration"],
+        "requiredProofOperations": [
+          "store.grounded-memory.purged",
+          "store.journey-outcomes.migration"
+        ],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["store.journey-outcomes.migration"],
+        "requiredResourceOperations": [
+          "store.grounded-memory.purged",
+          "store.journey-outcomes.migration"
+        ],
         "requiredEvidenceClasses": [
           "closed-enum",
           "completeness-state",
@@ -124242,20 +124286,54 @@
           "lifecycleOperations": {
             "start": [],
             "state": [],
-            "end": ["store.journey-outcomes.migration"],
+            "end": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
             "failure": [],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "store.grounded-memory.purged",
+              "mode": "none"
+            },
             {
               "op": "store.journey-outcomes.migration",
               "mode": "none"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["store.journey-outcomes.migration"],
+          "resourceSignals": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "store.grounded-memory.purged",
+              "owner": "keiko-server",
+              "category": "setup",
+              "lifecycle": "end",
+              "causal": "none",
+              "analyzerProjection": "capability",
+              "safeContextFields": [
+                {
+                  "name": "purgedCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "storeSchemaVersion",
+                  "type": "integer",
+                  "dataClass": "safe-version",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["completeness-state", "count", "loss-state", "safe-version"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["store.grounded-memory.purged.count"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "store.journey-outcomes.migration",
               "owner": "keiko-server",
@@ -134786,6 +134864,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "store.grounded-memory.purged",
+      "category": "setup",
+      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:19",
+      "package": "keiko-server"
+    },
+    {
       "op": "store.journey-outcomes.migration",
       "category": "setup",
       "site": "packages/keiko-server/src/store/journeyOutcomeMigration.ts:13",
@@ -136207,6 +136291,7 @@
     "store-rejected",
     "store.encryption-checkpoint-degraded",
     "store.encryption-migrated",
+    "store.grounded-memory.purged",
     "store.journey-outcomes.migration",
     "store.messages.grounded-preview-citations.read",
     "store.opened",

@@ -26,7 +26,8 @@ interface VersionRollback {
 // both compose from this ONE list — neither restates a migration's DDL of its own, and a future
 // migration is covered the moment its own rollback fragment is appended here.
 //
-// V48 only conservatively repairs mutation outcomes; no structural rollback applies. V57 only
+// V91 only removes the memory result from stored grounded answers (#4215); no structural rollback
+// applies. V48 only conservatively repairs mutation outcomes; no structural rollback applies. V57 only
 // widens the journal operation CHECK (no column added), as does V62 for project/Agile writes;
 // V63 admits component/version metadata writes, V64 comment updates, and V65 worklog/watch/vote
 // operations without a structural change. A rewind keeps
