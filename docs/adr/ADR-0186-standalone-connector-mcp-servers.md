@@ -32,7 +32,8 @@ The stdio host accepts protocol revisions 2026-07-28, 2025-11-25, 2025-06-18, 20
 2024-11-05 and 2024-10-07 through the pinned SDK. Modern requests use request metadata and
 discovery. Legacy versions use SDK initialization and its prescribed version negotiation.
 Each small default tool list offers a direct read and fixed discovery, description, and read
-execution tools. An enabled write profile adds the fixed write executor. Executors bind each
+execution tools. Its serialized tool definitions stay within 8 KiB; tests pin this bound for
+both connectors. An enabled write profile adds the fixed write executor. Executors bind each
 request to the registered operation's identity, digest, typed arguments and limits.
 The fixed envelope has separate schema bounds for its routing fields. Connections carry no
 discovery selection state.

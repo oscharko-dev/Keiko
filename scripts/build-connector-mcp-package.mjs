@@ -57,7 +57,8 @@ function packageName(specifier) {
     .join("/");
 }
 
-function emittedDependencies(chunks) {
+/** Admits only the approved runtime imports and refuses any product-only workspace module. */
+export function emittedDependencies(chunks) {
   const generated = new Set(chunks.map(({ fileName }) => fileName));
   const imports = new Set();
   for (const chunk of chunks) {

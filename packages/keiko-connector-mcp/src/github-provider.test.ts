@@ -650,3 +650,37 @@ it("keeps a GitHub review with a lost response uncertain across a SQLite restart
     f.close();
   }
 });
+
+// The bound for each default profile's serialized tool list (ADR-0186 D2).
+const DEFAULT_CATALOG_MAX_BYTES = 8_192;
+
+it("keeps the default review profile within the catalog bound without a write executor", async () => {
+  const f = fixture(false);
+  const app = await f.compose();
+  const connection = protocolConnection(app, false);
+  const _meta = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": TEST_CLIENT,
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+  try {
+    connection.write({ id: 1, method: "tools/list", params: { _meta } });
+    const listed = (await connection.next()) as {
+      readonly result?: { readonly tools?: readonly { readonly name: string }[] };
+    };
+    const tools = listed.result?.tools ?? [];
+    expect(tools.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([
+        "connector_discover",
+        "connector_describe",
+        "connector_execute_read",
+      ]),
+    );
+    expect(tools.some(({ name }) => name === "connector_execute_write")).toBe(false);
+    expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(DEFAULT_CATALOG_MAX_BYTES);
+    expect(f.fixtureRemote.deliveries).toEqual([]);
+  } finally {
+    await connection.close();
+    f.close();
+  }
+});

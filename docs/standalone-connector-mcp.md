@@ -73,8 +73,8 @@ In Codex, the equivalent server entry sets `command` and `args` under
 GitHub command and GitHub configuration path.
 
 Jira's default `everyday` profile offers issue reads. GitHub's `review` profile offers
-pull request reads and local review staging. Use `connector_discover` to search the rest of the
-profile. `connector_describe` returns the operation's schema and contract digest. The read
+pull request reads and local review staging. Each default tool list stays within 8 KiB of tool
+definitions. Use `connector_discover` to search the rest of the profile. `connector_describe` returns the operation's schema and contract digest. The read
 executor accepts that identity and digest together with the typed arguments.
 
 ## Templates, drafts, and publishing

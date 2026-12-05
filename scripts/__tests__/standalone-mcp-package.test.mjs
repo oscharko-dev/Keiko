@@ -1,12 +1,18 @@
 import { Buffer } from "node:buffer";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 import { secureWindowsVaultDirectory } from "@oscharko-dev/keiko-security";
 import { expect, it } from "vitest";
-import { buildConnectorPackage, connectorShrinkwrap } from "../build-connector-mcp-package.mjs";
+import {
+  buildConnectorPackage,
+  connectorShrinkwrap,
+  emittedDependencies,
+} from "../build-connector-mcp-package.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 import { manifestRuntimeEdges, resolveLockfileEdge } from "../lib/runtime-requirements.mjs";
 
@@ -49,6 +55,45 @@ it.each([
 ])("rejects a %s transitive dependency", (_case, leaf) => {
   expect(() => connectorShrinkwrap(closureFixture(leaf), fixtureManifest)).toThrow(
     "The connector runtime dependency is not pinned and install-safe: fixture-leaf",
+  );
+});
+
+function chunk(modules, imports = []) {
+  return { type: "chunk", fileName: "entry.mjs", modules, imports, dynamicImports: [] };
+}
+
+it("admits only approved runtime imports from the connector bundle", () => {
+  const admitted = chunk({ "/repo/packages/keiko-connectors/dist/index.js": {} }, [
+    "node:fs",
+    "ajv",
+    "@modelcontextprotocol/server/stdio",
+  ]);
+  expect(emittedDependencies([admitted])).toEqual(["@modelcontextprotocol/server", "ajv"]);
+});
+
+it.each(["openai", "@anthropic-ai/sdk", "@ai-sdk/openai", "express"])(
+  "refuses a bundle that imports %s",
+  (specifier) => {
+    expect(() => emittedDependencies([chunk({}, [specifier])])).toThrow(
+      `The connector bundle has a forbidden import: ${specifier}`,
+    );
+  },
+);
+
+it.each([
+  "/repo/packages/keiko-server/dist/routes.js",
+  "C:\\repo\\packages\\keiko-ui\\out\\page.js",
+  "/repo/node_modules/@oscharko-dev/keiko-cli/dist/main.js",
+  "/repo/packages/keiko-editor/dist/index.js",
+])("refuses a bundle that reaches the product-only module %s", (id) => {
+  expect(() => emittedDependencies([chunk({ [id]: {} })])).toThrow(
+    "The connector bundle reached a product-only package",
+  );
+});
+
+it("refuses an emitted asset in the connector bundle", () => {
+  expect(() => emittedDependencies([{ type: "asset", fileName: "style.css" }])).toThrow(
+    "The connector bundle emitted an unexpected asset",
   );
 });
 
@@ -127,6 +172,77 @@ async function assertSealedActivityLog(directory, file) {
   expect(log).toContain('"op":"activity-log.segment.sealed"');
 }
 
+// The bound for each default profile's serialized tool list (ADR-0186 D2).
+// Jira lists its tools without reaching the instance, so the shipped entry point runs hermetically.
+const DEFAULT_CATALOG_MAX_BYTES = 8_192;
+const STDIO_CREDENTIAL = "synthetic-standalone-stdio-credential";
+const MODERN = "2026-07-28";
+
+function frame(id, method) {
+  const meta = {
+    "io.modelcontextprotocol/protocolVersion": MODERN,
+    "io.modelcontextprotocol/clientCapabilities": {},
+    "io.modelcontextprotocol/clientInfo": { name: "package-test", version: "1" },
+  };
+  return `${JSON.stringify({ jsonrpc: "2.0", id, method, params: { _meta: meta } })}\n`;
+}
+
+async function listOverStdio(entry, config) {
+  const args = [entry, "--config", config];
+  const child = spawn(process.execPath, args, {
+    env: { ...process.env, KEIKO_PACK_TEST_CREDENTIAL: STDIO_CREDENTIAL },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const exit = once(child, "exit");
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (text) => {
+    stderr += text;
+  });
+  const lines = createInterface({ input: child.stdout });
+  const frames = [];
+  try {
+    child.stdin.write(frame(1, "server/discover"));
+    child.stdin.write(frame(2, "tools/list"));
+    for await (const line of lines) {
+      frames.push(line);
+      if (frames.length === 2) break;
+    }
+  } finally {
+    child.stdin.end();
+  }
+  const [status] = await exit;
+  return { args, frames, stderr, status };
+}
+
+async function assertDefaultProfileOverStdio(directory, connector) {
+  const config = join(directory, `${connector}.json`);
+  await writeFile(
+    config,
+    JSON.stringify({
+      url: "https://127.0.0.1",
+      stateDirectory: join(directory, `${connector}-stdio-state`),
+      credential: { kind: "environment", name: "KEIKO_PACK_TEST_CREDENTIAL" },
+    }),
+    { mode: 0o600 },
+  );
+  const entry = join(directory, "package", `keiko-${connector}-mcp.mjs`);
+  const { args, frames, stderr, status } = await listOverStdio(entry, config);
+  expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+  const messages = frames.map((line) => JSON.parse(line));
+  expect(messages.map(({ jsonrpc, id }) => ({ jsonrpc, id }))).toEqual([
+    { jsonrpc: "2.0", id: 1 },
+    { jsonrpc: "2.0", id: 2 },
+  ]);
+  const tools = messages[1].result.tools;
+  expect(tools.map(({ name }) => name)).toEqual(
+    expect.arrayContaining(["connector_discover", "connector_describe", "connector_execute_read"]),
+  );
+  expect(tools.some(({ name }) => name === "connector_execute_write")).toBe(false);
+  expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(DEFAULT_CATALOG_MAX_BYTES);
+  for (const text of [frames.join("\n"), stderr, args.join(" ")])
+    expect(text).not.toContain(STDIO_CREDENTIAL);
+}
+
 it("packs the two installable connectors and only approved runtime dependencies", async () => {
   // The extracted package resolves the workspace's pinned npm dependencies without a network install.
   const fixtures = fileURLToPath(new URL("../../.keiko", import.meta.url));
@@ -137,6 +253,7 @@ it("packs the two installable connectors and only approved runtime dependencies"
     const result = await buildConnectorPackage(directory);
     const file = join(directory, result.filename);
     await assertSealedActivityLog(directory, file);
+    await assertDefaultProfileOverStdio(directory, "jira");
     const manifest = packedJson(file, "package.json");
     expect(manifest.name).toBe("@oscharko-dev/keiko-mcp-connectors");
     expect(manifest.bin).toEqual({

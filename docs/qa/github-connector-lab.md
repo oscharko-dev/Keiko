@@ -416,7 +416,8 @@ request head, all three ordered headings, deterministic fact block and template 
 The heading array SHA-256 was
 `02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5`.
 The advisory check status differed between the two drafts. The independent GitHub review
-count stayed unchanged. Person-confirmed live submission remains open.
+count stayed unchanged. The person-confirmed submission is recorded under
+[Person-confirmed review](#person-confirmed-review).
 
 On 2026-12-05, the independently installed tarball from `d27e8217a` read both live lab fixtures
 in all six revisions. The default profiles each listed four tools, with 6,926 serialized
@@ -451,6 +452,27 @@ using an MCP client with form elicitation. The reviewer checks the target, head,
 and accepts once. Independently query GitHub's review endpoint. Record the outcome,
 heading count and structural digest, confirmation result, and native effect count. Keep the
 drafts, credentials and native response bodies in the private lab.
+
+On 2026-12-05, the installed tarball from `817e9c39b` ran this walk with the write profile
+enabled. Its product sources match head `f998a71db`, which changed only tests. The server
+staged a comment review on the synthetic templates pull request in revision `2026-07-28`.
+It sent the signed confirmation request with the review kind, target, head, base and exact
+text. The repository owner read the request in a terminal and accepted it once. An earlier
+request expired unanswered and produced zero native effects.
+
+| Check                                     | Result                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| Confirmation                              | Accepted by the person, once                                       |
+| Connector outcome                         | `published`                                                        |
+| Independent GitHub readback               | `COMMENTED` on the staged head, exact text, one new review         |
+| Native effects                            | 1                                                                  |
+| Ordered headings                          | 3                                                                  |
+| Heading structure SHA-256                 | `02b3ae1bbb049a23f1cea92393a0411053d8bc0dcc9b6a6c82c9a7f2e6713fa5` |
+| Same structure as the Keiko Chat receipts | Yes                                                                |
+| Credential material on the wire or stderr | None, across 11 protocol frames                                    |
+
+The structure digest equals the Keiko Chat receipts for #4607 AC1 and AC2 below, so the
+standalone review and the Keiko review share the same section structure.
 
 ## Milestone 2 qualification receipts
 
