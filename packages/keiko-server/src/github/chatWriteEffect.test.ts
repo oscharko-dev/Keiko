@@ -2,8 +2,10 @@ import { expect, it } from "vitest";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import {
   createGitHubRepositoryScope,
+  githubWriteOperations,
   type GitHubEverydayWriteInput,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { validateToolArguments } from "@oscharko-dev/keiko-tool-catalog";
 import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
 import { requestsGitHubChange } from "./reviewIntent.js";
 
@@ -147,4 +149,15 @@ it("keeps descriptive and underspecified effects subject to a decision", () => {
   };
   expect(exactGitHubWriteEffect('Rename issue #7 to "Example"', update)).toBe(false);
   expect(exactGitHubWriteEffect('Rename issue #7 to "Example" in team/second', update)).toBe(true);
+});
+
+it("matches explicit fields after capture by the production catalog", () => {
+  const operation = "github.update-issue";
+  const definition = githubWriteOperations.find(({ tool }) => tool === operation);
+  if (definition === undefined) throw new Error("Missing issue change definition");
+  const fields = { number: 7, title: "Read me" };
+  const captured = validateToolArguments(fields, definition.declaration.descriptor) as Fields;
+  const request = `Apply GitHub operation ${operation} with ${JSON.stringify(fields)}`;
+  expect(Object.getPrototypeOf(captured)).toBeNull();
+  expect(exactGitHubWriteEffect(request, write(operation, captured))).toBe(true);
 });

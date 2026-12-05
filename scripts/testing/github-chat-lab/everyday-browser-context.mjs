@@ -1,4 +1,4 @@
-import { URL } from "node:url";
+import { URL, URLSearchParams } from "node:url";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
@@ -69,6 +69,14 @@ export async function withGitHubLabBrowser(options, run) {
   return launch(localModel(configPath, model, join(state, "keiko.config.json")));
 }
 
+async function verifyAccessMode(page, projectPath, id, mode) {
+  const query = new URLSearchParams({ projectPath, id });
+  const response = await page.request.get(`/api/chats?${query.toString()}`);
+  requireLab(response.ok(), "chat-access-mode-unavailable");
+  const { chats } = await response.json();
+  requireLab(chats[0]?.effectiveToolMode === mode, "chat-access-mode-mismatch");
+}
+
 async function withProduct(
   { session, model, mode = "governed-assist", jiraSession, config, state, modelTurns },
   run,
@@ -97,6 +105,7 @@ async function withProduct(
         model,
       );
       await selectAccessMode(page, selection.region, mode);
+      await verifyAccessMode(page, context.projectPath, selection.chat.id, mode);
       return await run({
         page,
         context,

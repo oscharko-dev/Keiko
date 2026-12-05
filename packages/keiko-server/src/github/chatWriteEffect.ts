@@ -40,7 +40,7 @@ function exactFields(command: string, input: GitHubEverydayWriteInput): boolean 
   if (parsed?.[1] !== input.operation || parsed[2] === undefined) return false;
   try {
     const fields: unknown = JSON.parse(parsed[2]);
-    return isDeepStrictEqual(fields, input.arguments);
+    return isDeepStrictEqual(fields, { ...input.arguments });
   } catch {
     return false;
   }
