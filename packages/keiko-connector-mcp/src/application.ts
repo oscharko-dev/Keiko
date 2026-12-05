@@ -81,13 +81,20 @@ function reportShutdownFailure(
   correlationId: string,
   error: unknown,
 ): void {
+  const unsettled =
+    error instanceof ConnectorDrainDeadlineError ? error.unsettledInvocations : undefined;
+  const guidance = "Check the standalone state directory.";
   recordStandalone(state.log, connector, correlationId, "stdio", "failed", {
     causeChain: connectorCauseChain(error),
-    ...(error instanceof ConnectorDrainDeadlineError
-      ? { shutdownReason: "drain-deadline", unsettledInvocations: error.unsettledInvocations }
-      : {}),
+    ...(unsettled === undefined
+      ? {}
+      : { shutdownReason: "drain-deadline", unsettledInvocations: unsettled }),
   });
-  diagnostics("Shutdown was incomplete. Check the standalone state directory.");
+  diagnostics(
+    unsettled === undefined
+      ? `Shutdown was incomplete. ${guidance}`
+      : `Shutdown drain deadline elapsed. Unsettled invocations ${String(unsettled)}. Correlation ${correlationId}. ${guidance}`,
+  );
   process.exitCode = 1;
 }
 
@@ -108,7 +115,9 @@ async function closeConnector(
       state.close();
     } catch (error) {
       reportStandaloneCleanupFailure(correlationId, error);
-      diagnostics("State cleanup was incomplete. Check the standalone state directory.");
+      diagnostics(
+        `State cleanup was incomplete. Correlation ${correlationId}. Check the standalone state directory.`,
+      );
       process.exitCode = 1;
     } finally {
       if (exceeded) process.exit(1);

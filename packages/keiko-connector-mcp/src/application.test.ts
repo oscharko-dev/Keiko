@@ -281,7 +281,7 @@ function shutdownReceipt(directory: string): Record<string, unknown> {
 
 function expectCleanupNotice(notices: readonly string[], correlationId: unknown): void {
   expect(terminalStderr).toHaveBeenCalledWith(
-    "Keiko connector: State cleanup was incomplete. Check the standalone state directory.\n",
+    `Keiko connector: State cleanup was incomplete. Correlation ${String(correlationId)}. Check the standalone state directory.\n`,
   );
   expect(notices).toHaveLength(1);
   const notice = notices[0] ?? "";
@@ -338,3 +338,33 @@ it.each([false, true])(
     }
   },
 );
+
+it("reports the unsettled count and correlation if the Activity Log refuses the drain receipt", async () => {
+  const state = fixtureState();
+  vi.stubEnv(KEY, SECRET);
+  vi.mocked(loadConfiguration).mockReturnValue(CONFIG);
+  vi.mocked(openConnectorState).mockReturnValue(state);
+  vi.mocked(serveConnectorStdio).mockReturnValue({
+    close: () => Promise.reject(new ConnectorDrainDeadlineError(3)),
+  });
+  state.log.write.mockImplementation((event) => {
+    if (event.extra?.shutdownReason === "drain-deadline") throw new Error(SECRET);
+  });
+  try {
+    await runConnector("jira", jiraConfig, () => APP);
+    process.stdin.emit("end");
+    await setImmediate();
+    const receipt = state.log.write.mock.calls.find(
+      ([event]) => event.extra?.shutdownReason === "drain-deadline",
+    )?.[0];
+    expect(receipt?.correlationId).toMatch(/^[a-f0-9-]{36}$/u);
+    expect(terminalStderr).toHaveBeenCalledWith(
+      `Keiko connector: Shutdown drain deadline elapsed. Unsettled invocations 3. Correlation ${String(receipt?.correlationId)}. Check the standalone state directory.\n`,
+    );
+    expect(JSON.stringify(terminalStderr.mock.calls)).not.toContain(SECRET);
+    expect(state.db.isOpen).toBe(false);
+    expect(terminalExit).toHaveBeenCalledExactlyOnceWith(1);
+  } finally {
+    if (state.db.isOpen) state.db.close();
+  }
+});

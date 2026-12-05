@@ -1564,9 +1564,11 @@ The startup phase records the Jira unattended-write setting and uses a closed re
 failures. The template phase distinguishes source unavailability, credential-floor refusals
 and caller aborts by request correlation. Their cause chains carry only error classes.
 The stdio phase records `shutdownReason: drain-deadline` and the unsettled invocation count
-once when the shutdown ceiling expires. The connector attempts state cleanup before exiting
-and reports a cleanup failure through the existing `server-log.write-failed` notice on stderr
-with the same correlation identifier. The notice can be emitted after state writer release.
+once when the shutdown ceiling expires. The stderr diagnostic includes that count and the
+correlation identifier even if the file sink fails. The connector attempts state cleanup before
+exiting. Its cleanup diagnostic on stderr includes the same correlation identifier. The existing
+`server-log.write-failed` notice can also report the cleanup failure after writer release, subject
+to the notice rate limit.
 Mutation records carry the action digest, journal transition and settled outcome. The
 standalone journal requires a durable Activity Log receipt for preparation and dispatch.
 An unavailable or filtered receipt rolls back the admission transaction before transport.

@@ -72,7 +72,8 @@ response. The provider can still record a late result. Shutdown cancels the shar
 template refresh. Cancellation of an individual template request leaves other waiters on
 the same refresh. Shutdown allows the longest enabled operation or template refresh deadline
 plus five seconds. At that ceiling, the server records the unsettled invocation count, attempts
-state cleanup and exits with an error. An interrupted native write retains its journaled outcome.
+state cleanup and exits with an error. A Jira write dispatched without a recorded outcome stays
+in the journal. Replaying that key reports `unknown`.
 The connector logs closed outcomes, correlation identifiers and action digests. Credentials come
 from references and stay in the governed transport boundary. Tool results, diagnostics, receipts
 and process arguments carry no credential material.

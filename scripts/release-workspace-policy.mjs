@@ -7,7 +7,7 @@ export const explicitPrivateWorkspaceExclusions = new Map([
   ],
   [
     "@oscharko-dev/keiko-editor",
-    "build-time editor workspace; not part of the root runtime dependency closure",
+    "build-time editor workspace excluded from the root runtime dependency closure (Issue #1191)",
   ],
   [
     "@oscharko-dev/keiko-connector-mcp",
