@@ -7,6 +7,7 @@ import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
 import {
   GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+  finishGroundedMemoryPurge,
   purgeStoredGroundedMemory,
 } from "./groundedMemoryPurge.js";
 import {
@@ -24,6 +25,12 @@ interface Migration {
   readonly version: number;
   readonly sql: string;
   readonly apply?: (db: DatabaseSync, activityLog?: ServerLogSink) => void;
+  /**
+   * Runs inside the transaction like `apply` and returns what must happen only once the transaction
+   * has committed (a log line that states a finished fact, a WAL checkpoint). A failed migration
+   * runs none of it.
+   */
+  readonly applyDeferred?: (db: DatabaseSync, activityLog?: ServerLogSink) => () => void;
   /**
    * The migration rebuilds a table that other tables reference by foreign key. Under enforced
    * foreign keys its `DROP TABLE` would cascade-delete every child row, so the runner follows
@@ -3722,8 +3729,11 @@ export const MIGRATIONS: readonly Migration[] = [
     // #4215: a grounded answer is no longer stored with the memory result of its turn. Remove what
     // rows written before this version already hold; no table changes shape.
     sql: "",
-    apply: (db, activityLog): void => {
-      purgeStoredGroundedMemory(db, activityLog);
+    applyDeferred: (db, activityLog): (() => void) => {
+      const result = purgeStoredGroundedMemory(db);
+      return (): void => {
+        finishGroundedMemoryPurge(db, result, activityLog);
+      };
     },
   },
 ];
@@ -3788,10 +3798,13 @@ function applyInTransaction(
   violationsBefore: ForeignKeyViolationCounts | undefined,
 ): void {
   db.exec("BEGIN");
+  const afterCommit: (() => void)[] = [];
   try {
     for (const m of pending) {
       db.exec(m.sql);
       m.apply?.(db, safeLog);
+      const deferred = m.applyDeferred?.(db, safeLog);
+      if (deferred !== undefined) afterCommit.push(deferred);
       setUserVersion(db, m.version);
     }
     if (violationsBefore !== undefined) assertNoNewForeignKeyViolations(db, violationsBefore);
@@ -3800,6 +3813,7 @@ function applyInTransaction(
     db.exec("ROLLBACK");
     throw error;
   }
+  for (const run of afterCommit) run();
 }
 
 function foreignKeysEnabled(db: DatabaseSync): boolean {

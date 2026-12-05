@@ -1569,8 +1569,8 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
 
     const db = new DatabaseSync(fixture.dbPath);
     try {
-      expect(purgeStoredGroundedMemory(db)).toBe(1);
-      expect(purgeStoredGroundedMemory(db)).toBe(0);
+      expect(purgeStoredGroundedMemory(db).purgedCount).toBe(1);
+      expect(purgeStoredGroundedMemory(db).purgedCount).toBe(0);
     } finally {
       db.close();
     }
@@ -1606,7 +1606,7 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
     try {
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       expect(readFileSync(fixture.dbPath).includes(marker)).toBe(true);
-      expect(purgeStoredGroundedMemory(db)).toBe(1);
+      expect(purgeStoredGroundedMemory(db).purgedCount).toBe(1);
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } finally {
       db.close();
@@ -1614,7 +1614,7 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
     expect(readFileSync(fixture.dbPath).includes(marker)).toBe(false);
   });
 
-  it("leaves a row whose stored answer is not valid JSON as it is, without failing", () => {
+  it("clears a row whose stored answer is not valid JSON, without failing", () => {
     const fixture = createOnDiskStoreFixture();
     const assistant = fixture.store.createMessage(assistantMessage(fixture, 503));
     fixture.store.attachGroundedAnswer(
@@ -1625,11 +1625,14 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
     tamperGroundedAnswerJson(fixture.dbPath, assistant.id, '{"memory":');
     const db = new DatabaseSync(fixture.dbPath);
     try {
-      expect(purgeStoredGroundedMemory(db)).toBe(0);
+      expect(purgeStoredGroundedMemory(db)).toEqual({ purgedCount: 0, clearedInvalidCount: 1 });
+      const row = db
+        .prepare("SELECT grounded_answer_json AS raw FROM chat_messages WHERE id = ?")
+        .get(assistant.id) as { raw: string | null };
+      expect(row.raw).toBeNull();
     } finally {
       db.close();
     }
-    expect(rawGroundedJson(fixture.dbPath, assistant.id)).toBe('{"memory":');
   });
 
   it("runs the removal in the store migration and logs a body-free count", () => {
@@ -1662,6 +1665,8 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
       const line = formatActivityLogProofLine(event);
       expect(expectActivityLogProof("store.grounded-memory.purged.count", line)).toMatchObject({
         purgedCount: 1,
+        clearedInvalidCount: 0,
+        walCheckpoint: "not-needed",
         storeSchemaVersion: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
       });
       expect(line).not.toContain(MEMORY_TEXT);
