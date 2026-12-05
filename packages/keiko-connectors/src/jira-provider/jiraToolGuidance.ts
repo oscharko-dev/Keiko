@@ -30,6 +30,7 @@ export const jiraStandaloneGuidance = [
   READ_RULES,
   "Use connector_discover and connector_describe for additional operations and pass their exact identity and contract digest to the matching executor. Prefer a directly listed tool for the same operation.",
   "Writes require the configured write profile. Confirm the exact proposed change through the client when it can relay a form. Never repeat a pending, unknown or succeeded-unconfirmed write.",
+  "Give each new write its own writeKey. Use the same key and exact arguments when checking a previous attempt.",
   FIELD_RULES,
   "A write that takes expectedActorKey needs the key from the Jira myself operation. Inspect current state before any write requiring reviewed prior state.",
   JQL_RULE,

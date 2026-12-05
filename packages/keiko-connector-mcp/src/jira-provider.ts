@@ -22,17 +22,17 @@ import {
   JIRA_MANAGED_READ_TOOLS,
   JIRA_MUTATION_OPERATIONS,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import type { ConnectorConfirmation, ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
+import type { ConnectorConfirmation } from "@oscharko-dev/keiko-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import type { JiraConfig } from "./config.js";
+import { InputError, type JiraConfig } from "./config.js";
 import type { ApplicationPorts, ConnectorApplication } from "./application.js";
 import { recordStandalone } from "./activity.js";
-import { standaloneCatalog } from "./catalog.js";
+import { standaloneCatalog, type StandaloneInvocation } from "./catalog.js";
 import { persistedDrafts } from "./drafts.js";
 import { jiraHttp } from "./jira-http.js";
 import { jiraTemplates } from "./jira-templates.js";
 
-type Executor = JiraManagedMutationExecutor<ConnectorMcpInvocation>;
+type Executor = JiraManagedMutationExecutor<StandaloneInvocation>;
 type ExecuteArguments = Parameters<Executor>;
 
 function activity(log: ApplicationPorts["state"]["log"]): JiraProviderActivity {
@@ -54,14 +54,16 @@ function activity(log: ApplicationPorts["state"]["log"]): JiraProviderActivity {
 
 function mutationIntent(
   identity: string,
+  key: string,
   [operation, args, context]: ExecuteArguments,
 ): JiraChatToolMutationIntent {
   const digest = sha256Hex(canonicalise([identity, operation, args]));
+  const invocationId = sha256Hex(canonicalise([identity, key]));
   return {
-    invocationId: digest,
+    invocationId,
     chatId: identity,
-    userMessageId: digest,
-    turnRef: digest,
+    userMessageId: invocationId,
+    turnRef: invocationId,
     actorId: identity,
     authorityDigest: identity,
     actionDigest: digest,
@@ -85,17 +87,38 @@ function approval(decision: ConnectorConfirmation): (() => boolean) | undefined 
 }
 
 type Context = ReturnType<typeof jiraConnections>;
-function journaledJira(config: JiraConfig, ports: ApplicationPorts, connection: Context): Executor {
-  const identity = sha256Hex(canonicalise(["jira-data-center", config.url]));
-  const { log } = ports.state;
-  const journal = ports.state.journal(
-    (intent) => config.writesEnabled && intent.chatId === identity,
+function jiraJournal(
+  config: JiraConfig,
+  state: ApplicationPorts["state"],
+  identity: string,
+): ReturnType<ApplicationPorts["state"]["journal"]> {
+  const unsettled = state.db.prepare(
+    `SELECT 1 FROM chat_tool_mutations WHERE chat_id=? AND action_digest=? AND invocation_id<>?
+      AND (phase <> 'settled' OR outcome IN ('unknown','succeeded-unconfirmed')) LIMIT 1`,
   );
+  return state.journal(
+    (intent) =>
+      config.writesEnabled &&
+      intent.chatId === identity &&
+      unsettled.get(identity, intent.actionDigest, intent.invocationId) === undefined,
+  );
+}
+
+function journaledJira(
+  config: JiraConfig,
+  ports: ApplicationPorts,
+  connection: Context,
+  identity: string,
+): Executor {
+  const { log } = ports.state;
+  const journal = jiraJournal(config, ports.state, identity);
   return async (...call) => {
     const [operation, args, context, execute] = call;
     if (!config.writesEnabled || !context.beforeEffect())
       return jiraMutationToolResult("not-dispatched", "permission-denied");
-    const intent = mutationIntent(identity, call);
+    if (context.writeKey === undefined)
+      return jiraMutationToolResult("not-dispatched", "malformed-payload");
+    const intent = mutationIntent(identity, context.writeKey, call);
     const base: Omit<JiraMutationExecution, "beforeMutation"> = {
       journal,
       intent,
@@ -109,8 +132,11 @@ function journaledJira(config: JiraConfig, ports: ApplicationPorts, connection: 
         if (!attempt.ok) recordStandalone(log, "jira", id, "mutation", "refused");
       },
     };
-    if (journal.find(intent.invocationId)?.phase !== undefined)
-      return executeJournaledJiraMutation({ ...base, beforeMutation: () => false });
+    const previous = priorJiraIntent(journal, intent, base.recordFailure);
+    if (previous !== "fresh")
+      return previous === "replay"
+        ? executeJournaledJiraMutation({ ...base, beforeMutation: () => false })
+        : jiraMutationToolResult("not-dispatched", previous);
     const checked = await checkJiraManagedMutation(
       operation,
       args,
@@ -118,14 +144,39 @@ function journaledJira(config: JiraConfig, ports: ApplicationPorts, connection: 
       connection.resolve(context),
     );
     if (!checked.ok) return jiraAttemptToolResult("rejected", checked);
-    const decision = await context.confirm({
-      digest: sha256Hex(canonicalise([intent.actionDigest, connection.library(context).digest])),
-      message: `Confirm ${operation} on ${config.url} with these exact arguments.\n\n${JSON.stringify(args, null, 2)}`,
-    });
+    const decision = await context.confirm(jiraConfirmation(config, connection, call, intent));
     const beforeMutation = approval(decision);
     if (beforeMutation === undefined) return jiraMutationToolResult("not-dispatched", "cancelled");
     return executeJournaledJiraMutation({ ...base, beforeMutation });
   };
+}
+
+function jiraConfirmation(
+  config: JiraConfig,
+  connection: Context,
+  [operation, args, context]: ExecuteArguments,
+  intent: JiraChatToolMutationIntent,
+): Parameters<StandaloneInvocation["confirm"]>[0] {
+  const { digest: template } = connection.library(context);
+  return {
+    digest: sha256Hex(canonicalise([intent.invocationId, intent.actionDigest, template])),
+    message: `Confirm ${operation} on ${config.url} with these exact arguments.\n\n${JSON.stringify(args, null, 2)}`,
+  };
+}
+
+function priorJiraIntent(
+  journal: NonNullable<JiraMutationExecution["journal"]>,
+  intent: JiraChatToolMutationIntent,
+  recordFailure: JiraMutationExecution["recordFailure"],
+): "fresh" | "replay" | "conflict" | "unavailable" {
+  try {
+    const existing = journal.find(intent.invocationId);
+    if (existing === undefined) return "fresh";
+    return existing.actionDigest === intent.actionDigest ? "replay" : "conflict";
+  } catch (error) {
+    recordFailure(intent.correlationId, error);
+    return "unavailable";
+  }
 }
 
 function jiraConnections(
@@ -134,12 +185,12 @@ function jiraConnections(
   fetchImpl?: typeof fetch,
 ): {
   readonly http: ReturnType<typeof jiraHttp>;
-  readonly library: (context: ConnectorMcpInvocation) => ReturnType<typeof jiraTemplates>;
-  readonly resolve: (context: ConnectorMcpInvocation) => JiraManagedConnection;
+  readonly library: (context: StandaloneInvocation) => ReturnType<typeof jiraTemplates>;
+  readonly resolve: (context: StandaloneInvocation) => JiraManagedConnection;
 } {
   const http = jiraHttp(config, ports, fetchImpl);
-  const held = new WeakMap<ConnectorMcpInvocation, ReturnType<typeof jiraTemplates>>();
-  const library = (context: ConnectorMcpInvocation): ReturnType<typeof jiraTemplates> => {
+  const held = new WeakMap<StandaloneInvocation, ReturnType<typeof jiraTemplates>>();
+  const library = (context: StandaloneInvocation): ReturnType<typeof jiraTemplates> => {
     const existing = held.get(context);
     if (existing !== undefined) return existing;
     const loaded = jiraTemplates(config, ports.credential.assertNoCredential, () => {
@@ -160,12 +211,58 @@ function jiraConnections(
   };
 }
 
-export function composeJira(
+async function jiraActor(
+  config: JiraConfig,
+  ports: ApplicationPorts,
+  connection: Context,
+): Promise<string> {
+  const id = randomUUID();
+  const signal = AbortSignal.timeout(30_000);
+  try {
+    const http = connection.http({
+      signal,
+      invocationId: id,
+      correlationId: id,
+      beforeEffect: () => !signal.aborted,
+      confirm: () => Promise.resolve({ decision: "invalid" }),
+    });
+    const result = await http({
+      method: "GET",
+      url: `${config.url}/rest/api/2/myself`,
+      timeoutMs: 30_000,
+      maxBodyBytes: 16_384,
+      signal,
+    });
+    if (result.kind === "response" && result.status === 200 && !result.truncated) {
+      const actor = JSON.parse(result.bodyText) as { key?: unknown; active?: unknown } | null;
+      if (
+        actor?.active === true &&
+        typeof actor.key === "string" &&
+        /^[^\p{Cc}]{1,255}$/u.test(actor.key)
+      ) {
+        recordStandalone(ports.state.log, "jira", id, "target-admission", "ready");
+        return sha256Hex(canonicalise(["jira-data-center", config.url, actor.key]));
+      }
+    }
+  } catch {
+    recordStandalone(ports.state.log, "jira", id, "target-admission", "failed");
+    throw new InputError(
+      "Jira identity verification failed. Check the URL, credential and TLS trust.",
+    );
+  }
+  recordStandalone(ports.state.log, "jira", id, "target-admission", "refused");
+  throw new InputError(
+    "Jira identity verification failed. Check the URL, credential and TLS trust.",
+  );
+}
+
+export async function composeJira(
   config: JiraConfig,
   ports: ApplicationPorts,
   fetchImpl?: typeof fetch,
-): ConnectorApplication {
+): Promise<ConnectorApplication> {
   const connection = jiraConnections(config, ports, fetchImpl);
+  const identity = await jiraActor(config, ports, connection);
   const operations = JIRA_MANAGED_READ_TOOLS.filter((name) => name !== "jira.draft-batch");
   return {
     instructions: jiraStandaloneGuidance,
@@ -178,19 +275,20 @@ export function composeJira(
       return Promise.resolve(loaded.prompts);
     },
     provider: standaloneCatalog(
-      createJiraProviderForCatalog<ConnectorMcpInvocation>(
+      createJiraProviderForCatalog<StandaloneInvocation>(
         activity(ports.state.log),
         connection.resolve,
         config.writesEnabled ? [...operations, ...JIRA_MUTATION_OPERATIONS] : operations,
-        config.writesEnabled ? journaledJira(config, ports, connection) : undefined,
+        config.writesEnabled ? journaledJira(config, ports, connection, identity) : undefined,
         undefined,
         {
           store: persistedDrafts(ports.state.db),
-          owner: () => sha256Hex(canonicalise(["jira-data-center", config.url])),
+          owner: () => identity,
         },
       ),
       ["jira.issue"],
       config.writesEnabled,
+      true,
     ),
   };
 }

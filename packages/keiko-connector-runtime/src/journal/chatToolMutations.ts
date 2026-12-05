@@ -319,6 +319,7 @@ class MutationStore implements ChatToolMutationStore {
     private readonly now: () => number,
     private readonly recordMutation: RecordConnectorMutation,
     private readonly current: CurrentMutationConsumer,
+    private readonly requireEvidence?: RecordConnectorMutation,
   ) {}
   find(invocationId: string): ChatToolMutationRecord | undefined {
     return rowRecord(
@@ -399,21 +400,28 @@ class MutationStore implements ChatToolMutationStore {
       // Reading this exact durable outcome grants no new effect, including after turn recovery.
       // Retiring/retrying an attachment and preparing any new write still require a current turn.
       if (!this.current(intent)) throw journalConflict();
-      if (prior !== undefined) this.retire(prior);
       const blocked = blockedTurn(this.db, intent);
       if (blocked !== undefined) return blocked;
-      const existingInvocation = this.find(intent.invocationId);
-      if (existingInvocation !== undefined) {
-        if (!retryAcrossTurns || !canReprepareNonEffect(existingInvocation, intent))
-          throw journalConflict();
-        this.archiveNonEffectAttempt(existingInvocation);
-      }
+      if (prior !== undefined) this.retire(prior);
+      this.reserveInvocation(intent, retryAcrossTurns);
       const createdAt = timestamp(this.now);
       this.insertPrepared(intent, createdAt);
-      return { kind: "prepared", record: this.requireRecord(intent.invocationId) };
+      const record = this.requireRecord(intent.invocationId);
+      this.requireEvidence?.(record, "prepared");
+      return { kind: "prepared", record };
     });
-    if (result.kind !== "blocked") this.recordMutation(result.record, result.kind);
+    if (
+      result.kind === "replayed" ||
+      (result.kind === "prepared" && this.requireEvidence === undefined)
+    )
+      this.recordMutation(result.record, result.kind);
     return result;
+  }
+  private reserveInvocation(intent: ChatToolMutationIntent, retryAcrossTurns: boolean): void {
+    const existing = this.find(intent.invocationId);
+    if (existing === undefined) return;
+    if (!retryAcrossTurns || !canReprepareNonEffect(existing, intent)) throw journalConflict();
+    this.archiveNonEffectAttempt(existing);
   }
   /** Keep the historical attempt and free the effect id for a fresh human turn. */
   private archiveNonEffectAttempt(record: ChatToolMutationRecord): void {
@@ -496,10 +504,12 @@ class MutationStore implements ChatToolMutationStore {
             "UPDATE chat_tool_mutations SET phase = 'dispatched', updated_at = ? WHERE invocation_id = ?",
           )
           .run(timestamp(this.now, current.updatedAt), invocationId);
-        return this.requireRecord(invocationId);
+        const dispatched = this.requireRecord(invocationId);
+        this.requireEvidence?.(dispatched, "dispatched");
+        return dispatched;
       });
       if (record === undefined) return false;
-      this.recordMutation(record, "dispatched");
+      if (this.requireEvidence === undefined) this.recordMutation(record, "dispatched");
       return true;
     } catch (error) {
       if (error instanceof GuardDenied) return false;
@@ -664,6 +674,7 @@ export function createConnectorMutationStore(
   now: () => number,
   record: RecordConnectorMutation,
   current: CurrentMutationConsumer,
+  requireEvidence?: RecordConnectorMutation,
 ): MutationStore {
-  return new MutationStore(db, now, record, current);
+  return new MutationStore(db, now, record, current, requireEvidence);
 }

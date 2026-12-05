@@ -442,6 +442,7 @@ export {
   createJiraDraftStore,
   type ConnectorDraftStore,
   type ConnectorDraftRecords,
+  type ConnectorDraftMetadata,
   type JiraDraftSourceBinding,
   type JiraDraftStore,
   type StagedJiraDraft,

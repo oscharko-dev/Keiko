@@ -14,7 +14,7 @@ import {
 import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
 import { secureWindowsVaultDirectory } from "@oscharko-dev/keiko-security";
 import { InputError } from "./config.js";
-import { journalEvidence } from "./activity.js";
+import { durableJournalEvidence, journalEvidence } from "./activity.js";
 
 /** Storage for the shared journal. Standalone authority has no Chat or Coding foreign keys. */
 const SCHEMA = `
@@ -49,8 +49,25 @@ CREATE TABLE chat_tool_github_receipts (
   invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
   native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
 ) STRICT;
-CREATE TABLE connector_drafts (id TEXT PRIMARY KEY NOT NULL, draft TEXT NOT NULL) STRICT;
-PRAGMA user_version=1;
+CREATE INDEX chat_tool_mutations_standalone_action ON chat_tool_mutations(chat_id, action_digest);
+`;
+const DRAFT_SCHEMA = `
+CREATE TABLE connector_drafts (
+  id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, bytes INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL, digest TEXT NOT NULL, draft TEXT NOT NULL,
+  completed_digest TEXT
+) STRICT;
+PRAGMA user_version=2;
+`;
+const INITIAL_DRAFT_MIGRATION = `
+ALTER TABLE connector_drafts RENAME TO connector_drafts_v1;
+${DRAFT_SCHEMA}
+INSERT INTO connector_drafts(id, owner, bytes, last_used_at, digest, draft)
+SELECT id, json_extract(draft, '$.owner'), json_extract(draft, '$.bytes'),
+       json_extract(draft, '$.lastUsedAt'), json_extract(draft, '$.digest'), draft
+FROM connector_drafts_v1;
+DROP TABLE connector_drafts_v1;
+CREATE INDEX chat_tool_mutations_standalone_action ON chat_tool_mutations(chat_id, action_digest);
 `;
 
 export interface ConnectorState {
@@ -76,8 +93,9 @@ function initialize(db: DatabaseSync): void {
   );
   try {
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
-    if (version === 0) db.exec(SCHEMA);
-    else if (version !== 1)
+    if (version === 0) db.exec(SCHEMA + DRAFT_SCHEMA);
+    else if (version === 1) db.exec(INITIAL_DRAFT_MIGRATION);
+    else if (version !== 2)
       throw new InputError("The standalone state database uses an unsupported version.");
     db.exec("COMMIT");
   } catch (error) {
@@ -92,21 +110,32 @@ export function openConnectorState(directory: string): ConnectorState {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   assertPrivateDirectory(directory, nullServerLogSink());
   const log = createFileServerLogSink(directory);
-  assertSqliteStatePath(path);
-  const db = new DatabaseSync(path);
+  let opened: DatabaseSync | undefined;
   try {
+    assertSqliteStatePath(path);
+    opened = new DatabaseSync(path);
     if (process.platform !== "win32") chmodSync(path, 0o600);
-    initialize(db);
+    initialize(opened);
   } catch (error) {
-    db.close();
-    log.close?.();
+    try {
+      opened?.close();
+    } finally {
+      log.close?.();
+    }
     throw error;
   }
+  const db = opened;
   return {
     db,
     log,
     journal: (current): ChatToolMutationStore =>
-      createConnectorMutationStore(db, Date.now, journalEvidence(log), current),
+      createConnectorMutationStore(
+        db,
+        Date.now,
+        journalEvidence(log),
+        current,
+        durableJournalEvidence(directory),
+      ),
     close: (): void => {
       try {
         db.close();

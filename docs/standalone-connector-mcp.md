@@ -95,9 +95,10 @@ answer and cannot verify that the client showed the request to a person.
 GitHub requires an accepted protocol confirmation even when writes are enabled. If the client
 cannot relay one, copy the staged text and publish it directly in GitHub. Jira asks for
 confirmation when the client supports it and enforces the configured write profile and
-template rules on every client. When a write result is uncertain, check the native record in
-Jira or GitHub before taking any other action. Keiko retains the journal across restarts and
-will not repeat the same uncertain write.
+template rules on every client. Give each new Jira write a unique `writeKey` in the
+write executor call and keep it for retries. Reusing the key with changed arguments is refused.
+When a write result is uncertain, check the native record in Jira or GitHub. The journal
+survives restarts and blocks another attempt at the same uncertain effect.
 
 The server uses stdout for MCP frames and stderr for short diagnostics. Its standalone
 state holds the drafts, the mutation journal and the body-free Activity Log. Protect the

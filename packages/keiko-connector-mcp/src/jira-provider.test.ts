@@ -33,6 +33,8 @@ function fakeJira(): { fetchImpl: typeof fetch; posts: () => number } {
   const fetchImpl = vi.fn<typeof fetch>((input, init) => {
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
+    if (path.endsWith("/myself"))
+      return Promise.resolve(Response.json({ key: "SYN-USER", active: true }));
     if (request.method === "POST") {
       expect(path).toBe("/rest/api/2/issue");
       posts += 1;
@@ -97,10 +99,10 @@ it("reuses Jira reads and template admission, and preserves a lost create across
     resolve: (): string => "synthetic-standalone-pat",
     assertNoCredential: vi.fn(),
   };
-  const app = (): ConnectorApplication =>
+  const app = (): Promise<ConnectorApplication> =>
     composeJira(config, { state, credential }, remote.fetchImpl);
   try {
-    const application = app();
+    const application = await app();
     expect(await application.templates(new AbortController().signal)).toMatchObject([
       { markdown: RULE, identity: expect.stringMatching(/^[a-f0-9]{64}$/u) as unknown },
     ]);
@@ -128,9 +130,10 @@ it("reuses Jira reads and template admission, and preserves a lost create across
     const digest = description?.data.contractDigest;
     if (typeof digest !== "string" || write === undefined)
       throw new Error("Missing registered create contract");
-    const args = (summary: string): CatalogJsonObject => ({
+    const args = (summary: string, writeKey = "standalone-write-0001"): CatalogJsonObject => ({
       operation: "keiko.jira.create",
       contractDigest: digest,
+      writeKey,
       arguments: { projectId: "10000", issueTypeId: "3", fields: { summary } },
     });
     expect(await write.execute(args("Short"), context())).toMatchObject({
@@ -139,6 +142,13 @@ it("reuses Jira reads and template admission, and preserves a lost create across
     expect(remote.posts()).toBe(0);
     const valid = args("Valid synthetic issue title");
     expect(await write.execute(valid, context())).toMatchObject({ data: { outcome: "unknown" } });
+    expect(remote.posts()).toBe(1);
+    expect(await write.execute(args("Changed synthetic issue title"), context())).toMatchObject({
+      data: { outcome: "not-dispatched", reason: "conflict" },
+    });
+    expect(
+      await write.execute(args("Valid synthetic issue title", "standalone-write-0002"), context()),
+    ).toMatchObject({ data: { outcome: "pending" } });
     expect(remote.posts()).toBe(1);
     state.log.flush?.();
     const raw = readPersistedActivityLog(stateDir);
@@ -158,9 +168,7 @@ it("reuses Jira reads and template admission, and preserves a lost create across
     expect(raw).not.toContain("Valid synthetic issue title");
     state.close();
     state = openConnectorState(stateDir);
-    const restarted = app()
-      .provider.tools()
-      .find(({ name }) => name === write.name);
+    const restarted = (await app()).provider.tools().find(({ name }) => name === write.name);
     expect(await restarted?.execute(valid, context())).toMatchObject({
       data: { outcome: "unknown", replayed: true },
     });

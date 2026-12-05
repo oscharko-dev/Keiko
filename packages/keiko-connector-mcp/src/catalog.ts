@@ -12,13 +12,18 @@ import {
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { operationNameKey } from "@oscharko-dev/keiko-connectors";
 
-type Tool = ManagedMcpTool<ConnectorMcpInvocation>;
-type Provider = ManagedMcpProvider<ConnectorMcpInvocation>;
+export interface StandaloneInvocation extends ConnectorMcpInvocation {
+  readonly writeKey?: string;
+}
+
+type Tool = ManagedMcpTool<StandaloneInvocation>;
+type Provider = ManagedMcpProvider<StandaloneInvocation>;
 type Operations = ReadonlyMap<string, Tool>;
 type Effect = Tool["risk"];
 
 const IDENTITY = { type: "string", minLength: 1, maxLength: 128 };
 const DIGEST = { type: "string", pattern: "^[a-f0-9]{64}$" };
+const WRITE_KEY = { type: "string", pattern: "^[a-zA-Z0-9_-]{16,128}$" };
 const STRUCTURED = { type: "object", properties: {}, required: [], additionalProperties: true };
 const PAGE_SIZE = 20;
 const MAX_DISPATCH_BYTES = TOOL_CATALOG_LIMITS.maxArgumentBytes;
@@ -115,7 +120,7 @@ function dispatch(
   operations: Operations,
   effect: Effect,
   args: CatalogJsonObject,
-  context: ConnectorMcpInvocation,
+  context: StandaloneInvocation,
 ): Promise<ManagedMcpToolResult> {
   const entry = select(operations, args);
   if (entry?.risk !== effect || entry.descriptor.descriptorDigest !== args.contractDigest)
@@ -125,19 +130,25 @@ function dispatch(
     return Promise.resolve(refused("Supply the operation arguments as an object."));
   if (!context.beforeEffect())
     return Promise.resolve(refused("The operation is no longer authorized."));
-  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, context);
+  const writeKey = args.writeKey;
+  const scoped = typeof writeKey === "string" ? { ...context, writeKey } : context;
+  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped);
 }
 
-function execTool(name: string, effect: Effect, operations: Operations): Tool {
+function execTool(name: string, effect: Effect, operations: Operations, keyed = false): Tool {
   const executor = tool(
     name,
     effect,
     `Execute one described ${effect} by its operation identity, contract digest and typed arguments.`,
-    object({ operation: IDENTITY, contractDigest: DIGEST, arguments: STRUCTURED }, [
-      "operation",
-      "contractDigest",
-      "arguments",
-    ]),
+    object(
+      {
+        operation: IDENTITY,
+        contractDigest: DIGEST,
+        arguments: STRUCTURED,
+        ...(keyed ? { writeKey: WRITE_KEY } : {}),
+      },
+      ["operation", "contractDigest", "arguments", ...(keyed ? ["writeKey"] : [])],
+    ),
     (args, context) => dispatch(operations, effect, args, context),
   );
   // The read executor can stage drafts. Its remote write admission still uses the operation risk.
@@ -165,6 +176,7 @@ export function standaloneCatalog(
   provider: Provider,
   direct: readonly string[],
   writesEnabled: boolean,
+  requiresWriteKey = false,
 ): Provider {
   const operations = registered(provider, writesEnabled);
   const tools = [...operations.values()]
@@ -190,6 +202,7 @@ export function standaloneCatalog(
     ),
     execTool("connector_execute_read", "read", operations),
   );
-  if (writesEnabled) tools.push(execTool("connector_execute_write", "write", operations));
+  if (writesEnabled)
+    tools.push(execTool("connector_execute_write", "write", operations, requiresWriteKey));
   return { id: provider.id, tools: () => tools };
 }

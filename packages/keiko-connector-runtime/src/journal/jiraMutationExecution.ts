@@ -295,7 +295,12 @@ export async function executeJournaledJiraMutation(
         preparation.reason === "capacity" ? "bounds-exceeded" : "conflict",
       );
     if (preparation.kind === "replayed")
-      return result(preparation.record.outcome ?? "pending", undefined, {}, true);
+      return result(
+        preparation.record.phase === "prepared" ? "pending" : observedOutcome(preparation.record),
+        undefined,
+        {},
+        true,
+      );
   } catch (error) {
     recordFailure(intent.correlationId, error);
     return result("pending", "unavailable");

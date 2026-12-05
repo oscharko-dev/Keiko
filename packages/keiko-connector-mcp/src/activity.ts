@@ -1,4 +1,8 @@
-import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  appendDurableServerLogBatch,
+  resolveServerLogThreshold,
+  type ServerLogSink,
+} from "@oscharko-dev/keiko-activity-log";
 import type { RecordConnectorMutation } from "@oscharko-dev/keiko-connector-runtime/journal";
 import {
   activityLogEvent,
@@ -119,4 +123,18 @@ export function journalEvidence(log: ServerLogSink): RecordConnectorMutation {
       { journalEvent, journalOutcome: record.outcome ?? "none", actionDigest: record.actionDigest },
     );
   };
+}
+
+export function durableJournalEvidence(directory: string): RecordConnectorMutation {
+  const level = resolveServerLogThreshold(process.env);
+  return journalEvidence({
+    write: (event): void => {
+      const receipt = appendDurableServerLogBatch(directory, {
+        level,
+        inspect: () => ({ status: "append", events: [event] }),
+      });
+      if (receipt.status !== "appended" || receipt.appendedCount !== 1)
+        throw new Error("The standalone journal evidence could not be persisted.");
+    },
+  });
 }

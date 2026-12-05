@@ -383,14 +383,17 @@ export async function listGitHubReviewTemplateCatalog(
     diagnosticsTruncated: false,
   };
   await remoteTemplates(options, repository, "repository", work);
+  if (work.errors.length > 0 || work.unavailable.length > 0) return { ...work, templates: [] };
+  let usable = work.templates.length;
   const organization = usableOrganization(options, repository);
-  if (organization !== undefined && work.errors.length === 0 && work.unavailable.length === 0)
+  if (organization !== undefined) {
     await remoteTemplates(options, organization, "organization-repository", work);
-  if (work.errors.length === 0 && work.unavailable.length === 0) personalTemplates(options, work);
-  return {
-    ...work,
-    templates: work.errors.length === 0 && work.unavailable.length === 0 ? work.templates : [],
-  };
+    if (work.errors.length > 0 || work.unavailable.length > 0)
+      return { ...work, templates: work.templates.slice(0, usable) };
+    usable = work.templates.length;
+  }
+  personalTemplates(options, work);
+  return work.errors.length === 0 ? work : { ...work, templates: work.templates.slice(0, usable) };
 }
 
 async function selectRemoteSources(

@@ -14,7 +14,7 @@ export interface JiraDraftSourceBinding {
 }
 
 /**
- * A backlog draft being assembled in pages (#4178). It lives in memory only: the model appends
+ * A backlog draft being assembled in pages (#4178). The model appends
  * validated pages, then asks for one approval of the whole draft by naming it and the digest of
  * its exact item list. Idle drafts expire, one owner holds a bounded number (its oldest go first)
  * and beyond the shared byte budget the owner holding the most is trimmed first.
@@ -95,13 +95,19 @@ export const JIRA_DRAFT_STORE_MAX_BYTES = 96 * 1024 * 1024;
 export const JIRA_DRAFT_OWNER_DRAFTS_MAX = 8;
 
 /** Storage port for the same draft owners, expiry, bounds and digest checks in either host. */
-export interface ConnectorDraftRecords extends Iterable<readonly [string, StagedJiraDraft]> {
+export type ConnectorDraftMetadata = Pick<
+  StagedJiraDraft,
+  "id" | "owner" | "bytes" | "lastUsedAt" | "digest"
+>;
+
+export interface ConnectorDraftRecords {
   readonly size: number;
   readonly get: (id: string) => StagedJiraDraft | undefined;
   readonly set: (id: string, value: StagedJiraDraft) => void;
-  readonly has: (id: string) => boolean;
   readonly delete: (id: string) => boolean;
-  readonly values: () => Iterable<StagedJiraDraft>;
+  readonly metadata: () => Iterable<ConnectorDraftMetadata>;
+  readonly completedDigest: (id: string) => string | undefined;
+  readonly settle: (id: string, digest: string) => void;
 }
 type Drafts = ConnectorDraftRecords;
 
@@ -143,8 +149,8 @@ export function validJiraDraftSourceBindings(
 function itemBytes(item: StagedJiraDraftItem): number {
   return Buffer.byteLength(canonicalise(item));
 }
-function oldestFirst(drafts: Drafts, owner?: string): StagedJiraDraft[] {
-  return [...drafts.values()]
+function oldestFirst(drafts: Drafts, owner?: string): ConnectorDraftMetadata[] {
+  return [...drafts.metadata()]
     .filter((draft) => owner === undefined || draft.owner === owner)
     .sort((left, right) => left.lastUsedAt - right.lastUsedAt);
 }
@@ -153,7 +159,11 @@ function trimOwner(drafts: Drafts, owner: string, limit: number): void {
   for (const draft of held.slice(0, Math.max(0, held.length - limit))) drafts.delete(draft.id);
 }
 function trimBytes(drafts: Drafts, limit: number): void {
-  trimOwnedBytes(drafts, limit, (owner) => oldestFirst(drafts, owner)[0]);
+  trimOwnedBytes(
+    { values: drafts.metadata, delete: drafts.delete },
+    limit,
+    (owner) => oldestFirst(drafts, owner)[0],
+  );
 }
 function refsOf(items: readonly StagedJiraDraftItem[]): ReadonlySet<string> {
   return new Set(items.map((item) => item.ref).filter((ref) => typeof ref === "string"));
@@ -230,11 +240,13 @@ function retainDraft(
  * none: an older draft the person moved on from must not be offered for "create them again".
  */
 function newestOpen(
-  held: readonly StagedJiraDraft[],
-  isOpen: (draft: StagedJiraDraft) => boolean,
+  held: readonly ConnectorDraftMetadata[],
+  records: Drafts,
 ): StagedJiraDraft | undefined {
   const newest = held.at(-1);
-  return newest !== undefined && isOpen(newest) ? newest : undefined;
+  return newest !== undefined && records.completedDigest(newest.id) !== newest.digest
+    ? records.get(newest.id)
+    : undefined;
 }
 
 /** The drafts still held: idle ones expired and the shared byte bound kept. */
@@ -248,23 +260,31 @@ function sweeper(
 ): () => Drafts {
   return (): Drafts => {
     const cutoff = bounds.now() - bounds.idleTtlMs;
-    for (const [id, draft] of drafts) if (draft.lastUsedAt < cutoff) drafts.delete(id);
+    for (const draft of drafts.metadata()) if (draft.lastUsedAt < cutoff) drafts.delete(draft.id);
     trimBytes(drafts, bounds.maxTotalBytes);
     return drafts;
   };
 }
 
-/** Revisions by draft id whose items are all settled; a draft whose digest moved on is open again. */
-function settledRevisions(drafts: Drafts): {
-  readonly isOpen: (draft: StagedJiraDraft) => boolean;
-  readonly settle: (id: string, digest: string) => void;
-} {
+function memoryRecords(): ConnectorDraftRecords {
+  const drafts = new Map<string, StagedJiraDraft>();
   const completed = new Map<string, string>();
   return {
-    isOpen: (draft): boolean => completed.get(draft.id) !== draft.digest,
+    get size(): number {
+      return drafts.size;
+    },
+    get: (id) => drafts.get(id),
+    set: (id, draft): void => {
+      drafts.set(id, draft);
+    },
+    delete: (id): boolean => {
+      completed.delete(id);
+      return drafts.delete(id);
+    },
+    metadata: () => drafts.values(),
+    completedDigest: (id) => completed.get(id),
     settle: (id, digest): void => {
       completed.set(id, digest);
-      for (const known of completed.keys()) if (!drafts.has(known)) completed.delete(known);
     },
   };
 }
@@ -295,13 +315,12 @@ export function createConnectorDraftStore(
   const maxTotalBytes = options.maxTotalBytes ?? JIRA_DRAFT_STORE_MAX_BYTES;
   const maxDraftBytes = options.maxDraftBytes ?? JIRA_DRAFT_STAGE_BYTES_MAX;
   const perOwner = options.maxDraftsPerOwner ?? JIRA_DRAFT_OWNER_DRAFTS_MAX;
-  const drafts: Drafts = options.records ?? new Map();
+  const drafts: Drafts = options.records ?? memoryRecords();
   const swept = sweeper(drafts, { now, idleTtlMs, maxTotalBytes });
   const peek = (id: string, owner: string): StagedJiraDraft | undefined => {
     const draft = swept().get(id);
     return draft?.owner === owner ? draft : undefined;
   };
-  const settled = settledRevisions(drafts);
   return {
     append: (owner, draftId, fingerprint, page, sourceBindings = []): JiraDraftAppend => {
       const current = draftId === undefined ? undefined : peek(draftId, owner);
@@ -326,10 +345,9 @@ export function createConnectorDraftStore(
       return draft === undefined ? undefined : renewDraft(drafts, draft, now());
     },
     peek,
-    latest: (owner): StagedJiraDraft | undefined =>
-      newestOpen(oldestFirst(swept(), owner), settled.isOpen),
+    latest: (owner): StagedJiraDraft | undefined => newestOpen(oldestFirst(swept(), owner), drafts),
     complete: (id, owner, digest): void => {
-      if (peek(id, owner)?.digest === digest) settled.settle(id, digest);
+      if (peek(id, owner)?.digest === digest) drafts.settle(id, digest);
     },
     size: () => drafts.size,
     ...connectionBinding(),

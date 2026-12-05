@@ -1561,6 +1561,9 @@ Settings write is recorded through the routine diagnostic channel with code
 `connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio
 startup, target admission, credential-floor failures, provider operations and template loading.
 Mutation records carry the action digest, journal transition and settled outcome. The
+standalone journal requires a durable Activity Log receipt for preparation and dispatch.
+An unavailable or filtered receipt rolls back the admission transaction before transport.
+The
 correlation identifier joins these lines to the shared transport and MCP host diagnostics.
 Standalone state contains its own Activity Log segments. Result bodies, draft text, native
 addresses and credentials are excluded from these events.

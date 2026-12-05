@@ -29,6 +29,7 @@ export function jiraTemplates(
   for (const input of inputs) {
     const parsed = "markdown" in input ? parseJiraIssueTemplate(input.markdown) : undefined;
     if (parsed?.ok !== true || !("markdown" in input)) {
+      if ("markdown" in input) recordRefusal();
       protect(input.name);
       unreadableNames.push(input.name);
       continue;
