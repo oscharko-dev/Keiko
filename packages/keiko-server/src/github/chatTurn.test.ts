@@ -1729,6 +1729,38 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(tools.some(({ name }) => name === "jira_comment")).toBe(true);
   });
 
+  it("continues a Pod search in the next repository using its stored query", async () => {
+    const operation = "github.search-code";
+    const query = "search fixture";
+    const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
+      actions: [{ name: COMPACT_READ, arguments: { operation, query } }],
+      githubReply: (url) => {
+        if (url.pathname !== "/search/code") return undefined;
+        const id = url.searchParams.get("q")?.endsWith("/secondary") ? 102 : 101;
+        return Response.json({ items: [{ path: "found.ts", repository: { id } }] });
+      },
+    };
+    const f = await fixture(options);
+    await f.expandScope();
+    await send(f, "Search code across both repositories");
+    const page = f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")
+      ?.toolTranscript?.exchanges[0]?.result;
+    const cursor = (page?.data as Record<string, unknown> | undefined)?.nextCursor;
+    if (typeof cursor !== "string" || !page?.invocationId) throw new Error("Missing scope cursor");
+    options.actions = [{ name: COMPACT_READ, arguments: { operation, cursor } }];
+    f.github.mockClear();
+    const followup = await send(
+      f,
+      `Read more. [github-continue:${page.invocationId}:cursor=${cursor}]`,
+      "pod-search-next",
+    );
+    expect(followup.status).toBe(200);
+    const queries = f.github.mock.calls.map(([input]) =>
+      githubRequest(input).searchParams.get("q"),
+    );
+    expect(queries).toContain('"search fixture" repo:fixture-organization/secondary');
+  });
+
   const CHECKS = `${PRIMARY_ROUTE}/commits/${REVIEWED_COMMIT}/check-runs`;
 
   /** A Chat whose check-runs read always has one more page, and the reads it has stored so far. */

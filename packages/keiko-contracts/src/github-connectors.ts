@@ -257,6 +257,7 @@ export type GitHubConnectionFailureReason = (typeof GITHUB_CONNECTION_FAILURE_RE
 export const GITHUB_REPOSITORY_PERMISSIONS = [
   "checks",
   "contents",
+  "issues",
   "metadata",
   "pull_requests",
   "statuses",

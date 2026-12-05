@@ -113,16 +113,13 @@ async function observeWrite<Context extends ManagedMcpInvocationContext>(
   try {
     context.signal.throwIfAborted();
     const result = await execute(options, entry, args, context);
-    reason =
-      result.data.outcome === "completed"
-        ? undefined
-        : typeof result.data.reason === "string"
-          ? result.data.reason
-          : "internal";
+    if (result.data.outcome === "completed") reason = undefined;
+    else if (typeof result.data.reason === "string") reason = result.data.reason;
     return result;
   } finally {
-    const outcome =
-      reason === undefined ? "completed" : reason === "outcome-unknown" ? "uncertain" : "refused";
+    let outcome: "completed" | "uncertain" | "refused" = "refused";
+    if (reason === undefined) outcome = "completed";
+    else if (reason === "outcome-unknown") outcome = "uncertain";
     options.activity.recordWrite?.(context.correlationId, entry.tool, outcome, reason);
   }
 }

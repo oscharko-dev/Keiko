@@ -106,15 +106,15 @@ function issueWrite(
       : undefined;
   if (!nativeNumber(args.number)) return undefined;
   const issue = issues + "/" + String(args.number);
-  return tool === "github.comment-issue"
-    ? typeof args.body === "string" && args.body.trim().length > 0
-      ? jsonWrite("POST", issue + "/comments", { body: args.body })
-      : undefined
-    : jsonWrite(
-        "PATCH",
-        issue,
-        fields(args, ["title", "body", "state", "milestone", "labels", "assignees"]),
-      );
+  if (tool === "github.comment-issue") {
+    if (typeof args.body !== "string" || args.body.trim().length === 0) return undefined;
+    return jsonWrite("POST", issue + "/comments", { body: args.body });
+  }
+  return jsonWrite(
+    "PATCH",
+    issue,
+    fields(args, ["title", "body", "state", "milestone", "labels", "assignees"]),
+  );
 }
 
 function pullWrite(

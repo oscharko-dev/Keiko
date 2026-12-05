@@ -458,13 +458,10 @@ function selectedArguments<Context extends ManagedMcpInvocationContext>(
   input: CatalogJsonObject,
   context: Context,
 ): CatalogJsonObject | undefined {
-  const verified = argumentsFor(input, operation);
-  if (verified === undefined) return undefined;
-  const selected = options.selectArguments?.(verified, context, operation.tool);
-  if (selected === null) return undefined;
-  return selected === undefined || selected === verified
-    ? verified
-    : argumentsFor(selected, operation);
+  // Chat may restore the exact arguments of a continued result from its trusted transcript.
+  // Validate the effective arguments before resolving scope or making any provider request.
+  const selected = options.selectArguments?.(input, context, operation.tool);
+  return selected === null ? undefined : argumentsFor(selected ?? input, operation);
 }
 
 type SnapshotOutcome = GitHubListSnapshot | { readonly refused: ManagedMcpToolResult };

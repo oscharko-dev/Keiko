@@ -1480,6 +1480,7 @@ describe("GitHub tool receipts in Chat history", () => {
   it.each([
     ["github.pull-request-files", { path: "src/fixture.ts" }],
     ["github.check-runs", { checkName: "ci/build" }],
+    ["github.search-code", { query: "fixture phrase" }],
   ] as const)(
     "offers no continuation for a filtered %s read whose call cannot be referenced",
     (operation, filters) => {

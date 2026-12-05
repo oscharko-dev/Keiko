@@ -354,9 +354,5 @@ export async function readMergePreview(
   const threads = await fetchThreadFacts(read, target);
   if ("reason" in threads)
     return threads.reason === "page-limit" ? BAD : { reason: threads.reason };
-  return preview(
-    result.pull,
-    policy,
-    threads.all.every((resolved) => resolved) ? undefined : "branch-protection",
-  );
+  return preview(result.pull, policy, threads.all.every(Boolean) ? undefined : "branch-protection");
 }
