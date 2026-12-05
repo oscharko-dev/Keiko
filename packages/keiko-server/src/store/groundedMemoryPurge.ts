@@ -154,7 +154,31 @@ export function beginGroundedMemoryPurge(db: DatabaseSync): GroundedMemoryPurgeR
   return result;
 }
 
+function reportScrubFailure(source: string, error: unknown): void {
+  emitServerDiagnostic(
+    undefined,
+    serverDiagnosticFromError({
+      correlationId: randomUUID(),
+      operation: "store.grounded-memory.purged",
+      source: `store.grounded-memory-purge.${source}`,
+      error,
+      redact: (): string => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+    }),
+  );
+}
+
+// A store that a build of this change from before the table existed left at the purge version has
+// no table: what it owes is unknown, and it is read as owing nothing.
+function hasPendingScrubsTable(db: DatabaseSync): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_pending_scrubs'")
+      .get() !== undefined
+  );
+}
+
 function pendingScrub(db: DatabaseSync): GroundedMemoryPurgeResult | undefined {
+  if (!hasPendingScrubsTable(db)) return undefined;
   const row = db
     .prepare(
       "SELECT purged_count AS purged, cleared_invalid_count AS cleared FROM store_pending_scrubs WHERE kind = ?",
@@ -162,6 +186,17 @@ function pendingScrub(db: DatabaseSync): GroundedMemoryPurgeResult | undefined {
     .get(SCRUB_KIND);
   if (row === undefined) return undefined;
   return { purgedCount: Number(row.purged), clearedInvalidCount: Number(row.cleared) };
+}
+
+// Reading what is owed never fails the open: the store is usable either way, and the cause goes to
+// the diagnostic channel.
+function readOwedScrub(db: DatabaseSync): GroundedMemoryPurgeResult | undefined {
+  try {
+    return pendingScrub(db);
+  } catch (error) {
+    reportScrubFailure("read-owed-scrub", error);
+    return undefined;
+  }
 }
 
 function isWalMode(db: DatabaseSync): boolean {
@@ -184,33 +219,31 @@ function truncateWal(db: DatabaseSync): Exclude<WalCheckpointOutcome, "failed"> 
   return busy === 0 && checkpointed >= log ? "complete" : "busy";
 }
 
-// Forgets that a scrub was owed. The delete is itself a write to the log, so a second truncation
-// leaves the log empty again; that one moves only this bookkeeping row and may be refused.
-function settleOwedScrub(db: DatabaseSync, outcome: "complete" | "not-needed"): void {
-  db.prepare("DELETE FROM store_pending_scrubs WHERE kind = ?").run(SCRUB_KIND);
-  if (outcome === "complete") db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+// Forgetting that a scrub was owed is itself a write to the log, so a second truncation leaves the
+// log empty again. It moves only that bookkeeping row: when it fails, the scrub is still complete.
+function emptyLogAfterScrub(db: DatabaseSync): void {
+  try {
+    db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+  } catch (error) {
+    reportScrubFailure("empty-log-after-scrub", error);
+  }
 }
 
 // Truncates the log and, once nothing is left to scrub, forgets that a scrub was owed. A failure
 // keeps the record, so the next open tries again; its cause goes to the diagnostic channel.
 function scrubStoreFiles(db: DatabaseSync): WalCheckpointOutcome {
+  let outcome: Exclude<WalCheckpointOutcome, "failed">;
   try {
-    const outcome = truncateWal(db);
-    if (outcome !== "busy") settleOwedScrub(db, outcome);
-    return outcome;
+    outcome = truncateWal(db);
+    if (outcome !== "busy") {
+      db.prepare("DELETE FROM store_pending_scrubs WHERE kind = ?").run(SCRUB_KIND);
+    }
   } catch (error) {
-    emitServerDiagnostic(
-      undefined,
-      serverDiagnosticFromError({
-        correlationId: randomUUID(),
-        operation: "store.grounded-memory.purged",
-        source: "store.grounded-memory-purge.scrub-store-files",
-        error,
-        redact: (): string => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-      }),
-    );
+    reportScrubFailure("scrub-store-files", error);
     return "failed";
   }
+  if (outcome === "complete") emptyLogAfterScrub(db);
+  return outcome;
 }
 
 function emitPurgeLine(
@@ -252,7 +285,7 @@ export function finishGroundedMemoryPurge(
  * logs nothing when none is owed.
  */
 export function resumeGroundedMemoryScrub(db: DatabaseSync, activityLog?: ServerLogSink): void {
-  const owed = pendingScrub(db);
+  const owed = readOwedScrub(db);
   if (owed === undefined) return;
   emitPurgeLine(owed, scrubStoreFiles(db), "resumed", activityLog);
 }

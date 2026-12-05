@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dddc3b839f0b4fca422d9f38ded6e0a3dc290bb5c31b3190ade9a42022ff58c0",
+    "catalogDigest": "3fb2c8c9d171aea3d4c5e76c08428d18cb1793a8d0a5a69c991fd89e6cd80584",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -51716,7 +51716,7 @@
         "proofIds": ["store.grounded-memory.purged.count"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/store/groundedMemoryPurge.ts:22",
-        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:223"]
+        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:256"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -135027,7 +135027,7 @@
     {
       "op": "store.grounded-memory.purged",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:206",
+      "site": "packages/keiko-server/src/store/groundedMemoryPurge.ts:162",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

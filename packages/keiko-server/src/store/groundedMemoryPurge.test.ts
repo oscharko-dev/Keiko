@@ -292,6 +292,71 @@ describe("a scrub the migrating open could not finish is finished by a later ope
     expect(owedScrubs()).toBe(1);
   });
 
+  it("opens a store that an earlier build of this change left at the purge version without the table", () => {
+    seedStoreAtV90([["a1", JSON.stringify({ groundingKind: "connected-context" })]], false);
+    track(openNodeUiDatabase(dbPath, recordingSink().sink));
+    closeAll();
+    const edit = new DatabaseSync(dbPath);
+    edit.exec("DROP TABLE store_pending_scrubs");
+    edit.close();
+
+    const { sink, events } = recordingSink();
+    const live = track(openNodeUiDatabase(dbPath, sink));
+    expect(live.isOpen).toBe(true);
+    expect(events.some((event) => event.op === PURGE_OP)).toBe(false);
+  });
+
+  it("opens the store and records the cause when the owed scrub cannot be read", () => {
+    seedStoreAtV90([["a1", memoryPayload()]], false);
+    track(openNodeUiDatabase(dbPath, recordingSink().sink));
+    closeAll();
+    const edit = new DatabaseSync(dbPath);
+    edit.exec("DROP TABLE store_pending_scrubs");
+    edit.exec("CREATE TABLE store_pending_scrubs (other TEXT)");
+    edit.close();
+
+    const records: ServerDiagnosticRecord[] = [];
+    const record = vi
+      .spyOn(defaultServerDiagnosticSink, "record")
+      .mockImplementation((entry) => records.push(entry));
+    try {
+      expect(track(openNodeUiDatabase(dbPath, recordingSink().sink)).isOpen).toBe(true);
+    } finally {
+      record.mockRestore();
+    }
+    expect(records).toHaveLength(1);
+    expect(records[0]?.source).toBe("store.grounded-memory-purge.read-owed-scrub");
+  });
+
+  it("reports a completed scrub as complete when only emptying the log afterwards fails", () => {
+    const db = seedStoreAtV90([["a1", memoryPayload()]], false);
+    const { sink, events } = recordingSink();
+    const records: ServerDiagnosticRecord[] = [];
+    const record = vi
+      .spyOn(defaultServerDiagnosticSink, "record")
+      .mockImplementation((entry) => records.push(entry));
+    const realPrepare = db.prepare.bind(db);
+    let checkpoints = 0;
+    const prepare = vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+      if (sql === "PRAGMA wal_checkpoint(TRUNCATE)") {
+        checkpoints += 1;
+        if (checkpoints === 2) throw new Error("injected second checkpoint failure");
+      }
+      return realPrepare(sql);
+    });
+    try {
+      runMigrations(db, sink);
+    } finally {
+      prepare.mockRestore();
+      record.mockRestore();
+    }
+    expect(purgeLine(events)).toMatchObject({ purgedCount: 1, walCheckpoint: "complete" });
+    expect(owedScrubs()).toBe(0);
+    expect(records.map((entry) => entry.source)).toEqual([
+      "store.grounded-memory-purge.empty-log-after-scrub",
+    ]);
+  });
+
   it("writes no purge line on an open that owes nothing", () => {
     seedStoreAtV90([["a1", memoryPayload()]], false);
     track(openNodeUiDatabase(dbPath, recordingSink().sink));
