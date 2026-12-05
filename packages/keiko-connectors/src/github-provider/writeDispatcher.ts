@@ -128,6 +128,10 @@ async function observeWrite<Context extends ManagedMcpInvocationContext>(
     });
     if (result.data.outcome === "completed") reason = undefined;
     else if (typeof result.data.reason === "string") reason = result.data.reason;
+    else {
+      reason = possible ? "outcome-unknown" : "internal";
+      return refused(entry.tool, reason);
+    }
     return result;
   } catch (error) {
     reason = failureReason(error, context.signal, possible);

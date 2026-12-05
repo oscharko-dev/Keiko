@@ -68,7 +68,7 @@ describe("GitHub Release 2 catalog dispatch", () => {
       arguments: { title: args.title },
       binding,
       repository,
-      // Fixed wire vector: changing any approved argument changes its digest.
+      // Fixed SHA-256 for the wire arguments { operation: "github_create_issue", title: "Synthetic title" }.
       argumentsDigest: "6c4b8174538020d2143ca14fbe71dd26c0cc00cb98a1f9b6c8053c4280cf9447",
     });
     expect(f.tool("github.write").risk).toBe("write");
@@ -115,6 +115,26 @@ describe("GitHub Release 2 catalog dispatch", () => {
       [context.correlationId, args.operation, fault.outcome, fault.reason],
     ]);
   });
+
+  it.each([false, true])(
+    "fails closed on an incomplete host result after native dispatch %s",
+    async (sent) => {
+      const f = fixture();
+      f.everydayWrite.mockImplementation((input) => {
+        input.onDispatch?.(sent);
+        return Promise.resolve({ data: {} });
+      });
+      const args = { operation: "github.create-issue", title: "Synthetic title" };
+      const reason = sent ? "outcome-unknown" : "internal";
+      await expect(f.tool("github.write").execute(args, context)).resolves.toMatchObject({
+        isError: true,
+        data: { operation: args.operation, reason },
+      });
+      expect(f.recordWrite.mock.calls).toEqual([
+        [context.correlationId, args.operation, sent ? "uncertain" : "refused", reason],
+      ]);
+    },
+  );
 
   it("records a pre-aborted invocation without calling the host", async () => {
     const f = fixture();
