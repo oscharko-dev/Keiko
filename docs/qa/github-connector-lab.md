@@ -1045,3 +1045,40 @@ branch with no open PRs was created, confirmed for deletion and independently re
 The `branches` receipt also verified the branch list, commit history and comparison.
 The SHA-256 over the tested provider, request transport, Chat adapter, browser runner and built UI
 JavaScript assets was `2d964d004c2d5778bc7a1301164d023ea1b060eb76c1402f0c02167b5b4a18ad`.
+
+### Final integrated head — 2026-12-05
+
+Every Release 2 walk was repeated on the integrated product source
+`aa995987842295ec6377aca240781777782e276b`, which contains current `dev` (`252b951f3`, including
+#4635). The backend and the static UI were built from that commit on macOS arm64 with Node 26.13.1.
+The commits after it change only evidence, tests and the lab resource guard, never product
+runtime code. All walks used the scripted model in ordinary Chromium Chat against the marked
+GitHub.com lab and, for the link, the Jira lab. Every case recorded its result only after an
+independent native read.
+
+| Walk                                  | Cases                             | Result                                                                     | Body-free receipt SHA-256                                          |
+| ------------------------------------- | --------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Merge, Ask for approval               | decline, then approve             | open after decline; merged after approval; base advanced before approval   | `e09d7a94cf90ebae09483462457628d30c1fb4fe2257c160f2e87d53ac07946f` |
+| Merge, Supervised workspace           | decline, then approve             | as above                                                                   | `88b2238a68c312b84e461f41a6ddebf16d8a788fb549d60fab396f41e3f142eb` |
+| Merge, Full access                    | decline, stale base, then approve | as above; the approval taken before the base advanced was refused          | `76cced52290aece75727b8f4df90954b569c5aa5d1b09a2cd20f9ea25b61587c` |
+| Reciprocal Jira and GitHub link       | decline, then approve each action | one Jira remote link and one PR comment, each read back by list and detail | `0019e12d2a66c4f0d3b2bbe8589579736fcd92c0b409135dfaacea62c6cd0ba7` |
+| Issues                                | 8                                 | passed                                                                     | `75965f5713d76d0ced4917f8883809bf2907227baef098a96d94ae46e1225b97` |
+| Searches and the out-of-Pod refusal   | 13                                | passed; zero outbound GitHub requests for the outside repository           | `31c16e5e38dcc92ac0aa0ef5fe72ed410f9d544163bcaa8a34f51124c8b305bf` |
+| Branches and commits                  | 8                                 | passed                                                                     | `c4aae21bbd94ed5af59a45f5baede6fe23808c827659ba599299aaeb8c83922f` |
+| Pull requests                         | 5                                 | passed                                                                     | `99b983cbdb87e5e93fa5c7b64e518a3921344fe0138702ae8b79cc43f4a12f03` |
+| Reviewers and review threads          | 5                                 | passed                                                                     | `db695fad5920a255eedeaddd56c74db4d064dc72183f955dded711aa52f7a638` |
+| Standard writes, Ask for approval     | 2                                 | one decision each                                                          | `f7b526d8e5c94874c55b61cbe998b1fcb83552632cd8c1835b8588c0ee7cf7bf` |
+| Standard writes, Supervised workspace | 2                                 | one decision each                                                          | `f92ccd2a4868694985a62a00f947775f574857e7c350db2edb3a97bbdb4c8efa` |
+| Standard writes, Full access          | 1                                 | no decision                                                                | `4daf553c21381b14860be4fdbb1c773aa53627288e66194a0b95f2d4ff8fd9fc` |
+| Native Coding feedback                | 1                                 | fix pushed to the same branch, reply published, thread resolved            | `19209f0396908a96b49fa67d9e07bf534486cf8e91e9b525881e3f5b2fcf1b0c` |
+
+The merge and link receipts are `release-2-4613-merge-<mode>-evidence-r3-aa99.json`; the everyday
+receipts are the `everyday-evidence.json` file of each run's private state directory. The link
+receipt hash equals the earlier run's because the body-free receipt holds no run-specific value.
+In Coding, publishing a review and resolving a thread always ask for a decision, whatever the
+access mode (Milestone 2 policy), so the Coding feedback walk approves both steps.
+
+The host was shared with other work during these runs. The lab resource guard stopped some walks
+at admission or mid-run when the host crossed its CPU ceiling; those runs were repeated unchanged.
+A mid-run stop had been recorded as `unexpected-lab-failure`; the guard now reports it as
+`host-cpu-limit-exceeded`.
