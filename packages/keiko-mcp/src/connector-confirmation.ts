@@ -27,6 +27,7 @@ export type ConnectorConfirmation =
     };
 
 export interface ConnectorMcpInvocation extends ManagedMcpInvocationContext {
+  readonly supportsConfirmation?: boolean;
   readonly confirm: (request: ConnectorConfirmationRequest) => Promise<ConnectorConfirmation>;
   readonly selectOperation?: (canonicalId: string) => void;
 }

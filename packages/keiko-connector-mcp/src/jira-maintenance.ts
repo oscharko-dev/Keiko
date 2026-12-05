@@ -35,7 +35,7 @@ export async function runJiraMaintenance(
       terminal.report("Verification cancelled.");
       return 1;
     }
-    const state = openConnectorState(config.stateDirectory);
+    const state = openConnectorState(config.stateDirectory, "jira");
     try {
       const outcome = recordJiraNoEffect(state, config.stateDirectory, attemptDigest);
       if (outcome !== "recorded")

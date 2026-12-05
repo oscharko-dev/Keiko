@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { join, toNamespacedPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -75,9 +75,10 @@ export interface ConnectorState {
   readonly guardJiraWrite: () => DatabaseSync | undefined;
   readonly close: () => void;
 }
+type Connector = "jira" | "github";
 
-function guardJiraWrite(directory: string): DatabaseSync | undefined {
-  const path = join(directory, "jira-write.sqlite");
+function sqliteGuard(directory: string, file: string): DatabaseSync | undefined {
+  const path = join(directory, file);
   assertSqliteStatePath(path);
   return acquireSqliteFileGuard(toNamespacedPath(path), () => {
     chmodIfPresent(path, FILE_MODE);
@@ -104,31 +105,40 @@ function initialize(db: DatabaseSync): void {
   });
 }
 
-export function openConnectorState(directory: string): ConnectorState {
-  const path = join(directory, "standalone-connector.sqlite");
+function connectorDatabasePath(directory: string, connector: Connector): string {
+  const other = connector === "jira" ? "github" : "jira";
+  if (existsSync(join(directory, `${other}.sqlite`)))
+    throw new InputError("Use a separate state directory for each connector.");
+  if (existsSync(join(directory, "standalone-connector.sqlite")))
+    throw new InputError("The standalone state database uses an unsupported version.");
+  return join(directory, `${connector}.sqlite`);
+}
+
+function openLockedState(
+  directory: string,
+  connector: Connector,
+  writer: DatabaseSync,
+): ConnectorState {
+  const path = connectorDatabasePath(directory, connector);
   assertSqliteStatePath(path);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  assertPrivateDirectory(directory, nullServerLogSink());
-  const log = createFileServerLogSink(directory);
-  let opened: DatabaseSync | undefined;
+  const db = new DatabaseSync(path);
   try {
-    assertSqliteStatePath(path);
-    opened = new DatabaseSync(path);
     if (process.platform !== "win32") chmodSync(path, 0o600);
-    initialize(opened);
+    initialize(db);
+    return connectorState(directory, db, writer);
   } catch (error) {
-    try {
-      opened?.close();
-    } finally {
-      log.close?.();
-    }
+    db.close();
     throw error;
   }
-  const db = opened;
+}
+
+function connectorState(directory: string, db: DatabaseSync, writer: DatabaseSync): ConnectorState {
+  const log = createFileServerLogSink(directory);
+  let closed = false;
   return {
     db,
     log,
-    guardJiraWrite: () => guardJiraWrite(directory),
+    guardJiraWrite: () => sqliteGuard(directory, "jira-write.sqlite"),
     journal: (current): ChatToolMutationStore =>
       createConnectorMutationStore(
         db,
@@ -138,11 +148,31 @@ export function openConnectorState(directory: string): ConnectorState {
         durableJournalEvidence(directory),
       ),
     close: (): void => {
+      if (closed) return;
+      closed = true;
       try {
         db.close();
       } finally {
-        log.close?.();
+        try {
+          log.close?.();
+        } finally {
+          writer.close();
+        }
       }
     },
   };
+}
+
+export function openConnectorState(directory: string, connector: Connector): ConnectorState {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  assertPrivateDirectory(directory, nullServerLogSink());
+  const writer = sqliteGuard(directory, "state-writer.sqlite");
+  if (writer === undefined)
+    throw new InputError("The connector state directory is already in use.");
+  try {
+    return openLockedState(directory, connector, writer);
+  } catch (error) {
+    writer.close();
+    throw error;
+  }
 }

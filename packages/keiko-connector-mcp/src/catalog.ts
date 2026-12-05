@@ -12,7 +12,6 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { operationNameKey } from "@oscharko-dev/keiko-connectors";
-import { EarlierJiraEffect } from "./jira-effects.js";
 
 export interface StandaloneInvocation extends ConnectorMcpInvocation {
   readonly writeKey?: string;
@@ -29,6 +28,16 @@ const WRITE_KEY = { type: "string", pattern: "^[a-zA-Z0-9_-]{16,128}$" };
 const STRUCTURED = { type: "object", properties: {}, required: [], additionalProperties: true };
 const PAGE_SIZE = 20;
 const MAX_DISPATCH_BYTES = TOOL_CATALOG_LIMITS.maxArgumentBytes;
+
+export class StandaloneWriteRefusal extends Error {
+  public constructor(
+    public readonly refusal: CatalogJsonObject & {
+      readonly reason: "earlier-effect-unsettled" | "confirmation-unavailable";
+    },
+  ) {
+    super("The standalone connector refused a write");
+  }
+}
 
 function object(
   properties: Readonly<Record<string, CatalogJsonObject>>,
@@ -140,15 +149,10 @@ function dispatch(
   const scoped = typeof writeKey === "string" ? { ...context, writeKey } : context;
   return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped).catch(
     (error: unknown) => {
-      if (!(error instanceof EarlierJiraEffect)) throw error;
+      if (!(error instanceof StandaloneWriteRefusal)) throw error;
       return {
         isError: true,
-        data: {
-          outcome: "not-dispatched",
-          reason: "earlier-effect-unsettled",
-          ...error.earlier,
-          guidance: "Verify the earlier Jira effect before attempting this operation again.",
-        },
+        data: { outcome: "not-dispatched", ...error.refusal },
       };
     },
   );

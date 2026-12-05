@@ -23,6 +23,7 @@ interface Configuration {
   readonly stateDirectory: string;
   readonly credential: CredentialReference;
   readonly writesEnabled: boolean;
+  readonly unconfirmedWrites?: boolean;
 }
 
 export interface ApplicationPorts {
@@ -84,7 +85,7 @@ export async function runConnector<Config extends Configuration>(
   const startup = randomUUID();
   try {
     const config = loadConfiguration(process.argv.slice(2), parse);
-    state = openConnectorState(config.stateDirectory);
+    state = openConnectorState(config.stateDirectory, connector);
     const log = state.log;
     const credential = connectorCredential(config.credential, log);
     credential.assertNoCredential(JSON.stringify(config));
@@ -100,7 +101,15 @@ export async function runConnector<Config extends Configuration>(
         diagnostics("A protocol exchange failed. Check the client revision and the Activity Log.");
       },
     });
-    recordStandalone(log, connector, startup, "startup", "ready");
+    const { unconfirmedWrites } = config;
+    recordStandalone(
+      log,
+      connector,
+      startup,
+      "startup",
+      "ready",
+      unconfirmedWrites === undefined ? undefined : { unconfirmedWrites },
+    );
     closeWhenDone(server, state);
   } catch (error) {
     if (state !== undefined) {

@@ -96,6 +96,16 @@ it("requires both explicit write settings and refuses credentials in the configu
       true,
     );
     expect(() => jiraConfig({ ...BASE, writesEnabled: true }, base)).toThrow(/write profile/u);
+    expect(
+      jiraConfig({ ...BASE, profile: "write", writesEnabled: true }, base).unconfirmedWrites,
+    ).toBe(false);
+    expect(
+      jiraConfig({ ...BASE, profile: "write", writesEnabled: true, unconfirmedWrites: true }, base)
+        .unconfirmedWrites,
+    ).toBe(true);
+    expect(() => jiraConfig({ ...BASE, unconfirmedWrites: true }, base)).toThrow(
+      /Jira write profile/u,
+    );
     expect(() =>
       jiraConfig({ ...BASE, credential: { kind: "token", value: "invalid" } }, base),
     ).toThrow(/credential reference/u);

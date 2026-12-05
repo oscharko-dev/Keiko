@@ -29,7 +29,9 @@ interface Configuration {
   readonly caBundle?: string;
 }
 
-export type JiraConfig = Configuration;
+export interface JiraConfig extends Configuration {
+  readonly unconfirmedWrites: boolean;
+}
 
 export interface GitHubConfig extends Configuration {
   readonly scope: GitHubRepositoryScope;
@@ -131,10 +133,16 @@ function common(
 
 export function jiraConfig(value: unknown, base: string): JiraConfig {
   const config = record(value);
-  exact(config, COMMON);
+  exact(config, [...COMMON, "unconfirmedWrites"]);
   const url = canonicalAtlassianConnectorBaseUrl(config.url);
   if (url === undefined) throw new InputError("Provide the canonical Jira Data Center URL.");
-  return common(config, base, url, "everyday");
+  const resolved = common(config, base, url, "everyday");
+  const { unconfirmedWrites } = config;
+  if (unconfirmedWrites !== undefined && typeof unconfirmedWrites !== "boolean")
+    throw new InputError("Set unconfirmedWrites to a Boolean.");
+  if (unconfirmedWrites === true && !resolved.writesEnabled)
+    throw new InputError("Enable the Jira write profile before enabling unattended writes.");
+  return { ...resolved, unconfirmedWrites: unconfirmedWrites === true };
 }
 
 function repositoryScope(config: Record<string, unknown>): GitHubRepositoryScope {

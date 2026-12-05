@@ -231,6 +231,7 @@ function invocationFor(
   };
   return {
     ...scope,
+    supportsConfirmation: call.supportsConfirmation === true,
     toolDigest: () => digest,
     selectOperation: (canonicalId): void => {
       digest = sha256Hex(canonicalId);

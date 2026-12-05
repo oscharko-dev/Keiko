@@ -99,9 +99,11 @@ exchange. Confirm only after checking what will be published. The server sees th
 answer and cannot verify that the client showed the request to a person.
 
 GitHub requires an accepted protocol confirmation even when writes are enabled. If the client
-cannot relay one, copy the staged text and publish it directly in GitHub. Jira asks for
-confirmation when the client supports it and enforces the configured write profile and
-template rules on every client. Give each new Jira write a unique `writeKey` in the
+cannot relay one, copy the staged text and publish it directly in GitHub. Jira also requires
+confirmation by default. To allow unattended Jira writes from a client without forms, set
+`"unconfirmedWrites": true` in addition to the write profile and write switch. The startup
+Activity Log records this setting. A client with forms still asks for confirmation, and Jira
+enforces its template rules on every client. Give each new Jira write a unique `writeKey` in the
 write executor call and keep it for retries. Reusing the key with changed arguments is refused.
 When a write result is uncertain, check the native record in Jira or GitHub. The journal
 survives restarts and blocks another attempt at the same uncertain effect, even when two
@@ -111,8 +113,9 @@ access returns. `not-dispatched` with `earlier-effect-unsettled` means the curre
 reached Jira. The result gives the earlier `actionDigest` and the unique `attemptDigest` for
 the recorded write.
 
-If you independently verify in Jira that the earlier action had no effect, run the Jira entry
-point from your own terminal with the same owner-private configuration and state:
+If you independently verify in Jira that the earlier action had no effect, stop the Jira
+connector and run its entry point from your own terminal with the same owner-private configuration
+and state.
 
 ```sh
 keiko-jira-mcp --config /absolute/path/to/jira.json --record-no-effect ATTEMPT_DIGEST
@@ -126,4 +129,6 @@ attempt in place and reconcile in Jira.
 
 The server uses stdout for MCP frames and stderr for short diagnostics. Its standalone
 state holds the drafts, the mutation journal and the body-free Activity Log. Protect the
-state directory as you would your local connector credentials.
+state directory as you would your local connector credentials. Give each connector its own
+directory. A state directory admits one running process, including during local repair. A
+directory in use or belonging to the other connector is refused at startup.

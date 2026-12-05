@@ -29,14 +29,9 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { InputError, type JiraConfig } from "./config.js";
 import type { ApplicationPorts, ConnectorApplication } from "./application.js";
 import { recordStandalone, type TargetFailure } from "./activity.js";
-import { standaloneCatalog, type StandaloneInvocation } from "./catalog.js";
+import { standaloneCatalog, StandaloneWriteRefusal, type StandaloneInvocation } from "./catalog.js";
 import { persistedDrafts } from "./drafts.js";
-import {
-  EarlierJiraEffect,
-  findUnsettledJiraEffect,
-  jiraEffectGuard,
-  type EarlierEffect,
-} from "./jira-effects.js";
+import { findUnsettledJiraEffect, jiraEffectGuard, type EarlierEffect } from "./jira-effects.js";
 import { jiraHttp } from "./jira-http.js";
 import { jiraTemplates } from "./jira-templates.js";
 
@@ -86,8 +81,12 @@ function mutationIntent(
   };
 }
 
-function approval(decision: ConnectorConfirmation): (() => boolean) | undefined {
-  if (decision.decision === "unsupported") return () => true;
+function approval(
+  decision: ConnectorConfirmation,
+  unconfirmedWrites: boolean,
+): (() => boolean) | undefined {
+  if (decision.decision === "unsupported")
+    return unconfirmedWrites ? (): boolean => true : undefined;
   if (decision.decision !== "accepted") return undefined;
   let claimed = false;
   return () => {
@@ -98,6 +97,17 @@ function approval(decision: ConnectorConfirmation): (() => boolean) | undefined 
 }
 
 type Context = ReturnType<typeof jiraConnections>;
+
+function refuseUnsupportedConfirmation(
+  state: ApplicationPorts["state"],
+  correlationId: string,
+): never {
+  recordStandalone(state.log, "jira", correlationId, "mutation", "refused");
+  throw new StandaloneWriteRefusal({
+    reason: "confirmation-unavailable",
+    guidance: "Use a client that can display and relay the exact Jira confirmation.",
+  });
+}
 
 function journaledJira(
   config: JiraConfig,
@@ -111,6 +121,8 @@ function journaledJira(
       return jiraMutationToolResult("not-dispatched", "permission-denied");
     if (context.writeKey === undefined)
       return jiraMutationToolResult("not-dispatched", "malformed-payload");
+    if (!config.unconfirmedWrites && context.supportsConfirmation === false)
+      refuseUnsupportedConfirmation(ports.state, context.correlationId);
     const actor = await identity(context).catch(() => undefined);
     if (actor === undefined) return jiraMutationToolResult("pending", "unavailable");
     const guard = ports.state.guardJiraWrite();
@@ -193,7 +205,9 @@ async function executeJiraWrite(
   );
   if (!checked.ok) return jiraAttemptToolResult("rejected", checked);
   const decision = await context.confirm(jiraConfirmation(config, connection, call, intent));
-  const beforeMutation = approval(decision);
+  if (decision.decision === "unsupported" && !config.unconfirmedWrites)
+    refuseUnsupportedConfirmation(ports.state, context.correlationId);
+  const beforeMutation = approval(decision, config.unconfirmedWrites);
   if (beforeMutation === undefined) return jiraMutationToolResult("not-dispatched", "cancelled");
   const effect = jiraEffectGuard(ports.state.db, intent);
   const result = await executeJournaledJiraMutation({
@@ -212,7 +226,11 @@ function refuseEarlierEffect(
   effect: EarlierEffect,
 ): never {
   recordStandalone(state.log, "jira", intent.correlationId, "mutation", "refused", effect);
-  throw new EarlierJiraEffect(effect);
+  throw new StandaloneWriteRefusal({
+    reason: "earlier-effect-unsettled",
+    ...effect,
+    guidance: "Verify the earlier Jira effect before attempting this operation again.",
+  });
 }
 
 function jiraConfirmation(

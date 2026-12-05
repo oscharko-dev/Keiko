@@ -161,7 +161,7 @@ function fixture(
   readonly close: () => void;
 } {
   const path = mkdtempSync(join(realpathSync(tmpdir()), "keiko-standalone-ghe-"));
-  const state = openConnectorState(join(path, "state"));
+  const state = openConnectorState(join(path, "state"), "github");
   const credential = { resolve: (): string => "synthetic-github-pat", assertNoCredential: vi.fn() };
   const config = gitHubConfig(
     {

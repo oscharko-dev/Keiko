@@ -32,6 +32,7 @@ const CONFIG: JiraConfig = {
   url: "https://jira.example.test",
   credential: { kind: "environment", name: KEY },
   writesEnabled: false,
+  unconfirmedWrites: false,
 };
 const APP: ConnectorApplication = {
   provider: { id: "fixture", tools: () => [] },
@@ -81,7 +82,11 @@ it("keeps credential custody in the composition and closes state once at stdio s
     options?.onProtocolError();
     expect(state.log.write.mock.calls.map(([event]: unknown[]) => event)).toEqual([
       expect.objectContaining({
-        extra: expect.objectContaining({ phase: "startup", outcome: "ready" }) as unknown,
+        extra: expect.objectContaining({
+          phase: "startup",
+          outcome: "ready",
+          unconfirmedWrites: false,
+        }) as unknown,
       }),
       expect.objectContaining({
         extra: expect.objectContaining({ phase: "stdio", outcome: "failed" }) as unknown,

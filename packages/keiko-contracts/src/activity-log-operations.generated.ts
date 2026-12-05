@@ -20799,6 +20799,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "template",
         ],
       },
+      unconfirmedWrites: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       outcome: {
         type: "string",
         dataClass: "closed-enum",

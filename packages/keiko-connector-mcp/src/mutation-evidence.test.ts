@@ -1,6 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import {
   createConnectorMutationStore,
@@ -32,7 +33,7 @@ function inState(
 ): void {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-mutation-evidence-"));
   const directory = join(root, "state");
-  const state = openConnectorState(directory);
+  const state = openConnectorState(directory, "jira");
   try {
     test(state, directory);
   } finally {
@@ -61,11 +62,17 @@ it("refuses unpublished version-one state while retaining its unsettled effect e
     expect(journal.beginDispatch(intent.invocationId, () => true)).toBe(true);
     journal.settle(intent.invocationId, "unknown");
     state.db.exec("PRAGMA user_version=1");
-    expect(() => openConnectorState(directory)).toThrow(/unsupported version/u);
-    expect(journal.find(intent.invocationId)).toMatchObject({
-      phase: "settled",
-      outcome: "unknown",
-    });
+    state.close();
+    expect(() => openConnectorState(directory, "jira")).toThrow(/unsupported version/u);
+    const stored = new DatabaseSync(join(directory, "jira.sqlite"), { readOnly: true });
+    try {
+      expect(stored.prepare("SELECT phase, outcome FROM chat_tool_mutations").get()).toEqual({
+        phase: "settled",
+        outcome: "unknown",
+      });
+    } finally {
+      stored.close();
+    }
   });
 });
 
@@ -76,7 +83,7 @@ it.each([
   "projects a standalone replay without dispatch or settlement (acknowledged: %s)",
   async (acknowledged, outcome) => {
     const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-mutation-replay-"));
-    const state = openConnectorState(join(root, "state"));
+    const state = openConnectorState(join(root, "state"), "jira");
     try {
       const journal = state.journal(() => true);
       expect(journal.prepare(intent)).toMatchObject({ kind: "prepared" });

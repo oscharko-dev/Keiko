@@ -13,11 +13,6 @@ const UNCERTAIN_JIRA_EFFECT = `source_kind='jira'
   AND (phase IN ('dispatched','acknowledged') OR outcome IN ('unknown','succeeded-unconfirmed'))`;
 
 export type EarlierEffect = Omit<JiraResolutionReceipt, "correlationId">;
-export class EarlierJiraEffect extends Error {
-  public constructor(public readonly earlier: EarlierEffect) {
-    super("An earlier Jira effect is unresolved");
-  }
-}
 
 function requestBody(
   request: AtlassianHttpBodyRequest,

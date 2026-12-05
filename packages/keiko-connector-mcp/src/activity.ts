@@ -73,6 +73,7 @@ export interface JiraResolutionReceipt {
 type ReconciliationStep = (typeof RECONCILIATION_STEPS)[number];
 type StandaloneEvidence =
   | JournalEvidence
+  | { readonly unconfirmedWrites: boolean }
   | {
       readonly actionDigest?: string;
       readonly attemptDigest: string;
@@ -94,6 +95,7 @@ const STANDALONE = defineActivityLogOperation({
       values: CONNECTOR_TYPES,
     },
     phase: { type: "string", dataClass: "closed-enum", required: true, values: PHASES },
+    unconfirmedWrites: { type: "boolean", dataClass: "closed-enum", required: false },
     outcome: {
       type: "string",
       dataClass: "closed-enum",

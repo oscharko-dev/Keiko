@@ -7,7 +7,7 @@ import { openConnectorState } from "./state.js";
 
 it("keeps the settled digest closed across a restart and does not read other draft bodies", () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-draft-restart-"));
-  let state = openConnectorState(join(root, "state"));
+  let state = openConnectorState(join(root, "state"), "jira");
   try {
     const first = persistedDrafts(state.db);
     const initial = first.append("actor-1", undefined, "fixture", [{ ref: "one" }]);
@@ -16,7 +16,7 @@ it("keeps the settled digest closed across a restart and does not read other dra
     const { id, digest } = initial.draft;
     first.complete(id, "actor-1", digest);
     state.close();
-    state = openConnectorState(join(root, "state"));
+    state = openConnectorState(join(root, "state"), "jira");
     state.db.prepare("UPDATE connector_drafts SET draft=? WHERE id=?").run("{", unrelated.draft.id);
     const reopened = persistedDrafts(state.db);
     expect(reopened.latest("actor-1")).toBeUndefined();

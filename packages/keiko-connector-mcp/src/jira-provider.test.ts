@@ -1,6 +1,7 @@
 import { mkdtempSync, realpathSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import * as activityLog from "@oscharko-dev/keiko-activity-log";
 import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
@@ -103,7 +104,12 @@ function context(): ConnectorMcpInvocation {
     correlationId: "scripted-correlation",
     signal: new AbortController().signal,
     beforeEffect: () => true,
-    confirm: () => Promise.resolve({ decision: "unsupported" }),
+    confirm: () =>
+      Promise.resolve({
+        decision: "accepted",
+        current: () => true,
+        consume: () => true,
+      }),
   };
 }
 
@@ -113,7 +119,7 @@ it("reuses Jira reads and template admission, and preserves a lost create across
   mkdirSync(templates);
   writeFileSync(join(templates, "task.md"), RULE);
   const stateDir = join(directory, "state");
-  let state = openConnectorState(stateDir);
+  let state = openConnectorState(stateDir, "jira");
   const remote = fakeJira();
   const config = jiraConfig(
     {
@@ -198,7 +204,7 @@ it("reuses Jira reads and template admission, and preserves a lost create across
     });
     expect(raw).not.toContain(SYNTHETIC_TITLE);
     state.close();
-    state = openConnectorState(stateDir);
+    state = openConnectorState(stateDir, "jira");
     const restarted = (await app()).provider.tools().find(({ name }) => name === write.name);
     expect(await restarted?.execute(valid, context())).toMatchObject({
       data: { outcome: "unknown", replayed: true },
@@ -233,7 +239,7 @@ it.each([false, true])(
       resolve: (): string => "synthetic-standalone-pat",
       assertNoCredential: vi.fn(),
     };
-    let state = openConnectorState(stateDir);
+    let state = openConnectorState(stateDir, "jira");
     const interrupted: ConnectorState = {
       ...state,
       journal: (current) => {
@@ -253,7 +259,7 @@ it.each([false, true])(
       });
       expect(remote.posts()).toBe(0);
       state.close();
-      state = openConnectorState(stateDir);
+      state = openConnectorState(stateDir, "jira");
       const restarted = await composeJira(config, { state, credential }, remote.fetchImpl);
       const activeGuard = state.guardJiraWrite();
       if (activeGuard === undefined) throw new Error("Missing synthetic write guard");
@@ -298,7 +304,7 @@ it.each([false, true])(
 it("starts Jira tools offline and reports retryable, body-free identity failures only for drafts and writes", async () => {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-identity-"));
   const stateDir = join(directory, "state");
-  const state = openConnectorState(stateDir);
+  const state = openConnectorState(stateDir, "jira");
   const actor = vi.fn(() => Response.json({ ignored: "x".repeat(17_000) }));
   const remote = fakeJira(actor);
   const credential = {
@@ -346,13 +352,14 @@ async function jiraWriteFixture(
     state: ConnectorState,
     directory: string,
   ) => Promise<void>,
+  unconfirmedWrites = false,
 ): Promise<void> {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-write-"));
   const stateDirectory = join(directory, "state");
   const templates = join(directory, "templates");
   mkdirSync(templates);
   writeFileSync(join(templates, "task.md"), RULE);
-  const state = openConnectorState(stateDirectory);
+  const state = openConnectorState(stateDirectory, "jira");
   const config = jiraConfig(
     {
       url: "https://127.0.0.1",
@@ -361,6 +368,7 @@ async function jiraWriteFixture(
       credential: { kind: "environment", name: "SYN_JIRA_TOKEN" },
       profile: "write",
       writesEnabled: true,
+      ...(unconfirmedWrites ? { unconfirmedWrites } : {}),
     },
     directory,
   );
@@ -438,6 +446,38 @@ it("permits a deliberate equivalent create with a fresh key after confirmed succ
   });
 });
 
+it("refuses a Jira write before network access when the client cannot confirm by default", async () => {
+  const remote = fakeJira();
+  await jiraWriteFixture(remote, async (compose) => {
+    expect(
+      await createWithKey(await compose(), "standalone-unsupported-default", {}, incapableClient()),
+    ).toMatchObject({ outcome: "not-dispatched", reason: "confirmation-unavailable" });
+    expect(remote.fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+it("allows a client without forms only with the explicit unattended Jira setting", async () => {
+  const remote = fakeJira();
+  await jiraWriteFixture(
+    remote,
+    async (compose) => {
+      expect(
+        await createWithKey(await compose(), "standalone-unattended-opt-in", {}, incapableClient()),
+      ).toMatchObject({ outcome: "unknown" });
+      expect(remote.posts()).toBe(1);
+    },
+    true,
+  );
+});
+
+function incapableClient(): ConnectorMcpInvocation & { readonly supportsConfirmation: false } {
+  return {
+    ...context(),
+    supportsConfirmation: false,
+    confirm: () => Promise.resolve({ decision: "unsupported" }),
+  };
+}
+
 it("preserves uncertainty if the actor or the journal cannot be read after a lost Jira response", async () => {
   const actor = vi.fn(activeActor);
   const remote = fakeJira(actor);
@@ -473,13 +513,15 @@ it("refuses unpublished v2 state and preserves its journal evidence", async () =
     const key = "standalone-legacy-write";
     expect(await createWithKey(await compose(), key)).toMatchObject({ outcome: "unknown" });
     state.db.exec("PRAGMA user_version=2");
+    state.close();
+    expect(() => openConnectorState(directory, "jira")).toThrow(/unsupported version/u);
+    const stored = new DatabaseSync(join(directory, "jira.sqlite"), { readOnly: true });
     try {
-      expect(() => openConnectorState(directory)).toThrow(/unsupported version/u);
-      expect(state.db.prepare("SELECT outcome FROM chat_tool_mutations").get()).toEqual({
+      expect(stored.prepare("SELECT outcome FROM chat_tool_mutations").get()).toEqual({
         outcome: "unknown",
       });
     } finally {
-      state.db.exec("PRAGMA user_version=3");
+      stored.close();
     }
     expect(remote.posts()).toBe(1);
   });
@@ -518,17 +560,20 @@ it("releases one uncertain Jira effect only after interactive verification is du
     expect(confirm).not.toHaveBeenCalled();
     expect(await verify()).toBe(1);
     confirm.mockResolvedValue(true);
+    expect(await verify()).toBe(1);
+    expect(report).toHaveBeenLastCalledWith(expect.stringContaining("already in use"));
+    expectUncommittedRelease(state, directory, attemptDigest);
+    expect(await createWithKey(app, "standalone-still-blocked")).toMatchObject({
+      reason: "earlier-effect-unsettled",
+    });
+    expect(remote.posts()).toBe(1);
+    state.close();
     const persist = vi.spyOn(activityLog, "persistActivityLogEvents").mockReturnValueOnce(false);
     try {
       expect(await verify()).toBe(1);
     } finally {
       persist.mockRestore();
     }
-    expectUncommittedRelease(state, directory, attemptDigest);
-    expect(await createWithKey(app, "standalone-still-blocked")).toMatchObject({
-      reason: "earlier-effect-unsettled",
-    });
-    expect(remote.posts()).toBe(1);
     const actual = await vi.importActual<typeof activityLog>("@oscharko-dev/keiko-activity-log");
     const releaseLog = vi
       .spyOn(activityLog, "persistActivityLogEvents")
@@ -545,19 +590,23 @@ it("releases one uncertain Jira effect only after interactive verification is du
     }
     expect(confirm).toHaveBeenLastCalledWith(attemptDigest);
     expect(remote.posts()).toBe(1);
-    const restarted = await compose();
-    expect(await createWithKey(restarted, key)).toMatchObject({
-      outcome: "unknown",
-      replayed: true,
-    });
-    expect(await createWithKey(restarted, "standalone-new-after-release")).toMatchObject({
-      outcome: "unknown",
+    await withJiraState(directory, async (reopened) => {
+      const restarted = await compose(reopened);
+      expect(await createWithKey(restarted, key)).toMatchObject({
+        outcome: "unknown",
+        replayed: true,
+      });
+      expect(await createWithKey(restarted, "standalone-new-after-release")).toMatchObject({
+        outcome: "unknown",
+      });
     });
     expect(remote.posts()).toBe(2);
     expect(await verify()).toBe(0);
-    const later = await createWithKey(app, "standalone-second-refusal");
-    expect(later).toMatchObject({ reason: "earlier-effect-unsettled", actionDigest });
-    expect(later.attemptDigest).not.toBe(attemptDigest);
+    await withJiraState(directory, async (reopened) => {
+      const later = await createWithKey(await compose(reopened), "standalone-second-refusal");
+      expect(later).toMatchObject({ reason: "earlier-effect-unsettled", actionDigest });
+      expect(later.attemptDigest).not.toBe(attemptDigest);
+    });
     const record = persistedActivityLogLines(
       readPersistedActivityLog(directory),
       "connector.standalone.lifecycle",
@@ -574,6 +623,18 @@ it("releases one uncertain Jira effect only after interactive verification is du
     expect(record).not.toContain(SYNTHETIC_TITLE);
   });
 });
+
+async function withJiraState(
+  directory: string,
+  run: (state: ConnectorState) => Promise<void>,
+): Promise<void> {
+  const state = openConnectorState(directory, "jira");
+  try {
+    await run(state);
+  } finally {
+    state.close();
+  }
+}
 
 function expectUncommittedRelease(state: ConnectorState, directory: string, attempt: string): void {
   const exec = state.db.exec.bind(state.db);
@@ -595,6 +656,7 @@ async function createWithKey(
   app: ConnectorApplication,
   writeKey: string,
   variants: CatalogJsonObject = {},
+  invocation = context(),
 ): Promise<CatalogJsonObject> {
   const tools = app.provider.tools();
   const describe = tools.find(({ name }) => name === "connector_describe");
@@ -616,7 +678,7 @@ async function createWithKey(
           ...variants,
         },
       },
-      context(),
+      invocation,
     )
   ).data;
 }

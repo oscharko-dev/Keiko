@@ -50,8 +50,11 @@ The person selects the instance, credentials and profile in an owner-private loc
 file. On Windows the ACL check identifies the same descriptor that the connector reads. GitHub
 requests stay within the explicitly configured repository IDs. Writes start disabled. Enabling
 writes requires both the write profile and the write switch. Jira enforces its template checks
-and prompts capable clients. GitHub requires an accepted protocol confirmation for every review
-or reply. Its request identifies the target, head, review kind and exact text. Modern confirmation
+and requires a protocol confirmation by default. An explicit `unconfirmedWrites` setting in the
+enabled write profile permits unattended Jira writes on clients without forms. The startup
+Activity Log records this setting, and capable clients still prompt. GitHub requires an accepted
+protocol confirmation for every review or reply. Its request identifies the target, head,
+review kind and exact text. Modern confirmation
 state is signed, bound to the exact invocation and consumed once. Legacy clients use form
 elicitation when their negotiated revision and capabilities support it. The connector sees the
 answer supplied by the client. Whether a client displayed it to a person is outside the protocol.
@@ -60,7 +63,8 @@ GitHub loads the team template from the default branch and applies the same temp
 facts, checker, provenance, readback and uncertainty rules used by Keiko. An unsupported client
 can read and stage the same text and the person can publish it directly in GitHub.
 
-Each process opens an owner-private state directory and uses the existing Activity Log writer.
+Each process acquires the exclusive writer lock for its owner-private state directory and uses
+the existing Activity Log writer. A directory belongs to a single provider database.
 The connector logs closed outcomes, correlation identifiers and action digests. Credentials come
 from references and stay in the governed transport boundary. Tool results, diagnostics, receipts
 and process arguments carry no credential material.

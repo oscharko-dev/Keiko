@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "bc538f03cf3d9a81bdb90a5bc1c79d61da188f1b0f1b8389c8df2642437c921f",
+    "catalogDigest": "749e82d3ac96bfccad6a793397dff05cc5f42af709cae71eacc36ce2c5481dbd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21635,6 +21635,11 @@
               "template"
             ]
           },
+          "unconfirmedWrites": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "outcome": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -21698,8 +21703,8 @@
         "failureClasses": ["standalone-connector"],
         "proofIds": ["connector.standalone.lifecycle.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:82",
-        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:147"]
+        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:83",
+        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:149"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -121194,6 +121199,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": false
+                },
+                {
+                  "name": "unconfirmedWrites",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
                 }
               ],
               "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
@@ -128580,7 +128591,7 @@
     {
       "op": "connector.standalone.lifecycle",
       "category": "process",
-      "site": "packages/keiko-connector-mcp/src/activity.ts:85",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:86",
       "package": "keiko-connector-mcp"
     },
     {
