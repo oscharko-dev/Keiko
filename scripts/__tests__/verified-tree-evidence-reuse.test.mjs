@@ -437,7 +437,7 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
     expect(jobs["node-26-compatibility"]).toBeUndefined();
     expect(jobs["runtime-qualification"]).toBeUndefined();
     const job = jobs["coverage-packages"];
-    expect(job.strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2, 3, 4] } });
+    expect(job.strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2, 3, 4, 5, 6] } });
     expect(job["timeout-minutes"]).toBe(45);
     expect(job["continue-on-error"]).toBeUndefined();
     const coverage = job.steps.find((step) => step.name === "Measure package coverage shard");
@@ -445,12 +445,12 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
       (step) => step.name === "Run complete test shard for editor fast-path PRs",
     );
     expect(coverage.run).toBe(
-      "npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/4 --reporter=github-actions",
+      "npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/6 --reporter=github-actions",
     );
     expect(coverage.if).toBe(
       "${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}",
     );
-    expect(plain.run).toBe("npm test -- --shard=${{ matrix.shard }}/4");
+    expect(plain.run).toBe("npm test -- --shard=${{ matrix.shard }}/6");
     expect(plain.if).toBe(
       "${{ github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor' }}",
     );
@@ -462,10 +462,12 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
     expect(jobs["coverage-sonar"].needs).toContain("coverage-packages");
     expect(jobs.ci.needs).toContain("coverage-sonar");
     expect(gatedDisplayNames("coverage-packages")).toEqual([
-      "Coverage shard (packages 1/4)",
-      "Coverage shard (packages 2/4)",
-      "Coverage shard (packages 3/4)",
-      "Coverage shard (packages 4/4)",
+      "Coverage shard (packages 1/6)",
+      "Coverage shard (packages 2/6)",
+      "Coverage shard (packages 3/6)",
+      "Coverage shard (packages 4/6)",
+      "Coverage shard (packages 5/6)",
+      "Coverage shard (packages 6/6)",
     ]);
   });
 
@@ -479,10 +481,11 @@ describe("complete test coverage on the sole Node 26 baseline", () => {
           const specs = await ctx.globTestSpecifications();
           const Sequencer = ctx.config.sequence.sequencer;
           const shards = [];
-          for (const index of ${JSON.stringify(jobs["coverage-packages"].strategy.matrix.shard)}) {
-            const cli = parseCLI("vitest run --shard=" + index + "/4");
-            if (cli.options.shard !== index + "/4") throw new Error("Shard forwarding failed");
-            ctx.config.shard = { index, count: 4 };
+          const matrix = ${JSON.stringify(jobs["coverage-packages"].strategy.matrix.shard)};
+          for (const index of matrix) {
+            const cli = parseCLI("vitest run --shard=" + index + "/" + matrix.length);
+            if (cli.options.shard !== index + "/" + matrix.length) throw new Error("Shard forwarding failed");
+            ctx.config.shard = { index, count: matrix.length };
             shards.push((await new Sequencer(ctx).shard(Array.from(specs))).map(s => s.moduleId));
           }
           inventories.push({ full: specs.map(s => s.moduleId), shards });
