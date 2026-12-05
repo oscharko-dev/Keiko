@@ -89,12 +89,17 @@ MemoriaViva exposes separate lifecycle controls:
   cleared as a whole. The person's own message and the answer's text stay in
   the chat history until the chat is deleted.
   `store.grounded-memory.purged` reports the upgrade: `purgedCount`,
-  `clearedInvalidCount` and `walCheckpoint`. The bytes this removal frees in the
-  database file are overwritten, and once the upgrade has committed the
-  write-ahead log is truncated. `walCheckpoint` says how that ended:
+  `clearedInvalidCount`, `walCheckpoint` and `phase`. The rows are clean as soon
+  as the upgrade has committed. The store files are clean only after the
+  write-ahead log has been truncated, which overwrites the freed bytes in the
+  database file and empties the log. `walCheckpoint` says how that ended:
   `complete`, `not-needed`, `busy` (another reader held the store) or `failed`.
-  After `busy` or `failed` the old bytes can still be in the log file until a
-  later checkpoint replaces them. The upgrade does not reach copies outside the
+  After `busy` or `failed`, or when Keiko stopped between the commit and the
+  truncation, the old bytes can still be in both files, the database file and
+  the log file. The store remembers that this cleanup is owed and every later
+  start tries it again until it completes; such a line carries
+  `phase: resumed`. Until then the cleanup is pending, not done. The upgrade
+  does not reach copies outside the
   rows it rewrites: free pages left by earlier writes, a backup of the store
   made before the upgrade, and a `.corrupt.<timestamp>` copy that Keiko set
   aside from a damaged store. Removing those is a step for the operator.

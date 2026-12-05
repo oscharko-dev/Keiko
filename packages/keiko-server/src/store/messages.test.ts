@@ -1667,6 +1667,7 @@ describe("stored grounded answers carry no memory text (#4215)", () => {
         purgedCount: 1,
         clearedInvalidCount: 0,
         walCheckpoint: "not-needed",
+        phase: "migration",
         storeSchemaVersion: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
       });
       expect(line).not.toContain(MEMORY_TEXT);

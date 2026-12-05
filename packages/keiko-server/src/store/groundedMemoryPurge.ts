@@ -3,6 +3,12 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { randomUUID } from "node:crypto";
+import {
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "../diagnostics-log.js";
 import type { ServerLogSink } from "../observability/index.js";
 
 // #4215: a stored grounded answer never carries the memory result of its turn. That result holds
@@ -29,12 +35,20 @@ const STORE_GROUNDED_MEMORY_PURGE_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["complete", "busy", "failed", "not-needed"],
     },
+    // "migration": the open that removed the rows. "resumed": a later open that finished a scrub
+    // the migrating open could not.
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["migration", "resumed"],
+    },
     storeSchemaVersion: { type: "integer", dataClass: "safe-version", required: true },
   },
   causal: "none",
   lifecycle: "end",
   // The rows are clean either way; a checkpoint that did not complete leaves the old bytes in the
-  // write-ahead log, which an operator must be able to find.
+  // store files until a later open finishes it, which an operator must be able to find.
   diagnosticWhen: [{ field: "walCheckpoint", values: ["busy", "failed"] }],
   analyzerProjection: "capability",
   failureClasses: ["ui-store-migration"],
@@ -101,78 +115,144 @@ function removeMemoryResults(db: DatabaseSync): GroundedMemoryPurgeResult {
 
 /**
  * Removes the stored memory result from every grounded answer row, in the caller's transaction.
- * Nothing is logged and no file is touched here: `finishGroundedMemoryPurge` does both once the
- * transaction has committed.
+ * Nothing is logged and no file is touched here.
  */
 export function purgeStoredGroundedMemory(db: DatabaseSync): GroundedMemoryPurgeResult {
   return runWithSecureDelete(db, () => removeMemoryResults(db));
 }
 
 type WalCheckpointOutcome = "complete" | "busy" | "failed" | "not-needed";
+type GroundedMemoryScrubPhase = "migration" | "resumed";
 
-const WAL_CHECKPOINT_MAX_ATTEMPTS = 3;
+// The scrub of the store files is finished only by a truncating checkpoint, which runs after the
+// commit and can be interrupted, refused by a reader or fail. This table remembers, inside the
+// migration's own transaction, that one is owed; every later open retries it until it completes.
+export const PENDING_SCRUBS_TABLE_SQL = `
+CREATE TABLE store_pending_scrubs (
+  kind TEXT PRIMARY KEY,
+  purged_count INTEGER NOT NULL,
+  cleared_invalid_count INTEGER NOT NULL
+);`;
+
+const SCRUB_KIND = "grounded-memory";
+
+function changedRows(result: GroundedMemoryPurgeResult): boolean {
+  return result.purgedCount + result.clearedInvalidCount > 0;
+}
+
+/**
+ * The migration step, in the caller's transaction: removes the memory results and, when a row
+ * changed, records that the store files still have to be scrubbed.
+ */
+export function beginGroundedMemoryPurge(db: DatabaseSync): GroundedMemoryPurgeResult {
+  const result = purgeStoredGroundedMemory(db);
+  if (changedRows(result)) {
+    db.prepare(
+      "INSERT OR REPLACE INTO store_pending_scrubs (kind, purged_count, cleared_invalid_count) VALUES (?, ?, ?)",
+    ).run(SCRUB_KIND, result.purgedCount, result.clearedInvalidCount);
+  }
+  return result;
+}
+
+function pendingScrub(db: DatabaseSync): GroundedMemoryPurgeResult | undefined {
+  const row = db
+    .prepare(
+      "SELECT purged_count AS purged, cleared_invalid_count AS cleared FROM store_pending_scrubs WHERE kind = ?",
+    )
+    .get(SCRUB_KIND);
+  if (row === undefined) return undefined;
+  return { purgedCount: Number(row.purged), clearedInvalidCount: Number(row.cleared) };
+}
 
 function isWalMode(db: DatabaseSync): boolean {
   return db.prepare("PRAGMA journal_mode").get()?.journal_mode === "wal";
 }
 
-function checkpointAttempt(db: DatabaseSync): "complete" | "busy" | "failed" {
+// The truncating checkpoint is what removes the old bytes from the write-ahead log and moves the
+// scrubbed pages into the database file. It cannot run inside the migration transaction. One
+// attempt: the connection's busy timeout already waits for a reader, and a later open retries.
+function truncateWal(db: DatabaseSync): Exclude<WalCheckpointOutcome, "failed"> {
+  if (!isWalMode(db)) return "not-needed";
   const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
   const busy = row?.busy;
   const log = row?.log;
   const checkpointed = row?.checkpointed;
   if (typeof busy !== "number" || typeof log !== "number" || typeof checkpointed !== "number") {
-    return "failed";
+    throw new TypeError("wal_checkpoint returned no result row");
   }
   // `busy = 0` alone is not enough: a partial checkpoint also clears the flag.
   return busy === 0 && checkpointed >= log ? "complete" : "busy";
 }
 
-// The truncating checkpoint is what removes the old bytes from the write-ahead log and moves the
-// scrubbed pages into the database file. It cannot run inside the migration transaction.
-function truncateWal(db: DatabaseSync): WalCheckpointOutcome {
-  if (!isWalMode(db)) return "not-needed";
-  let outcome: "complete" | "busy" | "failed" = "busy";
-  for (
-    let attempt = 1;
-    attempt <= WAL_CHECKPOINT_MAX_ATTEMPTS && outcome === "busy";
-    attempt += 1
-  ) {
-    outcome = checkpointAttempt(db);
+// Forgets that a scrub was owed. The delete is itself a write to the log, so a second truncation
+// leaves the log empty again; that one moves only this bookkeeping row and may be refused.
+function settleOwedScrub(db: DatabaseSync, outcome: "complete" | "not-needed"): void {
+  db.prepare("DELETE FROM store_pending_scrubs WHERE kind = ?").run(SCRUB_KIND);
+  if (outcome === "complete") db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+}
+
+// Truncates the log and, once nothing is left to scrub, forgets that a scrub was owed. A failure
+// keeps the record, so the next open tries again; its cause goes to the diagnostic channel.
+function scrubStoreFiles(db: DatabaseSync): WalCheckpointOutcome {
+  try {
+    const outcome = truncateWal(db);
+    if (outcome !== "busy") settleOwedScrub(db, outcome);
+    return outcome;
+  } catch (error) {
+    emitServerDiagnostic(
+      undefined,
+      serverDiagnosticFromError({
+        correlationId: randomUUID(),
+        operation: "store.grounded-memory.purged",
+        source: "store.grounded-memory-purge.scrub-store-files",
+        error,
+        redact: (): string => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+    return "failed";
   }
-  return outcome;
 }
 
 function emitPurgeLine(
   result: GroundedMemoryPurgeResult,
   walCheckpoint: WalCheckpointOutcome,
+  phase: GroundedMemoryScrubPhase,
   activityLog: ServerLogSink | undefined,
 ): void {
   activityLog?.write(
     activityLogEvent(
       STORE_GROUNDED_MEMORY_PURGE_OPERATION,
       {},
-      { storeSchemaVersion: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION, ...result, walCheckpoint },
+      {
+        storeSchemaVersion: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+        ...result,
+        walCheckpoint,
+        phase,
+      },
     ),
   );
 }
 
 /**
- * After the commit: truncates the write-ahead log when rows changed, then logs the outcome. A
- * checkpoint that throws is reported as "failed" on the purge line; the migration is committed.
+ * After the migration's commit: scrubs the store files when rows changed, then logs the outcome.
+ * A checkpoint that fails is reported as "failed" on the purge line; the migration is committed.
  */
 export function finishGroundedMemoryPurge(
   db: DatabaseSync,
   result: GroundedMemoryPurgeResult,
   activityLog?: ServerLogSink,
 ): void {
-  const changedRows = result.purgedCount + result.clearedInvalidCount > 0;
-  let walCheckpoint: WalCheckpointOutcome = "not-needed";
-  try {
-    if (changedRows) walCheckpoint = truncateWal(db);
-  } catch {
-    emitPurgeLine(result, "failed", activityLog);
-    return;
-  }
-  emitPurgeLine(result, walCheckpoint, activityLog);
+  const walCheckpoint = changedRows(result) ? scrubStoreFiles(db) : "not-needed";
+  emitPurgeLine(result, walCheckpoint, "migration", activityLog);
+}
+
+/**
+ * On an open that did not run the migration: finishes a scrub an earlier open still owes (it was
+ * interrupted after the commit, a reader held the log, or the checkpoint failed). Does nothing and
+ * logs nothing when none is owed.
+ */
+export function resumeGroundedMemoryScrub(db: DatabaseSync, activityLog?: ServerLogSink): void {
+  const owed = pendingScrub(db);
+  if (owed === undefined) return;
+  emitPurgeLine(owed, scrubStoreFiles(db), "resumed", activityLog);
 }

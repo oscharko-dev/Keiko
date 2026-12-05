@@ -26,8 +26,7 @@ interface VersionRollback {
 // both compose from this ONE list — neither restates a migration's DDL of its own, and a future
 // migration is covered the moment its own rollback fragment is appended here.
 //
-// V91 only removes the memory result from stored grounded answers (#4215); no structural rollback
-// applies. V48 only conservatively repairs mutation outcomes; no structural rollback applies. V57 only
+// V48 only conservatively repairs mutation outcomes; no structural rollback applies. V57 only
 // widens the journal operation CHECK (no column added), as does V62 for project/Agile writes;
 // V63 admits component/version metadata writes, V64 comment updates, and V65 worklog/watch/vote
 // operations without a structural change. A rewind keeps
@@ -36,6 +35,9 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  // V91 removes the memory result from stored grounded answers (#4215); its one table records a
+  // scrub of the store files that is still owed.
+  { version: 91, sql: "DROP TABLE store_pending_scrubs;" },
   {
     version: 90,
     sql: `ALTER TABLE chat_tool_mutations ADD COLUMN github_native_effect_id INTEGER

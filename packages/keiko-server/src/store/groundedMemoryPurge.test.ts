@@ -7,6 +7,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
 import type { ServerLogEvent, ServerLogSink } from "../observability/index.js";
 import { buildUiStoreOverDatabase, openNodeUiDatabase } from "./db.js";
 import {
@@ -29,9 +30,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const db of open.splice(0)) {
-    if (db.isOpen) db.close();
-  }
+  closeAll();
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -96,6 +95,45 @@ function seedStoreAtV90(
   return db;
 }
 
+function closeAll(): void {
+  for (const db of open.splice(0)) {
+    if (db.isOpen) db.close();
+  }
+}
+
+/** How many scrubs the store on disk still owes, read on a connection of its own. */
+function owedScrubs(): number {
+  const db = new DatabaseSync(dbPath);
+  try {
+    return Number(db.prepare("SELECT count(*) AS n FROM store_pending_scrubs").get()?.n);
+  } finally {
+    db.close();
+  }
+}
+
+/** Migrates with a checkpoint that throws and returns what reached the diagnostic channel. */
+function migrateWithFailingCheckpoint(
+  db: DatabaseSync,
+  sink: ServerLogSink,
+): readonly ServerDiagnosticRecord[] {
+  const records: ServerDiagnosticRecord[] = [];
+  const record = vi
+    .spyOn(defaultServerDiagnosticSink, "record")
+    .mockImplementation((entry) => records.push(entry));
+  const realPrepare = db.prepare.bind(db);
+  const prepare = vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+    if (sql === "PRAGMA wal_checkpoint(TRUNCATE)") throw new Error("injected checkpoint failure");
+    return realPrepare(sql);
+  });
+  try {
+    runMigrations(db, sink);
+  } finally {
+    prepare.mockRestore();
+    record.mockRestore();
+  }
+  return records;
+}
+
 function fileHas(path: string, marker: string): boolean {
   return existsSync(path) && readFileSync(path).includes(marker);
 }
@@ -156,26 +194,33 @@ describe("stored memory text leaves the files at the live store boundary (#4215)
     const { sink, events } = recordingSink();
     const writer = track(new DatabaseSync(dbPath));
     runMigrations(writer, sink);
-    expect(purgeLine(events)).toMatchObject({ purgedCount: 1, walCheckpoint: "busy" });
+    expect(purgeLine(events)).toMatchObject({
+      purgedCount: 1,
+      walCheckpoint: "busy",
+      phase: "migration",
+    });
   });
 
   it("reports a checkpoint that throws as failed and keeps the committed migration", () => {
     const db = seedStoreAtV90([["a1", memoryPayload()]], false);
     const { sink, events } = recordingSink();
-    const realPrepare = db.prepare.bind(db);
-    const prepare = vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
-      if (sql === "PRAGMA wal_checkpoint(TRUNCATE)") throw new Error("injected checkpoint failure");
-      return realPrepare(sql);
-    });
-    try {
-      runMigrations(db, sink);
-    } finally {
-      prepare.mockRestore();
-    }
+    migrateWithFailingCheckpoint(db, sink);
     expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(
       GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
     );
     expect(purgeLine(events)).toMatchObject({ purgedCount: 1, walCheckpoint: "failed" });
+  });
+
+  it("records the cause of a failed checkpoint on the diagnostic channel", () => {
+    const db = seedStoreAtV90([["a1", memoryPayload()]], false);
+    const records = migrateWithFailingCheckpoint(db, recordingSink().sink);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      operation: PURGE_OP,
+      source: "store.grounded-memory-purge.scrub-store-files",
+      errorClass: "Error",
+    });
+    expect(JSON.stringify(records[0])).not.toContain("injected checkpoint failure");
   });
 
   it("does not checkpoint when no row changed", () => {
@@ -186,7 +231,74 @@ describe("stored memory text leaves the files at the live store boundary (#4215)
       purgedCount: 0,
       clearedInvalidCount: 0,
       walCheckpoint: "not-needed",
+      phase: "migration",
     });
+    expect(owedScrubs()).toBe(0);
+  });
+});
+
+describe("a scrub the migrating open could not finish is finished by a later open (#4215)", () => {
+  it("scrubs both files on the next open after a reader held the log", () => {
+    seedStoreAtV90([["a1", memoryPayload()]], true);
+    const reader = track(new DatabaseSync(dbPath));
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM chat_messages").get();
+    const writer = track(new DatabaseSync(dbPath));
+    runMigrations(writer, recordingSink().sink);
+    expect(owedScrubs()).toBe(1);
+    // The rows are clean, the files are not: the old page is still in the database file.
+    expect(fileHas(dbPath, MARKER)).toBe(true);
+    reader.exec("COMMIT");
+    closeAll();
+
+    const { sink, events } = recordingSink();
+    track(openNodeUiDatabase(dbPath, sink));
+    expect(purgeLine(events)).toMatchObject({
+      purgedCount: 1,
+      clearedInvalidCount: 0,
+      walCheckpoint: "complete",
+      phase: "resumed",
+    });
+    expect(fileHas(dbPath, MARKER)).toBe(false);
+    expect(fileHas(`${dbPath}-wal`, MARKER)).toBe(false);
+    expect(owedScrubs()).toBe(0);
+  });
+
+  it("scrubs on the next open after the checkpoint failed or the process stopped before it", () => {
+    const db = seedStoreAtV90([["a1", memoryPayload()]], false);
+    migrateWithFailingCheckpoint(db, recordingSink().sink);
+    expect(owedScrubs()).toBe(1);
+    expect(fileHas(`${dbPath}-wal`, MARKER)).toBe(true);
+    closeAll();
+
+    const { sink, events } = recordingSink();
+    track(openNodeUiDatabase(dbPath, sink));
+    expect(purgeLine(events)).toMatchObject({ walCheckpoint: "complete", phase: "resumed" });
+    expect(fileHas(dbPath, MARKER)).toBe(false);
+    expect(fileHas(`${dbPath}-wal`, MARKER)).toBe(false);
+  });
+
+  it("keeps the scrub owed and says so while a reader still holds the log", () => {
+    seedStoreAtV90([["a1", memoryPayload()]], true);
+    const reader = track(new DatabaseSync(dbPath));
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM chat_messages").get();
+    const writer = track(new DatabaseSync(dbPath));
+    runMigrations(writer, recordingSink().sink);
+
+    const { sink, events } = recordingSink();
+    runMigrations(track(new DatabaseSync(dbPath)), sink);
+    expect(purgeLine(events)).toMatchObject({ walCheckpoint: "busy", phase: "resumed" });
+    expect(owedScrubs()).toBe(1);
+  });
+
+  it("writes no purge line on an open that owes nothing", () => {
+    seedStoreAtV90([["a1", memoryPayload()]], false);
+    track(openNodeUiDatabase(dbPath, recordingSink().sink));
+    closeAll();
+    const { sink, events } = recordingSink();
+    track(openNodeUiDatabase(dbPath, sink));
+    expect(events.some((event) => event.op === PURGE_OP)).toBe(false);
   });
 });
 

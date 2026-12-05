@@ -7,8 +7,10 @@ import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
 import {
   GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+  PENDING_SCRUBS_TABLE_SQL,
+  beginGroundedMemoryPurge,
   finishGroundedMemoryPurge,
-  purgeStoredGroundedMemory,
+  resumeGroundedMemoryScrub,
 } from "./groundedMemoryPurge.js";
 import {
   CHAT_DOCUMENT_HISTORY_SEARCH_SCHEMA,
@@ -3727,10 +3729,11 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
     // #4215: a grounded answer is no longer stored with the memory result of its turn. Remove what
-    // rows written before this version already hold; no table changes shape.
-    sql: "",
+    // rows written before this version already hold. The one new table records a scrub of the
+    // store files that is still owed, so a later open can finish it.
+    sql: PENDING_SCRUBS_TABLE_SQL,
     applyDeferred: (db, activityLog): (() => void) => {
-      const result = purgeStoredGroundedMemory(db);
+      const result = beginGroundedMemoryPurge(db);
       return (): void => {
         finishGroundedMemoryPurge(db, result, activityLog);
       };
@@ -3755,7 +3758,6 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
     throw new UiStoreSchemaVersionError(start, SCHEMA_VERSION);
   }
   const pending = MIGRATIONS.filter((m) => m.version > start);
-  if (pending.length === 0) return;
   // Wrap the caller's sink so any migration write that throws is best-effort — a failing sink
   // must not roll back a schema migration that already ran. The `store.opened` event has this
   // same "fail-closed on database, best-effort on sink" contract in `emitUiStoreOpenedEvent`;
@@ -3775,6 +3777,17 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
             }
           },
         };
+  if (pending.length > 0) applyPending(db, pending, safeLog);
+  // The open that migrates to the purge version scrubs the store files itself. Every later open
+  // finishes a scrub that one still owes.
+  if (start >= GROUNDED_MEMORY_PURGE_SCHEMA_VERSION) resumeGroundedMemoryScrub(db, safeLog);
+}
+
+function applyPending(
+  db: DatabaseSync,
+  pending: readonly Migration[],
+  safeLog: ServerLogSink | undefined,
+): void {
   const rebuilds = pending.some((m) => m.rebuildsReferencedTable === true);
   // What the store already violates before anything changes: a rebuild must not add to it.
   const violationsBefore = rebuilds ? foreignKeyViolationCounts(db) : undefined;
