@@ -626,6 +626,7 @@ describe("GitHub search across the active Pod", () => {
       expect((await next()).data).toMatchObject({ searchedRepositories: 6, totalRepositories: 12 });
       expect((await next()).data).toMatchObject({
         reason: "search-window-limit",
+        repository: "fixture/repo9",
         searchedRepositories: 8,
         totalRepositories: 12,
         retryAfterSeconds: 60,

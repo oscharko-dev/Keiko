@@ -63,6 +63,7 @@ function podPage(
 function searchRefusal(
   result: ManagedMcpToolResult,
   current: Position,
+  repository: GitHubRepository,
   fingerprint: string,
   total: number,
 ): ManagedMcpToolResult {
@@ -71,6 +72,7 @@ function searchRefusal(
     ...result,
     data: {
       ...result.data,
+      repository: repository.owner + "/" + repository.name,
       searchedRepositories: current.index,
       totalRepositories: total,
       truncated: true,
@@ -102,7 +104,7 @@ export async function searchGitHubPod(
     const page = index === start.index ? start.page : 1;
     const result = await read(repository, { query, page });
     if (result.isError === true)
-      return searchRefusal(result, { index, page }, fingerprint, members.length);
+      return searchRefusal(result, { index, page }, repository, fingerprint, members.length);
     const { nextPage } = result.data;
     const next =
       typeof nextPage === "number" ? { index, page: nextPage } : { index: index + 1, page: 1 };
