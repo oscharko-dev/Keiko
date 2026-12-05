@@ -301,21 +301,29 @@ it("records an invalid argument refusal before the provider runs", async () => {
 });
 
 it("returns a deadline refusal while an uncooperative provider is still pending", async () => {
-  const deferred = new Promise<Awaited<ReturnType<ToolHandler>>>(() => undefined);
-  const f = fixture(false, undefined, (): ReturnType<ToolHandler> => deferred);
+  const started = deferred();
+  const held = deferred();
+  const f = fixture(false, undefined, async (): ReturnType<ToolHandler> => {
+    started.resolve();
+    await held.promise;
+    return { data: { key: "SYN-1" } };
+  });
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout");
   try {
     await negotiate(f, modern);
-    const response = await f.request(
-      "tools/call",
-      { name: "fixture_read", arguments: { key: "SYN-1" } },
-      modern,
-    );
-    expect(response).toMatchObject({ result: { isError: true } });
+    timeout.mockReturnValueOnce(deadline.signal);
+    f.send("tools/call", { name: "fixture_read", arguments: { key: "SYN-1" } }, modern);
+    await started.promise;
+    deadline.abort(new DOMException("Synthetic deadline", "TimeoutError"));
+    expect(await f.next()).toMatchObject({ result: { isError: true } });
     expect(f.log.write.mock.calls[1]?.[0]).toMatchObject({
       extra: { reason: "deadline-exceeded" },
     });
     expect(f.execute).toHaveBeenCalledOnce();
   } finally {
+    timeout.mockRestore();
+    held.resolve();
     await f.close();
   }
 });

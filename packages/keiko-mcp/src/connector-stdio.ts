@@ -178,13 +178,8 @@ function waitForResult<T>(run: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-function trackProviderWork(
-  runtime: ConnectorRuntime,
-  run: Promise<unknown>,
-  deadline?: AbortSignal,
-): void {
-  const bounded = deadline === undefined ? run : waitForResult(run, deadline);
-  const settled = bounded.then(
+function trackProviderWork(runtime: ConnectorRuntime, run: Promise<unknown>): void {
+  const settled = run.then(
     (): void => undefined,
     (): void => undefined,
   );
@@ -223,7 +218,7 @@ export async function executeConnectorMcpOperation(
     const checked = await waitForResult(validateConnectorMcpArguments(tool, args), signal);
     signal.throwIfAborted();
     const work = tool.execute(checked, scoped);
-    context.trackProviderWork?.(work, deadline);
+    context.trackProviderWork?.(work);
     const result = await waitForResult(work, signal);
     const data = await waitForResult(capturedResult(tool, result), signal);
     return { ...result, data };
@@ -278,8 +273,8 @@ function invocationFor(
   return {
     ...scope,
     supportsConfirmation: call.supportsConfirmation === true,
-    trackProviderWork: (work, limit): void => {
-      trackProviderWork(runtime, work, limit);
+    trackProviderWork: (work): void => {
+      trackProviderWork(runtime, work);
     },
     toolDigest: () => digest,
     selectOperation: (canonicalId): void => {
@@ -339,7 +334,7 @@ async function execute(
     record(activity, context, "started");
     if (runtime.closing) throw new ManagedMcpError("aborted");
     const work = tool.execute(checked, context);
-    trackProviderWork(runtime, work, deadline);
+    trackProviderWork(runtime, work);
     const result = await waitForResult(work, signal);
     const structuredContent = await waitForResult(capturedResult(tool, result), signal);
     signal.throwIfAborted();

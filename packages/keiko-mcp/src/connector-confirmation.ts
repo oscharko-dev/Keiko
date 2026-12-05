@@ -29,7 +29,7 @@ export type ConnectorConfirmation =
 export interface ConnectorMcpInvocation extends ManagedMcpInvocationContext {
   readonly supportsConfirmation?: boolean;
   /** Lets the stdio host wait for a discovered provider's actual work during shutdown. */
-  readonly trackProviderWork?: (work: Promise<unknown>, deadline: AbortSignal) => void;
+  readonly trackProviderWork?: (work: Promise<unknown>) => void;
   readonly confirm: (request: ConnectorConfirmationRequest) => Promise<ConnectorConfirmation>;
   readonly selectOperation?: (canonicalId: string) => void;
 }

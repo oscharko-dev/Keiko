@@ -1,8 +1,10 @@
 import { mkdtempSync, realpathSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import * as activityLog from "@oscharko-dev/keiko-activity-log";
 import { serveConnectorStdio, type ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
@@ -497,7 +499,26 @@ it("allows a client without forms only with the explicit unattended Jira setting
   );
 });
 
-it("settles a dispatched Jira write before releasing state on stdin shutdown", async () => {
+function jiraWriteFrame(args: CatalogJsonObject): string {
+  return (
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "connector_execute_write",
+        arguments: args,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "fixture", version: "1" },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }) + "\n"
+  );
+}
+
+it("settles a dispatched Jira write after the client deadline and before stdin shutdown", async () => {
   let dispatch = (): void => undefined;
   const dispatched = new Promise<void>((resolve) => {
     dispatch = resolve;
@@ -516,9 +537,12 @@ it("settles a dispatched Jira write before releasing state on stdin shutdown", a
     remote,
     async (compose, state) => {
       const app = await compose();
+      const request = jiraWriteFrame(
+        await jiraCreateArguments(app, "standalone-shutdown-deferred"),
+      );
       const input = new PassThrough();
       const output = new PassThrough();
-      output.resume();
+      const lines = createInterface({ input: output });
       const server = serveConnectorStdio({
         ...app,
         log: state.log,
@@ -527,36 +551,33 @@ it("settles a dispatched Jira write before releasing state on stdin shutdown", a
         streams: { input, output },
         onProtocolError: vi.fn(),
       });
+      const deadline = new AbortController();
+      const timeout = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockReturnValueOnce(deadline.signal)
+        .mockReturnValueOnce(deadline.signal);
       try {
-        input.write(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: {
-              name: "connector_execute_write",
-              arguments: await jiraCreateArguments(app, "standalone-shutdown-deferred"),
-              _meta: {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientInfo": { name: "fixture", version: "1" },
-                "io.modelcontextprotocol/clientCapabilities": {},
-              },
-            },
-          }) + "\n",
-        );
+        input.write(request);
         await dispatched;
         const readPhase = (): unknown =>
           state.db.prepare("SELECT phase FROM chat_tool_mutations").get();
         expect(readPhase()).toEqual({ phase: "dispatched" });
+        deadline.abort(new DOMException("Synthetic deadline", "TimeoutError"));
+        const reply = await lines[Symbol.asyncIterator]().next();
+        expect(reply.value).toContain("The connector reached its deadline");
         input.end();
-        const closed = server.close();
+        const phaseOnClose = vi.fn(readPhase);
+        const closed = server.close().then(phaseOnClose);
+        await setImmediate();
+        expect(phaseOnClose).not.toHaveBeenCalled();
         respond();
-        await closed;
-        expect(readPhase()).toEqual({ phase: "settled" });
+        expect(await closed).toEqual({ phase: "settled" });
         expect(remote.posts()).toBe(1);
       } finally {
+        timeout.mockRestore();
         respond();
         await server.close();
+        lines.close();
         input.destroy();
         output.destroy();
       }
