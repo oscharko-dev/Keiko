@@ -23,7 +23,7 @@ Two facts about the current system bound the design space:
    `keiko-contracts` + `keiko-security` — none of them may import `keiko-model-gateway`.
 2. `keiko-server` is the **only** package in the dependency graph allowed to depend on both a
    `keiko-memory-*` domain package and `keiko-model-gateway` at once
-   (`.dependency-cruiser.cjs:639-641`, rule `adr-0019-direction-6a-server-only-...`). Every other
+   (`.dependency-cruiser.cjs`, rule `adr-0019-direction-6a-server-only-...`). Every other
    rule that allow-lists `model-gateway` (workflows, harness, evaluations, cli) excludes every
    `memory-*` package.
 
@@ -44,7 +44,7 @@ pass that runs after the pure engine returns and before the job is finalized, ga
 fail-closed sensitivity rule and a new default-off environment flag.
 
 1. **No engine changes.** `runConsolidation` / `detectConflicts` stay untouched, synchronous, and
-   byte-identical. The existing `ConsolidationSummaryGenerator` hook (`types.ts:134-145`) is
+   byte-identical. The existing `ConsolidationSummaryGenerator` hook (`types.ts`) is
    **not** reused — it is a synchronous port scoped to merge-body text generation, not decision
    advisory; forcing it to support an async gateway call would require making `runConsolidation`
    itself async, a breaking change to every consolidation caller and test, disproportionate to
@@ -65,20 +65,22 @@ fail-closed sensitivity rule and a new default-off environment flag.
    numeric confidence for `potential-conflict` pairs. Rather than inventing one, eligibility reuses
    the evidence the engine already attaches: every `multi-way-duplicate` item is eligible; a
    `potential-conflict` pair is eligible **unless** its evidence is exactly one entry of kind
-   `negation-polarity` (`conflictEvidenceForPair`, `conflicts.ts:204-213`) — a clean "X" vs. "not
+   `negation-polarity` (`conflictEvidenceForPair` in `conflicts.ts`) — a clean "X" vs. "not
    X" flip, which Issue #2130's own Purpose section says already gets adequate heuristic coverage
    ("clusters that are not a clean negation flip ... the human reviewer gets no assistance"). This
    is free (reuses an existing field) and non-arbitrary (grounded in the issue's own carve-out
    language, not a new heuristic).
 5. **Fail-closed sensitivity gate: public-only.** Before any model call, skip the entire
    `ReviewItem` (no call issued) if **any** memory referenced by `relatedMemoryIds` /
-   `sourceMemoryIds` has `provenance.sensitivity !== "public"`. This is the strictest of the two
-   existing idioms in the codebase — stricter than `isPersistableMemoryCandidate`
-   (`memory-capture-policy.ts:52-63`, excludes only `restricted`) and matching `shouldPromote`
-   (`keiko-memory-governance/src/maintenance.ts:211-217`, requires exactly `public`). It is also
-   consistent with the classification policy's own stated semantics
-   (`keiko-memory-capture/src/policy.ts:10,68`: "ANY non-public sensitivity flips the approval
-   flag"). Issue #2130 explicitly leaves `confidential` as "pending security review" rather than
+   `sourceMemoryIds` has `provenance.sensitivity !== "public"`. When this was decided it was the
+   stricter of the two idioms in the codebase: `isPersistableMemoryCandidate` excluded only
+   `restricted`, while `shouldPromote` (`keiko-memory-governance/src/maintenance.ts`) required
+   exactly `public`. Since #4206 the capture gate requires `public` as well (ADR-0146 D2), so all
+   three agree. The gate (`passesSensitivityGate` in `memory-conflict-advisory.ts`) also scans every
+   body again with `memoryTextEgressRejectionReason`, because the stored label is set once at
+   capture time and never re-evaluated. It is also consistent with the classification policy's own
+   stated semantics (`keiko-memory-capture/src/policy.ts`: "ANY non-public sensitivity flips the
+   approval flag"). Issue #2130 explicitly leaves `confidential` as "pending security review" rather than
    pre-approved; public-only is the correct reading until a dedicated review broadens it.
 6. **Redact both directions, not just gate on sensitivity.** The sensitivity gate stops content
    that is already classified non-public; it does not guarantee a `public` body is free of
@@ -101,13 +103,13 @@ fail-closed sensitivity rule and a new default-off environment flag.
    only cancels synchronously for a `"queued"` job; for a `"running"` job it just flips
    `cancelRequested` and returns, with no code path that currently re-checks that flag once the
    engine call has already returned. We will (a) cap the number of advisory calls issued per job to
-   a small bounded constant (analogous in spirit to `DEFAULT_MAX_CLUSTERS_PER_RUN`) and run them
+   a small bounded constant (analogous in spirit to `MAX_CLUSTERS_PER_RUN_DEFAULT`) and run them
    with limited concurrency rather than unbounded parallel calls, and (b) re-check
    `registry.get(jobId)?.cancelRequested` immediately after the advisory pass and before
    `finalizeTerminalJob`, finalizing as `"canceled"` if the flag flipped true during the window —
    so a cancel issued mid-advisory is honored instead of silently ignored. (Registry capacity
    eviction is not an added risk: `enforceCapacity`/`oldestTerminalJobId`
-   (`memory-consolidation-registry.ts:96-105`) only ever evict **terminal** jobs; a job awaiting an
+   (`memory-consolidation-registry.ts`) only ever evict **terminal** jobs; a job awaiting an
    advisory call is still `"running"` and cannot be evicted out from under the continuation.)
 9. **Per-item degrade taxonomy, not a job-level flag.** An item that does not receive a suggestion
    because it was skipped by the per-job advisory cap is a different situation from one skipped for

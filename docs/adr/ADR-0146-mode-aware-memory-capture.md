@@ -24,9 +24,14 @@ surface onto the existing vocabulary, as D6 requires.
 
 ## Context
 
+This section describes the product at the time of #2546 (July 2026). Two things it states changed
+later and are recorded where they changed: memory is off until the person switches it on (the
+`enabled: false` default of the Chat memory settings, MemoriaViva step 2 in #4205 changes it), and
+natural conversation is learned in passes after the turn, not at message time (D4d).
+
 MemoriaViva turn capture (`captureSalientFromTurn` in
-`packages/keiko-server/src/memory-salience.ts`) is live and default-on: every desktop and
-voice chat turn is scanned for salient candidates and, subject to a single boolean gate
+`packages/keiko-server/src/memory-salience.ts`) was live and default-on: every desktop and
+voice chat turn was scanned for salient candidates and, subject to a single boolean gate
 (`request.memory.enabled` and a provisioned vault), persisted through
 `persistSalienceActions` → `persistCandidate`. At the time of #2546 (historical; D2 and D3 below were amended by #4206) the persisted `status` a candidate received
 was a fixed function of content alone — secret bodies are dropped, `restricted` sensitivity is
@@ -69,11 +74,17 @@ land after and overwrite a later downgrade. Desktop chat adds that canonical val
 pre-amendment request shape and behavior.
 
 The effective mode remains server-owned. For a request that carries a mode, the server resolves
-`min(requested mode, deps.codingRuntimeDeploymentCeiling)` through the canonical
-`resolveEffectiveCodingWorkbenchMode` helper. A client therefore cannot widen authority beyond the
-configured deployment ceiling. An unknown or malformed value is rejected at the BFF boundary; a
-missing or malformed ceiling fails closed to `governed-assist`. For legacy callers that omit
-`mode`, capture keeps the original #2546 behavior and uses the validated deployment ceiling. This
+`min(requested mode, Memory deployment ceiling)` through `resolveMemoryCaptureAutonomyMode` and the
+canonical `resolveEffectiveCodingWorkbenchMode` helper. The Memory ceiling
+(`memoryDeploymentCeiling(deps)` in `memory-capture-policy.ts`) is its own value, separate from
+Coding's all-mode availability (ADR-0124 D2, ADR-0163 D7): production sets it to the configured
+ceiling (the `codingRuntimeDeploymentCeiling` option or `KEIKO_CODING_DEPLOYMENT_CEILING`) and, when
+nothing is configured, to `governed-assist`. An injected composition that names only a shared
+ceiling keeps it. A client therefore cannot widen authority beyond the Memory ceiling, and a default
+installation, where Coding offers all three modes, still bounds Memory at `governed-assist`. An
+unknown or malformed value is rejected at the BFF boundary; a missing or malformed ceiling fails
+closed to `governed-assist`. For legacy callers that omit `mode`, capture keeps the original #2546
+behavior and uses the validated Memory ceiling. This
 preserves existing integrations byte-for-byte while letting the local human choose a narrower
 memory posture or request a higher posture that remains capped by server policy.
 
@@ -627,7 +638,7 @@ bodies or user text.
   monotonicity invariant D2 of this record inherits, and the fail-closed-to-`governed-assist` rule
   D1 of this record restates for the capture path.
 - [ADR-0124](ADR-0124-coding-autonomy-modes-and-sidecar-runtime-authority.md) — D2's fail-closed
-  effective-mode rule, the deployment-ceiling signal this ADR reads.
+  effective-mode rule and the separate Memory ceiling this ADR reads (see also ADR-0163 D7).
 - [ADR-0035](ADR-0035-memory-vault-encryption-at-rest.md) — the sealed vault memory capture
   continues to persist through unchanged.
 - [ADR-0019](ADR-0019-modular-package-architecture.md) — dependency direction; this ADR introduces
