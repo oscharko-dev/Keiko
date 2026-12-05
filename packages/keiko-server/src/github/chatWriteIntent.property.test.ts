@@ -53,12 +53,12 @@ it("admits all and only the fields in an exact ordinary write request", async ()
     name,
     generate: (r) => ({ number: r.integer(1, 100000), variant: r.integer(1, 100000) }),
     property: ({ number, variant }) => {
+      const args = { title: `Issue ${String(number)}`, body: `Body ${String(variant)} 💬` };
       const input: GitHubEverydayWriteInput = {
         ...merge(number, "squash", repositories[0]),
         operation: "github.create-issue",
-        arguments: { title: `Issue ${String(number)}`, body: `Body ${String(variant)} 💬` },
+        arguments: args,
       };
-      const { arguments: args } = input;
       const title = JSON.stringify(args.title);
       const body = JSON.stringify(args.body);
       const text = `Create an issue titled ${title} with body ${body}.`;
