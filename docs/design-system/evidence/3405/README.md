@@ -6,6 +6,11 @@ window is backgrounded or minimized and remains available while the foreground u
 or contains only a load error. Keyboard modality is established with a real Tab press before moving
 focus; programmatic focus after a pointer click must not steal the foreground.
 
+PR #4641 regenerated the evidence after changing the English and German memory catalogs. All nine
+Chromium tests passed on Linux arm64 with Node 26.13.1 from signed source `1b8b598ed`, including
+the real BFF outage journey. Two screenshots and the three JSON records changed. The updater
+evidence freshness gate passed.
+
 This set was regenerated on 2026-10-12 (UTC) from PR #3913 signed source head
 `2eb5752bc9f5192b19a79117df4a5964d9707c57` in the main macOS arm64 checkout using Node 24.18.0,
 npm 11.16.0, Next.js 16.3.8, and Playwright 1.63.0. The unchanged eight-test Chromium suite passed

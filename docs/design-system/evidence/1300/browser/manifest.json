@@ -1,7 +1,7 @@
 {
   "issue": 1300,
   "epic": 1290,
-  "captureSha256": "d90b7ae7de03b9d51178fb17577ecc31f48bcdf210f5b113b7964ee699e8578f",
+  "captureSha256": "904770800285cb6059af4a276e885e04ebba3f480bb9e5f9c6fac6390d2edce4",
   "sourceFiles": [
     {
       "path": "design-system/keiko-ai.css",
@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "d90b7ae7de03b9d51178fb17577ecc31f48bcdf210f5b113b7964ee699e8578f"
+      "sha256": "904770800285cb6059af4a276e885e04ebba3f480bb9e5f9c6fac6390d2edce4"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -61,7 +61,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "ed8dcf79387c4e049e04f67e508a63382fd82b4c860d458e6e63afd06dc48911"
+      "sha256": "a7af5732f29dcad779051741cb4874a5f07c0f914db8cdb87c7ff1c910a8aee1"
     },
     {
       "path": "package-lock.json",
@@ -97,7 +97,15 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "7afe1a81a3896caf0f3f64c282efb07253e854ddb1c981215e35797a3cfb9f42"
+      "sha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5"
+    },
+    {
+      "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
+      "sha256": "b59b4f1c84752fa69c33c497b88637578e09b363396c46221d581548b0a12693"
+    },
+    {
+      "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryList.module.css",
+      "sha256": "ab8a2ddc09d4e7414b9b2ae250d95ee731bf28ab7eb75c2863ccfc79d1f82c6d"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -120,8 +128,8 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "b4d4b3c08be04bdafd5f7d8f5da3fa9f47dc150710e59423ba48dd17f1ad29c2",
-  "renderedCssBundleSha256": "6cc6cdc574b7457757bf2a863ca06ffb29ec308d262524650cd11714b7acc43a",
+  "postCssSha256": "194386096835bd3e9e790bfb38d043fb81f535316ba54cc98c298b6bfd8b96d5",
+  "renderedCssBundleSha256": "942af26b04443d2a7a176afde3002b9f0ab59b2cc299286619b0f8f83d3f5770",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,
@@ -162,6 +170,7 @@
       "description": "seeded workspace windows: MemoriaViva and Relationships",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -265,6 +274,7 @@
       "mode": "dark",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -277,7 +287,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1030,
+      "textLen": 1085,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -418,6 +428,7 @@
       "mode": "light",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -430,7 +441,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1030,
+      "textLen": 1085,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -571,6 +582,7 @@
       "mode": "dark-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -583,7 +595,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1030,
+      "textLen": 1085,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -724,6 +736,7 @@
       "mode": "light-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -736,7 +749,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1030,
+      "textLen": 1085,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -877,6 +890,7 @@
       "mode": "reduced-motion",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -889,7 +903,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1030,
+      "textLen": 1085,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1030,6 +1044,7 @@
       "mode": "forced-colors",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -1042,7 +1057,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1030,
+      "textLen": 1085,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1183,6 +1198,7 @@
       "mode": "dark",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -1195,7 +1211,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1024,
+      "textLen": 1079,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1336,6 +1352,7 @@
       "mode": "light",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -1348,7 +1365,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1024,
+      "textLen": 1079,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1489,6 +1506,7 @@
       "mode": "dark-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -1501,7 +1519,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1024,
+      "textLen": 1079,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1642,6 +1660,7 @@
       "mode": "light-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -1654,7 +1673,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1024,
+      "textLen": 1079,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1795,6 +1814,7 @@
       "mode": "reduced-motion",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -1807,7 +1827,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1024,
+      "textLen": 1079,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -1948,6 +1968,7 @@
       "mode": "forced-colors",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -1960,7 +1981,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1024,
+      "textLen": 1079,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2101,6 +2122,7 @@
       "mode": "dark",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -2113,7 +2135,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1014,
+      "textLen": 1069,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2254,6 +2276,7 @@
       "mode": "light",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -2266,7 +2289,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1014,
+      "textLen": 1069,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2407,6 +2430,7 @@
       "mode": "dark-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -2419,7 +2443,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1014,
+      "textLen": 1069,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2560,6 +2584,7 @@
       "mode": "light-hc",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -2572,7 +2597,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1014,
+      "textLen": 1069,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2713,6 +2738,7 @@
       "mode": "reduced-motion",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -2725,7 +2751,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1014,
+      "textLen": 1069,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []
@@ -2866,6 +2892,7 @@
       "mode": "forced-colors",
       "requiredSelectors": [
         "[data-window-id=\"issue-1300-memoria\"]",
+        "[data-window-id=\"issue-1300-memoria\"] header .mc-view-actions [role=\"switch\"]",
         "[data-window-id=\"issue-1300-memoria\"] section[aria-label=\"What Keiko knows about you\"] .mc-row",
         "[data-window-id=\"issue-1300-memoria\"] input[type=\"search\"]",
         "[data-window-id=\"issue-1300-memoria\"] li[data-status=\"accepted\"] .mc-row-delete",
@@ -2878,7 +2905,7 @@
       "visibleErrorNoticeCount": 0,
       "crashedWindowBodyCount": 0,
       "unavailableTrustStateCount": 0,
-      "textLen": 1014,
+      "textLen": 1069,
       "missingRequiredSelectors": [],
       "unexpectedApiRequestCount": 0,
       "pageErrors": []

@@ -2,7 +2,7 @@
   "issue": 3405,
   "epic": 3403,
   "verdict": "PASS",
-  "cssSha256": "7afe1a81a3896caf0f3f64c282efb07253e854ddb1c981215e35797a3cfb9f42",
+  "cssSha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -83,7 +83,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "7afe1a81a3896caf0f3f64c282efb07253e854ddb1c981215e35797a3cfb9f42"
+      "sha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
@@ -91,19 +91,19 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
-      "sha256": "39f09a1448f74a15e0acc17af32e4b28eea76bcc90638b236ff7f8a910219c3f"
+      "sha256": "935f5e8129dba8634e1a93da1729ebb2448ebf427b00d8b0135bbb30aece7839"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.en.ts",
-      "sha256": "b2b3254fcb9a35b24df54a5befce80b877c303255b7a87cc2ddae3d062d771e0"
+      "sha256": "6f44d4bb0b940deec7f50fa1bad7886d8f2a159a512527993c3433f7911c3878"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "b169af878713fc3f3cbdabd5280b8a17f0d6995abd25c0d184f755118dc0f219"
+      "sha256": "83e77508f979a8200a1d8cb0ea4930756e04d4e6bf64427bf31c4cd4eb36b13e"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "5f64f7f7ef03f2ca9f05e9524529c6914a79b12e37538e23c126a95a21eb4aee"
+      "sha256": "4d649659c0f8a95a8ad54f80ec5bbb5a288795ec9cf878f72aab6a280bd4faf3"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-05T16:35:43.524Z",
+  "generatedAt": "2026-12-05T18:49:41.215Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {

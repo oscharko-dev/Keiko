@@ -84,6 +84,15 @@ dependency. Component and editor fidelity passed with zero gated differences. Al
 and 14 editor reference captures completed. The seven accessibility modes reported zero violations
 and zero unresolved incomplete findings.
 
+## MemoriaViva window refresh
+
+PR #4641 regenerated the original four producers on Linux arm64 with Node 26.13.1 and headless
+Chromium from signed source `1b8b598ed`. Component and editor reference fidelity passed. The
+browser producer captured all 108 views and the editor producer captured all 14 references. Axe
+reported zero serious or critical violations and zero unresolved incomplete findings in seven
+modes. The MemoriaViva Chromium journey separately kept both Search and Delete everything visible
+throughout a 610 × 430 window with eight standing-profile entries.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
