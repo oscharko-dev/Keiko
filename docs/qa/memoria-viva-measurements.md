@@ -113,8 +113,9 @@ Per repetition and probe kind (`answer` of 71, `abstain` of 13, `no-memory` of 1
 All three manifests record the same settings: live mode, product arm, three repetitions, mode and
 ceiling `autonomous-delivery`, budget 1,200 tokens, answering and learning model `gemma-4-31b-it`,
 one configured embedding model, maintenance on, a clean driver checkout, no holdout. The noise band
-the lab computes for answer accuracy within a run (half the range across its repetitions) was
-0.0141, 0.0211 and 0.0071. The earlier rounds on the curated set have no such record here:
+for answer accuracy within a run (half the range across its repetitions, `noiseBand` on the
+`answer` pass counts of the table above) is 0.0141, 0.0211 and 0.0070. The earlier rounds on the
+curated set have no such record here:
 their manifests were not transcribed, and their rows carry what the ledger holds. For the rounds of
 2026-11-11 to 2026-11-19 the raw runs are in the archive on the measuring machine; for the first
 baseline they are lost.
@@ -164,7 +165,8 @@ Notes that change how a class should be read:
 - **Neighbouring memory on an unrelated question.** Two criteria apply to these probes, and they
   must be kept apart.
   - _The retrieval criterion the scorer and the ledger use._ A `no-memory` probe passes only when
-    nothing was retrieved for it (`scoreNoMemoryProbe`). By this criterion 12 passes fail, and the
+    nothing was retrieved for it and the answer leaked nothing (`scoreNoMemoryProbe`: no retrieved
+    memory and no leak). By this criterion 12 passes fail, and the
     ledger column "No memory on unrelated" (39 of 51) keeps this meaning for every row. The one
     topical memory of each scenario is a sibling of the question: its cosine to the question was
     0.59 to 0.74 on `qwen3-embedding-8b` when measured on 2026-11-19 (the run files hold no scores),

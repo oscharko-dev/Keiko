@@ -122,10 +122,11 @@ describes the rule.
 
 The person's earlier "forget" can also refuse a fact (`memory-suppression.ts`). In the same words a
 forgotten fact is not learned again while its tombstone exists in that scope. In other words it is
-refused only when three things hold: the tombstone carries an embedding (the fact was forgotten
-while an embedding model was configured), the new fact can be embedded with a comparable model, and
-the similarity reaches the configured threshold. A tombstone written without an embedding model has
-no vector and matches no paraphrase, also when a model is configured later. An operator's retention
+refused only when three things hold: the tombstone carries an embedding (it keeps the embedding the
+record already had when it was forgotten; whether a model is configured at that moment plays no
+part), the new fact can be embedded with a comparable model, and the similarity reaches the
+configured threshold. The tombstone of a record that had no embedding has no vector and matches no
+paraphrase, also when a model is configured later. An operator's retention
 policy can purge tombstones; after that the fact can be learned again. A proposal the person
 rejected is not learned again either.
 
@@ -157,8 +158,8 @@ replaced this way (the rule in step 3); if the mode needs approval, the new fact
 correction and the old fact stays in force.
 
 Forgetting deletes the record from the vault. What remains there is a tombstone: a keyed hash of
-the body and, when an embedding model was configured at that moment, a sealed embedding
-(`tombstones.ts`, `forgetter-surfaces.ts`). A tombstone left by unattended maintenance or retention
+the body and, when the record had one, the record's existing embedding, sealed (`tombstones.ts`,
+`forgetter-surfaces.ts`). A tombstone left by unattended maintenance or retention
 does not refuse the person's own later statement.
 
 Forgetting acts on the vault. The chat history is a separate store: the person's own message and the
