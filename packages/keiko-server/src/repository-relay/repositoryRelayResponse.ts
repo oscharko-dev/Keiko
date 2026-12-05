@@ -77,19 +77,22 @@ export function refuseCredentialEcho(
 
 /**
  * A forwarded header value that spells the credential refuses the whole response. undici decodes
- * header bytes as latin1, so the value is encoded back with latin1 to recover the wire bytes.
+ * header bytes as latin1, so the value is read in both byte forms an upstream can have written:
+ * encoded back with latin1 it yields the wire bytes, which match a credential sent as UTF-8, and
+ * encoded with UTF-8 it matches a non-ASCII credential the upstream sent as Latin-1 bytes.
  */
 export function refuseCredentialInHeader(
   value: string,
   forms: readonly string[],
   byteForms: readonly Buffer[],
 ): void {
-  refuseCredentialEcho(
-    Buffer.from(value, "latin1"),
-    forms,
-    byteForms,
-    "credential-in-response-header",
-  );
+  for (const encoding of ["latin1", "utf8"] as const)
+    refuseCredentialEcho(
+      Buffer.from(value, encoding),
+      forms,
+      byteForms,
+      "credential-in-response-header",
+    );
 }
 
 /**

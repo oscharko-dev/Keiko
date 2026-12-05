@@ -111,6 +111,20 @@ describe("credential echo scanning (#4522)", () => {
     ).toBeUndefined();
   });
 
+  it("refuses a header value that carries a non-ASCII credential as Latin-1 wire bytes", () => {
+    const forms = ["p\u00e4ssword-canary"];
+    const bytes = credentialByteForms(forms);
+    // An upstream that writes the credential in Latin-1 puts one byte on the wire for the
+    // non-ASCII letter, and undici hands that byte over as the same character.
+    const wire = Buffer.from(forms[0] ?? "", "latin1").toString("latin1");
+    expect(wire).toBe(forms[0]);
+    expect(
+      refusalOf(() => {
+        refuseCredentialInHeader(`x ${wire} y`, forms, bytes);
+      })?.reason,
+    ).toBe("credential-in-response-header");
+  });
+
   it("refuses a body whose pending spelling outgrows any credential, as unbounded", () => {
     const forms = ["AB"];
     const text = `&#${"0".repeat(600 * 1024)}`;
