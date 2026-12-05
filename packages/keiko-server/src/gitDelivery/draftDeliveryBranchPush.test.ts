@@ -147,6 +147,53 @@ describe("issue-free branch push to a local bare origin", () => {
     GIT_FIXTURE_TIMEOUT_MS,
   );
 
+  it.each(["wrong-head", "merge-commit", "different-base-branch"] as const)(
+    "keeps %s as remote drift when verifying a push candidate",
+    async (variant) => {
+      const subject = await branchFixture();
+      const initial = subject.git(["rev-parse", "HEAD^"]);
+      const head = subject.git(["rev-parse", "HEAD"]);
+      const context = { ...subject.context, baseRef: subject.branch };
+      subject.git(["push", "origin", `${initial}:refs/heads/${subject.branch}`]);
+      const service = new DraftDeliveryController({
+        ...subject.options,
+        context: (): DraftDeliveryRunContext => context,
+      });
+      const proposed = await service.proposePush();
+      if (proposed.status !== "recorded") throw new Error("Missing push proposal");
+      const base = proposed.record.binding;
+      let candidate = base;
+      let liveContext = context;
+      if (variant === "wrong-head") candidate = { ...base, headSha: initial };
+      if (variant === "merge-commit") {
+        const tree = subject.git(["rev-parse", "HEAD^{tree}"]);
+        const merge = subject.git([
+          "commit-tree",
+          tree,
+          "-p",
+          initial,
+          "-p",
+          head,
+          "-m",
+          "Two parents",
+        ]);
+        subject.git(["reset", "--keep", merge]);
+        candidate = { ...base, headSha: merge };
+      }
+      if (variant === "different-base-branch") {
+        const baseRef = "other-branch-with-candidate";
+        subject.git(["branch", baseRef, head]);
+        liveContext = { ...context, baseRef };
+        candidate = { ...base, baseRef };
+      }
+      await expect(
+        assertDraftLocalCandidate(subject.options, liveContext, candidate),
+      ).rejects.toMatchObject({ reason: "remote-drift" });
+      expect(subject.remoteHead(subject.branch)).toBe(initial);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
   // 2026-11-29 (UI walk on #4581): the agent pushed its task branch, yet the Git window still offered
   // "Publish upstream" for it, because the push left the local branch without upstream tracking. A
   // delivered task branch tracks the remote branch it was pushed to, as `git push -u` would.
