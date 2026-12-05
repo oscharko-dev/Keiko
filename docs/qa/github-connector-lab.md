@@ -760,3 +760,37 @@ request, and verifies the merged commit in GitHub. The dual-Pod walk checks both
 link and the GitHub PR comment. The scope test counts outbound GitHub requests during the refused
 turn and checks the observer against a permitted read. Each case records its result only after
 independent readback succeeds.
+
+### Explicit merge in all three modes — 2026-12-05
+
+The scripted model drove ordinary Chromium Chat against the marked GitHub.com lab. The tested
+source and browser runner are in `024f62616e11af5a9502d7d9d75124635f3bfbc1`. Each mode used a
+separate open PR on a disposable base branch. The browser read the PR, requested a squash merge,
+and clicked **Decline this action**. An independent native read found the PR open and unmerged.
+A second explicit request produced another preview and decision. After **Approve this action**,
+an independent GitHub read matched the PR number, approved head and base branch, reported
+`merged: true`, and returned a 40-character merge commit ID.
+
+| Chat access          | After decline | After approval | Native read |
+| -------------------- | ------------- | -------------- | ----------- |
+| Ask for approval     | Open          | Merged         | HTTP 200    |
+| Supervised workspace | Open          | Merged         | HTTP 200    |
+| Full access          | Open          | Merged         | HTTP 200    |
+
+The private lab directory contains one body-free receipt per mode under
+`release-2-4613-merge-<mode>-evidence.json`.
+
+### Reciprocal Jira and GitHub link — 2026-12-05
+
+One ordinary Chromium Chat with a verified Jira Pod and GitHub Pod completed the link using the
+scripted model and product source `024f62616e11af5a9502d7d9d75124635f3bfbc1`. The browser
+runner selected the disposable issue type and required fields from the lab project's native create
+metadata. The recorded runner source digest after formatting is
+`c7dd5ca57395b632ee6d96001f6927f314d15c9d982614c49dc7f7cc31ca7fe2`.
+
+The browser approved the Jira remote link only after a native read showed it absent. Before it
+approved the GitHub comment, a second Jira read retrieved the link by its identity and checked its
+PR URL and title. The PR had no corresponding comment at that point. The final independent
+list and detail reads returned HTTP 200 on both systems. Jira contained one matching PR link and
+the GitHub PR contained one matching comment with the Jira issue URL. The private receipt is
+`release-2-4613-merge-dual-link-evidence.json`.

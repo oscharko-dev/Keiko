@@ -32,10 +32,10 @@ import { decideGitHubLabWrite, withGitHubLabBrowser } from "./everyday-browser-c
 async function issueFixture(jira, target) {
   const request = (name, method, path, body) =>
     checked(jira, name, method, path, basicAuth(jira, "api"), body);
-  const label = `keiko-4613-link-${createHash("sha256").update(target.base).digest("hex").slice(0, 20)}`;
-  const summary = "Synthetic connector release 2 reciprocal link";
+  const marker = createHash("sha256").update(target.base).digest("hex").slice(0, 20);
+  const summary = `Synthetic connector reciprocal link ${marker}`;
   const result = await request("link-fixture-search", "POST", "/rest/api/2/search", {
-    jql: `project = KEIKO AND labels = "${label}"`,
+    jql: `project = KEIKO AND summary ~ "${marker}"`,
     fields: ["summary"],
     maxResults: 2,
   });
@@ -47,8 +47,26 @@ async function issueFixture(jira, target) {
     requireLab(result.issues[0].fields.summary === summary, "jira-link-fixture-mismatch");
     return result.issues[0].key;
   }
+  const project = await request("link-fixture-project", "GET", "/rest/api/2/project/KEIKO");
+  const type = project.issueTypes.find((row) => row.subtask === false && /^\d+$/u.test(row.id));
+  requireLab(project.key === "KEIKO" && type !== undefined, "jira-link-fixture-type-unavailable");
+  const fields = { project: { key: "KEIKO" }, issuetype: { id: type.id }, summary };
+  const meta = await request(
+    "link-fixture-fields",
+    "GET",
+    `/rest/api/2/issue/createmeta/KEIKO/issuetypes/${type.id}?maxResults=100`,
+  );
+  requireLab(meta.isLast === true, "jira-link-fixture-fields-incomplete");
+  for (const field of meta.values) {
+    if (!field.required || field.hasDefaultValue || Object.hasOwn(fields, field.fieldId)) continue;
+    requireLab(
+      /^customfield_\d+$/u.test(field.fieldId) && field.schema?.type === "string",
+      "jira-link-fixture-field-unavailable",
+    );
+    fields[field.fieldId] = summary;
+  }
   const created = await request("link-fixture-create", "POST", "/rest/api/2/issue", {
-    fields: { project: { key: "KEIKO" }, issuetype: { name: "Task" }, summary, labels: [label] },
+    fields,
   });
   requireLab(/^KEIKO-[1-9]\d*$/u.test(created.key), "jira-link-fixture-invalid");
   return created.key;
