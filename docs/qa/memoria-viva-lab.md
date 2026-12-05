@@ -1264,6 +1264,11 @@ decision of 2026-12-05). The two rows after it measure later product heads on th
 read against it. The rows of 2026-11-04 are the first baseline on a retired scenario set; no later
 row can be compared with them, and their raw results are lost.
 
+This row is the comparison point of the ledger, not the complete baseline procedure of
+[Baseline and model qualification](#baseline-and-model-qualification-4209): it measures the `product`
+arm with memory on in Full access on one model pair. The three configurations, each with the `off`,
+`product` and `oracle` arms, on every qualified model, are not measured and stay open on #4209.
+
 <!-- memory-lab-ledger:start -->
 
 | Date       | Product head | Corpus       | Model                | Configuration                                 | Runs | Precision | Recall | Answer accuracy | Abstention | No memory on unrelated | Hard counters                                           |
