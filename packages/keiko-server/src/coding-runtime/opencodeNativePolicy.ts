@@ -2065,8 +2065,9 @@ const GIT_HINT = /git|\bgh\b|[$`]/iu;
 /** Stand-ins for a word the shell builds: whole as one word, or possibly split into several. */
 const OPAQUE = "\uE000";
 const SPLITTING = "\uE001";
+// The separator is optional, so the attached form (`-calias.x=…`) is covered as well.
 const GIT_ALIAS_OPTION =
-  /(?:^|\s)(?:-c|--config-env)[\s=]?(?:[Aa][Ll][Ii][Aa][Ss]\.|[\uE000\uE001])|(?:^|\s)-c[Aa][Ll][Ii][Aa][Ss]\./u;
+  /(?:^|\s)(?:-c|--config-env)[\s=]?(?:[Aa][Ll][Ii][Aa][Ss]\.|[\uE000\uE001])/u;
 const GIT_CONFIG_ENVIRONMENT = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_|VALUE_)/u;
 /** Git environment that makes Git run a program or read another configuration file. */
 const GIT_EXECUTING_ENVIRONMENT =
@@ -2089,11 +2090,19 @@ const CONTROL_WORDS = new Set([
   "{",
   "coproc",
 ]);
-const SHELL_COMMAND_OPTION = /^-[A-Za-z]*c[A-Za-z]*$/u;
+const SHORT_OPTION_CLUSTER = /^-[A-Za-z]+$/u;
+/** A short option cluster of a shell that carries `-c` (`-c`, `-lc`, `-ec`). */
+function isShellCommandOption(text: string): boolean {
+  return SHORT_OPTION_CLUSTER.test(text) && text.includes("c");
+}
 const STDIN_SCRIPT = /^(?:\/dev\/(?:stdin|fd\/\d+)|\/proc\/self\/fd\/\d+)$/u;
 const FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/u;
 const ENV_SPLIT_OPTION = /^(?:-S|--split-string=?)/u;
-const COMMAND_LOOKUP_OPTION = /^-[pvV]*[vV][pvV]*$/u;
+const COMMAND_OPTION_CLUSTER = /^-[pvV]+$/u;
+/** `command -v` or `-V` in any cluster with `-p`: a lookup, which runs nothing. */
+function isCommandLookupOption(text: string): boolean {
+  return COMMAND_OPTION_CLUSTER.test(text) && /[vV]/u.test(text);
+}
 
 interface Launch {
   readonly depth: number;
@@ -2144,8 +2153,20 @@ function namesGit(word: ShellWord): boolean {
   return !word.dynamic && !word.text.startsWith("-") && GIT_FAMILY.has(programKey(word.text));
 }
 
-const LOOKUP_SUBSTITUTION =
-  /^(?:\$\(\s*(?:command\s+-v|which|type\s+-p)\s+([\w.+-]+)\s*\)|`\s*(?:command\s+-v|which|type\s+-p)\s+([\w.+-]+)\s*`)$/u;
+const LOOKUP_COMMAND = /^(?:command\s+-v|which|type\s+-p)\s+([\w.+-]+)$/u;
+
+/** The inside of a word that is exactly one `$(…)` or one backtick substitution. */
+function substitutionBody(text: string): string | undefined {
+  if (text.startsWith("$(") && text.endsWith(")")) return text.slice(2, -1);
+  if (text.length >= 2 && text.startsWith("`") && text.endsWith("`")) return text.slice(1, -1);
+  return undefined;
+}
+
+/** The program a lookup substitution names (`$(command -v node)` names `node`). */
+function lookedUpProgram(text: string): string | undefined {
+  const body = substitutionBody(text);
+  return body === undefined ? undefined : LOOKUP_COMMAND.exec(body.trim())?.[1];
+}
 
 /**
  * `$(command -v X)` and `$(which X)` name the program X: read as the static word X, unless X is Git
@@ -2153,8 +2174,7 @@ const LOOKUP_SUBSTITUTION =
  */
 function resolveLookup(word: ShellWord): ShellWord {
   if (!word.dynamic) return word;
-  const match = LOOKUP_SUBSTITUTION.exec(word.text);
-  const name = match?.[1] ?? match?.[2];
+  const name = lookedUpProgram(word.text);
   if (name === undefined || GIT_FAMILY.has(programKey(name))) return word;
   return { text: name, dynamic: false, splits: false };
 }
@@ -2208,7 +2228,7 @@ function scriptRisk(script: ShellWord | undefined, launch: Launch): boolean {
 function shellRisk(words: readonly ShellWord[], launch: Launch): boolean {
   const args = words.slice(1);
   if (args.some((word) => word.dynamic && word.text.startsWith("<("))) return true;
-  const option = args.findIndex((word) => !word.dynamic && SHELL_COMMAND_OPTION.test(word.text));
+  const option = args.findIndex((word) => !word.dynamic && isShellCommandOption(word.text));
   if (option >= 0) return scriptRisk(shellScript(args, option + 1), launch);
   const readsStdin =
     args.some((word) => !word.dynamic && word.text === "-s") ||
@@ -2359,19 +2379,30 @@ function operandVerdict(word: ShellWord, scan: Scan): "risk" | "launched" | "nex
  */
 function launcherRisk(words: readonly ShellWord[], launch: Launch, spec: LauncherSpec): boolean {
   const scan: Scan = { named: false, operands: spec.operands };
-  for (let index = 1; index < words.length; index += 1) {
-    const word = words[index];
-    if (word === undefined) break;
-    if (!word.dynamic && word.text.startsWith("-"))
-      index += spec.valueOptions.has(word.text) ? 1 : 0;
-    else if (!assignmentLike(word)) {
-      const verdict = operandVerdict(word, scan);
-      if (verdict === "risk") return true;
-      if (verdict === "launched")
-        return invocationRisk(words.slice(index), { ...launch, depth: launch.depth + 1 });
-    }
+  for (const { word, index } of launcherOperands(words, spec)) {
+    const verdict = operandVerdict(word, scan);
+    if (verdict === "risk") return true;
+    if (verdict === "launched")
+      return invocationRisk(words.slice(index), { ...launch, depth: launch.depth + 1 });
   }
   return false;
+}
+
+/** The operands of a launcher in order: its options, their values and assignments left out. */
+function launcherOperands(
+  words: readonly ShellWord[],
+  spec: LauncherSpec,
+): readonly { readonly word: ShellWord; readonly index: number }[] {
+  const operands: { word: ShellWord; index: number }[] = [];
+  let valueFollows = false;
+  for (const [index, word] of words.entries()) {
+    if (index === 0) continue;
+    if (valueFollows) valueFollows = false;
+    else if (!word.dynamic && word.text.startsWith("-"))
+      valueFollows = spec.valueOptions.has(word.text);
+    else if (!assignmentLike(word)) operands.push({ word, index });
+  }
+  return operands;
 }
 
 const wrapperRisk: ProgramRisk = (words, launch) => launcherRisk(words, launch, WRAPPER_SPEC);
@@ -2390,7 +2421,7 @@ function envRisk(words: readonly ShellWord[], launch: Launch): boolean {
 }
 
 function commandBuiltinRisk(words: readonly ShellWord[], launch: Launch): boolean {
-  if (words.some((word) => !word.dynamic && COMMAND_LOOKUP_OPTION.test(word.text))) return false;
+  if (words.some((word) => !word.dynamic && isCommandLookupOption(word.text))) return false;
   return wrapperRisk(words, launch);
 }
 

@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   assertFrequencyFloor,
   checkProperty,
@@ -150,9 +150,10 @@ describe("terminal git policy — option properties", () => {
       runs: RUNS,
       generate: forbiddenCase,
       property: (value) => {
-        if (isTerminalCommandAllowed("git", argsOf(value)).allowed) {
-          throw new Error(`accepted: git ${argsOf(value).join(" ")}`);
-        }
+        expect(
+          isTerminalCommandAllowed("git", argsOf(value)).allowed,
+          `accepted: git ${argsOf(value).join(" ")}`,
+        ).toBe(false);
         if (!FORBIDDEN_LONG.includes(value.option)) strictPrefixes += 1;
       },
     });
@@ -177,9 +178,10 @@ describe("terminal git policy — option properties", () => {
       generate: refusedGlobalCase,
       property: (value) => {
         const args = globalArgsOf(value);
-        if (isTerminalCommandAllowed("git", args).allowed) {
-          throw new Error(`accepted: git ${args.join(" ")}`);
-        }
+        expect(
+          isTerminalCommandAllowed("git", args).allowed,
+          `accepted: git ${args.join(" ")}`,
+        ).toBe(false);
         if (value.madeUp) madeUp += 1;
         if (value.switches.length > 0) withSwitches += 1;
         if (value.form === 2) withValueToken += 1;
@@ -206,9 +208,10 @@ describe("terminal git policy — option properties", () => {
       }),
       property: (value) => {
         const args = [value.subcommand, ...value.before, value.option];
-        if (!isTerminalCommandAllowed("git", args).allowed) {
-          throw new Error(`refused: git ${args.join(" ")}`);
-        }
+        expect(
+          isTerminalCommandAllowed("git", args).allowed,
+          `refused: git ${args.join(" ")}`,
+        ).toBe(true);
       },
     });
   });
@@ -227,9 +230,10 @@ describe("terminal git policy — option properties", () => {
       }),
       property: (value) => {
         const args = [...value.switches, value.subcommand];
-        if (!isTerminalCommandAllowed("git", args).allowed) {
-          throw new Error(`refused: git ${args.join(" ")}`);
-        }
+        expect(
+          isTerminalCommandAllowed("git", args).allowed,
+          `refused: git ${args.join(" ")}`,
+        ).toBe(true);
         if (value.switches.length > 0) withSwitches += 1;
       },
     });

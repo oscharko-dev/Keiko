@@ -958,7 +958,21 @@ export interface ShellProgram {
 /** Nested substitutions deeper than this are not read; the text counts as incomplete. */
 const MAX_NESTING = 8;
 const NAME_CHARACTER = /\w/u;
-const BRACE_EXPANSION = /\{[^{}]*(?:,|\.\.)[^{}]*\}/u;
+
+/** Whether the text holds a brace expansion: an innermost `{…}` with a comma or a `..` range. */
+function hasBraceExpansion(text: string): boolean {
+  let open = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (char === "{") open = index;
+    else if (char === "}" && open >= 0) {
+      const inner = text.slice(open + 1, index);
+      if (inner.includes(",") || inner.includes("..")) return true;
+      open = -1;
+    }
+  }
+  return false;
+}
 const DESCRIPTOR = /^\d+$/u;
 const BRACKET_WORD = /^\[\[?$/u;
 
@@ -1103,19 +1117,26 @@ function backtick(source: Source, word: WordBuilder, inDouble: boolean): void {
  */
 function arithmeticEnd(text: string, from: number): number {
   let depth = 1;
-  for (let index = from; index < text.length; index += 1) {
+  let index = from;
+  while (index < text.length) {
     const char = text.charAt(index);
-    if (char === "\\") index += 1;
-    else if (char === "'" || char === '"') {
-      const close = text.indexOf(char, index + 1);
-      index = close < 0 ? text.length : close;
-    } else if (char === "(") depth += 1;
-    else if (char === ")") {
+    if (char === "(") depth += 1;
+    if (char === ")") {
       depth -= 1;
       if (depth === 0) return text.charAt(index + 1) === ")" ? index + 2 : -1;
     }
+    index = afterArithmeticChar(text, index);
   }
   return -1;
+}
+
+/** The index after the character at `index`, a backslash escape or a whole quoted stretch. */
+function afterArithmeticChar(text: string, index: number): number {
+  const char = text.charAt(index);
+  if (char === "\\") return index + 2;
+  if (char !== "'" && char !== '"') return index + 1;
+  const close = text.indexOf(char, index + 1);
+  return close < 0 ? text.length : close + 1;
 }
 
 /**
@@ -1264,7 +1285,7 @@ function finishWord(source: Source, state: ListState): void {
   const built = state.word;
   if (!built.started) return;
   state.word = newWord();
-  const brace = BRACE_EXPANSION.test(built.bare);
+  const brace = hasBraceExpansion(built.bare);
   const dynamic = !BRACKET_WORD.test(built.text) && (built.dynamic || brace);
   const word: ShellWord = { text: built.text, dynamic, splits: dynamic && (built.splits || brace) };
   absorb(source, state, word, built.quoted);
