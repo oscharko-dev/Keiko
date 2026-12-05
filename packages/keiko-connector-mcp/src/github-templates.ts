@@ -122,14 +122,15 @@ export function gitHubTemplateCatalog(
   );
   let pending: Promise<readonly ConnectorTemplate[]> | undefined;
 
-  const refresh = async (): Promise<readonly ConnectorTemplate[]> => {
+  const refresh = async (shutdown?: AbortSignal): Promise<readonly ConnectorTemplate[]> => {
     const id = randomUUID();
     const timeout = AbortSignal.timeout(120_000);
+    const signal = shutdown === undefined ? timeout : AbortSignal.any([shutdown, timeout]);
     const read = http.read({
-      signal: timeout,
+      signal,
       correlationId: id,
       invocationId: id,
-      beforeEffect: () => !timeout.aborted,
+      beforeEffect: () => !signal.aborted,
     });
     const { personal, observe } = gitHubTemplateOptions(config, app, id);
     const ports = {
@@ -143,15 +144,16 @@ export function gitHubTemplateCatalog(
       recordStandalone(app.state.log, "github", id, "template", "refused");
     };
     try {
-      return await refreshScopedCatalog(repositories, cache, ports, timeout, refuse);
+      return await refreshScopedCatalog(repositories, cache, ports, signal, refuse);
     } catch (error) {
-      if (timeout.aborted) refuse();
+      if (signal.aborted) refuse();
       throw error;
     }
   };
-  return async (signal) => {
+  return async (signal, shutdown) => {
     signal.throwIfAborted();
-    pending ??= refresh().finally(() => {
+    shutdown?.throwIfAborted();
+    pending ??= refresh(shutdown).finally(() => {
       pending = undefined;
     });
     const result = await pending;

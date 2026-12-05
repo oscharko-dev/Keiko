@@ -67,7 +67,9 @@ can read and stage the same text and the person can publish it directly in GitHu
 Each process acquires the exclusive writer lock for its owner-private state directory and uses
 the existing Activity Log writer. A directory belongs to a single provider database.
 On shutdown the stdio host closes admission and waits for started provider work up to the
-invocation's existing deadline before releasing the journal and writer lock.
+invocation's existing deadline. It cancels the shared GitHub template refresh and waits for
+it to settle before releasing the journal and writer lock. Cancellation of an individual
+template request leaves other waiters on the same refresh.
 The connector logs closed outcomes, correlation identifiers and action digests. Credentials come
 from references and stay in the governed transport boundary. Tool results, diagnostics, receipts
 and process arguments carry no credential material.

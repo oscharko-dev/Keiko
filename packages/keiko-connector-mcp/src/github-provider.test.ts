@@ -91,7 +91,9 @@ function fixtureBody(path: string): unknown {
   throw new Error(`Unexpected synthetic GitHub read ${path}`);
 }
 
-function fixtureRemote(onRead?: (path: string) => void): {
+type ObserveRead = (path: string, signal: AbortSignal) => void | Promise<void>;
+
+function fixtureRemote(onRead?: ObserveRead): {
   readonly fetchImpl: typeof fetch;
   readonly remoteReads: readonly string[];
   readonly deliveries: readonly object[];
@@ -113,7 +115,7 @@ function fixtureRemote(onRead?: (path: string) => void): {
       return Response.json(review);
     }
     remoteReads.push(path);
-    onRead?.(path);
+    await onRead?.(path, request.signal);
     if (path === "/repositories/9/commits") return Response.json({}, { status: 403 });
     if (path.endsWith("/reviews/42")) return Response.json(review);
     if (path.endsWith("/reviews")) return Response.json(review === undefined ? [] : [review]);
@@ -154,7 +156,7 @@ async function operation(
 function fixture(
   writesEnabled: boolean,
   repositories = [REPO],
-  onRead?: (path: string) => void,
+  onRead?: ObserveRead,
 ): {
   readonly compose: () => Promise<ConnectorApplication>;
   readonly fixtureRemote: ReturnType<typeof fixtureRemote>;
@@ -414,6 +416,94 @@ it("reports an incomplete scoped template refresh when its deadline expires", as
     ]);
   } finally {
     timeout.mockRestore();
+    f.close();
+  }
+});
+
+function deferredSignal(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let release = (): void => undefined;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, resolve: release };
+}
+
+function heldTemplateRead(): {
+  readonly fixture: ReturnType<typeof fixture>;
+  readonly entered: Promise<void>;
+  readonly release: () => void;
+  readonly signal: () => AbortSignal | undefined;
+} {
+  const entered = deferredSignal();
+  const held = deferredSignal();
+  let observedSignal: AbortSignal | undefined;
+  const app = fixture(false, [REPO, UNAVAILABLE_REPO], (path, signal) => {
+    if (path !== "/repositories/8/commits") return;
+    observedSignal = signal;
+    entered.resolve();
+    return held.promise;
+  });
+  return {
+    fixture: app,
+    entered: entered.promise,
+    release: held.resolve,
+    signal: () => observedSignal,
+  };
+}
+
+it("stops the shared GitHub template refresh and waits before completing stdio shutdown", async () => {
+  const held = heldTemplateRead();
+  const { fixture: f } = held;
+  const protocol = protocolConnection(await f.compose(), false);
+  try {
+    protocol.write({
+      id: 1,
+      method: "prompts/list",
+      params: {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": TEST_CLIENT,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    });
+    await held.entered;
+    let completed = false;
+    const closed = protocol.close().then(() => {
+      completed = true;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(held.signal()?.aborted).toBe(true);
+    expect(completed).toBe(false);
+    held.release();
+    await closed;
+    expect(f.fixtureRemote.remoteReads).not.toContain("/repositories/9/commits");
+  } finally {
+    held.release();
+    await protocol.close();
+    f.close();
+  }
+});
+
+it("keeps the shared GitHub template refresh alive when one waiter cancels", async () => {
+  const held = heldTemplateRead();
+  const { fixture: f } = held;
+  try {
+    const app = await f.compose();
+    const interruption = new AbortController();
+    const cancelled = app.templates(interruption.signal);
+    const surviving = app.templates(new AbortController().signal);
+    await held.entered;
+    interruption.abort();
+    expect(held.signal()?.aborted).toBe(false);
+    held.release();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await expect(surviving).resolves.toMatchObject([{ title: "Team Review" }]);
+    expect(
+      f.fixtureRemote.remoteReads.filter((path) => path === "/repositories/8/commits"),
+    ).toHaveLength(1);
+  } finally {
+    held.release();
     f.close();
   }
 });

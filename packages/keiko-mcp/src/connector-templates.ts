@@ -19,7 +19,11 @@ export interface ConnectorTemplate {
   readonly markdown: string;
 }
 
-export type ConnectorTemplates = (signal: AbortSignal) => Promise<readonly ConnectorTemplate[]>;
+/** A source can bind shared work to server shutdown without using an individual request signal. */
+export type ConnectorTemplates = (
+  signal: AbortSignal,
+  shutdown?: AbortSignal,
+) => Promise<readonly ConnectorTemplate[]>;
 export type ConnectorTemplateFailure = "source-unavailable" | "credential-floor" | "aborted";
 type ReportTemplateFailure = (
   context: ServerContext,

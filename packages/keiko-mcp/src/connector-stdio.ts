@@ -93,6 +93,7 @@ interface ConnectorRuntime {
   readonly sessionId: string;
   readonly protect: (content: string) => void;
   readonly pendingProviderWork: Set<Promise<void>>;
+  readonly templateShutdown: AbortController;
   closing: boolean;
 }
 
@@ -180,9 +181,10 @@ function waitForResult<T>(run: Promise<T>, signal: AbortSignal): Promise<T> {
 function trackProviderWork(
   runtime: ConnectorRuntime,
   run: Promise<unknown>,
-  deadline: AbortSignal,
+  deadline?: AbortSignal,
 ): void {
-  const settled = waitForResult(run, deadline).then(
+  const bounded = deadline === undefined ? run : waitForResult(run, deadline);
+  const settled = bounded.then(
     (): void => undefined,
     (): void => undefined,
   );
@@ -398,15 +400,28 @@ function registerTemplates(
   options: ConnectorStdioOptions,
   runtime: ConnectorRuntime,
 ): void {
-  if (options.templates === undefined) return;
+  const { templates } = options;
+  if (templates === undefined) return;
+  const shutdown = runtime.templateShutdown.signal;
+  const tracked: ConnectorTemplates = (signal): ReturnType<ConnectorTemplates> => {
+    shutdown.throwIfAborted();
+    const work = templates(signal, shutdown);
+    trackProviderWork(runtime, work);
+    return work;
+  };
   registerConnectorTemplates(
     server,
-    options.templates,
+    tracked,
     runtime.protect,
     options.onProtocolError,
     (ctx, failure, error): void => {
       if (options.onTemplateFailure === undefined) options.onProtocolError();
-      else options.onTemplateFailure(stdioCorrelation(runtime, ctx), failure, error);
+      else
+        options.onTemplateFailure(
+          stdioCorrelation(runtime, ctx),
+          shutdown.aborted ? "aborted" : failure,
+          error,
+        );
     },
   );
 }
@@ -429,6 +444,7 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
     writesEnabled: options.writesEnabled,
     protect: options.assertNoCredential ?? ((): undefined => undefined),
     pendingProviderWork: new Set(),
+    templateShutdown: new AbortController(),
     closing: false,
   };
   const transport = new ConnectorStdioTransport(runtime.protect, options.streams);
@@ -455,6 +471,7 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
   return {
     close: (): Promise<void> => {
       runtime.closing = true;
+      runtime.templateShutdown.abort();
       closed ??= closeWithProviderWork(() => handler.close(), runtime.pendingProviderWork);
       return closed;
     },
