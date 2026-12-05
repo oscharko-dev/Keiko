@@ -30,7 +30,7 @@ function reusableScopedMemory(
   const bodyHash = memoryBodySuppressionHash(record.body);
   return vault
     .listMemoriesByScope(record.scope, {
-      status: record.status === "accepted" ? ["accepted"] : ["proposed", "accepted"],
+      status: ["accepted"],
       includeExpired: true,
     })
     .find(
@@ -87,6 +87,8 @@ export function persistCapturedMemory(
   candidate: MemoryRecord,
   canonicalCapture: boolean,
 ): PersistedCapturedMemory {
+  if (candidate.status !== "accepted")
+    throw new Error("Memory capture must be accepted before storing.");
   if (canonicalCapture) return insertOrReuseCanonicalMemory(vault, candidate);
   return { memory: vault.insertMemory(candidate), inserted: true };
 }

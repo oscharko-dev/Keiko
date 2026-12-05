@@ -197,15 +197,16 @@ describe("a routine fact needs no approval (#4206)", () => {
       "a configured production ceiling",
       { memoryDeploymentCeiling: "governed-assist", memoryDeploymentCeilingConfigured: true },
     ],
-  ] as const)("is held for review under %s, whatever the mode", async (_label, ceiling) => {
+  ] as const)("refuses storage under %s, whatever the mode", async (_label, ceiling) => {
     for (const mode of MODES) {
       const sentence = "I keep my release notes in the team wiki.";
       const learner = fixture(sentence, ceiling);
       await learn(learner, sentence, mode);
-      expect(stored(learner).map(({ status }) => status)).toEqual(["proposed"]);
+      expect(stored(learner)).toEqual([]);
       expect(journal(learner)).toEqual([
-        expect.objectContaining({ outcome: "proposed", reason: "operator-requires-approval" }),
+        expect.objectContaining({ outcome: "rejected", reason: "operator-restriction" }),
       ]);
+      expect(JSON.stringify(journal(learner))).not.toContain(sentence);
     }
   });
 

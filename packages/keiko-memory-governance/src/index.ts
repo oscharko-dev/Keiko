@@ -47,6 +47,7 @@ export {
 
 // ─── Maintenance planner (#204) ──────────────────────────────────────────────
 export {
+  acceptFreshMemoryCapture,
   effectiveStrength,
   planAcknowledgedArchivedForgets,
   planMemoryMaintenance,

@@ -59,6 +59,9 @@ const CAPTURE_REJECTION_REASONS = [
   "suppressed-by-forget",
   "suppressed-by-rejection",
   "scope-not-resolvable",
+  "operator-restriction",
+  "mode-restriction",
+  "unattested-recap",
 ] as const satisfies readonly RejectionReason[];
 
 const CAPTURE_SETTLEMENT_REASONS = [

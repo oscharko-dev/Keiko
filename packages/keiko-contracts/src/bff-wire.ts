@@ -1194,9 +1194,6 @@ export interface MemoryAutonomyPolicyWire {
   readonly effectiveMode: CodingWorkbenchMode;
   readonly deploymentCeiling: CodingWorkbenchMode;
   readonly revision: number;
-  // True when an operator-configured ceiling holds new routine facts for review instead of using
-  // them right away (#4206). Absent from older servers, which never held them.
-  readonly routineFactsHeldForReview?: boolean | undefined;
 }
 
 export interface UpdateMemoryAutonomyPolicyWire {
@@ -1379,8 +1376,7 @@ export type ConversationMemoryActionWire =
       readonly body: string;
       readonly scopeLabel: string;
       readonly requiresApproval: boolean;
-      // Server-owned persistence result. UI consumers must never infer reviewability from mode or
-      // requiresApproval: an accepted candidate has already passed the unattended promotion gate.
+      // Fresh capture returns accepted. A persisted older turn can still contain a proposed action.
       readonly status: Extract<MemoryStatus, "proposed" | "accepted">;
       // True for a person's own clear statement, which the chat answers. Anything learned stays
       // invisible, even when its status is the same.

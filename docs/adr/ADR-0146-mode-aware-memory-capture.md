@@ -96,22 +96,15 @@ no longer depends on the selected mode:
 
 | Mode | Routine private (user-scope) candidate | Routine team or project candidate |
 | --- | --- | --- |
-| `governed-assist` (Ask for approval) | `accepted` — used at once | `proposed` |
+| `governed-assist` (Ask for approval) | `accepted` — used at once | Refused without storage |
 | `supervised-coding` (Supervised workspace) | `accepted` — used at once | `accepted` |
 | `autonomous-delivery` (Full access) | `accepted` — used at once | `accepted` |
 
-`memoryCaptureAutoAcceptEligible(deps, mode, outcome)` ignores the mode for a private fact. A fact
-the learner places in a team or project scope is project memory, which #4206 leaves to MemoriaViva
-step 3: it keeps the monotonic mode rule (`memoryUnattendedAcceptanceAllowed`), and the Journal names
-`mode-requires-approval` when it waits. The one exception for private facts is an explicit
-operator restriction: when an operator configured the Memory/Coding deployment ceiling to
-`governed-assist` (the `codingRuntimeDeploymentCeiling` option or `KEIKO_CODING_DEPLOYMENT_CEILING`;
-an invalid configured value also resolves to `governed-assist`), routine facts are held `proposed`
-for review (`memoryOperatorRestrictsAcceptance`). The ceiling answers two different questions here.
-For the mode (D1), nothing configured means `governed-assist`. For the hold on routine private
-facts, only a ceiling an operator actually configured counts: the absent default holds nothing, so a
-default installation resolves the mode to `governed-assist` and still accepts routine private facts
-at once. A `proposed` record is excluded from retrieval, which reads only `accepted` memories.
+A fact placed in a team or project scope follows the monotonic mode rule. Ask for approval refuses
+that capture and records the body-free reason `mode-restriction`. An explicit operator-configured
+`governed-assist` Memory ceiling also refuses routine private capture (`operator-restriction`).
+Invalid configured values fail closed to that ceiling. A default installation resolves to Ask for
+approval and still accepts eligible routine private facts.
 
 A correction of a known learned fact is a candidate too: it replaces the older fact through the
 governed supersession in one transaction (`applyLearnedSupersession`), in every mode.
@@ -141,10 +134,11 @@ what clears them.
 
 ### D4 — A fresh capture can be accepted before insertion
 
-Every live capture entry point uses `promoteEligibleMemoryRecord` after the mode and hard denials
-have settled. The helper applies the existing public-sensitivity, validity and strength rules
-at the candidate's creation time. If the candidate clears those rules it is inserted as
-`accepted`. A held candidate is inserted as `proposed`.
+Every capture entry point settles a candidate before insertion. After content, scope and operator
+checks, governance admits a fresh source-checked fact with current validity as `accepted`.
+Confidence stays on the record and still governs ranking and retention through effective strength.
+A refusal writes no record and can be counted without the body. The decision never applies to a
+proposal already in the vault.
 
 ### D4a — Persisted proposals stay outside the active memory lifecycle (#4214)
 
@@ -496,10 +490,9 @@ bodies or user text.
 
 ### Positive
 
-- Routine private facts are used without approval in every mode (#4206, owner decision), subject to
-  the same confidence gate the maintenance sweep already enforces; only an explicitly configured
-  `governed-assist` Memory ceiling holds them for review. Team and project facts keep the mode rule
-  until project memory (step 3) decides otherwise.
+- Eligible routine private facts are used in every mode. An explicitly configured Ask for approval
+  Memory ceiling refuses routine capture. Team and project facts follow the mode rule until the
+  project memory work decides otherwise.
 - The Journal shows a forget only when a person asked for it (Memory Center, a clear statement in a
   Chat). The `memory:forgotten` audit event carries the tombstone's `forgetterSurface`, so retention
   and maintenance tombstones never read as the person's decision. Who refuses is defined once, in the
@@ -555,9 +548,6 @@ bodies or user text.
   `governed-assist` in a default installation. A user can therefore persist Full access while the
   effective mode remains narrower; the policy response exposes both values so this is observable
   rather than a silent widening.
-- Routing `accepted` through `planMemoryMaintenance` means a mode-eligible candidate can still land
-  as `proposed` if its confidence is below `promoteStrength`; this is correct per D4 but is a subtler
-  outcome than "every routine fact is accepted," and must be documented for support/triage.
 
 ### Neutral
 

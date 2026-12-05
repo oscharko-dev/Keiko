@@ -187,6 +187,19 @@ function isValidityExpired(record: MemoryRecord, nowMs: number): boolean {
   return until !== undefined && until <= nowMs;
 }
 
+/** Settles a fresh, policy-admitted capture before its first insert. Its verified source is the
+ * basis for acceptance. Confidence still determines ranking and retention through strength. */
+export function acceptFreshMemoryCapture(record: MemoryRecord): MemoryRecord | null {
+  if (
+    record.status !== "proposed" ||
+    record.provenance.sensitivity !== "public" ||
+    isValidityExpired(record, record.createdAt)
+  ) {
+    return null;
+  }
+  return { ...record, status: "accepted", updatedAt: record.createdAt };
+}
+
 function shouldForget(
   c: RecordContext,
   _p: MemoryMaintenancePolicy,

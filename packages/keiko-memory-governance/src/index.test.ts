@@ -86,6 +86,7 @@ describe("public barrel", () => {
         "buildForgetOperations",
         "buildPinOperation",
         "buildUnpinOperation",
+        "acceptFreshMemoryCapture",
         "effectiveStrength",
         "isMemorySuppressedFromRetrieval",
         "planAcknowledgedArchivedForgets",

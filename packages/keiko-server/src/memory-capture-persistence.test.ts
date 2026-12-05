@@ -52,17 +52,17 @@ function record(
 describe("persistCapturedMemory", () => {
   it("reuses an identical canonical candidate without inserting it twice", () => {
     const store = vault();
-    expect(persistCapturedMemory(store, record("proposed"), true).inserted).toBe(true);
+    expect(persistCapturedMemory(store, record("accepted"), true).inserted).toBe(true);
 
-    expect(persistCapturedMemory(store, record("proposed"), true)).toMatchObject({
+    expect(persistCapturedMemory(store, record("accepted"), true)).toMatchObject({
       inserted: false,
-      memory: { status: "proposed" },
+      memory: { status: "accepted" },
     });
   });
 
   it("preserves a proposal on replay and stores a fresh eligible statement under its own id", () => {
     const store = vault();
-    const old = persistCapturedMemory(store, record("proposed"), true).memory;
+    const old = store.insertMemory(record("proposed"));
     expect(persistCapturedMemory(store, record("accepted", 200), true)).toEqual({
       inserted: false,
       memory: old,
@@ -89,11 +89,7 @@ describe("persistCapturedMemory", () => {
 
   it("does not promote a confidential proposal through a later public capture", () => {
     const store = vault();
-    persistCapturedMemory(
-      store,
-      record("proposed", 100, "confidential-capture", "confidential"),
-      true,
-    );
+    store.insertMemory(record("proposed", 100, "confidential-capture", "confidential"));
 
     expect(
       persistCapturedMemory(store, record("accepted", 200, "public-capture", "public"), true),

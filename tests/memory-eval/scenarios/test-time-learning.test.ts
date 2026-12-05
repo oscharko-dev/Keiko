@@ -1,7 +1,7 @@
 // A fresh statement can supply a future answer while an older proposal remains unused.
 // The baseline workflow lesson stays retrievable throughout the real capture/vault/retrieval run.
 import { persistCapturedMemory } from "../../../packages/keiko-server/src/memory-capture-persistence.js";
-import { promoteEligibleMemoryRecord } from "../../../packages/keiko-server/src/memory-capture-policy.js";
+import { acceptFreshMemoryCapture } from "@oscharko-dev/keiko-memory-governance";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,12 +69,16 @@ function seedBaselineLessons(vault: MemoryVaultStore): void {
 
 function captureProposal(): MemoryProposal {
   const text = "remember that the deploy step is gated on the green pipeline status";
-  const outcomes = extractCandidatesFromUserText(text, {
-    userId: userId("user-alice"),
-    nowMs: FIXED_NOW_MS,
-    newMemoryId: () => memoryId(NEW_ID),
-    newProposalId: () => "prop-1" as MemoryProposalId,
-  });
+  const outcomes = extractCandidatesFromUserText(
+    text,
+    {
+      userId: userId("user-alice"),
+      nowMs: FIXED_NOW_MS,
+      newMemoryId: () => memoryId(NEW_ID),
+      newProposalId: () => "prop-1" as MemoryProposalId,
+    },
+    { rememberScopeKind: "user" },
+  );
   const first = outcomes[0];
   if (first?.kind !== "candidate") {
     throw new Error(`expected candidate outcome, got ${String(first?.kind)}`);
@@ -131,17 +135,18 @@ function runTestTimeLearning(): { passed: boolean; evidence: string } {
     const port = vaultPort(vault);
     const beforeIds = includedIds(retrieveMemoryContext(retrievalRequest(), port).included);
     const proposal = captureProposal();
-    persistCapturedMemory(vault, recordFromProposal(proposal), true);
+    vault.insertMemory(recordFromProposal(proposal));
     const proposedResult = retrieveMemoryContext(retrievalRequest(), port);
     const proposedIds = includedIds(proposedResult.included);
     const proposedOmission = proposedResult.omitted.find(
       (entry) => String(entry.memoryId) === NEW_ID,
     );
     const freshId = memoryId("fresh-statement");
-    const fresh = promoteEligibleMemoryRecord({
+    const fresh = acceptFreshMemoryCapture({
       ...recordFromProposal(captureProposal()),
       id: freshId,
     });
+    if (fresh === null) throw new Error("Expected an admitted fresh capture");
     persistCapturedMemory(vault, fresh, true);
     const afterIds = includedIds(retrieveMemoryContext(retrievalRequest(), port).included);
     const proposedSuppressed =

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 import { MEMORY_TYPE_DECAY_HALF_LIFE_MULTIPLIERS } from "@oscharko-dev/keiko-contracts/memory";
 import {
+  acceptFreshMemoryCapture,
   effectiveStrength,
   planAcknowledgedArchivedForgets,
   planMemoryMaintenance,
@@ -14,6 +15,26 @@ import { makeRecord } from "./_support.js";
 
 const DAY = 864e5;
 const NOW = 1_700_000_000_000;
+
+it("keeps source-checked fresh capture below the old promotion floor at its actual confidence", () => {
+  const record = makeRecord({
+    id: "fresh",
+    confidence: 0.3,
+    status: "proposed",
+    sensitivity: "public",
+    createdAt: NOW,
+  });
+  expect(effectiveStrength(record, undefined, NOW)).toBeLessThan(
+    MEMORY_MAINTENANCE_DEFAULTS.promoteStrength,
+  );
+  const captured = acceptFreshMemoryCapture(record);
+  expect(captured).toMatchObject({ status: "accepted", updatedAt: NOW });
+  if (captured === null) throw new Error("Missing accepted capture");
+  expect(effectiveStrength(captured, undefined, NOW)).toBe(0.3);
+  expect(
+    acceptFreshMemoryCapture({ ...record, validity: { validFrom: NOW - 1, validUntil: NOW } }),
+  ).toBeNull();
+});
 
 function stats(
   entries: readonly [string, MemoryAccessStatLike][],

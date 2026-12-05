@@ -2,13 +2,13 @@
 // input space (ceilings x configuration x sensitivity x requiresApproval x outcome-kind) is tiny
 // and fully enumerated. These pin the load-bearing properties: a routine private fact is accepted
 // whatever the mode, a team or project fact keeps the monotonic mode rule (project memory is step 3,
-// not #4206), only an explicit operator restriction holds a private fact, hard denials are invariant,
-// and the persistability enforcement is idempotent.
+// not #4206), only an explicit operator restriction refuses a private fact, and hard denials are invariant.
 
 import { describe, expect, it } from "vitest";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_MODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type {
+  MemoryId,
   MemoryProposal,
   MemoryProposalId,
   MemorySensitivity,
@@ -18,13 +18,13 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import type { CaptureOutcome } from "@oscharko-dev/keiko-memory-capture";
 import {
-  enforcePersistableMemoryOutcome,
+  admitFreshMemoryCapture,
   isPersistableMemoryCandidate,
-  memoryCaptureAutoAcceptEligible,
   memoryOperatorRestrictsAcceptance,
   memoryUnattendedAcceptanceAllowed,
   resolveMemoryCaptureAutonomyMode,
 } from "./memory-capture-policy.js";
+import { buildMemoryRecordFromProposal } from "./memory-record-builders.js";
 
 const SENSITIVITIES: readonly MemorySensitivity[] = ["public", "confidential", "restricted"];
 
@@ -101,7 +101,17 @@ const NON_CANDIDATE_OUTCOMES: readonly CaptureOutcome[] = [
   },
 ];
 
-type CeilingDeps = Parameters<typeof memoryCaptureAutoAcceptEligible>[0];
+type CeilingDeps = Parameters<typeof admitFreshMemoryCapture>[0];
+
+function acceptsCapture(
+  deps: CeilingDeps,
+  mode: CodingWorkbenchMode,
+  outcome: CaptureOutcome,
+): boolean {
+  if (outcome.kind !== "candidate") return false;
+  const record = buildMemoryRecordFromProposal("candidate" as MemoryId, outcome);
+  return admitFreshMemoryCapture(deps, mode, outcome, record).kind === "accepted";
+}
 
 // Every way a composition can state, or not state, its Memory ceiling.
 const UNRESTRICTED_DEPS: readonly CeilingDeps[] = [
@@ -147,7 +157,7 @@ describe("memoryUnattendedAcceptanceAllowed — monotonicity over the mode order
   });
 });
 
-describe("memoryCaptureAutoAcceptEligible — a routine private fact needs no approval (#4206)", () => {
+describe("acceptsCapture — a routine private fact needs no approval (#4206)", () => {
   it("accepts a private routine fact in every mode under every unrestricted composition", () => {
     let checked = 0;
     for (const deps of UNRESTRICTED_DEPS) {
@@ -155,7 +165,7 @@ describe("memoryCaptureAutoAcceptEligible — a routine private fact needs no ap
       for (const mode of CODING_WORKBENCH_MODES) {
         const effective = resolveMemoryCaptureAutonomyMode(deps, mode);
         const outcome = candidateOutcome("public", false, PRIVATE_SCOPE);
-        expect(memoryCaptureAutoAcceptEligible(deps, effective, outcome)).toBe(true);
+        expect(acceptsCapture(deps, effective, outcome)).toBe(true);
         checked += 1;
       }
     }
@@ -166,15 +176,13 @@ describe("memoryCaptureAutoAcceptEligible — a routine private fact needs no ap
     const outcome = candidateOutcome("public", false, PROJECT_SCOPE);
     for (const deps of UNRESTRICTED_DEPS) {
       for (const mode of CODING_WORKBENCH_MODES) {
-        expect(memoryCaptureAutoAcceptEligible(deps, mode, outcome)).toBe(
-          memoryUnattendedAcceptanceAllowed(mode),
-        );
+        expect(acceptsCapture(deps, mode, outcome)).toBe(memoryUnattendedAcceptanceAllowed(mode));
       }
-      expect(memoryCaptureAutoAcceptEligible(deps, "governed-assist", outcome)).toBe(false);
+      expect(acceptsCapture(deps, "governed-assist", outcome)).toBe(false);
     }
   });
 
-  it("holds every candidate in every scope and mode under an explicit operator restriction", () => {
+  it("refuses every candidate in every scope and mode under an explicit operator restriction", () => {
     for (const deps of RESTRICTED_DEPS) {
       expect(memoryOperatorRestrictsAcceptance(deps)).toBe(true);
       for (const mode of CODING_WORKBENCH_MODES) {
@@ -182,7 +190,7 @@ describe("memoryCaptureAutoAcceptEligible — a routine private fact needs no ap
           for (const sensitivity of SENSITIVITIES) {
             for (const requiresApproval of [false, true]) {
               const outcome = candidateOutcome(sensitivity, requiresApproval, scope);
-              expect(memoryCaptureAutoAcceptEligible(deps, mode, outcome)).toBe(false);
+              expect(acceptsCapture(deps, mode, outcome)).toBe(false);
             }
           }
         }
@@ -197,7 +205,7 @@ describe("hard-denial invariance across every composition, scope and mode", () =
   function neverEligible(outcome: CaptureOutcome): void {
     for (const deps of everyDeps) {
       for (const mode of CODING_WORKBENCH_MODES) {
-        expect(memoryCaptureAutoAcceptEligible(deps, mode, outcome)).toBe(false);
+        expect(acceptsCapture(deps, mode, outcome)).toBe(false);
       }
     }
   }
@@ -229,45 +237,21 @@ describe("hard-denial invariance across every composition, scope and mode", () =
   });
 });
 
-describe("enforcePersistableMemoryOutcome — idempotence and kind preservation", () => {
-  it("is idempotent for every sensitivity x requiresApproval candidate", () => {
-    for (const sensitivity of SENSITIVITIES) {
-      for (const requiresApproval of [false, true]) {
-        const outcome = candidateOutcome(sensitivity, requiresApproval);
-        const once = enforcePersistableMemoryOutcome(outcome);
-        const twice = enforcePersistableMemoryOutcome(once);
-        expect(twice).toEqual(once);
+it("settles each routine capture as accepted or refused without returning the rejected body", () => {
+  for (const sensitivity of SENSITIVITIES) {
+    for (const requiresApproval of [false, true]) {
+      const outcome = candidateOutcome(sensitivity, requiresApproval);
+      const record = buildMemoryRecordFromProposal("candidate" as MemoryId, outcome);
+      if (outcome.kind !== "candidate" || record === null) throw new Error("Missing candidate");
+      const settled = admitFreshMemoryCapture({}, "governed-assist", outcome, record);
+      if (sensitivity === "public" && !requiresApproval) {
+        expect(settled).toEqual({ kind: "accepted", record: { ...record, status: "accepted" } });
+      } else {
+        expect(settled).toEqual({ kind: "rejected", reason: "sensitive-memory-requires-approval" });
       }
     }
-  });
-
-  it("rewrites every non-routine candidate to rejected; leaves a routine candidate intact", () => {
-    for (const sensitivity of SENSITIVITIES) {
-      for (const requiresApproval of [false, true]) {
-        const outcome = candidateOutcome(sensitivity, requiresApproval);
-        const enforced = enforcePersistableMemoryOutcome(outcome);
-        if (sensitivity === "public" && !requiresApproval) {
-          expect(enforced).toEqual(outcome);
-        } else {
-          expect(enforced).toEqual({
-            kind: "rejected",
-            reason: "sensitive-memory-requires-approval",
-          });
-        }
-      }
-    }
-  });
-
-  it("never turns a non-candidate outcome into a candidate", () => {
-    for (const outcome of NON_CANDIDATE_OUTCOMES) {
-      const enforced = enforcePersistableMemoryOutcome(outcome);
-      expect(enforced.kind).not.toBe("candidate");
-      expect(enforced).toEqual(outcome);
-      for (const deps of [...UNRESTRICTED_DEPS, ...RESTRICTED_DEPS]) {
-        for (const mode of CODING_WORKBENCH_MODES) {
-          expect(memoryCaptureAutoAcceptEligible(deps, mode, outcome)).toBe(false);
-        }
-      }
-    }
-  });
+  }
+  expect(NON_CANDIDATE_OUTCOMES.every((outcome) => !isPersistableMemoryCandidate(outcome))).toBe(
+    true,
+  );
 });

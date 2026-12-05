@@ -9,10 +9,7 @@ import type {
   RejectionReason,
 } from "@oscharko-dev/keiko-memory-capture";
 import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
-import {
-  effectiveStrength,
-  MEMORY_MAINTENANCE_DEFAULTS,
-} from "@oscharko-dev/keiko-memory-governance";
+import { acceptFreshMemoryCapture } from "@oscharko-dev/keiko-memory-governance";
 import type { UiHandlerDeps } from "./deps.js";
 import { currentRedactionSecrets } from "./deps.js";
 
@@ -30,7 +27,6 @@ export const FORGOTTEN_MEMORY_SUPPRESSION_REASON: MemoryCaptureSuppressionReason
   "suppressed-by-forget";
 export const REJECTED_MEMORY_SUPPRESSION_REASON: MemoryCaptureSuppressionReason =
   "suppressed-by-rejection";
-export const SENSITIVE_MEMORY_ACTION_BODY = "Sensitive memory pending review.";
 
 // The posture a memory surface falls back to when nothing narrower is resolvable: ADR-0124 D2 /
 // ADR-0138 D2 fail closed to the most restrictive mode, and ADR-0146 D5 restates that for memory.
@@ -141,13 +137,6 @@ export function isPersistableMemoryCandidate(
   );
 }
 
-export function enforcePersistableMemoryOutcome(outcome: CaptureOutcome): CaptureOutcome {
-  if (outcome.kind !== "candidate" || isPersistableMemoryCandidate(outcome)) {
-    return outcome;
-  }
-  return { kind: "rejected", reason: SENSITIVE_MEMORY_REJECTION_REASON };
-}
-
 // Production supplies the Memory ceiling separately from Coding's all-mode availability. Existing
 // injected compositions retain their explicitly supplied shared ceiling; an absent ceiling remains
 // the approval baseline. All consumers use the same canonical mode clamp.
@@ -166,7 +155,7 @@ type MemoryCeilingDeps = Pick<
   "memoryDeploymentCeiling" | "memoryDeploymentCeilingConfigured" | "codingRuntimeDeploymentCeiling"
 >;
 
-// Whether an operator explicitly restricted Memory to review. Only a ceiling that somebody
+// Whether an operator explicitly restricted routine Memory capture. Only a ceiling that somebody
 // configured counts: production states whether its ceiling came from configuration, and an injected
 // composition that names a ceiling configured it. An invalid configured value already resolves to
 // `governed-assist`, so it restricts as well (fail closed). The absent default restricts nothing.
@@ -218,50 +207,43 @@ export function memoryUnattendedAcceptanceAllowed(mode: CodingWorkbenchMode | un
   return isCodingWorkbenchMode(mode) && mode !== "governed-assist";
 }
 
-// Whether a captured routine fact is accepted at once (ADR-0146 D2, #4206). A routine PRIVATE fact
-// is, in every mode: nobody is asked to approve a memory about themselves. Hard denials stay upstream
-// and mode-invariant — a secret body never becomes a candidate, and `restricted` and `confidential`
-// content is refused before this is asked (`isPersistableMemoryCandidate`). Only an explicit operator
-// restriction keeps the fact for review. A fact about the team or project is project memory, which
-// #4206 leaves to step 3: it keeps the effective mode's rule (`mode` is already clamped by the
-// ceiling). A correction of a known fact is a candidate too, so it replaces that fact in the same
-// transaction (`applyLearnedSupersession`).
-export function memoryCaptureAutoAcceptEligible(
+type CaptureCandidate = Extract<CaptureOutcome, { readonly kind: "candidate" }>;
+
+function routineCaptureRefusal(
   deps: MemoryCeilingDeps,
   mode: CodingWorkbenchMode,
-  outcome: CaptureOutcome,
-): boolean {
-  if (!isPersistableMemoryCandidate(outcome) || memoryOperatorRestrictsAcceptance(deps)) {
-    return false;
+  outcome: CaptureCandidate,
+): RejectionReason | null {
+  if (memoryOperatorRestrictsAcceptance(deps)) return "operator-restriction";
+  if (outcome.proposal.scope.kind !== "user" && !memoryUnattendedAcceptanceAllowed(mode)) {
+    return "mode-restriction";
   }
-  return outcome.proposal.scope.kind === "user" || memoryUnattendedAcceptanceAllowed(mode);
+  return null;
 }
 
-// A person's own clear "Merke dir" is their decision, not unattended learning, so it holds in every
-// mode. Hard denials stay upstream: a credential never becomes a candidate, and a sensitive body
-// keeps its approval.
-export function memoryExplicitStatementEligible(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-): boolean {
-  return (
-    !outcome.requiresApproval &&
-    outcome.proposal.provenance.sensitivity === "public" &&
-    outcome.proposal.provenance.sourceKind === "explicit-user-instruction"
-  );
-}
+type FreshCapture =
+  | { readonly kind: "accepted"; readonly record: MemoryRecord }
+  | { readonly kind: "rejected"; readonly reason: RejectionReason };
 
-// A fresh, policy-admitted capture uses the established strength floor before its first insert.
-// Stored proposals are never settled by maintenance or a later capture.
-export function promoteEligibleMemoryRecord(record: MemoryRecord): MemoryRecord {
-  if (record.status !== "proposed" || record.provenance.sensitivity !== "public") return record;
-  if (
-    !record.pinned &&
-    record.validity.validUntil !== undefined &&
-    record.validity.validUntil <= record.createdAt
-  )
-    return record;
-  return effectiveStrength(record, undefined, record.createdAt) >=
-    MEMORY_MAINTENANCE_DEFAULTS.promoteStrength
-    ? { ...record, status: "accepted", updatedAt: record.createdAt }
-    : record;
+export function admitFreshMemoryCapture(
+  deps: MemoryCeilingDeps,
+  mode: CodingWorkbenchMode,
+  outcome: CaptureCandidate,
+  record: MemoryRecord,
+  directPrivateStatement = false,
+): FreshCapture {
+  if (!isPersistableMemoryCandidate(outcome)) {
+    return { kind: "rejected", reason: SENSITIVE_MEMORY_REJECTION_REASON };
+  }
+  const { provenance, scope } = outcome.proposal;
+  const explicit =
+    directPrivateStatement &&
+    scope.kind === "user" &&
+    provenance.sourceKind === "explicit-user-instruction";
+  const refusal = explicit ? null : routineCaptureRefusal(deps, mode, outcome);
+  if (refusal !== null) return { kind: "rejected", reason: refusal };
+  const accepted = acceptFreshMemoryCapture(record);
+  return accepted === null
+    ? { kind: "rejected", reason: "expired-preference" }
+    : { kind: "accepted", record: accepted };
 }

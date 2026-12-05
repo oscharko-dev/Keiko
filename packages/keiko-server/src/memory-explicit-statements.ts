@@ -2,7 +2,11 @@
 // at once in every mode (ADR-0146 D4b). Everything destructive goes through the one forget
 // implementation in memory-handlers.ts.
 
-import type { ConversationMemoryActionWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
+import type {
+  ConversationMemoryActionWire,
+  ConversationMemoryCaptureSurfaceWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryId, MemoryRecord, MemoryScope } from "@oscharko-dev/keiko-contracts/memory";
 import {
   factReplacedByStatement,
@@ -19,8 +23,20 @@ import {
   persistCapturedMemory,
   type PersistedCapturedMemory,
 } from "./memory-capture-persistence.js";
-import type { MemoryCaptureSuppressionReason } from "./memory-capture-policy.js";
 import {
+  admitFreshMemoryCapture,
+  FORGOTTEN_MEMORY_SUPPRESSION_REASON,
+  resolveMemoryCaptureAutonomyMode,
+  type MemoryCaptureSuppressionReason,
+} from "./memory-capture-policy.js";
+import {
+  recordAutoAcceptedMemoryCaptureDecision,
+  recordRefusedCaptureDecision,
+} from "./memory-capture-audit.js";
+import { acceptedMemoryAction, buildMemoryRecordFromProposal } from "./memory-record-builders.js";
+import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
+import {
+  embedAndStoreMemory,
   insertSalienceMemoryWithNoveltyGate,
   type NoveltyInsertOptions,
 } from "./memory-embedding.js";
@@ -40,7 +56,7 @@ export interface ExplicitStatementContext {
   readonly correlationId: string;
 }
 
-export type ExplicitStatementPersistence =
+type ExplicitStatementPersistence =
   | {
       readonly kind: "persisted";
       readonly persisted: PersistedCapturedMemory;
@@ -168,7 +184,7 @@ export async function rejectedActionFromOutcome(
 }
 
 // A candidate the capture pipeline accepted and the server then refuses.
-export function refusedCandidateAction(
+function refusedCandidateAction(
   reason: string,
   explicit: boolean,
   correlationId: string,
@@ -244,7 +260,7 @@ function rememberOutcome(
 
 // A statement said twice is one memory with a recorded confirmation: in the same words without an
 // embedder, as a paraphrase with one. A replay of the same turn changes nothing.
-export async function persistExplicitStatement(
+async function persistExplicitStatement(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   candidate: MemoryRecord,
@@ -273,4 +289,101 @@ export async function persistExplicitStatement(
       : { kind: "persisted", persisted: restated, confirmed: true };
   logExplicitMemoryRemember(rememberOutcome(result), correlationId);
   return result;
+}
+
+async function persistTurnCapture(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  explicit: boolean,
+  canonicalCapture: boolean,
+  correlationId: string,
+): Promise<ExplicitStatementPersistence> {
+  if (explicit)
+    return persistExplicitStatement(deps, vault, record, canonicalCapture, correlationId);
+  const persisted = persistCapturedMemory(vault, record, canonicalCapture);
+  if (persisted.inserted) {
+    await embedAndStoreMemory(deps, vault, persisted.memory.id, persisted.memory.body);
+  }
+  return { kind: "persisted", persisted, confirmed: false };
+}
+
+export async function candidateActionFromOutcome(
+  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
+  deps: UiHandlerDeps,
+  mode: CodingWorkbenchMode,
+  surface: ConversationMemoryCaptureSurfaceWire,
+  canonicalCapture: boolean,
+  correlationId: string,
+): Promise<ConversationMemoryActionWire | null> {
+  const vault = deps.memoryVault;
+  if (vault === undefined) return null;
+  const { scope, provenance, proposalId } = outcome.proposal;
+  const { sourceKind } = provenance;
+  const explicit = sourceKind === "explicit-user-instruction";
+  const record = buildMemoryRecordFromProposal(proposalId as unknown as MemoryId, outcome);
+  const admission = admitFreshMemoryCapture(deps, mode, outcome, record, true);
+  if (admission.kind === "rejected") {
+    const { reason } = admission;
+    recordRefusedCaptureDecision(
+      deps,
+      { mode, surface, reason, scopes: [scope], sourceKind },
+      correlationId,
+    );
+    return refusedCandidateAction(reason, explicit, correlationId);
+  }
+  if (isSuppressedByForgetTombstone(vault, record, { explicitStatement: explicit })) {
+    return refusedCandidateAction(FORGOTTEN_MEMORY_SUPPRESSION_REASON, explicit, correlationId);
+  }
+  const result = await persistTurnCapture(
+    deps,
+    vault,
+    admission.record,
+    explicit,
+    canonicalCapture,
+    correlationId,
+  );
+  if (result.kind === "suppressed") {
+    return {
+      kind: "rejected",
+      reason: result.reason,
+      ...(explicit ? { explicitStatement: true } : {}),
+    };
+  }
+  const { memory, inserted } = result.persisted;
+  // A replay can find an unused historical proposal under the same id. Never offer its body.
+  if (memory.status !== "accepted") return null;
+  if (inserted) recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, memory, correlationId);
+  return acceptedMemoryAction(memory, explicit);
+}
+
+function asksToRemember(outcome: CaptureOutcome): boolean {
+  if (outcome.kind === "rejected") return outcome.statement === "remember";
+  return (
+    outcome.kind === "candidate" &&
+    outcome.proposal.provenance.sourceKind === "explicit-user-instruction"
+  );
+}
+
+// Check remember admission before the model describes whether the request was kept.
+export function aRememberStatementWasRefused(
+  vault: MemoryVaultStore,
+  deps: UiHandlerDeps,
+  requestedMode: CodingWorkbenchMode | undefined,
+  outcomes: readonly CaptureOutcome[],
+): boolean {
+  const statements = outcomes.filter(asksToRemember);
+  if (statements.length === 0) return false;
+  const mode = resolveMemoryCaptureAutonomyMode(deps, requestedMode);
+  return !statements.some((outcome) => {
+    if (outcome.kind !== "candidate") return false;
+    const record = buildMemoryRecordFromProposal(
+      outcome.proposal.proposalId as unknown as MemoryId,
+      outcome,
+    );
+    return (
+      admitFreshMemoryCapture(deps, mode, outcome, record, true).kind === "accepted" &&
+      !isSuppressedByForgetTombstone(vault, record, { explicitStatement: true })
+    );
+  });
 }

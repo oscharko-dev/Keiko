@@ -104,7 +104,6 @@ import type {
   MemoryAuditEvent,
   MemoryId,
   MemoryProposalId,
-  MemoryRecord,
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import {
@@ -205,44 +204,29 @@ import { processServerLogSink } from "./process-log-sink.js";
 import { type RouteContext, type RouteResult, errorBody } from "./routes.js";
 import {
   forgetActionFromOutcome,
-  persistExplicitStatement,
+  candidateActionFromOutcome,
+  aRememberStatementWasRefused,
   previousUserMessageReader,
-  refusedCandidateAction,
   recordForgetNotStored,
   rejectedActionFromOutcome,
   type ExplicitStatementContext,
-  type ExplicitStatementPersistence,
 } from "./memory-explicit-statements.js";
 import {
   createMemoryForgetResolver,
   createMemoryTargetResolver,
 } from "./memory-target-resolver.js";
 import {
-  FORGOTTEN_MEMORY_SUPPRESSION_REASON,
-  isPersistableMemoryCandidate,
-  memoryCaptureAutoAcceptEligible,
   memoryCapturePolicyForDeps,
-  memoryExplicitStatementEligible,
-  promoteEligibleMemoryRecord,
   resolveMemoryCaptureAutonomyMode,
-  SENSITIVE_MEMORY_ACTION_BODY,
-  SENSITIVE_MEMORY_REJECTION_REASON,
 } from "./memory-capture-policy.js";
-import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
 import { vaultAsQueryPort } from "./memory-conv-handlers.js";
 import {
   conversationMemoryScopes,
   resolveConversationMemoryContext,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
-import { buildMemoryRecordFromProposal } from "./memory-record-builders.js";
-import { persistCapturedMemory } from "./memory-capture-persistence.js";
-import { embedAndStoreMemory } from "./memory-embedding.js";
 import { recordMemoryAudit } from "./memory-audit-handler.js";
-import {
-  recordAutoAcceptedMemoryCaptureDecision,
-  recordRefusedStatementCaptureDecision,
-} from "./memory-capture-audit.js";
+import { recordRefusedStatementCaptureDecision } from "./memory-capture-audit.js";
 import { markCommittedTurnForLearning } from "./memory-learning.js";
 import { memoryTurnEnabled } from "./memory-enablement.js";
 import {
@@ -698,21 +682,6 @@ export type ParsedConversationMemoryRequest = Omit<
   readonly enabled: boolean;
   readonly context: Record<string, unknown>;
 };
-
-function scopeLabel(scope: MemoryScope): string {
-  switch (scope.kind) {
-    case "user":
-      return "User memory";
-    case "workspace":
-      return "Workspace memory";
-    case "project":
-      return "Project memory";
-    case "workflow":
-      return "Workflow memory";
-    case "global":
-      return "Global memory";
-  }
-}
 
 function parseMemoryContext(value: unknown): Record<string, unknown> | RouteResult {
   if (!isRecord(value)) {
@@ -1762,122 +1731,6 @@ function buildCaptureContext(
   };
 }
 
-function capturedMemoryBody(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-  memory: MemoryRecord,
-): string {
-  if (outcome.requiresApproval || memory.provenance.sensitivity !== "public") {
-    return SENSITIVE_MEMORY_ACTION_BODY;
-  }
-  return memory.body;
-}
-
-function acceptedCaptureCandidate(
-  record: MemoryRecord,
-  deps: UiHandlerDeps,
-  mode: CodingWorkbenchMode,
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-): MemoryRecord {
-  return memoryCaptureAutoAcceptEligible(deps, mode, outcome) ||
-    memoryExplicitStatementEligible(outcome)
-    ? promoteEligibleMemoryRecord(record)
-    : record;
-}
-
-async function persistCandidateRecord(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-  deps: UiHandlerDeps,
-  vault: MemoryVaultStore,
-  candidate: MemoryRecord,
-  canonicalCapture: boolean,
-  correlationId: string,
-): Promise<ExplicitStatementPersistence> {
-  if (outcome.proposal.provenance.sourceKind === "explicit-user-instruction") {
-    return persistExplicitStatement(deps, vault, candidate, canonicalCapture, correlationId);
-  }
-  const persisted = persistCapturedMemory(vault, candidate, canonicalCapture);
-  // Best-effort embed-on-capture (#204): swallowed on failure / no model — never breaks capture.
-  if (persisted.inserted)
-    await embedAndStoreMemory(deps, vault, persisted.memory.id, persisted.memory.body);
-  return { kind: "persisted", persisted, confirmed: false };
-}
-
-function explicitStatementMark(explicit: boolean): { readonly explicitStatement?: true } {
-  return explicit ? { explicitStatement: true } : {};
-}
-
-interface SensitiveCandidateRefusal {
-  readonly mode: CodingWorkbenchMode;
-  readonly surface: ConversationMemoryCaptureSurfaceWire;
-  readonly scope: MemoryScope;
-  readonly explicit: boolean;
-  readonly correlationId: string;
-}
-
-// Content that is not a routine fact is refused; a person's own statement shows that in the Journal.
-function refusedSensitiveCandidate(
-  deps: UiHandlerDeps,
-  refusal: SensitiveCandidateRefusal,
-): ConversationMemoryActionWire {
-  const { mode, surface, scope, explicit, correlationId } = refusal;
-  if (explicit) {
-    const reason = SENSITIVE_MEMORY_REJECTION_REASON;
-    recordRefusedStatementCaptureDecision(deps, mode, surface, [scope], reason, correlationId);
-  }
-  return refusedCandidateAction(SENSITIVE_MEMORY_REJECTION_REASON, explicit, correlationId);
-}
-
-async function candidateActionFromOutcome(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-  deps: UiHandlerDeps,
-  mode: CodingWorkbenchMode,
-  surface: ConversationMemoryCaptureSurfaceWire,
-  canonicalCapture: boolean,
-  correlationId: string,
-): Promise<ConversationMemoryActionWire | null> {
-  if (deps.memoryVault === undefined) return null;
-  const { scope, provenance } = outcome.proposal;
-  const explicit = provenance.sourceKind === "explicit-user-instruction";
-  if (!isPersistableMemoryCandidate(outcome)) {
-    return refusedSensitiveCandidate(deps, { mode, surface, scope, explicit, correlationId });
-  }
-  const proposalId = outcome.proposal.proposalId as unknown as MemoryId;
-  const record = buildMemoryRecordFromProposal(proposalId, outcome);
-  if (isSuppressedByForgetTombstone(deps.memoryVault, record, { explicitStatement: explicit })) {
-    return refusedCandidateAction(FORGOTTEN_MEMORY_SUPPRESSION_REASON, explicit, correlationId);
-  }
-  const candidate = acceptedCaptureCandidate(record, deps, mode, outcome);
-  const result = await persistCandidateRecord(
-    outcome,
-    deps,
-    deps.memoryVault,
-    candidate,
-    canonicalCapture,
-    correlationId,
-  );
-  if (result.kind === "suppressed") {
-    return {
-      kind: "rejected",
-      reason: result.reason,
-      ...explicitStatementMark(explicit),
-    };
-  }
-  const { persisted } = result;
-  const inserted = persisted.memory;
-  if (persisted.inserted && inserted.status === "accepted") {
-    recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, inserted, correlationId);
-  }
-  return {
-    kind: "candidate",
-    proposalId: String(inserted.id),
-    body: capturedMemoryBody(outcome, inserted),
-    scopeLabel: scopeLabel(inserted.scope),
-    requiresApproval: outcome.requiresApproval,
-    status: inserted.status === "accepted" ? "accepted" : "proposed",
-    ...explicitStatementMark(explicit),
-  };
-}
-
 async function captureActionFromOutcome(
   outcome: CaptureOutcome,
   deps: UiHandlerDeps,
@@ -1989,26 +1842,6 @@ function turnCaptureOutcomes(
   );
 }
 
-// Whether the outcome keeps what the person asked Keiko to remember, by the same checks capture
-// applies when it persists it.
-function keepsRememberedStatement(outcome: CaptureOutcome, vault: MemoryVaultStore): boolean {
-  if (outcome.kind !== "candidate") return false;
-  if (outcome.proposal.provenance.sourceKind !== "explicit-user-instruction") return false;
-  if (!isPersistableMemoryCandidate(outcome)) return false;
-  const proposalId = outcome.proposal.proposalId as unknown as MemoryId;
-  return !isSuppressedByForgetTombstone(vault, buildMemoryRecordFromProposal(proposalId, outcome), {
-    explicitStatement: true,
-  });
-}
-
-function asksToRemember(outcome: CaptureOutcome): boolean {
-  if (outcome.kind === "rejected") return outcome.statement === "remember";
-  return (
-    outcome.kind === "candidate" &&
-    outcome.proposal.provenance.sourceKind === "explicit-user-instruction"
-  );
-}
-
 // What the answer must know about this turn's own remember request before it is written.
 function rememberNoticeForTurn(
   deps: UiHandlerDeps,
@@ -2041,10 +1874,7 @@ export function rememberRequestRefusedIn(
   const vault = deps.memoryVault;
   if (!memoryTurnEnabled(deps, request.memory) || vault === undefined) return false;
   const outcomes = turnCaptureOutcomes(request, vault, deps, context);
-  return (
-    outcomes.some((outcome) => asksToRemember(outcome)) &&
-    !outcomes.some((outcome) => keepsRememberedStatement(outcome, vault))
-  );
+  return aRememberStatementWasRefused(vault, deps, request.memory?.mode, outcomes);
 }
 
 function captureMemoryActions(

@@ -58,20 +58,14 @@ outside every other git work tree, and a directory that already holds a scorecar
 overwritten. A switch given both ways (`--embedder --no-embedder`, `--maintenance --no-maintenance`,
 `--recall-trace --no-recall-trace`) is refused as a contradiction instead of the last one winning.
 
-`--memory-mode` and `--ceiling` both default to `autonomous-delivery` (Full access). Since #4206 a
-routine private fact (user scope) a person states is accepted at once in every mode, and only a fact
-about a team or a project keeps the mode's rule: in `governed-assist` (Ask for approval) such a fact
-is parked as `proposed` and is not recalled (`memoryCaptureAutoAcceptEligible` in
-`memory-capture-policy.ts`; hard denials such as credentials, and confidential or restricted content,
-are refused in every mode, and an explicit "Merke dir" acts in every mode). A Memory ceiling that an
-operator configured explicitly as `governed-assist` also holds routine private facts for review, and
-then no learned fact is recalled whatever the learner does. The lab always names a ceiling (it passes
-`KEIKO_CODING_DEPLOYMENT_CEILING`), so `--ceiling governed-assist` is that explicit restriction: an
-offline check parked the user-scope preference of `preference-tables-en` as `proposed`, while
-`--memory-mode governed-assist` with the default ceiling accepted it (user scope) and holds only
-project-scope facts. A result under `--ceiling governed-assist --memory-mode governed-assist` says
-nothing about extraction when the scorecard's `live` count is zero, which is the configuration measured
-explicitly for the baseline of #4209.
+`--memory-mode` and `--ceiling` both default to `autonomous-delivery` (Full access). Keiko accepts
+eligible routine private facts in every mode. In `governed-assist` (Ask for approval), it refuses
+routine team and project facts without storing them. A ceiling explicitly configured as
+`governed-assist` also refuses routine private capture. The lab passes
+`KEIKO_CODING_DEPLOYMENT_CEILING` explicitly. A combined `--ceiling governed-assist --memory-mode
+governed-assist` run therefore checks the operator restriction, while `--memory-mode
+governed-assist` with the default ceiling still learns eligible private facts. Earlier measurements
+retain their original proposal counts for comparison.
 The three product configurations of #4209 are memory off (the `off` arm), `governed-assist`, and
 `autonomous-delivery` with the same ceiling.
 

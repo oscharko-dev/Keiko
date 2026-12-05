@@ -5348,6 +5348,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.journal.why.forgotten": "Du hast es gelöscht.",
   "memoria.journal.why.kept": "Keiko merkt es sich für dich.",
   "memoria.journal.why.unsure": "Keiko war sich noch nicht sicher genug, es zu behalten.",
+  "memoria.journal.why.operatorRestriction":
+    "Die Einstellungen dieser Installation beschränken das Lernen.",
+  "memoria.journal.why.modeRestriction":
+    "Dieser Modus speichert keine Team- oder Projekterinnerungen.",
+  "memoria.journal.why.unverifiedVoice":
+    "Keiko konnte die Herkunft des gesprochenen Textes nicht bestätigen.",
   "memoria.journal.why.rules": "Die Regeln von Keikos Gedächtnis haben das entschieden.",
   "memoria.journal.capturedAt": "Erfasst {time}",
   "memoria.journal.indicator.refused": "Abgelehnt",

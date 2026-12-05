@@ -2876,11 +2876,10 @@ describe("desktop chat routes", () => {
     memoryVault.close();
   });
 
-  it("preserves an unused identity proposal when an older Chat client tries to accept it", async () => {
+  it("refuses identity capture under an operator restriction without offering an action to approve", async () => {
     const memoryDir = join(tmp, "memory-vault-ambient-identity-restricted");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
-    // #4206: only an operator restriction still holds a private fact for review.
     await restartWithDeps(
       deps(scriptedIdentityRecallModel(), {
         memoryVault,
@@ -2911,21 +2910,11 @@ describe("desktop chat routes", () => {
     const body = (await sendRes.json()) as {
       memory?: { actions: { kind: string; proposalId?: string; status?: string }[] };
     };
-    expect(body.memory?.actions[0]).toMatchObject({ kind: "candidate", status: "proposed" });
-    const proposalId = body.memory?.actions[0]?.proposalId;
-    if (proposalId === undefined) throw new Error("expected a proposal id");
-    expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("proposed");
-
-    const acceptRes = await fetch(
-      `${base()}/api/memory/proposals/${encodeURIComponent(proposalId)}/accept`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-        body: "{}",
-      },
-    );
-    expect(acceptRes.status).toBe(404);
-    expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("proposed");
+    expect(body.memory?.actions).toContainEqual({
+      kind: "rejected",
+      reason: "operator-restriction",
+    });
+    expect(memoryVault.listMemoryScopes()).toEqual([]);
     memoryVault.close();
   });
 

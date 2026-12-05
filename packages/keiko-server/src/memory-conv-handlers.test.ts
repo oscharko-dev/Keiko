@@ -30,6 +30,7 @@ import {
 } from "./memory-conv-handlers.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore } from "./store/index.js";
+import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
 import type { RouteContext, RouteResult } from "./routes.js";
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
@@ -278,24 +279,18 @@ describe("handleMemoryRetrieveContext", () => {
     expect(body.included).toHaveLength(1);
   });
 
-  it("suppresses proposed memories from conversation retrieval until they are accepted", async () => {
+  it("excludes a stored legacy proposal from conversation retrieval", async () => {
     const vault = makeVault();
     const deps = makeDeps({ memoryVault: vault });
     const chat = registerChat(deps, "proposed-suppressed");
-    const capture = await handleMemoryCaptureFromConversation(
-      makeCtx({
-        text: "remember that the formatter unique-token-xyz is biome",
-        context: { projectPath: chat.projectPath, chatId: chat.chatId },
+    const proposal = vault.insertMemory(
+      makeMemoryRecord({
+        id: brandedMemoryId("legacy-proposal"),
+        scope: projectScope(chat.projectPath),
+        status: "proposed",
+        body: "The formatter unique-token-xyz is biome.",
       }),
-      deps,
     );
-    const outcomes = asJson(capture).outcomes as readonly {
-      proposal?: { proposalId: string };
-    }[];
-    const proposalId = outcomes[0]?.proposal?.proposalId;
-    if (proposalId === undefined) {
-      throw new Error("expected a proposed memory to be persisted");
-    }
 
     const result = await handleMemoryRetrieveContext(
       makeCtx({
@@ -313,7 +308,7 @@ describe("handleMemoryRetrieveContext", () => {
     // neither reaches the prompt nor takes a place in the bounded window (#4223). Its suppression
     // by status stays pinned in the retrieval package (retrieve.test.ts).
     const omitted = body.omitted as readonly { memoryId: string }[];
-    expect(omitted.some((entry) => entry.memoryId === proposalId)).toBe(false);
+    expect(omitted.some((entry) => entry.memoryId === proposal.id)).toBe(false);
   });
 
   it("omits unrelated accepted memories below the relevance floor when a query is present", async () => {
@@ -533,6 +528,19 @@ describe("handleMemoryRetrieveContext", () => {
 
 // ── /api/memory/capture-from-conversation ─────────────────────────────────────
 
+function projectCaptureDeps(
+  vault: MemoryVaultStore,
+  overrides: Partial<UiHandlerDeps> = {},
+): UiHandlerDeps {
+  const deps = makeDeps({
+    memoryVault: vault,
+    codingRuntimeDeploymentCeiling: "supervised-coding",
+    ...overrides,
+  });
+  deps.store.updateMemoryAutonomyPolicy("supervised-coding", 0);
+  return deps;
+}
+
 describe("handleMemoryCaptureFromConversation", () => {
   it("returns 503 when no vault is configured", async () => {
     const deps = makeDeps();
@@ -592,7 +600,7 @@ describe("handleMemoryCaptureFromConversation", () => {
 
   it("captures an explicit remember intent and returns a candidate outcome", async () => {
     const vault = makeVault();
-    const deps = makeDeps({ memoryVault: vault });
+    const deps = projectCaptureDeps(vault);
     const chat = registerChat(deps, "capture-remember");
     const result = await handleMemoryCaptureFromConversation(
       makeCtx({
@@ -673,61 +681,44 @@ describe("handleMemoryCaptureFromConversation", () => {
     );
 
     expect(result.status).toBe(200);
-    expect(asJson(result).outcomes).toEqual([
-      expect.objectContaining({ kind: "candidate", status: "proposed" }),
-    ]);
-    const proposalId = (
-      asJson(result).outcomes as readonly {
-        readonly proposal?: { readonly proposalId: string };
-      }[]
-    )[0]?.proposal?.proposalId;
-    expect(vault.getMemory(proposalId as MemoryId)?.status).toBe("proposed");
-    expect(listAllMemories(vault, { status: ["accepted"] })).toHaveLength(0);
+    expect(asJson(result).outcomes).toEqual([{ kind: "rejected", reason: "mode-restriction" }]);
+    expect(listAllMemories(vault, { includeExpired: true })).toEqual([]);
   });
 
-  // #4206: a routine private fact is accepted at once; only an operator restriction holds it.
+  // A routine private fact is accepted at once unless the operator restricts capture.
   const OPERATOR_RESTRICTION = {
     memoryDeploymentCeiling: "governed-assist",
     memoryDeploymentCeilingConfigured: true,
   } as const;
   it.each([
-    ["accepts", {}, "accepted"],
-    ["holds for review under an operator restriction", OPERATOR_RESTRICTION, "proposed"],
-  ] as const)(
-    "%s an ambient identity statement as a user-scoped candidate",
-    // eslint-disable-next-line complexity
-    async (_name, ceiling, status) => {
-      const vault = makeVault();
-      const deps = makeDeps({ memoryVault: vault, ...ceiling });
-      const chat = registerChat(deps, "capture-ambient-identity");
-      const result = await handleMemoryCaptureFromConversation(
-        makeCtx({
-          text: "Hallo Keiko, ich bin Paul.",
-          context: { projectPath: chat.projectPath, chatId: chat.chatId },
+    ["accepts", {}, { kind: "candidate", status: "accepted" }],
+    ["refuses", OPERATOR_RESTRICTION, { kind: "rejected", reason: "operator-restriction" }],
+  ] as const)("%s an ambient identity statement", async (_name, ceiling, expected) => {
+    const vault = makeVault();
+    const deps = makeDeps({ memoryVault: vault, ...ceiling });
+    const chat = registerChat(deps, "capture-ambient-identity");
+    const result = await handleMemoryCaptureFromConversation(
+      makeCtx({
+        text: "Hallo Keiko, ich bin Paul.",
+        context: { projectPath: chat.projectPath, chatId: chat.chatId },
+      }),
+      deps,
+    );
+    expect(result.status).toBe(200);
+    expect(asJson(result).outcomes).toEqual([expect.objectContaining(expected)]);
+    const stored = listAllMemories(vault, { includeExpired: true });
+    if (expected.kind === "candidate") {
+      expect(stored).toEqual([
+        expect.objectContaining({
+          status: "accepted",
+          scope: { kind: "user", userId: "local-operator" },
+          body: "The user's name is Paul.",
         }),
-        deps,
-      );
-      expect(result.status).toBe(200);
-      const outcomes = asJson(result).outcomes as readonly {
-        kind: string;
-        status?: string;
-        proposal?: { proposalId: string; body: string; scope?: { kind: string; userId?: string } };
-      }[];
-      expect(outcomes).toHaveLength(1);
-      expect(outcomes[0]?.kind).toBe("candidate");
-      expect(outcomes[0]?.status).toBe(status);
-      expect(outcomes[0]?.proposal?.body).toBe("The user's name is Paul.");
-      expect(outcomes[0]?.proposal?.scope).toEqual({ kind: "user", userId: "local-operator" });
-      const proposalId = outcomes[0]?.proposal?.proposalId;
-      expect(typeof proposalId).toBe("string");
-      if (proposalId !== undefined) {
-        const stored = vault.getMemory(proposalId as unknown as MemoryId);
-        expect(stored?.status).toBe(status);
-        expect(stored?.scope).toEqual({ kind: "user", userId: "local-operator" });
-        expect(stored?.body).toBe("The user's name is Paul.");
-      }
-    },
-  );
+      ]);
+    } else {
+      expect(stored).toEqual([]);
+    }
+  });
 
   it("rejects provider base URLs at the capture boundary and persists nothing", async () => {
     const vault = makeVault();
@@ -847,7 +838,7 @@ describe("handleMemoryCaptureFromConversation", () => {
 
   it("suppresses recapturing a previously forgotten body in the same scope", async () => {
     const vault = makeVault();
-    const deps = makeDeps({ memoryVault: vault });
+    const deps = projectCaptureDeps(vault);
     const chat = registerChat(deps, "capture-forgotten-body");
     const scope = projectScope(chat.projectPath);
     const existing = insertAcceptedMemory(vault, {
@@ -876,7 +867,7 @@ describe("handleMemoryCaptureFromConversation", () => {
 
   it("allows a different body after a forget tombstone in the same scope", async () => {
     const vault = makeVault();
-    const deps = makeDeps({ memoryVault: vault });
+    const deps = projectCaptureDeps(vault);
     const chat = registerChat(deps, "capture-after-forget-different");
     const scope = projectScope(chat.projectPath);
     const existing = insertAcceptedMemory(vault, {
@@ -956,8 +947,7 @@ describe("handleMemoryCaptureFromConversation", () => {
   it("stores the embedding of a captured memory so a paraphrased question can find it", async () => {
     const vault = makeVault();
     const embedded: string[] = [];
-    const deps = makeDeps({
-      memoryVault: vault,
+    const deps = projectCaptureDeps(vault, {
       config: {
         providers: [
           {
@@ -1015,13 +1005,13 @@ describe("handleMemoryCaptureFromConversation", () => {
   });
 
   describe("capture persistence", () => {
-    it("persists a candidate outcome as a `proposed` memory record under the returned id", async () => {
+    it("persists a project candidate as accepted under the returned id", async () => {
       const vault = makeVault();
-      const deps = makeDeps({ memoryVault: vault });
+      const deps = projectCaptureDeps(vault);
       const chat = registerChat(deps, "capture-persist");
       const result = await handleMemoryCaptureFromConversation(
         makeCtx({
-          text: "remember that release hardening uses vitest",
+          text: "remember that I prefer tagged release notes",
           context: { projectPath: chat.projectPath, chatId: chat.chatId },
         }),
         deps,
@@ -1036,15 +1026,15 @@ describe("handleMemoryCaptureFromConversation", () => {
       expect(typeof proposalId).toBe("string");
       const stored = vault.getMemory(proposalId as unknown as MemoryId);
       expect(stored).not.toBeUndefined();
-      expect(stored?.status).toBe("proposed");
+      expect(stored?.status).toBe("accepted");
     });
 
     it("returns the persisted proposal id when an identical candidate is reused", async () => {
       const vault = makeVault();
-      const deps = makeDeps({ memoryVault: vault });
+      const deps = projectCaptureDeps(vault);
       const chat = registerChat(deps, "capture-reuse");
       const input = {
-        text: "remember that release hardening uses vitest",
+        text: "remember that I prefer tagged release notes",
         context: { projectPath: chat.projectPath, chatId: chat.chatId },
       };
       const first = await handleMemoryCaptureFromConversation(makeCtx(input), deps);

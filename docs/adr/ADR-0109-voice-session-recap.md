@@ -10,6 +10,12 @@ normative. The recap contract and server route remain, but the current UI contai
 the Twin memory path uses the canonical turn. The original interface design in D7 and D10
 records historical controls that #4214 retired.
 
+
+**Amended 2026-12-05 (#4214).** The dormant recap route admits only server-attested speech that
+passes the shared capture policy. It stores accepted memories and counts refusals without transcript
+text. The response and audit retain the historical proposal fields with zero counts and empty ID
+lists. The original delivery plan below records the former review workflow.
+
 ## Version
 
 0.3.2

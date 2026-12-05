@@ -99,6 +99,9 @@ const REASON_KEYS: Readonly<Record<string, WidgetMessageKey>> = {
   "governance-auto-accepted": "memoria.journal.why.kept",
   "captured-by-policy": "memoria.journal.why.kept",
   "governance-promotion-deferred": "memoria.journal.why.unsure",
+  "operator-restriction": "memoria.journal.why.operatorRestriction",
+  "mode-restriction": "memoria.journal.why.modeRestriction",
+  "unattested-recap": "memoria.journal.why.unverifiedVoice",
 };
 
 function reasonLabel(capture: JournalCapture, t: I18nTranslate): string {
