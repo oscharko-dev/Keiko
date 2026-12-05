@@ -259,7 +259,11 @@ function readPreviousStatement(
   return newest?.content === currentContent ? rows[1] : newest;
 }
 
-function markLearningSource(db: DatabaseSync, messageId: string, mark: MemoryLearningMark): boolean {
+function markLearningSource(
+  db: DatabaseSync,
+  messageId: string,
+  mark: MemoryLearningMark,
+): boolean {
   const result = db
     .prepare(SQL_MARK)
     .run(mark.surface, mark.mode ?? null, mark.sourceSurface ?? null, messageId);

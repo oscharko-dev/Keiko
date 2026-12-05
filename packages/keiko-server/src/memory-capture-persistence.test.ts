@@ -63,8 +63,14 @@ describe("persistCapturedMemory", () => {
   it("preserves a proposal on replay and stores a fresh eligible statement under its own id", () => {
     const store = vault();
     const old = persistCapturedMemory(store, record("proposed"), true).memory;
-    expect(persistCapturedMemory(store, record("accepted", 200), true)).toEqual({ inserted: false, memory: old });
-    expect(persistCapturedMemory(store, record("accepted", 300, "fresh"), true)).toMatchObject({ inserted: true, memory: { id: "fresh", status: "accepted" } });
+    expect(persistCapturedMemory(store, record("accepted", 200), true)).toEqual({
+      inserted: false,
+      memory: old,
+    });
+    expect(persistCapturedMemory(store, record("accepted", 300, "fresh"), true)).toMatchObject({
+      inserted: true,
+      memory: { id: "fresh", status: "accepted" },
+    });
     expect(store.getMemory(old.id)).toEqual(old);
   });
 

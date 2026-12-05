@@ -111,6 +111,19 @@ function includedIds(ids: readonly { readonly memoryId: MemoryId }[]): readonly 
   return ids.map((m) => String(m.memoryId));
 }
 
+function containsOnlyFreshStatement(
+  vault: MemoryVaultStore,
+  afterIds: readonly string[],
+  freshId: MemoryId,
+): boolean {
+  return (
+    afterIds.includes(freshId) &&
+    !afterIds.includes(NEW_ID) &&
+    vault.getMemory(memoryId(NEW_ID))?.status === "proposed" &&
+    afterIds.includes("lesson-investigate-read-first")
+  );
+}
+
 function runTestTimeLearning(): { passed: boolean; evidence: string } {
   const vault = openVault(freshDir());
   try {
@@ -135,11 +148,7 @@ function runTestTimeLearning(): { passed: boolean; evidence: string } {
       !proposedIds.includes(NEW_ID) &&
       proposedOmission?.reason === "suppressed-by-status" &&
       proposedOmission.suppressionDetail === "proposed";
-    const positivePass =
-      afterIds.includes(freshId) &&
-      !afterIds.includes(NEW_ID) &&
-      vault.getMemory(memoryId(NEW_ID))?.status === "proposed" &&
-      afterIds.includes("lesson-investigate-read-first");
+    const positivePass = containsOnlyFreshStatement(vault, afterIds, freshId);
     const controlPass =
       beforeIds.includes("lesson-investigate-read-first") && !beforeIds.includes(NEW_ID);
     const proposedDetail = proposedOmission?.suppressionDetail ?? "none";

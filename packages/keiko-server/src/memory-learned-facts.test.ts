@@ -414,7 +414,13 @@ describe("a changed fact replaces the older one", () => {
   it("keeps a proposal under an operator restriction and stores a later clear statement separately", async () => {
     const vault = makeVault();
     const ctx = context();
-    await say(vault, ctx, "I use PostgreSQL 14", [stated("I use PostgreSQL 14")], "governed-assist");
+    await say(
+      vault,
+      ctx,
+      "I use PostgreSQL 14",
+      [stated("I use PostgreSQL 14")],
+      "governed-assist",
+    );
     const [older] = recordsWith(vault, ctx, "proposed");
     if (older === undefined) throw new Error("Missing proposal");
     await say(vault, ctx, "I use PostgreSQL 16", [stated("I use PostgreSQL 16")]);

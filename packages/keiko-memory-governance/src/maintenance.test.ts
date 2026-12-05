@@ -246,7 +246,6 @@ describe("planMemoryMaintenance — outcome-driven forgetting (O-V1)", () => {
 });
 
 describe("planMemoryMaintenance — promote", () => {
-
   it("does not promote a confidential proposed memory", () => {
     const r = makeRecord({
       id: "m",

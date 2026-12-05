@@ -626,12 +626,14 @@ describe("mode-aware memory capture journey", () => {
     });
     const ctx = context();
     // Existing installations can contain a record rejected by the former review queue.
-    vault.insertMemory(makeMemoryRecord({
-      id: "historically-rejected" as MemoryRecord["id"],
-      scope: { kind: "user", userId: ctx.userId },
-      body: "I ship releases on a fortnightly cadence.",
-      status: "rejected",
-    }));
+    vault.insertMemory(
+      makeMemoryRecord({
+        id: "historically-rejected" as MemoryRecord["id"],
+        scope: { kind: "user", userId: ctx.userId },
+        body: "I ship releases on a fortnightly cadence.",
+        status: "rejected",
+      }),
+    );
     expect(proposedProjection(deps).total).toBe(0);
 
     // The extractor re-derives the identical fact from ordinary conversation on a later turn.

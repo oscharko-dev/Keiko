@@ -1590,9 +1590,7 @@ describe("uiux-fix A11Y — pointer vs keyboard focus modality", () => {
     expect(keyboardBlock).toContain("border-color: var(--accent)");
     expect(keyboardBlock).toContain("box-shadow: 0 0 0 2px var(--accent-glow)");
 
-    const pointerBlock = cssBlock(
-      ':root[data-input-modality="pointer"] .mc-dialog-textarea:focus',
-    );
+    const pointerBlock = cssBlock(':root[data-input-modality="pointer"] .mc-dialog-textarea:focus');
     expect(pointerBlock).toContain("outline: none;");
     expect(pointerBlock).not.toContain("outline: none !important");
     expect(pointerBlock).toContain("box-shadow: none;");

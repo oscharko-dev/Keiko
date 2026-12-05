@@ -1734,11 +1734,6 @@
       "count": 1
     }
   },
-  "src/app/memoriaviva/components/MemoryList.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/relationships/RelationshipsView.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 5

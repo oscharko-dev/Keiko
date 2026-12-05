@@ -634,16 +634,8 @@ function usePagedMemories(
 
   useEffect(reload, [reload]);
   useVaultViewSync(setMemories, setProfile, reload, t);
-  return {
-    profile: error === null ? profile : [],
-    memories,
-    total,
-    loading,
-    loadingMore,
-    error,
-    reload,
-    loadMore,
-  };
+  const page = { memories, total, loading, loadingMore, error, reload, loadMore };
+  return { ...page, profile: error === null ? profile : [] };
 }
 
 // Deleting is direct: no confirmation. The neighbour that takes focus is chosen before the row is
@@ -764,31 +756,45 @@ function memoryCountLabel(
   return count === 1 ? t("memoria.memoryFound") : t("memoria.memoriesFound", { count });
 }
 
-// One paged list of entries with its count line, delete and "Show more".
-function MemoryEntries({
-  query,
-  statuses,
-  onQueryChange,
-  fetchMemoriesImpl,
-  deleteMemoryImpl,
-  onOpenDetail,
-  fallbackRef,
+function MemoryEntriesPane({
+  listRef,
   label,
-}: MemoryEntriesProps): ReactNode {
+  total,
+  loadingMore,
+  countText,
+  onMore,
+  ...body
+}: MemoryListBodyProps & {
+  readonly listRef: RefObject<HTMLElement | null>;
+  readonly label: string;
+  readonly total: number;
+  readonly loadingMore: boolean;
+  readonly countText: string;
+  readonly onMore: () => void;
+}): ReactNode {
+  return (
+    <section ref={listRef} aria-label={label} aria-busy={body.loading} className="mc-list-scroll">
+      <MemoryListBody {...body} />
+      {body.memories.length < total && !body.loading && (
+        <ShowMore countText={countText} busy={loadingMore} onMore={onMore} t={body.t} />
+      )}
+    </section>
+  );
+}
+
+// One paged list of entries with its count line, delete and "Show more".
+function MemoryEntries(props: MemoryEntriesProps): ReactNode {
+  const { query, statuses, onQueryChange, onOpenDetail, label } = props;
+  const { fetchMemoriesImpl, deleteMemoryImpl, fallbackRef } = props;
   const t = useTranslate();
   const data = usePagedMemories(query, statuses, fetchMemoriesImpl, t);
   const focus = useListFocus(data.memories, fallbackRef);
   const { busyId, deleteError, onDelete } = useRowDelete(data.memories, deleteMemoryImpl, focus, t);
   const listRef = useRef<HTMLElement | null>(null);
   useReloadWhenShownAgain(listRef, data.reload);
-  const shown = data.memories.length;
   const showingProfile = onQueryChange !== undefined && query.trim() === "";
-  const countText = memoryCountLabel(
-    shown,
-    data.total,
-    showingProfile ? data.profile.length : 0,
-    t,
-  );
+  const profileCount = showingProfile ? data.profile.length : 0;
+  const countText = memoryCountLabel(data.memories.length, data.total, profileCount, t);
 
   return (
     <>
@@ -802,31 +808,21 @@ function MemoryEntries({
         countText={data.loading || data.error !== null ? null : countText}
         deleteError={deleteError}
       />
-      <section ref={listRef} aria-label={label} aria-busy={data.loading} className="mc-list-scroll">
-        <MemoryListBody
-          loading={data.loading}
-          error={data.error}
-          memories={data.memories}
-          hasQuery={query.trim().length > 0}
-          showEmpty={!showingProfile || data.profile.length === 0}
-          busyId={busyId}
-          onOpenDetail={onOpenDetail}
-          onDelete={onDelete}
-          onRetry={data.reload}
-          registerRow={focus.registerRow}
-          t={t}
-        />
-        {shown < data.total && !data.loading ? (
-          <ShowMore
-            countText={countText}
-            busy={data.loadingMore}
-            onMore={() => {
-              data.loadMore(focus.requestFocus);
-            }}
-            t={t}
-          />
-        ) : null}
-      </section>
+      <MemoryEntriesPane
+        {...data}
+        listRef={listRef}
+        label={label}
+        countText={countText}
+        hasQuery={query.trim().length > 0}
+        showEmpty={!showingProfile || data.profile.length === 0}
+        busyId={busyId}
+        onOpenDetail={onOpenDetail}
+        onDelete={onDelete}
+        onRetry={data.reload}
+        onMore={() => data.loadMore(focus.requestFocus)}
+        registerRow={focus.registerRow}
+        t={t}
+      />
     </>
   );
 }

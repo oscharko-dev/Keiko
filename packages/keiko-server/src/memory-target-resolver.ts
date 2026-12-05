@@ -24,10 +24,7 @@ const TARGETABLE_STATUSES: readonly MemoryStatus[] = [
 
 // A parked proposal is still a kept fact, so forgetting it has to reach it. Update and correction
 // stay on the settled statuses above.
-const FORGET_TARGETABLE_STATUSES: readonly MemoryStatus[] = [
-  ...TARGETABLE_STATUSES,
-  "proposed",
-];
+const FORGET_TARGETABLE_STATUSES: readonly MemoryStatus[] = [...TARGETABLE_STATUSES, "proposed"];
 
 // Words that carry no identity of a fact, in English and German. Verbs of liking belong here: a
 // person says "dass ich Tabellen mag" about a memory that reads "Ich bevorzuge Tabellen".
