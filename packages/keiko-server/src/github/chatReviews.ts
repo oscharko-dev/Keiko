@@ -513,7 +513,7 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
           reason: "confirmation-unavailable",
         },
       };
-    return executeChatGitHubWrite(input, {
+    return await executeChatGitHubWrite(input, {
       failureLog: ports.failureLog,
       text,
       store,

@@ -440,10 +440,12 @@ function storedArguments(call: StoredExchange["call"]): CatalogJsonObject {
 
 function resultRecord(exchange: StoredExchange): Readonly<Record<string, unknown>> | undefined {
   const result = exchange.result;
-  const github = result?.toolRef?.canonicalId.startsWith("keiko.github.") === true;
-  const data = result?.data;
-  if (!github) return undefined;
-  if (result?.status !== "completed" && !isGitHubPausedSearchPage(result)) return undefined;
+  if (result?.toolRef?.canonicalId.startsWith("keiko.github.") !== true) return undefined;
+  if (result.status !== "completed" && !isGitHubPausedSearchPage(result)) return undefined;
+  return plainRecord(result.data);
+}
+
+function plainRecord(data: unknown): Readonly<Record<string, unknown>> | undefined {
   if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
   return data as Readonly<Record<string, unknown>>;
 }

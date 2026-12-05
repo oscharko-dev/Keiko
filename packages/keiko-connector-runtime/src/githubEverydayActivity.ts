@@ -211,48 +211,34 @@ const knownReasons: ReadonlySet<unknown> = new Set(REASONS);
 function safeReason(value: unknown): value is Reason {
   return knownReasons.has(value);
 }
+/** One literal registration per operation, so the op catalog resolves every emitter. */
+type Emit = (
+  envelope: ActivityLogEventEnvelope,
+  facts: Facts,
+) => Parameters<NonNullable<Sink>["write"]>[0];
 const READ = {
-  "github.issue": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(ISSUE, envelope, facts),
-  "github.branches": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(BRANCHES, envelope, facts),
-  "github.commits": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(COMMITS, envelope, facts),
-  "github.search-issues": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(SEARCH_ISSUES, envelope, facts),
-  "github.search-pulls": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(SEARCH_PULLS, envelope, facts),
-  "github.search-code": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(SEARCH_CODE, envelope, facts),
-} as const;
+  "github.issue": (e, f) => activityLogEvent(ISSUE, e, f),
+  "github.branches": (e, f) => activityLogEvent(BRANCHES, e, f),
+  "github.commits": (e, f) => activityLogEvent(COMMITS, e, f),
+  "github.search-issues": (e, f) => activityLogEvent(SEARCH_ISSUES, e, f),
+  "github.search-pulls": (e, f) => activityLogEvent(SEARCH_PULLS, e, f),
+  "github.search-code": (e, f) => activityLogEvent(SEARCH_CODE, e, f),
+} as const satisfies Readonly<Record<string, Emit>>;
 const WRITE = {
-  "github.create-issue": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(CREATE_ISSUE, envelope, facts),
-  "github.update-issue": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(UPDATE_ISSUE, envelope, facts),
-  "github.comment-issue": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(COMMENT_ISSUE, envelope, facts),
-  "github.create-pull-request": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(CREATE_PULL_REQUEST, envelope, facts),
-  "github.update-pull-request": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(UPDATE_PULL_REQUEST, envelope, facts),
-  "github.mark-ready": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(MARK_READY, envelope, facts),
-  "github.request-reviewers": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(REQUEST_REVIEWERS, envelope, facts),
-  "github.remove-reviewers": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(REMOVE_REVIEWERS, envelope, facts),
-  "github.create-branch": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(CREATE_BRANCH, envelope, facts),
-  "github.delete-branch": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(DELETE_BRANCH, envelope, facts),
-  "github.resolve-thread": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(RESOLVE_THREAD, envelope, facts),
-  "github.reopen-thread": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(REOPEN_THREAD, envelope, facts),
-  "github.merge-pull-request": (envelope: ActivityLogEventEnvelope, facts: Facts) =>
-    activityLogEvent(MERGE_PULL_REQUEST, envelope, facts),
-} as const;
+  "github.create-issue": (e, f) => activityLogEvent(CREATE_ISSUE, e, f),
+  "github.update-issue": (e, f) => activityLogEvent(UPDATE_ISSUE, e, f),
+  "github.comment-issue": (e, f) => activityLogEvent(COMMENT_ISSUE, e, f),
+  "github.create-pull-request": (e, f) => activityLogEvent(CREATE_PULL_REQUEST, e, f),
+  "github.update-pull-request": (e, f) => activityLogEvent(UPDATE_PULL_REQUEST, e, f),
+  "github.mark-ready": (e, f) => activityLogEvent(MARK_READY, e, f),
+  "github.request-reviewers": (e, f) => activityLogEvent(REQUEST_REVIEWERS, e, f),
+  "github.remove-reviewers": (e, f) => activityLogEvent(REMOVE_REVIEWERS, e, f),
+  "github.create-branch": (e, f) => activityLogEvent(CREATE_BRANCH, e, f),
+  "github.delete-branch": (e, f) => activityLogEvent(DELETE_BRANCH, e, f),
+  "github.resolve-thread": (e, f) => activityLogEvent(RESOLVE_THREAD, e, f),
+  "github.reopen-thread": (e, f) => activityLogEvent(REOPEN_THREAD, e, f),
+  "github.merge-pull-request": (e, f) => activityLogEvent(MERGE_PULL_REQUEST, e, f),
+} as const satisfies Readonly<Record<string, Emit>>;
 
 type TechnicalReason = (typeof TECHNICAL_REASONS)[number];
 // Both lists are exhaustive. Adding an outcome requires choosing its support-log semantics.

@@ -124,7 +124,7 @@ async function matchesComment(row: Row, target: ReadbackTarget, number: number):
     typeof row.issue_url !== "string"
   )
     return false;
-  return commentIssueMatches(target, number, row.issue_url);
+  return await commentIssueMatches(target, number, row.issue_url);
 }
 
 async function commentIssueMatches(

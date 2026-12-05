@@ -593,6 +593,15 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
     validateKeys(value, MCP_WRITE_APPROVAL_KEYS, errors, "chatWriteApproval");
     return;
   }
+  validateGitHubWriteApprovalPreview(value, mutation, errors);
+}
+
+/** A GitHub review or everyday write approval carries exactly one matching preview. */
+function validateGitHubWriteApprovalPreview(
+  value: Record<string, unknown>,
+  mutation: boolean,
+  errors: string[],
+): void {
   const preview = mutation ? "githubMutation" : "githubReview";
   const keys = [...MCP_WRITE_APPROVAL_KEYS, preview];
   const revokedBeforeClaim = Object.hasOwn(value, "revokedBeforeClaim");

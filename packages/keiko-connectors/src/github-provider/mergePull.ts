@@ -69,7 +69,7 @@ export async function previewGitHubMerge(
   if (!repository) return { reason: "repository-outside-scope" };
   if (!targetNumber(args.number) || !headSha(args.head) || !strategy(args.strategy))
     return { reason: "invalid-arguments" };
-  return readMergePreview(
+  return await readMergePreview(
     { repository, number: args.number, head: args.head.toLowerCase(), strategy: args.strategy },
     read,
   );

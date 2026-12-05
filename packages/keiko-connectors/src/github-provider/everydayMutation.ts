@@ -197,7 +197,7 @@ export async function verifyGitHubCreationReceipt(
 ): Promise<boolean> {
   const { operation: tool, arguments: args, repository, binding } = input;
   if (tool === "github.merge-pull-request" || !isCreatedEntity(tool)) return false;
-  return verifiedMutation({
+  return await verifiedMutation({
     request: { kind: "everyday", repositoryId: repository.id, tool, args },
     repository,
     binding,

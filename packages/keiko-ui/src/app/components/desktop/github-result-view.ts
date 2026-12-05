@@ -16,62 +16,57 @@ import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 
 export type GitHubResultRecord = Readonly<Record<string, unknown>>;
 
-const READ_REFUSALS = new Map<string, WidgetMessageKey>([
-  ["repository-outside-scope", "githubResults.outsideScope"],
-  ["connector-scope-missing", "githubResults.scopeMissing"],
-  ["github-diff-unavailable", "githubResults.diffRefused"],
-  ["pull-request-changed", "githubResults.listChanged"],
-  ["invalid-or-expired-token", "githubResults.tokenExpired"],
-  ["missing-permission", "githubResults.permissionMissing"],
-  ["search-window-limit", "githubResults.searchWindow"],
-  ["primary-rate-limit", "githubResults.rateLimit"],
-  ["secondary-rate-limit", "githubResults.rateLimit"],
-  ["repository-unavailable", "githubResults.repositoryUnavailable"],
-  ["review-page-expired", "githubReview.pageExpired"],
-  ["sso-authorization-required", "githubResults.ssoRequired"],
-]);
+/** Each hint lists the space-separated refusal reasons that show it. */
+function hintTable(
+  hints: Readonly<Partial<Record<WidgetMessageKey, string>>>,
+): ReadonlyMap<string, WidgetMessageKey> {
+  const table = new Map<string, WidgetMessageKey>();
+  for (const [hint, reasons] of Object.entries(hints) as [WidgetMessageKey, string][])
+    for (const reason of reasons.split(" ")) table.set(reason, hint);
+  return table;
+}
 
-const WRITE_REFUSALS = new Map<string, WidgetMessageKey>([
-  ["credential-reflected", "githubChange.unsafeConnection"],
-  ["redirect-refused", "githubChange.unsafeConnection"],
-  ["target-refused", "githubChange.unsafeConnection"],
-  ["tls-untrusted", "githubChange.unsafeConnection"],
-  ["not-github-api", "githubChange.apiUnavailable"],
-  ["unsupported-enterprise-server", "githubChange.apiUnavailable"],
-  ["unreachable", "githubChange.apiUnavailable"],
-  ["github-response-unavailable", "githubChange.apiUnavailable"],
-  ["transport", "githubChange.apiUnavailable"],
-  ["turn-blocked", "githubChange.turnBusy"],
-  ["turn-capacity", "githubChange.turnBusy"],
-  ["identity-conflict", "githubChange.repeatBlocked"],
-  ["reply-already-attempted", "githubChange.repeatBlocked"],
-  ["internal", "githubChange.interrupted"],
-  ["aborted", "githubChange.interrupted"],
-  ["unknown-operation", "githubChange.invalidRequest"],
-  ["outcome-unknown", "githubChange.unknown"],
-  ["merge-blocked", "githubChange.mergeBlocked"],
-  ["confirmation-required", "githubChange.requireConfirmation"],
-  ["confirmation-declined", "githubChange.declined"],
-  ["removal-preview-sensitive", "githubChange.removalSensitive"],
-  ["page-limit", "githubChange.incompletePreflight"],
-  ["branch-default", "githubChange.branchDefault"],
-  ["branch-protected", "githubChange.branchProtected"],
-  ["branch-open-base", "githubChange.branchOpenBase"],
-  ["branch-changed", "githubChange.branchChanged"],
-  ["approval-expired", "githubChange.approvalInvalid"],
-  ["approval-stale", "githubChange.approvalInvalid"],
-  ["confirmation-conflict", "githubChange.confirmationUnavailable"],
-  ["confirmation-unavailable", "githubChange.confirmationUnavailable"],
-  ["invalid-arguments", "githubChange.invalidRequest"],
-  ["merge-rejected", "githubChange.nativeRejection"],
-  ["review-rejected", "githubChange.nativeRejection"],
-  ["storage-unavailable", "githubChange.storageUnavailable"],
-  ["connection-changed", "githubChange.connectionChanged"],
-  ["authorization-changed", "githubChange.connectionChanged"],
-  ["access-forbidden", "githubChange.accessDenied"],
-  ["missing-permission", "githubChange.accessDenied"],
-  ["pull-request-changed", "githubChange.targetChanged"],
-]);
+const READ_REFUSALS = hintTable({
+  "githubResults.outsideScope": "repository-outside-scope",
+  "githubResults.scopeMissing": "connector-scope-missing",
+  "githubResults.diffRefused": "github-diff-unavailable",
+  "githubResults.listChanged": "pull-request-changed",
+  "githubResults.tokenExpired": "invalid-or-expired-token",
+  "githubResults.permissionMissing": "missing-permission",
+  "githubResults.searchWindow": "search-window-limit",
+  "githubResults.rateLimit": "primary-rate-limit secondary-rate-limit",
+  "githubResults.repositoryUnavailable": "repository-unavailable",
+  "githubReview.pageExpired": "review-page-expired",
+  "githubResults.ssoRequired": "sso-authorization-required",
+});
+
+const WRITE_REFUSALS = hintTable({
+  "githubChange.unsafeConnection":
+    "credential-reflected redirect-refused target-refused tls-untrusted",
+  "githubChange.apiUnavailable":
+    "not-github-api unsupported-enterprise-server unreachable github-response-unavailable transport",
+  "githubChange.turnBusy": "turn-blocked turn-capacity",
+  "githubChange.repeatBlocked": "identity-conflict reply-already-attempted",
+  "githubChange.interrupted": "internal aborted",
+  "githubChange.invalidRequest": "unknown-operation invalid-arguments",
+  "githubChange.unknown": "outcome-unknown",
+  "githubChange.mergeBlocked": "merge-blocked",
+  "githubChange.requireConfirmation": "confirmation-required",
+  "githubChange.declined": "confirmation-declined",
+  "githubChange.removalSensitive": "removal-preview-sensitive",
+  "githubChange.incompletePreflight": "page-limit",
+  "githubChange.branchDefault": "branch-default",
+  "githubChange.branchProtected": "branch-protected",
+  "githubChange.branchOpenBase": "branch-open-base",
+  "githubChange.branchChanged": "branch-changed",
+  "githubChange.approvalInvalid": "approval-expired approval-stale",
+  "githubChange.confirmationUnavailable": "confirmation-conflict confirmation-unavailable",
+  "githubChange.nativeRejection": "merge-rejected review-rejected",
+  "githubChange.storageUnavailable": "storage-unavailable",
+  "githubChange.connectionChanged": "connection-changed authorization-changed",
+  "githubChange.accessDenied": "access-forbidden missing-permission",
+  "githubChange.targetChanged": "pull-request-changed",
+});
 
 function resultRefusalHint(
   exchange: ChatToolExchange,
@@ -105,33 +100,40 @@ export const GITHUB_WRITE_LABELS = {
 const WRITE_LABELS: ReadonlyMap<string, WidgetMessageKey> = new Map(
   Object.entries(GITHUB_WRITE_LABELS),
 );
-const OPERATIONS = new Map<string, WidgetMessageKey>([
-  ["github.issue", "githubChange.issue"],
-  ["github.search-issues", "githubChange.search-issues"],
-  ["github.search-pulls", "githubChange.search-pulls"],
-  ["github.search-code", "githubChange.search-code"],
-  ["github.branches", "githubChange.branches"],
-  ["github.commits", "githubChange.commits"],
-  ["github.pull-request", "githubResults.pullRequest"],
-  ["github.pull-requests", "githubResults.pullRequests"],
-  ["github.review-queue", "githubResults.reviewQueue"],
-  ["github.pull-request-diff", "githubResults.diff"],
-  ["github.pull-request-commits", "githubResults.commits"],
-  ["github.pull-request-files", "githubResults.files"],
-  ["github.content", "githubResults.content"],
-  ["github.compare", "githubResults.compare"],
-  ["github.check-runs", "githubResults.checks"],
-  ["github.commit-status", "githubResults.statuses"],
-  ["github.reviews", "githubResults.reviews"],
-  ["github.pending-review", "githubResults.pendingReview"],
-  ["github.review-comments", "githubResults.reviewComments"],
-  ["github.issue-comments", "githubResults.comments"],
-  ["github.review-threads", "githubResults.reviewThreads"],
-  ["github.review-templates", "githubReview.templates"],
-  ["github.review-summary", "githubReview.summary"],
-  ["github.stage-review", "githubReview.draft"],
-  ["github.submit-review", "githubReview.published"],
-  ["github.reply-to-review-comment", "githubReview.replyPublished"],
+/** Reads whose label is the change catalog's own entry of the same name. */
+const CHANGE_READS = [
+  "issue",
+  "search-issues",
+  "search-pulls",
+  "search-code",
+  "branches",
+  "commits",
+] as const;
+const RESULT_READS: Readonly<Record<string, WidgetMessageKey>> = {
+  "github.pull-request": "githubResults.pullRequest",
+  "github.pull-requests": "githubResults.pullRequests",
+  "github.review-queue": "githubResults.reviewQueue",
+  "github.pull-request-diff": "githubResults.diff",
+  "github.pull-request-commits": "githubResults.commits",
+  "github.pull-request-files": "githubResults.files",
+  "github.content": "githubResults.content",
+  "github.compare": "githubResults.compare",
+  "github.check-runs": "githubResults.checks",
+  "github.commit-status": "githubResults.statuses",
+  "github.reviews": "githubResults.reviews",
+  "github.pending-review": "githubResults.pendingReview",
+  "github.review-comments": "githubResults.reviewComments",
+  "github.issue-comments": "githubResults.comments",
+  "github.review-threads": "githubResults.reviewThreads",
+  "github.review-templates": "githubReview.templates",
+  "github.review-summary": "githubReview.summary",
+  "github.stage-review": "githubReview.draft",
+  "github.submit-review": "githubReview.published",
+  "github.reply-to-review-comment": "githubReview.replyPublished",
+};
+const OPERATIONS: ReadonlyMap<string, WidgetMessageKey> = new Map([
+  ...CHANGE_READS.map((name) => [`github.${name}`, `githubChange.${name}` as const] as const),
+  ...Object.entries(RESULT_READS),
 ]);
 
 const OPERATION_BY_ALIAS = new Map(

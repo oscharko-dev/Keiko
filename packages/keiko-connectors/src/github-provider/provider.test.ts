@@ -626,7 +626,7 @@ describe("GitHub search across the active Pod", () => {
       activity: f.activity,
       request: f.request,
       reserveSearch: createGitHubSearchWindow(),
-      maxTextBytes: () => 4000,
+      maxTextBytes: (): number => 4000,
     };
     const chat = createGitHubReadProvider(options);
     const coding = createGitHubReadProvider(options);
