@@ -534,8 +534,10 @@ the embedder.
 `scripts/testing/memory-lab/scenarios-next/` holds two tiny demonstration scenarios of these abilities
 (`seed-needs-two-en`, `seed-earlier-value-en`), run offline by `memory-lab-seed-offline.test.mjs`
 (`--scenarios scripts/testing/memory-lab/scenarios-next`), and the 26 scenarios of the next corpus,
-described below. The curated sets in `scenarios/` and `scenarios-explicit/` are unchanged, and a new
-family belongs in a directory of its own until it is adopted into a baseline.
+described below. The curated set in `scenarios/` is the same 21 scenarios with one edit: #4481
+(`70097fbf6` on `dev`) changed the `terms` of the probe `related` in `reversal-spaces-en.json`, which
+moved the loaded set digest from `becde3ec6f30…` to `96ab5aeedefef264…`. `scenarios-explicit/` is
+unchanged. A new family belongs in a directory of its own until it is adopted into a baseline.
 
 `scenarios-explicit/` holds 13 scenarios of the explicit memory commands in German and English. They
 cover "Merke dir bitte" storing only the stated fact, a declined "Merke dir nicht", the same
@@ -1176,8 +1178,10 @@ node scripts/testing/memory-lab/rhythm.mjs headroom [--max-cpu 70] [--max-memory
 `--model` of `compare` is only a label in the output (default `unnamed`). `--date` of `ledger`
 defaults to today, and `--doc` to `docs/qa/memoria-viva-lab.md`. The `--pairs` file is a JSON array of
 `{model, part, baseline, candidate}`: `model` is a label for people, `part` is `development` or
-`holdout`, and `baseline` and `candidate` are run directories. Only a `holdout` pair counts toward
-the progress rule.
+`holdout`, and `baseline` and `candidate` are run directories; any other `part` is refused. Only a
+`holdout` pair can supply the improvement the rule asks for. A `development` pair is still judged for
+everything that can deny progress: a hard counter above zero, a metric worsened beyond the noise
+band, an unknown noise band, failed units and a metric below its target.
 
 `compare` prints every metric's before, after and its relation to the noise band (the half range
 across the repetitions of both runs, which needs at least **three** repetitions in each run: the half
@@ -1249,7 +1253,11 @@ the loop and its rule, not a product improvement.
 
 ## Trend ledger
 
-One row per measured run; raw results stay outside the repository.
+One row per measured run; raw results stay outside the repository. The corpus digests
+`becde3ec6f30` (rows of 2026-11-11 to 2026-11-19) and `96ab5aeedefef264…` (the curated set today, as
+`controls/README.md` records it) name the same 21 scenarios before and after the one-line edit of
+`reversal-spaces-en.json` in #4481; `becde3ec6f30` can be recomputed only from a tree before
+`70097fbf6`.
 
 <!-- memory-lab-ledger:start -->
 

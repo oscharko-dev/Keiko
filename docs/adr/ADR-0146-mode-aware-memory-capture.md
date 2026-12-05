@@ -107,8 +107,11 @@ step 3: it keeps the monotonic mode rule (`memoryUnattendedAcceptanceAllowed`), 
 operator restriction: when an operator configured the Memory/Coding deployment ceiling to
 `governed-assist` (the `codingRuntimeDeploymentCeiling` option or `KEIKO_CODING_DEPLOYMENT_CEILING`;
 an invalid configured value also resolves to `governed-assist`), routine facts are held `proposed`
-for review (`memoryOperatorRestrictsAcceptance`). The absent default ceiling restricts nothing. A
-`proposed` record is excluded from retrieval, which reads only `accepted` memories.
+for review (`memoryOperatorRestrictsAcceptance`). The ceiling answers two different questions here.
+For the mode (D1), nothing configured means `governed-assist`. For the hold on routine private
+facts, only a ceiling an operator actually configured counts: the absent default holds nothing, so a
+default installation resolves the mode to `governed-assist` and still accepts routine private facts
+at once. A `proposed` record is excluded from retrieval, which reads only `accepted` memories.
 
 A correction of a known learned fact is a candidate too: it replaces the older fact through the
 governed supersession in one transaction (`applyLearnedSupersession`), in every mode.
@@ -561,7 +564,8 @@ bodies or user text.
   `accepted` distinction, now driven by the operator restriction and the confidence gate rather than
   by the selected mode.
 - Legacy callers that omit `ConversationMemoryRequestWire.mode` are byte-identical to the original
-  #2546 behavior: the server-owned deployment ceiling remains the effective capture mode.
+  #2546 behavior: the server-owned Memory deployment ceiling (D1) remains the effective capture
+  mode.
 - No new capture path, promotion mechanism, mode ordering, or memory-local autonomy model is
   introduced. The additive wire field and policy route reuse the existing request, store, and
   canonical clamp seams.
@@ -572,10 +576,11 @@ bodies or user text.
   without a review step; this is the owner decision of 2026-11-07 and a real behavior change for
   users who relied on review. Confidential content (email address, phone-shaped number, "private:"
   marker) is refused instead of proposed, which costs some recall on purpose.
-- The requested mode is surface-selected, but the effective mode is still capped by the
-  coding-runtime deployment ceiling. A user can therefore persist Full access while the effective
-  mode remains narrower; the policy response exposes both values so this is observable rather than
-  a silent widening.
+- The requested mode is surface-selected, but the effective mode is still capped by the Memory
+  deployment ceiling (D1), which is separate from Coding's all-mode availability and is
+  `governed-assist` in a default installation. A user can therefore persist Full access while the
+  effective mode remains narrower; the policy response exposes both values so this is observable
+  rather than a silent widening.
 - Routing `accepted` through `planMemoryMaintenance` means a mode-eligible candidate can still land
   as `proposed` if its confidence is below `promoteStrength`; this is correct per D4 but is a subtler
   outcome than "every routine fact is accepted," and must be documented for support/triage.

@@ -6,10 +6,11 @@ has a scope: `user`, `workspace`, `project`, `workflow` or `global`. In Chat, a 
 states about themself goes to the `user` scope. A fact they state about their team or project goes
 to the `project` scope.
 
-Memory is off until the person switches it on for a chat. The switch lives in
-`packages/keiko-ui/src/app/components/desktop/hooks/memorySettings.ts` (default `enabled: false`)
-and is the brain button in `ChatWindow`. The UI keeps it in memory only, so it is not saved with
-the chat.
+Memory is off for a new chat window until the person switches it on. The switch is the brain button
+in `ChatWindow` (`packages/keiko-ui/src/app/components/desktop/hooks/memorySettings.ts`, default
+`enabled: false`). Its state is saved per chat window in the desktop layout (`memoryEnabled` in the
+workspace snapshot, `hooks/workspace-persistence.ts`), so it comes back after a reload. It is not
+saved in the chat record and not in the vault.
 
 This page follows one fact from the person's message to the next answer. It points to the code and
 to the pages that hold the detail.
@@ -61,18 +62,27 @@ never learned. See [memoria-viva-learning-passes.md](memoria-viva-learning-passe
 
 ### 3. The model proposes, deterministic checks decide
 
-For each marked turn the learner model returns a few facts, each with its verbatim evidence, a
-subject (`self` or `team`), a type and a relation to the facts already known
-(`memory-salience.ts`, `keiko-memory-capture/src/salience.ts`). Code then checks the person's own
-words:
+For each marked turn the learner model receives the person's message and the assistant's answer as
+context. Two more inputs go with them under conditions: the person's immediately preceding message,
+when that message was written with memory on and the current one opens with a pronoun that points
+back to it (`mayResolvePreviousTurn`); and the bodies of up to 8 stored facts most similar to the
+message, taken from `accepted` and `proposed` records with sensitivity `public`
+(`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
+the chat's.
+
+The learner returns a few facts, each with its verbatim evidence, a subject (`self` or `team`), a
+type and a relation to the facts already known (`memory-salience.ts`,
+`keiko-memory-capture/src/salience.ts`). Code then checks the person's own words:
 
 - `fact-admission.ts` admits a fact only if its evidence is verbatim, one clause, and states
   something the person says about themself or their team. Otherwise it drops the fact with a
   closed reason, for example `question`, `request`, `quoted`, `hypothetical`, `third-party`,
   `not-entailed` or `personal-identifier` (`FACT_DROP_REASONS`).
 - `fact-relation.ts` decides whether a fact is `new`, confirms a stored fact, or supersedes one.
-  A model label alone never replaces a fact; the code must confirm the change. A fact the person
-  stated outright is never replaced by a learned one.
+  A model label alone never replaces a fact; the code must confirm the change. Only a learned fact
+  in the `user` scope gives way to a newer learned fact. A fact the person stated outright, and
+  every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
+  replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
 When in doubt, Keiko stores less.
 
@@ -84,8 +94,10 @@ Refused in every mode (`memory-capture-policy.ts`, `capture-safety.ts`):
 - text that matches the keyword lists of the denied categories health data and identifiable third
   parties;
 - any fact with sensitivity `confidential` (`isPersistableMemoryCandidate`), which means a marker
-  word such as "vertraulich" or "private:", an email address, a phone-shaped number or an IBAN
-  pattern in the sentence.
+  word such as "vertraulich" or "private:", an email address, a phone-shaped number, a German IBAN
+  or a labelled German tax id in the sentence (`classifySensitivity`). An IBAN of another country
+  or a labelled customer number is recognised only on the learned path
+  (`looksLikePersonalIdentifier`).
 
 These gates are patterns, not an understanding of the content, and the two paths differ. The learned
 path also drops statements about other people and personal identifiers by deterministic checks
@@ -108,8 +120,13 @@ approval) and Ask for approval when nothing is configured (`deps.ts`, `memoryDep
 window and defaults to Ask for approval. [ADR-0146](../adr/ADR-0146-mode-aware-memory-capture.md)
 describes the rule.
 
-The person's earlier "forget" can also refuse a fact: a forgotten fact is not learned again, and
-with an embedding model not even in other words (`memory-suppression.ts`). A proposal the person
+The person's earlier "forget" can also refuse a fact (`memory-suppression.ts`). In the same words a
+forgotten fact is not learned again while its tombstone exists in that scope. In other words it is
+refused only when three things hold: the tombstone carries an embedding (the fact was forgotten
+while an embedding model was configured), the new fact can be embedded with a comparable model, and
+the similarity reaches the configured threshold. A tombstone written without an embedding model has
+no vector and matches no paraphrase, also when a model is configured later. An operator's retention
+policy can purge tombstones; after that the fact can be learned again. A proposal the person
 rejected is not learned again either.
 
 ### 5. The vault
@@ -135,19 +152,27 @@ Every record has a status. The allowed moves are in `MEMORY_STATUS_TRANSITIONS`.
 
 A newer fact that replaces an older one inserts the new record, marks the old one `superseded`,
 closes its validity window and adds a `supersedes` edge, all in one transaction
-(`memory-learned-facts.ts`). The old record stays as history. Only a learned fact is replaced this
-way; if the mode needs approval, the new fact waits as a correction and the old fact stays in
-force.
+(`memory-learned-facts.ts`). The old record stays as history. Only a learned `user`-scope fact is
+replaced this way (the rule in step 3); if the mode needs approval, the new fact waits as a
+correction and the old fact stays in force.
 
-Forgetting deletes the record. What remains is a tombstone: a keyed hash of the body and a sealed
-embedding, so the same fact is not learned again (`tombstones.ts`, `forgetter-surfaces.ts`).
-A tombstone left by unattended maintenance or retention does not refuse the person's own later
-statement.
+Forgetting deletes the record from the vault. What remains there is a tombstone: a keyed hash of
+the body and, when an embedding model was configured at that moment, a sealed embedding
+(`tombstones.ts`, `forgetter-surfaces.ts`). A tombstone left by unattended maintenance or retention
+does not refuse the person's own later statement.
+
+Forgetting acts on the vault. The chat history is a separate store: the person's own message and the
+answer's text stay there until the chat is deleted. A stored answer from a Knowledge Pod or a
+connected folder keeps no copy of the memories that were sent for it; store versions before schema
+91 kept one, and the upgrade removes it (see
+[conversation-center-privacy.md](../conversation-center-privacy.md)).
 
 When an embedding model is configured, each new fact is embedded and compared with the facts in
-its scope. A near-duplicate (cosine 0.95 or higher) confirms the stored fact instead of adding a
-second one (`insertSalienceMemoryWithNoveltyGate`). Without an embedding model, this step and
-semantic recall are skipped.
+its scope. A near-duplicate confirms the stored fact instead of adding a second one
+(`insertSalienceMemoryWithNoveltyGate`). The threshold is a cosine of 0.95 by default;
+`KEIKO_MEMORY_EMBEDDING_CALIBRATION` can set another one per model. The gate runs for learned facts
+and for the person's own "remember". Without an embedding model, this step and semantic recall are
+skipped.
 
 ### 6. Maintenance
 
@@ -156,14 +181,17 @@ the memory for an answer is chosen (`maybeRunChatAutoMaintenance`). It also runs
 promotes. A pass does four things in order
 (`runMemoryMaintenance` in `memory-maintenance-handlers.ts`):
 
-1. Promotes strong `proposed` records to `accepted`. This runs only in Supervised workspace or
-   Full access.
+1. Promotes `proposed` records to `accepted` when their sensitivity is `public` and their strength
+   reaches 0.45. A `proposed` private record is never promoted by maintenance. This runs only in
+   Supervised workspace or Full access.
 2. Consolidates: links near-duplicates and raises merge or conflict items for review. It changes no
    status itself.
 3. Archives faded `accepted` records, expires faint unreviewed proposals and forgets records whose stated validity has ended, unless they are `accepted`, `archived` or `superseded` (`keiko-memory-governance/src/maintenance.ts`). Strength
    decays with a 45-day half-life. Pinned records are never decayed, archived or forgotten.
-   `superseded` records are not touched.
-4. Applies the operator's retention policy, if one is set.
+   This step does not touch `superseded` records.
+4. Applies the operator's retention policy, if one is set. Retention reaches every status: the age
+   limit applies to all records, and on overflow `superseded` records are evicted first
+   (`memory-retention.ts`).
 
 ### 7. Recall for an answer
 
@@ -223,16 +251,18 @@ The records are body-free: counts, statuses, hashes and closed values, never a f
 | Editor coding context | Yes: `project` scope of the root, at most 8 entries, one source among others (`codingContextProviders.ts`)                                                                        | No                                                   |
 | Workflows             | Bug investigation reads the `project` scope of the workspace root, 2,048 tokens (`bug-investigation/memory.ts`); no other workflow reads memory                                   | No                                                   |
 
-Coding Workbench, the Editor and workflows do not use the standing profile or the relevance floor
-of Chat.
+Coding Workbench, the Editor and workflows do not use the standing profile or Chat's strict
+relevance floor (the shared-word rule). The Editor provider still builds the same retrieval signals,
+including the minimum semantic score of the embedding model.
 
 ## What the person sees and can do
 
 - The per-chat switch and the memory budget, in the chat window.
-- A disclosure on the chat that lists the profile entries and memories used for the latest answer.
+- A disclosure on the chat that lists the profile entries and recalled memories supplied to the
+  model for the latest answer. It shows what was sent, not what the model applied.
 - The MemoriaViva window (`packages/keiko-ui/src/app/memoriaviva`): a filtered list of records, a
   detail view, the Journal, the review queue, consolidation items and the health scan.
-- On a record: accept, reject, correct, pin, unpin, archive, forget and delete
+- On a record: accept, reject, correct, edit, pin, unpin, archive, forget and delete
   (`MemoryActions.tsx`). Unpin removes a fact from the standing profile without forgetting it.
 - The mode (Ask for approval, Supervised workspace, Full access) for memory
   (`MemoryAutonomyControl.tsx`).

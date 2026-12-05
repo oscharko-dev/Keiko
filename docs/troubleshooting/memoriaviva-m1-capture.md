@@ -42,9 +42,11 @@ soon as the learning pass has run. Only an operator who configured the deploymen
 
 **Diagnostic Steps**
 
-1. Memory is off by default and is switched per chat. In the chat, confirm the button reads
-   **Disable MemoriaViva for this chat** (memory is on). If it reads **Enable MemoriaViva for this
-   chat**, capture does not run at all for that turn.
+1. Memory is off by default and is switched per chat. The labels on this page are quoted from the
+   English interface; the German one is named beside them where it differs. In the chat, confirm
+   the button reads **Disable MemoriaViva for this chat** (German: **MemoriaViva für diesen Chat
+   deaktivieren**); memory is then on. If it reads **Enable MemoriaViva for this chat** (German:
+   **MemoriaViva für diesen Chat aktivieren**), capture does not run at all for that turn.
 2. Open the **Journal** and check for a content-free **Refused** row for the turn in question. A
    Refused row (with no body) confirms a hard denial fired — this is expected behavior, not a
    defect; no memory body or denied input is shown, only a plain-language reason (for example
@@ -59,7 +61,9 @@ soon as the learning pass has run. Only an operator who configured the deploymen
    in the Activity Log shows whether a pass ran, was cancelled by new Chat work, or found the model
    unavailable. Voice- and desktop-originated captures are tagged distinctly in the underlying data
    (`voice` vs `conversation-center`). The Journal shows **Surface Conversation** or **Surface Voice**
-   on every row.
+   on every row (German: **Oberfläche Unterhaltung**, **Oberfläche Sprache**). The other Journal
+   labels on this page read in German: **Refused** is **Abgelehnt**, **Forgotten** is **Vergessen**,
+   "Awaiting review" is "Wartet auf Review" and **Keep** is **Behalten**.
 
 **Resolution**
 

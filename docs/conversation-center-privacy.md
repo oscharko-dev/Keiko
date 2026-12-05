@@ -95,9 +95,11 @@ MemoriaViva exposes separate lifecycle controls:
 `keiko memory maintain` runs the bounded maintenance pass of the UI memory
 maintenance route with one difference: it never promotes a proposed memory to
 accepted, because the command cannot read the mode the person selected. It
-archives faded memories, expires faint proposals nobody reviewed, and forgets
-memories whose stated validity has ended, unless they are accepted, archived or
-kept as history. The maintenance route can also promote strong proposed memories
+archives faded memories that are `accepted` (no other status is archived),
+expires faint proposals nobody reviewed, and forgets memories whose stated
+validity has ended, unless they are accepted, archived or kept as history. A
+pinned memory is left alone: the pass never archives, expires or forgets it.
+The maintenance route can also promote strong proposed memories
 when the selected mode allows it. It can also purge tombstones that are older
 than the configured tombstone-retention threshold. Maintenance reports counts
 and review items; it does not print memory bodies.
@@ -150,7 +152,15 @@ model gateway for memory-specific processing:
   model to extract durable facts the person stated. An operator can route this
   call to another configured model with `KEIKO_MEMORY_SALIENCE_MODEL_ID`. This runs in a learning pass
   after the turn, never while the person waits (see
-  [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The call receives the person's text and the assistant's answer. The
+  [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The call receives the person's text and the assistant's answer. Two
+  further inputs go with it. When the message leans on the one before it (a
+  pronoun or a bare correction, `mayResolvePreviousTurn`), the person's
+  preceding message of the same chat is added, if that turn also ran with
+  memory on and the message passes the same safety check. And up to eight facts Keiko already holds are added so the model
+  can tell a correction from a new fact: the bodies of `accepted` and of still
+  `proposed` memories classified `public`, never a non-public one
+  (`gatherKnownFacts`). All of this goes to the model that learns, which is the
+  routed one when `KEIKO_MEMORY_SALIENCE_MODEL_ID` is set. The
   answer is sent as context only and is never a source of facts: only the
   person's own words can become a memory, and each fact must carry evidence
   copied verbatim from the person's text. The same memory capture safety check
