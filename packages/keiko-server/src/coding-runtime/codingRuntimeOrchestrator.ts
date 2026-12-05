@@ -5301,7 +5301,8 @@ export class CodingRuntimeOrchestrator {
         },
       };
     } catch (error) {
-      this.recordProjectMemoryFailure(runId, error);
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
       return undefined;
     }
   }
@@ -5318,14 +5319,10 @@ export class CodingRuntimeOrchestrator {
       context.recordUse();
       return context.text;
     } catch (error) {
-      this.recordProjectMemoryFailure(runId, error);
+      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
       return undefined;
     }
-  }
-
-  private recordProjectMemoryFailure(runId: string, error: unknown): void {
-    recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
-    recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
   }
 
   private async resolveLaunch(

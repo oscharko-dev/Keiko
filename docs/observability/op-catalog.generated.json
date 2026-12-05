@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cf831939be18eb81fd3982ef4b9a216e48136ea2c1e046e96b785029c0f8c10a",
+    "catalogDigest": "bde481533b71b6181bcfa95c1c6da5082d59c8223f7c8f6f739c5e0aabbfcf7d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -11597,7 +11597,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1056",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6086"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6083"
         ]
       },
       {

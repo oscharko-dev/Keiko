@@ -1677,9 +1677,9 @@ describe("CodingRuntimeOrchestrator", () => {
     });
 
     expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
-    expect(firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext).toBe(
-      undefined,
-    );
+    expect(
+      firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext,
+    ).toBeUndefined();
     expectProjectMemoryLog(captured.records, { outcome: "failed", includedMemoryCount: 0 });
     expect(capturedDiag.records).toContainEqual(
       expect.objectContaining({ message: "coding-runtime-project-memory-context-failed" }),
