@@ -5272,6 +5272,7 @@
     "status-read",
     "storage-busy",
     "store-handlers",
+    "store.grounded-memory.purged",
     "store.messages.grounded-preview-citations.read",
     "store.messages.parse-grounded-preview-citations",
     "streamed-byte-estimate",
