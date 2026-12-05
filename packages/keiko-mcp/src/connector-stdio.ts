@@ -27,7 +27,11 @@ import {
   type ConnectorMcpInvocation,
   type ConnectorConfirmation,
 } from "./connector-confirmation.js";
-import { registerConnectorTemplates, type ConnectorTemplates } from "./connector-templates.js";
+import {
+  registerConnectorTemplates,
+  type ConnectorTemplateFailure,
+  type ConnectorTemplates,
+} from "./connector-templates.js";
 import { ConnectorStdioTransport } from "./connector-stdio-transport.js";
 import {
   boundedDescription,
@@ -66,6 +70,11 @@ interface ConnectorStdioOptions {
   readonly writesEnabled: boolean;
   readonly log: ManagedMcpLogPort;
   readonly onProtocolError: () => void;
+  readonly onTemplateFailure?: (
+    correlationId: string,
+    failure: ConnectorTemplateFailure,
+    error: unknown,
+  ) => void;
   readonly assertNoCredential?: (content: string) => void;
   readonly templates?: ConnectorTemplates;
   readonly streams?: { readonly input: Readable; readonly output: Writable };
@@ -83,6 +92,8 @@ interface ConnectorRuntime {
   readonly writesEnabled: boolean;
   readonly sessionId: string;
   readonly protect: (content: string) => void;
+  readonly pendingProviderWork: Set<Promise<void>>;
+  closing: boolean;
 }
 
 function record(
@@ -166,6 +177,32 @@ function waitForResult<T>(run: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+function trackProviderWork(
+  runtime: ConnectorRuntime,
+  run: Promise<unknown>,
+  deadline: AbortSignal,
+): void {
+  const settled = waitForResult(run, deadline).then(
+    (): void => undefined,
+    (): void => undefined,
+  );
+  runtime.pendingProviderWork.add(settled);
+  void settled.then(() => {
+    runtime.pendingProviderWork.delete(settled);
+  });
+}
+
+async function closeWithProviderWork(
+  close: () => Promise<void>,
+  pending: ConnectorRuntime["pendingProviderWork"],
+): Promise<void> {
+  try {
+    await close();
+  } finally {
+    await Promise.all(pending);
+  }
+}
+
 /** A discovered operation must retain the same contract and limits as a directly listed tool. */
 export async function executeConnectorMcpOperation(
   tool: ManagedMcpTool<ConnectorMcpInvocation>,
@@ -183,7 +220,9 @@ export async function executeConnectorMcpOperation(
   try {
     const checked = await waitForResult(validateConnectorMcpArguments(tool, args), signal);
     signal.throwIfAborted();
-    const result = await waitForResult(tool.execute(checked, scoped), signal);
+    const work = tool.execute(checked, scoped);
+    context.trackProviderWork?.(work, deadline);
+    const result = await waitForResult(work, signal);
     const data = await waitForResult(capturedResult(tool, result), signal);
     return { ...result, data };
   } catch (error) {
@@ -211,6 +250,12 @@ interface StdioCall {
   readonly supportsConfirmation: boolean | undefined;
 }
 
+function stdioCorrelation(runtime: ConnectorRuntime, sdk: ServerContext): string {
+  return (
+    confirmationCorrelation(sdk) ?? sha256Hex(JSON.stringify([runtime.sessionId, sdk.mcpReq.id]))
+  );
+}
+
 function invocationFor(
   tool: ConnectorStdioTool,
   args: CatalogJsonObject,
@@ -224,14 +269,16 @@ function invocationFor(
   const scope = {
     signal,
     invocationId: id,
-    correlationId:
-      confirmationCorrelation(call.sdk) ??
-      sha256Hex(JSON.stringify([runtime.sessionId, call.sdk.mcpReq.id])),
-    beforeEffect: (): boolean => !signal.aborted && (runtime.writesEnabled || tool.risk === "read"),
+    correlationId: stdioCorrelation(runtime, call.sdk),
+    beforeEffect: (): boolean =>
+      !signal.aborted && !runtime.closing && (runtime.writesEnabled || tool.risk === "read"),
   };
   return {
     ...scope,
     supportsConfirmation: call.supportsConfirmation === true,
+    trackProviderWork: (work, limit): void => {
+      trackProviderWork(runtime, work, limit);
+    },
     toolDigest: () => digest,
     selectOperation: (canonicalId): void => {
       digest = sha256Hex(canonicalId);
@@ -288,7 +335,10 @@ async function execute(
     const checked = await waitForResult(validateConnectorMcpArguments(tool, args), signal);
     protect(JSON.stringify(checked));
     record(activity, context, "started");
-    const result = await waitForResult(tool.execute(checked, context), signal);
+    if (runtime.closing) throw new ManagedMcpError("aborted");
+    const work = tool.execute(checked, context);
+    trackProviderWork(runtime, work, deadline);
+    const result = await waitForResult(work, signal);
     const structuredContent = await waitForResult(capturedResult(tool, result), signal);
     signal.throwIfAborted();
     protect(JSON.stringify(structuredContent));
@@ -343,6 +393,24 @@ function registerTools(
   }
 }
 
+function registerTemplates(
+  server: McpServer,
+  options: ConnectorStdioOptions,
+  runtime: ConnectorRuntime,
+): void {
+  if (options.templates === undefined) return;
+  registerConnectorTemplates(
+    server,
+    options.templates,
+    runtime.protect,
+    options.onProtocolError,
+    (ctx, failure, error): void => {
+      if (options.onTemplateFailure === undefined) options.onProtocolError();
+      else options.onTemplateFailure(stdioCorrelation(runtime, ctx), failure, error);
+    },
+  );
+}
+
 /** A local connector edge over the same validated declarations as the managed host. */
 export function serveConnectorStdio(options: ConnectorStdioOptions): {
   close: () => Promise<void>;
@@ -354,15 +422,17 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
     registrySha256: sha256Hex(definitionIdentity(tools.map(toolDefinition))),
   };
   const confirmations = createConnectorConfirmations();
-  const runtime = {
+  const runtime: ConnectorRuntime = {
     activity,
     confirmations,
     sessionId: randomUUID(),
     writesEnabled: options.writesEnabled,
     protect: options.assertNoCredential ?? ((): undefined => undefined),
+    pendingProviderWork: new Set(),
+    closing: false,
   };
   const transport = new ConnectorStdioTransport(runtime.protect, options.streams);
-  return serveStdio(
+  const handler = serveStdio(
     ({ era }): McpServer => {
       const server = new McpServer(options.server, {
         instructions: options.instructions,
@@ -372,13 +442,7 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
         inputRequired: { maxRounds: 1 },
       });
       registerTools(server, tools, runtime, era === "legacy", transport);
-      if (options.templates !== undefined)
-        registerConnectorTemplates(
-          server,
-          options.templates,
-          runtime.protect,
-          options.onProtocolError,
-        );
+      registerTemplates(server, options, runtime);
       return server;
     },
     {
@@ -387,4 +451,12 @@ export function serveConnectorStdio(options: ConnectorStdioOptions): {
       onerror: options.onProtocolError,
     },
   );
+  let closed: Promise<void> | undefined;
+  return {
+    close: (): Promise<void> => {
+      runtime.closing = true;
+      closed ??= closeWithProviderWork(() => handler.close(), runtime.pendingProviderWork);
+      return closed;
+    },
+  };
 }

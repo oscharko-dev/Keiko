@@ -52,7 +52,8 @@ requests stay within the explicitly configured repository IDs. Writes start disa
 writes requires both the write profile and the write switch. Jira enforces its template checks
 and requires a protocol confirmation by default. An explicit `unconfirmedWrites` setting in the
 enabled write profile permits unattended Jira writes on clients without forms. The startup
-Activity Log records this setting, and capable clients still prompt. GitHub requires an accepted
+Activity Log records this setting, and capable clients still prompt. After verifying the Jira actor,
+the connector can replay the outcome of an existing key on a client without forms. GitHub requires an accepted
 protocol confirmation for every review or reply. Its request identifies the target, head,
 review kind and exact text. Modern confirmation
 state is signed, bound to the exact invocation and consumed once. Legacy clients use form
@@ -65,6 +66,8 @@ can read and stage the same text and the person can publish it directly in GitHu
 
 Each process acquires the exclusive writer lock for its owner-private state directory and uses
 the existing Activity Log writer. A directory belongs to a single provider database.
+On shutdown the stdio host closes admission and waits for started provider work up to the
+invocation's existing deadline before releasing the journal and writer lock.
 The connector logs closed outcomes, correlation identifiers and action digests. Credentials come
 from references and stay in the governed transport boundary. Tool results, diagnostics, receipts
 and process arguments carry no credential material.

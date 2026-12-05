@@ -2,9 +2,10 @@ import { mkdtempSync, realpathSync, writeFileSync, mkdirSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import * as activityLog from "@oscharko-dev/keiko-activity-log";
-import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
+import { serveConnectorStdio, type ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { field } from "../../../tests/support/jira-managed-remote.js";
 import {
@@ -446,13 +447,39 @@ it("permits a deliberate equivalent create with a fresh key after confirmed succ
   });
 });
 
-it("refuses a Jira write before network access when the client cannot confirm by default", async () => {
+function jiraRequests(remote: ReturnType<typeof fakeJira>): readonly string[] {
+  return vi.mocked(remote.fetchImpl).mock.calls.map(([input, init]) => {
+    const request = new Request(input, init);
+    return `${request.method} ${new URL(request.url).pathname}`;
+  });
+}
+
+it("only verifies the Jira actor before refusing a fresh write for a client without forms", async () => {
   const remote = fakeJira();
-  await jiraWriteFixture(remote, async (compose) => {
+  await jiraWriteFixture(remote, async (compose, state) => {
     expect(
       await createWithKey(await compose(), "standalone-unsupported-default", {}, incapableClient()),
     ).toMatchObject({ outcome: "not-dispatched", reason: "confirmation-unavailable" });
-    expect(remote.fetchImpl).not.toHaveBeenCalled();
+    expect(jiraRequests(remote)).toEqual(["GET /rest/api/2/myself"]);
+    expect(state.db.prepare("SELECT invocation_id FROM chat_tool_mutations").all()).toEqual([]);
+  });
+});
+
+it("replays a lost Jira response after switching to a client without forms", async () => {
+  const remote = fakeJira();
+  await jiraWriteFixture(remote, async (compose) => {
+    const key = "standalone-switch-client";
+    const capable = { ...context(), supportsConfirmation: true };
+    expect(await createWithKey(await compose(), key, {}, capable)).toMatchObject({
+      outcome: "unknown",
+    });
+    vi.mocked(remote.fetchImpl).mockClear();
+    expect(await createWithKey(await compose(), key, {}, incapableClient())).toMatchObject({
+      outcome: "unknown",
+      replayed: true,
+    });
+    expect(jiraRequests(remote)).toEqual(["GET /rest/api/2/myself"]);
+    expect(remote.posts()).toBe(1);
   });
 });
 
@@ -465,6 +492,74 @@ it("allows a client without forms only with the explicit unattended Jira setting
         await createWithKey(await compose(), "standalone-unattended-opt-in", {}, incapableClient()),
       ).toMatchObject({ outcome: "unknown" });
       expect(remote.posts()).toBe(1);
+    },
+    true,
+  );
+});
+
+it("settles a dispatched Jira write before releasing state on stdin shutdown", async () => {
+  let dispatch = (): void => undefined;
+  const dispatched = new Promise<void>((resolve) => {
+    dispatch = resolve;
+  });
+  let respond = (): void => undefined;
+  const response = new Promise<Response>((resolve) => {
+    respond = (): void => {
+      resolve(Response.json({ key: SYNTHETIC_ISSUE.key, id: SYNTHETIC_ISSUE.id }, { status: 201 }));
+    };
+  });
+  const remote = fakeJira(activeActor, () => {
+    dispatch();
+    return response;
+  });
+  await jiraWriteFixture(
+    remote,
+    async (compose, state) => {
+      const app = await compose();
+      const input = new PassThrough();
+      const output = new PassThrough();
+      output.resume();
+      const server = serveConnectorStdio({
+        ...app,
+        log: state.log,
+        writesEnabled: true,
+        server: { name: "jira-shutdown-fixture", version: "1" },
+        streams: { input, output },
+        onProtocolError: vi.fn(),
+      });
+      try {
+        input.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "connector_execute_write",
+              arguments: await jiraCreateArguments(app, "standalone-shutdown-deferred"),
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": { name: "fixture", version: "1" },
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          }) + "\n",
+        );
+        await dispatched;
+        const readPhase = (): unknown =>
+          state.db.prepare("SELECT phase FROM chat_tool_mutations").get();
+        expect(readPhase()).toEqual({ phase: "dispatched" });
+        input.end();
+        const closed = server.close();
+        respond();
+        await closed;
+        expect(readPhase()).toEqual({ phase: "settled" });
+        expect(remote.posts()).toBe(1);
+      } finally {
+        respond();
+        await server.close();
+        input.destroy();
+        output.destroy();
+      }
     },
     true,
   );
@@ -487,7 +582,7 @@ it("preserves uncertainty if the actor or the journal cannot be read after a los
     actor.mockImplementationOnce(() => Response.json({}, { status: 503 }));
     const pending = { outcome: "pending", reason: "unavailable" };
     const restarted = await compose();
-    expect(await createWithKey(restarted, key)).toMatchObject(pending);
+    expect(await createWithKey(restarted, key, {}, incapableClient())).toMatchObject(pending);
     const broken: ConnectorState = {
       ...state,
       journal: (current) => {
@@ -659,26 +754,29 @@ async function createWithKey(
   invocation = context(),
 ): Promise<CatalogJsonObject> {
   const tools = app.provider.tools();
-  const describe = tools.find(({ name }) => name === "connector_describe");
   const write = tools.find(({ name }) => name === "connector_execute_write");
+  if (write === undefined) throw new Error("Missing Jira write executor");
+  return (await write.execute(await jiraCreateArguments(app, writeKey, variants), invocation)).data;
+}
+
+async function jiraCreateArguments(
+  app: ConnectorApplication,
+  writeKey: string,
+  variants: CatalogJsonObject = {},
+): Promise<CatalogJsonObject> {
+  const describe = app.provider.tools().find(({ name }) => name === "connector_describe");
   const descriptor = await describe?.execute({ operation: "keiko.jira.create" }, context());
   const contractDigest = descriptor?.data.contractDigest;
-  if (typeof contractDigest !== "string" || write === undefined)
-    throw new Error("Missing Jira create");
-  return (
-    await write.execute(
-      {
-        operation: "keiko.jira.create",
-        contractDigest,
-        writeKey,
-        arguments: {
-          projectId: "10000",
-          issueTypeId: "3",
-          fields: { summary: SYNTHETIC_TITLE },
-          ...variants,
-        },
-      },
-      invocation,
-    )
-  ).data;
+  if (typeof contractDigest !== "string") throw new Error("Missing Jira create");
+  return {
+    operation: "keiko.jira.create",
+    contractDigest,
+    writeKey,
+    arguments: {
+      projectId: "10000",
+      issueTypeId: "3",
+      fields: { summary: SYNTHETIC_TITLE },
+      ...variants,
+    },
+  };
 }

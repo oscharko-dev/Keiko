@@ -41,7 +41,9 @@ export async function gitHubHttp(
     baseUrl: config.url,
   });
   if (checked.status !== "verified") {
-    recordStandalone(log, "github", setup, "target-admission", "refused");
+    recordStandalone(log, "github", setup, "target-admission", "refused", {
+      targetFailure: checked.reason,
+    });
     throw new InputError(
       "GitHub verification failed. Check the configured GitHub URL, token access and TLS trust.",
     );

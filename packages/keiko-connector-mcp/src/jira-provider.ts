@@ -121,8 +121,6 @@ function journaledJira(
       return jiraMutationToolResult("not-dispatched", "permission-denied");
     if (context.writeKey === undefined)
       return jiraMutationToolResult("not-dispatched", "malformed-payload");
-    if (!config.unconfirmedWrites && context.supportsConfirmation === false)
-      refuseUnsupportedConfirmation(ports.state, context.correlationId);
     const actor = await identity(context).catch(() => undefined);
     if (actor === undefined) return jiraMutationToolResult("pending", "unavailable");
     const guard = ports.state.guardJiraWrite();
@@ -188,8 +186,7 @@ async function executeJiraWrite(
   config: JiraConfig,
   call: ExecuteArguments,
 ): ReturnType<Executor> {
-  const { ports, journal, connection } = write;
-  const [operation, args, context] = call;
+  const { ports, journal } = write;
   const base = jiraExecution(write, intent, call);
   const previous = priorJiraIntent(ports.state, journal, intent, base.recordFailure);
   if (typeof previous !== "string") refuseEarlierEffect(ports.state, intent, previous);
@@ -197,6 +194,19 @@ async function executeJiraWrite(
   if (previous === "conflict") return jiraMutationToolResult("not-dispatched", "conflict");
   if (previous === "replay")
     return executeJournaledJiraMutation({ ...base, beforeMutation: () => false });
+  return executeFreshJiraWrite(write, base, config, call);
+}
+
+async function executeFreshJiraWrite(
+  { ports, connection }: JiraWrite,
+  base: ReturnType<typeof jiraExecution>,
+  config: JiraConfig,
+  call: ExecuteArguments,
+): ReturnType<Executor> {
+  const { intent } = base;
+  const [operation, args, context] = call;
+  if (!config.unconfirmedWrites && context.supportsConfirmation === false)
+    refuseUnsupportedConfirmation(ports.state, context.correlationId);
   const checked = await checkJiraManagedMutation(
     operation,
     args,

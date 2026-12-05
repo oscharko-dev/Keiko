@@ -10,7 +10,7 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import { InputError, loadConfiguration, type CredentialReference } from "./config.js";
 import { connectorCredential } from "./credential.js";
-import { recordStandalone } from "./activity.js";
+import { connectorCauseChain, recordStandalone, type StartupReason } from "./activity.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
 
 export interface ConnectorApplication {
@@ -35,31 +35,67 @@ function diagnostics(message: string): void {
   process.stderr.write(`Keiko connector: ${message}\n`);
 }
 
-function startupGuidance(error: unknown): string {
-  if (error instanceof InputError) return error.guidance;
-  if (error instanceof SafeArtifactFileError && error.kind === "permission-unsafe")
-    return "Limit the configuration and credential files to their owner and try again.";
-  return "Startup failed. Check the configuration and access to its local files.";
+type StartupPhase = "config" | "state" | "credential" | "compose" | "stdio";
+const STARTUP_GUIDANCE: Readonly<Record<StartupReason, string>> = {
+  "config-unreadable": "Choose a readable configuration file.",
+  "config-permission": "Limit the configuration and credential files to their owner and try again.",
+  "config-invalid": "Correct the connector configuration and try again.",
+  "credential-unusable": "Check the credential reference and its permissions.",
+  "state-unavailable": "Check the owner-private state directory and its availability.",
+  "target-verification": "Check the provider URL, credential scope and TLS trust.",
+  internal: "Startup failed. Check the configuration and access to its local files.",
+};
+
+function classifyStartupFailure(phase: StartupPhase, error: unknown): StartupReason {
+  if (phase === "state") return "state-unavailable";
+  if (phase === "credential") return "credential-unusable";
+  if (phase === "compose" && error instanceof InputError) return "target-verification";
+  if (phase !== "config") return "internal";
+  if (error instanceof InputError)
+    return error.kind === "permission" ? "config-permission" : "config-invalid";
+  if (error instanceof SafeArtifactFileError)
+    return error.kind === "permission-unsafe" ? "config-permission" : "config-unreadable";
+  return "internal";
 }
 
 export function reportStartupFailure(
   error: unknown,
   report: (message: string) => void = diagnostics,
+  phase: StartupPhase = "config",
+): StartupReason {
+  const reason = classifyStartupFailure(phase, error);
+  const guidance = error instanceof InputError ? error.guidance : STARTUP_GUIDANCE[reason];
+  report(`${reason}. ${guidance}`);
+  return reason;
+}
+
+function reportShutdownFailure(
+  connector: "jira" | "github",
+  state: ConnectorState,
+  error: unknown,
 ): void {
-  report(startupGuidance(error));
+  recordStandalone(state.log, connector, randomUUID(), "stdio", "failed", {
+    causeChain: connectorCauseChain(error),
+  });
+  diagnostics("Shutdown was incomplete. Check the standalone state directory.");
+  process.exitCode = 1;
 }
 
 function closeWhenDone(
   server: ReturnType<typeof serveConnectorStdio>,
   state: ConnectorState,
+  connector: "jira" | "github",
 ): void {
   let stopping = false;
   const stop = (): void => {
     if (stopping) return;
     stopping = true;
-    void server
-      .close()
-      .then(() => {
+    void Promise.resolve()
+      .then(() => server.close())
+      .catch((error: unknown) => {
+        reportShutdownFailure(connector, state, error);
+      })
+      .finally(() => {
         state.close();
       })
       .catch(() => {
@@ -73,6 +109,35 @@ function closeWhenDone(
   process.stdin.once("close", stop);
 }
 
+function startStdio(
+  connector: "jira" | "github",
+  config: Configuration,
+  { state: { log }, credential }: ApplicationPorts,
+  app: ConnectorApplication,
+): ReturnType<typeof serveConnectorStdio> {
+  return serveConnectorStdio({
+    ...app,
+    log,
+    server: { name: `keiko-${connector}`, version: KEIKO_PRODUCT_VERSION },
+    writesEnabled: config.writesEnabled,
+    assertNoCredential: credential.assertNoCredential,
+    onProtocolError: () => {
+      recordStandalone(log, connector, randomUUID(), "stdio", "failed");
+      diagnostics("A protocol exchange failed. Check the client revision and the Activity Log.");
+    },
+    onTemplateFailure: (id, failure, error) => {
+      recordStandalone(
+        log,
+        connector,
+        id,
+        "template",
+        failure === "credential-floor" ? "refused" : "failed",
+        { templateFailure: failure, causeChain: connectorCauseChain(error) },
+      );
+    },
+  });
+}
+
 export async function runConnector<Config extends Configuration>(
   connector: "jira" | "github",
   parse: (value: unknown, base: string) => Config,
@@ -83,24 +148,20 @@ export async function runConnector<Config extends Configuration>(
 ): Promise<void> {
   let state: ConnectorState | undefined;
   const startup = randomUUID();
+  let phase: StartupPhase = "config";
   try {
     const config = loadConfiguration(process.argv.slice(2), parse);
+    phase = "state";
     state = openConnectorState(config.stateDirectory, connector);
     const log = state.log;
+    phase = "credential";
     const credential = connectorCredential(config.credential, log);
     credential.assertNoCredential(JSON.stringify(config));
-    const app = await compose(config, { state, credential });
-    const server = serveConnectorStdio({
-      ...app,
-      log,
-      server: { name: `keiko-${connector}`, version: KEIKO_PRODUCT_VERSION },
-      writesEnabled: config.writesEnabled,
-      assertNoCredential: credential.assertNoCredential,
-      onProtocolError: () => {
-        recordStandalone(log, connector, randomUUID(), "stdio", "failed");
-        diagnostics("A protocol exchange failed. Check the client revision and the Activity Log.");
-      },
-    });
+    const ports = { state, credential };
+    phase = "compose";
+    const app = await compose(config, ports);
+    phase = "stdio";
+    const server = startStdio(connector, config, ports, app);
     const { unconfirmedWrites } = config;
     recordStandalone(
       log,
@@ -110,13 +171,16 @@ export async function runConnector<Config extends Configuration>(
       "ready",
       unconfirmedWrites === undefined ? undefined : { unconfirmedWrites },
     );
-    closeWhenDone(server, state);
+    closeWhenDone(server, state, connector);
   } catch (error) {
+    const startupReason = reportStartupFailure(error, diagnostics, phase);
     if (state !== undefined) {
-      recordStandalone(state.log, connector, startup, "startup", "failed");
+      recordStandalone(state.log, connector, startup, "startup", "failed", {
+        startupReason,
+        causeChain: connectorCauseChain(error),
+      });
       state.close();
     }
-    reportStartupFailure(error);
     process.exitCode = 1;
   }
 }

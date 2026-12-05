@@ -6,7 +6,11 @@ export {
   type ConnectorStdioTool,
 } from "./connector-stdio.js";
 export type { ConnectorConfirmation, ConnectorMcpInvocation } from "./connector-confirmation.js";
-export type { ConnectorTemplate, ConnectorTemplates } from "./connector-templates.js";
+export type {
+  ConnectorTemplate,
+  ConnectorTemplateFailure,
+  ConnectorTemplates,
+} from "./connector-templates.js";
 export { ManagedMcpError, MANAGED_MCP_TOOLS_MAX, noEffectError } from "./definitions.js";
 export { connectExternalMcp, MCP_EXTERNAL_CALL_MAX_MS } from "./external-client.js";
 export { supportsOwnedMcpStdio, assertMcpNativeStdioOwner } from "./owned-stdio.js";

@@ -29,12 +29,14 @@ export async function runJiraMaintenance(
     return 1;
   }
   const correlationId = randomUUID();
+  let openingState = false;
   try {
     const config = loadConfiguration(args, jiraConfig);
     if (!(await terminal.confirm(attemptDigest))) {
       terminal.report("Verification cancelled.");
       return 1;
     }
+    openingState = true;
     const state = openConnectorState(config.stateDirectory, "jira");
     try {
       const outcome = recordJiraNoEffect(state, config.stateDirectory, attemptDigest);
@@ -54,7 +56,7 @@ export async function runJiraMaintenance(
       state.close();
     }
   } catch (error) {
-    reportStartupFailure(error, terminal.report);
+    reportStartupFailure(error, terminal.report, openingState ? "state" : "config");
     return 1;
   }
 }

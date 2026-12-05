@@ -40,7 +40,10 @@ export interface GitHubConfig extends Configuration {
 }
 
 export class InputError extends Error {
-  public constructor(public readonly guidance: string) {
+  public constructor(
+    public readonly guidance: string,
+    public readonly kind: "invalid" | "permission" = "invalid",
+  ) {
     super(guidance);
   }
 }
@@ -225,7 +228,10 @@ export function readPrivateFile(
         facts === undefined ||
         windowsOwnerPrivateVerdict(facts, principal, opened, "none").kind !== "owner-private"
       )
-        throw new InputError(`Limit access to the ${purpose} file to its owner and try again.`);
+        throw new InputError(
+          `Limit access to the ${purpose} file to its owner and try again.`,
+          "permission",
+        );
     }
     return readBoundedFile(descriptor, limit);
   } finally {

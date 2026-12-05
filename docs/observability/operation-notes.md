@@ -1560,6 +1560,9 @@ Settings write is recorded through the routine diagnostic channel with code
 
 `connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio
 startup, target admission, credential-floor failures, provider operations and template loading.
+The startup phase records the Jira unattended-write setting and uses a closed reason for
+failures. The template phase distinguishes source unavailability, credential-floor refusals
+and caller aborts by request correlation. Their cause chains carry only error classes.
 Mutation records carry the action digest, journal transition and settled outcome. The
 standalone journal requires a durable Activity Log receipt for preparation and dispatch.
 An unavailable or filtered receipt rolls back the admission transaction before transport.

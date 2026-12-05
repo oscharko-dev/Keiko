@@ -20,6 +20,12 @@ export interface ConnectorTemplate {
 }
 
 export type ConnectorTemplates = (signal: AbortSignal) => Promise<readonly ConnectorTemplate[]>;
+export type ConnectorTemplateFailure = "source-unavailable" | "credential-floor" | "aborted";
+type ReportTemplateFailure = (
+  context: ServerContext,
+  failure: ConnectorTemplateFailure,
+  error: unknown,
+) => void;
 
 const DESCRIPTION = "Connector template for a person-selected review or issue.";
 const INTRODUCTION =
@@ -48,15 +54,20 @@ function skillUri(template: ConnectorTemplate): string {
 function view(
   source: ConnectorTemplates,
   protect: (text: string) => void,
-  onProtocolError: () => void,
+  reportTemplateFailure: ReportTemplateFailure,
 ): (ctx: ServerContext) => Promise<readonly ConnectorTemplate[]> {
   return async (ctx) => {
+    const { signal } = ctx.mcpReq;
+    let failure: ConnectorTemplateFailure = "source-unavailable";
     try {
-      const templates = await source(ctx.mcpReq.signal);
+      signal.throwIfAborted();
+      const templates = await source(signal);
+      signal.throwIfAborted();
+      failure = "credential-floor";
       for (const template of templates) protect(JSON.stringify(template));
       return templates;
-    } catch {
-      onProtocolError();
+    } catch (error) {
+      reportTemplateFailure(ctx, signal.aborted ? "aborted" : failure, error);
       throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
         "Template sources are unavailable. Check the connector configuration and Activity Log.",
@@ -86,8 +97,9 @@ export function registerConnectorTemplates(
   source: ConnectorTemplates,
   protect: (text: string) => void,
   onProtocolError: () => void,
+  report: ReportTemplateFailure,
 ): void {
-  const load = view(source, protect, onProtocolError);
+  const load = view(source, protect, report);
   server.server.registerCapabilities({ prompts: {} });
   server.server.setRequestHandler("prompts/list", async (_params, ctx) => ({
     prompts: (await load(ctx)).map((template) => ({

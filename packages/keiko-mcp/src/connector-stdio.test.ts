@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import { expect, it, vi, type Mock } from "vitest";
 import type {
   CanonicalToolId,
@@ -36,6 +37,7 @@ const descriptor: ToolDescriptor = {
 };
 
 type ToolHandler = ManagedMcpTool<ConnectorMcpInvocation>["execute"];
+type TemplateReporter = NonNullable<Parameters<typeof serveConnectorStdio>[0]["onTemplateFailure"]>;
 interface Fixture {
   readonly execute: Mock<ToolHandler>;
   readonly write: Mock<ToolHandler>;
@@ -51,6 +53,7 @@ interface Fixture {
   next(): Promise<unknown>;
   reply(id: number, result: object): void;
   initialized(): void;
+  endInput(): void;
   close(): Promise<void>;
 }
 
@@ -60,6 +63,7 @@ function fixture(
   readHandler?: ToolHandler,
   templates?: ConnectorTemplates,
   assertNoCredential?: (content: string) => void,
+  onTemplateFailure?: TemplateReporter,
 ): Fixture {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -102,6 +106,7 @@ function fixture(
     streams: { input, output },
     ...(templates === undefined ? {} : { templates }),
     ...(assertNoCredential === undefined ? {} : { assertNoCredential }),
+    ...(onTemplateFailure === undefined ? {} : { onTemplateFailure }),
   });
   let id = 0;
   const send = (method: string, params: object, version?: string, capabilities = {}): number => {
@@ -148,6 +153,9 @@ function fixture(
     },
     initialized(): void {
       input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+    },
+    endInput(): void {
+      input.end();
     },
     async close(): Promise<void> {
       await server.close();
@@ -316,6 +324,49 @@ const WRITE = { name: "fixture_write", arguments: { key: "SYN-1" } };
 const CONFIRM_CAPABILITY = { elicitation: { form: {} } };
 const ACCEPT = { action: "accept", content: { approve: true } };
 
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let settle = (): void => undefined;
+  const promise = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  return {
+    promise,
+    resolve: (): void => {
+      settle();
+    },
+  };
+}
+
+it("waits for the write provider to settle before stdio shutdown completes", async () => {
+  const started = deferred();
+  const ready = deferred();
+  const settle = vi.fn();
+  const f = fixture(true, async (): ReturnType<ToolHandler> => {
+    started.resolve();
+    await ready.promise;
+    settle();
+    return { data: { key: "SYN-1" } };
+  });
+  try {
+    await negotiate(f, modern);
+    f.send("tools/call", WRITE, modern);
+    await started.promise;
+    const closed = vi.fn();
+    f.endInput();
+    const close = f.close().then(() => {
+      closed();
+    });
+    await setImmediate();
+    expect(closed).not.toHaveBeenCalled();
+    ready.resolve();
+    await close;
+    expect(settle).toHaveBeenCalledBefore(closed);
+  } finally {
+    ready.resolve();
+    await f.close();
+  }
+});
+
 it("keeps a credential-shaped fixture out of SDK errors before the tool callback", async () => {
   const marker = "known-synthetic-credential";
   const f = fixture(false, undefined, undefined, undefined, (content) => {
@@ -378,6 +429,75 @@ it("reports an unavailable template source and rejects unknown prompts", async (
       error: { code: -32602, message: "Choose a template returned by prompts/list." },
     });
     expect(f.write).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it("reports template source and credential failures with the request correlation", async () => {
+  const unavailable = new TypeError("Synthetic source fault");
+  const refused = new Error("Synthetic credential floor");
+  const load = vi.fn<ConnectorTemplates>();
+  const report = vi.fn<TemplateReporter>();
+  const f = fixture(
+    false,
+    undefined,
+    undefined,
+    load,
+    (content) => {
+      if (content.includes("fixture-template-credential")) throw refused;
+    },
+    report,
+  );
+  try {
+    await negotiate(f, modern);
+    load.mockRejectedValueOnce(unavailable);
+    await f.request("prompts/list", {}, modern);
+    load.mockResolvedValueOnce([
+      { identity: "fixture", title: "Synthetic policy", markdown: "fixture-template-credential" },
+    ]);
+    const response = await f.request("prompts/list", {}, modern);
+    expect(report.mock.calls).toEqual([
+      [expect.stringMatching(/^[a-f0-9]{64}$/u) as unknown, "source-unavailable", unavailable],
+      [expect.stringMatching(/^[a-f0-9]{64}$/u) as unknown, "credential-floor", refused],
+    ]);
+    expect(JSON.stringify(response)).not.toContain("fixture-template-credential");
+  } finally {
+    await f.close();
+  }
+});
+
+it("distinguishes a caller disconnect from a template source failure", async () => {
+  const entered = deferred();
+  const reported = deferred();
+  const report = vi.fn<TemplateReporter>();
+  const load: ConnectorTemplates = (signal) => {
+    entered.resolve();
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener(
+        "abort",
+        () => {
+          reject(new Error("Synthetic caller disconnect", { cause: signal.reason }));
+        },
+        { once: true },
+      );
+    });
+  };
+  const f = fixture(false, undefined, undefined, load, undefined, (id, failure, error) => {
+    report(id, failure, error);
+    reported.resolve();
+  });
+  try {
+    await negotiate(f, modern);
+    f.send("prompts/list", {}, modern);
+    await entered.promise;
+    f.endInput();
+    await reported.promise;
+    expect(report).toHaveBeenCalledWith(
+      expect.stringMatching(/^[a-f0-9]{64}$/u),
+      "aborted",
+      expect.anything(),
+    );
   } finally {
     await f.close();
   }

@@ -37,9 +37,15 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["connector.standalone.lifecycle"],
     requiredReplayProofIds: [],
     requiredResourceOperations: ["connector.standalone.lifecycle"],
-    requiredEvidenceClasses: ["closed-enum", "completeness-state", "digest", "loss-state"],
+    requiredEvidenceClasses: [
+      "closed-enum",
+      "completeness-state",
+      "digest",
+      "error-kind",
+      "loss-state",
+    ],
     requiredFrameOperations: [],
-    requiredCauseOperations: [],
+    requiredCauseOperations: ["connector.standalone.lifecycle"],
   },
   {
     contractKind: "activity-log-failure-class",

@@ -1,15 +1,20 @@
 import {
   appendDurableServerLogBatch,
+  causeChain,
+  contentFreeErrorClass,
   persistActivityLogEvents,
   resolveServerLogThreshold,
   type ServerLogEvent,
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
+import type { ConnectorTemplateFailure } from "@oscharko-dev/keiko-mcp";
 import type { RecordConnectorMutation } from "@oscharko-dev/keiko-connector-runtime/journal";
+import { GITHUB_CONNECTION_FAILURE_REASONS } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   activityLogEvent,
   defineActivityLogOperation,
   recordActivityLogLoss,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 type Connector = "jira" | "github";
@@ -32,6 +37,7 @@ const TARGET_FAILURES = [
   "http-response",
   "response-too-large",
   "invalid-identity",
+  ...GITHUB_CONNECTION_FAILURE_REASONS,
 ] as const;
 export type TargetFailure = (typeof TARGET_FAILURES)[number];
 const LIFECYCLE_OUTCOMES = ["ready", "not-dispatched", "refused", "failed"] as const;
@@ -65,6 +71,39 @@ interface JournalEvidence {
   readonly actionDigest: string;
 }
 const RECONCILIATION_STEPS = ["verified-no-effect", "released"] as const;
+const STARTUP_REASONS = [
+  "config-unreadable",
+  "config-permission",
+  "config-invalid",
+  "credential-unusable",
+  "state-unavailable",
+  "target-verification",
+  "internal",
+] as const;
+export type StartupReason = (typeof STARTUP_REASONS)[number];
+const TEMPLATE_FAILURES: readonly ConnectorTemplateFailure[] = [
+  "source-unavailable",
+  "credential-floor",
+  "aborted",
+];
+const STARTUP_ERROR_KINDS = {
+  "config-unreadable": "unavailable",
+  "config-permission": "permission-denied",
+  "config-invalid": "invalid-request",
+  "credential-unusable": "permission-denied",
+  "state-unavailable": "unavailable",
+  "target-verification": "unavailable",
+  internal: "internal",
+} as const;
+interface FailureEvidence {
+  readonly causeChain: readonly string[];
+  readonly startupReason?: StartupReason;
+  readonly templateFailure?: ConnectorTemplateFailure;
+}
+
+export function connectorCauseChain(error: unknown): readonly string[] {
+  return [contentFreeErrorClass(error), ...causeChain(error, 4)];
+}
 export interface JiraResolutionReceipt {
   readonly actionDigest: string;
   readonly attemptDigest: string;
@@ -73,6 +112,7 @@ export interface JiraResolutionReceipt {
 type ReconciliationStep = (typeof RECONCILIATION_STEPS)[number];
 type StandaloneEvidence =
   | JournalEvidence
+  | FailureEvidence
   | { readonly unconfirmedWrites: boolean }
   | {
       readonly actionDigest?: string;
@@ -96,6 +136,25 @@ const STANDALONE = defineActivityLogOperation({
     },
     phase: { type: "string", dataClass: "closed-enum", required: true, values: PHASES },
     unconfirmedWrites: { type: "boolean", dataClass: "closed-enum", required: false },
+    startupReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: STARTUP_REASONS,
+    },
+    templateFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: TEMPLATE_FAILURES,
+    },
+    causeChain: {
+      type: "string-array",
+      dataClass: "error-kind",
+      required: false,
+      maxLength: 128,
+      maxItems: 5,
+    },
     outcome: {
       type: "string",
       dataClass: "closed-enum",
@@ -146,11 +205,24 @@ function standaloneEvent(
   outcome: Outcome,
   evidence?: StandaloneEvidence,
 ): ServerLogEvent {
+  const lifecycle = LIFECYCLE_LOGGING[outcome];
+  const errorKind = failureKind(lifecycle, evidence);
   return activityLogEvent(
     STANDALONE,
-    { correlationId, ...LIFECYCLE_LOGGING[outcome] },
+    { correlationId, level: lifecycle.level, ...(errorKind === undefined ? {} : { errorKind }) },
     { connector, phase, outcome, ...evidence, completeness: "complete", loss: "none" },
   );
+}
+
+function failureKind(
+  lifecycle: (typeof LIFECYCLE_LOGGING)[Outcome],
+  evidence: StandaloneEvidence | undefined,
+): ActivityLogErrorKind | undefined {
+  if (evidence !== undefined && "causeChain" in evidence) {
+    if (evidence.startupReason !== undefined) return STARTUP_ERROR_KINDS[evidence.startupReason];
+    if (evidence.templateFailure === "aborted") return "cancelled";
+  }
+  return "errorKind" in lifecycle ? lifecycle.errorKind : undefined;
 }
 
 export function recordStandalone(

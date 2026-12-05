@@ -53,6 +53,9 @@ If the server uses a private certificate authority, set `caBundle` to the truste
 
 Pass only the configuration file path to the command. Here is a Claude Code stdio entry.
 Use the same command and arguments in any local client that supports stdio.
+Keep the configuration file readable only by your OS account. On macOS, use file mode
+`0600`. On Windows, restrict the file's ACL to its owner. Startup failures report a reason
+and guidance on stderr. The Activity Log records the same reason once the state directory opens.
 
 ```json
 {
@@ -86,6 +89,8 @@ same headings, facts and provenance as Keiko. Prompts and the MCP skills extensi
 templates for clients that support them. The discovery tools and explicit template name also
 work in clients without those features. If the catalog refresh exceeds its deadline, the client
 gets a retryable template-source error and the Activity Log records the refusal.
+The Activity Log distinguishes an unavailable source, a credential-floor refusal and an aborted
+request without retaining the template text.
 
 Jira lists its tools when the instance is temporarily unreachable. Staging and writing require
 verification of the Jira account. If verification fails, check the connection, credential and TLS
@@ -105,6 +110,8 @@ confirmation by default. To allow unattended Jira writes from a client without f
 Activity Log records this setting. A client with forms still asks for confirmation, and Jira
 enforces its template rules on every client. Give each new Jira write a unique `writeKey` in the
 write executor call and keep it for retries. Reusing the key with changed arguments is refused.
+Jira verifies the actor and returns the original outcome for a matching key even if the client
+cannot display a confirmation. This lookup sends no Jira mutation.
 When a write result is uncertain, check the native record in Jira or GitHub. The journal
 survives restarts and blocks another attempt at the same uncertain effect, even when two
 different Jira arguments produce the same primary request. If Jira account verification or

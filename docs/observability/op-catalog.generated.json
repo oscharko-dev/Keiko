@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "749e82d3ac96bfccad6a793397dff05cc5f42af709cae71eacc36ce2c5481dbd",
+    "catalogDigest": "e54f7f398f2681624039e8413284b0ab06399f9166bcede197d122bcd7cb8b60",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21640,6 +21640,33 @@
             "dataClass": "closed-enum",
             "required": false
           },
+          "startupReason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "config-unreadable",
+              "config-permission",
+              "config-invalid",
+              "credential-unusable",
+              "state-unavailable",
+              "target-verification",
+              "internal"
+            ]
+          },
+          "templateFailure": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["source-unavailable", "credential-floor", "aborted"]
+          },
+          "causeChain": {
+            "type": "string-array",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 128,
+            "maxItems": 5
+          },
           "outcome": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -21693,7 +21720,21 @@
               "tls",
               "http-response",
               "response-too-large",
-              "invalid-identity"
+              "invalid-identity",
+              "access-forbidden",
+              "credential-reflected",
+              "invalid-or-expired-token",
+              "missing-permission",
+              "not-github-api",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unreachable",
+              "unsupported-enterprise-server"
             ]
           }
         },
@@ -21703,8 +21744,8 @@
         "failureClasses": ["standalone-connector"],
         "proofIds": ["connector.standalone.lifecycle.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:83",
-        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:149"]
+        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:123",
+        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:210"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -56195,9 +56236,15 @@
         "requiredProofOperations": ["connector.standalone.lifecycle"],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": ["connector.standalone.lifecycle"],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+        "requiredEvidenceClasses": [
+          "closed-enum",
+          "completeness-state",
+          "digest",
+          "error-kind",
+          "loss-state"
+        ],
         "requiredFrameOperations": [],
-        "requiredCauseOperations": []
+        "requiredCauseOperations": ["connector.standalone.lifecycle"]
       },
       {
         "contractKind": "activity-log-failure-class",
@@ -121159,6 +121206,12 @@
                   "required": false
                 },
                 {
+                  "name": "causeChain",
+                  "type": "string-array",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
                   "name": "connector",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -121195,7 +121248,19 @@
                   "required": false
                 },
                 {
+                  "name": "startupReason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "targetFailure",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "templateFailure",
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": false
@@ -121207,10 +121272,16 @@
                   "required": false
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "digest",
+                "error-kind",
+                "loss-state"
+              ],
               "frameCauseEvidence": {
                 "frames": false,
-                "causeChain": false
+                "causeChain": true
               },
               "proofIds": ["connector.standalone.lifecycle.line"],
               "replayReferences": [],
@@ -128591,7 +128662,7 @@
     {
       "op": "connector.standalone.lifecycle",
       "category": "process",
-      "site": "packages/keiko-connector-mcp/src/activity.ts:86",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:126",
       "package": "keiko-connector-mcp"
     },
     {
