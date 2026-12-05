@@ -30,9 +30,10 @@ configured model gateway, what is never transmitted, and how to delete it.
 
 MemoriaViva is Keiko's local memory surface. It can keep durable facts such as
 user preferences, recurring project routines, accepted outcomes, procedural
-guidance, and corrections that a reviewer approved or that a governed capture
-policy proposed for review. It is not a hosted profile, cloud telemetry, shared
-team memory, or a remote audit upload.
+guidance, and corrections that a reviewer approved, that a governed capture
+policy proposed for review, or that Keiko accepted under the capture rules
+below. It is not a hosted profile, cloud telemetry, shared team memory, or a
+remote audit upload.
 
 Each memory has a scope coordinate:
 
@@ -79,14 +80,67 @@ MemoriaViva exposes separate lifecycle controls:
   history row only when a later value of the fact exists that the person did not reject. Picking a history row in the Memory window forgets only that
   value and leaves the newer one. Without an operator retention policy, history stays until the
   person forgets it.
+- **Copies in the chat history.** A stored answer from a Knowledge Pod or a
+  connected folder keeps no copy of the memories that were sent for it. The live
+  response carries them for the disclosure of the latest answer; the chat store
+  does not. Versions before this rule stored that copy with the answer; the
+  store removes it from every existing row when it is upgraded. A stored answer
+  that is not valid JSON cannot be cleaned in place, so that answer record is
+  cleared as a whole. The person's own message and the answer's text stay in
+  the chat history until the chat is deleted.
+  `store.grounded-memory.purged` reports the upgrade: `purgedCount`,
+  `clearedInvalidCount`, `walCheckpoint` and `phase`. The rows are clean as soon
+  as the upgrade has committed. The store files are clean only after the
+  write-ahead log has been truncated, which overwrites the freed bytes in the
+  database file and empties the log. `walCheckpoint` says how that ended:
+  `complete`, `not-needed`, `busy` (another reader held the store) or `failed`.
+  After `busy` or `failed`, or when Keiko stopped between the commit and the
+  truncation, the old bytes can still be in both files, the database file and
+  the log file. The store remembers that this cleanup is owed and every later
+  start tries it again until it completes; such a line carries
+  `phase: resumed`. Until then the cleanup is pending, not done. The upgrade
+  does not reach copies outside the
+  rows it rewrites: free pages left by earlier writes, a backup of the store
+  made before the upgrade, and a `.corrupt.<timestamp>` copy that Keiko set
+  aside from a damaged store. Removing those is a step for the operator.
+- **A repeated request** for an answer over a connected source (the same
+  request sent again after a lost response) is answered from the chat store, so
+  it carries no memory result: the review prompts for proposed memories and the
+  notices about a forgotten or refused memory of that turn are not shown a
+  second time. The proposals themselves stay in the vault and in the review
+  list of the Memory window.
 - **Tombstone retention** purges expired tombstones through the local vault port
   when a tombstone-retention threshold is configured.
 
-`keiko memory maintain` runs the same bounded maintenance pass as the UI memory
-maintenance route. It can promote strong proposed memories, reinforce frequently
-used memories, decay stale memories, archive faded memories, and forget expired
-or very low-confidence memories. It can also purge tombstones that are older
-than the configured tombstone-retention threshold. Maintenance reports counts
+`keiko memory maintain` runs the bounded maintenance pass of the UI memory
+maintenance route with one difference: it never promotes a proposed memory to
+accepted, because the command cannot read the mode the person selected. It
+archives faded memories that are `accepted` (no other status is archived),
+expires faint proposals nobody reviewed, and forgets memories whose stated
+validity has ended, unless they are accepted, archived or kept as history. A
+pinned memory is left alone: the pass never archives, expires or forgets it.
+The maintenance route can also promote strong proposed memories
+when the effective mode allows it. It can also purge tombstones that are older
+than the configured tombstone-retention threshold.
+
+An operator's retention policy deletes more than the paragraph above. It is off
+unless one of its variables is set; an empty or blank value counts as not set.
+The route, the command and the automatic maintenance pass of Chat apply it;
+that pass runs when memory is used in a chat turn, at most once every six hours
+per server process (a restart starts the interval anew), and is off with
+`KEIKO_MEMORY_AUTO_MAINTAIN=0`. A retention variable set to anything other
+than a positive safe integer (a whole number from 1 to 2^53 − 1), or to a
+number of days that is no longer one after conversion to milliseconds, is
+invalid: the route fails with status 500 and the code
+`MEMORY_RETENTION_CONFIG_INVALID`, the command stops with exit code 1 and names
+the variable, and the automatic pass of Chat skips only the retention step and
+still runs the rest of the maintenance. With `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`, a memory that was not changed
+for that long is forgotten in every status, an accepted one and one kept as
+history included, also when its stated validity has not ended. With
+`KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`, the oldest memories of a scope
+above that number are forgotten, history first. With
+`KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS`, a proposal nobody
+reviewed for that long is forgotten. A pinned memory is exempt from all three. Maintenance reports counts
 and review items; it does not print memory bodies.
 
 Memory diagnostics are designed for local support and audit review. The
@@ -97,7 +151,7 @@ payload values.
 
 The desktop Digital Twin panel does not store separate MemoriaViva entries in
 browser `localStorage`. MemoriaViva's user-facing memory surface is the
-in-desktop `memoria` window (opened from the launcher or via the `memoria`
+in-desktop `memoria` window (opened from the left rail or via the `memoria`
 `WindowType`, owned by #1295), backed by the local vault and `/api/memory/*`
 routes. The former `/memoriaviva` route stubs were removed in #2894
 (KEIKO-0129); bookmarked deep links fall through the server's `serveStatic`
@@ -133,12 +187,36 @@ model gateway for memory-specific processing:
   credential, provider endpoint, raw log, configured customer identifier, or
   non-public memory candidate, Keiko skips this embedding call and falls back to
   deterministic local retrieval signals.
-- **Salience learning.** After a completed response, Keiko may ask the selected
-  chat model to propose durable user-stated facts for review. This call uses the
-  user draft only; assistant output is not forwarded into the salience prompt.
-  The same memory capture safety check suppresses this call for unsafe turn
-  text, and proposed memories still require governed review before they can be
-  recalled.
+- **Salience learning.** After a Chat turn, Keiko may ask the selected chat
+  model to extract durable facts the person stated. An operator can route this
+  call to another configured model with `KEIKO_MEMORY_SALIENCE_MODEL_ID`. This runs in a learning pass
+  after the turn, never while the person waits (see
+  [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The call receives the person's text and the assistant's answer. Two
+  further inputs go with it. When a clause of the message opens with a
+  thing-pronoun (Sie, Es, They, It) that may refer to the message before it
+  (`mayResolvePreviousTurn`), the person's
+  preceding message of the same chat is added, if that turn also ran with
+  memory on and the message passes the check described below. And up to eight facts Keiko already holds are added so the model
+  can tell a correction from a new fact: the bodies of `accepted` and of still
+  `proposed` memories classified `public`, never a non-public one
+  (`gatherKnownFacts`). All of this goes to the model that learns, which is the
+  routed one when `KEIKO_MEMORY_SALIENCE_MODEL_ID` is set. The
+  answer is sent as context only and is never a source of facts: only the
+  person's own words can become a memory, and each fact must carry evidence
+  copied verbatim from the person's text. This call has a narrower check than
+  the embedding call above: text that looks like a credential, a provider
+  endpoint, a raw log, a configured customer identifier or a denied category
+  suppresses the call, and a preceding message of that kind is left out
+  (`memoryTextSecretEgressRejectionReason`). Text that is merely non-public,
+  such as a private email address, does not: it reaches the model that learns,
+  the routed one included, because private facts are what this pass learns. A routine private fact is accepted
+  without review in every mode, unless an operator configured the Memory ceiling
+  to `governed-assist`; then it waits for review before it can be recalled. A
+  team or project fact follows the effective mode, which is the selected mode
+  bounded by the Memory ceiling. That ceiling is `governed-assist` unless an
+  operator configured another one, so on a default installation such a fact
+  waits for review also when the person selected Full access. Confidential and restricted
+  content is refused, not parked for review.
 
 ## What is never transmitted to a model
 
@@ -156,9 +234,6 @@ model gateway for memory-specific processing:
 - **Raw error bodies from the provider.** The BFF runs `redact()` over every
   conversation error message before it is returned to the UI; `sk-…`,
   `ghp_…`, `AKIA…`, `Bearer …` and configured literal secrets are scrubbed.
-- **Assistant output for MemoriaViva salience learning.** Conversation replies
-  are stored in chat history, but they are not forwarded to the separate
-  salience-learning model call.
 
 ## How to delete conversation data
 

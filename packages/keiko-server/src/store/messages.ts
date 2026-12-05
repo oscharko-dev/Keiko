@@ -348,7 +348,10 @@ function processGroundedAnswer(
   assertGroundedAnswerRetrievalActivity(raw, () =>
     invalidRequest("Grounded answer retrieval activity is invalid."),
   );
-  const redacted = JSON.stringify(deepRedactStrings(raw, redactString));
+  // The memory result of the turn holds memory text. It belongs to the live response only: a
+  // memory the person deletes must leave no copy in a chat row (#4215).
+  const { memory: _liveMemoryResult, ...storable } = raw;
+  const redacted = JSON.stringify(deepRedactStrings(storable, redactString));
   let parsed: unknown;
   try {
     parsed = JSON.parse(redacted) as unknown;

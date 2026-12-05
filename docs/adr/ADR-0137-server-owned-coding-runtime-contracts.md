@@ -2403,7 +2403,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
 - **A native run delivers through Keiko's delivery tools, never the shell (#3897, T12).**
   Standalone OpenCode commits and pushes through its shell. Keiko owns delivery (signed commits,
   bounded refs, ADR-0135; merge is never model-visible, ADR-0087; ADR-0138 D3), so the shell policy
-  refuses Git writes and `gh pr`, `repo`, `release` and `api` in every mode, and its refusal names
+  refuses Git writes and `gh pr`, `repo`, `release`, `api`, `workflow`, `auth` and `alias` in every mode, and its refusal names
   the way to deliver (`OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE`; the native guidance names the same
   tools). The native profile therefore registers exactly one group of Keiko tools, through the
   generated `keiko.native-delivery` plugin (`keiko_native_delivery.ts`): `keiko_git_status`,
@@ -3441,6 +3441,46 @@ Delivery stays reserved when a runner carries it: `find -exec git push`, `xargs 
 `timeout 5 git push`, `npx`/`npm exec`/`pnpm dlx git push` classify the inner command like a plain
 segment and are refused as `delivery-reserved` in every mode. The reservation reads both the
 whitespace tokens and the words a shell reads, so `git 'push'` and `g''it push` are `git push`.
+
+The reservation is also fail-closed where the shell, not the classifier, builds the word that runs.
+A small expansion-aware reader lists every command a text may run (substitutions, sub-shells,
+here-documents, `case` clauses and arithmetic included) and marks the words the shell builds. When the
+executable is not statically known (`$g push`, a glob), when Git or gh carries a subcommand the shell
+builds (`git $(echo push)`, `git ${X:-push}`, `git {push,x}`), or when a launcher, shell, `eval`,
+`trap`, `cmd /c`, `powershell -Command`, a shell fed by a here-string, here-document, pipe or process
+substitution, or a runner that substitutes a placeholder (`xargs -I`, `parallel`) carries text that is
+not statically readable, the command is refused as `delivery-reserved` in every mode like the literal
+operation. A command that carries Git, gh or hub by name among its words after a launcher the policy
+does not know is judged from that word on, so a wrapper never hides the subcommand it launches.
+Programs match without case and without `.exe`, `hub` counts as Git, and the subcommands that perform
+a reserved operation under another name (`bisect`, `subtree`, `svn`, `lfs`, `fetch-pack`, `http-fetch`)
+are reserved with the rest. Git configuration and environment that make Git run a program, resolve
+another subcommand or read another configuration file (`-c alias.*`, `core.fsmonitor`,
+`core.sshCommand`, `diff.external`, `credential.helper`, `include.path`, `url.*.insteadOf`, the
+`GIT_CONFIG_*` forms, `GIT_SSH_COMMAND`, `GIT_PAGER`, `GIT_EXEC_PATH`, ...) are refused beside a Git
+invocation in the same text. A pager or editor variable set to `cat`, `true`, `:` or nothing stays
+ordinary work (`GIT_PAGER=cat git log`); any other value, and any value the shell builds, is refused.
+
+Static text handed to `sh -c`, `eval` or a here-document is read as commands and judged on its own.
+The script of `sh -c` is the first operand after its options (`bash -c -- '…'`). A command whose
+executable is statically something else keeps its ordinary classification whatever its arguments
+expand to: a variable after a statically named program (`timeout "$T" npm test`, `xargs grep "$X"`),
+a dynamic path to `source`, a static option prefix with a dynamic value (`git --git-dir="$GD" log`),
+a script text that only uses a variable (`sh -c "npm run $SCRIPT"`), `$(command -v X)` for a program
+X other than Git, an arithmetic expansion, an array assignment, and an alias or function whose name
+shadows no program and whose body is not itself reserved are ordinary work. A variable where the
+program would be (`sudo $CMD`, `timeout 5 $X`), `eval "$(…)"`, and a shell fed by a pipe or
+redirect stay refused.
+
+A text classifier cannot be complete. It reads what the text says and cannot know what a file, a
+tool or a renamed program does once it runs. The classes that stay outside it, and with the sandbox
+and the delivery path, are scripts and configuration files that the model writes and then uses, build
+tools and interpreters that call Git on their own, a copy, link or rename of Git under another
+name, environment set in one shell call and used by Git in a later one, programs outside the
+known launchers that take a command as an option value or as a quoted script, and a direct call to
+a forge's HTTP interface that delivers without Git or `gh` (`curl -X POST` to a merge endpoint).
+Closing one more spelling never makes the class closed; the refusal protects the delivery path, it
+is not a security boundary.
 
 A read or edit path is checked where it physically resolves as well as lexically. The deepest
 existing ancestor is resolved with `realpath`, the containment and sensitive-path rules run again on

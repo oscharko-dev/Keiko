@@ -1,8 +1,16 @@
 import {
   rawDataToString,
   rawDataByteLength,
-  closeVoiceSockets,
-  createVoiceUpgradeHandler,
+  closeRejectedSocket,
+  isRejectedVoiceSocket,
+  rejectVoiceOpening,
+  rejectVoiceSocketForCapacity,
+  type VoiceOpeningRefusalReason,
+  startVoiceInitialFrameDeadline,
+  VOICE_INITIAL_FRAME_TIMEOUT_MS,
+  createVoiceSocketPlane,
+  type VoiceSocketPlane,
+  type VoiceSocketPlaneSpec,
   type VoiceUpgradeHandler,
 } from "./voice-transport.js";
 // BFF live dictation control plane (Keiko Voice P3). This is intentionally narrower than the
@@ -12,7 +20,7 @@ import {
 // persisted transcripts.
 
 import type { IncomingMessage } from "node:http";
-import { WebSocketServer, type RawData, type WebSocket as WsSocket } from "ws";
+import type { RawData, WebSocket as WsSocket } from "ws";
 import {
   findConfiguredCapability,
   requestRealtimeNegotiation,
@@ -35,10 +43,6 @@ import {
   VOICE_PROTOCOL_VERSION,
   validateVoiceControlMessage,
 } from "@oscharko-dev/keiko-contracts/runtime/voice-protocol";
-import {
-  activityLogEvent,
-  defineActivityLogOperation,
-} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { currentGatewayConfig, currentGatewayEgressConfig, type UiHandlerDeps } from "./deps.js";
 import { isVoiceDisabledByPolicy } from "./read-handlers.js";
 import {
@@ -52,55 +56,13 @@ import {
   type AliveControlSocket,
   type VoiceControlPlane,
 } from "./voice-realtime.js";
-import { getServerLogger } from "./observability/index.js";
 
 export const VOICE_LIVE_TRANSCRIBE_PATH = "/api/voice/transcribe/live";
-
-const VOICE_LIVE_DICTATION_CAPACITY_REJECTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "voice.live-dictation.capacity-rejected",
-  category: "http",
-  owner: "keiko-server",
-  emitter: "voice-live-dictation.rejectForCapacity",
-  fields: {
-    observedCount: { type: "integer", dataClass: "count", required: true },
-    reason: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["active-session-cap", "socket-cap"],
-    },
-  },
-  causal: "correlation",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
-  failureClasses: ["voice-live-dictation-admission"],
-  proofIds: ["voice.live-dictation.capacity-rejected.count"],
-  releaseImpact: "patch",
-});
-
-const VOICE_LIVE_DICTATION_INITIAL_FRAME_TIMEOUT_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "voice.live-dictation.initial-frame-timeout",
-  category: "http",
-  owner: "keiko-server",
-  emitter: "voice-live-dictation.startInitialFrameDeadline",
-  fields: {},
-  causal: "correlation",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
-  failureClasses: ["voice-live-dictation-admission"],
-  proofIds: ["voice.live-dictation.initial-frame-timeout.deadline"],
-  releaseImpact: "patch",
-});
 
 const MAX_OFFER_SDP_BYTES = 256_000;
 const MAX_ID_LENGTH = 200;
 const SAFE_IDENTIFIER = /^[\x21-\x7e]+$/;
 const LIVE_DICTATION_NEGOTIATION_TIMEOUT_MS = 12_000;
-const LIVE_DICTATION_INITIAL_FRAME_TIMEOUT_MS = 5_000;
 const LANGUAGE_HINT = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 const MAX_LANGUAGE_HINT_CHARS = 35;
 // Cap only validated session.create admissions, matching voice-realtime.ts's session cap. Idle
@@ -109,39 +71,10 @@ export const MAX_ACTIVE_LIVE_DICTATION_SESSIONS = 64;
 // A looser transport ceiling limits an upgrade flood before the initial-frame deadline can expire.
 // It deliberately permits at least 64 idle sockets plus a session admission burst (#3190).
 export const MAX_OPEN_LIVE_DICTATION_SOCKETS = MAX_ACTIVE_LIVE_DICTATION_SESSIONS * 4;
-// A rejected socket that ignores the close handshake would otherwise pin the server for
-// ws's default 30 s close timeout. Terminate after 2 s if the client has not acknowledged.
-const LIVE_DICTATION_REJECT_TERMINATE_TIMEOUT_MS = 2_000;
-
-// Pure admission predicates. Socket counts include the just-admitted WebSocket; session counts do
-// not, so their boundary conditions intentionally differ.
-export function liveDictationSocketExceedsCap(openSocketCount: number): boolean {
-  return openSocketCount > MAX_OPEN_LIVE_DICTATION_SOCKETS;
-}
-
+// Pure admission predicate for validated sessions. The all-open socket ceiling is enforced at the
+// upgrade boundary (see `acceptVoiceUpgrade`).
 export function liveDictationSessionAtCap(activeSessionCount: number): boolean {
   return activeSessionCount >= MAX_ACTIVE_LIVE_DICTATION_SESSIONS;
-}
-
-// ws 8.x emits 'error' on the WebSocket for a protocol error during close; an unhandled event
-// terminates the Node process. Attach a NOOP listener before close(), then fall back to
-// terminate() after a bounded grace so a stuck rejected socket cannot pin the server for ws's
-// default 30 s close-timeout. Extracted so the onConnection method stays under its LOC ceiling.
-function closeRejectedSocket(ws: WsSocket, code: number, reason: string): void {
-  ws.on("error", () => {
-    // NOOP — swallow protocol errors on a socket we are already rejecting.
-  });
-  ws.close(code, reason);
-  const terminateTimer = setTimeout(() => {
-    try {
-      ws.terminate();
-    } catch {
-      // NOOP — terminate is best-effort; a socket already gone is fine.
-    }
-  }, LIVE_DICTATION_REJECT_TERMINATE_TIMEOUT_MS);
-  ws.on("close", () => {
-    clearTimeout(terminateTimer);
-  });
 }
 
 type LiveSessionCreateMessage = VoiceSessionCreateMessage & {
@@ -319,16 +252,19 @@ function emitStandaloneError(
   }
 }
 
+type RefuseOpening = (reason: VoiceOpeningRefusalReason) => void;
+
 function readSessionCreateFrame(
   ws: WsSocket,
   raw: string,
   redact: (value: unknown) => unknown,
+  refuse: RefuseOpening,
 ): LiveSessionCreateMessage | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    closeRejectedSocket(ws, 1008, "invalid opening frame");
+    refuse("invalid-opening-frame");
     return undefined;
   }
   if (
@@ -336,13 +272,13 @@ function readSessionCreateFrame(
     !isRecord(parsed) ||
     parsed.kind !== "session.create"
   ) {
-    closeRejectedSocket(ws, 1008, "expected session.create");
+    refuse("expected-session-create");
     return undefined;
   }
   const sessionId = typeof parsed.sessionId === "string" ? parsed.sessionId : "unknown";
   if (parsed.chatContext !== undefined || parsed.persona !== undefined) {
     emitStandaloneError(ws, sessionId, "not-allowed-for-profile", redact);
-    closeRejectedSocket(ws, 1008, "dialogue fields are not accepted");
+    refuse("dialogue-fields-not-accepted");
     return undefined;
   }
   return parsed as unknown as LiveSessionCreateMessage;
@@ -535,44 +471,33 @@ interface LiveDictationConnectionState {
   activeSession: boolean;
 }
 
+const LIVE_DICTATION_SOCKETS: VoiceSocketPlaneSpec = {
+  transport: "live-dictation",
+  maxOpenSockets: MAX_OPEN_LIVE_DICTATION_SOCKETS,
+  maxFrameBytes: MAX_VOICE_CONTROL_FRAME_BYTES,
+  heartbeatIntervalMs: 15_000,
+  matches: isLiveTranscribeUpgrade,
+};
+
 class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
-  private readonly wss = new WebSocketServer({
-    maxPayload: MAX_VOICE_CONTROL_FRAME_BYTES,
-    noServer: true,
-  });
+  private readonly plane: VoiceSocketPlane;
   private readonly activeSessionSockets = new Set<WsSocket>();
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
 
   public readonly handleUpgrade: VoiceUpgradeHandler;
 
   constructor(private readonly planeDeps: VoiceLiveDictationPlaneDeps) {
-    this.handleUpgrade = createVoiceUpgradeHandler(
+    this.plane = createVoiceSocketPlane(
       planeDeps,
-      this.wss,
-      isLiveTranscribeUpgrade,
+      LIVE_DICTATION_SOCKETS,
       (ws, deps, correlationId) => {
         this.onConnection(ws, deps, correlationId);
       },
     );
+    this.handleUpgrade = this.plane.handleUpgrade;
   }
 
   closeAll(): void {
-    if (this.heartbeat !== undefined) {
-      clearInterval(this.heartbeat);
-      this.heartbeat = undefined;
-    }
-    closeVoiceSockets(this.wss);
-  }
-
-  private startHeartbeat(): void {
-    if (this.heartbeat !== undefined) {
-      return;
-    }
-    const timer = setInterval(() => {
-      sweepControlHeartbeat(this.wss.clients as Set<AliveControlSocket>);
-    }, 15_000);
-    timer.unref();
-    this.heartbeat = timer;
+    this.plane.close();
   }
 
   private attachHeartbeat(ws: WsSocket): void {
@@ -581,7 +506,9 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
     ws.on("pong", () => {
       live.isAlive = true;
     });
-    this.startHeartbeat();
+    this.plane.startHeartbeat(() => {
+      sweepControlHeartbeat(this.plane.server.clients as Set<AliveControlSocket>);
+    });
   }
 
   private buildNegotiate(
@@ -616,12 +543,16 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
     deps: UiHandlerDeps,
     voice: VoiceCapabilityResolution,
     raw: string,
+    correlationId: string,
   ): LiveDictationSessionState | undefined {
-    const parsed = readSessionCreateFrame(ws, raw, deps.redactor);
+    const refuse: RefuseOpening = (reason) => {
+      rejectVoiceOpening(ws, correlationId, "live-dictation", reason);
+    };
+    const parsed = readSessionCreateFrame(ws, raw, deps.redactor, refuse);
     if (parsed === undefined) return undefined;
     const sessionId = parsed.sessionId;
     if (!isSafeIdentifier(sessionId) || !isSafeIdentifier(parsed.idempotencyKey)) {
-      closeRejectedSocket(ws, 1008, "invalid session identifiers");
+      refuse("invalid-session-identifiers");
       return undefined;
     }
     if (
@@ -630,13 +561,13 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
       parsed.negotiationMode !== VOICE_PROFILE_NEGOTIATION_MODE["full-realtime"]
     ) {
       emitStandaloneError(ws, sessionId, "not-allowed-for-profile", deps.redactor);
-      closeRejectedSocket(ws, 1008, "profile/negotiation mismatch");
+      refuse("profile-mismatch");
       return undefined;
     }
     const language = resolveRequestedTranscriptionLanguage(parsed.transcriptionLanguage);
     if (language === null) {
       emitStandaloneError(ws, sessionId, "invalid-message", deps.redactor);
-      closeRejectedSocket(ws, 1008, "invalid transcription language");
+      refuse("invalid-transcription-language");
       return undefined;
     }
     return {
@@ -648,38 +579,13 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
     };
   }
 
-  private rejectForCapacity(
-    ws: WsSocket,
-    correlationId: string,
-    reason: "active-session-cap" | "socket-cap",
-    observedCount: number,
-  ): void {
-    getServerLogger().info(
-      activityLogEvent(
-        VOICE_LIVE_DICTATION_CAPACITY_REJECTED_OPERATION,
-        { correlationId, errorKind: "rate-limited" },
-        { reason, observedCount },
-      ),
+  private rejectForCapacity(ws: WsSocket, correlationId: string, observedCount: number): void {
+    rejectVoiceSocketForCapacity(
+      ws,
+      correlationId,
+      { transport: "live-dictation", reason: "active-session-cap", observedCount },
+      "too many live-dictation sessions",
     );
-    closeRejectedSocket(ws, 1013, "too many live-dictation sessions");
-  }
-
-  private startInitialFrameDeadline(
-    ws: WsSocket,
-    correlationId: string,
-  ): ReturnType<typeof setTimeout> {
-    const timer = setTimeout(() => {
-      getServerLogger().info(
-        activityLogEvent(
-          VOICE_LIVE_DICTATION_INITIAL_FRAME_TIMEOUT_OPERATION,
-          { correlationId, errorKind: "timeout" },
-          {},
-        ),
-      );
-      closeRejectedSocket(ws, 1008, "initial session frame deadline exceeded");
-    }, this.planeDeps.initialFrameTimeoutMs ?? LIVE_DICTATION_INITIAL_FRAME_TIMEOUT_MS);
-    timer.unref();
-    return timer;
   }
 
   private attachMessageHandler(
@@ -691,30 +597,31 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
     state: LiveDictationConnectionState,
   ): void {
     ws.on("message", (data: RawData, isBinary: boolean) => {
+      if (isRejectedVoiceSocket(ws)) return;
       if (rawDataByteLength(data) > MAX_VOICE_CONTROL_FRAME_BYTES) {
-        closeRejectedSocket(ws, 1009, "control frame too large");
+        closeRejectedSocket(ws, 1009, "control frame too large", correlationId);
         return;
       }
       const raw = rawDataToString(data, isBinary);
       if (raw === undefined) {
-        closeRejectedSocket(ws, 1003, "binary frames are not permitted on the control plane");
+        closeRejectedSocket(
+          ws,
+          1003,
+          "binary frames are not permitted on the control plane",
+          correlationId,
+        );
         return;
       }
       if (state.connection !== undefined) {
         void state.connection.receive(raw);
         return;
       }
-      const session = this.resolveSession(ws, deps, voice, raw);
+      const session = this.resolveSession(ws, deps, voice, raw, correlationId);
       if (session === undefined) {
         return;
       }
       if (liveDictationSessionAtCap(this.activeSessionSockets.size)) {
-        this.rejectForCapacity(
-          ws,
-          correlationId,
-          "active-session-cap",
-          this.activeSessionSockets.size,
-        );
+        this.rejectForCapacity(ws, correlationId, this.activeSessionSockets.size);
         return;
       }
       this.activeSessionSockets.add(ws);
@@ -745,20 +652,21 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
   }
 
   private onConnection(ws: WsSocket, deps: UiHandlerDeps, correlationId: string): void {
-    if (liveDictationSocketExceedsCap(this.wss.clients.size)) {
-      this.rejectForCapacity(ws, correlationId, "socket-cap", this.wss.clients.size);
-      return;
-    }
     this.attachHeartbeat(ws);
     const voice = resolveVoiceCapability(currentGatewayConfig(deps) ?? { providers: [] }, {
       policyDisabled: isVoiceDisabledByPolicy(deps.env),
     });
-    const initialFrameDeadline = this.startInitialFrameDeadline(ws, correlationId);
+    const initialFrameDeadline = startVoiceInitialFrameDeadline(
+      ws,
+      correlationId,
+      "live-dictation",
+      this.planeDeps.initialFrameTimeoutMs ?? VOICE_INITIAL_FRAME_TIMEOUT_MS,
+    );
     const state: LiveDictationConnectionState = { activeSession: false, connection: undefined };
     this.attachMessageHandler(ws, deps, correlationId, voice, initialFrameDeadline, state);
     this.attachCloseHandler(ws, initialFrameDeadline, state);
     ws.on("error", () => {
-      closeRejectedSocket(ws, 1011, "live dictation control plane error");
+      closeRejectedSocket(ws, 1011, "live dictation control plane error", correlationId);
     });
   }
 }

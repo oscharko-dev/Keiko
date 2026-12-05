@@ -6279,12 +6279,6 @@
     },
     {
       "path": "packages/keiko-server/src/voice-live-dictation.ts",
-      "owner": "closeRejectedSocket",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/voice-live-dictation.ts",
       "owner": "emit",
       "kind": "unregistered-catch",
       "count": 1

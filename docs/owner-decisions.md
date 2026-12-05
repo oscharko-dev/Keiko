@@ -336,3 +336,19 @@ where windows open: New chat, then Files (which asks for its folder in the New W
 then Chat History and Coding History below a gap, then the tool groups. Editor and Knowledge Pod
 open from their rail entries. Do not bring back a launcher button, a launcher palette or a control
 row under the canvas.
+
+## Memory logic stays out of the chat path (2026-12-05)
+
+From 2026-12-05 on, new memory logic is written in the memory packages (`keiko-memory-capture`,
+`-vault`, `-retrieval`, `-governance`, `-consolidation`) or in the server's memory modules
+(`packages/keiko-server/src/memory-*.ts`), behind ports. The chat path (`chat-handlers.ts`,
+`grounded-qa.ts`) calls these modules and decides nothing about memory itself: no new extraction,
+admission, ranking, budget or storage rule is added there.
+
+The reason is the possible separation of MemoriaViva from Keiko as a service of its own (#4637).
+The domain packages already depend only on the contracts and the security layer; the composition in
+the server is what a separation would have to move, and every rule added to the chat path makes that
+move more expensive.
+
+The rule governs new work. It does not order the existing memory code in the chat path to be moved;
+a change that touches such code may move it, and should when that is cheap.

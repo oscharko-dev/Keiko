@@ -131,6 +131,9 @@ before you change that area.
   the left rail (New chat, Files, then the histories).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
+- **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
+  `keiko-memory-*` packages or the server's `memory-*.ts` modules behind ports; `chat-handlers.ts`
+  and `grounded-qa.ts` call them and decide nothing about memory themselves (#4637).
 - **Second `dev` integrator (2026-12-04):** `HendrikD2005` may merge into `dev` and arm native
   auto-merge under the same preconditions as `oscharko`; releases and review dismissal stay with
   `oscharko`, and no other account integrates (ADR-0135).
@@ -225,9 +228,10 @@ npm run gates:sonar
 It runs a real SonarJS analyzer against your diff in a digest-pinned local container and never
 contacts sonarcloud.io; the installed pre-push hook runs it on every push. It is mandatory because
 `npm run check:sonar-rules` (the `ci` step on changed files) uses `eslint-plugin-sonarjs`, which
-lacks hundreds of analyzer rules (for example `S7786`, `S7755`, `S7778`, `S7776`). The full
-SonarCloud analysis runs only on `dev` after integration and demands zero issues, so one such
-finding turns `dev` red (ADR-0131). See [`docs/qa/local-sonar.md`](docs/qa/local-sonar.md).
+lacks hundreds of analyzer rules (for example `S7786`, `S7755`, `S7778`, `S7776`). A pull request
+targeting `dev` is analysed by SonarCloud on its changed files only after the coverage shards, and
+the full analysis runs on `dev` after integration; both demand zero issues and zero scanner
+warnings (ADR-0131). See [`docs/qa/local-sonar.md`](docs/qa/local-sonar.md).
 
 There is deliberately **no aggregate pre-PR wrapper** (ADR-0145): run the minimum-loop commands that
 can see your change, `npm run gates:sonar`, and any touched-area gate below.

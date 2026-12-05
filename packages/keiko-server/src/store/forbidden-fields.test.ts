@@ -252,6 +252,7 @@ const EXPECTED_TABLES = new Set([
   "relationship_audit_entries",
   "relationship_lifecycle_history",
   "relationships",
+  "store_pending_scrubs",
   "task_workspace_active_pointer",
   "task_workspace_instances",
   "workspace_manifest_roots",

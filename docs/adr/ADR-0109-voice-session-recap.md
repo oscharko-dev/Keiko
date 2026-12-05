@@ -18,6 +18,9 @@ the route is not the productive Twin memory path.
 The product-wide memory autonomy posture also governs explicit recap capture. A public,
 non-approval-gated candidate may therefore be persisted directly as `accepted` in supervised or
 autonomous mode through the same canonical promotion predicate used by every other capture surface.
+Since #4206 (2026-11-07, ADR-0146 D2) that predicate, `memoryCaptureAutoAcceptEligible`, accepts a
+routine private fact in every mode unless an operator configured the Memory ceiling to
+`governed-assist`; only a team or project fact still follows the mode.
 The recap response and content-free audit record report `candidatesAccepted` separately from
 `candidatesProposed`; accepted record ids are returned as `acceptedIds`, while `proposalIds` contains
 only records that actually entered the review queue. The per-record audit kind likewise matches the
@@ -34,7 +37,10 @@ This amendment is authoritative wherever the historical text below conflicts wit
 
 1. The final spoken transcript appears immediately in the existing chat and runs the normal retrieval,
    grounding, context, approval, and `collectMemoryActions` pipeline. MemoriaViva capture therefore happens
-   per committed user turn under the same memory settings and governance as typed chat.
+   per committed user turn under the same memory settings and governance as typed chat. Since #4213
+   (ADR-0146 D4d) that means what it means for a typed turn: a clear "Merke dir" or "Vergiss das" acts
+   at message time, and anything else the person said is eligible for a later learning pass under
+   the same capture rules. Content those rules refuse is not learned.
 2. The Realtime session has automatic response creation disabled and advertises no Keiko retrieval or memory
    tools. It cannot persist or speak a competing provider-native assistant answer.
 3. The sole assistant answer is the canonical chat answer. Speech output synthesizes that exact visible text;

@@ -57,7 +57,11 @@ describe("zizmor workflow job", () => {
     expect(config).not.toMatch(/misfeature:/u);
   });
 
-  it("documents the adhoc-packages ignore with the npm Trusted Publishing bootstrap constraint", () => {
-    expect(config).toMatch(/adhoc-packages:\n\s+ignore:\n(\s+#[^\n]+\n)+\s+- release\.yml:\d+/u);
+  it("keeps no adhoc-packages ignore once the publish jobs stopped reinstalling npm", () => {
+    // The ignore accepted `npm install --global npm@<pin>` in the two jobs that publish with OIDC
+    // authority. That step ran registry-served bytes with the job's publishing and signing
+    // authority and is gone (ADR-0130 D2), so the acceptance must stay gone with it: a new ad-hoc
+    // global install needs its own documented justification, not a revival of this one.
+    expect(config).not.toMatch(/adhoc-packages:/u);
   });
 });

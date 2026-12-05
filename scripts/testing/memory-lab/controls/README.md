@@ -6,7 +6,7 @@ every file SHA-256 and both corpus identities. The paired analyzer consumes comp
 emits counts, truth keys and provenance without source messages, memory bodies or model answers.
 
 The normal corpus remains the existing 21 scenarios, loaded digest
-`becde3ec6f303d34344d1b9e7e0ff9abb285fd3d5f6b160e9a0c67570d192fe0`. These extra controls live outside
+`96ab5aeedefef264964cd080496b6851f95a43280f0a7a589496ffa3167f2098`. These extra controls live outside
 its `scenarios` directory and require an explicit `--scenarios` path:
 
 | Directory        | Scenarios | Purpose                                                                                                                        |
@@ -48,10 +48,13 @@ identical models and configuration on both sides. The diagnostic profile used lo
 `gemma-4-31b-it` for Chat and learning, and local `qwen3-embedding-8b` for embeddings. Provider routing
 and the embedding capability belong in the private gateway configuration.
 
-Use the driver checkout at `b93ec66482469d36c0f0f68b8cf6c71ca91832d3` for **both** measurements. Its 18
-fixed instrument files have digest
-`5e4f2a214fac93507ecc840fe4ab6f8369246382f44209706006643829c19505`. Each subject checkout needs its
-own exact install and build; `--subject-root` selects the product under measurement. Preserve the
+Use one driver checkout for **both** measurements, so both sides run the same lab. The recorded
+controls were measured with an earlier driver (commit `b93ec66482469d36c0f0f68b8cf6c71ca91832d3`,
+18 instrument files, digest `5e4f2a214fac93507ecc840fe4ab6f8369246382f44209706006643829c19505`),
+which is not part of `dev`. A new run uses the lab of the checkout it runs from and records that
+checkout's own instrument digest (`instrumentDigest()` in `instrument.mjs`, over `INSTRUMENT_FILES`).
+Each subject checkout needs its own exact install and build; `--subject-root` selects the product
+under measurement. Preserve the
 subject heads, distribution digests, config digest, model IDs, corpus digest and all three repetitions
 from the resulting manifests. The two new standalone analysis files and these controls leave that
 fixed instrument unchanged.

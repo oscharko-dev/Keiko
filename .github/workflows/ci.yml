@@ -480,7 +480,8 @@ jobs:
       - run: npm run format:check
       # ADR-0131 amendment (2026-11-21): the full SonarCloud analysis left the pull-request path, so
       # the SonarJS rule engine runs here over the files this pull request changed. Unlike the
-      # pre-push hook, a pull request cannot skip this step.
+      # pre-push hook, a pull request cannot skip this step. It answers within minutes; SonarCloud's
+      # own analysis of the changed files follows in `coverage-sonar` (amendment 2026-12-05).
       - name: SonarJS rules on the changed files
         if: ${{ github.event_name == 'pull_request' }}
         env:
@@ -920,9 +921,9 @@ jobs:
     # whose analysis is older than one it has already processed for the pull request: on PR #3679 a
     # body edit's run scanned next to the push run, the push run's scan finished last, was refused,
     # and left the required `SonarCloud Code Analysis` check on the head `cancelled`. Pull-request
-    # runs no longer scan (ADR-0131, amended 2026-11-21) and share one workflow-level group per pull
-    # request, but the group stays: should a pull-request scan ever return, reports still arrive in
-    # analysis order. Keyed on the pull request, not the head: a superseded run's scan files under
+    # runs scan their changed files again (ADR-0131, amended 2026-12-05) and share one
+    # workflow-level group per pull request; this group keeps their reports arriving in analysis
+    # order. Keyed on the pull request, not the head: a superseded run's scan files under
     # the same pull request. Not cancelled: the waiting run still owes its own verdict. One pending
     # slot suffices, because the workflow-level group holds one live run per pull request.
     # Everything that is not a pull request keeps a group of one, for the reason the workflow-level
@@ -1090,12 +1091,34 @@ jobs:
       # ADR-0131 amendment (2026-11-21): the full SonarCloud analysis runs after integration only, on
       # every push to `dev` and on a manual dispatch, never on a pull request. The whole-project scan
       # needs most of a hosted runner's memory and was the one gate whose verdict depended on the
-      # runner rather than on the change. Pull requests are held by the pre-push SonarJS scan of the
-      # changed files (`.githooks/pre-push`, `npm run gates:sonar`) and by `check:sonar-rules` in
-      # Core quality; a finding this analysis reports on `dev` turns the `dev` run red and is
-      # repaired by the next pull request.
+      # runner rather than on the change.
+      # ADR-0131 amendment (2026-12-05): of the 18 red `dev` runs between 2026-11-15 and 2026-12-05,
+      # 11 failed on something only the SonarCloud scanner reports (a scanner warning, a finding of
+      # a rule the local analyzer lacks, the new-code coverage) and none of them was visible on the
+      # pull request. A pull request targeting `dev` therefore runs the same scanner, bounded to the
+      # files it changed, with the same warning check and the Banking Grade pull-request evidence.
+      # The step below writes that scope and fails closed when it cannot be expressed exactly; the
+      # scan step refuses to start on a pull request without it, so a whole-project scan still
+      # never runs here. The pull-request analysis is skipped, and says so, only for a Dependabot
+      # or fork pull request (GitHub gives those no SonarCloud credential) and when every changed
+      # file is excluded in sonar-project.properties.
+      - name: Scope the SonarCloud pull-request analysis to the changed files
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+        id: sonar-pull-request-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONAR_TOKEN_AVAILABLE: ${{ secrets.SONAR_TOKEN != '' }}
+          # GitHub withholds secrets from Dependabot and fork pull requests only; everywhere else a
+          # missing credential fails this step instead of skipping the analysis.
+          SONAR_TOKEN_EXPECTED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: >-
+          node scripts/sonar-pull-request-scope.mjs
+          --base "$BASE_SHA"
+          --head "$HEAD_SHA"
+          --directory "$RUNNER_TEMP/sonar-pull-request-scope"
       - name: Resolve project version for SonarCloud
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
         id: sonar-version
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Verify manual analysis is bound to remote dev
@@ -1110,7 +1133,7 @@ jobs:
           fi
           echo "sha=$actual" >> "$GITHUB_OUTPUT"
       - name: Restore the pinned Sonar Scanner CLI archive
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Keyed on the archive's own pinned digest, so a new scanner version or a corrected
@@ -1122,7 +1145,7 @@ jobs:
       - name: Download Sonar Scanner CLI
         # Downloaded and checksum-verified directly rather than through a marketplace action whose
         # license is denied by the repository dependency-review policy.
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
         run: |
           set -euo pipefail
           scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"
@@ -1136,7 +1159,7 @@ jobs:
           unzip -q "$scanner_zip" -d "$RUNNER_TEMP"
           echo "SONAR_SCANNER_HOME=$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64" >> "$GITHUB_ENV"
       - name: SonarCloud CI-based analysis (ADR-0131 / ADR-0134)
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
         id: sonar-scan
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -1162,6 +1185,25 @@ jobs:
           sudo mkswap /sonar-extra.swap >/dev/null
           sudo swapon /sonar-extra.swap
           free -m
+          # A pull request is analysed on its changed files only (ADR-0131, amendment 2026-12-05).
+          # Fail closed: without the exact scope the scope step wrote, this would be the
+          # whole-project scan the 2026-11-21 amendment keeps off pull requests.
+          scope_args=()
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            scope_file="$RUNNER_TEMP/sonar-pull-request-scope/scanner.args"
+            if [ -f "$scope_file" ]; then
+              while IFS= read -r scope_arg; do
+                scope_args+=("$scope_arg")
+              done < "$scope_file"
+            fi
+            case "${scope_args[0]:-}" in
+              -Dsonar.inclusions=?*) ;;
+              *)
+                echo "The pull-request analysis has no changed-file scope; refusing a whole-project scan."
+                exit 1
+                ;;
+            esac
+          fi
           # ADR-0139 D6: transient SonarCloud-side provisioning or network failures retry with
           # backoff before failing closed; genuine quality-gate failures are never retried.
           for attempt in 1 2 3; do
@@ -1174,6 +1216,7 @@ jobs:
               -Dsonar.sensor.cache.enable=false \
               -Dsonar.qualitygate.wait=true \
               -Dsonar.working.directory="$RUNNER_TEMP/sonar-work" \
+              ${scope_args[@]+"${scope_args[@]}"} \
               2>&1 | tee "$RUNNER_TEMP/sonar-scanner.log"
             scanner_status=${PIPESTATUS[0]}
             set -e
@@ -1190,13 +1233,27 @@ jobs:
           done
           exit "$scanner_status"
       - name: Verify Sonar full-analysis evidence
-        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' }}
+        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}
         run: >-
           node scripts/check-sonar-analysis-log.mjs
           --log "$RUNNER_TEMP/sonar-scanner.log"
           --require-full-analysis
           --require-runner-memory-budget
           --runner-swap-mb "$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)"
+      # The pull-request log is held to the same rule as dev's: every scanner warning fails. It
+      # cannot prove a full analysis (it is deliberately not one) and carries no memory receipt
+      # when the change holds no JavaScript or TypeScript, so those two proofs stay with dev.
+      - name: Verify Sonar changed-file analysis log
+        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}
+        run: node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log"
+      - name: Verify SonarCloud Banking Grade pull-request evidence
+        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}
+        env:
+          SONAR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: node scripts/check-sonar-pr-quality-gate.mjs
       - name: Verify SonarCloud Banking Grade dev evidence
         if: ${{ always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
         env:
