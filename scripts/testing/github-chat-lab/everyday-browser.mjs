@@ -18,6 +18,7 @@ import { addOutsideRepository } from "./reads-browser.mjs";
 import { pullWalk, branchWalk, reviewWalk } from "./everyday-pull-walk.mjs";
 
 const OPERATION = "github-everyday-browser";
+const MODES = new Set(["governed-assist", "supervised-coding", "autonomous-delivery"]);
 const TEXT_READBACK = new Set(["title-trimmed", "title-as-sent", "lf-normalized", "crlf-retained"]);
 const WALKS = {
   issues: issueWalk,
@@ -97,12 +98,21 @@ function walkContext(lab, browser, session, signal, cases, record) {
   };
 }
 
-async function main([directory, configPath, model, group = "all", ...rest]) {
+async function main([
+  directory,
+  configPath,
+  model,
+  group = "all",
+  mode = "governed-assist",
+  ...rest
+]) {
   requireLab(
     directory &&
       configPath &&
       model &&
       !rest.length &&
+      MODES.has(mode) &&
+      (mode === "governed-assist" || group === "smoke") &&
       (group === "all" || group === "smoke" || Object.hasOwn(WALKS, group)),
     "everyday-browser-arguments-required",
   );
@@ -112,7 +122,7 @@ async function main([directory, configPath, model, group = "all", ...rest]) {
     withResourceGuard(async (signal) => {
       const verified = await preflight(session, { signal });
       const cases = [];
-      return withGitHubLabBrowser({ session, configPath, model }, async (browser) => {
+      return withGitHubLabBrowser({ session, configPath, model, mode }, async (browser) => {
         const receipt = (passed) =>
           checkedLabEvidence(
             {
@@ -128,7 +138,11 @@ async function main([directory, configPath, model, group = "all", ...rest]) {
         const record = () =>
           privateJson(join(browser.state, "everyday-evidence.json"), receipt(false));
         const ctx = walkContext(verified, browser, session, signal, cases, record);
-        if (group === "smoke") await issueWalk(ctx, { createOnly: true });
+        if (group === "smoke")
+          await issueWalk(ctx, {
+            createOnly: true,
+            expectNoApproval: mode === "autonomous-delivery",
+          });
         for (const [name, walk] of Object.entries(WALKS))
           if (group === "all" || group === name) await walk(ctx);
         const result = receipt(true);

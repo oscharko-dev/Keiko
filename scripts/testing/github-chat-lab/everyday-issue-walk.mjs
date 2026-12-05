@@ -2,12 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import { requireLab } from "./lab-session.mjs";
 
 export function change(operation, fields, human, options = {}) {
+  const decision = options.expectNoApproval ? "" : " Request confirmation once.";
   return {
     write: true,
     operation,
     fields,
     ...options,
-    prompt: `${human} Use the GitHub Pod's ${operation} action with these exact values ${JSON.stringify(fields)}. Request confirmation once.`,
+    prompt: `${human} Use the GitHub Pod's ${operation} action with these exact values ${JSON.stringify(fields)}.${decision}`,
   };
 }
 
@@ -28,26 +29,31 @@ async function ownIssue(ctx, title) {
   );
 }
 
-export async function issueWalk(ctx, { createOnly = false } = {}) {
-  const { step, native, tag } = ctx;
-  const title = "Keiko synthetic everyday issue " + tag;
-  const denied = title + " declined";
-  const body = "Exercise the GitHub issue card.";
-  await step(
+async function declineIssue(ctx, title, body) {
+  await ctx.step(
     "decline-create",
-    change("github.create-issue", { title: denied, body }, "Create the synthetic issue.", {
+    change("github.create-issue", { title, body }, "Create the synthetic issue.", {
       decline: true,
       beforeDecision: async () =>
-        requireLab((await ownIssue(ctx, denied)).length === 0, "effect-before-decision"),
+        requireLab((await ownIssue(ctx, title)).length === 0, "effect-before-decision"),
     }),
     async (result) =>
-      result.reason === "confirmation-declined" && (await ownIssue(ctx, denied)).length === 0,
+      result.reason === "confirmation-declined" && (await ownIssue(ctx, title)).length === 0,
   );
+}
+
+export async function issueWalk(ctx, { createOnly = false, expectNoApproval = false } = {}) {
+  const { step, native, tag } = ctx;
+  const title = "Keiko synthetic everyday issue " + tag;
+  const body = "Exercise the GitHub issue card.";
+  if (!expectNoApproval) await declineIssue(ctx, title + " declined", body);
   let number;
   try {
     await step(
       "issue-create",
-      change("github.create-issue", { title, body }, "Create the synthetic issue."),
+      change("github.create-issue", { title, body }, "Create the synthetic issue.", {
+        expectNoApproval,
+      }),
       async (result) => {
         if (!Number.isSafeInteger(result.number)) return false;
         const observed = await native("/issues/" + String(result.number));
