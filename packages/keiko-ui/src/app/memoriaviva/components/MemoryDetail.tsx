@@ -197,6 +197,7 @@ export function MemoryDetail({
   const [contentPending, setContentPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const savedSuccessor = useRef<string | undefined>(undefined);
   const removedIdRef = useRef<string | undefined>(undefined);
   // True after a destructive action (forget/delete) cleared the record — the
   // empty state then confirms the removal and offers a way back instead of a
@@ -223,8 +224,12 @@ export function MemoryDetail({
     (updated: MemoryRecord | null): void => {
       if (updated === null) showRemovedRecord();
       else if (removedIdRef.current !== id) {
-        if (updated.id !== id) setSuccessor({ original: requestedId, id: updated.id });
+        if (updated.id !== id) {
+          savedSuccessor.current = updated.id;
+          setSuccessor({ original: requestedId, id: updated.id });
+        }
         setRecord(updated);
+        setContentPending(false);
       }
     },
     [id, requestedId, showRemovedRecord],
@@ -267,11 +272,12 @@ export function MemoryDetail({
   );
 
   useEffect(() => {
-    void load();
+    if (savedSuccessor.current === id) savedSuccessor.current = undefined;
+    else void load();
     return (): void => {
       requestSeqRef.current += 1;
     };
-  }, [load]);
+  }, [id, load]);
 
   useEffect(
     () =>
@@ -354,7 +360,7 @@ export function MemoryDetail({
       <section aria-label={t("memoria.actions")} className="mc-section">
         <h2 className="lk-section-head">{t("memoria.actions")}</h2>
         <MemoryActions
-          key={record.id}
+          key={requestedId}
           record={record}
           onRecordChange={handleRecordChange}
           contentPending={contentPending}

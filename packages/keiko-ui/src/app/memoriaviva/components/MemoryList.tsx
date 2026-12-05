@@ -87,7 +87,7 @@ function bodyPreview(body: string): string {
 
 interface DeletableMemoryRowProps {
   readonly record: MemoryRecord;
-  readonly busy: boolean;
+  readonly busyId: string | null;
   readonly onDelete: (record: MemoryRecord) => void;
   readonly registerRow: (id: string, node: HTMLElement | null) => void;
   readonly t: I18nTranslate;
@@ -99,19 +99,20 @@ interface MemoryRowProps extends DeletableMemoryRowProps {
 
 function DeleteButton({
   record,
-  busy,
+  busyId,
   onDelete,
   t,
-}: Pick<MemoryRowProps, "record" | "busy" | "onDelete" | "t">): ReactNode {
+}: Pick<DeletableMemoryRowProps, "record" | "busyId" | "onDelete" | "t">): ReactNode {
+  const disabled = busyId !== null;
   return (
     <button
       type="button"
       className="lk-btn lk-btn-danger mc-row-delete"
-      aria-disabled={busy}
-      aria-busy={busy}
+      aria-disabled={disabled}
+      aria-busy={busyId === record.id}
       aria-label={t("memoria.deleteEntry", { preview: bodyPreview(record.body) })}
       onClick={() => {
-        if (!busy) onDelete(record);
+        if (!disabled) onDelete(record);
       }}
     >
       {t("memoria.deleteRecord")}
@@ -127,7 +128,13 @@ function unusedNote(
 }
 
 // Held proposals and earlier entries keep their provenance and evidence. A person can delete them.
-function UnusedRow({ record, busy, onDelete, registerRow, t }: DeletableMemoryRowProps): ReactNode {
+function UnusedRow({
+  record,
+  busyId,
+  onDelete,
+  registerRow,
+  t,
+}: DeletableMemoryRowProps): ReactNode {
   return (
     <li className="mc-row-item mc-row-unused" data-status={record.status}>
       <div className="mc-row mc-row-static">
@@ -149,14 +156,14 @@ function UnusedRow({ record, busy, onDelete, registerRow, t }: DeletableMemoryRo
       </div>
       <MemoryEvidence evidence={record.provenance.evidenceSpan} />
       <span ref={(node) => registerRow(record.id, node)}>
-        <DeleteButton record={record} busy={busy} onDelete={onDelete} t={t} />
+        <DeleteButton record={record} busyId={busyId} onDelete={onDelete} t={t} />
       </span>
     </li>
   );
 }
 
 function MemoryRow(props: MemoryRowProps): ReactNode {
-  const { record, busy, onOpenDetail, onDelete, registerRow, t } = props;
+  const { record, busyId, onOpenDetail, onDelete, registerRow, t } = props;
   if (record.status !== "accepted") return <UnusedRow {...props} />;
   const row = (
     <MemoryRowScaffold
@@ -195,7 +202,7 @@ function MemoryRow(props: MemoryRowProps): ReactNode {
           {row}
         </button>
       )}
-      <DeleteButton record={record} busy={busy} onDelete={onDelete} t={t} />
+      <DeleteButton record={record} busyId={busyId} onDelete={onDelete} t={t} />
     </li>
   );
 }
@@ -300,7 +307,7 @@ function MemoryRows({
           <MemoryRow
             key={record.id}
             record={record}
-            busy={props.busyId !== null}
+            busyId={props.busyId}
             onOpenDetail={props.onOpenDetail}
             onDelete={props.onDelete}
             registerRow={props.registerRow}
@@ -842,7 +849,9 @@ function MemoryEntries(props: MemoryEntriesProps): ReactNode {
 
   return (
     <>
-      {profile.length > 0 && <MemoryProfile entries={profile} onOpenDetail={onOpenDetail} />}
+      {showProfile && (
+        <MemoryProfile entries={profile} onOpenDetail={onOpenDetail} fallbackRef={fallbackRef} />
+      )}
       <EntriesStatus
         countText={page.loading || page.error !== null ? null : countText}
         deleteError={deleteError}

@@ -50,7 +50,7 @@ function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps)
         <h2 id={title} className="mc-dialog-title">
           {t("memoria.confirmDeleteAll")}
         </h2>
-        <p id={description}>
+        <p id={description} className="mc-dialog-body">
           {count === 1 ? t("memoria.clearOneEntry") : t("memoria.clearEntryCount", { count })}
         </p>
         <div className="mc-dialog-actions">

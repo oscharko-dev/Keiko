@@ -1,5 +1,6 @@
 "use client";
 
+import { measureMemoryWindowAction } from "@/lib/memory-window-diagnostics";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -12,9 +13,12 @@ import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { fetchRecentCaptures, forgetMemory, type MemoryRecentCapture } from "@/lib/memory-api";
 
 import { MemoryListState, MemoryRowScaffold } from "./MemoryList";
-import { explainMemoryFailure } from "./memory-failure";
+import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
 import { sourceKindLabel } from "@/lib/memory-source-label";
-import { subscribeMemoryVaultViewChanges } from "@/lib/memory-vault-view-changes";
+import {
+  notifyMemoryVaultViewChange,
+  subscribeMemoryVaultViewChanges,
+} from "@/lib/memory-vault-view-changes";
 import styles from "./MemoryJournal.module.css";
 
 // A refusal and a forget name no record: nothing was kept, or it is gone.
@@ -109,11 +113,13 @@ function reasonLabel(capture: JournalCapture, t: I18nTranslate): string {
 }
 
 function surfaceLabel(capture: JournalCapture, t: I18nTranslate): string {
-  const source = capture.provenance.sourceSurface;
-  if (source !== undefined) return t(`memoria.surface.${source}`);
-  return capture.provenance.initiatorSurface === "voice"
-    ? t("memoria.journal.surface.voice")
-    : t("memoria.journal.surface.conversationCenter");
+  const { provenance } = capture;
+  if (provenance.forgetterSurface === "memory-center")
+    return t("memoria.journal.surface.memoryWindow");
+  if (provenance.forgetterSurface === "chat-statement") return t("memoria.surface.plain");
+  if (provenance.sourceSurface !== undefined)
+    return t(`memoria.surface.${provenance.sourceSurface}`);
+  return provenance.initiatorSurface === "voice" ? t("memoria.journal.surface.voice") : "";
 }
 
 // A capture whose record still waits as `proposed` is one Keiko does not use: nobody approves a
@@ -135,10 +141,15 @@ function JournalMetadata({
   readonly capture: JournalCapture;
   readonly t: I18nTranslate;
 }): ReactNode {
+  const surface = surfaceLabel(capture, t);
   return (
     <>
       {isUnused(capture) ? <span>{t("memoria.unusedNote")}</span> : null}
-      <span>{t("memoria.journal.surface", { surface: surfaceLabel(capture, t) })}</span>
+      <span>
+        {surface.length === 0
+          ? t("memoria.journal.surface.unknown")
+          : t("memoria.journal.surface", { surface })}
+      </span>
       {capture.outcome === "forgotten" ? null : (
         <span>
           {t("memoria.journal.source", {
@@ -160,12 +171,12 @@ function JournalMetadata({
 
 interface JournalActionsProps {
   readonly capture: PersistedJournalCapture;
-  readonly busy: boolean;
+  readonly busyId: string | null;
   readonly onForget: (capture: PersistedJournalCapture) => void;
   readonly t: I18nTranslate;
 }
 
-function JournalActions({ capture, busy, onForget, t }: JournalActionsProps): ReactNode {
+function JournalActions({ capture, busyId, onForget, t }: JournalActionsProps): ReactNode {
   if (capture.currentUpdatedAt === undefined) return null;
   return (
     <div className={styles.mvJournalTrailing}>
@@ -173,12 +184,14 @@ function JournalActions({ capture, busy, onForget, t }: JournalActionsProps): Re
         <button
           type="button"
           className="lk-btn lk-btn-danger"
-          aria-disabled={busy}
+          aria-disabled={busyId !== null}
           onClick={() => {
-            if (!busy) onForget(capture);
+            if (busyId === null) onForget(capture);
           }}
         >
-          {busy ? t("memoria.journal.forgetting") : t("memoria.journal.forget")}
+          {busyId === capture.memoryId
+            ? t("memoria.journal.forgetting")
+            : t("memoria.journal.forget")}
         </button>
       </div>
     </div>
@@ -226,7 +239,7 @@ function RecordFreeJournalRow({ capture, registerRow, t }: RecordFreeJournalRowP
   );
 }
 
-function JournalRow({ capture, busy, onForget, registerRow, t }: JournalRowProps): ReactNode {
+function JournalRow({ capture, busyId, onForget, registerRow, t }: JournalRowProps): ReactNode {
   const body = capture.bodyExcerpt ?? t("memoria.journal.contentUnavailable");
   return (
     <li
@@ -242,7 +255,7 @@ function JournalRow({ capture, busy, onForget, registerRow, t }: JournalRowProps
       <MemoryRowScaffold
         body={body}
         metadata={<JournalMetadata capture={capture} t={t} />}
-        trailing={<JournalActions capture={capture} busy={busy} onForget={onForget} t={t} />}
+        trailing={<JournalActions capture={capture} busyId={busyId} onForget={onForget} t={t} />}
       />
     </li>
   );
@@ -304,7 +317,7 @@ function JournalRows({
           <JournalRow
             key={row.capture.memoryId}
             capture={row.capture}
-            busy={forgetBusyId === row.capture.memoryId}
+            busyId={forgetBusyId}
             onForget={onForget}
             registerRow={registerRow}
             t={t}
@@ -323,7 +336,12 @@ function useJournalVaultChanges(
   useEffect(
     () =>
       subscribeMemoryVaultViewChanges((change) => {
-        if (change.kind === "removed") {
+        if (change.kind === "cleared") {
+          setState((current) => ({
+            ...current,
+            rows: current.rows.filter(({ capture }) => isRecordFree(capture)),
+          }));
+        } else if (change.kind === "removed") {
           setState((current) => ({
             ...current,
             rows: current.rows.filter(
@@ -453,7 +471,9 @@ function useForgetAction(
       if (busyId !== null || forgottenIds.current.has(capture.memoryId)) return;
       setBusyId(capture.memoryId);
       options.setActionError(null);
-      void forgetImpl(capture.memoryId, undefined, capture.currentUpdatedAt)
+      void measureMemoryWindowAction("entry deleted", () =>
+        forgetImpl(capture.memoryId, undefined, capture.currentUpdatedAt),
+      )
         .then(() => {
           const target = focusTargetAfterRemoval(options.rows, capture.memoryId);
           forgottenIds.current.add(capture.memoryId);
@@ -461,9 +481,11 @@ function useForgetAction(
           options.setRows((rows) => removeRow(rows, capture.memoryId));
           options.announceAction(options.t("memoria.journal.forgotten"));
         })
-        .catch((error: unknown) =>
-          options.setActionError(explainMemoryFailure(error, "delete", options.t)),
-        )
+        .catch((error: unknown) => {
+          options.setActionError(explainMemoryFailure(error, "delete", options.t));
+          if (isChangedElsewhere(error))
+            notifyMemoryVaultViewChange({ kind: "updated", ids: [capture.memoryId] });
+        })
         .finally(() => setBusyId(null));
     },
     [busyId, forgetImpl, forgottenIds, options, requestFocus],

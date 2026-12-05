@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
+  correctMemory,
+  deleteAllWindowMemories,
   deleteMemory,
   editMemory,
   fetchMemories,
@@ -11,7 +13,11 @@ import {
   unpinMemory,
 } from "./memory-api";
 import { loadMemoryAutonomyMode, persistMemoryAutonomyMode } from "./memory-session-api";
-import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
+import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+  type ClientDiagnosticWriter,
+} from "./client-diagnostics";
 import {
   notifyCompletedChatMemoryChanges,
   subscribeMemoryVaultViewChanges,
@@ -28,6 +34,48 @@ describe("memory governance API helpers", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+
+  const id = "private-memory" as MemoryId;
+  const failedMutation = vi.fn<() => Promise<never>>();
+  it.each([
+    ["memory entry deleted", (): Promise<unknown> => deleteMemory(id, failedMutation, 8)],
+    [
+      "memory entry corrected",
+      (): Promise<unknown> => correctMemory(id, { body: "private body" }, failedMutation),
+    ],
+    ["memory entry pinned", (): Promise<unknown> => pinMemory(id, failedMutation)],
+    ["memory entry unpinned", (): Promise<unknown> => unpinMemory(id, failedMutation)],
+    [
+      "memory entries cleared",
+      (): Promise<unknown> => deleteAllWindowMemories("private revision", failedMutation),
+    ],
+  ] as const)(
+    "reports failure and actual duration for %s without content",
+    async (stage, mutate) => {
+      const writer = vi.fn<ClientDiagnosticWriter>();
+      setClientDiagnosticWriter(writer);
+      writer.mockClear();
+      const clock = vi.spyOn(performance, "now").mockReturnValueOnce(125).mockReturnValueOnce(172);
+      failedMutation.mockRejectedValueOnce(new Error("private error"));
+      try {
+        await expect(mutate()).rejects.toThrow("private error");
+        expect(writer.mock.calls.map(([, meta]) => meta)).toEqual([
+          expect.objectContaining({ stageReport: { stage, phase: "started", ordinal: 1 } }),
+          expect.objectContaining({ kind: "other", failureStage: stage }),
+          expect.objectContaining({
+            stageReport: { stage, phase: "settled", ordinal: 1, durationMs: 47 },
+          }),
+        ]);
+        const [start, failure, settled] = writer.mock.calls.map(([, meta]) => meta?.correlationId);
+        expect(start).toBeTypeOf("string");
+        expect([failure, settled]).toEqual([start, start]);
+        expect(JSON.stringify(writer.mock.calls)).not.toContain("private");
+      } finally {
+        clock.mockRestore();
+        resetClientDiagnosticWriter();
+      }
+    },
+  );
 
   it("issues one removal for duplicate completed actions and leaves pending decisions alone", () => {
     const listener = vi.fn();

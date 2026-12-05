@@ -37,10 +37,48 @@ function makeRecord(overrides: Partial<MemoryRecord> = {}): MemoryRecord {
 }
 
 describe("EditMemoryDialog — rendering", () => {
-  it("restores keyboard focus during a slow canonical reload without reopening stale content", async () => {
+  it("reclassifies an existing memory and changes its tags without replacing its wording", async () => {
+    const original = makeRecord();
+    const updated = {
+      ...original,
+      tags: ["workshop"],
+      provenance: { ...original.provenance, sensitivity: "confidential" as const },
+    };
+    const edit = vi.fn().mockResolvedValue({ memory: updated });
+    const correct = vi.fn();
+    const saved = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <EditMemoryDialog
+        record={original}
+        onClose={vi.fn()}
+        onSave={saved}
+        editMemoryImpl={edit}
+        correctMemoryImpl={correct}
+      />,
+    );
+    await user.click(screen.getByText("Tags and sensitivity"));
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "Sensitivity" }),
+      "confidential",
+    );
+    const tags = screen.getByRole("textbox", { name: "Tags" });
+    await user.clear(tags);
+    await user.type(tags, "workshop");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(edit).toHaveBeenCalledExactlyOnceWith(original.id, {
+      sensitivity: "confidential",
+      tags: ["workshop"],
+      expectedUpdatedAt: original.updatedAt,
+    });
+    expect(correct).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledWith(updated);
+  });
+  it("keeps focus on the saved successor when the prior record reload finishes late", async () => {
     const original = makeRecord();
     const edited = {
       ...original,
+      id: "successor" as MemoryId,
       body: "Revised keyboard note",
       updatedAt: original.updatedAt + 1,
     };
@@ -52,7 +90,7 @@ describe("EditMemoryDialog — rendering", () => {
     const user = userEvent.setup();
     const network = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ memory: edited }));
+      .mockResolvedValue(Response.json({ correction: edited }));
     try {
       render(<MemoryDetail id={original.id} fetchMemoryImpl={load} />);
       const trigger = await screen.findByRole("button", { name: "Correct this memory" });
@@ -64,12 +102,9 @@ describe("EditMemoryDialog — rendering", () => {
       await user.click(screen.getByRole("button", { name: /^save/i }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       await waitFor(() => expect(trigger).toHaveFocus());
-      expect(trigger).toHaveAttribute("aria-disabled", "true");
-      await user.keyboard("{Enter}");
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.queryByText(original.body)).not.toBeInTheDocument();
       await act(async () => {
-        refresh.resolve({ memory: edited });
+        refresh.resolve({ memory: original });
       });
       expect(await screen.findByText(edited.body)).toBeInTheDocument();
       expect(trigger).toHaveFocus();
@@ -129,7 +164,7 @@ describe("EditMemoryDialog — rendering", () => {
     expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
   });
 
-  it("renders the text only: tags and sensitivity are not a person's concern", () => {
+  it("puts the wording first and keeps metadata available under a disclosure", () => {
     render(
       <EditMemoryDialog
         record={makeRecord()}
@@ -140,8 +175,9 @@ describe("EditMemoryDialog — rendering", () => {
     );
     expect(screen.getByRole("heading", { name: "Correct memory" })).toBeInTheDocument();
     expect(screen.getByLabelText("What Keiko knows")).toHaveValue("Original body text");
-    expect(screen.queryByLabelText(/tags/i)).toBeNull();
-    expect(screen.queryByLabelText(/sensitivity/i)).toBeNull();
+    expect(screen.getByText("Tags and sensitivity")).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Tags" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Sensitivity" })).toBeNull();
   });
 });
 
@@ -215,6 +251,8 @@ describe("EditMemoryDialog — interaction", () => {
     await waitFor(() => {
       expect(body).toHaveFocus();
     });
+    await user.tab();
+    expect(screen.getByText("Tags and sensitivity")).toHaveFocus();
     await user.tab();
     expect(cancel).toHaveFocus();
     await user.tab();

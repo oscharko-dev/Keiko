@@ -341,6 +341,42 @@ describe("MemoryJournal without approval", () => {
 });
 
 describe("MemoryJournal Delete", () => {
+  it("names a MemoriaViva deletion and leaves an unknown historical origin unassigned", async () => {
+    const historical: MemoryRecentCapture = {
+      outcome: "forgotten",
+      eventId: "older-forget",
+      scope: { kind: "global" },
+      reason: "forgotten-by-person",
+      occurredAt: 100,
+      provenance: { initiatorSurface: "system", sourceKind: "explicit-user-instruction" },
+    };
+    const known: MemoryRecentCapture = {
+      ...historical,
+      eventId: "window-forget",
+      occurredAt: 200,
+      provenance: { ...historical.provenance, forgetterSurface: "memory-center" },
+    };
+    renderJournal([historical, known]);
+    expect(await screen.findByText("Surface MemoriaViva")).toBeVisible();
+    expect(screen.getByText("Source not recorded")).toBeVisible();
+  });
+
+  it("disables other deletes until the selected Journal request settles", async () => {
+    const user = userEvent.setup();
+    const result = deferred<{ forgotten: true; memoryIds: string[]; count: number }>();
+    const forgetImpl = vi.fn().mockReturnValue(result.promise);
+    const captures = [makeCapture("one", 200), makeCapture("two", 100)];
+    renderJournal(captures, { forgetMemoryImpl: forgetImpl });
+    const [first, second] = await screen.findAllByRole("button", { name: "Delete" });
+    if (first === undefined || second === undefined) throw new Error("Missing delete controls");
+    await user.click(first);
+    expect(first).toHaveAccessibleName("Deleting…");
+    expect(second).toHaveAttribute("aria-disabled", "true");
+    await user.click(second);
+    expect(forgetImpl).toHaveBeenCalledExactlyOnceWith("one", undefined, 201);
+    await act(async () => result.resolve({ forgotten: true, memoryIds: ["one"], count: 1 }));
+    expect(second).toHaveAttribute("aria-disabled", "false");
+  });
   it("forgets once, never resurrects the row, and focuses the next row", async () => {
     const user = userEvent.setup();
     const forgetImpl = vi

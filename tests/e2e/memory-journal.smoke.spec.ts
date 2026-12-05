@@ -392,10 +392,60 @@ test("find, correct and delete a fact from the memory window and suppress relear
   await expect
     .poll(async () => (await fetchRecent(request, since)).captures.map((capture) => capture.reason))
     .toContain("suppressed-by-forget");
+  const replaySince = Date.now();
+  await sendTurn(chat, original);
+  await expect
+    .poll(async () =>
+      (await fetchRecent(request, replaySince)).captures.map(({ reason }) => reason),
+    )
+    .toContain("suppressed-by-forget");
   await openMemoryWindow(page);
   await window.getByRole("searchbox", { name: "Search" }).fill("violet looms");
   await expect(window.getByText("Nothing matches your search.").first()).toBeVisible();
   await expect(window.getByText(corrected, { exact: true })).toHaveCount(0);
+});
+
+test("reclassifies an existing private memory and keeps its tags and wording @smoke", async ({
+  page,
+  request,
+}, testInfo) => {
+  const chat = await openChatWithMemory(page, request);
+  const fact = `I prefer linen aprons for workshop ${repetitionTag(testInfo)}`;
+  await sendTurn(chat, fact);
+  const window = await openMemoryWindow(page);
+  const profile = window.getByRole("region", { name: "What Keiko knows about you" });
+  await profile.getByRole("button", { name: fact, exact: true }).click();
+  await window.getByRole("button", { name: "Correct this memory" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Correct memory" });
+  await expect(dialog.getByRole("textbox", { name: "What Keiko knows" })).toHaveValue(fact);
+  await expect(dialog.getByRole("combobox", { name: "Sensitivity" })).toHaveCount(0);
+  await dialog.getByText("Tags and sensitivity", { exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Sensitivity" }).selectOption("confidential");
+  await dialog.getByRole("textbox", { name: "Tags" }).fill("workshop");
+  const saved = page.waitForResponse((response) => {
+    return (
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname.startsWith("/api/memory/")
+    );
+  });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const result = await saved;
+  expect(result.ok()).toBe(true);
+  const read = await request.get(new URL(result.url()).pathname);
+  expect(read.ok()).toBe(true);
+  expect(await read.json()).toMatchObject({
+    memory: {
+      body: fact,
+      status: "accepted",
+      provenance: { sensitivity: "confidential" },
+      tags: expect.arrayContaining(["workshop"]),
+    },
+  });
+  await expect(dialog).toHaveCount(0);
+  await window.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(window.getByText(fact, { exact: true })).toBeVisible();
+  await expect(profile.getByRole("button", { name: fact, exact: true })).toHaveCount(0);
 });
 
 test("pinning and unpinning in the memory window change the next answer's profile @smoke", async ({
@@ -409,14 +459,18 @@ test("pinning and unpinning in the memory window change the next answer's profil
   const profile = window.getByRole("region", { name: "What Keiko knows about you" });
   const row = profile.getByRole("listitem").filter({ hasText: fact });
   await expect(row.getByText(fact, { exact: true })).toBeVisible();
-  await row.getByRole("button", { name: "Pin", exact: true }).click();
-  await expect(row.getByRole("button", { name: "Unpin", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: `Pin ${fact.slice(0, 60)}`, exact: true }).click();
+  await expect(
+    row.getByRole("button", { name: `Unpin ${fact.slice(0, 60)}`, exact: true }),
+  ).toBeVisible();
   const afterPin = await profile.locator(".mc-row").allTextContents();
   await verifyWindowThemes(page);
   await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
   await verifyProfileAnswer(chat, afterPin);
   await openMemoryWindow(page);
-  await row.getByRole("button", { name: "Unpin", exact: true }).click();
+  const unpin = row.getByRole("button", { name: `Unpin ${fact.slice(0, 60)}`, exact: true });
+  await unpin.focus();
+  await unpin.press("Enter");
   await expect(
     window
       .getByRole("listitem")
@@ -424,14 +478,22 @@ test("pinning and unpinning in the memory window change the next answer's profil
       .getByRole("button", { name: /^Delete/ }),
   ).toBeVisible();
   await expect(row).toHaveCount(0);
+  await expect(
+    window
+      .getByRole("heading", { name: "MemoriaViva" })
+      .or(profile.getByRole("button", { name: /^(Pin|Unpin) / }))
+      .and(window.locator(":focus")),
+  ).toHaveCount(1);
   const afterUnpin = await profile.locator(".mc-row").allTextContents();
   expect(afterUnpin).not.toContain(fact);
   await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
   await verifyProfileAnswer(chat, afterUnpin);
   await openMemoryWindow(page);
   await window.getByText(fact, { exact: true }).click();
-  await window.getByRole("button", { name: /^Pin this memory/ }).click();
-  await expect(window.getByRole("button", { name: "Unpin this memory" })).toBeVisible();
+  await window.getByRole("button", { name: `Pin ${fact.slice(0, 60)}`, exact: true }).click();
+  await expect(
+    window.getByRole("button", { name: `Unpin ${fact.slice(0, 60)}`, exact: true }),
+  ).toBeVisible();
   await window.getByRole("button", { name: "Back", exact: true }).click();
   await expect(row).toBeVisible();
   const repinned = await profile.locator(".mc-row").allTextContents();

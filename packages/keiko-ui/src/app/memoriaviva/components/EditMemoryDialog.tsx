@@ -3,18 +3,19 @@
 import { ApiError } from "@/lib/api-shared-primitives";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 
-// Issue #211, #4214 — the form a person corrects what Keiko knows with. It edits the text only:
-// tags and sensitivity are Keiko's own bookkeeping and no longer a person's concern. Controlled:
-// the caller owns the record; this dialog saves a correction and reports its successor.
-//
+// A change to the wording saves a successor. Tags and sensitivity can be updated on the same entry.
 // WCAG: focus is trapped while open, first field receives focus on open, Escape closes.
 // focus-visible rings on all interactive elements. aria-modal on the dialog.
 
 import { useCallback, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
-import type { MemoryRecord } from "@oscharko-dev/keiko-contracts";
-import { correctMemory } from "@/lib/memory-api";
+import type { MemoryRecord, MemorySensitivity } from "@oscharko-dev/keiko-contracts";
+import {
+  MEMORY_SENSITIVITIES,
+  personMemoryTags,
+} from "@oscharko-dev/keiko-contracts/runtime/memory";
+import { correctMemory, editMemory, type EditMemoryInput } from "@/lib/memory-api";
 
 import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
@@ -26,14 +27,107 @@ interface EditMemoryDialogProps {
   readonly onSave: (updated: MemoryRecord) => void;
   readonly onClose: () => void;
   readonly correctMemoryImpl?: typeof correctMemory;
+  readonly editMemoryImpl?: typeof editMemory;
 }
 
-function bodyChanged(
+function editableFieldsChanged(original: MemoryRecord, current: MemoryRecord): boolean {
+  return (
+    original.body !== current.body ||
+    original.provenance.sensitivity !== current.provenance.sensitivity ||
+    JSON.stringify(personMemoryTags(original.tags)) !==
+      JSON.stringify(personMemoryTags(current.tags))
+  );
+}
+
+interface MetadataDraft {
+  readonly tags: string;
+  readonly sensitivity: MemorySensitivity;
+}
+
+function metadataPatch(
   original: MemoryRecord,
-  current: MemoryRecord,
-  versionConflict: boolean,
-): boolean {
-  return versionConflict || original.body !== current.body;
+  draft: MetadataDraft,
+): Pick<EditMemoryInput, "tags" | "sensitivity"> {
+  const before = personMemoryTags(original.tags);
+  const tags =
+    draft.tags === before.join(", ")
+      ? before
+      : draft.tags
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter(Boolean);
+  return {
+    ...(JSON.stringify(tags) === JSON.stringify(before) ? {} : { tags }),
+    ...(draft.sensitivity === original.provenance.sensitivity
+      ? {}
+      : { sensitivity: draft.sensitivity }),
+  };
+}
+
+interface EditMetadataProps {
+  readonly draft: MetadataDraft;
+  readonly saving: boolean;
+  readonly onChange: (draft: MetadataDraft) => void;
+}
+
+function EditMetadata({ draft, saving, onChange }: EditMetadataProps): ReactNode {
+  const t = useTranslate();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details
+      className="mc-dialog-metadata"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary tabIndex={0}>{t("memoria.dialog.metadata")}</summary>
+      {expanded && (
+        <div className="mc-dialog-metadata-fields">
+          <label className="mc-dialog-field">
+            <span className="mc-dialog-label">{t("memoria.dialog.tags")}</span>
+            <input
+              className="mc-dialog-textarea"
+              value={draft.tags}
+              disabled={saving}
+              onChange={(event) => onChange({ ...draft, tags: event.currentTarget.value })}
+            />
+          </label>
+          <label className="mc-dialog-field">
+            <span className="mc-dialog-label">{t("memoria.dialog.sensitivity")}</span>
+            <select
+              className="mc-dialog-textarea"
+              value={draft.sensitivity}
+              disabled={saving}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                const sensitivity = MEMORY_SENSITIVITIES.find((known) => known === value);
+                if (sensitivity !== undefined) onChange({ ...draft, sensitivity });
+              }}
+            >
+              {MEMORY_SENSITIVITIES.map((value) => (
+                <option key={value} value={value}>
+                  {t(`memoria.dialog.sensitivity.${value}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+    </details>
+  );
+}
+
+async function saveMemoryDraft(
+  original: MemoryRecord,
+  record: MemoryRecord,
+  body: string,
+  draft: MetadataDraft,
+  write: { readonly correct: typeof correctMemory; readonly edit: typeof editMemory },
+): Promise<MemoryRecord> {
+  const patch = metadataPatch(original, draft);
+  const revision = { expectedUpdatedAt: record.updatedAt };
+  if (body !== original.body.trim())
+    return (await write.correct(record.id, { ...patch, ...revision, body })).memory;
+  if (Object.keys(patch).length === 0) return record;
+  return (await write.edit(record.id, { ...patch, ...revision })).memory;
 }
 
 export function EditMemoryDialog({
@@ -41,12 +135,17 @@ export function EditMemoryDialog({
   onSave,
   onClose,
   correctMemoryImpl = correctMemory,
+  editMemoryImpl = editMemory,
 }: EditMemoryDialogProps): ReactNode {
   const t = useTranslate();
   const [original] = useState(record);
   const [versionConflict, setVersionConflict] = useState(false);
-  const contentChanged = bodyChanged(original, record, versionConflict);
+  const contentChanged = versionConflict || editableFieldsChanged(original, record);
   const [body, setBody] = useState(record.body);
+  const [draft, setDraft] = useState<MetadataDraft>(() => ({
+    tags: personMemoryTags(record.tags).join(", "),
+    sensitivity: record.provenance.sensitivity,
+  }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // True while the body field itself failed validation — drives aria-invalid +
@@ -94,23 +193,19 @@ export function EditMemoryDialog({
     setSaving(true);
     setError(null);
     try {
-      const saved =
-        trimmedBody === original.body.trim()
-          ? record
-          : (
-              await correctMemoryImpl(record.id, {
-                body: trimmedBody,
-                expectedUpdatedAt: record.updatedAt,
-              })
-            ).memory;
-      onSave(saved);
+      onSave(
+        await saveMemoryDraft(original, record, trimmedBody, draft, {
+          correct: correctMemoryImpl,
+          edit: editMemoryImpl,
+        }),
+      );
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) setVersionConflict(true);
+      if (err instanceof ApiError && err.code === "CONFLICT") setVersionConflict(true);
       else setError(explainMemoryFailure(err, "edit", t));
     } finally {
       setSaving(false);
     }
-  }, [contentChanged, body, original, record, correctMemoryImpl, onSave, t]);
+  }, [contentChanged, body, original, record, draft, correctMemoryImpl, editMemoryImpl, onSave, t]);
 
   function saveErrorMessage(): string | null {
     return contentChanged ? t("memoria.dialog.editConflict") : error;
@@ -160,6 +255,8 @@ export function EditMemoryDialog({
               aria-describedby={bodyInvalid ? errorId : undefined}
             />
           </div>
+
+          <EditMetadata draft={draft} saving={saving} onChange={setDraft} />
 
           {errorMessage !== null ? (
             <p id={errorId} role="alert" className="mc-dialog-error">

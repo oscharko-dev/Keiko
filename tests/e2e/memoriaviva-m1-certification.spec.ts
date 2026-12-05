@@ -163,7 +163,7 @@ async function setupContext(page: Page, request: APIRequestContext): Promise<Cer
 
 async function openMemoryWindow(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: "MemoriaViva", exact: true }).click();
-  const window = page.getByRole("region", { name: "MemoriaViva" });
+  const window = page.getByRole("region", { name: /^MemoriaViva(?: — selected)?$/u });
   await expect(window.getByRole("heading", { name: "MemoriaViva" })).toBeVisible();
   return window;
 }
@@ -748,4 +748,51 @@ test("the personal switch survives reopening and blocks capture while Chat remai
       data: { enabled: true },
     });
   }
+});
+
+test("Delete everything tombstones an accepted private memory and keeps it from being learned again", async ({
+  page,
+  request,
+}) => {
+  const context = await setupContext(page, request);
+  await setMode(context, "governed-assist");
+  const fact = "M1_BULK_CLEAR_CAPTURE: I keep field notes in violet binders.";
+  await sendTurn(context.chatWindow, fact);
+  const capture = await waitForCapture(context, "M1_BULK_CLEAR_CAPTURE", "governed-assist");
+  expect(capture.memoryId).toBeDefined();
+  const window = await openMemoryWindow(page);
+  await expect(window.getByText(/field notes in violet binders/u).first()).toBeVisible();
+  await window.getByRole("button", { name: "Delete everything" }).click();
+  const confirmation = page.getByRole("alertdialog");
+  await expect(confirmation).toContainText(/entr(?:y|ies) will be deleted/u);
+  await confirmation.getByRole("button", { name: "Delete everything" }).click();
+  await expect(
+    window.getByText("The memories and unused proposals have been deleted."),
+  ).toBeVisible();
+  await expect(window.getByText(/field notes in violet binders/u)).toHaveCount(0);
+  expect(await storedMemoryIds(request)).not.toContain(capture.memoryId);
+  const tombstoneReply = await request.get("/api/memory/tombstones?limit=200");
+  expect(tombstoneReply.ok(), await tombstoneReply.text()).toBe(true);
+  expect(await tombstoneReply.json()).toMatchObject({
+    tombstones: expect.arrayContaining([
+      expect.objectContaining({
+        memoryId: capture.memoryId,
+        scopeKind: "user",
+        originalStatus: "accepted",
+        forgetterSurface: "memory-center",
+      }),
+    ]),
+  });
+
+  await closeMemoryWindow(page);
+  await sendTurn(context.chatWindow, fact);
+  await sendTurn(
+    context.chatWindow,
+    "M1_AFTER_BULK_CLEAR_CAPTURE: I keep travel notes in green folders.",
+  );
+  await waitForCapture(context, "M1_AFTER_BULK_CLEAR_CAPTURE", "governed-assist");
+  const reopened = await openMemoryWindow(page);
+  await reopened.getByRole("searchbox", { name: "Search" }).fill("violet binders");
+  await expect(reopened.getByText("Nothing matches your search.")).toBeVisible();
+  expect(await storedMemoryIds(request)).not.toContain(capture.memoryId);
 });

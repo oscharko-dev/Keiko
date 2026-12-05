@@ -12,10 +12,13 @@ import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 export type MemoryFailureAction = "load" | "delete" | "pin" | "edit";
 
 export function isChangedElsewhere(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 409 || error.code === "CONFLICT");
+  return error instanceof ApiError && error.code === "CONFLICT";
 }
 
 function sentence(error: unknown, action: MemoryFailureAction, t: OptionalWidgetTranslate): string {
+  if (error instanceof ApiError && error.code === "MEMORY_LINEAGE_LIMIT") {
+    return t("memoria.error.lineageLimit");
+  }
   if (error instanceof ApiError && error.code === "MEMORY_UNAVAILABLE") {
     return t("memoria.error.unavailable");
   }

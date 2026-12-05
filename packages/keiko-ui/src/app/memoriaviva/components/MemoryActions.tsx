@@ -34,11 +34,13 @@ interface MemoryActionsProps {
 }
 
 function PinToggleButton({
+  preview,
   pinned,
   busy,
   onPin,
   onUnpin,
 }: {
+  readonly preview: string;
   readonly pinned: boolean;
   readonly busy: BusyAction;
   readonly onPin: () => void;
@@ -53,7 +55,9 @@ function PinToggleButton({
       aria-disabled={busy !== null}
       aria-busy={busy === current}
       onClick={pinned ? onUnpin : onPin}
-      aria-label={t(pinned ? "memoria.actions.unpinLabel" : "memoria.actions.pinLabel")}
+      aria-label={t(pinned ? "memoria.actions.unpinEntry" : "memoria.actions.pinEntry", {
+        entry: preview,
+      })}
     >
       {t(pinned ? "memoria.actions.unpin" : "memoria.actions.pin")}
     </button>
@@ -145,6 +149,7 @@ export function MemoryActions({
             {t("memoria.actions.correct")}
           </button>
           <PinToggleButton
+            preview={record.body.slice(0, 60)}
             pinned={record.pinned}
             busy={busy}
             onPin={handlePin}

@@ -12953,6 +12953,25 @@ html[data-keiko-gateway-setup-open="true"] {
   gap: 6px;
 }
 
+.mc-dialog-metadata > summary {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding-block: 4px;
+}
+
+.mc-dialog-metadata > summary:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mc-dialog-metadata-fields {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+
 .mc-dialog-label {
   font-size: 12px;
   font-weight: 600;

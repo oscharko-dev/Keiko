@@ -3,11 +3,12 @@
 // Browser-safe: imports only from @oscharko-dev/keiko-contracts (ADR-0019 rule 8).
 // CSRF header added automatically for all mutating methods.
 
-import { reportMemoryWindowAction } from "./memory-window-diagnostics";
+import { measureMemoryWindowAction } from "./memory-window-diagnostics";
 import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
 import type {
   MemoryEnablementWire,
+  MemoryJournalForgetterSurfaceWire,
   MemoryWindowClearPreviewWire,
   MemoryWindowRecord,
   PersonalMemoryProfileEntryWire,
@@ -17,6 +18,7 @@ import type {
   CodingWorkbenchMode,
   MemoryId,
   MemoryScope,
+  MemorySensitivity,
   MemorySourceKind,
   MemoryStatus,
 } from "@oscharko-dev/keiko-contracts";
@@ -79,6 +81,7 @@ export interface MemoryRecentCapture {
   readonly mode?: CodingWorkbenchMode;
   readonly provenance: {
     readonly sourceSurface?: MemoryWindowRecord["provenance"]["sourceSurface"];
+    readonly forgetterSurface?: MemoryJournalForgetterSurfaceWire;
     readonly initiatorSurface: string;
     readonly sourceKind: MemorySourceKind;
   };
@@ -172,6 +175,8 @@ export async function fetchMemory(
 export interface EditMemoryInput {
   readonly expectedUpdatedAt?: number;
   readonly body?: string;
+  readonly sensitivity?: MemorySensitivity;
+  readonly tags?: readonly string[];
 }
 
 export async function correctMemory(
@@ -179,11 +184,12 @@ export async function correctMemory(
   input: EditMemoryInput & { readonly body: string },
   fetchImpl = fetchJson<{ readonly correction: MemoryWindowRecord }>,
 ): Promise<MemoryDetailResponse> {
-  const { correction } = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/correct`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-  reportMemoryWindowAction("entry corrected");
+  const { correction } = await measureMemoryWindowAction("entry corrected", () =>
+    fetchImpl(`/api/memory/${encodeURIComponent(id)}/correct`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  );
   notifyMemoryVaultViewChange({ kind: "edited", ids: [id] });
   return { memory: correction };
 }
@@ -193,12 +199,13 @@ export async function editMemory(
   input: EditMemoryInput,
   fetchImpl = fetchJson<MemoryDetailResponse>,
 ): Promise<MemoryDetailResponse> {
-  const result = await fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: JSON.stringify(input),
-  });
+  const result = await measureMemoryWindowAction("entry corrected", () =>
+    fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  );
   if (result?.memory !== undefined) {
-    if (input.body !== undefined) reportMemoryWindowAction("entry corrected");
     const kind = input.body !== undefined ? "edited" : "updated";
     notifyMemoryVaultViewChange({ kind, ids: [id] });
   }
@@ -213,11 +220,12 @@ export async function pinMemory(
   id: MemoryId,
   fetchImpl = fetchJson<MemoryDetailResponse>,
 ): Promise<MemoryDetailResponse> {
-  const response = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/pin`, {
-    method: "POST",
-    body: "{}",
-  });
-  reportMemoryWindowAction("entry pinned");
+  const response = await measureMemoryWindowAction("entry pinned", () =>
+    fetchImpl(`/api/memory/${encodeURIComponent(id)}/pin`, {
+      method: "POST",
+      body: "{}",
+    }),
+  );
   notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
   return response;
 }
@@ -226,11 +234,12 @@ export async function unpinMemory(
   id: MemoryId,
   fetchImpl = fetchJson<MemoryDetailResponse>,
 ): Promise<MemoryDetailResponse> {
-  const response = await fetchImpl(`/api/memory/${encodeURIComponent(id)}/unpin`, {
-    method: "POST",
-    body: "{}",
-  });
-  reportMemoryWindowAction("entry unpinned");
+  const response = await measureMemoryWindowAction("entry unpinned", () =>
+    fetchImpl(`/api/memory/${encodeURIComponent(id)}/unpin`, {
+      method: "POST",
+      body: "{}",
+    }),
+  );
   notifyMemoryVaultViewChange({ kind: "updated", ids: [id] });
   return response;
 }
@@ -244,15 +253,16 @@ export async function deleteMemory(
   fetchImpl = fetchJson<MemoryDeleteResponse>,
   expectedUpdatedAt?: number,
 ): Promise<MemoryDeleteResponse> {
-  const result = await fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-    body: JSON.stringify({
-      acknowledged: true,
-      expectedUpdatedAt,
+  const result = await measureMemoryWindowAction("entry deleted", () =>
+    fetchImpl(`/api/memory/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      body: JSON.stringify({
+        acknowledged: true,
+        expectedUpdatedAt,
+      }),
     }),
-  });
+  );
   if (result === undefined || result?.deleted === true) {
-    reportMemoryWindowAction("entry deleted");
     notifyMemoryVaultViewChange({ kind: "removed", ids: result?.memoryIds ?? [id] });
   }
   return result;
@@ -266,15 +276,16 @@ export async function deleteAllWindowMemories(
   expectedRevision: string,
   fetchImpl = fetchJson<MemoryForgetResponse>,
 ): Promise<MemoryForgetResponse> {
-  const result = await fetchImpl("/api/memory/forget", {
-    method: "POST",
-    body: JSON.stringify({
-      acknowledged: true,
-      selector: { kind: "all-in-window" },
-      expectedRevision,
+  const result = await measureMemoryWindowAction("entries cleared", () =>
+    fetchImpl("/api/memory/forget", {
+      method: "POST",
+      body: JSON.stringify({
+        acknowledged: true,
+        selector: { kind: "all-in-window" },
+        expectedRevision,
+      }),
     }),
-  });
-  reportMemoryWindowAction("entries cleared");
+  );
   notifyMemoryVaultViewChange({ kind: "cleared", ids: result.memoryIds });
   return result;
 }

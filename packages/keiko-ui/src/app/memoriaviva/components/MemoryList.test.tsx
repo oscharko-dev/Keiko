@@ -522,6 +522,32 @@ describe("MemoryListContent — old proposed records", () => {
 });
 
 describe("MemoryListContent — direct delete", () => {
+  it("keeps keyboard focus on the next entry's named Unpin control when a profile row disappears", async () => {
+    const user = userEvent.setup();
+    const next = { memoryId: "next", text: "A different profile fact", pinned: true };
+    const first = { memoryId: "first", text: "A removable profile fact", pinned: true };
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce({ ...makeListResponse([]), profile: [first, next] })
+      .mockResolvedValue({ ...makeListResponse([]), profile: [next] });
+    const unpin = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ memory: makeRecord() }));
+    try {
+      renderDefaultList(fetchImpl);
+      const current = await screen.findByRole("button", { name: "Unpin A removable profile fact" });
+      current.focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Unpin A different profile fact" }),
+        ).toHaveFocus(),
+      );
+      expect(current).not.toBeInTheDocument();
+    } finally {
+      unpin.mockRestore();
+    }
+  });
   it("deletes at once with no confirmation and drops the row", async () => {
     const user = userEvent.setup();
     const { fetchImpl, deleteImpl } = vaultWith([
@@ -537,6 +563,30 @@ describe("MemoryListContent — direct delete", () => {
       expect(screen.queryByText("First entry")).not.toBeInTheDocument();
     });
     expect(screen.getByText("Second entry")).toBeInTheDocument();
+  });
+
+  it("disables other Delete controls while a list deletion is pending", async () => {
+    const user = userEvent.setup();
+    const second = makeRecord({ id: makeMemoryId(2), body: "Second entry" });
+    const first = makeRecord({ body: "First entry" });
+    const pending = deferred<MemoryDeleteResponse>();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(makeListResponse([first, second]))
+      .mockResolvedValue(makeListResponse([second]));
+    const remove = vi.fn<typeof deleteMemory>().mockReturnValue(pending.promise);
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: remove });
+
+    const active = await screen.findByRole("button", { name: "Delete: First entry" });
+    await user.click(active);
+    const other = screen.getByRole("button", { name: "Delete: Second entry" });
+    expect(active).toHaveAttribute("aria-busy", "true");
+    expect(other).toHaveAttribute("aria-busy", "false");
+    expect(other).toHaveAttribute("aria-disabled", "true");
+    await user.click(other);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(first.id, undefined, first.updatedAt);
+    await act(async () => pending.resolve(await settledDelete(first.id)));
+    expect(other).toHaveAttribute("aria-disabled", "false");
   });
 
   it("hands focus to the next entry, then to the previous one at the end", async () => {
@@ -608,6 +658,19 @@ describe("MemoryListContent — direct delete", () => {
     await waitFor(() => {
       expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("explains a permanent lineage limit without promising a refresh", async () => {
+    const user = userEvent.setup();
+    const fetchImpl = fetchWith([makeRecord({ body: "Long history" })]);
+    const remove = vi.fn().mockRejectedValue(new ApiError("MEMORY_LINEAGE_LIMIT", "limit", 409));
+    renderDefaultList(fetchImpl, { deleteMemoryImpl: remove });
+    await user.click(await screen.findByRole("button", { name: "Delete: Long history" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This memory has too many earlier values to delete in one step.",
+    );
+    expect(screen.getByText("Long history")).toBeVisible();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("explains a failed delete in German without a code", async () => {

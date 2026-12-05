@@ -48,11 +48,7 @@ describe("MemoryActions", () => {
         .map((button) => button.getAttribute("aria-label"))
         .sort(),
     ).toEqual(
-      [
-        "Correct this memory",
-        "Delete this memory",
-        "Pin this memory for priority retrieval",
-      ].sort(),
+      ["Correct this memory", "Delete this memory", `Pin ${makeRecord().body.slice(0, 60)}`].sort(),
     );
   });
 
@@ -116,7 +112,7 @@ describe("MemoryActions", () => {
     const user = userEvent.setup();
     try {
       render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} pinImpl={pinImpl} />);
-      await user.click(screen.getByRole("button", { name: /pin this memory/i }));
+      await user.click(screen.getByRole("button", { name: /^Pin /u }));
       const alert = await screen.findByRole("alert");
       expect(alert).toHaveTextContent("This entry was changed elsewhere. It has been reloaded.");
       expect(alert).not.toHaveTextContent(/CONFLICT/);
@@ -130,7 +126,7 @@ describe("MemoryActions", () => {
     const pinImpl = vi.fn().mockRejectedValue(new ApiError("INTERNAL", "HTTP 500", 500));
     const user = userEvent.setup();
     render(<MemoryActions record={makeRecord()} onRecordChange={vi.fn()} pinImpl={pinImpl} />);
-    await user.click(screen.getByRole("button", { name: /pin this memory/i }));
+    await user.click(screen.getByRole("button", { name: /^Pin /u }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Something went wrong. Try again.");
     expect(alert).not.toHaveTextContent(/INTERNAL|500/);
@@ -189,9 +185,7 @@ describe("MemoryActions", () => {
       />,
     );
 
-    await user.click(
-      screen.getByRole("button", { name: /pin this memory for priority retrieval/i }),
-    );
+    await user.click(screen.getByRole("button", { name: /^Pin /u }));
 
     await waitFor(() => {
       expect(pinImpl).toHaveBeenCalledWith("mem-actions-1");
@@ -213,7 +207,7 @@ describe("MemoryActions", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /unpin this memory/i }));
+    await user.click(screen.getByRole("button", { name: /^Unpin /u }));
 
     await waitFor(() => {
       expect(unpinImpl).toHaveBeenCalledWith("mem-actions-1");
