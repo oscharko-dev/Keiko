@@ -20,8 +20,15 @@ function position(cursor: unknown, fingerprint: string): Position | undefined {
   return { index: Number(match[2]), page: Number(match[3]) };
 }
 
-function offerNextPage(data: CatalogJsonObject): boolean {
-  return data.truncated === true || (Array.isArray(data.items) && data.items.length > 0);
+// Search is metered separately from ordinary REST reads. Continue large Pods across calls.
+const MEMBERS_PER_CALL = 3;
+
+function offerNextPage(data: CatalogJsonObject, searched: number): boolean {
+  return (
+    searched >= MEMBERS_PER_CALL ||
+    data.truncated === true ||
+    (Array.isArray(data.items) && data.items.length > 0)
+  );
 }
 
 function startPosition(args: CatalogJsonObject, fingerprint: string): Position | undefined {
@@ -76,7 +83,7 @@ export async function searchGitHubPod(
     const next =
       typeof nextPage === "number" ? { index, page: nextPage } : { index: index + 1, page: 1 };
     if (next.index === members.length) return result;
-    if (offerNextPage(result.data))
+    if (offerNextPage(result.data, index - start.index + 1))
       return withCursor(
         result,
         next,
