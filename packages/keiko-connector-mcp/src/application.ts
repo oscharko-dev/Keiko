@@ -11,7 +11,12 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import { InputError, loadConfiguration, type CredentialReference } from "./config.js";
 import { connectorCredential } from "./credential.js";
-import { connectorCauseChain, recordStandalone, type StartupReason } from "./activity.js";
+import {
+  connectorCauseChain,
+  recordStandalone,
+  reportStandaloneCleanupFailure,
+  type StartupReason,
+} from "./activity.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
 
 export interface ConnectorApplication {
@@ -73,9 +78,10 @@ export function reportStartupFailure(
 function reportShutdownFailure(
   connector: "jira" | "github",
   state: ConnectorState,
+  correlationId: string,
   error: unknown,
 ): void {
-  recordStandalone(state.log, connector, randomUUID(), "stdio", "failed", {
+  recordStandalone(state.log, connector, correlationId, "stdio", "failed", {
     causeChain: connectorCauseChain(error),
     ...(error instanceof ConnectorDrainDeadlineError
       ? { shutdownReason: "drain-deadline", unsettledInvocations: error.unsettledInvocations }
@@ -91,15 +97,17 @@ async function closeConnector(
   connector: "jira" | "github",
 ): Promise<void> {
   let exceeded = false;
+  const correlationId = randomUUID();
   try {
     await server.close();
   } catch (error) {
     exceeded = error instanceof ConnectorDrainDeadlineError;
-    reportShutdownFailure(connector, state, error);
+    reportShutdownFailure(connector, state, correlationId, error);
   } finally {
     try {
       state.close();
-    } catch {
+    } catch (error) {
+      reportStandaloneCleanupFailure(correlationId, error);
       diagnostics("State cleanup was incomplete. Check the standalone state directory.");
       process.exitCode = 1;
     } finally {

@@ -3,6 +3,7 @@ import {
   causeChain,
   contentFreeErrorClass,
   persistActivityLogEvents,
+  reportServerLogFailure,
   resolveServerLogThreshold,
   type ServerLogEvent,
   type ServerLogSink,
@@ -206,6 +207,15 @@ const STANDALONE = defineActivityLogOperation({
   proofIds: ["connector.standalone.lifecycle.line"],
   releaseImpact: "minor",
 });
+
+export function reportStandaloneCleanupFailure(correlationId: string, error: unknown): void {
+  reportServerLogFailure(error, {
+    op: STANDALONE.op,
+    correlationId,
+    errorKind: "internal",
+    loss: "event-location-unknown",
+  });
+}
 
 function standaloneEvent(
   connector: Connector,

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5a2a87d7ae8a5b08b86504b26778fcb43f571223434897eba80ff18475aed516",
+    "catalogDigest": "37f7b5c76f0d7a4220d503f81af0b2a631e7858de5f4312c8982f73fef02f50b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -21755,8 +21755,8 @@
         "failureClasses": ["standalone-connector"],
         "proofIds": ["connector.standalone.lifecycle.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:125",
-        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:219"]
+        "registrationSite": "packages/keiko-connector-mcp/src/activity.ts:126",
+        "emitterSites": ["packages/keiko-connector-mcp/src/activity.ts:229"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -128007,7 +128007,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 106,
+    "dynamicCount": 107,
     "unknownCategoryCount": 85,
     "authoritative": false
   },
@@ -128685,9 +128685,15 @@
       "package": "keiko-cli"
     },
     {
+      "op": "<dynamic>",
+      "category": "process",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:213",
+      "package": "keiko-connector-mcp"
+    },
+    {
       "op": "connector.standalone.lifecycle",
       "category": "process",
-      "site": "packages/keiko-connector-mcp/src/activity.ts:128",
+      "site": "packages/keiko-connector-mcp/src/activity.ts:129",
       "package": "keiko-connector-mcp"
     },
     {

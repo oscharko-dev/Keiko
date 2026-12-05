@@ -259,6 +259,43 @@ it("releases the state even when stdio shutdown fails", async () => {
   }
 });
 
+function shutdownReceipt(directory: string): Record<string, unknown> {
+  const records = persistedActivityLogLines(
+    readPersistedActivityLog(directory),
+    "connector.standalone.lifecycle",
+  ).filter((line) => line.includes('"shutdownReason"'));
+  expect(records).toHaveLength(1);
+  const [receipt] = records;
+  if (receipt === undefined) throw new Error("Missing incomplete shutdown receipt");
+  expect(receipt).not.toContain(SECRET);
+  const proof = expectActivityLogProof("connector.standalone.lifecycle.line", receipt);
+  expect(proof).toMatchObject({
+    phase: "stdio",
+    outcome: "failed",
+    errorKind: "timeout",
+    shutdownReason: "drain-deadline",
+    unsettledInvocations: 3,
+  });
+  return proof;
+}
+
+function expectCleanupNotice(notices: readonly string[], correlationId: unknown): void {
+  expect(terminalStderr).toHaveBeenCalledWith(
+    "Keiko connector: State cleanup was incomplete. Check the standalone state directory.\n",
+  );
+  expect(notices).toHaveLength(1);
+  const notice = notices[0] ?? "";
+  expect(JSON.parse(notice) as unknown).toMatchObject({
+    op: "server-log.write-failed",
+    failedOp: "connector.standalone.lifecycle",
+    correlationId,
+    errorKind: "internal",
+    loss: "event-location-unknown",
+    writerCapability: "unavailable",
+  });
+  expect(notice).not.toContain(SECRET);
+}
+
 it.each([false, true])(
   "exits after a drain deadline even if state cleanup fails (%s)",
   async (cleanupFails) => {
@@ -279,6 +316,7 @@ it.each([false, true])(
     terminalExit.mockImplementationOnce(() => {
       openAtExit = state.db.isOpen;
     });
+    const nativeStderr = vi.spyOn(globalThis.process.stderr, "write").mockReturnValue(true);
     try {
       await runConnector("jira", jiraConfig, () => APP);
       process.stdin.emit("end");
@@ -288,27 +326,13 @@ it.each([false, true])(
       expect(cleanup).toHaveBeenCalledOnce();
       expect(terminalExit).toHaveBeenCalledExactlyOnceWith(1);
       expect(openAtExit).toBe(false);
-      if (cleanupFails)
-        expect(terminalStderr).toHaveBeenCalledWith(
-          "Keiko connector: State cleanup was incomplete. Check the standalone state directory.\n",
-        );
-      const records = persistedActivityLogLines(
-        readPersistedActivityLog(directory),
-        "connector.standalone.lifecycle",
-      ).filter((line) => line.includes('"shutdownReason"'));
-      expect(records).toHaveLength(1);
-      const [receipt] = records;
-      if (receipt === undefined) throw new Error("Missing incomplete shutdown receipt");
-      expect(expectActivityLogProof("connector.standalone.lifecycle.line", receipt)).toMatchObject({
-        phase: "stdio",
-        outcome: "failed",
-        errorKind: "timeout",
-        shutdownReason: "drain-deadline",
-        unsettledInvocations: 3,
-      });
-      expect(receipt).not.toContain(SECRET);
+      const { correlationId } = shutdownReceipt(directory);
+      const notices = nativeStderr.mock.calls.map(([chunk]) => String(chunk));
+      if (cleanupFails) expectCleanupNotice(notices, correlationId);
+      else expect(notices).toHaveLength(0);
       expect(JSON.stringify(terminalStderr.mock.calls)).not.toContain(SECRET);
     } finally {
+      nativeStderr.mockRestore();
       state.close();
       rmSync(root, { recursive: true, force: true });
     }
