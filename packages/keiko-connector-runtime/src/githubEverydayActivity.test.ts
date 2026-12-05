@@ -162,6 +162,8 @@ it("persists the mismatch count without file or repository identities", () => {
 
 it.each([
   "confirmation-declined",
+  "page-limit",
+  "removal-preview-sensitive",
   "merge-blocked",
   "approval-expired",
   "repository-outside-scope",
