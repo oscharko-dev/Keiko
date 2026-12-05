@@ -18,7 +18,7 @@ import {
 import type { ChatToolMutationStore } from "../store/chatToolMutationTypes.js";
 
 type Guard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
-type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current"> & {
+type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current" | "failureLog"> & {
   readonly requireThreadReply?: boolean;
 };
 interface Prepared {
@@ -28,7 +28,7 @@ interface Prepared {
 }
 interface ChatWriteSession {
   readonly requireThreadReply?: boolean;
-  readonly recordError: (error: unknown) => void;
+  readonly failureLog: GitHubReviewSubmitPorts["failureLog"];
   readonly text: string;
   readonly journal: GitHubReviewJournal;
   readonly store: ChatToolMutationStore;
@@ -209,6 +209,7 @@ function transport(
     rejectedStatus: () => rejectedStatus,
     ports: {
       current: guard.current,
+      failureLog: session.failureLog,
       read: session.read,
       requireThreadReply: session.requireThreadReply === true,
       write: async (request): ReturnType<Transport["write"]> => {
@@ -305,14 +306,14 @@ async function dispatchConfirmed(
   try {
     result = await execute(input, prepared, dispatch.ports);
   } catch (error) {
-    session.recordError(error);
+    session.failureLog.record(error);
     result = refusal(input, dispatch.started() ? "outcome-unknown" : "storage-unavailable");
   }
   try {
     settle(session, key, dispatch, result);
     return result;
   } catch (error) {
-    session.recordError(error);
+    session.failureLog.record(error);
     return refusal(input, "outcome-unknown");
   }
 }

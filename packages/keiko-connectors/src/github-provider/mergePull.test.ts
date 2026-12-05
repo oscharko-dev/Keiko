@@ -36,7 +36,7 @@ interface Fixture {
   };
   readonly page: { nodes: unknown[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
   readonly state: { rules: unknown[]; graph: unknown; readback: { merge_commit_sha: string } };
-  readonly ports: Pick<GitHubReviewSubmitPorts, "read" | "write" | "current">;
+  readonly ports: Pick<GitHubReviewSubmitPorts, "read" | "write" | "current" | "failureLog">;
 }
 function fixture(): Fixture {
   const page = { nodes: [] as unknown[], pageInfo: { hasNextPage: false, endCursor: null } };
@@ -108,7 +108,12 @@ function fixture(): Fixture {
     submitted = true;
     return response(state.receipt);
   });
-  return { pull, page, state, ports: { read, write, current: (): boolean => true } };
+  return {
+    pull,
+    page,
+    state,
+    ports: { read, write, current: (): boolean => true, failureLog: { record: vi.fn() } },
+  };
 }
 
 it("refuses an unbound target before the first read", async () => {
@@ -267,13 +272,13 @@ it("treats a lost acknowledgement as unknown and a confirmed rejection as refuse
   const { ports } = fixture();
   const preview = await previewGitHubMerge(BINDING, ARGS, ports.read);
   if ("reason" in preview) throw new Error(preview.reason);
-  const uncertain = vi.fn<GitHubReviewSubmitPorts["write"]>(() =>
-    Promise.reject(new Error("Transport failed")),
-  );
+  const error = new Error("Synthetic transport failure");
+  const uncertain = vi.fn<GitHubReviewSubmitPorts["write"]>(() => Promise.reject(error));
   expect(
     await executeGitHubMerge(BINDING, ARGS, preview.pin, { ...ports, write: uncertain }),
   ).toMatchObject({ outcome: "unknown" });
   expect(uncertain).toHaveBeenCalledTimes(1);
+  expect(ports.failureLog.record).toHaveBeenCalledExactlyOnceWith(error);
   const write: GitHubReviewSubmitPorts["write"] = () =>
     response({ message: "Head moved", documentation_url: "https://docs.github.com/rest" }, 409);
   expect(await executeGitHubMerge(BINDING, ARGS, preview.pin, { ...ports, write })).toMatchObject({

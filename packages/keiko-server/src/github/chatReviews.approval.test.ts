@@ -15,6 +15,7 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { AtlassianActionApprovalRegistry } from "../atlassian/actionApprovals.js";
 import type { UiHandlerDeps } from "../deps.js";
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { buildUiStoreOverDatabase, runMigrations } from "../store/index.js";
 import { rewindSchemaFixture } from "../store/legacySchemaTestFixture.js";
 import * as githubAuthority from "./chatAuthority.js";
@@ -726,6 +727,42 @@ it.each([
   expect(consent).not.toHaveBeenCalled();
   expect(f.write).not.toHaveBeenCalled();
 });
+
+it.each(["transport", "settlement"] as const)(
+  "reports a thrown %s failure at the current turn without exposing provider content",
+  async (stage) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture("governed-assist", "Close issue #7", consent);
+    const record = vi.fn<(entry: ServerDiagnosticRecord) => void>();
+    Object.assign(f.options.deps, { diagnostics: { record } });
+    consent.mockImplementation((view) => {
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST);
+      return Promise.resolve();
+    });
+    const error = new Error("private provider response marker");
+    if (stage === "transport") f.write.mockRejectedValue(error);
+    else {
+      const store = f.options.deps.store.chatToolMutations;
+      if (!store) throw new Error("Missing mutation store");
+      vi.spyOn(store, "settleManagedNonEffect").mockImplementation(() => {
+        throw error;
+      });
+    }
+    await expect(
+      f.reviews.write?.(ordinaryInput(), "write-failure", f.signal, () => true),
+    ).resolves.toMatchObject({ isError: true, data: { reason: "outcome-unknown" } });
+    expect(f.write).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        correlationId: f.options.correlationId,
+        operation: "github.chat.write",
+        source: "github-chat-turn",
+        errorClass: "Error",
+      }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain(error.message);
+  },
+);
 
 it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
   "settles an everyday %s in the durable journal and refuses an automatic repeat",

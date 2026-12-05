@@ -190,7 +190,7 @@ function codingReviewJournal(
     }),
     failureLog: {
       record: (error): void => {
-        recordGitHubChatSourceError(undefined, runId, "authority", error);
+        recordGitHubChatSourceError(undefined, runId, "write", error);
       },
     },
   };
@@ -476,7 +476,7 @@ function resolveThread(
     return Promise.resolve({ isError: true, data: REFUSED });
   return executeChatGitHubWrite(input, {
     requireThreadReply: true,
-    recordError: ports.failureLog.record,
+    failureLog: ports.failureLog,
     text: "",
     journal: ports.journal,
     store,

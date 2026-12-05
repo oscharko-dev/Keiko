@@ -45,7 +45,7 @@ export type GitHubMergeExecution =
     }
   | { readonly outcome: "unknown"; readonly reason: "outcome-unknown" };
 
-type MergePorts = Pick<GitHubReviewSubmitPorts, "current" | "read" | "write">;
+type MergePorts = Pick<GitHubReviewSubmitPorts, "current" | "read" | "write" | "failureLog">;
 const UNKNOWN = { outcome: "unknown", reason: "outcome-unknown" } as const;
 const FIELDS = new Set(["repository", "number", "head", "strategy"]);
 
@@ -171,7 +171,8 @@ async function submit(
     return !("reason" in observed) && readbackMatches(pin, commit, observed.body)
       ? { outcome: "merged", mergeCommit: commit }
       : UNKNOWN;
-  } catch {
+  } catch (error) {
+    ports.failureLog.record(error);
     return UNKNOWN;
   }
 }

@@ -278,7 +278,7 @@ function chatWritePorts(
     journal,
     failureLog: {
       record: (error): void => {
-        recordGitHubChatSourceError(deps.diagnostics, correlationId, "authority", error);
+        recordGitHubChatSourceError(deps.diagnostics, correlationId, "write", error);
       },
     },
   };
@@ -504,7 +504,7 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
         },
       };
     return executeChatGitHubWrite(input, {
-      recordError: ports.failureLog.record,
+      failureLog: ports.failureLog,
       text: options.message.content,
       store,
       journal: ports.journal,
