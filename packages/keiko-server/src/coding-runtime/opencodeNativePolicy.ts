@@ -323,7 +323,17 @@ export const RESERVED_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
 ]);
 /** The package managers whose `test`, `run` and script shorthands are project checks. */
 const VETTED_PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
-const RESERVED_GH_SUBCOMMANDS = new Set(["pr", "repo", "release", "api"]);
+// `workflow` starts a pipeline that can deliver or publish, `auth` prints the GitHub token, and
+// `alias` gives a reserved command another name; all three are reserved with the delivery commands.
+const RESERVED_GH_SUBCOMMANDS = new Set([
+  "pr",
+  "repo",
+  "release",
+  "api",
+  "workflow",
+  "auth",
+  "alias",
+]);
 
 /**
  * The project check a native shell line runs (#3897 review, #3901). The runtime reports one exit

@@ -799,6 +799,12 @@ describe("dashed built-ins, gh options and unknown options before the subcommand
     ["gh --hostname h pr merge 1"],
     ["gh --hostname=h release create v1"],
     ["gh --unknown-flag pr merge 1"],
+    // gh subcommands that start a workflow, print the token or define another name for a command.
+    ["gh workflow run ci.yml"],
+    ["gh workflow run release.yml -f version=1.0.0"],
+    ["gh auth token"],
+    ["gh alias set co 'pr checkout'"],
+    ["gh -R x/y workflow run ci.yml"],
     ["git --unknown-flag status"],
     // Moved from the "asks" table: a configuration key that makes Git run a program is refused.
     ["git -c core.fsmonitor=./x.sh status"],
