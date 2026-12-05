@@ -669,6 +669,12 @@ describe("Git configuration and environment that make Git run a program or anoth
     ["GIT_SSH=./s git ls-remote ssh://x/y"],
     ["GIT_EXTERNAL_DIFF=./d git diff"],
     ["GIT_PAGER=./p git log"],
+    ["GIT_PAGER=less git log"],
+    ['GIT_PAGER="cat; git push" git log'],
+    ['GIT_PAGER="$P" git log'],
+    ["GIT_PAGER=$(echo cat) git log"],
+    ["GIT_EDITOR=vim git status"],
+    ["GIT_SSH_COMMAND=true git ls-remote ssh://x/y"],
     ["GIT_EDITOR=./e git status"],
     ["GIT_SEQUENCE_EDITOR=./e git status"],
     ["GIT_ASKPASS=./a git status"],
@@ -853,6 +859,12 @@ describe("ordinary work is not refused as a reserved operation", () => {
     ['case "$(uname)" in Darwin) echo mac;; Linux) echo linux;; esac'],
     ['case "$x" in a) npm test;; b) npm run build;; esac'],
     ["echo $(case $x in a) echo 1;; esac)"],
+    ["GIT_PAGER=cat git log --oneline -5"],
+    ["GIT_PAGER= git diff"],
+    ['GIT_PAGER="cat" git show HEAD'],
+    ["GIT_EDITOR=true git status"],
+    ["GIT_EDITOR=: git status"],
+    ["export GIT_PAGER=cat; git log -3"],
   ])("keeps %s as an ordinary command", (command) => {
     expect(effects([command]), command).toEqual(UNVETTED_EFFECTS);
   });

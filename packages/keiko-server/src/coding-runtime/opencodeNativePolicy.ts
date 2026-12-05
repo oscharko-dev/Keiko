@@ -2071,6 +2071,12 @@ const GIT_CONFIG_ENVIRONMENT = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_|VALUE_)/u;
 /** Git environment that makes Git run a program or read another configuration file. */
 const GIT_EXECUTING_ENVIRONMENT =
   /^(?:GIT_SSH_COMMAND|GIT_SSH|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_ASKPASS|GIT_PROXY_COMMAND|GIT_CONFIG|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_EXEC_PATH|GIT_TEMPLATE_DIR)\+?=/iu;
+/**
+ * A pager or editor set to a program that takes no input from the model and runs nothing else: the
+ * usual way to read Git output without a pager. Any other value, and any value the shell builds,
+ * stays a risk.
+ */
+const HARMLESS_GIT_PROGRAM = /^(?:GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR)=(?:cat|true|:)?$/u;
 const CONTROL_WORDS = new Set([
   "if",
   "then",
@@ -2628,6 +2634,11 @@ function mentionsGit(command: ShellCommand): boolean {
   return head?.dynamic === true || command.words.some(namesGit);
 }
 
+function setsExecutingGitEnvironment(word: ShellWord): boolean {
+  if (!GIT_EXECUTING_ENVIRONMENT.test(word.text)) return false;
+  return word.dynamic || !HARMLESS_GIT_PROGRAM.test(word.text);
+}
+
 /**
  * Environment that makes Git run a program or read another configuration file (`GIT_SSH_COMMAND`,
  * `GIT_CONFIG_GLOBAL`, `GIT_EXEC_PATH`, …) set in the same text as a Git invocation, as a prefix or
@@ -2635,9 +2646,8 @@ function mentionsGit(command: ShellCommand): boolean {
  */
 function gitEnvironmentRisk(commands: readonly ShellCommand[]): boolean {
   return (
-    commands.some((command) =>
-      command.words.some((word) => GIT_EXECUTING_ENVIRONMENT.test(word.text)),
-    ) && commands.some(mentionsGit)
+    commands.some((command) => command.words.some(setsExecutingGitEnvironment)) &&
+    commands.some(mentionsGit)
   );
 }
 
