@@ -29,6 +29,7 @@ const argumentsFixture = {
   repository: "fixture/sample",
   number: 7,
   page: 2,
+  query: "fixture",
   state: "open",
   path: "src/fixture.ts",
   commit: "a".repeat(40),
@@ -41,6 +42,15 @@ const argumentsFixture = {
 // The route each read is actually sent to, written out so that a change to any of them, or a
 // repository route that is not addressed by ID, fails here.
 const WIRE_PATHS: Readonly<Record<string, readonly [template: string, emitted: string]>> = {
+  "github.issue": [
+    "/repositories/{repository_id}/issues/{issue_number}",
+    "/repositories/8/issues/7",
+  ],
+  "github.search-issues": ["/search/issues", "/search/issues"],
+  "github.search-pulls": ["/search/issues", "/search/issues"],
+  "github.search-code": ["/search/code", "/search/code"],
+  "github.branches": ["/repositories/{repository_id}/branches", "/repositories/8/branches"],
+  "github.commits": ["/repositories/{repository_id}/commits", "/repositories/8/commits"],
   "github.repositories": ["/user/repos", "/user/repos"],
   "github.pull-requests": ["/repositories/{repository_id}/pulls", "/repositories/8/pulls"],
   "github.review-queue": ["/search/issues", "/search/issues"],

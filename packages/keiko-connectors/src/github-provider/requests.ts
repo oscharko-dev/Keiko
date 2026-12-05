@@ -9,6 +9,13 @@ import {
   type GitHubReadTool,
 } from "./registry.js";
 import type { GitHubRepository } from "./repositoryScope.js";
+import {
+  everydayWriteWire,
+  mergeWriteWire,
+  type GitHubEverydayWrite,
+  type GitHubMergeWrite,
+  type GitHubWriteWire,
+} from "./everydayWire.js";
 
 export interface GitHubRestReadRequest {
   readonly kind: "rest";
@@ -19,6 +26,7 @@ export interface GitHubRestReadRequest {
 
 export type GitHubOperationRequest =
   | GitHubRestReadRequest
+  | { readonly kind: "merge-readiness"; readonly variables: CatalogJsonObject }
   | { readonly kind: "review-threads"; readonly variables: CatalogJsonObject }
   | {
       readonly kind: "review-thread-anchors";
@@ -26,19 +34,22 @@ export type GitHubOperationRequest =
       readonly variables: CatalogJsonObject;
     };
 
-export type GitHubReviewWriteRequest = {
-  readonly repositoryId: number;
-  readonly number: number;
-} & (
-  | {
-      readonly kind: "create-review";
-      readonly head: string;
-      readonly event: GitHubReviewEvent;
-      readonly body: string;
-      readonly comments: readonly GitHubReviewInlineComment[];
-    }
-  | { readonly kind: "reply-review-comment"; readonly comment: number; readonly body: string }
-);
+export type GitHubReviewWriteRequest =
+  | GitHubEverydayWrite
+  | GitHubMergeWrite
+  | ({
+      readonly repositoryId: number;
+      readonly number: number;
+    } & (
+      | {
+          readonly kind: "create-review";
+          readonly head: string;
+          readonly event: GitHubReviewEvent;
+          readonly body: string;
+          readonly comments: readonly GitHubReviewInlineComment[];
+        }
+      | { readonly kind: "reply-review-comment"; readonly comment: number; readonly body: string }
+    ));
 
 function reviewNumber(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
@@ -46,18 +57,22 @@ function reviewNumber(value: number): boolean {
 
 export function gitHubReviewWriteWire(
   operation: GitHubReviewWriteRequest,
-): { readonly path: string; readonly body: string } | undefined {
+): GitHubWriteWire | undefined {
+  if (operation.kind === "everyday") return everydayWriteWire(operation);
+  if (operation.kind === "merge-pull") return mergeWriteWire(operation);
   if (!reviewNumber(operation.repositoryId) || !reviewNumber(operation.number)) return undefined;
   const pull = `/repositories/${String(operation.repositoryId)}/pulls/${String(operation.number)}`;
   if (operation.kind === "reply-review-comment") {
     if (!reviewNumber(operation.comment)) return undefined;
     return {
+      method: "POST",
       path: `${pull}/comments/${String(operation.comment)}/replies`,
       body: JSON.stringify({ body: operation.body }),
     };
   }
   if (!/^[a-f0-9]{40}$/u.test(operation.head)) return undefined;
   return {
+    method: "POST",
     path: `${pull}/reviews`,
     body: JSON.stringify({
       body: operation.body,
@@ -83,6 +98,11 @@ const PAGED = new Set<GitHubReadTool>([
   "github.pending-review",
   "github.review-comments",
   "github.issue-comments",
+  "github.search-issues",
+  "github.search-pulls",
+  "github.search-code",
+  "github.branches",
+  "github.commits",
 ]);
 
 function text(value: unknown): string | undefined {
@@ -141,6 +161,16 @@ function restPath(
   return substituteRoute(template, segments);
 }
 
+function validatedPath(
+  operation: GitHubReadOperation,
+  repository: GitHubRepository,
+  args: CatalogJsonObject,
+): string | undefined {
+  return validGitHubSearch(operation.tool, args.query)
+    ? restPath(operation.wirePath, repository, args)
+    : undefined;
+}
+
 function substituteRoute(
   template: string,
   segments: Readonly<Record<string, string | undefined>>,
@@ -154,8 +184,30 @@ function substituteRoute(
   return result;
 }
 
-function searchQuery(repository: GitHubRepository): string {
-  return `is:pr is:open review-requested:@me repo:${repository.owner}/${repository.name}`;
+export function githubSearchTool(tool: GitHubReadTool): boolean {
+  return tool === "github.review-queue" || tool.startsWith("github.search-");
+}
+
+/** Treat the human's phrase as literal text. Only the provider supplies search qualifiers. */
+export function validGitHubSearch(tool: GitHubReadTool, query: unknown): boolean {
+  if (!tool.startsWith("github.search-")) return true;
+  return (
+    typeof query === "string" &&
+    query.length <= 200 &&
+    /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._/#()+-]*$/u.test(query)
+  );
+}
+
+function searchQuery(tool: GitHubReadTool, repository: GitHubRepository, query: unknown): string {
+  const selector = `repo:${repository.owner}/${repository.name}`;
+  if (tool === "github.review-queue") return "is:pr is:open review-requested:@me " + selector;
+  const type = {
+    "github.search-pulls": " is:pr",
+    "github.search-issues": " is:issue",
+    "github.search-code": "",
+  } as const;
+  const qualifier = Object.hasOwn(type, tool) ? type[tool as keyof typeof type] : "";
+  return `"${String(query)}"${qualifier} ${selector}`;
 }
 
 function restQuery(
@@ -170,18 +222,19 @@ function restQuery(
   }
   if (tool === "github.pull-requests" && typeof args.state === "string")
     query.set("state", args.state);
-  if (tool === "github.review-queue") query.set("q", searchQuery(repository));
-  if (tool === "github.content" && typeof args.commit === "string") query.set("ref", args.commit);
+  if (githubSearchTool(tool)) query.set("q", searchQuery(tool, repository, args.query));
+
+  const refKey = { "github.content": "ref", "github.commits": "sha" } as const;
+  if (Object.hasOwn(refKey, tool) && typeof args.commit === "string")
+    query.set(refKey[tool as keyof typeof refKey], args.commit);
   if (tool === "github.check-runs" && typeof args.checkName === "string")
     query.set("check_name", args.checkName);
   return query;
 }
 
 /** Routes GitHub cannot address by repository ID: a search qualifier and a GraphQL lookup. */
-const SLUG_ADDRESSED = new Set<GitHubReadTool>(["github.review-queue", "github.review-threads"]);
-
 export function githubReadNeedsIdentityCheck(tool: GitHubReadTool): boolean {
-  return SLUG_ADDRESSED.has(tool);
+  return githubSearchTool(tool) || tool === "github.review-threads";
 }
 
 export function githubRepositoryIdentityRequest(
@@ -227,10 +280,11 @@ export function githubContentRequest(
 export function githubPullVerificationRequest(
   repository: GitHubRepository,
   number: number,
+  kind: "pulls" | "issues" = "pulls",
 ): GitHubOperationRequest {
   return {
     kind: "rest",
-    path: `/repositories/${String(repository.id)}/pulls/${String(number)}`,
+    path: `/repositories/${String(repository.id)}/${kind}/${String(number)}`,
     query: new URLSearchParams(),
     accept: "json",
   };
@@ -273,7 +327,7 @@ export function githubOperationRequest(
       },
     };
   }
-  const path = restPath(operation.wirePath, repository, args);
+  const path = validatedPath(operation, repository, args);
   if (path === undefined) return undefined;
   return {
     kind: "rest",

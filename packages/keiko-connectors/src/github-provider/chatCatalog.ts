@@ -15,6 +15,7 @@ import {
   GITHUB_READ_REPOSITORY,
   GITHUB_READ_RESULT,
   githubPodReadOperations,
+  githubWriteOperations,
   type GitHubReadTool,
 } from "./registry.js";
 import {
@@ -32,6 +33,7 @@ import {
   GITHUB_REVIEW_PAGE_REFUSAL,
 } from "./reviewSummaryTool.js";
 import { GITHUB_REVIEW_RISKS_INPUT } from "./reviewBody.js";
+import { GITHUB_WRITE } from "./writeDispatcher.js";
 import { GITHUB_REVIEW_WORKFLOW } from "./reviewTools.js";
 
 const BASE: readonly GitHubReadTool[] = [
@@ -39,7 +41,7 @@ const BASE: readonly GitHubReadTool[] = [
   "github.review-queue",
   "github.pull-request",
 ];
-const OPERATIONS = [
+const READ_OPERATIONS = [
   ...githubPodReadOperations(),
   {
     tool: GITHUB_REVIEW_TEMPLATES,
@@ -52,6 +54,7 @@ const OPERATIONS = [
     declaration: GITHUB_REVIEW_SUMMARY_DECLARATION,
   },
 ];
+const OPERATIONS = [...READ_OPERATIONS, ...githubWriteOperations];
 const BASE_OPERATIONS = BASE.flatMap((name) =>
   githubPodReadOperations().filter(({ tool }) => tool === name),
 );
@@ -70,16 +73,18 @@ const DISCOVERY_RESULT = object(
     ...GITHUB_READ_REFUSAL_SCHEMA,
     operations: {
       type: "array",
-      maxItems: 20,
+      maxItems: 60,
       items: object(
         {
           name: OPERATION,
-          description: { type: "string", maxLength: 160 },
+          description: { type: "string", maxLength: 256 },
         },
         ["name", "description"],
       ),
     },
     name: OPERATION,
+    parameters: { type: "object", required: [], properties: {}, additionalProperties: true },
+    executor: { type: "string", enum: ["github_read", "github_write"] },
     required: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
     optional: { type: "array", maxItems: 12, items: { type: "string", maxLength: 40 } },
   },
@@ -119,7 +124,7 @@ function declaration(
 
 const DISCOVER = declaration(
   "github.discover",
-  "Find GitHub reads for files, diffs, checks, reviews, review templates and review summaries.",
+  "Find GitHub reads and writes for issues, pull requests, reviewers, labels, branches, search and merge.",
   object({}),
   DISCOVERY_RESULT,
 );
@@ -181,6 +186,7 @@ export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {
     DESCRIBE,
     READ,
     ...GITHUB_REVIEW_WORKFLOW,
+    GITHUB_WRITE,
   ];
 }
 
@@ -205,6 +211,8 @@ function describe(name: unknown): ManagedMcpToolResult {
     data: {
       outcome: "succeeded",
       name: operationNameKey(operation.tool),
+      executor: operation.declaration.risk === "write" ? "github_write" : "github_read",
+      ...(operation.declaration.risk === "write" ? { parameters: properties } : {}),
       required: requiredNames,
       optional: Object.keys(properties ?? {}).filter((key) => !requiredNames.includes(key)),
     },
@@ -223,7 +231,8 @@ function read<Context extends ManagedMcpInvocationContext>(
   context: Context,
 ): Promise<ManagedMcpToolResult> {
   const { operation: name, ...parameters } = args;
-  const operation = typeof name === "string" ? resolveNamedOperation(OPERATIONS, name) : undefined;
+  const operation =
+    typeof name === "string" ? resolveNamedOperation(READ_OPERATIONS, name) : undefined;
   const tool = operation === undefined ? undefined : tools.get(operation.tool);
   if (tool === undefined) return Promise.resolve(githubReadRefusal("unknown-operation"));
   return tool.execute(parameters, context);
@@ -256,7 +265,7 @@ export function createGitHubChatProvider<Context extends ManagedMcpInvocationCon
       execute: (args, context) => projectCatalog(context, () => describe(args.operation)),
     },
     { ...READ, execute: (args, context) => read(tools, args, context) },
-    ...GITHUB_REVIEW_WORKFLOW.flatMap(({ name }) => {
+    ...[...GITHUB_REVIEW_WORKFLOW, GITHUB_WRITE].flatMap(({ name }) => {
       const tool = tools.get(name);
       return tool === undefined ? [] : [tool];
     }),

@@ -1,5 +1,9 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { GITHUB_REPOSITORY_PERMISSIONS } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  GITHUB_EVERYDAY_WRITE_OPERATIONS,
+  GITHUB_REPOSITORY_PERMISSIONS,
+  type GitHubEverydayWriteOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
@@ -41,6 +45,7 @@ export const GITHUB_READ_REPOSITORY = {
 
 export const GITHUB_READ_INPUT_FIELDS = {
   number: NUMBER,
+  query: { type: "string", minLength: 1, maxLength: 256 },
   page: PAGE,
   state: { type: "string", enum: ["open", "closed", "all"] },
   path: PATH,
@@ -53,7 +58,12 @@ export const GITHUB_READ_INPUT_FIELDS = {
 type InputField = keyof typeof GITHUB_READ_INPUT_FIELDS;
 
 type Permission =
-  "metadata:read" | "pull_requests:read" | "contents:read" | "checks:read" | "statuses:read";
+  | "metadata:read"
+  | "issues:read"
+  | "pull_requests:read"
+  | "contents:read"
+  | "checks:read"
+  | "statuses:read";
 type ReadDefinition = readonly [
   title: string,
   nativePath: string,
@@ -127,6 +137,36 @@ export const githubReviewThreadAnchorOperation = Object.freeze({
 } as const);
 
 const READS = {
+  "github.issue": ["Read one issue", `${REPO}/issues/{issue_number}`, "issues:read", ["number"]],
+  "github.search-issues": [
+    "Search issues across the Pod or one named repository",
+    "/search/issues",
+    "issues:read",
+    ["query"],
+    ["page", "cursor"],
+  ],
+  "github.search-pulls": [
+    "Search pull requests across the Pod or one named repository",
+    "/search/issues",
+    "pull_requests:read",
+    ["query"],
+    ["page", "cursor"],
+  ],
+  "github.search-code": [
+    "Search code across the Pod or one named repository",
+    "/search/code",
+    "contents:read",
+    ["query"],
+    ["page", "cursor"],
+  ],
+  "github.branches": ["List branches", `${REPO}/branches`, "contents:read", [], ["page", "cursor"]],
+  "github.commits": [
+    "Read commit history",
+    `${REPO}/commits`,
+    "contents:read",
+    [],
+    ["commit", "page"],
+  ],
   "github.repositories": [
     "List repositories visible to this connection",
     "/user/repos",
@@ -273,6 +313,7 @@ const TEXT_FIELDS = [
   "patch",
   "patchState",
   "threadId",
+  "milestone",
 ] as const;
 const COUNT_FIELDS = [
   "number",
@@ -297,6 +338,8 @@ const ITEM = {
     ...Object.fromEntries(TEXT_FIELDS.map((name) => [name, { type: "string" }])),
     ...Object.fromEntries(COUNT_FIELDS.map((name) => [name, { type: "integer", minimum: 0 }])),
     ...Object.fromEntries(FLAG_FIELDS.map((name) => [name, { type: "boolean" }])),
+    labels: { type: "array", maxItems: 100, items: { type: "string" } },
+    assignees: { type: "array", maxItems: 100, items: { type: "string" } },
     untrusted: { type: "boolean", enum: [true] },
   },
   required: [],
@@ -477,3 +520,167 @@ export function githubReadOperations(): readonly GitHubReadOperation[] {
 export function githubPodReadOperations(): readonly GitHubReadOperation[] {
   return podOperations;
 }
+
+const BRANCH = { type: "string", minLength: 1, maxLength: 255 } as const;
+const NAMES = {
+  type: "array",
+  maxItems: 100,
+  uniqueItems: true,
+  items: { type: "string", minLength: 1, maxLength: 100 },
+} as const;
+export const GITHUB_WRITE_FIELDS = {
+  // The immutable Pod scope validates and resolves the full repository name before confirmation.
+  repository: { type: "string", minLength: 3, maxLength: 164 },
+  number: GITHUB_READ_INPUT_FIELDS.number,
+  title: { type: "string", minLength: 1, maxLength: 256 },
+  body: { type: "string", maxLength: 65536 },
+  state: { type: "string", enum: ["open", "closed"] },
+  assignees: NAMES,
+  labels: NAMES,
+  reviewers: NAMES,
+  teamReviewers: NAMES,
+  milestone: { anyOf: [GITHUB_READ_INPUT_FIELDS.number, { type: "null" }] },
+  branch: BRANCH,
+  head: BRANCH,
+  base: BRANCH,
+  draft: { type: "boolean" },
+  commit: GITHUB_READ_INPUT_FIELDS.commit,
+  threadId: { type: "string", minLength: 1, maxLength: 256 },
+  strategy: { type: "string", enum: ["merge-commit", "rebase", "squash"] },
+} as const;
+
+type Field = keyof typeof GITHUB_WRITE_FIELDS;
+type Definition = readonly [
+  title: string,
+  required: readonly Field[],
+  optional?: readonly Field[],
+  needsChange?: boolean,
+];
+const DEFINITIONS = {
+  "github.create-issue": ["Create an issue", ["title"], ["body"]],
+  "github.update-issue": [
+    "Edit issue text, state or milestone. Replace assignees or labels on an issue or PR.",
+    ["number"],
+    ["title", "body", "state", "assignees", "labels", "milestone"],
+    true,
+  ],
+  "github.comment-issue": [
+    "Add a conversation comment to an issue or pull request",
+    ["number", "body"],
+  ],
+  "github.create-pull-request": [
+    "Open a pull request between branches in the repository, optionally as a draft",
+    ["head", "base", "title"],
+    ["body", "draft"],
+  ],
+  "github.update-pull-request": [
+    "Change the title, body or base branch of a pull request",
+    ["number"],
+    ["title", "body", "base"],
+    true,
+  ],
+  "github.mark-ready": ["Mark a draft pull request ready for review", ["number"]],
+  "github.request-reviewers": [
+    "Request users or teams to review a pull request",
+    ["number"],
+    ["reviewers", "teamReviewers"],
+    true,
+  ],
+  "github.remove-reviewers": [
+    "Remove requested users or teams from a pull request",
+    ["number"],
+    ["reviewers", "teamReviewers"],
+    true,
+  ],
+  "github.create-branch": ["Create a remote branch at an exact commit", ["branch", "commit"]],
+  "github.delete-branch": ["Delete a remote branch", ["branch"]],
+  "github.resolve-thread": ["Resolve a review thread on a pull request", ["number", "threadId"]],
+  "github.reopen-thread": [
+    "Reopen a resolved review thread on a pull request",
+    ["number", "threadId"],
+  ],
+  "github.merge-pull-request": [
+    "Request an explicit merge of this exact pull request head after readiness checks and the person's approval",
+    ["number", "head", "strategy"],
+  ],
+} as const satisfies Record<GitHubEverydayWriteOperation, Definition>;
+
+const GITHUB_WRITE_RESULT = {
+  type: "object",
+  properties: {
+    operation: { type: "string" },
+    outcome: { type: "string", enum: ["completed", "refused"] },
+    reason: { type: "string" },
+    message: { type: "string" },
+    number: GITHUB_READ_INPUT_FIELDS.number,
+    id: { type: "integer", minimum: 1 },
+    blockers: { type: "array", maxItems: 100, items: { type: "string" } },
+    repository: GITHUB_READ_REPOSITORY,
+    head: { type: "string" },
+    sha: { type: "string" },
+    url: { type: "string" },
+    rule: { type: "string" },
+  },
+  required: ["outcome"],
+  additionalProperties: false,
+} as const;
+
+export function gitHubWriteDeclaration(
+  name: string,
+  description: string,
+  inputSchema: CatalogJsonObject,
+): ManagedMcpToolDeclaration {
+  return {
+    name,
+    title: description,
+    risk: "write",
+    descriptor: createToolDescriptor({
+      toolRef: createToolRef(`keiko.${name.replaceAll("-", ".")}`, 1),
+      description,
+      inputSchema,
+      resultSchema: GITHUB_WRITE_RESULT,
+      effects: ["connector-access"],
+      actionMapping: [{ action: name, effects: ["connector-access"] }],
+      policyReferences: ["adr-0087", "adr-0128", "adr-0138"],
+      handlerRequirement: { id: "github-write", contractVersion: 1 },
+      bounds: {
+        maxArgumentBytes: 240000,
+        maxResultBytes: 65536,
+        maxResultCount: 1,
+        maxDurationMs: 480000,
+      },
+      idempotency: "server-key-required",
+      cancellation: "before-effect",
+    }),
+  };
+}
+
+export interface GitHubWriteOperation {
+  readonly tool: GitHubEverydayWriteOperation;
+  readonly identity: string;
+  readonly declaration: ManagedMcpToolDeclaration;
+}
+
+function writeOperation(tool: GitHubEverydayWriteOperation): GitHubWriteOperation {
+  const [title, required, optional = [], needsChange]: Definition = DEFINITIONS[tool];
+  const fields: readonly Field[] = ["repository", ...required, ...optional];
+  const properties = Object.fromEntries(fields.map((field) => [field, GITHUB_WRITE_FIELDS[field]]));
+  if (tool === "github.merge-pull-request") properties.head = GITHUB_READ_INPUT_FIELDS.head;
+  const schema = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties,
+    required,
+    additionalProperties: false,
+    ...(needsChange === true ? { anyOf: optional.map((field) => ({ required: [field] })) } : {}),
+  };
+  return Object.freeze({
+    tool,
+    identity: tool,
+    declaration: gitHubWriteDeclaration(tool, title, schema),
+  });
+}
+
+export const githubWriteOperations = Object.freeze(
+  GITHUB_EVERYDAY_WRITE_OPERATIONS.map(writeOperation),
+);

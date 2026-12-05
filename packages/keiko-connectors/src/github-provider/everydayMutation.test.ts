@@ -1,0 +1,340 @@
+import { describe, expect, it, vi, type Mock } from "vitest";
+import { githubConnectionEndpoints } from "../github-connection-url.js";
+import { gitHubReviewWriteWire } from "./requests.js";
+import { executeGitHubMutation } from "./everydayMutation.js";
+import { createGitHubRepositoryScope } from "./repositoryScope.js";
+import type { GitHubReviewSubmitPorts } from "./reviewPublication.js";
+
+const repository = { id: 17, owner: "fixture", name: "sample" };
+const endpoints = githubConnectionEndpoints("https://github.com");
+if (!endpoints) throw new Error("Missing endpoints");
+const binding = {
+  accountId: 31,
+  endpoints,
+  scope: createGitHubRepositoryScope([repository], 17, 1),
+};
+function response(
+  body: unknown,
+  status = 200,
+): { kind: "response"; status: number; body: unknown; headers: Headers } {
+  return { kind: "response" as const, body, status, headers: new Headers() };
+}
+
+function fixture(): {
+  read: Mock<GitHubReviewSubmitPorts["read"]>;
+  write: Mock<GitHubReviewSubmitPorts["write"]>;
+  current: Mock<() => boolean>;
+} {
+  const read = vi.fn<GitHubReviewSubmitPorts["read"]>();
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>();
+  return { read, write, current: vi.fn(() => true) };
+}
+
+describe("confirmed GitHub mutations", () => {
+  it("refuses an unselected repository before any request", async () => {
+    const ports = fixture();
+    await expect(
+      executeGitHubMutation(
+        "github.create-issue",
+        { repository: "other/project", title: "sample" },
+        binding,
+        ports,
+      ),
+    ).resolves.toMatchObject({ outcome: "refused", reason: "repository-outside-scope" });
+    expect(ports.read).not.toHaveBeenCalled();
+    expect(ports.write).not.toHaveBeenCalled();
+  });
+
+  it("requires independent readback of a created issue's content and identity", async () => {
+    const ports = fixture();
+    ports.write.mockResolvedValue(response({ number: 7, id: 42 }, 201));
+    ports.read.mockResolvedValue(response({ number: 7, id: 42, title: "Changed", body: null }));
+    await expect(
+      executeGitHubMutation("github.create-issue", { title: "Original" }, binding, ports),
+    ).resolves.toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+    expect(ports.read).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "/repositories/17/issues/7" }),
+    );
+  });
+});
+
+const SHA = "a".repeat(40);
+const ISSUE = {
+  number: 7,
+  id: 70,
+  title: "Example",
+  body: "Body",
+  state: "open",
+  labels: [{ name: "new" }],
+  assignees: [{ login: "developer" }],
+  milestone: { number: 4 },
+};
+const BASE = { ref: "main", repo: { id: 17 } };
+const PULL = {
+  ...ISSUE,
+  number: 8,
+  id: 80,
+  base: BASE,
+  head: { ref: "develop", repo: { id: 17 } },
+  draft: true,
+  node_id: "PR_8",
+};
+const COMMENT = {
+  id: 123,
+  body: "Comment",
+  issue_url: "https://api.github.com/repos/fixture/sample/issues/7",
+  user: { id: 31 },
+};
+const IDENTITY = { id: 17, node_id: "R_17", full_name: "fixture/sample" };
+const THREAD_ID = "PRRT_sample";
+function threads(resolved: boolean, count = 2, id = THREAD_ID): unknown {
+  return {
+    data: {
+      node: {
+        databaseId: 17,
+        pullRequest: {
+          reviewThreads: {
+            pageInfo: { hasNextPage: false },
+            nodes: [{ id, isResolved: resolved, comments: { totalCount: count } }],
+          },
+        },
+      },
+    },
+  };
+}
+
+interface NativeCase {
+  readonly tool: Parameters<typeof executeGitHubMutation>[0];
+  readonly args: Parameters<typeof executeGitHubMutation>[1];
+  readonly success: number;
+  readonly receipt: unknown;
+  readonly before?: readonly unknown[];
+  readonly after: readonly unknown[];
+  readonly method: string;
+  readonly path: string;
+  readonly body?: unknown;
+}
+
+const CASES: readonly NativeCase[] = [
+  {
+    tool: "github.create-issue",
+    args: { title: "Example", body: "Body" },
+    success: 201,
+    receipt: ISSUE,
+    after: [ISSUE],
+    method: "POST",
+    path: "/repositories/17/issues",
+    body: { title: "Example", body: "Body" },
+  },
+  {
+    tool: "github.update-issue",
+    args: { number: 7, state: "closed", assignees: ["developer"], labels: ["new"], milestone: 4 },
+    success: 200,
+    receipt: ISSUE,
+    after: [{ ...ISSUE, state: "closed" }],
+    method: "PATCH",
+    path: "/repositories/17/issues/7",
+    body: { state: "closed", assignees: ["developer"], labels: ["new"], milestone: 4 },
+  },
+  {
+    tool: "github.comment-issue",
+    args: { number: 7, body: COMMENT.body },
+    success: 201,
+    receipt: COMMENT,
+    after: [COMMENT],
+    method: "POST",
+    path: "/repositories/17/issues/7/comments",
+    body: { body: COMMENT.body },
+  },
+  {
+    tool: "github.create-pull-request",
+    args: { title: "Example", body: "Body", base: "main", head: "develop", draft: true },
+    success: 201,
+    receipt: PULL,
+    after: [PULL],
+    method: "POST",
+    path: "/repositories/17/pulls",
+    body: { title: "Example", body: "Body", base: "main", head: "develop", draft: true },
+  },
+  {
+    tool: "github.update-pull-request",
+    args: { number: 8, title: "New", body: "Edited", base: "dev" },
+    success: 200,
+    receipt: PULL,
+    after: [{ ...PULL, title: "New", body: "Edited", base: { ...BASE, ref: "dev" } }],
+    method: "PATCH",
+    path: "/repositories/17/pulls/8",
+    body: { title: "New", body: "Edited", base: "dev" },
+  },
+  {
+    tool: "github.mark-ready",
+    args: { number: 8 },
+    success: 200,
+    before: [PULL],
+    receipt: {
+      data: { markPullRequestReadyForReview: { pullRequest: { id: "PR_8", isDraft: false } } },
+    },
+    after: [{ ...PULL, draft: false }],
+    method: "POST",
+    path: "/graphql",
+  },
+  {
+    tool: "github.request-reviewers",
+    args: { number: 8, reviewers: ["developer"], teamReviewers: ["platform"] },
+    success: 201,
+    receipt: PULL,
+    after: [
+      {
+        ...PULL,
+        requested_reviewers: [{ login: "developer" }],
+        requested_teams: [{ slug: "platform" }],
+      },
+    ],
+    method: "POST",
+    path: "/repositories/17/pulls/8/requested_reviewers",
+    body: { reviewers: ["developer"], team_reviewers: ["platform"] },
+  },
+  {
+    tool: "github.remove-reviewers",
+    args: { number: 8, reviewers: ["developer"] },
+    success: 200,
+    receipt: PULL,
+    after: [{ ...PULL, requested_reviewers: [], requested_teams: [] }],
+    method: "DELETE",
+    path: "/repositories/17/pulls/8/requested_reviewers",
+    body: { reviewers: ["developer"] },
+  },
+  {
+    tool: "github.create-branch",
+    args: { branch: "team/one", commit: SHA },
+    success: 201,
+    receipt: {},
+    after: [{ ref: "refs/heads/team/one", object: { sha: SHA } }],
+    method: "POST",
+    path: "/repositories/17/git/refs",
+    body: { ref: "refs/heads/team/one", sha: SHA },
+  },
+  {
+    tool: "github.delete-branch",
+    args: { branch: "team/one" },
+    success: 204,
+    receipt: undefined,
+    after: [[{ ref: "refs/heads/team/one-more" }]],
+    method: "DELETE",
+    path: "/repositories/17/git/refs/heads/team/one",
+  },
+  {
+    tool: "github.resolve-thread",
+    args: { number: 8, threadId: THREAD_ID },
+    success: 200,
+    before: [IDENTITY, threads(false)],
+    receipt: { data: { resolveReviewThread: { thread: { id: THREAD_ID, isResolved: true } } } },
+    after: [IDENTITY, threads(true)],
+    method: "POST",
+    path: "/graphql",
+  },
+  {
+    tool: "github.reopen-thread",
+    args: { number: 8, threadId: THREAD_ID },
+    success: 200,
+    before: [IDENTITY, threads(true)],
+    receipt: { data: { unresolveReviewThread: { thread: { id: THREAD_ID, isResolved: false } } } },
+    after: [IDENTITY, threads(false)],
+    method: "POST",
+    path: "/graphql",
+  },
+];
+
+describe("GitHub native effect and independent readback", () => {
+  it.each([true, false])(
+    "verifies the resource of a comment after a repository rename: %s",
+    async (matches) => {
+      const ports = fixture();
+      const moved = "https://api.github.com/repos/fixture/renamed/issues/7";
+      ports.write.mockResolvedValue(response(COMMENT, 201));
+      ports.read
+        .mockResolvedValueOnce(response({ ...COMMENT, issue_url: moved }))
+        .mockResolvedValueOnce(response({ ...ISSUE, url: matches ? moved : COMMENT.issue_url }));
+      const result = await executeGitHubMutation(
+        "github.comment-issue",
+        { number: 7, body: COMMENT.body },
+        binding,
+        ports,
+      );
+      expect(result.outcome).toBe(matches ? "completed" : "refused");
+      expect(ports.read).toHaveBeenLastCalledWith(
+        expect.objectContaining({ path: "/repositories/17/issues/7" }),
+      );
+      expect(ports.write).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each(CASES)("verifies $tool by reading its scoped target", async (c) => {
+    const ports = fixture();
+    for (const body of [...(c.before ?? []), ...c.after])
+      ports.read.mockResolvedValueOnce(response(body));
+    ports.write.mockResolvedValue(response(c.receipt, c.success));
+    expect(await executeGitHubMutation(c.tool, c.args, binding, ports)).toMatchObject({
+      outcome: "completed",
+    });
+    const call = ports.write.mock.calls[0]?.[0];
+    if (!call) throw new Error("Missing GitHub write");
+    const wire = gitHubReviewWriteWire(call);
+    expect(wire).toMatchObject({ method: c.method, path: c.path });
+    if (c.body !== undefined) expect(JSON.parse(wire?.body ?? "null")).toEqual(c.body);
+    expect(ports.write).toHaveBeenCalledTimes(1);
+    expect(ports.read).toHaveBeenCalledTimes(c.after.length + (c.before?.length ?? 0));
+  });
+  it.each(CASES)(
+    "treats a failed readback of $tool as uncertain without repeating it",
+    async (c) => {
+      const ports = fixture();
+      for (const body of c.before ?? []) ports.read.mockResolvedValueOnce(response(body));
+      ports.read.mockResolvedValue(response({}, 503));
+      ports.write.mockResolvedValue(response(c.receipt, c.success));
+      expect(await executeGitHubMutation(c.tool, c.args, binding, ports)).toEqual({
+        outcome: "refused",
+        reason: "outcome-unknown",
+      });
+      expect(ports.write).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each(CASES)("refuses $tool in another repository before reading or writing", async (c) => {
+    const ports = fixture();
+    expect(
+      await executeGitHubMutation(
+        c.tool,
+        { ...c.args, repository: "fixture/other" },
+        binding,
+        ports,
+      ),
+    ).toMatchObject({ reason: "repository-outside-scope" });
+    expect(ports.write).not.toHaveBeenCalled();
+    expect(ports.read).not.toHaveBeenCalled();
+  });
+  it.each([threads(false, 1), threads(false, 2, "different")])(
+    "refuses an unanswered or foreign thread without sending a mutation",
+    async (result) => {
+      const ports = fixture();
+      ports.read.mockResolvedValueOnce(response(IDENTITY)).mockResolvedValueOnce(response(result));
+      expect(
+        await executeGitHubMutation(
+          "github.resolve-thread",
+          { number: 8, threadId: THREAD_ID },
+          binding,
+          ports,
+        ),
+      ).toMatchObject({ outcome: "refused" });
+      expect(ports.write).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["../private", "refs/tags/example", "owner:other", "HEAD"])(
+    "refuses an invalid branch target %s",
+    async (branch) => {
+      const ports = fixture();
+      expect(
+        await executeGitHubMutation("github.delete-branch", { branch }, binding, ports),
+      ).toMatchObject({ reason: "invalid-arguments" });
+      expect(ports.write).not.toHaveBeenCalled();
+    },
+  );
+});

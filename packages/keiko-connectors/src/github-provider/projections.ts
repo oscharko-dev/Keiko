@@ -6,6 +6,7 @@ import {
 import { projectGitHubAuthoredText } from "./authoredText.js";
 import type { GitHubReadTool } from "./registry.js";
 import type { GitHubRepository } from "./repositoryScope.js";
+import { githubSearchTool } from "./requests.js";
 
 type UpstreamObject = Readonly<Record<string, unknown>>;
 interface ProjectionBudget {
@@ -151,6 +152,38 @@ function pullItem(input: UpstreamObject, context: ProjectionContext): CatalogJso
   };
 }
 
+function projectedNames(
+  input: unknown,
+  key: string,
+  budget: ProjectionBudget,
+): readonly string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const names: string[] = [];
+  for (const entry of input.slice(0, 100)) {
+    const name = projected("name", record(entry)?.[key], undefined, budget, 512).name;
+    if (typeof name === "string") names.push(name);
+  }
+  budget.trimmed ||= input.length > 100;
+  return names;
+}
+
+function issueItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const { repository, baseURL, budget } = context;
+  const number = integer(input.number);
+  const url =
+    number === undefined
+      ? undefined
+      : `${baseURL}/${repository.owner}/${repository.name}/issues/${String(number)}`;
+  return {
+    ...displayItem(input, context),
+    ...field("number", number),
+    ...field("url", url),
+    ...field("labels", projectedNames(input.labels, "name", budget)),
+    ...field("assignees", projectedNames(input.assignees, "login", budget)),
+    ...projected("milestone", record(input.milestone)?.title, undefined, budget, 512),
+  };
+}
+
 function fileItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
   const { budget } = context;
   const path = input.filename ?? input.path ?? input.name;
@@ -250,6 +283,13 @@ const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.pull-request": pullItem,
   "github.pull-requests": pullItem,
   "github.review-queue": pullItem,
+  "github.search-pulls": pullItem,
+  "github.issue": issueItem,
+  "github.search-issues": issueItem,
+  "github.branches": (row, context) => ({
+    ...projected("name", row.name, undefined, context.budget, 512),
+    ...field("commit", identity(record(row.commit)?.sha)),
+  }),
   "github.pull-request-files": fileItem,
   "github.content": contentItem,
 };
@@ -283,16 +323,30 @@ function projectCompare(
   ];
 }
 
-function payloadRows(tool: GitHubReadTool, body: unknown): readonly UpstreamObject[] | undefined {
+function issueRow(body: unknown, number: unknown): readonly UpstreamObject[] | undefined {
+  const row = record(body);
+  return row !== undefined &&
+    row.number === number &&
+    (integer(row.id) ?? 0) > 0 &&
+    row.pull_request === undefined
+    ? [row]
+    : undefined;
+}
+
+function payloadRows(
+  tool: GitHubReadTool,
+  body: unknown,
+  number: unknown,
+): readonly UpstreamObject[] | undefined {
+  if (tool === "github.issue") return issueRow(body, number);
   if (Array.isArray(body)) return readonlyRows(body);
   const value = record(body);
   if (value === undefined) return undefined;
+  if (githubSearchTool(tool)) return readonlyRows(value.items);
   switch (tool) {
     case "github.pull-request":
     case "github.content":
       return [value];
-    case "github.review-queue":
-      return readonlyRows(value.items);
     case "github.check-runs":
       return readonlyRows(value.check_runs);
     case "github.commit-status":
@@ -333,12 +387,12 @@ function projectPayload(
     return [projected("patch", body, undefined, context.budget, context.budget.remaining)];
   }
   if (tool === "github.compare") return projectCompare(body, context);
-  if (tool === "github.review-queue") markIncompleteSearch(body, context);
+  if (githubSearchTool(tool)) markIncompleteSearch(body, context);
   if (tool === "github.review-threads")
     return readonlyRows(threadConnection(body, context.repository)?.nodes)?.flatMap((thread) =>
       threadItems(thread, context),
     );
-  const rows = payloadRows(tool, body);
+  const rows = payloadRows(tool, body, context.arguments.number);
   const project = PROJECTORS[tool] ?? displayItem;
   return rows === undefined
     ? undefined

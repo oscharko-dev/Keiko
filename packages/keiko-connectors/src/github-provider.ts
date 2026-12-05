@@ -9,6 +9,7 @@ export {
 export { createGitHubRepositoryListTool } from "./github-provider/repositoryListing.js";
 export {
   githubReadOperations,
+  githubWriteOperations,
   githubPodReadOperations,
   MAX_GITHUB_REPOSITORY_PAGE,
   GITHUB_REVIEW_THREADS_QUERY,
@@ -54,6 +55,7 @@ export {
 } from "./github-provider/reviewReply.js";
 export {
   checkGitHubReviewJournal,
+  nativeRefusalStatus,
   gitHubReviewConfirmation,
   type GitHubReviewDraft,
   type GitHubReviewSubmitFailure,
@@ -70,6 +72,7 @@ export {
 } from "./github-provider/reviewTemplates.js";
 export {
   createGitHubRepositoryScope,
+  resolveGitHubRepository,
   githubRepositorySlug,
   parseGitHubRepositoryIdentity,
   parseGitHubPullLink,
@@ -84,3 +87,16 @@ export type {
   GitHubFileListTarget,
   GitHubListSnapshot,
 } from "./github-provider/fileListSnapshot.js";
+
+export {
+  GITHUB_WRITE,
+  GITHUB_RESOLVE_THREAD,
+  type GitHubEverydayWriteInput,
+} from "./github-provider/writeDispatcher.js";
+export { executeGitHubMutation } from "./github-provider/everydayMutation.js";
+export {
+  executeGitHubMerge,
+  previewGitHubMerge,
+  type GitHubMergePin,
+} from "./github-provider/mergePull.js";
+export { GITHUB_MERGE_READINESS_QUERY } from "./github-provider/mergeReadiness.js";

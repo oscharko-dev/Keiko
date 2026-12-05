@@ -11,6 +11,7 @@ import {
   type GitHubVerifiedCandidate,
 } from "@oscharko-dev/keiko-connectors";
 import {
+  GITHUB_MERGE_READINESS_QUERY,
   GITHUB_REVIEW_THREADS_QUERY,
   githubReviewThreadAnchorOperation,
   gitHubReviewWriteWire,
@@ -130,7 +131,7 @@ export type { GitHubTargetAdmission } from "@oscharko-dev/keiko-connectors";
 
 interface GitHubWireRequest {
   readonly url: string;
-  readonly method: "GET" | "POST";
+  readonly method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   readonly accept: "json" | "diff";
   readonly sendCredential: boolean;
   readonly maxResponseBytes: number;
@@ -179,6 +180,14 @@ function reflectedCredential(text: string, headers: Headers, token: string | und
   }
 }
 
+function outboundCredential(request: GitHubWireRequest, token: string): boolean {
+  const url = new URL(request.url);
+  // Search phrases and branch names are request data just like a comment body.
+  const parts = [url.pathname, ...url.searchParams.values()];
+  if (request.write === true && request.body !== undefined) parts.push(request.body);
+  return parts.some((value) => reflectedCredential(value, new Headers(), token));
+}
+
 function parseProbeBody(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
@@ -204,19 +213,15 @@ async function dispatch(
         token = options.resolveToken();
         if (token === undefined) throw new GitHubConnectionCustodyError("changed");
         if (!isSafeConnectorToken(token)) throw new InvalidGitHubToken();
-        if (
-          request.write === true &&
-          request.body !== undefined &&
-          reflectedCredential(request.body, new Headers(), token)
-        )
-          throw new GitHubCredentialInBody();
+        if (outboundCredential(request, token)) throw new GitHubCredentialInBody();
         headers.set("Authorization", `Bearer ${token}`);
       }
       if (request.write === true) recordGitHubWriteDispatch(options);
       headersPrepared?.();
       return headers;
     },
-    ...(request.body === undefined ? {} : { body: request.body, singleAttempt: true }),
+    ...(request.body === undefined ? {} : { body: request.body }),
+    ...(request.body !== undefined || request.write === true ? { singleAttempt: true } : {}),
     signal,
     egress: connectorEgressPolicy(options.egress, target.addressClass),
     maxResponseBytes: request.maxResponseBytes + 65_536,
@@ -275,7 +280,11 @@ function graphWire(
   const anchor = githubReviewThreadAnchorOperation;
   if (request.kind === "review-thread-anchors" && request.contractDigest !== anchor.contractDigest)
     return undefined;
-  const query = request.kind === "review-threads" ? GITHUB_REVIEW_THREADS_QUERY : anchor.document;
+  const query = {
+    "review-threads": GITHUB_REVIEW_THREADS_QUERY,
+    "review-thread-anchors": anchor.document,
+    "merge-readiness": GITHUB_MERGE_READINESS_QUERY,
+  }[request.kind];
   return {
     url: target.endpoints.graphqlUrl,
     method: "POST",
@@ -413,12 +422,15 @@ export function requestGatewayGitHubWrite(
     options,
     target,
     {
-      url: `${target.endpoints.restUrl}${native.path}`,
-      method: "POST",
+      url:
+        native.graphql === true
+          ? target.endpoints.graphqlUrl
+          : `${target.endpoints.restUrl}${native.path}`,
+      method: native.method,
       accept: "json",
       sendCredential: true,
       maxResponseBytes: READ_MAX_BYTES,
-      body: native.body,
+      ...(native.body === undefined ? {} : { body: native.body }),
       write: true,
     },
     "write",

@@ -116,7 +116,7 @@ describe("GitHub managed provider", () => {
   it("starts outside the server and lists closed read declarations before binding a connection", () => {
     const f = fixture();
     expect(f.read.id).toBe("github");
-    expect(f.read.tools()).toHaveLength(15);
+    expect(f.read.tools()).toHaveLength(21);
     expect(f.read.tools().every((tool) => tool.risk === "read")).toBe(true);
     expect(f.binding).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();
@@ -372,6 +372,166 @@ const OPERATION_CASES = [
   unknown,
   readonly CatalogJsonObject[],
 ])[];
+
+const EVERYDAY_READS = [
+  [
+    "github.issue",
+    { number: 42 },
+    {
+      ...PULL,
+      id: 401,
+      labels: [{ name: "bug" }],
+      assignees: [{ login: "fixture" }],
+      milestone: { title: "next" },
+    },
+    { number: 42, title: PULL.title, labels: ["bug"], assignees: ["fixture"], milestone: "next" },
+  ],
+  [
+    "github.commits",
+    { commit: SHA },
+    [{ sha: SHA, commit: { message: "summary" } }],
+    { commit: SHA, text: "summary" },
+  ],
+  [
+    "github.branches",
+    {},
+    [{ name: "feature/one", commit: { sha: SHA } }],
+    { name: "feature/one", commit: SHA },
+  ],
+  [
+    "github.search-pulls",
+    { query: "literal" },
+    { items: [QUEUE_ITEM] },
+    { number: 42, title: PULL.title },
+  ],
+  [
+    "github.search-issues",
+    { query: "literal" },
+    { items: [QUEUE_ITEM] },
+    { number: 42, title: PULL.title },
+  ],
+  [
+    "github.search-code",
+    { query: "literal" },
+    { items: [{ name: "sample.ts", path: "src/sample.ts", sha: SHA, repository: { id: 33 } }] },
+    { name: "sample.ts", path: "src/sample.ts", commit: SHA },
+  ],
+] as const satisfies readonly (readonly [
+  GitHubReadTool,
+  CatalogJsonObject,
+  unknown,
+  CatalogJsonObject,
+])[];
+
+describe("GitHub everyday reads", () => {
+  it.each([
+    { ...PULL, id: 401, number: 41 },
+    { ...PULL, id: 401, pull_request: {} },
+    [PULL],
+    { ...PULL, id: 0 },
+  ])("refuses an issue detail response for another target or kind", async (body) => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(response(body));
+    const result = await tool(f, "github.issue").execute({ number: 42 }, context);
+    expect(result.data).toMatchObject({
+      outcome: "refused",
+      reason: "github-response-unavailable",
+    });
+    expect(result.data).not.toHaveProperty("items");
+  });
+  it.each(EVERYDAY_READS)("projects a scoped %s result", async (name, args, upstream, item) => {
+    const f = fixture();
+    if (name.startsWith("github.search-")) f.request.mockResolvedValueOnce(response(LIVE_IDENTITY));
+    f.request.mockResolvedValueOnce(response(upstream));
+    if (name === "github.search-pulls" || name === "github.search-issues")
+      f.request.mockResolvedValueOnce(response(QUEUE_ITEM));
+    const result = await tool(f, name).execute(args, context);
+    expect(result.data).toMatchObject({ outcome: "succeeded", items: [item] });
+  });
+  it.each(EVERYDAY_READS)("refuses %s outside the Pod before any request", async (name, args) => {
+    const f = fixture();
+    const result = await tool(f, name).execute({ ...args, repository: "fixture/other" }, context);
+    expect(result.data.reason).toBe("repository-outside-scope");
+    expect(f.request).not.toHaveBeenCalled();
+  });
+  it.each(["github.search-pulls", "github.search-issues", "github.search-code"] as const)(
+    "refuses search qualifiers before reading a repository with %s",
+    async (name) => {
+      const f = fixture();
+      const result = await tool(f, name).execute({ query: "repo:fixture/other" }, context);
+      expect(result.data.reason).toBe("invalid-arguments");
+      expect(f.request).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["github.search-pulls", "github.search-issues", "github.search-code"] as const)(
+    "refuses out-of-scope search rows for %s",
+    async (name) => {
+      const f = fixture();
+      f.request
+        .mockResolvedValueOnce(response(LIVE_IDENTITY))
+        .mockResolvedValueOnce(response({ items: [{ ...QUEUE_ITEM, repository: { id: 41 } }] }))
+        .mockResolvedValueOnce(response({ node_id: "other" }));
+      const result = await tool(f, name).execute({ query: "literal" }, context);
+      expect(result.data.reason).toBe("repository-unavailable");
+      expect(result.data).not.toHaveProperty("items");
+    },
+  );
+});
+
+describe("GitHub search across the active Pod", () => {
+  function searchFixture(): ReturnType<typeof fixture> & {
+    readonly scope: ReturnType<typeof createGitHubRepositoryScope>;
+    readonly first: NonNullable<ReturnType<TestOptions["binding"]>>;
+  } {
+    const f = fixture();
+    const first = f.binding(context);
+    if (!first) throw new Error("Missing test binding");
+    const next = { id: 77, owner: "fixture", name: "second" };
+    const scope = createGitHubRepositoryScope([...first.scope.repositories, next], 33, 2);
+    f.binding.mockReturnValue({ ...first, scope });
+    return { ...f, scope, first };
+  }
+
+  it("finds content in a second repository when the default repository has no results", async () => {
+    const f = searchFixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [] }))
+      .mockResolvedValueOnce(response({ id: 77, full_name: "fixture/second" }))
+      .mockResolvedValueOnce(response({ items: [{ path: "found.ts", repository: { id: 77 } }] }));
+    const result = await tool(f, "github.search-code").execute({ query: "literal" }, context);
+    expect(result.data).toMatchObject({
+      repository: "fixture/second",
+      items: [{ path: "found.ts" }],
+    });
+  });
+
+  it("continues after a matching repository and refuses a cursor from a different scope or query before transport", async () => {
+    const f = searchFixture();
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [{ path: "first.ts", repository: { id: 33 } }] }));
+    const run = tool(f, "github.search-code");
+    const first = await run.execute({ query: "literal" }, context);
+    expect(first.data).toMatchObject({ repository: "fixture/allowed", truncated: true });
+    const cursor = first.data.nextCursor;
+    if (typeof cursor !== "string") throw new Error("Missing scope cursor");
+    f.request.mockClear();
+    const stale = await run.execute({ query: "different", cursor }, context);
+    expect(stale.isError).toBe(true);
+    expect(f.request).not.toHaveBeenCalled();
+    f.binding.mockReturnValue(f.first);
+    expect((await run.execute({ query: "literal", cursor }, context)).isError).toBe(true);
+    expect(f.request).not.toHaveBeenCalled();
+    f.binding.mockReturnValue({ ...f.first, scope: f.scope });
+    f.request
+      .mockResolvedValueOnce(response({ id: 77, full_name: "fixture/second" }))
+      .mockResolvedValueOnce(response({ items: [] }));
+    const last = await run.execute({ query: "literal", cursor }, context);
+    expect(last.data).toMatchObject({ repository: "fixture/second", items: [], truncated: false });
+    expect(last.data).not.toHaveProperty("nextCursor");
+  });
+});
 
 describe("GitHub managed read response shapes", () => {
   it.each(OPERATION_CASES)(

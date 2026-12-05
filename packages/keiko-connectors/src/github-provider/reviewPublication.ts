@@ -145,7 +145,7 @@ export function nativeId(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-function nativeRefusalStatus(response: GitHubHttpReadResult): number | undefined {
+export function nativeRefusalStatus(response: GitHubHttpReadResult): number | undefined {
   if (response.kind !== "response" || response.truncated === true) return undefined;
   const { status } = response;
   return status >= 400 && status < 500 && status !== 408 && nativeErrorDocument(response.body)
