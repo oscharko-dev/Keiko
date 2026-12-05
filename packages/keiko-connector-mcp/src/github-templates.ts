@@ -90,17 +90,21 @@ async function refreshScopedCatalog(
   refuse: () => void,
 ): Promise<readonly ConnectorTemplate[]> {
   const unique = new Map<string, ConnectorTemplate>();
-  for (const repository of repositories) {
-    if (signal.aborted) break;
-    const cached = cache.get(repository.id);
-    const templates =
-      cached !== undefined && cached.expiresAt > Date.now()
-        ? cached.templates
-        : await loadRepository(ports, repository, refuse);
-    if (templates !== cached?.templates)
-      cache.set(repository.id, { templates, expiresAt: Date.now() + CATALOG_TTL_MS });
-    for (const template of templates) unique.set(template.identity, template);
-  }
+  await repositories.reduce(
+    (pending, repository) =>
+      pending.then(async () => {
+        if (signal.aborted) return;
+        const cached = cache.get(repository.id);
+        const templates =
+          cached !== undefined && cached.expiresAt > Date.now()
+            ? cached.templates
+            : await loadRepository(ports, repository, refuse);
+        if (templates !== cached?.templates)
+          cache.set(repository.id, { templates, expiresAt: Date.now() + CATALOG_TTL_MS });
+        for (const template of templates) unique.set(template.identity, template);
+      }),
+    Promise.resolve(),
+  );
   return [...unique.values()];
 }
 
