@@ -75,14 +75,17 @@ export function refuseCredentialEcho(
     throw new RelayRefusal(502, reason);
 }
 
-/** A forwarded header value that spells the credential refuses the whole response. */
+/**
+ * A forwarded header value that spells the credential refuses the whole response. undici decodes
+ * header bytes as latin1, so the value is encoded back with latin1 to recover the wire bytes.
+ */
 export function refuseCredentialInHeader(
   value: string,
   forms: readonly string[],
   byteForms: readonly Buffer[],
 ): void {
   refuseCredentialEcho(
-    Buffer.from(value, "utf8"),
+    Buffer.from(value, "latin1"),
     forms,
     byteForms,
     "credential-in-response-header",

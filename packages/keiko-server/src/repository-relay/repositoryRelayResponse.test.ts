@@ -6,6 +6,7 @@ import {
   pipeBinaryBody,
   readBoundedBody,
   refuseCredentialEcho,
+  refuseCredentialInHeader,
   RelayRefusal,
   rewritePackument,
   type ResponseBudget,
@@ -89,6 +90,19 @@ describe("credential echo scanning (#4522)", () => {
         refuseCredentialEcho(Buffer.from("nothing here"), forms, bytes);
       }),
     ).toBeUndefined();
+  });
+
+  it("refuses a header value whose wire bytes spell a non-ASCII credential", () => {
+    const forms = ["p\u00e4ssword-canary"];
+    const bytes = credentialByteForms(forms);
+    // undici hands a header value over as the string whose characters are the wire bytes (latin1),
+    // so the UTF-8 bytes of the credential arrive as two characters for the one non-ASCII letter.
+    const wire = Buffer.from(forms[0] ?? "", "utf8").toString("latin1");
+    expect(wire).not.toBe(forms[0]);
+    expect(refusalOf(() => refuseCredentialInHeader(`x ${wire} y`, forms, bytes))?.reason).toBe(
+      "credential-in-response-header",
+    );
+    expect(refusalOf(() => refuseCredentialInHeader("x unrelated y", forms, bytes))).toBeUndefined();
   });
 
   it("refuses a body whose pending spelling outgrows any credential, as unbounded", () => {
