@@ -47,7 +47,7 @@ WHERE grounded_answer_json IS NOT NULL
 const SECURE_DELETE_SETTINGS: readonly string[] = ["OFF", "ON", "FAST"];
 
 function runWithSecureDelete(db: DatabaseSync, run: () => number): number {
-  const previous = Number(db.prepare("PRAGMA secure_delete").get()?.["secure_delete"] ?? 0);
+  const previous = Number(db.prepare("PRAGMA secure_delete").get()?.secure_delete ?? 0);
   db.exec("PRAGMA secure_delete = ON");
   try {
     return run();
