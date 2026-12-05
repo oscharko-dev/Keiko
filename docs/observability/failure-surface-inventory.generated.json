@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b9307a71b1546983f1434179eba40ceef93f37ac20b334210650cad2baf3b54f"
+    "catalogDigest": "39fe4afdca88696f2b41fcbc6aac35b03f9d4eb168004083ee37ba8ce3dc6086"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -3502,7 +3502,10 @@
     "store.encryption-migrated.scope": [
       "packages/keiko-local-knowledge/src/store-content-encryption.test.ts"
     ],
-    "store.grounded-memory.purged.count": ["packages/keiko-server/src/store/messages.test.ts"],
+    "store.grounded-memory.purged.count": [
+      "packages/keiko-server/src/store/groundedMemoryPurge.test.ts",
+      "packages/keiko-server/src/store/messages.test.ts"
+    ],
     "store.journey-outcomes.migration.count": [
       "packages/keiko-server/src/store/journeyOutcomeMigration.test.ts"
     ],

@@ -49752,6 +49752,17 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      clearedInvalidCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      walCheckpoint: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["complete", "busy", "failed", "not-needed"],
+      },
       storeSchemaVersion: {
         type: "integer",
         dataClass: "safe-version",
@@ -49764,6 +49775,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     failureClasses: ["ui-store-migration"],
     proofIds: ["store.grounded-memory.purged.count"],
     releaseImpact: "patch",
+    diagnosticWhen: [
+      {
+        field: "walCheckpoint",
+        values: ["busy", "failed"],
+      },
+    ],
   },
   {
     contractKind: "activity-log-operation",

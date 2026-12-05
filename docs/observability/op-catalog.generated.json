@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b9307a71b1546983f1434179eba40ceef93f37ac20b334210650cad2baf3b54f",
+    "catalogDigest": "39fe4afdca88696f2b41fcbc6aac35b03f9d4eb168004083ee37ba8ce3dc6086",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -14296,8 +14296,8 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2327",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2573"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2808",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3054"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -51680,6 +51680,17 @@
             "dataClass": "count",
             "required": true
           },
+          "clearedInvalidCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "walCheckpoint": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["complete", "busy", "failed", "not-needed"]
+          },
           "storeSchemaVersion": {
             "type": "integer",
             "dataClass": "safe-version",
@@ -51688,12 +51699,18 @@
         },
         "causal": "none",
         "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "walCheckpoint",
+            "values": ["busy", "failed"]
+          }
+        ],
         "analyzerProjection": "capability",
         "failureClasses": ["ui-store-migration"],
         "proofIds": ["store.grounded-memory.purged.count"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/store/groundedMemoryPurge.ts:16",
-        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:63"]
+        "emitterSites": ["packages/keiko-server/src/store/groundedMemoryPurge.ts:152"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -124325,6 +124342,12 @@
               "analyzerProjection": "capability",
               "safeContextFields": [
                 {
+                  "name": "clearedInvalidCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
                   "name": "purgedCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -124335,9 +124358,21 @@
                   "type": "integer",
                   "dataClass": "safe-version",
                   "required": true
+                },
+                {
+                  "name": "walCheckpoint",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
                 }
               ],
-              "evidenceClasses": ["completeness-state", "count", "loss-state", "safe-version"],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "loss-state",
+                "safe-version"
+              ],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -131676,7 +131711,7 @@
     {
       "op": "coding-runtime.native-policy.decided",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2330",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:2811",
       "package": "keiko-server"
     },
     {

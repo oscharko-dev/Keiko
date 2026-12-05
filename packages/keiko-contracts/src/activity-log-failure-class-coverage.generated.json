@@ -55320,6 +55320,12 @@
           "analyzerProjection": "capability",
           "safeContextFields": [
             {
+              "name": "clearedInvalidCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "purgedCount",
               "type": "integer",
               "dataClass": "count",
@@ -55330,9 +55336,21 @@
               "type": "integer",
               "dataClass": "safe-version",
               "required": true
+            },
+            {
+              "name": "walCheckpoint",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "loss-state", "safe-version"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "safe-version"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
