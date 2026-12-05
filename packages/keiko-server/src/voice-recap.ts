@@ -57,6 +57,7 @@ import {
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { validateProjectPath } from "./store/validation.js";
 import { currentAuditRedactString, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import { memoryEffectivelyEnabled, memoryOffRefusal } from "./memory-enablement.js";
 import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
 import { isVoiceDisabledByPolicy } from "./read-handlers.js";
 import { desktopChatErrorResult } from "./chat-handlers.js";
@@ -395,7 +396,7 @@ interface RecapPersistRun {
 // Persists one outcome after another, in order: each write may supersede the one before.
 async function persistRecapOutcomeAt(run: RecapPersistRun, index: number): Promise<void> {
   const outcome = run.outcomes[index];
-  if (outcome === undefined) return;
+  if (outcome === undefined || !memoryEffectivelyEnabled(run.deps)) return;
   const persisted = await persistRecapOutcome(
     run.deps,
     run.vault,
@@ -582,6 +583,20 @@ function recapCorrelationId(ctx: RouteContext): string {
   return ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
 }
 
+function voiceRecapVault(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): MemoryVaultStore | RouteResult {
+  const memoryOff = memoryOffRefusal(deps, correlationId);
+  if (memoryOff !== undefined) return memoryOff;
+  return (
+    deps.memoryVault ?? {
+      status: 409,
+      body: errorBody("MEMORY_UNAVAILABLE", "MemoriaViva is not available for this deployment."),
+    }
+  );
+}
+
 export async function handleBuildVoiceRecap(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -595,13 +610,8 @@ export async function handleBuildVoiceRecap(
   if (!voiceRecapAllowed(profile)) {
     return unavailableVoiceRecapResponse();
   }
-  const vault = deps.memoryVault;
-  if (vault === undefined) {
-    return {
-      status: 409,
-      body: errorBody("MEMORY_UNAVAILABLE", "MemoriaViva is not available for this deployment."),
-    };
-  }
+  const vault = voiceRecapVault(deps, ctx.correlationId);
+  if (isRouteResult(vault)) return vault;
   if (request.committedSpans.length === 0) {
     return dormantResponse();
   }

@@ -21,7 +21,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 92;
+export const SCHEMA_VERSION = 93;
 
 interface Migration {
   readonly version: number;
@@ -3748,6 +3748,17 @@ export const MIGRATIONS: readonly Migration[] = [
         'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
         'voice', 'coding', 'editor-context', 'git-description', 'workflow'
       ));`,
+  },
+  {
+    version: 93,
+    // #4214: the person's switch and a durable block on pending learning. Keep the mark so a
+    // pending forget can still be replayed. Existing rows and preferences keep their values.
+    sql: `CREATE TABLE memory_person_setting (
+      id TEXT PRIMARY KEY NOT NULL CHECK (id = 'person'),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    ) STRICT;
+    ALTER TABLE chat_messages ADD COLUMN memory_learning_suppressed INTEGER NOT NULL DEFAULT 0
+      CHECK (memory_learning_suppressed IN (0, 1));`,
   },
 ];
 

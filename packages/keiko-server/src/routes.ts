@@ -142,6 +142,10 @@ import {
   handleGetMemoryAutonomyPolicy,
   handlePutMemoryAutonomyPolicy,
 } from "./memory-autonomy-policy-handlers.js";
+import {
+  handleGetMemoryEnablement,
+  handlePutMemoryEnablement,
+} from "./memory-enablement-handlers.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
 import { handleBuildVoiceRecap } from "./voice-recap.js";
 import {
@@ -1414,6 +1418,8 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/memory/autonomy-policy",
     handler: handlePutMemoryAutonomyPolicy,
   },
+  { method: "GET", pattern: "/api/memory/enablement", handler: handleGetMemoryEnablement },
+  { method: "PUT", pattern: "/api/memory/enablement", handler: handlePutMemoryEnablement },
   // #3385: the in-product grant/revoke surface for the GitHub issue reader, scoped to one local
   // checkout (not to the remote whose issues it reads — see githubIssueReaderAuthorization.ts). The
   // caller names a registered project; the server refuses an unregistered path and derives the

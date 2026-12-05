@@ -682,6 +682,12 @@ events. Refused prompts retain measured bounds, and generated/reused drafts shar
 
 ## Memory diagnostics and CLI lifecycle
 
+`memory.switch.operator.resolved` records the server's startup memory setting as `on`, `off` or
+`invalid`. The latter disables memory and carries warn level. `memory.switch.person.changed`
+records the previous and current personal settings after a successful write. The two operations
+carry only closed values. The client records completion of the switch interaction and does not
+include a record identifier, memory text or a configuration value.
+
 Expected Memory capability states and salience extraction/capture summaries use the registered
 `server.diagnostic.observation` timeline at info, without an error kind or automatic failure incident
 (#4247). Producers explicitly declare `diagnosticOutcome: "routine"`; unclassified diagnostics and

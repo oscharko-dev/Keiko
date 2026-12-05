@@ -347,6 +347,8 @@ import type {
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { createBffMemoryVault } from "./memory-handlers.js";
+import { memoryEffectivelyEnabled, resolveMemoryOperatorSwitch } from "./memory-enablement.js";
+import { logMemoryOperatorSwitchResolved } from "./memory-enablement-log.js";
 import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
@@ -427,6 +429,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   resolveGroundingLimits,
   type GroundingLimits,
+  type MemoryOperatorSwitchState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EditorLanguageRouteOptions } from "./editor/languageRoutes.js";
 import type { DapDebugRouteService } from "./editor/dap/dapDebugRoutes.js";
@@ -1115,6 +1118,7 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   // Memory retains its explicitly configured ceiling or the `governed-assist` baseline for its
   // modes and standing maintenance. Coding's all-mode availability does not widen either.
   readonly memoryDeploymentCeiling?: CodingWorkbenchMode | undefined;
+  readonly memoryOperatorSwitch?: MemoryOperatorSwitchState | undefined;
   // KEIKO-0565: DI-scoped Atlassian connector approval and sync registries. Optional so
   // pre-existing fixture-heavy test wiring stays byte-for-byte compatible; production wiring in
   // buildUiHandlerDeps constructs one instance per composed deps graph so two independently-built
@@ -5025,6 +5029,7 @@ interface UiHandlerDepsAssemblyArgs {
   readonly bootstrapCorrelationId: string;
   /** #4098: the Chat content policy resolved once from the deployment environment. */
   readonly contentPolicy: ResolvedContentRedactionPolicy;
+  readonly memoryOperatorSwitch: MemoryOperatorSwitchState;
   /** The one native session continuity service the runtime host and the orchestrator share. */
   readonly codingSessionContinuity: CodingSessionContinuity;
   /** The one MCP relay the runtime host binds and the relay route serves (#3903 AC3). */
@@ -5870,6 +5875,12 @@ function createUiCodingRuntimeProjectMemory(
     vault: memoryVault,
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
+    isEnabled: () =>
+      memoryEffectivelyEnabled({
+        memoryOperatorSwitch: args.memoryOperatorSwitch,
+        store: args.bundle.uiStore,
+        diagnostics: args.options.diagnostics,
+      }),
   });
 }
 
@@ -6214,6 +6225,7 @@ type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
     | "preferredProjectPath"
     | "conversationAttachmentStore"
     | "contentRedaction"
+    | "memoryOperatorSwitch"
   >;
 
 function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerDeps {
@@ -6225,6 +6237,7 @@ function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerD
     egress: args.egress,
     redactor: args.contentRedactor,
     contentRedaction: args.contentPolicy.policy,
+    memoryOperatorSwitch: args.memoryOperatorSwitch,
     diagnostics: args.options.diagnostics,
     activityLog: args.options.activityLog ?? processServerLogSink(),
     store: args.bundle.uiStore,
@@ -7590,6 +7603,29 @@ function buildRedactionProjections(
   };
 }
 
+function startupMemorySwitch(
+  options: BuildHandlerDepsOptions,
+  correlationId: string,
+): MemoryOperatorSwitchState {
+  const state = resolveMemoryOperatorSwitch(options.env.KEIKO_MEMORY);
+  logMemoryOperatorSwitchResolved(
+    options.activityLog ?? processServerLogSink(),
+    state,
+    correlationId,
+  );
+  return state;
+}
+
+function codingWorkbenchEvidenceStoreOf(
+  options: BuildHandlerDepsOptions,
+  resolvedEvidenceDir: string,
+): EvidenceStore {
+  return (
+    options.codingWorkbenchEvidenceStore ??
+    createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench"))
+  );
+}
+
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
   const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
@@ -7625,9 +7661,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     runtimeConfig,
     egress,
     evidenceStore,
-    codingWorkbenchEvidenceStore:
-      options.codingWorkbenchEvidenceStore ??
-      createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench")),
+    codingWorkbenchEvidenceStore: codingWorkbenchEvidenceStoreOf(options, resolvedEvidenceDir),
     redactString: projections.redactString,
     liveRedactor: projections.liveRedactor,
     contentRedactor: projections.contentRedactor,
@@ -7636,6 +7670,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     contextProfileForModel: buildContextProfileResolver(() => runtimeConfig.current()),
     bootstrapCorrelationId,
     contentPolicy: projections.contentPolicy,
+    memoryOperatorSwitch: startupMemorySwitch(options, bootstrapCorrelationId),
     codingSessionContinuity: buildCodingSessionContinuity(options, resolvedUiDbPath, bundle),
     ...createProcessCredentialRelays(),
   });

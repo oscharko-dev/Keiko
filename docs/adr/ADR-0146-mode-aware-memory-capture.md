@@ -455,6 +455,25 @@ A private fact the learner labels `identity` or `constraint` carries the retenti
 membership, order and caps:
 [MemoriaViva standing profile](../memory/memoria-viva-standing-profile.md).
 
+### D4e — Operator, person and Chat can each narrow memory use
+
+The operator's `KEIKO_MEMORY` setting and the person's persisted **Allow memory** switch govern
+recall and learning in private and project scopes (#4214). The operator resolves at startup. An
+absent value permits the person's choice, while an invalid value fails closed. An unreadable
+personal setting fails closed. Chat still requires its own opt-in and remains off by default.
+Coding Workbench also honors its existing per-run project-memory control. Git change description
+and the native Workflow route have no active memory input.
+
+Disabling memory suppresses pending learning, cancels an active learning pass and prevents new
+marks. Pending forgets retain the information required for a retry. Viewing, correcting and
+forgetting still work while memory is disabled. SQLite UI schema v93 adds the personal preference
+and a suppression bit on pending learning marks. Existing vault records, including held proposals
+in all scopes, keep their original status and ownership until a person deletes them.
+
+The startup resolution and committed personal changes are recorded through
+`memory.switch.operator.resolved` and `memory.switch.person.changed` with closed values.
+See the [operator settings](../memory/README.md#configuration).
+
 ### D5 — Capture stays failure-contained and diagnostics stay content-free
 
 Mode resolution cannot throw (it delegates to the total canonical clamp helper) and

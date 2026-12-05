@@ -409,6 +409,7 @@ export interface MemoryListContentProps {
   readonly onOpenDetail?: ((id: string) => void) | undefined;
   readonly onOpenJournal?: (() => void) | undefined;
   readonly showWorkspaceBackLink?: boolean;
+  readonly memoryControl?: ReactNode;
 }
 
 // What the vault says changed elsewhere (another window, a chat) shows here without a click: a
@@ -921,6 +922,7 @@ export function MemoryListContent({
   onOpenDetail,
   onOpenJournal,
   showWorkspaceBackLink = true,
+  memoryControl,
 }: MemoryListContentProps): ReactNode {
   const t = useTranslate();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -932,6 +934,7 @@ export function MemoryListContent({
         onOpenJournal={onOpenJournal}
         t={t}
       />
+      {memoryControl}
       <MemoryEntries
         onQueryChange={onQueryChange}
         query={query}

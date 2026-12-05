@@ -595,6 +595,7 @@ const STATIC_API_BODIES = {
     deploymentCeiling: "governed-assist",
     revision: 0,
   },
+  "/api/memory/enablement": { operator: "on", person: true, effective: true, decidedBy: "none" },
   "/api/relationships": { entries: [], truncated: false, nextCursor: null },
   "/api/relationships/health": {
     checkedAt: 1_750_000_000_000,

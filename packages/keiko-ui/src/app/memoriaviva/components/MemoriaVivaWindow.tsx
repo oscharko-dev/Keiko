@@ -14,6 +14,7 @@ import type {
 } from "@/lib/memory-api";
 
 import { MemoryDetail } from "./MemoryDetail";
+import { MemoryEnablementControl } from "./MemoryEnablementControl";
 import { MemoryListContent } from "./MemoryList";
 import { MemoryJournal } from "./MemoryJournal";
 
@@ -62,6 +63,7 @@ export function MemoriaVivaWindow({
           onOpenDetail={openDetail}
           onOpenJournal={openJournal}
           showWorkspaceBackLink={false}
+          memoryControl={<MemoryEnablementControl />}
           fetchMemoriesImpl={fetchMemoriesImpl}
           deleteMemoryImpl={deleteMemoryImpl}
         />

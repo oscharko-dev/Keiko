@@ -215,6 +215,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
     surface: "memory-knowledge",
   },
   { owner: "keiko-server", emitterPrefix: "memory-embedding", surface: "memory-knowledge" },
+  { owner: "keiko-server", emitterPrefix: "memory-enablement-log", surface: "memory-knowledge" },
   {
     owner: "keiko-server",
     emitterPrefix: "memory-explicit-statement-log",

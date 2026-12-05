@@ -29,6 +29,7 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
+import { memoryEffectivelyEnabled } from "./memory-enablement.js";
 import { replayPendingForget } from "./memory-learning-forget.js";
 import {
   emptyLearningPassTally,
@@ -151,6 +152,11 @@ function readIdleMs(deps: UiHandlerDeps): number {
 
 type ChatPassOutcome = "done" | "cancelled" | "unavailable";
 
+function countMemoryOffTurn(tally: LearningPassTally): "done" {
+  tally.memoryOffTurnCount += 1;
+  return "done";
+}
+
 interface TurnScope {
   readonly context: ConversationMemoryRuntimeContext;
   readonly signal: AbortSignal;
@@ -238,7 +244,7 @@ export class MemoryLearningRuntime {
   /** A turn was committed: learning waits until the person has paused. */
   noteTurn(mark: MemoryLearningMarkRequest, correlationId: string): void {
     const store = this.deps.store.memoryLearning;
-    if (store === undefined || this.disposed) return;
+    if (store === undefined || this.disposed || !memoryEffectivelyEnabled(this.deps)) return;
     const { messageId, ...source } = mark;
     store.markMessage(messageId, source);
     this.notedTurnCorrelation = correlationId;
@@ -260,7 +266,15 @@ export class MemoryLearningRuntime {
   /** At start, anything left over from before is learned once the server has settled. */
   start(): void {
     if (this.disposed || !this.hasLearningStore()) return;
+    if (!memoryEffectivelyEnabled(this.deps))
+      this.deps.store.memoryLearning?.suppressPendingLearning();
     this.schedule(STARTUP_DELAY_MS, "startup", undefined);
+  }
+
+  /** The store has already blocked the pending marks. Interrupt the running provider call. */
+  stopLearning(correlationId: string): void {
+    this.cancelRunning();
+    if (this.hasLearningStore()) this.arm("inactivity", correlationId);
   }
 
   dispose(): void {
@@ -553,10 +567,7 @@ export class MemoryLearningRuntime {
     const { context, signal, tally, passId } = scope;
     tally.turnCount += 1;
     const mark = turn.user.mark;
-    if (mark === undefined) {
-      tally.memoryOffTurnCount += 1;
-      return "done";
-    }
+    if (mark === undefined) return countMemoryOffTurn(tally);
     const forget = replayPendingForget(this.deps, {
       statement: turn.user,
       context,
@@ -571,6 +582,9 @@ export class MemoryLearningRuntime {
       }
       tally.skippedTurnCount += 1;
       return "done";
+    }
+    if (turn.user.learningSuppressed === true || !memoryEffectivelyEnabled(this.deps)) {
+      return countMemoryOffTurn(tally);
     }
     const learning = await learnStoredTurn(
       this.deps,
@@ -657,6 +671,10 @@ export function memoryLearningRuntime(deps: UiHandlerDeps): MemoryLearningRuntim
   const created = new MemoryLearningRuntime(deps);
   runtimes.set(deps.store, created);
   return created;
+}
+
+export function stopPendingMemoryLearning(deps: UiHandlerDeps, correlationId: string): void {
+  runtimes.get(deps.store)?.stopLearning(correlationId);
 }
 
 /** Ends the store's learning runtime, if one was created. */

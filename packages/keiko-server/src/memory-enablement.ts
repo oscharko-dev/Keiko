@@ -1,0 +1,100 @@
+import { randomUUID } from "node:crypto";
+import type {
+  MemoryEnablementWire,
+  MemoryOperatorSwitchState,
+  MemorySwitchDecider,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { UiHandlerDeps } from "./deps.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { errorBody } from "./route-error.js";
+import type { RouteResult } from "./routes.js";
+
+type MemoryEnablementDeps = Pick<UiHandlerDeps, "memoryOperatorSwitch" | "store"> &
+  Partial<Pick<UiHandlerDeps, "diagnostics">>;
+type PersonState = "on" | "off" | "unreadable";
+
+export function resolveMemoryOperatorSwitch(value: string | undefined): MemoryOperatorSwitchState {
+  if (value === undefined) return "on";
+  const parsed = value.trim().toLowerCase();
+  return parsed === "on" || parsed === "off" ? parsed : "invalid";
+}
+
+const reportedUnreadable = new WeakSet<MemoryEnablementDeps["store"]>();
+
+function reportUnreadable(deps: MemoryEnablementDeps, error: unknown): PersonState {
+  if (!reportedUnreadable.has(deps.store)) {
+    reportedUnreadable.add(deps.store);
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: randomUUID(),
+        operation: "memory.person-setting.read",
+        source: "memory-enablement.readPersonState",
+        error,
+        redact: (summary) => summary,
+      }),
+    );
+  }
+  return "unreadable";
+}
+
+function readPersonState(deps: MemoryEnablementDeps): PersonState {
+  try {
+    const preference = deps.store.readMemoryPersonSetting();
+    if (preference?.invalid === true) {
+      return reportUnreadable(deps, new Error("Invalid memory person setting"));
+    }
+    reportedUnreadable.delete(deps.store);
+    return preference?.enabled === false ? "off" : "on";
+  } catch (error) {
+    return reportUnreadable(deps, error);
+  }
+}
+
+function decide(
+  operator: MemoryOperatorSwitchState,
+  person: PersonState,
+  chat?: boolean,
+): MemorySwitchDecider {
+  if (operator !== "on") return "operator";
+  if (person !== "on") return "person";
+  return chat === false ? "chat" : "none";
+}
+
+export function memoryEnablement(deps: MemoryEnablementDeps, chat?: boolean): MemoryEnablementWire {
+  const operator = deps.memoryOperatorSwitch ?? "on";
+  const personState = readPersonState(deps);
+  const decidedBy = decide(operator, personState, chat);
+  return {
+    operator,
+    person: personState === "on",
+    ...(personState === "unreadable" && { personUnreadable: true }),
+    ...(chat === undefined ? {} : { chat }),
+    effective: decidedBy === "none",
+    decidedBy,
+  };
+}
+
+export function memoryEffectivelyEnabled(deps: MemoryEnablementDeps): boolean {
+  return (deps.memoryOperatorSwitch ?? "on") === "on" && readPersonState(deps) === "on";
+}
+
+export function memoryTurnEnabled(
+  deps: MemoryEnablementDeps,
+  memory: { readonly enabled?: boolean | undefined } | undefined,
+): boolean {
+  return memory?.enabled === true && memoryEffectivelyEnabled(deps);
+}
+
+export function memoryOffRefusal(
+  deps: MemoryEnablementDeps,
+  correlationId: string | undefined,
+): RouteResult | undefined {
+  const state = memoryEnablement(deps);
+  if (state.effective) return undefined;
+  const message =
+    state.decidedBy === "operator"
+      ? "Memory is switched off by the operator."
+      : "Memory is switched off.";
+  return { status: 403, body: errorBody("MEMORY_DISABLED", message, correlationId) };
+}

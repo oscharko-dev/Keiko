@@ -40,6 +40,7 @@ import {
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import type { UiHandlerDeps } from "./deps.js";
+import { memoryEffectivelyEnabled, memoryTurnEnabled } from "./memory-enablement.js";
 import { currentGatewayConfig } from "./deps.js";
 import { deploymentContentPolicy, strictRedactor } from "./content-redactor.js";
 import {
@@ -908,7 +909,7 @@ async function persistSalienceActions(
   // One outcome after the other: a supersession must see what the previous outcome stored.
   const persistFrom = async (index: number): Promise<void> => {
     const outcome = outcomes[index];
-    if (outcome === undefined) return;
+    if (outcome === undefined || !memoryEffectivelyEnabled(deps)) return;
     const { action, disposition } = await settleCandidate(deps, outcome, vault, trace);
     if (action !== null) actions.push(action);
     tallyDisposition(summary, disposition);
@@ -956,7 +957,7 @@ function activeSalienceVault(
   deps: UiHandlerDeps,
   request: SalienceTurnRequest,
 ): MemoryVaultStore | undefined {
-  return request.memory?.enabled === true ? deps.memoryVault : undefined;
+  return memoryTurnEnabled(deps, request.memory) ? deps.memoryVault : undefined;
 }
 
 interface SalienceCaptureInputs extends TurnSalienceInputs {
@@ -994,6 +995,7 @@ async function runSalienceCapture(
     inputs,
   );
   inputs.signal.throwIfAborted();
+  if (!memoryTurnEnabled(deps, request.memory)) return { kind: "captured", actions: [] };
   if (extraction.kind === "unavailable") return { kind: "unavailable" };
   if (extraction.kind === "refused") {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, extraction.reason);

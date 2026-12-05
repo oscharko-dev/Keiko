@@ -102,6 +102,7 @@ export interface CodingRuntimeProjectMemoryRequest {
 }
 
 export interface CodingRuntimeProjectMemoryPort {
+  readonly isEnabled?: (() => boolean) | undefined;
   readonly getContextForRun: (
     request: CodingRuntimeProjectMemoryRequest,
   ) => Promise<MemoryWorkflowContext>;

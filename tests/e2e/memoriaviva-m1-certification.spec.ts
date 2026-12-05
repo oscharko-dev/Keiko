@@ -189,7 +189,7 @@ function chatMemoryControl(chatWindow: Locator): Locator {
   return chatWindow.locator(".chat-memory-activation-toggle");
 }
 
-// MemoriaViva is switched per Chat in the Chat's own composer, the only control a person has.
+// The composer can exclude a single Chat from MemoriaViva.
 async function setMemoryEnabled(chatWindow: Locator, enabled: boolean): Promise<void> {
   const control = chatMemoryControl(chatWindow);
   const current = (await control.getAttribute("aria-pressed")) === "true";
@@ -653,4 +653,37 @@ test("unused proposals in five scopes can be deleted without changing an accepte
   const remaining = await storedMemoryIds(request);
   expect(remaining).toContain(projectControl);
   expect(remaining.filter((id) => id.startsWith("legacy-proposal-"))).toEqual([]);
+});
+
+test("the personal switch survives reopening and blocks capture while Chat remains opted in", async ({
+  page,
+  request,
+}) => {
+  const context = await setupContext(page, request);
+  const window = await openMemoryWindow(page);
+  const toggle = window.getByRole("switch", { name: "Allow memory" });
+  await expect(toggle).toBeChecked();
+  const initial = await storedMemoryIds(request);
+  try {
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await closeMemoryWindow(page);
+    await openMemoryWindow(page);
+    await expect(toggle).not.toBeChecked();
+    await closeMemoryWindow(page);
+    await expect(chatMemoryControl(context.chatWindow)).toHaveAttribute("aria-pressed", "true");
+    await sendTurn(context.chatWindow, "Remember that I use teal folders for release notes.");
+    expect(await storedMemoryIds(request)).toEqual(initial);
+    await openMemoryWindow(page);
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await closeMemoryWindow(page);
+    await sendTurn(context.chatWindow, "Remember that I use teal folders for release notes.");
+    await expect.poll(async () => (await storedMemoryIds(request)).length).toBe(initial.length + 1);
+  } finally {
+    await request.put("/api/memory/enablement", {
+      headers: MUTATION_HEADERS,
+      data: { enabled: true },
+    });
+  }
 });

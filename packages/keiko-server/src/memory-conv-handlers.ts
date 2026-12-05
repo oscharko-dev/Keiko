@@ -49,6 +49,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
+import { memoryOffRefusal } from "./memory-enablement.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
 import { createMemoryTargetResolver } from "./memory-target-resolver.js";
@@ -310,7 +311,7 @@ export async function handleMemoryRetrieveContext(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const vault = resolveVault(deps);
+  const vault = memoryOffRefusal(deps, ctx.correlationId) ?? resolveVault(deps);
   if (isRouteResult(vault)) return vault;
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
@@ -322,6 +323,8 @@ export async function handleMemoryRetrieveContext(
   if (isRouteResult(context)) return context;
   const scopes = conversationMemoryScopes(context);
   const result = await retrieveConversationMemory(deps, vault, scopes, input);
+  const settledOff = memoryOffRefusal(deps, ctx.correlationId);
+  if (settledOff !== undefined) return settledOff;
   if (result.included.length > 0) {
     const event: MemoryAuditEvent = {
       schemaVersion: "1",
@@ -432,6 +435,8 @@ export async function handleMemoryCaptureFromConversation(
   if (isRouteResult(vault)) return vault;
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
+  const memoryOff = memoryOffRefusal(deps, ctx.correlationId);
+  if (memoryOff !== undefined) return memoryOff;
   const body = outcome.value;
   const input = parseCaptureInput(body);
   if (isRouteResult(input)) return input;

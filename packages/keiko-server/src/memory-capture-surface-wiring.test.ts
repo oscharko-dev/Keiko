@@ -326,7 +326,7 @@ describe("post-commit capture-surface attribution", () => {
     const readMessage = vi.spyOn(deps.store, "findMessageById");
     const actions = await collectMemoryActions(
       deps,
-      { ...request, memory: { enabled: false } },
+      { ...request, memory: { enabled: false, context: {} } },
       turn.context,
       "disabled-source",
       turn.userMessageId,

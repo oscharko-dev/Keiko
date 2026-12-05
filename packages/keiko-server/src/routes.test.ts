@@ -357,6 +357,8 @@ describe("API route contract", () => {
       "GET /api/memory",
       "GET /api/memory/autonomy-policy",
       "PUT /api/memory/autonomy-policy",
+      "GET /api/memory/enablement",
+      "PUT /api/memory/enablement",
       "GET /api/memory/tombstones",
       "POST /api/memory/forget",
       "GET /api/memory/:id",

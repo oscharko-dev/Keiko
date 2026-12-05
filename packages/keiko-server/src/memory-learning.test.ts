@@ -313,6 +313,23 @@ describe("chat memory learning store", () => {
 });
 
 describe("memory learning passes", () => {
+  it("does not learn pending turns again after the person switches memory off and back on", async () => {
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    expect(deps.store.memoryLearning?.hasPendingMarkedUser(chat.chatId)).toBe(true);
+    deps.store.writeMemoryPersonSetting(false);
+    writeTurn(deps, chat, "I use Vim.");
+    deps.store.writeMemoryPersonSetting(true);
+    writeTurn(deps, chat, "I prefer tables for numbers.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(learner.calls()).toBe(1);
+    expect(bodies(deps, chat)).toEqual(["I prefer tables for numbers."]);
+  });
+
   it("learns nothing at message time and the stated fact after the pause", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const learner = fakeLearner();

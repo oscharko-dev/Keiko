@@ -105,6 +105,8 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   "memory_learning_mode",
   // V92 adds only a closed source category for a pending learning mark.
   "memory_learning_source",
+  // V93 keeps a single bit for whether the pending mark may still be learned.
+  "memory_learning_suppressed",
 ]);
 
 // V44 retains private per-chat composer text and its CAS revision, without provider metadata.
@@ -246,6 +248,7 @@ const EXPECTED_TABLES = new Set([
   "github_issue_reader_authorization",
   "jira_report_exports",
   "memory_autonomy_policy",
+  "memory_person_setting",
   "markdown_skills",
   "markdown_skill_revisions",
   "markdown_skill_selections",
@@ -264,6 +267,7 @@ const EXPECTED_TABLES = new Set([
 
 describe("forbidden-fields — browser public identity approval (#4043)", () => {
   it.each([
+    ["memory_person_setting", ["id", "enabled"]],
     ["browser_approval_installation", ["singleton", "installation_id", "observed_at"]],
     [
       "browser_approvals",

@@ -66,6 +66,7 @@ import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContex
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
 import { vaultAsQueryPort } from "../memory-conv-handlers.js";
+import { memoryEffectivelyEnabled } from "../memory-enablement.js";
 import { memoryCapturePolicyForDeps } from "../memory-capture-policy.js";
 import {
   buildConversationRetrievalSignals,
@@ -960,6 +961,9 @@ export async function runMemoryProvider(
   if (vault === undefined) {
     return { excerpts: [], omission: omission("memory", "unavailable") };
   }
+  if (!memoryEffectivelyEnabled(ctx.deps)) {
+    return { excerpts: [], omission: omission("memory", "denied") };
+  }
   let result: ReturnType<typeof retrieveMemoryContext>;
   try {
     result = await runMemoryRetrieval(
@@ -971,7 +975,9 @@ export async function runMemoryProvider(
   } catch {
     return { excerpts: [], omission: omission("memory", "unavailable") };
   }
-  return { excerpts: memoryExcerpts(ctx, result), omission: undefined };
+  return memoryEffectivelyEnabled(ctx.deps)
+    ? { excerpts: memoryExcerpts(ctx, result), omission: undefined }
+    : { excerpts: [], omission: omission("memory", "denied") };
 }
 
 // ─── connected-context provider (Issue #1989 intake, Epic #2556 Target Outcome 6) ────

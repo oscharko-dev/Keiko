@@ -14,6 +14,8 @@ import {
 } from "@/lib/client-diagnostics";
 import { MemoriaVivaWindow } from "./MemoriaVivaWindow";
 
+const MEMORY_ALLOWED = { operator: "on", person: true, effective: true, decidedBy: "none" };
+
 function makeListResponse(memories: readonly MemoryRecord[] = []): MemoryListResponse {
   return { memories, total: memories.length, limit: 50, offset: 0 };
 }
@@ -52,6 +54,38 @@ function makeRecord(): MemoryRecord {
 }
 
 describe("MemoriaVivaWindow", () => {
+  it("persists the person's memory switch without closing the memory window", async () => {
+    const user = userEvent.setup();
+    const read = MEMORY_ALLOWED;
+    const write = {
+      ...read,
+      person: false,
+      effective: false,
+      decidedBy: "person",
+    };
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((_input, init) =>
+        Promise.resolve(Response.json(init?.method === "PUT" ? write : read)),
+      );
+    try {
+      render(
+        <MemoriaVivaWindow fetchMemoriesImpl={vi.fn().mockResolvedValue(makeListResponse())} />,
+      );
+      const toggle = await screen.findByRole("switch", { name: "Allow memory" });
+      expect(toggle).toBeChecked();
+      await user.click(toggle);
+      await waitFor(() => expect(toggle).not.toBeChecked());
+      expect(request).toHaveBeenCalledWith(
+        "/api/memory/enablement",
+        expect.objectContaining({ method: "PUT", body: JSON.stringify({ enabled: false }) }),
+      );
+      expect(screen.getByRole("heading", { name: "MemoriaViva" })).toBeVisible();
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it("is one plain place: no autonomy mode, budget, review queue, consolidation or health scan", async () => {
     render(<MemoriaVivaWindow fetchMemoriesImpl={vi.fn().mockResolvedValue(makeListResponse())} />);
 
@@ -108,7 +142,15 @@ it("shows the server profile and records requesting, cancelling and confirming a
   setClientDiagnosticWriter(writer);
   const request = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValue(Response.json({ forgotten: true, memoryIds: ["one"], count: 1 }));
+    .mockImplementation((_input, init) =>
+      Promise.resolve(
+        Response.json(
+          init?.method === "POST"
+            ? { forgotten: true, memoryIds: ["one"], count: 1 }
+            : MEMORY_ALLOWED,
+        ),
+      ),
+    );
   const user = userEvent.setup();
   try {
     render(
@@ -128,7 +170,9 @@ it("shows the server profile and records requesting, cancelling and confirming a
     await waitFor(() =>
       expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus(),
     );
-    expect(request).not.toHaveBeenCalled();
+    expect(
+      request.mock.calls.filter(([, init]) => ![undefined, "GET"].includes(init?.method)),
+    ).toEqual([]);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Delete everything" }));

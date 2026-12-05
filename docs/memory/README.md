@@ -274,10 +274,25 @@ including the minimum semantic score of the embedding model.
 
 ## Configuration
 
+Set `KEIKO_MEMORY=off` in the server's environment and restart Keiko to stop memory recall and
+learning deployment-wide. Keiko accepts `on` and `off` with optional surrounding whitespace and
+case differences. An empty or invalid value disables memory and logs a warning without the input
+value. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
+setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
+own setting still apply. New Chats continue to start with memory off.
+
+The personal switch takes effect immediately and survives a restart. Disabling it stops private
+and project memory recall and learning. A person can still inspect, correct and delete stored
+memory or ask Keiko to forget a fact in Chat. Queued learning is suppressed when switching off and
+the system can still replay a pending forget. Turning memory off keeps existing vault records and
+tombstones. The operator can inspect the resolved state and its deciding switch through
+`GET /api/memory/enablement` using an authorized app session.
+
 | Variable                                             | Effect                                                                                                                       | Default                                            |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `KEIKO_MEMORY_DIR`                                   | Vault directory (absolute path)                                                                                              | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |
 | `KEIKO_MEMORY_KEY`                                   | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                               | unset                                              |
+| `KEIKO_MEMORY`                                       | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                          | unset (permits the existing opt-in)                |
 | `KEIKO_MEMORY_LEARNING_IDLE_MS`                      | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                             | 15000                                              |
 | `KEIKO_MEMORY_SALIENCE_MODEL_ID`                     | Model that extracts facts                                                                                                    | the chat's selected model                          |
 | `KEIKO_MEMORY_FUSION`                                | `weighted-sum` replaces reciprocal rank fusion                                                                               | reciprocal rank fusion                             |

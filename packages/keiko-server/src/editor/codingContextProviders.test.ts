@@ -37,6 +37,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { buildRedactor } from "../index.js";
 import type { UiHandlerDeps } from "../index.js";
+import { createInMemoryUiStore } from "../store/index.js";
 import {
   acquireEditorStateContextLease,
   EDITOR_STATE_CONTEXT_LEASE_TTL_MS,
@@ -101,6 +102,8 @@ function baseDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     env: {},
     config: undefined,
+    // The memory provider asks the person's memory switch, which lives in the UI store (#4214).
+    store: createInMemoryUiStore(),
     ...overrides,
   } as unknown as UiHandlerDeps;
 }
@@ -782,6 +785,24 @@ describe("runMemoryProvider", () => {
     expect(excerpts).toContain("This project uses TypeScript.");
     expect(excerpts).not.toContain("private name");
     expect(excerpts).not.toContain("other project uses Rust");
+  });
+
+  // #4214: the editor's coding-context route retrieves nothing while memory is switched off.
+  it.each([
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
+    ["person off", {}, true],
+  ])("omits memory as denied and retrieves nothing when %s", async (_name, extra, personOff) => {
+    const vault = makeVault();
+    insertMemory(vault, "switched-off-memory", "Prefer strict mode in this project.", {
+      kind: "project",
+      projectId: CONNECTED_PROJECT_ROOT as ProjectId,
+    });
+    const deps = { ...baseDeps({ memoryVault: vault }), ...extra };
+    if (personOff) deps.store.writeMemoryPersonSetting(false);
+    const outcome = await runMemoryProvider(providerCtx({ deps }), { queryText: undefined });
+    expect(outcome.excerpts).toEqual([]);
+    expect(outcome.omission).toEqual({ sourceKind: "memory", reason: "denied" });
   });
 
   it("omits memory retrieval when already cancelled", async () => {

@@ -5247,7 +5247,10 @@ export class CodingRuntimeOrchestrator {
     active: ActiveWorkspaceView,
     runId: string,
   ): Promise<string | undefined> {
-    if (request.projectMemory?.enabled === false) {
+    if (
+      request.projectMemory?.enabled === false ||
+      this.deps.projectMemory?.isEnabled?.() === false
+    ) {
       recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
       return undefined;
     }

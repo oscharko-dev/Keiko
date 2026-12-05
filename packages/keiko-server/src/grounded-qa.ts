@@ -10,12 +10,12 @@ import {
   parseClientTurnId,
   parseMemoryRequest,
   logChatRejection,
-  memoryOffRememberNoticeFor,
   rememberRequestRefusedIn,
   runPostCommitCanonicalTurnMemorySideEffects,
   type CanonicalTurnMemoryRequest,
   type ParsedConversationMemoryRequest,
 } from "./chat-handlers.js";
+import { memoryOffRememberNoticeFor } from "./memory-turn-enablement.js";
 import {
   chatToolTurnCancellationSignal,
   createChatToolTurn,

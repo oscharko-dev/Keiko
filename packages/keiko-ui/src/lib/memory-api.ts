@@ -7,8 +7,10 @@ import { reportMemoryWindowAction } from "./memory-window-diagnostics";
 import { bffFetchJson } from "./http";
 import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
 import type {
+  MemoryEnablementWire,
   MemoryWindowRecord,
   PersonalMemoryProfileEntryWire,
+  UpdateMemoryEnablementWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   CodingWorkbenchMode,
@@ -17,6 +19,21 @@ import type {
   MemorySourceKind,
   MemoryStatus,
 } from "@oscharko-dev/keiko-contracts";
+
+export function fetchMemoryEnablement(signal: AbortSignal): Promise<MemoryEnablementWire> {
+  return bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", { signal });
+}
+
+export async function writeMemoryEnablement(
+  update: UpdateMemoryEnablementWire,
+): Promise<MemoryEnablementWire> {
+  const state = await bffFetchJson<MemoryEnablementWire>("/api/memory/enablement", {
+    method: "PUT",
+    body: JSON.stringify(update),
+  });
+  reportMemoryWindowAction(state.person ? "enabled by person" : "disabled by person");
+  return state;
+}
 
 // ---------------------------------------------------------------------------
 // Wire shapes

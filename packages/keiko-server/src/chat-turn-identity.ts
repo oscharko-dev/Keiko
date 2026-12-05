@@ -47,11 +47,13 @@ export function canonicalChatTurnMemorySemantics(
   if (context === undefined) {
     throw new Error("Canonical chat memory semantics require an authoritative context.");
   }
+  const { userId, workspaceId, projectId, conversationId } = context;
   return {
     enabled: request.enabled ?? true,
     ...(request.budgetTokens === undefined ? {} : { budgetTokens: request.budgetTokens }),
     ...(request.mode === undefined ? {} : { mode: request.mode }),
-    context,
+    // The origin is display provenance. The request keeps the same scope identity across upgrades.
+    context: { userId, workspaceId, projectId, conversationId },
   };
 }
 

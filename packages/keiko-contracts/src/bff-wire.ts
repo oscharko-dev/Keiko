@@ -1219,6 +1219,33 @@ export function parseUpdateMemoryAutonomyPolicyWire(
     : undefined;
 }
 
+export type MemoryOperatorSwitchState = "on" | "off" | "invalid";
+export type MemorySwitchDecider = "operator" | "person" | "chat" | "none";
+
+export interface MemoryEnablementWire {
+  readonly operator: MemoryOperatorSwitchState;
+  readonly person: boolean;
+  /** An unreadable preference fails closed. */
+  readonly personUnreadable?: true;
+  /** Present when the caller supplied the Chat's own opt-in. */
+  readonly chat?: boolean;
+  readonly effective: boolean;
+  readonly decidedBy: MemorySwitchDecider;
+}
+
+export interface UpdateMemoryEnablementWire {
+  readonly enabled: boolean;
+}
+
+export function parseUpdateMemoryEnablementWire(
+  value: unknown,
+): UpdateMemoryEnablementWire | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (Object.keys(candidate).length !== 1) return undefined;
+  return typeof candidate.enabled === "boolean" ? { enabled: candidate.enabled } : undefined;
+}
+
 /**
  * The GitHub issue reader's authorization for the currently selected repository (#3385).
  *

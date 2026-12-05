@@ -5232,6 +5232,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.memory.refusal.notSaved": "Das habe ich nicht gespeichert.",
   "chat.memory.actionNotCreated": "MemoriaViva-Aktion nicht erstellt",
   "memoria.actions.deleteLabel": "Diese Erinnerung löschen",
+  "memoria.enablement.label": "Gedächtnis erlauben",
+  "memoria.enablement.operatorOff": "Dein Betreiber hat das Gedächtnis ausgeschaltet.",
+  "memoria.enablement.operatorInvalid": "Das Gedächtnis ist wegen einer Betreibereinstellung aus.",
+  "memoria.enablement.personUnreadable":
+    "Deine Einstellung konnte nicht gelesen werden. Das Gedächtnis ist aus.",
+  "memoria.enablement.retry": "Gedächtniseinstellung neu laden",
   "memoria.learned.title": "Woher Keiko das weiß",
   "memoria.learned.chat": "Im Chat gelernt am {date}",
   "memoria.learned.workflow": "In einem Workflow-Lauf gelernt am {date}",

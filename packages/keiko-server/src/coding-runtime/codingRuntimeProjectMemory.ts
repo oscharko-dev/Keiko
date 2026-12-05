@@ -47,14 +47,17 @@ export function createCodingRuntimeProjectMemoryPort(input: {
   readonly redactString: (input: string) => string;
   readonly customerIdentifierMatchers?: readonly RegExp[] | undefined;
   readonly now?: (() => number) | undefined;
+  readonly isEnabled?: (() => boolean) | undefined;
 }): CodingRuntimeProjectMemoryPort {
   return {
+    isEnabled: input.isEnabled,
     async getContextForRun(request): Promise<MemoryWorkflowContext> {
       const port = createWorkflowMemoryPort({
         vault: input.vault,
         evidenceStore: input.evidenceStore,
         runId: request.runId,
         redactString: input.redactString,
+        isEnabled: input.isEnabled,
         ...(input.customerIdentifierMatchers === undefined
           ? {}
           : { customerIdentifierMatchers: input.customerIdentifierMatchers }),
@@ -65,6 +68,7 @@ export function createCodingRuntimeProjectMemoryPort(input: {
         request.taskIntent,
         CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS,
       );
+      if (input.isEnabled?.() === false) return { text: "", includedMemoryIds: [] };
       if (context.includedMemoryIds.length > 0) {
         port.onMemoryUsed?.({
           memoryIds: context.includedMemoryIds,

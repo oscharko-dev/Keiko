@@ -49,6 +49,7 @@ import type {
   MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import { memoryEffectivelyEnabled } from "./memory-enablement.js";
 import {
   FORGOTTEN_MEMORY_SUPPRESSION_REASON,
   REJECTED_MEMORY_SUPPRESSION_REASON,
@@ -516,13 +517,15 @@ export async function embedMemoryText(
   kind: MemoryEmbeddingKind = "document",
   signal?: AbortSignal,
 ): Promise<MemoryEmbeddingInput | null> {
+  if (!memoryEffectivelyEnabled(deps)) return null;
   const embedder = createMemoryEmbedder(
     currentGatewayConfig(deps),
     requestEmbeddingImpl(deps),
     deps.activityLog ?? processServerLogSink(),
   );
   if (embedder === null) return null;
-  return embedder(text, kind, signal);
+  const embedding = await embedder(text, kind, signal);
+  return memoryEffectivelyEnabled(deps) ? embedding : null;
 }
 
 // Best-effort embed-on-capture. Stores the vector only while its captured body is still current.

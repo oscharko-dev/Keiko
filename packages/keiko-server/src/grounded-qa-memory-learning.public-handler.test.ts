@@ -232,6 +232,46 @@ it("recalls memory for the person's own words when a long grounded prompt was co
   );
 });
 
+it.each([
+  ["operator", "off"],
+  ["invalid operator", "invalid"],
+  ["person", undefined],
+] as const)(
+  "keeps memories out of grounded synthesis when %s disables recall",
+  async (_, operator) => {
+    const calls: GatewayCallRequest[] = [];
+    const { deps, root, chatId } = fixture(calls);
+    if (operator === undefined) deps.store.writeMemoryPersonSetting(false);
+    const result = await handleGroundedAsk(groundedRoute(root, chatId, CONTENT), {
+      ...deps,
+      memoryOperatorSwitch: operator,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ memory: { context: { enabled: false, memories: [] } } });
+    expect(`${texts(calls, "system")}\n${texts(calls, "user")}`).not.toContain(MEMORY);
+  },
+);
+
+it.each([
+  ["operator", "off"],
+  ["invalid operator", "invalid"],
+  ["person", undefined],
+] as const)(
+  "does not queue or learn the grounded turn when %s disables learning",
+  async (_, operator) => {
+    const calls: GatewayCallRequest[] = [];
+    const { deps, root, chatId } = fixture(calls);
+    if (operator === undefined) deps.store.writeMemoryPersonSetting(false);
+    const switched = { ...deps, memoryOperatorSwitch: operator };
+    expect((await handleGroundedAsk(groundedRoute(root, chatId, CONTENT), switched)).status).toBe(
+      200,
+    );
+    expect(deps.store.memoryLearning?.hasPendingMarkedUser(chatId)).toBe(false);
+    await memoryLearningRuntime(switched).runPass("inactivity", undefined);
+    expect(calls.some((call) => isSalienceCall(call))).toBe(false);
+  },
+);
+
 // PR #4568 review: compaction replaces the prompt with the model's summary, which no longer starts
 // with the person's "Merke dir". The memory-off notice reads the person's own words, so a clear
 // remember request with Chat memory off is still answered as not stored.
@@ -283,7 +323,7 @@ it.each([true, false])(
     const pending = deps.store.memoryLearning?.listPending(chatId, 64);
     const stored = pending?.find((message) => message.role === "user");
     expect(stored?.mark).toEqual(
-      enabled ? { surface: "voice", mode: "governed-assist" } : undefined,
+      enabled ? { surface: "voice", mode: "governed-assist", sourceSurface: "voice" } : undefined,
     );
 
     await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
