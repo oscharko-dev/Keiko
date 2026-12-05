@@ -101,11 +101,11 @@
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
-      "sha256": "b59b4f1c84752fa69c33c497b88637578e09b363396c46221d581548b0a12693"
+      "sha256": "6b6647be754c7a5829aa2b4607d2f803c6da5aebcae3a303debad8e3674314fe"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryList.module.css",
-      "sha256": "ab8a2ddc09d4e7414b9b2ae250d95ee731bf28ab7eb75c2863ccfc79d1f82c6d"
+      "sha256": "d9643c818fa08def20c3c56fbd19856526516943fc657ab04ae109bdaa5948b5"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -130,8 +130,8 @@
   ],
   "postCssSha256": "194386096835bd3e9e790bfb38d043fb81f535316ba54cc98c298b6bfd8b96d5",
   "run": {
-    "generatedAt": "2026-12-05T19:16:06.074Z",
-    "repoHeadSha": "711b2a30fe2d922a15029d404e7bafbef179de75"
+    "generatedAt": "2026-12-05T19:44:23.334Z",
+    "repoHeadSha": "dd3f8988d0849d984a9a532aac7145cbe1157aa8"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

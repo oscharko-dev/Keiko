@@ -789,3 +789,9 @@ All four producers were rerun on Linux arm64 with Node 26.13.1 on the combined t
 differences. The browser captured all 108 views and the editor captured all 14 references. Axe
 reported zero serious or critical violations and zero unresolved incomplete findings across seven
 modes. The four regenerated JSON records and their PNGs bind the combined source.
+
+The four producers ran again on signed source `dd3f8988d` after the MemoriaViva CSS modules
+adopted the component naming convention. The currently committed artifacts bind that source.
+All 427 component and 160 editor probes passed with zero gated differences. All 108 browser
+views and 14 editor references were captured. The seven Axe modes reported zero serious or
+critical violations and zero unresolved incomplete findings.

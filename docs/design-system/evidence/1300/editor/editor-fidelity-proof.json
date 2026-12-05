@@ -101,11 +101,11 @@
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
-      "sha256": "b59b4f1c84752fa69c33c497b88637578e09b363396c46221d581548b0a12693"
+      "sha256": "6b6647be754c7a5829aa2b4607d2f803c6da5aebcae3a303debad8e3674314fe"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryList.module.css",
-      "sha256": "ab8a2ddc09d4e7414b9b2ae250d95ee731bf28ab7eb75c2863ccfc79d1f82c6d"
+      "sha256": "d9643c818fa08def20c3c56fbd19856526516943fc657ab04ae109bdaa5948b5"
     },
     {
       "path": "scripts/lib/css-rendered-evidence.mjs",
@@ -140,8 +140,8 @@
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-05T19:16:04.647Z",
-    "repoHeadSha": "711b2a30fe2d922a15029d404e7bafbef179de75"
+    "generatedAt": "2026-12-05T19:44:20.621Z",
+    "repoHeadSha": "dd3f8988d0849d984a9a532aac7145cbe1157aa8"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {
