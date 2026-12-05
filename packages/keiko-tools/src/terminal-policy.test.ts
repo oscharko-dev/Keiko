@@ -11,6 +11,7 @@ import {
   GIT_FORBIDDEN_OPTIONS,
   GIT_GLOBAL_OPTIONS_ALLOWED,
   GIT_SCOPED_FORBIDDEN_SHORT_FLAGS,
+  gitEndOfOptionsIndex,
   TERMINAL_COMMAND_RULES,
   isExactSafeGitLongFlag,
   isTerminalCommandAllowed,
@@ -826,6 +827,65 @@ describe("isTerminalCommandAllowed — git options that touch a caller-named fil
     expect(isTerminalCommandAllowed("git", args).allowed).toBe(true);
   });
 
+  // `git rev-parse --exclude=<glob> --all` filters refs; rev-parse has no file-reading option that
+  // begins like it and does not abbreviate (probed against git 2.56: `--exclude-from=x` is echoed).
+  it("allows the ref pattern --exclude of rev-parse and still refuses its file-reading namesakes", () => {
+    const allowed = (args: readonly string[]): boolean =>
+      isTerminalCommandAllowed("git", args).allowed;
+    expect(allowed(["rev-parse", "--exclude=refs/heads/tmp", "--all"])).toBe(true);
+    expect(allowed(["rev-parse", "--exclude-from=/etc/passwd", "--all"])).toBe(false);
+    expect(allowed(["rev-parse", "--exclude-f=/etc/passwd", "--all"])).toBe(false);
+  });
+
+  // After git's end-of-options marker every token is a pathspec, also one that begins like an
+  // option (`git diff -- -Overview.md`).
+  it.each([
+    ["diff", "--", "-Overview.md"],
+    ["diff", "HEAD", "--", "-Overview.md", "-config.md"],
+    ["log", "--oneline", "--", "-Overview.md"],
+    ["log", "--format=%H", "--", "-Order.md", "--exclude-f"],
+  ] as const)("allows git %s %s %s: a pathspec after the marker is no option", (...args) => {
+    expect(isTerminalCommandAllowed("git", args).allowed).toBe(true);
+  });
+
+  // The shared command rule refuses a token that is spelled exactly like a forbidden option in
+  // every position, so a file of exactly that name stays unreachable as a pathspec (fail closed).
+  it.each([
+    ["log", "--format=%H", "--", "--exclude-from"],
+    ["show", "HEAD", "--", "-C"],
+  ] as const)(
+    "refuses git %s %s %s %s: a pathspec spelled exactly like a forbidden option",
+    (...args) => {
+      expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+    },
+  );
+
+  // An option that takes its value from the next token swallows a `--` there (probed:
+  // `git ls-files --exclude -- --others` lists untracked files), so the tokens after it are still
+  // options and stay refused.
+  it.each([
+    ["ls-files", "--exclude", "--", "--exclude-from=/etc/passwd"],
+    ["ls-files", "-x", "--", "-X/etc/passwd"],
+    ["describe", "--match", "--", "--exclude-from=/etc/passwd"],
+    ["diff", "-O/outside/order", "--", "a"],
+    ["diff", "--unknown-switch", "--", "-O/outside/order"],
+  ] as const)("refuses git %s %s %s %s: the marker is not git's end of options", (...args) => {
+    expect(isTerminalCommandAllowed("git", args).allowed).toBe(false);
+  });
+
+  it("finds the end-of-options marker only where no option can take it as its value", () => {
+    expect(gitEndOfOptionsIndex(["diff", "--", "a"])).toBe(1);
+    expect(gitEndOfOptionsIndex(["--no-pager", "log", "HEAD", "--", "a"])).toBe(3);
+    expect(gitEndOfOptionsIndex(["log", "--format=%H", "--", "a"])).toBe(2);
+    expect(gitEndOfOptionsIndex(["log", "-p", "--", "a"])).toBe(2);
+    expect(gitEndOfOptionsIndex(["ls-files", "--exclude", "--", "a"])).toBe(-1);
+    expect(gitEndOfOptionsIndex(["log", "-n", "--", "a"])).toBe(-1);
+    expect(gitEndOfOptionsIndex(["log", "--grep", "--", "--", "a"])).toBe(-1);
+    expect(gitEndOfOptionsIndex(["diff", "a"])).toBe(-1);
+    expect(gitEndOfOptionsIndex(["--", "diff"])).toBe(-1);
+    expect(gitEndOfOptionsIndex([])).toBe(-1);
+  });
+
   it("refuses --exclude where the exact option belongs to no subcommand", () => {
     expect(isTerminalCommandAllowed("git", ["diff", "--exclude=x"]).allowed).toBe(false);
     expect(isTerminalCommandAllowed("git", ["blame", "--exclude", "a"]).allowed).toBe(false);
@@ -836,7 +896,7 @@ describe("isTerminalCommandAllowed — git options that touch a caller-named fil
     expect(GIT_SCOPED_FORBIDDEN_SHORT_FLAGS.get("-S")).toEqual(["blame"]);
     expect(GIT_SCOPED_FORBIDDEN_SHORT_FLAGS.get("-O")).toBe("any");
     expect(GIT_EXACT_SAFE_LONG_FLAGS.get("--exclude")).toEqual(
-      new Set(["ls-files", "describe", "log", "show"]),
+      new Set(["ls-files", "describe", "log", "show", "rev-parse"]),
     );
   });
 });

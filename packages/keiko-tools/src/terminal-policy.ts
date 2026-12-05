@@ -197,12 +197,13 @@ const GIT_FORBIDDEN_LONG_FLAGS: readonly string[] = Object.freeze(
 const GIT_FORBIDDEN_SHORT_FLAGS: readonly string[] = Object.freeze(
   GIT_FORBIDDEN_OPTIONS.filter((f) => !f.startsWith("--")),
 );
-// `--exclude=<pattern>` is a plain pattern option of ls-files, describe, log and show; it merely
-// begins like `--exclude-from`.
+// `--exclude=<pattern>` is a plain pattern option of ls-files, describe, log, show and rev-parse; it
+// merely begins like `--exclude-from`. rev-parse has no file-reading option of that beginning and
+// does not abbreviate its options.
 export const GIT_EXACT_SAFE_LONG_FLAGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["--text", new Set(["diff", "log", "show"])],
   ["--ignore-rev", new Set(["blame"])],
-  ["--exclude", new Set(["ls-files", "describe", "log", "show"])],
+  ["--exclude", new Set(["ls-files", "describe", "log", "show", "rev-parse"])],
 ]);
 
 export function isExactSafeGitLongFlag(flag: string, subcommand: string | undefined): boolean {
@@ -356,9 +357,46 @@ function checkGitGlobalOptions(args: readonly string[]): TerminalCommandDecision
   return { allowed: true };
 }
 
+// Switches that take no value in any admitted subcommand, so a `--` right after one of them cannot
+// be that switch's value.
+const GIT_VALUELESS_SWITCHES: ReadonlySet<string> = new Set([
+  "--oneline",
+  "--stat",
+  "--name-only",
+  "--name-status",
+  "--cached",
+  "--staged",
+  "--patch",
+  "-p",
+  "--graph",
+  "--all",
+]);
+
+function cannotTakeNextTokenAsValue(previous: string): boolean {
+  if (!previous.startsWith("-")) return true;
+  if (previous.startsWith("--") && previous.includes("=")) return true;
+  return GIT_VALUELESS_SWITCHES.has(previous);
+}
+
+/**
+ * The index of git's end-of-options marker in `args`, or -1 when there is none. Every token after
+ * it is a pathspec, also one that begins like an option. A `--` counts only as the first one after
+ * the subcommand and only where the token before it cannot take it as a value: an option that
+ * reads its value from the next token swallows the marker (`git ls-files --exclude -- --others`),
+ * and the tokens after it are options again. Any other `--` is not the marker (fail closed).
+ */
+export function gitEndOfOptionsIndex(args: readonly string[]): number {
+  const subcommandIndex = args.findIndex((arg) => !arg.startsWith("-"));
+  if (subcommandIndex === -1) return -1;
+  const index = args.indexOf("--", subcommandIndex + 1);
+  if (index === -1) return -1;
+  return cannotTakeNextTokenAsValue(args[index - 1] ?? "-") ? index : -1;
+}
+
 function checkGitFlags(args: readonly string[]): TerminalCommandDecision {
   const subcommand = gitSubcommand(args);
-  for (const arg of args) {
+  const endOfOptions = gitEndOfOptionsIndex(args);
+  for (const arg of endOfOptions === -1 ? args : args.slice(0, endOfOptions)) {
     const reason = deniedGitFlag(arg, subcommand);
     if (reason !== undefined) return denied(reason);
   }

@@ -30,6 +30,7 @@ import {
   CommandTimeoutError,
   runCommand,
   type RunCommandDeps,
+  gitEndOfOptionsIndex,
   isTerminalCommandAllowed,
   TERMINAL_COMMAND_RULES,
   type SandboxPolicy,
@@ -746,14 +747,16 @@ function gitPathCandidates(
 
 function validateGitOperands(ctx: OperandValidationContext, args: readonly string[]): void {
   // The policy admits only value-less switches before the subcommand, so the first argument that
-  // is no option is the subcommand.
-  const subcommand = args.find((arg) => !arg.startsWith("-"));
-  let afterTerminator = false;
-  for (const arg of args) {
-    if (!afterTerminator && isOptionTerminator(arg)) {
-      afterTerminator = true;
-      continue;
-    }
+  // is no option is the subcommand. It names a command, not a file, so it is not checked as an
+  // operand; an operand of the same name after it still is.
+  const subcommandIndex = args.findIndex((arg) => !arg.startsWith("-"));
+  const subcommand = subcommandIndex === -1 ? undefined : args[subcommandIndex];
+  // Only the marker git itself honours ends the options: a `--` that an option takes as its value
+  // leaves the tokens after it options, and their attached values stay checked.
+  const endOfOptions = gitEndOfOptionsIndex(args);
+  for (const [index, arg] of args.entries()) {
+    if (index === subcommandIndex || index === endOfOptions) continue;
+    const afterTerminator = endOfOptions !== -1 && index > endOfOptions;
     for (const candidate of gitPathCandidates(arg, afterTerminator, subcommand)) {
       if (candidate.length === 0) continue;
       if (isFilesystemShapedGitOperand(candidate) || gitOperandExistsOnDisk(ctx, candidate)) {

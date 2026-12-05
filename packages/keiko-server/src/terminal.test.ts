@@ -748,6 +748,40 @@ describe("TerminalExecutionManager — denials and validation", () => {
       expect(spawn).not.toHaveBeenCalled();
     });
 
+    it("does not read the subcommand as an operand, and still checks an operand of that name", async () => {
+      symlinkSync(outside, join(workspaceRoot, "log"), "dir");
+      for (const args of [
+        ["log", "--oneline"],
+        ["--no-pager", "log", "-n", "1"],
+      ]) {
+        const spawn = vi.fn<SpawnFn>(makeSpawn());
+        const manager = makeManager(spawn);
+        await manager.execute({ projectId: workspaceRoot, command: "git", args });
+        expect(spawn).toHaveBeenCalledTimes(1);
+      }
+      await refusedBeforeSpawn(["log", "--", "log"]);
+      await refusedBeforeSpawn(["log", "log"]);
+      await refusedBeforeSpawn(["diff", "log"]);
+    });
+
+    it("reads a token after git's end-of-options marker as a pathspec", async () => {
+      writeFileSync(join(workspaceRoot, "-Overview.md"), "kept\n", "utf8");
+      const spawn = vi.fn<SpawnFn>(makeSpawn());
+      const manager = makeManager(spawn);
+      await manager.execute({
+        projectId: workspaceRoot,
+        command: "git",
+        args: ["diff", "--", "-Overview.md"],
+      });
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    // `--exclude` takes the `--` as its value, so git parses the next token as an option and the
+    // path attached to it is checked like any other option value.
+    it("still checks an option value after a `--` that an option took as its value", async () => {
+      await refusedBeforeSpawn(["ls-files", "--exclude", "--", "--with-tree=lnk"]);
+    });
+
     it("refuses a path glued to a short option once it resolves outside the project", async () => {
       await refusedBeforeSpawn(["log", "-Llnk/a.txt"]);
       await refusedBeforeSpawn(["diff", "-U../outside"]);
