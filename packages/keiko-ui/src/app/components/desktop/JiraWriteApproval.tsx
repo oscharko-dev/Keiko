@@ -278,6 +278,7 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   removedLabels: "githubChange.field.removedLabels",
   removedAssignees: "githubChange.field.removedAssignees",
   removedMilestone: "githubChange.field.removedMilestone",
+  removedMilestoneTitle: "githubChange.field.removedMilestoneTitle",
   teamReviewers: "githubChange.field.teamReviewers",
   milestone: "githubChange.field.milestone",
   branch: "githubChange.field.branch",

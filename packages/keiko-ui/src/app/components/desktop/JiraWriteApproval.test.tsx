@@ -144,6 +144,7 @@ describe("Jira Chat write approvals", () => {
           removedLabels: ["needs-triage", "P1"],
           removedAssignees: ["former-assignee"],
           removedMilestone: 27,
+          removedMilestoneTitle: "Winter",
         },
       },
     };
@@ -169,6 +170,7 @@ describe("Jira Chat write approvals", () => {
       "Assignees to remove",
       "former-assignee",
       "Milestone to remove",
+      "Winter",
       "27",
       "bug",
     ])

@@ -2662,6 +2662,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.field.state": "State",
   "githubChange.field.removedLabels": "Labels to remove",
   "githubChange.field.removedAssignees": "Assignees to remove",
+  "githubChange.field.removedMilestoneTitle": "Milestone title",
+  "githubChange.removalSensitive":
+    "A label or assignee name resembles a credential. Review the removal on GitHub.",
   "githubChange.field.removedMilestone": "Milestone to remove",
   "githubChange.field.labels": "Labels",
   "githubChange.field.assignees": "Assignees",

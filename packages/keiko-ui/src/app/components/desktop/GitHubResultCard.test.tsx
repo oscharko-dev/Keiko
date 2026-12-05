@@ -282,6 +282,10 @@ it("shows a verified change only for the write dispatcher's completed readback",
 
 const WRITE_REFUSAL_COPY = [
   [
+    ["removal-preview-sensitive"],
+    ["name resembles a credential", "Name sieht wie ein Zugangsschlüssel aus"],
+  ],
+  [
     ["approval-expired", "approval-stale"],
     ["approval is no longer valid", "Bestätigung ist nicht mehr gültig"],
   ],
