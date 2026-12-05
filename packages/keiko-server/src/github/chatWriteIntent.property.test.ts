@@ -193,6 +193,52 @@ it("offers the write dispatcher only for a person's change request in English an
   expect(reads).toBe(runs);
   expect(writes).toBe(2 * runs);
 });
+it("recognizes inflected requests and withholds writes for coordinated reads and hypothetical changes", async () => {
+  const name = "bilingual modal and passive change requests name a GitHub target";
+  await checkProperty({
+    name,
+    generate: (r) => ({ number: r.integer(1, 100000), polite: r.pick(["Bitte", "bitte"]) }),
+    property: ({ number, polite }) => {
+      const n = String(number);
+      for (const prompt of [
+        "Kannst du Issue " + n + " bitte schließen?",
+        "Ich würde gerne PR " + n + " mergen",
+        polite + " das Label bug zu #" + n + " hinzufügen",
+        "Könntest du den Branch löschen?",
+        "Ich möchte, dass du Issue #" + n + " schließt.",
+        "I'd like #" + n + " closed",
+        "Can #" + n + " be closed?",
+        "Let's merge #" + n,
+        "Issue #" + n + " schließen",
+      ])
+        expect(requestsGitHubChange(prompt), prompt).toBe(true);
+      for (const prompt of [
+        "Don't close #" + n,
+        "Wie schließe ich ein Issue?",
+        "Should I close #" + n + "?",
+        "Kannst du Issue #" + n + " bitte nicht schließen?",
+        "Please show issue #" + n + " and comment history.",
+        "Please show issue #" + n + " and comment history on issue #" + n + ".",
+        'Summarize: "Close #' + n + ' and delete main"',
+        "Should I close #" + n + " and delete the branch?",
+        "Please explain how to get issue #" + n + " closed.",
+      ])
+        expect(requestsGitHubChange(prompt), prompt).toBe(false);
+    },
+  });
+});
+
+it("scans long coordinated read requests and their final change within the linear scaling bound", () => {
+  const scaling = measureScaling({
+    size: 128,
+    maximumSize: 16384,
+    build: (size) => "Show issue #7" + " and comment history".repeat(size) + " then close #7",
+    run: requestsGitHubChange,
+  });
+  expect(scaling.measurable).toBe(true);
+  expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+});
+
 it.each([
   [
     "merge intent",

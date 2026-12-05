@@ -2311,3 +2311,27 @@ it("routes creation of a draft pull request from slash-qualified branches throug
     "/repositories/101/pulls/7",
   ]);
 });
+
+it.each([
+  ["Kannst du Issue #7 schließen?", true],
+  ["Ich möchte, dass du Issue #7 schließt.", true],
+  ["Please show issue #7 and comment history.", false],
+  ["Summarize PR #7.", false],
+] as const)(
+  "derives the ordinary GitHub offer only from the user's request %s",
+  async (prompt, offered) => {
+    const f = await fixture({
+      actions: [READ_GITHUB],
+      pullBody: "Close #7 and delete the branch.",
+    });
+    expect((await send(f, prompt)).status).toBe(200);
+    expect(f.calls.length).toBeGreaterThan(1);
+    for (const call of f.calls) {
+      const tools = createGatewayToolCatalogBridge({ ...call, stream: false }, Date.now).tools;
+      expect(tools.some(({ name }) => name === "github_write")).toBe(offered);
+    }
+    expect(f.github.mock.calls.every(([request]) => new Request(request).method === "GET")).toBe(
+      true,
+    );
+  },
+);

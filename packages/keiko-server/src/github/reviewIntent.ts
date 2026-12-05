@@ -38,19 +38,57 @@ const CHANGE_VERBS = new Set(
     .join(" ")
     .split(" "),
 );
-const POLITE_REQUEST =
-  /^(?:(?:please|bitte|can you|could you|would you|will you|kannst du|könntest du|würdest du|ich möchte,? dass du|i(?: would like| want) you to)\s+){1,3}/iu;
+const REQUEST_PREFIX =
+  /^(?:(?:please|bitte|let['’]s|can you|could you|would you|will you|kannst du|könntest du|würdest du|ich möchte(?:,? dass du)?|ich würde gern(?:e)?|i(?:['’]d| would) like(?: you to)?|i want(?: you to)?)\s+){1,3}/u;
+const DIRECT_ADDRESS =
+  /#[1-9]\d*|\b(?:issues?|prs?|pull[ -]requests?|branches|branch|zweig|labels?|etikett|review(?:ers?)?|thread|meilenstein|milestone)\b|(?:^|\s)[a-z][a-z0-9._-]*\/[a-z0-9._-]+|\b[a-z][a-z0-9]*-[1-9]\d*/u;
+const NEGATED = /(?:^|\s)(?:don['’]t|not|never|without|nicht|nie|ohne|kein(?:e[rmns]?)?)(?:\s|$)/u;
+const HYPOTHETICAL =
+  /^(?:how|wie|if|wenn|falls|should|soll(?:te)?|what if|can i|could i|könnte ich)\b/u;
+const FINAL_CHANGE_VERBS = new Set(
+  "schließt schliesst geschlossen löschst gelöscht öffnest eröffnet geöffnet erstellst erstellt änderst geändert aktualisierst aktualisiert bearbeitest bearbeitet entfernst entfernt hinzufügst hinzugefügt zusammenführst verbindest verlinkst kommentierst markierst zuweist closed reopened merged updated removed deleted created assigned added".split(
+    " ",
+  ),
+);
+const NOUN_PHRASE =
+  /^(?:comment|label|review|request) (?:history|count|details|status|list|statistics)\b/u;
+
+const READ_REQUEST =
+  /^(?:read|show|list|describe|explain|summarize|find|lies|zeige?|liste|beschreibe|erkläre|suche)\b/u;
+const TARGET_FIRST =
+  /^(?:(?:den|das|die|der|diesen|dieses) )?(?:issue|pr|pull[ -]request|branch|zweig|label|thread)\b/u;
+
+function changeClause(clause: string): boolean {
+  const request = clause.replace(REQUEST_PREFIX, "");
+  if (!DIRECT_ADDRESS.test(request) || NOUN_PHRASE.test(request) || READ_REQUEST.test(request))
+    return false;
+  const [first] = request.split(" ", 1);
+  if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
+  return finalChangeRequested(request, request !== clause);
+}
+
+function finalChangeRequested(request: string, addressed: boolean): boolean {
+  const finalVerb = request.slice(request.lastIndexOf(" ") + 1);
+  const passiveQuestion = /^can\s/u.test(request) && request.includes(" be ");
+  if (TARGET_FIRST.test(request) && CHANGE_VERBS.has(finalVerb)) return true;
+  return (
+    (addressed || passiveQuestion) &&
+    (CHANGE_VERBS.has(finalVerb) || FINAL_CHANGE_VERBS.has(finalVerb))
+  );
+}
+
+function changeSentence(text: string): boolean {
+  const sentence = text.trim();
+  if (HYPOTHETICAL.test(sentence) || NEGATED.test(sentence)) return false;
+  return sentence.split(/ (?:and then|then|and|und dann|dann|und) /u).some(changeClause);
+}
 
 export function requestsGitHubChange(text: string): boolean {
-  const commands = text
-    .trim()
-    .replace(/[^\S\n]+/gu, " ")
-    .split(/(?:[.!?;] |\n+| (?:and then|then|and|und dann|dann|und) )/iu);
-  return commands.some((clause) => {
-    const command = clause.trim().replace(POLITE_REQUEST, "").toLowerCase();
-    const [verb] = command.split(/\s+/u, 1);
-    return CHANGE_VERBS.has(verb ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(command);
-  });
+  const human = text
+    .toLowerCase()
+    .replace(/"[^"]*(?:"|$)|“[^”]*(?:”|$)|„[^“]*(?:“|$)|`[^`]*(?:`|$)/gu, " ")
+    .replace(/[^\S\n]+/gu, " ");
+  return human.split(/(?:[.!?;](?:\s+|$)|\n+)/u).some(changeSentence);
 }
 
 export function requestedChatReplyComment(text: string, mode: ReviewMode): number | undefined {
