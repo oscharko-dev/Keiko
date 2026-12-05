@@ -467,16 +467,6 @@
       "tolerance": 0.5,
       "lines": 0
     },
-    "packages/keiko-contracts/src/memory-consolidation-wire.ts": {
-      "governance": "ratcheted",
-      "tolerance": 0.5,
-      "lines": 0
-    },
-    "packages/keiko-contracts/src/memory-health-scan-wire.ts": {
-      "governance": "ratcheted",
-      "tolerance": 0.5,
-      "lines": 0
-    },
     "packages/keiko-contracts/src/memory-text.ts": {
       "governance": "ratcheted",
       "tolerance": 0.5,
