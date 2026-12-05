@@ -705,8 +705,13 @@ it("refuses oversized arguments before the provider runs", async () => {
   }
 });
 
-it("refuses a provider tool whose name is outside the portable character set", () => {
-  expect(() =>
+it.each([
+  ["fixture read", false],
+  ["fixture_read", true],
+])("admits only portable provider tool names (%s)", async (name, admitted) => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const serve = (): ReturnType<typeof serveConnectorStdio> =>
     serveConnectorStdio({
       server: { name: "fixture", version: "1" },
       instructions: "Only operate on the configured instance.",
@@ -715,7 +720,7 @@ it("refuses a provider tool whose name is outside the portable character set", (
         id: "fixture",
         tools: () => [
           {
-            name: "fixture read",
+            name,
             risk: "read",
             descriptor,
             execute: (): ReturnType<ToolHandler> => Promise.resolve({ data: {} }),
@@ -724,9 +729,15 @@ it("refuses a provider tool whose name is outside the portable character set", (
       },
       log: { write: vi.fn() },
       onProtocolError: vi.fn(),
-      streams: { input: new PassThrough(), output: new PassThrough() },
-    }),
-  ).toThrow();
+      streams: { input, output },
+    });
+  try {
+    if (admitted) await serve().close();
+    else expect(serve).toThrow(expect.objectContaining({ reason: "invalid-arguments" }));
+  } finally {
+    input.destroy();
+    output.destroy();
+  }
 });
 
 it("refuses a confirmation reply that carries fields beyond the approval", async () => {
@@ -790,30 +801,26 @@ it("consumes an accepted confirmation exactly once and keeps it current afterwar
   }
 });
 
-it("refuses a call admitted after shutdown started without running the provider", async () => {
-  const started = deferred();
-  const held = deferred();
-  const f = fixture(true, async (): ReturnType<ToolHandler> => {
-    started.resolve();
-    await held.promise;
-    return { data: { key: "SYN-1" } };
+it("refuses a validated call when shutdown starts before its dispatch", async () => {
+  let closing: Promise<void> | undefined;
+  // The credential floor runs on the validated arguments just before dispatch; starting the
+  // shutdown there admits the call into exactly the window the closing guard protects.
+  const f = fixture(false, undefined, undefined, undefined, (content) => {
+    if (content === JSON.stringify({ key: "SYN-2" })) closing ??= f.close();
   });
   try {
     await negotiate(f, modern);
-    f.send("tools/call", WRITE, modern);
-    await started.promise;
     f.send("tools/call", { name: "fixture_read", arguments: { key: "SYN-2" } }, modern);
-    const closing = f.close();
     await vi.waitFor(() => {
-      expect(f.log.write.mock.calls.map(([event]) => (event as { extra?: object }).extra)).toEqual(
-        expect.arrayContaining([expect.objectContaining({ phase: "failed", reason: "aborted" })]),
-      );
+      expect(closing).toBeDefined();
     });
-    expect(f.execute).not.toHaveBeenCalled();
-    held.resolve();
     await closing;
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.log.write.mock.calls.map(([event]) => (event as { extra?: object }).extra)).toEqual([
+      expect.objectContaining({ phase: "started" }),
+      expect.objectContaining({ phase: "failed", reason: "aborted" }),
+    ]);
   } finally {
-    held.resolve();
     await f.close();
   }
 });

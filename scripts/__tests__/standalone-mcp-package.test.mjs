@@ -188,14 +188,22 @@ function frame(id, method) {
   return `${JSON.stringify({ jsonrpc: "2.0", id, method, params: { _meta: meta } })}\n`;
 }
 
-const STDIO_EXCHANGE_MS = 15_000;
+// Below the 15-second test timeout, so the watchdog reports and reaps before vitest gives up.
+const STDIO_EXCHANGE_MS = 8_000;
+
+async function nextFrame(reader) {
+  const { done, value } = await reader.next();
+  if (done === true || value === undefined)
+    throw new Error("The packaged connector closed stdout before answering");
+  return value;
+}
 
 async function exchange(child, reader) {
   const frames = [];
   child.stdin.write(frame(1, "server/discover"));
-  frames.push((await reader.next()).value);
+  frames.push(await nextFrame(reader));
   child.stdin.write(frame(2, "tools/list"));
-  frames.push((await reader.next()).value);
+  frames.push(await nextFrame(reader));
   child.stdin.end();
   return frames;
 }
@@ -206,7 +214,10 @@ async function listOverStdio(entry, config) {
     env: { ...process.env, KEIKO_PACK_TEST_CREDENTIAL: STDIO_CREDENTIAL },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  // A child that dies early surfaces through its exit status, not as an uncaught pipe error.
+  child.stdin.on("error", () => undefined);
   const exit = once(child, "exit");
+  exit.catch(() => undefined);
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", (text) => {
     stderr += text;
@@ -219,8 +230,10 @@ async function listOverStdio(entry, config) {
       reject(new Error("The packaged connector did not finish its stdio exchange in time"));
     }, STDIO_EXCHANGE_MS);
   });
+  const conversation = exchange(child, lines[Symbol.asyncIterator]());
+  conversation.catch(() => undefined);
   try {
-    const frames = await Promise.race([exchange(child, lines[Symbol.asyncIterator]()), watchdog]);
+    const frames = await Promise.race([conversation, watchdog]);
     const [status] = await Promise.race([exit, watchdog]);
     return { args, frames, stderr, status };
   } finally {
