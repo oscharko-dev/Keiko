@@ -50,15 +50,22 @@ function systemProgramPaths() {
   return [join(process.env.SystemRoot ?? "C:\\Windows", "System32")];
 }
 
-export async function startProduct(directory, port, secret, { nativeCoding = false } = {}) {
+function labActivityLog(directory, nativeCoding) {
   const activityLog = createFileServerLogSink(directory, { level: "debug" });
   const previous = nativeCoding ? getServerLogger() : undefined;
   if (previous !== undefined)
     setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
-  const closeLog = () => {
-    if (previous !== undefined) setServerLogger(previous);
-    activityLog.close?.();
+  return {
+    activityLog,
+    closeLog: () => {
+      if (previous !== undefined) setServerLogger(previous);
+      activityLog.close?.();
+    },
   };
+}
+
+export async function startProduct(directory, port, secret, { nativeCoding = false } = {}) {
+  const { activityLog, closeLog } = labActivityLog(directory, nativeCoding);
   const deps = buildUiHandlerDeps({
     configPath: join(directory, "keiko.config.json"),
     evidenceDir: join(directory, "evidence"),

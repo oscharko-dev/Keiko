@@ -134,7 +134,8 @@ async function confirm(run, stage, snapshot) {
   const permission = snapshot.pendingPermission;
   if (!permission || run.decided.has(permission.requestId)) return;
   const gate = workbench.locator('section[aria-labelledby="permission-title"]');
-  const approve = gate.getByRole("button", { name: "Approve once", exact: true });
+  const name = stage === "reply" ? "Publish reply" : "Approve once";
+  const approve = gate.getByRole("button", { name, exact: true });
   if (!(await approve.isVisible()) || !(await approve.isEnabled())) return;
   const text = (await gate.innerText()).toLowerCase();
   await verifyApprovalTarget(run, stage, text);
@@ -168,13 +169,14 @@ async function awaitEffect(run, stage) {
 }
 
 async function follow(workbench, prompt) {
+  // An inbox message joins the running turn. Pause to give the next operator request its own
+  // native turn and mutation journal identity.
+  await workbench.getByRole("button", { name: "Pause run", exact: true }).click();
+  const send = workbench.getByRole("button", { name: "Send follow-up", exact: true });
+  await send.waitFor({ state: "visible" });
   const area = workbench.getByRole("textbox", { name: "Task instructions" });
   await area.fill(prompt);
-  for (const name of ["Send follow-up", "Send now"]) {
-    const button = workbench.getByRole("button", { name, exact: true });
-    if ((await button.isVisible()) && (await button.isEnabled())) return button.click();
-  }
-  await area.press("Enter");
+  await send.click();
 }
 
 async function walk(installation, fixture) {
