@@ -76,9 +76,18 @@ When in doubt, Keiko stores less.
 
 Refused in every mode (`memory-capture-policy.ts`, `capture-safety.ts`):
 
-- text that looks like a credential or a customer identifier;
-- the denied categories health data and identifiable third parties;
-- any fact with sensitivity `confidential` or `restricted` (`isPersistableMemoryCandidate`).
+- text that matches a credential pattern, or a customer identifier an operator configured;
+- text that matches the keyword lists of the denied categories health data and identifiable third
+  parties;
+- any fact with sensitivity `confidential` (`isPersistableMemoryCandidate`), which means a marker
+  word such as "vertraulich" or "private:", an email address, a phone-shaped number or an IBAN
+  pattern in the sentence.
+
+These gates are patterns, not an understanding of the content, and the two paths differ. The learned
+path also drops statements about other people and personal identifiers by deterministic checks
+(`fact-admission.ts`). The explicit "remember" path has only the patterns above: a statement about a
+person the keyword list does not name, a customer number that no operator configured, and a health
+statement in words the list does not hold are stored. The findings are recorded on #4206.
 
 A fact that passes is accepted at once when it is a `user`-scope fact, or when it comes from the
 person's own "remember" (`memoryCaptureAutoAcceptEligible`, `memoryExplicitStatementEligible`).
@@ -183,10 +192,11 @@ floor, ranking and earlier values in detail.
 
 ### 8. What is recorded
 
-Everything is body-free: counts, statuses, hashes and closed values, never a fact's text.
+The records are body-free: counts, statuses, hashes and closed values, never a fact's text.
 
 - **The Journal** in the MemoriaViva window lists recent capture decisions. It is read from the
-  memory audit ledger in the evidence store (`memory-capture-projection.ts`).
+  memory audit ledger in the evidence store (`memory-capture-projection.ts`), which is body-free.
+  For a memory that was kept, the server adds a redacted excerpt of the live record for display.
 - **The Activity Log** carries these operations
   (`docs/observability/op-catalog.generated.json`): `memory.explicit.remember`,
   `memory.explicit.forget`, `memory.learn.pass.started`, `memory.learn.pass.settled`,
