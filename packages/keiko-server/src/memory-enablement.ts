@@ -9,7 +9,12 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-l
 import { errorBody } from "./route-error.js";
 import type { RouteResult } from "./routes.js";
 
-type MemoryEnablementDeps = Pick<UiHandlerDeps, "memoryOperatorSwitch" | "store"> &
+export interface MemoryOperatorSwitchDependency {
+  readonly memoryOperatorSwitch?: MemoryOperatorSwitchState | undefined;
+}
+
+type MemoryEnablementDeps = MemoryOperatorSwitchDependency &
+  Pick<UiHandlerDeps, "store"> &
   Partial<Pick<UiHandlerDeps, "diagnostics">>;
 type PersonState = "on" | "off" | "unreadable";
 

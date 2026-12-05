@@ -347,7 +347,11 @@ import type {
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { createBffMemoryVault } from "./memory-handlers.js";
-import { memoryEffectivelyEnabled, resolveMemoryOperatorSwitch } from "./memory-enablement.js";
+import {
+  memoryEffectivelyEnabled,
+  resolveMemoryOperatorSwitch,
+  type MemoryOperatorSwitchDependency,
+} from "./memory-enablement.js";
 import { logMemoryOperatorSwitchResolved } from "./memory-enablement-log.js";
 import {
   createMemoryAuditDeleteCommitHandler,
@@ -906,7 +910,8 @@ interface AgentAuthorityRegistryDependency {
   readonly agentAuthorityRegistry?: EditorAgentAuthorityRegistry | undefined;
 }
 
-export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
+export interface UiHandlerDeps
+  extends AgentAuthorityRegistryDependency, MemoryOperatorSwitchDependency {
   /** Revalidates the held native Jira call; secrets remain in credential custody. */
   readonly codingJiraInputContext?: import("./coding-runtime/codingJiraHumanInput.js").CodingJiraCurrentInputResolver;
 
@@ -1118,7 +1123,6 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   // Memory retains its explicitly configured ceiling or the `governed-assist` baseline for its
   // modes and standing maintenance. Coding's all-mode availability does not widen either.
   readonly memoryDeploymentCeiling?: CodingWorkbenchMode | undefined;
-  readonly memoryOperatorSwitch?: MemoryOperatorSwitchState | undefined;
   // KEIKO-0565: DI-scoped Atlassian connector approval and sync registries. Optional so
   // pre-existing fixture-heavy test wiring stays byte-for-byte compatible; production wiring in
   // buildUiHandlerDeps constructs one instance per composed deps graph so two independently-built

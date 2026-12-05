@@ -12,6 +12,7 @@ import {
   devServerEnv,
   HERMETIC_DEAD_PROXY,
   HERMETIC_OUTBOUND_ENV,
+  modelMockWebServer,
 } from "./support/dev-server-env.js";
 
 // Smoke journeys failed on an unrelated click whenever a Keiko release newer than the checkout
@@ -170,6 +171,11 @@ describe("every Playwright web server's outbound traffic", () => {
       KEIKO_NO_PROXY: "127.0.0.1,localhost,::1",
     });
     expect(env).toMatchObject(HERMETIC_OUTBOUND_ENV);
+    expect(modelMockWebServer("/fixture", "model.mjs", 32554)).toMatchObject({
+      url: "http://127.0.0.1:32554/healthz",
+      reuseExistingServer: false,
+      env: { ...HERMETIC_OUTBOUND_ENV, KEIKO_OS_KEYCHAIN: "off", KEIKO_E2E_MODEL_PORT: "32554" },
+    });
   });
 
   it("is hermetic in every config that starts a web server", () => {

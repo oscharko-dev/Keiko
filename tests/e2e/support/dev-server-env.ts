@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { PlaywrightTestConfig } from "@playwright/test";
 
 export interface DevServerEnvOptions {
   readonly publicPort: number;
@@ -53,5 +54,22 @@ export function devServerEnv(options: DevServerEnvOptions): Record<string, strin
     KEIKO_MEMORY_LEARNING_IDLE_MS: "0",
     KEIKO_CONFIG_FILE: options.runtimeConfigPath,
     ...HERMETIC_OUTBOUND_ENV,
+  };
+}
+
+type ModelMockServer = Exclude<NonNullable<PlaywrightTestConfig["webServer"]>, readonly unknown[]>;
+
+export function modelMockWebServer(root: string, script: string, port: number): ModelMockServer {
+  return {
+    cwd: root,
+    command: `node ${JSON.stringify(script)}`,
+    url: `http://127.0.0.1:${String(port)}/healthz`,
+    reuseExistingServer: false,
+    timeout: 30_000,
+    env: {
+      ...HERMETIC_OUTBOUND_ENV,
+      KEIKO_OS_KEYCHAIN: "off",
+      KEIKO_E2E_MODEL_PORT: String(port),
+    },
   };
 }

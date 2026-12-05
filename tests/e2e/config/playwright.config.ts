@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
-import { devServerEnv, HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import { devServerEnv, modelMockWebServer } from "../support/dev-server-env.js";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "../support/file-history-2531.js";
 
@@ -163,18 +163,7 @@ export default defineConfig({
   webServer: [
     // GEN-TEST-RELEASE-GATE-002: the deterministic model provider must be up before a chat send
     // dispatches. It is a tiny loopback HTTP server (no build), so it starts fast and independently.
-    {
-      cwd: root,
-      command: `node ${JSON.stringify(modelMockScript)}`,
-      url: `http://127.0.0.1:${String(modelPort)}/healthz`,
-      reuseExistingServer: false,
-      timeout: 30_000,
-      env: {
-        ...HERMETIC_OUTBOUND_ENV,
-        KEIKO_OS_KEYCHAIN: "off",
-        KEIKO_E2E_MODEL_PORT: String(modelPort),
-      },
-    },
+    modelMockWebServer(root, modelMockScript, modelPort),
     // #4123: the journeys run against the static export Keiko ships, which the dev runner's BFF
     // serves, and no `next dev` starts. A Next development server stalled for five to ten seconds
     // in the middle of a WebKit suite while it served its development chunks, so a window that

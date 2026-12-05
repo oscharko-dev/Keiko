@@ -19,6 +19,7 @@ import {
   notifyMemoryVaultViewChange,
   subscribeMemoryVaultViewChanges,
 } from "@/lib/memory-vault-view-changes";
+import { useMemoryRowFocus } from "./use-memory-row-focus";
 import styles from "./MemoryJournal.module.css";
 
 // A refusal and a forget name no record: nothing was kept, or it is gone.
@@ -413,27 +414,12 @@ function useJournalRows(
   return [state, load, setRows];
 }
 
-function useJournalFocus(
-  rows: readonly JournalRowState[],
-  headingRef: RefObject<HTMLHeadingElement | null>,
-): readonly [(id: string, node: HTMLLIElement | null) => void, (targetId: string | null) => void] {
-  const rowRefs = useRef(new Map<string, HTMLLIElement>());
-  const pendingTarget = useRef<string | null | undefined>(undefined);
-  const registerRow = useCallback((id: string, node: HTMLLIElement | null): void => {
-    if (node === null) rowRefs.current.delete(id);
-    else rowRefs.current.set(id, node);
-  }, []);
-  const requestFocus = useCallback((targetId: string | null): void => {
-    pendingTarget.current = targetId;
-  }, []);
-  useEffect(() => {
-    const target = pendingTarget.current;
-    if (target === undefined) return;
-    pendingTarget.current = undefined;
-    if (target === null) headingRef.current?.focus();
-    else rowRefs.current.get(target)?.focus();
-  }, [headingRef, rows]);
-  return [registerRow, requestFocus];
+function journalFocusTarget(
+  row: HTMLElement | undefined,
+  fallback: HTMLElement | null,
+  targetId: string | null,
+): HTMLElement | null | undefined {
+  return targetId === null ? fallback : row;
 }
 
 interface ActionHookOptions {
@@ -511,7 +497,11 @@ export function MemoryJournal({
     setAnnouncement,
     t,
   );
-  const [registerRow, requestFocus] = useJournalFocus(state.rows, headingRef);
+  const { registerRow, requestFocus } = useMemoryRowFocus(
+    state.rows,
+    headingRef,
+    journalFocusTarget,
+  );
   const announceAction = (message: string): void => {
     actionAnnouncements.current += 1;
     setAnnouncement(message);

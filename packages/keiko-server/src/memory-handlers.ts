@@ -1343,102 +1343,59 @@ export async function handleCorrectMemory(
   }
 }
 
-// ─── Handler: POST /api/memory/:id/pin ────────────────────────────────────────
+// ─── Handlers: POST /api/memory/:id/pin and /unpin ────────────────────────────
 
-export function handlePinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+function memoryPinFailure(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  pinned: boolean,
+  err: unknown,
+): RouteResult {
+  if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
+  if (err instanceof GovernanceError) {
+    return { status: err.code === "idempotent-noop" ? 409 : 400, body: governanceErrorBody(err) };
+  }
+  if (!(err instanceof MemoryStorageError)) throw err;
+  const operation = pinned ? "pin" : "unpin";
+  const handler = pinned ? "handlePinMemory" : "handleUnpinMemory";
+  reportMemoryHandlerFailure(
+    deps,
+    handlerCorrelationId(ctx),
+    `memory.${operation}`,
+    `memory-handlers.${handler}`,
+    err,
+  );
+  return { status: 500, body: errorBody("MEMORY_ERROR", `Failed to ${operation} memory.`) };
+}
+
+function setMemoryPinned(ctx: RouteContext, deps: UiHandlerDeps, pinned: boolean): RouteResult {
   const vault = resolveVault(deps);
   if (isRouteResult(vault)) return vault;
-
-  const { id } = ctx.params;
-  if (id === undefined || id.length === 0) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "Memory id is required.") };
-  }
-
+  const id = memoryIdFromParams(ctx);
+  if (isRouteResult(id)) return id;
   try {
-    const record = vault.getMemory(id as MemoryId);
+    const record = vault.getMemory(id);
     if (record === undefined) {
       return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
     }
-    buildPinOperation(record, {
-      reviewerId: reviewerIdForMemoryMutation(deps),
-      nowMs: Date.now(),
-    });
-    // Pinning also lifts an earlier removal from the standing profile (#4228).
-    const updated = vault.updateMemory(
-      id as MemoryId,
-      { pinned: true, tags: personMemoryTags(record.tags) },
-      Date.now(),
-    );
+    const buildOperation = pinned ? buildPinOperation : buildUnpinOperation;
+    buildOperation(record, { reviewerId: reviewerIdForMemoryMutation(deps), nowMs: Date.now() });
+    // Unpinning takes the fact out of the standing profile until the person pins it again (#4228).
+    const personTags = personMemoryTags(record.tags);
+    const tags = pinned ? personTags : [...personTags, PROFILE_EXCLUDED_MEMORY_TAG];
+    const updated = vault.updateMemory(id, { pinned, tags }, Date.now());
     return { status: 200, body: { memory: redactMemory(deps, updated) } };
   } catch (err) {
-    if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
-    if (err instanceof GovernanceError) {
-      return {
-        status: err.code === "idempotent-noop" ? 409 : 400,
-        body: governanceErrorBody(err),
-      };
-    }
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.pin",
-        "memory-handlers.handlePinMemory",
-        err,
-      );
-      return { status: 500, body: errorBody("MEMORY_ERROR", "Failed to pin memory.") };
-    }
-    throw err;
+    return memoryPinFailure(ctx, deps, pinned, err);
   }
 }
 
-// ─── Handler: POST /api/memory/:id/unpin ──────────────────────────────────────
+export function handlePinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+  return setMemoryPinned(ctx, deps, true);
+}
 
 export function handleUnpinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const vault = resolveVault(deps);
-  if (isRouteResult(vault)) return vault;
-
-  const { id } = ctx.params;
-  if (id === undefined || id.length === 0) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "Memory id is required.") };
-  }
-
-  try {
-    const record = vault.getMemory(id as MemoryId);
-    if (record === undefined) {
-      return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-    }
-    buildUnpinOperation(record, {
-      reviewerId: reviewerIdForMemoryMutation(deps),
-      nowMs: Date.now(),
-    });
-    // Unpinning takes the fact out of the standing profile until it is pinned again (#4228).
-    const updated = vault.updateMemory(
-      id as MemoryId,
-      { pinned: false, tags: [...personMemoryTags(record.tags), PROFILE_EXCLUDED_MEMORY_TAG] },
-      Date.now(),
-    );
-    return { status: 200, body: { memory: redactMemory(deps, updated) } };
-  } catch (err) {
-    if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
-    if (err instanceof GovernanceError) {
-      return {
-        status: err.code === "idempotent-noop" ? 409 : 400,
-        body: governanceErrorBody(err),
-      };
-    }
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.unpin",
-        "memory-handlers.handleUnpinMemory",
-        err,
-      );
-      return { status: 500, body: errorBody("MEMORY_ERROR", "Failed to unpin memory.") };
-    }
-    throw err;
-  }
+  return setMemoryPinned(ctx, deps, false);
 }
 
 // ─── Handler: POST /api/memory/:id/forget + POST /api/memory/forget ───────────

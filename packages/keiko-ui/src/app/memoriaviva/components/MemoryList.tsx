@@ -45,6 +45,7 @@ import { MemoryProfile } from "./MemoryProfile";
 import { DeleteAllMemories } from "./DeleteAllMemories";
 import { MemoryEvidence } from "./MemoryEvidence";
 import { MemorySearch } from "./MemorySearch";
+import { useMemoryRowFocus, type MemoryRowFocus } from "./use-memory-row-focus";
 import styles from "./MemoryList.module.css";
 
 // What Keiko knows and what it holds back unused. Superseded, archived, forgotten and rejected
@@ -376,37 +377,12 @@ function neighbourAfterRemoval(
   return remaining[Math.min(Math.max(index, 0), remaining.length - 1)]?.id ?? null;
 }
 
-interface ListFocus {
-  readonly registerRow: (id: string, node: HTMLElement | null) => void;
-  readonly requestFocus: (targetId: string | null) => void;
-  readonly clearRequest: () => void;
-}
-
-function useListFocus(
-  memories: readonly MemoryRecord[],
-  headingRef: RefObject<HTMLElement | null>,
-): ListFocus {
-  const rowRefs = useRef(new Map<string, HTMLElement>());
-  const pendingTarget = useRef<string | null | undefined>(undefined);
-  const registerRow = useCallback((id: string, node: HTMLElement | null): void => {
-    if (node === null) rowRefs.current.delete(id);
-    else rowRefs.current.set(id, node);
-  }, []);
-  const requestFocus = useCallback((targetId: string | null): void => {
-    pendingTarget.current = targetId;
-  }, []);
-  const clearRequest = useCallback((): void => {
-    pendingTarget.current = undefined;
-  }, []);
-  useEffect(() => {
-    const target = pendingTarget.current;
-    if (target === undefined) return;
-    pendingTarget.current = undefined;
-    const node = target === null ? undefined : rowRefs.current.get(target);
-    const focusable = node?.matches("button, a") === true ? node : node?.querySelector("button");
-    (focusable ?? headingRef.current)?.focus();
-  }, [headingRef, memories]);
-  return { registerRow, requestFocus, clearRequest };
+function listFocusTarget(
+  row: HTMLElement | undefined,
+  fallback: HTMLElement | null,
+): HTMLElement | null {
+  const focusable = row?.matches("button, a") === true ? row : row?.querySelector("button");
+  return focusable ?? fallback;
 }
 
 export interface MemoryListContentProps {
@@ -675,7 +651,7 @@ function usePagedMemories(
 function useRowDelete(
   memories: readonly MemoryRecord[],
   deleteMemoryImpl: typeof deleteMemory,
-  focus: ListFocus,
+  focus: MemoryRowFocus,
   t: I18nTranslate,
 ): {
   readonly busyId: string | null;
@@ -839,7 +815,7 @@ function MemoryEntries(props: MemoryEntriesProps): ReactNode {
   const { fetchMemoriesImpl, deleteMemoryImpl, fallbackRef } = props;
   const t = useTranslate();
   const data = usePagedMemories(query, statuses, fetchMemoriesImpl, t);
-  const focus = useListFocus(data.memories, fallbackRef);
+  const focus = useMemoryRowFocus(data.memories, fallbackRef, listFocusTarget);
   const { busyId, deleteError, onDelete } = useRowDelete(data.memories, deleteMemoryImpl, focus, t);
   const listRef = useRef<HTMLElement | null>(null);
   useReloadWhenShownAgain(listRef, data.reload);
