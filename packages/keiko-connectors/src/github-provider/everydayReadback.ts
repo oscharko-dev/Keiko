@@ -44,10 +44,21 @@ function matchesNames(
   );
 }
 
+/** GitHub can transport a Markdown line end as CRLF or LF. Keep every other character,
+ * including hard-break spaces, terminal newlines and the Unicode sequence used in code. */
+function matchesBody(expected: unknown, actual: unknown): boolean {
+  if (actual === null) return expected === "";
+  return (
+    typeof expected === "string" &&
+    typeof actual === "string" &&
+    expected.replaceAll("\r\n", "\n") === actual.replaceAll("\r\n", "\n")
+  );
+}
+
 function matchesIssue(row: Row, args: CatalogJsonObject): boolean {
-  const expected = ["title", "body", "state"];
-  if (!expected.every((key) => args[key] === undefined || (row[key] ?? "") === args[key]))
+  if (!["title", "state"].every((key) => args[key] === undefined || row[key] === args[key]))
     return false;
+  if (args.body !== undefined && !matchesBody(args.body, row.body)) return false;
   if (args.milestone !== undefined) {
     const milestone = row.milestone === null ? null : gitHubJsonObject(row.milestone)?.number;
     if (milestone !== args.milestone) return false;
@@ -100,7 +111,7 @@ async function matchesComment(row: Row, target: ReadbackTarget, number: number):
   const { request, binding } = target;
   if (
     row.id !== target.receipt?.id ||
-    row.body !== request.args.body ||
+    !matchesBody(request.args.body, row.body) ||
     gitHubJsonObject(row.user)?.id !== binding.accountId ||
     typeof row.issue_url !== "string"
   )

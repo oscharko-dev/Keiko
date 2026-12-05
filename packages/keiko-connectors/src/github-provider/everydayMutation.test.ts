@@ -268,6 +268,43 @@ describe("GitHub native effect and independent readback", () => {
       expect(ports.write).toHaveBeenCalledTimes(1);
     },
   );
+  it.each([
+    ["line endings", "A  \r\nB\r\n", "A  \nB\n", true],
+    ["lost Markdown hard break", "A  \nB", "A\nB", false],
+    ["lost final newline", "A\n", "A", false],
+    ["Unicode sequence", "Caf" + "e\u0301 🧑‍💻", "Cafe\u0301 🧑‍💻", true],
+    ["different code points", "Cafe\u0301", "Café", false],
+    ["empty native issue body", "", null, true],
+    ["missing body", "", undefined, false],
+    ["full body", "x".repeat(65_536), "x".repeat(65_536), true],
+    ["changed end of full body", "x".repeat(65_536), "x".repeat(65_535) + "y", false],
+  ] as const)("verifies issue body fidelity for %s", async (_case, expected, actual, matches) => {
+    const ports = fixture();
+    ports.write.mockResolvedValue(response(ISSUE, 200));
+    ports.read.mockResolvedValue(response({ ...ISSUE, body: actual }));
+    const result = await executeGitHubMutation(
+      "github.update-issue",
+      { number: 7, body: expected },
+      binding,
+      ports,
+    );
+    expect(result.outcome).toBe(matches ? "completed" : "refused");
+    expect(ports.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("verifies a comment after CRLF conversion with its exact Unicode and hard break", async () => {
+    const ports = fixture();
+    const text = "Cafe\u0301  \r\n👩‍🔬\r\n";
+    ports.write.mockResolvedValue(response(COMMENT, 201));
+    ports.read.mockResolvedValue(response({ ...COMMENT, body: "Cafe\u0301  \n👩‍🔬\n" }));
+    const result = await executeGitHubMutation(
+      "github.comment-issue",
+      { number: 7, body: text },
+      binding,
+      ports,
+    );
+    expect(result.outcome).toBe("completed");
+  });
   it.each(CASES)("verifies $tool by reading its scoped target", async (c) => {
     const ports = fixture();
     for (const body of [...(c.before ?? []), ...c.after])
