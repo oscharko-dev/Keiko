@@ -6,6 +6,7 @@ import type {
   ManagedMcpProvider,
   ManagedMcpTool,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { createGitHubSearchWindow } from "./searchWindow.js";
 import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import {
@@ -617,6 +618,43 @@ describe("GitHub search across the active Pod", () => {
     f.binding.mockReturnValue({ ...first, scope });
     return { ...f, scope, first };
   }
+
+  it("shares the same account search allowance across distinct managed providers", async () => {
+    const f = fixture();
+    const options = {
+      binding: f.binding,
+      activity: f.activity,
+      request: f.request,
+      reserveSearch: createGitHubSearchWindow(),
+      maxTextBytes: () => 4000,
+    };
+    const chat = createGitHubReadProvider(options);
+    const coding = createGitHubReadProvider(options);
+    f.request.mockImplementation((_binding, request) =>
+      Promise.resolve(
+        response(
+          request.kind === "rest" && request.path === "/search/code"
+            ? { items: [] }
+            : LIVE_IDENTITY,
+        ),
+      ),
+    );
+    for (let index = 0; index < 8; index++) {
+      const read = index % 2 === 0 ? chat : coding;
+      const ran = await tool({ ...f, read }, "github.search-code").execute(
+        { query: "fixture" },
+        context,
+      );
+      expect(ran.isError).not.toBe(true);
+    }
+    const before = f.request.mock.calls.length;
+    const stopped = await tool({ ...f, read: coding }, "github.search-code").execute(
+      { query: "fixture" },
+      context,
+    );
+    expect(stopped.data.reason).toBe("search-window-limit");
+    expect(f.request).toHaveBeenCalledTimes(before);
+  });
 
   it("carries search quota across calls for one account and resumes after its time window", async () => {
     vi.useFakeTimers();

@@ -419,6 +419,7 @@ class CodingGitHubPodService implements CodingGitHubPods {
     return createManagedMcpHost<CodingGitHubManagedContext>({
       providers: [
         createGitHubReadProvider({
+          reserveSearch: dependencies.reserveSearch,
           binding: (context) => current(context)?.binding,
           maxTextBytes: () => 12_000,
           ...(reviews === undefined

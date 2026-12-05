@@ -1,3 +1,4 @@
+export { createGitHubSearchWindow } from "./github-provider/searchWindow.js";
 export { GITHUB_READ_REFUSAL_REASONS } from "./github-provider/refusals.js";
 export {
   createGitHubReadProvider,

@@ -92,6 +92,7 @@ export interface GitHubReadBinding {
 
 export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationContext> {
   readonly binding: (context: Context) => GitHubReadBinding | undefined;
+  readonly reserveSearch?: ReturnType<typeof createGitHubSearchWindow>;
   readonly maxTextBytes: (context: Context) => number;
   /**
    * The composing host may replace the requested arguments, for example with the exact arguments
@@ -666,7 +667,7 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpProvider<Context> {
-  const quota = createGitHubSearchWindow();
+  const quota = options.reserveSearch ?? createGitHubSearchWindow();
   const reads = githubPodReadOperations().map((operation) =>
     Object.freeze({
       ...operation.declaration,

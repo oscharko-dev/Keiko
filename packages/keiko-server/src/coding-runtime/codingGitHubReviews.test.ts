@@ -118,6 +118,7 @@ function transportFixture(): {
     ),
   );
   const transport: GitHubConnectionRuntime = {
+    reserveSearch: () => undefined,
     activityLog: createBufferedServerLogSink(),
     custody: {
       list: () => [],

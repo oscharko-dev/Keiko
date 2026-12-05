@@ -475,6 +475,7 @@ export function createGitHubChatCatalogRuntime(
   diagnostics: ServerDiagnosticSink | undefined,
 ): ManagedChatCatalogRuntime<GitHubCatalogConsumer> {
   const read = createGitHubReadProvider<Invocation>({
+    reserveSearch: connections.reserveSearch,
     binding: chatReadBinding,
     selectArguments: explicitArguments,
     fileList: fileListBinding,
