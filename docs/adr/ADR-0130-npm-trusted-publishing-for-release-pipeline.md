@@ -27,10 +27,11 @@ publishing's own prerequisites.
 
 Two prerequisites are not automatic:
 
-1. **npm CLI version.** Trusted publishing requires npm CLI `>= 11.5.1`. Since the governed
-   toolchain moved to Node 24.18 / npm 11.16.0, the repository-wide `packageManager` and
-   `engines.npm` fields already satisfy that floor, and the publish job runs exactly that
-   governed version, the npm bundled with the verified Node archive (amended 2026-12-05, D2).
+1. **npm CLI version.** Trusted publishing requires npm CLI `>= 11.5.1`. The governed toolchain
+   has satisfied that floor since it moved to Node 24.18 / npm 11.16.0, and it does today with
+   Node 26.13.1 and its bundled npm 11.20.0: the repository-wide `packageManager` and `engines.npm`
+   fields name that version, and the publish job runs exactly it, the npm bundled with the
+   verified Node archive (amended 2026-12-05, D2).
 2. **npm dist-tag operations are out of scope for trusted publishing.** npm's own documentation is
    explicit that the OIDC-derived credential authorizes `npm publish` (and `npm stage publish`)
    only; `npm dist-tag add`, `npm deprecate`, `npm unpublish`, and other registry-mutating commands
@@ -62,9 +63,8 @@ that floor. Every job that holds publish authority (`id-token: write`) runs
 npm afterwards.
 
 Until 2026-12-05 the `publish` job of `release.yml` and the job of `coding-runtime-publish.yml`
-reinstalled npm after that check (`npm install --global npm@11.20.0`). When the step was added the
-bundled npm was older than the floor. Since the Node 26 baseline it installed the version that was
-already there, and it was a defect: the replacement came from the registry with no
+reinstalled npm after that check (`npm install --global npm@11.20.0`). The step predates the Node 26
+baseline. Since that baseline it installed the version that was already there, and it was a defect: the replacement came from the registry with no
 repository-owned digest and then ran with the OIDC authority of the job and, in `release.yml`,
 with the portable-release signing key. The step is removed, together with its two `adhoc-packages`
 acceptances in `.github/zizmor.yml`. `scripts/__tests__/release-workflow-npm-pin.test.mjs` refuses
@@ -203,9 +203,12 @@ land that rename unnoticed.
   minutes for the version-specific endpoint and dist-tag to settle, so a genuinely stuck publish
   fails later than before, but the failure now names the real recovery path instead of asking for a
   workflow token that no longer exists.
-- The pinned publish npm is a minor/patch line ahead of the npm this repository otherwise bundles;
-  it is scoped to one job specifically to avoid introducing an untested npm major version into
-  every other CI job and every contributor's local environment.
+- The publish jobs run the same npm as every other CI job and every contributor: the one bundled
+  with the governed Node baseline (D2). No job carries an npm of its own, so a newer npm for
+  publishing arrives only with a new Node baseline or as a digest-verified archive, and a line scan
+  of the workflows cannot see every way a job could replace npm (indirection through a script, an
+  action referenced by `uses:`); the test names that limit and restricts the actions such a job may
+  use.
 
 ## Alternatives Considered
 
@@ -255,8 +258,8 @@ land that rename unnoticed.
 
 If the tokenless verification model (D3) is later removed, widened, or replaced (for example if npm
 extends trusted publishing to expose an explicit post-quarantine completion signal), or if the
-pinned npm version changes for a reason other than a routine bump, increment the version and record
-it below.
+publish jobs stop running the bundled npm of the governed Node baseline (D2), increment the version
+and record it below.
 
 ## Version History
 
@@ -267,3 +270,4 @@ it below.
 | 1.2     | 2026-08-28 | Provisioning recorded as configured and verified (v0.3.8 attestation); `NPM_TOKEN` Actions secret retired; repository-side binding enforced by a new gate (D5); provenance-by-publish-path consequence recorded. |
 | 1.3     | 2026-09-16 | Tokenless publish verification moved to the version-specific registry endpoint, the Actions retry budget expanded to 30 minutes, and the dead workflow-token recovery hint was removed. |
 | 1.4     | 2026-09-17 | Registry probes classify bounded transient transport/server failures, pre-publish uncertainty fails closed, and recovery must rerun the governed verifier before deployment success. |
+| 1.5     | 2026-12-05 | The publish jobs run the bundled npm of the verified Node archive and never reinstall it (D2); the reinstall step and its two `adhoc-packages` acceptances are removed; the workflow test refuses every known way to replace npm in a job with publish authority and limits the actions such a job may use. |

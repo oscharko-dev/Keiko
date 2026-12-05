@@ -31,6 +31,21 @@ const FETCHING_VERBS = new Set([
   "global",
 ]);
 const NPM_INSTALL_SCRIPT = /npmjs\.(?:com|org)\/install\.sh/u;
+// An npm release archive, by its registry path or its file name (`npm-11.20.0.tgz`, `npm-$V.tgz`,
+// `npm-*.tgz`). A package whose name merely starts with `npm-` (`npm-run-all-4.1.5.tgz`) is not one.
+const NPM_TARBALL = /\/npm\/-\/npm-|(?:^|[\s/"'=])npm-(?:\d|\$|\*|\{|latest)[^\s/]*\.tgz/u;
+// The actions a job with publish authority may use, each pinned to a full commit SHA. A local
+// composite action is allowed because the composite scan below reads its `run:` steps.
+const PUBLISH_JOB_ACTIONS = new Set([
+  "actions/checkout",
+  "actions/setup-node",
+  "actions/download-artifact",
+  "actions/upload-artifact",
+  "actions/attest",
+]);
+const PINNED_ACTION = /^(?<name>[^@\s]+)@[0-9a-f]{40}$/u;
+const LOCAL_ACTION = /^\.\/\.github\/actions\/[\w-]+$/u;
+const LOCAL_WORKFLOW = /^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/u;
 
 /** The shell commands of a `run:` block: continuations joined, split at command separators. */
 function shellCommands(run) {
@@ -51,11 +66,17 @@ function namesNpmPackage(word) {
 
 /**
  * True when a shell command makes a registry-served npm available to the job: any package tool that
- * fetches the `npm` package (global or not, pinned or not), or the npm install script. The publishing
- * npm is the one the verified Node archive bundles, so no spelling of this is acceptable.
+ * fetches the `npm` package (global or not, pinned or not), the npm install script, or an npm release
+ * archive fetched or unpacked by any tool. The publishing npm is the one the verified Node archive
+ * bundles, so no spelling of this is acceptable.
+ *
+ * This reads one command line at a time and cannot see indirection: a script the job runs
+ * (`bash scripts/x.sh`), a program that spawns npm (`node -e ...`), a package spec held in a
+ * variable (`npm i -g "$NPM_SPEC"`), or what an action referenced by `uses:` does. The action
+ * allow-list below bounds the last of these; the others are left to review of the workflow diff.
  */
 function replacesNpm(command) {
-  if (NPM_INSTALL_SCRIPT.test(command)) return true;
+  if (NPM_INSTALL_SCRIPT.test(command) || NPM_TARBALL.test(command)) return true;
   const all = words(command);
   const toolIndex = all.findIndex((word) => PACKAGE_TOOLS.has(word));
   if (toolIndex === -1) return false;
@@ -95,6 +116,14 @@ function holdsPublishAuthority(job, document) {
   if (effective !== undefined) return grantsIdToken(effective);
   const triggers = document.on ?? document[true];
   return typeof triggers === "object" && triggers !== null && "workflow_call" in triggers;
+}
+
+/** Why a `uses:` reference is not allowed in a job with publish authority, or null when it is. */
+function refusedAction(reference) {
+  if (LOCAL_ACTION.test(reference)) return null;
+  const name = PINNED_ACTION.exec(reference)?.groups?.name;
+  if (name === undefined) return "not pinned to a full commit SHA";
+  return PUBLISH_JOB_ACTIONS.has(name) ? null : "not an action such a job may use";
 }
 
 function runLines(job) {
@@ -145,6 +174,29 @@ describe("release workflow npm pin", () => {
     }
   });
 
+  it("lets a job with publish authority use only the known actions, each pinned", () => {
+    for (const [label, job] of publishAuthorityJobs()) {
+      // A called workflow runs with the job's authority; only a local one is read by this test.
+      if (job.uses !== undefined) expect(job.uses, label).toMatch(LOCAL_WORKFLOW);
+      for (const step of job.steps ?? []) {
+        if (step.uses === undefined) continue;
+        expect(refusedAction(step.uses), `${label}: ${step.uses}`).toBeNull();
+      }
+    }
+  });
+
+  it("refuses an unknown, unpinned or remote action for such a job", () => {
+    const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+    expect(refusedAction(`actions/checkout@${sha}`)).toBeNull();
+    expect(refusedAction("./.github/actions/setup-sandbox-isolation")).toBeNull();
+    expect(refusedAction("actions/checkout@v4")).toBe("not pinned to a full commit SHA");
+    expect(refusedAction(`actions/checkout@${sha.slice(0, 12)}`)).toBe(
+      "not pinned to a full commit SHA",
+    );
+    expect(refusedAction(`someone/setup-npm@${sha}`)).toBe("not an action such a job may use");
+    expect(refusedAction("../elsewhere/action")).toBe("not pinned to a full commit SHA");
+  });
+
   it("counts inherited and blanket grants as publish authority", () => {
     const own = { permissions: { "id-token": "write" } };
     const none = { permissions: { contents: "read" } };
@@ -193,6 +245,12 @@ describe("release workflow npm pin", () => {
       "pnpm dlx npm@11.20.0 publish",
       "bunx npm@11.20.0 publish",
       "curl -fsSL https://www.npmjs.com/install.sh | sh",
+      'curl -fsSL https://registry.npmjs.org/npm/-/npm-11.20.0.tgz | tar -xz -C "$RUNNER_TEMP"',
+      "wget -q https://registry.npmjs.org/npm/-/npm-11.20.0.tgz",
+      'wget "$REGISTRY/npm/-/npm-$NPM_VERSION.tgz"',
+      "tar -xzf npm-11.20.0.tgz",
+      "tar -xzf downloads/npm-*.tgz",
+      "npm install --global ./npm-11.20.0.tgz",
       "node --version && sudo npm install -g npm",
       // Quoted text is treated as a command on purpose: `sh -c "..."` runs it.
       'sh -c "npm install -g npm"',
@@ -205,6 +263,9 @@ describe("release workflow npm pin", () => {
       "npm publish --provenance",
       "npm install --global --ignore-scripts @oscharko-dev/keiko@1.0.0",
       "npm install --no-save npm-run-all@4.1.5",
+      "tar -xzf npm-run-all-4.1.5.tgz",
+      "tar -xzf keiko-npm-folder.tgz",
+      "npm pack --pack-destination dist",
       "npm view npm version",
       "node scripts/check-runtime-toolchain.mjs --exact",
     ]) {
