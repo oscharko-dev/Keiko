@@ -228,6 +228,20 @@ function refusedCaptureMode(outcomes, privateOracle) {
   );
 }
 
+function oracleSeedDisposition(captured, outcomes, context) {
+  const stored = storedCandidates(captured);
+  if (stored.length > 1) return undefined;
+  const [candidate] = stored;
+  if (candidate !== undefined) {
+    return candidate.status === "accepted"
+      ? { kind: "accepted", id: candidate.id }
+      : { kind: "restate-project", proposalId: candidate.id };
+  }
+  const privateOracle = context.arm === "oracle" && context.memoryMode === "governed-assist";
+  if (!refusedCaptureMode(outcomes, privateOracle)) return undefined;
+  return { kind: privateOracle ? "restate-private" : "restate-project" };
+}
+
 async function seedFact(instance, chatId, fact, context) {
   const captured = expectOk(
     await instance.request("POST", "/api/memory/capture-from-conversation", {
@@ -237,22 +251,27 @@ async function seedFact(instance, chatId, fact, context) {
     "oracle seeding",
   );
   const outcomes = describeOutcomes(captured);
-  const stored = storedCandidates(captured);
-  const privateOracle = context.arm === "oracle" && context.memoryMode === "governed-assist";
-  const modeRefused = refusedCaptureMode(outcomes, privateOracle);
-  if (stored.length !== 1 && !modeRefused) return { key: fact.key, seeded: false, outcomes };
-  const [candidate] = stored;
+  const disposition = oracleSeedDisposition(captured, outcomes, context);
+  if (disposition === undefined) return { key: fact.key, seeded: false, outcomes };
   const id =
-    candidate?.status === "accepted"
-      ? candidate.id
-      : await restateOracleFact(instance, chatId, fact, context, modeRefused && privateOracle);
+    disposition.kind === "accepted"
+      ? disposition.id
+      : await restateOracleFact(
+          instance,
+          chatId,
+          fact,
+          context,
+          disposition.kind === "restate-private",
+        );
   if (id === undefined) return { key: fact.key, seeded: false, outcomes };
   const current = memoryOf(
     expectOk(await instance.request("GET", `/api/memory/${id}`), "oracle read"),
     "oracle read",
   );
-  const historicalAcceptance = id === candidate?.id && candidate.status !== "accepted";
-  if (historicalAcceptance && !exactHistoricalAcceptance(current, id, fact, instance.project))
+  if (
+    id === disposition.proposalId &&
+    !exactHistoricalAcceptance(current, id, fact, instance.project)
+  )
     return { key: fact.key, seeded: false, outcomes };
   const exact = sameBody(current, fact)
     ? current
