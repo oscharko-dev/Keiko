@@ -35,7 +35,8 @@ const NPM_INSTALL_SCRIPT = /npmjs\.(?:com|org)\/install\.sh/u;
 // `npm-*.tgz`). A package whose name merely starts with `npm-` (`npm-run-all-4.1.5.tgz`) is not one.
 const NPM_TARBALL = /\/npm\/-\/npm-|(?:^|[\s/"'=])npm-(?:\d|\$|\*|\{|latest)[^\s/]*\.tgz/u;
 // The actions a job with publish authority may use, each pinned to a full commit SHA. A local
-// composite action is allowed because the composite scan below reads its `run:` steps.
+// composite action is allowed because its `run:` steps are read by the composite scan below and
+// the actions it uses in turn are held to this same list (`refusedReachableActions`).
 const PUBLISH_JOB_ACTIONS = new Set([
   "actions/checkout",
   "actions/setup-node",
@@ -126,6 +127,35 @@ function refusedAction(reference) {
   return PUBLISH_JOB_ACTIONS.has(name) ? null : "not an action such a job may use";
 }
 
+/** The parsed `action.yml` of a local composite action, or undefined when there is none. */
+function localComposite(reference) {
+  const directory = resolve(GITHUB_DIR, "..", reference);
+  const path = ["action.yml", "action.yaml"]
+    .map((file) => resolve(directory, file))
+    .find((candidate) => existsSync(candidate));
+  return path === undefined ? undefined : parse(readFileSync(path, "utf8"));
+}
+
+/**
+ * Every `uses:` reference a list of steps reaches that such a job may not use, as
+ * `[reference, reason]`: the steps' own references and, through each local composite action, the
+ * references of that action's steps, to any depth. A composite runs with the authority of the job
+ * that calls it, so the boundary of a local action is no boundary for the allow-list.
+ */
+function refusedReachableActions(steps, loadComposite = localComposite, seen = new Set()) {
+  return (steps ?? []).flatMap((step) => {
+    const reference = step.uses;
+    if (reference === undefined || seen.has(reference)) return [];
+    seen.add(reference);
+    const reason = refusedAction(reference);
+    if (reason !== null) return [[reference, reason]];
+    if (!LOCAL_ACTION.test(reference)) return [];
+    const composite = loadComposite(reference);
+    if (composite === undefined) return [[reference, "local action not found"]];
+    return refusedReachableActions(composite.runs?.steps, loadComposite, seen);
+  });
+}
+
 function runLines(job) {
   return (job.steps ?? []).map((step) => (typeof step.run === "string" ? step.run : ""));
 }
@@ -178,11 +208,32 @@ describe("release workflow npm pin", () => {
     for (const [label, job] of publishAuthorityJobs()) {
       // A called workflow runs with the job's authority; only a local one is read by this test.
       if (job.uses !== undefined) expect(job.uses, label).toMatch(LOCAL_WORKFLOW);
-      for (const step of job.steps ?? []) {
-        if (step.uses === undefined) continue;
-        expect(refusedAction(step.uses), `${label}: ${step.uses}`).toBeNull();
-      }
+      expect(refusedReachableActions(job.steps), label).toEqual([]);
     }
+  });
+
+  it("holds the actions inside a local composite action to the same list", () => {
+    const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+    const composites = {
+      "./.github/actions/outer": {
+        runs: { steps: [{ uses: "./.github/actions/inner" }, { run: "echo ok" }] },
+      },
+      "./.github/actions/inner": {
+        runs: { steps: [{ uses: `someone/setup-npm@${sha}` }, { uses: "actions/checkout@v4" }] },
+      },
+      "./.github/actions/clean": { runs: { steps: [{ uses: `actions/checkout@${sha}` }] } },
+      "./.github/actions/loop": { runs: { steps: [{ uses: "./.github/actions/loop" }] } },
+    };
+    const load = (reference) => composites[reference];
+    expect(refusedReachableActions([{ uses: "./.github/actions/outer" }], load)).toEqual([
+      [`someone/setup-npm@${sha}`, "not an action such a job may use"],
+      ["actions/checkout@v4", "not pinned to a full commit SHA"],
+    ]);
+    expect(refusedReachableActions([{ uses: "./.github/actions/clean" }], load)).toEqual([]);
+    expect(refusedReachableActions([{ uses: "./.github/actions/loop" }], load)).toEqual([]);
+    expect(refusedReachableActions([{ uses: "./.github/actions/missing" }], load)).toEqual([
+      ["./.github/actions/missing", "local action not found"],
+    ]);
   });
 
   it("refuses an unknown, unpinned or remote action for such a job", () => {
