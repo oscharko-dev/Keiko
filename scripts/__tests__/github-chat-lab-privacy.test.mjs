@@ -8,6 +8,8 @@ import {
   checkedLabGuide,
 } from "../testing/github-chat-lab/lab-evidence.mjs";
 
+import { countGitHubTerminals } from "../testing/github-chat-lab/everyday-browser-evidence.mjs";
+
 const REPO = "example-team/synthetic-lab-project";
 const PROFILE = "/Users/synthetic/Private QA/browser-profile";
 const ENDPOINT = "https://example.test/fixture";
@@ -87,6 +89,29 @@ const RECEIPTS = [
 ];
 
 describe("private GitHub lab receipts", () => {
+  it("counts only persisted complete terminals of the expected operation and outcome", () => {
+    const meta = { completeness: "complete", loss: "none", outcome: "completed" };
+    const op = "github.create-issue";
+    const legacy = { ...meta, op: "github.operation.read", operation: "github.pull-request" };
+    const lines = [
+      { ...meta, op },
+      { ...meta, op, outcome: "refused" },
+      { ...meta, op, completeness: "unknown" },
+      { ...meta, op, loss: "unavailable" },
+      { ...meta, op: "github.update-issue" },
+      { ...legacy, operation: op },
+      { ...legacy, operation: "github.search-code" },
+      legacy,
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n");
+    expect(() => countGitHubTerminals("invalid log record", op, "completed")).toThrow();
+    expect(countGitHubTerminals(lines, op, "completed")).toBe(1);
+    expect(countGitHubTerminals(lines, op, "refused")).toBe(1);
+    expect(countGitHubTerminals(lines, "github.search-code", "completed")).toBe(0);
+    expect(countGitHubTerminals(lines, "github.pull-request", "completed")).toBe(1);
+  });
+
   it.each(RECEIPTS)(
     "admits body-free evidence for case %# and rejects private values",
     (receipt) => {

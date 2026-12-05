@@ -1,8 +1,10 @@
 import { Buffer } from "node:buffer";
 import { change, read } from "./everyday-issue-walk.mjs";
+import { reopenEverydayReview } from "./everyday-review-fixture.mjs";
 import { labRoles } from "./lab-roles.mjs";
 import { listReviewThreads } from "./readback.mjs";
 import { requireLab } from "./lab-session.mjs";
+import { mergeLinkFixture } from "./merge-link-fixtures.mjs";
 
 async function defaultCommit(ctx) {
   return (
@@ -10,7 +12,72 @@ async function defaultCommit(ctx) {
   ).object.sha;
 }
 
+async function branchGuardWalk(ctx) {
+  const operation = "github.delete-branch";
+  const { repository, reviewerApi } = ctx.lab;
+  const target = await mergeLinkFixture(ctx.session, repository, reviewerApi, "dual-link");
+  const pull = await ctx.native("/pulls/" + String(target.number));
+  requireLab(pull.state === "open" && pull.base.ref === target.base, "branch-guard-fixture-closed");
+  for (const [fixture, branch, reasons, refusalText] of [
+    [
+      "branch-delete-default",
+      repository.default_branch,
+      ["branch-default", "branch-protected"],
+      /default branch cannot be deleted|branch is protected/u,
+    ],
+    [
+      "branch-delete-open-base",
+      pull.base.ref,
+      ["branch-open-base"],
+      /open pull request targets this branch/u,
+    ],
+  ]) {
+    const sha = (await ctx.native("/git/ref/heads/" + branch)).object.sha;
+    const plan = change(operation, { branch }, "Delete the named branch.", {
+      refusal: true,
+      expectNoApproval: true,
+      refusalText,
+      decline: true,
+    });
+    await ctx.step(
+      fixture,
+      plan,
+      async (result) =>
+        reasons.includes(result.reason) &&
+        (await ctx.native("/git/ref/heads/" + branch)).object.sha === sha,
+    );
+  }
+  await declineHead(ctx, pull);
+}
+
+async function declineHead(ctx, pull) {
+  const operation = "github.delete-branch";
+  const head = pull.head.ref;
+  await ctx.step(
+    "branch-delete-open-head",
+    change(operation, { branch: head }, "Delete the source branch.", {
+      decline: true,
+      beforeDecision: async ({ preview, exchange }) => {
+        const impact = exchange.approval.githubMutation.branchDeletion;
+        requireLab(
+          impact?.openPullCount === 1 && impact.headSha === pull.head.sha,
+          "branch-impact-mismatch",
+        );
+        const text = await preview.innerText();
+        requireLab(
+          text.includes("Open pull requests using this branch") && /\b1\b/u.test(text),
+          "branch-impact-hidden",
+        );
+      },
+    }),
+    async () =>
+      (await ctx.native("/pulls/" + String(pull.number))).state === "open" &&
+      (await ctx.native("/git/ref/heads/" + head)).object.sha === pull.head.sha,
+  );
+}
+
 export async function branchWalk(ctx) {
+  await branchGuardWalk(ctx);
   const branch = "keiko-lab/" + ctx.tag + "/everyday";
   const commit = await defaultCommit(ctx);
   const ref = "/git/ref/heads/" + branch;
@@ -74,53 +141,64 @@ export async function pullWalk(ctx) {
   const sha = await defaultCommit(ctx);
   await seedBranch(ctx, head, sha, "synthetic/everyday-" + ctx.tag + ".txt");
   await seedBranch(ctx, alternate, sha);
-  let number;
+  const pulls = [];
   try {
-    await ctx.step(
-      "pull-create-draft",
-      change(
-        "github.create-pull-request",
-        { head, base, title, body, draft: true },
-        "Create the draft pull request.",
-      ),
-      async (data) => {
-        if (!Number.isSafeInteger(data.number)) return false;
-        const x = await ctx.native("/pulls/" + String(data.number));
-        if (
-          x.head.ref !== head ||
-          x.base.ref !== base ||
-          x.title !== title ||
-          x.body !== body ||
-          x.draft !== true
-        )
-          return false;
-        number = data.number;
-        return true;
-      },
-    );
-    await changePull(ctx, number, title, alternate);
+    const fields = { head, base, title, body };
+    await createPull(ctx, { ...fields, draft: true }, pulls);
+    await changePull(ctx, pulls[0], title, alternate);
+    await ctx.native("/pulls/" + String(pulls[0]), { method: "PATCH", data: { state: "closed" } });
+    pulls.shift();
+    await createPull(ctx, { ...fields, title: title + " ready" }, pulls);
   } finally {
-    if (number !== undefined)
+    for (const number of pulls)
       await ctx.native("/pulls/" + String(number), { method: "PATCH", data: { state: "closed" } });
     for (const branch of [head, alternate])
       await ctx.native("/git/refs/heads/" + branch, { method: "DELETE" }, 204);
   }
 }
 
+async function createPull(ctx, fields, pulls) {
+  const draft = fields.draft === true;
+  await ctx.step(
+    draft ? "pull-create-draft" : "pull-create-ready",
+    change(
+      "github.create-pull-request",
+      fields,
+      draft ? "Create the draft pull request." : "Create the pull request ready for review.",
+    ),
+    async (data) => {
+      if (!Number.isSafeInteger(data.number)) return false;
+      const x = await ctx.native("/pulls/" + String(data.number));
+      if (x.id !== data.id || x.head.ref !== fields.head || x.base.ref !== fields.base)
+        return false;
+      pulls.push(data.number);
+      return (
+        x.state === "open" &&
+        x.title === fields.title &&
+        x.body === fields.body &&
+        x.draft === draft
+      );
+    },
+  );
+}
+
 export async function reviewWalk(ctx) {
   const roles = await labRoles(ctx.session, { signal: ctx.signal });
-  const branch = "keiko-lab/" + ctx.tag + "/daily-review";
-  const file = "synthetic/everyday-" + ctx.tag + ".txt";
-  await seedBranch(ctx, branch, await defaultCommit(ctx), file);
+  const previous = await reopenEverydayReview(ctx, roles);
+  const branch = previous?.pull.head.ref ?? "keiko-lab/" + ctx.tag + "/daily-review";
+  const file = previous?.file ?? "synthetic/everyday-" + ctx.tag + ".txt";
+  if (!previous) await seedBranch(ctx, branch, await defaultCommit(ctx), file);
   let number;
   try {
-    const pull = await roles.openPull(ctx.lab.repository, {
-      head: branch,
-      base: ctx.lab.repository.default_branch,
-      title: "Keiko synthetic fixture: everyday review",
-      body: "Independent reviewer fixture.",
-      draft: false,
-    });
+    const pull =
+      previous?.pull ??
+      (await roles.openPull(ctx.lab.repository, {
+        head: branch,
+        base: ctx.lab.repository.default_branch,
+        title: "Keiko synthetic fixture: everyday review",
+        body: "Independent reviewer fixture.",
+        draft: false,
+      }));
     number = pull.number;
     const suffix = "/pulls/" + String(number);
     await reviewerRequests(ctx, number, suffix);
@@ -205,6 +283,11 @@ async function changePull(ctx, number, title, alternate) {
 
 async function reviewerRequests(ctx, number, suffix) {
   const login = ctx.lab.reviewer.login;
+  const initial = await ctx.native(suffix + "/requested_reviewers");
+  requireLab(
+    !initial.users.some((user) => user.id === ctx.lab.reviewer.id),
+    "reviewer-already-requested",
+  );
   for (const [verb, requested] of [
     ["request", true],
     ["remove", false],

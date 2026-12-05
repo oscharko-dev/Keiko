@@ -133,7 +133,7 @@ async function decide(run, scenario, exchange) {
   const preview = card.getByRole("group", { name: "Proposed action details", exact: true });
   await preview.waitFor();
   requireLab((await preview.innerText()).includes(run.repository), "confirmation-target-hidden");
-  await scenario.beforeDecision?.();
+  await scenario.beforeDecision?.({ preview, exchange });
   await card.getByRole("button", { name: caption, exact: true }).click();
 }
 
@@ -173,10 +173,15 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
     await decidePending(run, scenario, exchanges, decided);
     if (user && ["completed", "failed", "cancelled"].includes(user.turnState)) {
       const result = completedResult(exchanges, scenario, decided);
-      await run.region
+      const card = run.region
         .getByRole("region", { name: CARD_HEADINGS[scenario.operation], exact: true })
-        .last()
-        .waitFor();
+        .last();
+      await card.waitFor();
+      if (scenario.refusalText)
+        requireLab(
+          scenario.refusalText.test(await card.innerText()),
+          "branch-refusal-reason-hidden",
+        );
       return result;
     }
     await delay(250);
@@ -215,7 +220,10 @@ async function decidePending(run, scenario, exchanges, decided) {
   for (const entry of exchanges) {
     const approval = entry.approval;
     if (approval?.state === "pending" && !decided.has(approval.approvalId)) {
-      requireLab(scenario.write && decided.size === 0, "unexpected-additional-approval");
+      requireLab(
+        scenario.write && !scenario.expectNoApproval && decided.size === 0,
+        "unexpected-additional-approval",
+      );
       await decide(run, scenario, entry);
       decided.add(approval.approvalId);
     }
@@ -225,7 +233,7 @@ async function decidePending(run, scenario, exchanges, decided) {
 function completedResult(exchanges, scenario, decided) {
   const found = exchanges.filter((entry) => entry.result?.data?.operation === scenario.operation);
   requireLab(
-    found.length === 1 && decided.size === (scenario.write ? 1 : 0),
+    found.length === 1 && decided.size === (scenario.write && !scenario.expectNoApproval ? 1 : 0),
     "expected-operation-missing",
   );
   const [exchange] = found;

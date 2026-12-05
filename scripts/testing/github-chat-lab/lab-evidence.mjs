@@ -58,6 +58,7 @@ const ROW_ARRAYS = new Set(["cases", "hiddenContent"]);
 const DIGEST_FIELDS = new Set(["headDigest", "fixtureDigest", "modelDigest"]);
 
 const VERIFIED_LAB_MODELS = new Set(["keiko-gemma4-31b-8bit", "keiko-qwen36-35b-8bit"]);
+const EVIDENCE_MODELS = new Set([...VERIFIED_LAB_MODELS, "scripted", "verified-local"]);
 
 export function labModelEvidence(model, scriptedModelId) {
   requireLab(typeof model === "string" && model.length > 0, "missing-lab-model");
@@ -81,8 +82,7 @@ function safeScalar(field, value) {
   if (NUMERIC_FIELDS.has(field)) return isCount(value);
   if (typeof value !== "string") return false;
   if (field === "operation") return OPERATIONS.has(value);
-  if (field === "model")
-    return value === "scripted" || value === "verified-local" || VERIFIED_LAB_MODELS.has(value);
+  if (field === "model") return EVIDENCE_MODELS.has(value);
   if (DIGEST_FIELDS.has(field)) return /^[a-f0-9]{64}$/u.test(value);
   return LABEL_FIELDS.has(field) && value.length <= 100 && LABEL.test(value);
 }

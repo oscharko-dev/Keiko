@@ -11,14 +11,17 @@ import { loadLabSession, labSessionSecrets, requireLab } from "./lab-session.mjs
 import { preflight } from "./preflight.mjs";
 import { withResourceGuard } from "./resources.mjs";
 import { expectGitHub } from "./lab-api.mjs";
-import { issueWalk } from "./everyday-issue-walk.mjs";
+import { persistedTerminals } from "./everyday-browser-evidence.mjs";
+import { bodyWalk, issueWalk } from "./everyday-issue-walk.mjs";
 import { searchWalk } from "./everyday-search-walk.mjs";
 import { addOutsideRepository } from "./reads-browser.mjs";
 import { pullWalk, branchWalk, reviewWalk } from "./everyday-pull-walk.mjs";
 
 const OPERATION = "github-everyday-browser";
+const TEXT_READBACK = new Set(["title-trimmed", "title-as-sent", "lf-normalized", "crlf-retained"]);
 const WALKS = {
   issues: issueWalk,
+  bodies: bodyWalk,
   searches: searchWalk,
   branches: branchWalk,
   pulls: pullWalk,
@@ -27,16 +30,22 @@ const WALKS = {
 
 async function observedRequests(turn) {
   const requests = channel("undici:request:create");
+  const pinned = channel("http.client.request.start");
   let count = 0;
   const observe = ({ request }) => {
     if (String(request.origin) === "https://api.github.com") count += 1;
   };
+  const observePinned = ({ request }) => {
+    if (request.getHeader("host") === "api.github.com") count += 1;
+  };
+  pinned.subscribe(observePinned);
   requests.subscribe(observe);
   try {
     const data = await turn();
     return { data, count };
   } finally {
     requests.unsubscribe(observe);
+    pinned.unsubscribe(observePinned);
   }
 }
 
@@ -57,17 +66,28 @@ function walkContext(lab, browser, session, signal, cases, record) {
       expectGitHub(await api(root + suffix, options), status, "native-readback-failed"),
     async step(id, scenario, check) {
       signal.throwIfAborted();
+      const before = persistedTerminals(browser.state, scenario);
       process.stderr.write(JSON.stringify({ fixture: id, state: "started" }) + "\n");
       const { data, count } = await observedRequests(() =>
         walkGitHubTurn(browser, scenario, signal),
       );
       if (scenario.observeNative)
         requireLab(scenario.refusal ? count === 0 : count > 0, "native-request-count-mismatch");
-      requireLab(await check(data), "independent-native-readback-mismatch");
+      const nativeReadback = await check(data);
+      requireLab(
+        nativeReadback === true || TEXT_READBACK.has(nativeReadback),
+        "independent-native-readback-mismatch",
+      );
+      requireLab(
+        persistedTerminals(browser.state, scenario) === before + 1,
+        "typed-terminal-count-mismatch",
+      );
       cases.push({
         fixture: id,
         tool: scenario.operation,
         passed: true,
+        persisted: true,
+        ...(TEXT_READBACK.has(nativeReadback) ? { state: nativeReadback } : {}),
         ...(scenario.observeNative && scenario.refusal ? { outsideRequests: count } : {}),
       });
       record();
@@ -83,7 +103,7 @@ async function main([directory, configPath, model, group = "all", ...rest]) {
       configPath &&
       model &&
       !rest.length &&
-      (group === "all" || Object.hasOwn(WALKS, group)),
+      (group === "all" || group === "smoke" || Object.hasOwn(WALKS, group)),
     "everyday-browser-arguments-required",
   );
   const modelFields = labModelEvidence(model, BROWSER_MODEL_ID);
@@ -108,6 +128,7 @@ async function main([directory, configPath, model, group = "all", ...rest]) {
         const record = () =>
           privateJson(join(browser.state, "everyday-evidence.json"), receipt(false));
         const ctx = walkContext(verified, browser, session, signal, cases, record);
+        if (group === "smoke") await issueWalk(ctx, { createOnly: true });
         for (const [name, walk] of Object.entries(WALKS))
           if (group === "all" || group === name) await walk(ctx);
         const result = receipt(true);

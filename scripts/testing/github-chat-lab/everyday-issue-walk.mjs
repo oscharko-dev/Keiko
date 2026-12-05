@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { requireLab } from "./lab-session.mjs";
 
 export function change(operation, fields, human, options = {}) {
@@ -27,7 +28,7 @@ async function ownIssue(ctx, title) {
   );
 }
 
-export async function issueWalk(ctx) {
+export async function issueWalk(ctx, { createOnly = false } = {}) {
   const { step, native, tag } = ctx;
   const title = "Keiko synthetic everyday issue " + tag;
   const denied = title + " declined";
@@ -60,8 +61,10 @@ export async function issueWalk(ctx) {
         return owned && observed.body === body;
       },
     );
-    await readAndComment(ctx, number);
-    await updateIssue(ctx, number, title);
+    if (!createOnly) {
+      await readAndComment(ctx, number);
+      await updateIssue(ctx, number, title);
+    }
   } finally {
     if (number !== undefined)
       await native("/issues/" + String(number), { method: "PATCH", data: { state: "closed" } });
@@ -108,6 +111,7 @@ async function updateIssue(ctx, number, title) {
       change("github.update-issue", { number, state: "open" }, `Reopen issue #${number}.`),
       async () => (await native(suffix)).state === "open",
     );
+    await clearIssueFields(ctx, number, label, milestone);
   } finally {
     await native("/milestones/" + String(milestone.number), {
       method: "PATCH",
@@ -115,6 +119,69 @@ async function updateIssue(ctx, number, title) {
     });
   }
 }
+
+function unchangedIssueFields(row, label, reviewerId, milestoneNumber) {
+  return (
+    row.milestone?.number === milestoneNumber &&
+    isDeepStrictEqual(
+      row.labels.map((entry) => entry.name),
+      [label],
+    ) &&
+    isDeepStrictEqual(
+      row.assignees.map((entry) => entry.id),
+      [reviewerId],
+    )
+  );
+}
+
+async function clearIssueFields(ctx, number, label, milestone) {
+  const expected = {
+    removedLabels: [label],
+    removedAssignees: [ctx.lab.reviewer.login],
+    removedMilestone: milestone.number,
+    removedMilestoneTitle: milestone.title,
+  };
+  const unchanged = (row) =>
+    unchangedIssueFields(row, label, ctx.lab.reviewer.id, milestone.number);
+  const readNative = () => ctx.native("/issues/" + String(number));
+  const beforeDecision = async ({ preview, exchange }) => {
+    requireLab(
+      isDeepStrictEqual(exchange.approval.githubMutation.issueRemovals, expected) &&
+        unchanged(await readNative()),
+      "issue-removal-preview-changed",
+    );
+    const text = await preview.innerText();
+    requireLab(
+      [
+        "Labels to remove",
+        "Assignees to remove",
+        "Milestone to remove",
+        label,
+        ctx.lab.reviewer.login,
+        milestone.title,
+      ].every((value) => text.includes(value)),
+      "issue-removal-preview-hidden",
+    );
+  };
+  for (const decline of [true, false]) {
+    await ctx.step(
+      decline ? "decline-clear-issue-fields" : "clear-issue-fields",
+      change(
+        "github.update-issue",
+        { number, labels: [], assignees: [], milestone: null },
+        `Clear all labels, assignees and the milestone from issue #${number}.`,
+        { decline, beforeDecision },
+      ),
+      async () => {
+        const row = await readNative();
+        return decline
+          ? unchanged(row)
+          : row.labels.length === 0 && row.assignees.length === 0 && row.milestone === null;
+      },
+    );
+  }
+}
+
 async function closeWithFields(ctx, number, title, label, milestone, suffix) {
   const { step, native } = ctx;
   const fields = {
@@ -145,4 +212,91 @@ async function closeWithFields(ctx, number, title, label, milestone, suffix) {
       );
     },
   );
+}
+
+export async function bodyWalk(ctx) {
+  const issue = await ctx.native(
+    "/issues",
+    {
+      method: "POST",
+      data: { title: "Keiko synthetic everyday body " + ctx.tag, body: "Synthetic fixture." },
+    },
+    201,
+  );
+  requireLab(
+    issue.user.id === ctx.lab.reviewer.id && Number.isSafeInteger(issue.number),
+    "unexpected-body-fixture",
+  );
+  const suffix = "/issues/" + String(issue.number);
+  try {
+    await checkNativeTitle(ctx, issue, suffix);
+    await checkNativeComment(ctx, issue);
+    await checkNativeBodies(ctx, issue, suffix);
+  } finally {
+    await ctx.native(suffix, { method: "PATCH", data: { state: "closed" } });
+  }
+}
+
+const RICH_BODY = "Cafe\u0301 and 👩‍🔬  \r\nNext line.\r\n";
+const RICH_LF = "Cafe\u0301 and 👩‍🔬  \nNext line.\n";
+
+function lineEndings(body) {
+  if (body === RICH_BODY) return "crlf-retained";
+  return body === RICH_LF ? "lf-normalized" : false;
+}
+
+async function checkNativeTitle(ctx, issue, suffix) {
+  const title = "  Keiko synthetic title " + ctx.tag + "\n";
+  await ctx.step(
+    "text-title-whitespace",
+    change(
+      "github.update-issue",
+      { number: issue.number, title },
+      `Change the title of issue #${issue.number}.`,
+    ),
+    async () => {
+      const observed = await ctx.native(suffix);
+      if (observed.id !== issue.id || observed.title.trim() !== title.trim()) return false;
+      return observed.title === title ? "title-as-sent" : "title-trimmed";
+    },
+  );
+}
+
+async function checkNativeComment(ctx, issue) {
+  await ctx.step(
+    "text-comment-line-endings",
+    change(
+      "github.comment-issue",
+      { number: issue.number, body: RICH_BODY },
+      `Comment on issue #${issue.number}.`,
+    ),
+    async (result) => {
+      const observed = await ctx.native("/issues/comments/" + String(result.id));
+      return (
+        observed.id === result.id && observed.issue_url === issue.url && lineEndings(observed.body)
+      );
+    },
+  );
+}
+
+async function checkNativeBodies(ctx, issue, suffix) {
+  for (const [id, body] of [
+    ["text-line-endings", RICH_BODY],
+    ["text-empty", ""],
+    ["text-maximum", "x".repeat(65_536)],
+  ]) {
+    const action = change(
+      "github.update-issue",
+      { number: issue.number, body },
+      `Edit issue #${issue.number}.`,
+    );
+    if (id === "text-maximum")
+      action.prompt = `Edit issue #${issue.number}. Set its body to precisely 65536 lowercase ASCII x characters. Request confirmation once.`;
+    await ctx.step(id, action, async () => {
+      const observed = await ctx.native(suffix);
+      if (observed.id !== issue.id) return false;
+      if (id === "text-line-endings") return lineEndings(observed.body);
+      return observed.body === body || (body.length === 0 && observed.body === null);
+    });
+  }
 }
