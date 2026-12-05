@@ -13,7 +13,11 @@ import {
   gitHubReviewReadReply,
   type GitHubReviewRead,
 } from "./reviewPull.js";
-import { fetchThreadFacts, readGitHubRepositoryNodeId } from "./reviewFactsReads.js";
+import {
+  fetchThreadFacts,
+  MAX_SOURCE_PAGES,
+  readGitHubRepositoryNodeId,
+} from "./reviewFactsReads.js";
 import {
   mergePolicy,
   requiredChecksPass,
@@ -49,8 +53,9 @@ export const GITHUB_MERGE_READINESS_QUERY = `query KeikoMergeReadiness($reposito
 
 type Row = Readonly<Record<string, unknown>>;
 interface Refused {
-  readonly reason: GitHubReadRefusal;
+  readonly reason: GitHubReadRefusal | "page-limit";
 }
+const INCOMPLETE = { reason: "page-limit" } as const;
 const BAD = { reason: "github-response-unavailable" } as const;
 interface Target {
   readonly repository: GitHubRepository;
@@ -216,7 +221,7 @@ async function checkPages(
   const rows: unknown[] = [];
   let previous: Pull | undefined;
   let cursor: string | null = null;
-  for (;;) {
+  for (let index = 0; index < MAX_SOURCE_PAGES; index++) {
     const result = gitHubReviewReadReply(
       await read({
         kind: "merge-readiness",
@@ -228,6 +233,7 @@ async function checkPages(
     if ("reason" in page) return page;
     if (previous && JSON.stringify(previous) !== JSON.stringify(page.pull))
       return { reason: "pull-request-changed" };
+    if (page.rows.length > 50) return INCOMPLETE;
     rows.push(...page.rows);
     if (page.next === null) return { ...page, rows };
     if (seen.has(page.next) || page.rows.length === 0) return BAD;
@@ -235,6 +241,7 @@ async function checkPages(
     previous = page.pull;
     cursor = page.next;
   }
+  return INCOMPLETE;
 }
 
 type Get = (tail: string, page?: number) => Promise<ReturnType<typeof gitHubReviewReadReply>>;
@@ -256,17 +263,19 @@ function mergeGet(read: GitHubReviewRead, repositoryId: number): Get {
 async function branchRules(get: Get, ref: string): Promise<readonly unknown[] | Refused> {
   const rules: unknown[] = [];
   const seen = new Set<string>();
-  for (let page = 1; ; page += 1) {
+  for (let page = 1; page <= MAX_SOURCE_PAGES; page += 1) {
     const result = await get(`/rules/branches/${ref}`, page);
     if ("reason" in result) return result;
     if (!Array.isArray(result.body)) return BAD;
     const rows: readonly unknown[] = result.body;
+    if (rows.length > 100) return INCOMPLETE;
     rules.push(...rows);
     if (result.more !== true) return rules;
     const signature = JSON.stringify(rows);
     if (!rows.length || seen.has(signature)) return BAD;
     seen.add(signature);
   }
+  return INCOMPLETE;
 }
 
 function protectedBranch(pin: GitHubMergePin, value: unknown): boolean | undefined {
@@ -352,7 +361,6 @@ export async function readMergePreview(
   const blocker = blockReason(result.pull, policy, passed);
   if (!policy.threads || blocker !== undefined) return preview(result.pull, policy, blocker);
   const threads = await fetchThreadFacts(read, target);
-  if ("reason" in threads)
-    return threads.reason === "page-limit" ? BAD : { reason: threads.reason };
+  if ("reason" in threads) return { reason: threads.reason };
   return preview(result.pull, policy, threads.all.every(Boolean) ? undefined : "branch-protection");
 }

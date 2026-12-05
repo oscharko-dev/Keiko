@@ -333,3 +333,47 @@ it("checks the open PR's exact base and head again at the last pre-dispatch read
   });
   expect(ports.write).not.toHaveBeenCalled();
 });
+
+it.each(["contexts", "rules", "oversize-contexts", "oversize-rules"] as const)(
+  "does not dispatch when the approved merge has an incomplete %s inventory",
+  async (kind) => {
+    const f = fixture();
+    const previous = await previewGitHubMerge(BINDING, ARGS, f.ports.read);
+    if ("reason" in previous) throw new Error(previous.reason);
+    let pages = 0;
+    f.state.rules = [{ type: "required_linear_history" }];
+    const oversized = kind.startsWith("oversize");
+    const contextRows = oversized ? 51 : 1;
+    const ruleRows = oversized ? 101 : 1;
+    const read: GitHubReviewSubmitPorts["read"] = async (request) => {
+      const result = await f.ports.read(request);
+      if (result.kind !== "response") return result;
+      if (kind.endsWith("contexts") && request.kind === "merge-readiness") {
+        pages++;
+        if (pages > 10) throw new Error("Unbounded check pages");
+        f.page.nodes = Array.from({ length: contextRows }, () => ({}));
+        f.page.pageInfo = { hasNextPage: true, endCursor: String(pages) };
+      }
+      if (kind.endsWith("rules") && request.kind === "rest" && request.path.includes("/rules/")) {
+        pages++;
+        if (pages > 10) throw new Error("Unbounded branch rule pages");
+        return {
+          ...result,
+          more: true,
+          body: Array.from({ length: ruleRows }, () => ({
+            id: pages,
+          })),
+        };
+      }
+      return result;
+    };
+    expect(
+      await executeGitHubMerge(BINDING, ARGS, previous.pin, { ...f.ports, read }),
+    ).toMatchObject({
+      outcome: "refused",
+      reason: "page-limit",
+    });
+    expect(pages).toBe(kind.startsWith("oversize") ? 1 : 10);
+    expect(f.ports.write).not.toHaveBeenCalled();
+  },
+);

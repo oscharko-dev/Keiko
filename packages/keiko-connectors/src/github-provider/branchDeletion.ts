@@ -7,7 +7,7 @@ import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
 import { repositoryRead } from "./everydayReadback.js";
-import { readGitHubRepositoryNodeId } from "./reviewFactsReads.js";
+import { MAX_SOURCE_PAGES, readGitHubRepositoryNodeId } from "./reviewFactsReads.js";
 import {
   gitHubJsonObject as object,
   gitHubReviewReadReply,
@@ -27,7 +27,7 @@ export const GITHUB_BRANCH_DELETION_QUERY = `query KeikoBranchDeletion($reposito
 }`;
 
 export type GitHubBranchDeletionRefusal =
-  "branch-default" | "branch-protected" | "branch-open-base" | "branch-changed";
+  "branch-default" | "branch-protected" | "branch-open-base" | "branch-changed" | "page-limit";
 export interface GitHubBranchDeletionPin {
   readonly headSha: string;
   readonly openPullCount: number;
@@ -168,6 +168,16 @@ function addPullPage(existing: Set<string>, ids: readonly string[]): boolean {
   return true;
 }
 
+function repeatedCursor(
+  cursors: Set<string>,
+  cursor: string,
+  size: number,
+  total: number,
+): boolean {
+  if (cursors.has(cursor) || size >= total) return true;
+  cursors.add(cursor);
+  return false;
+}
 async function deletionImpact(
   target: Target,
   read: GitHubReviewRead,
@@ -177,16 +187,14 @@ async function deletionImpact(
   let total: number | undefined;
   let cursor: string | null = null;
   do {
+    if (cursors.size >= MAX_SOURCE_PAGES) return { reason: "page-limit" };
     const page = await fetchPage(read, target, cursor);
     if ("reason" in page) return page;
     if (total !== undefined && total !== page.total) return { reason: "branch-changed" };
     total = page.total;
     if (!addPullPage(ids, page.ids)) return BAD;
     cursor = page.cursor;
-    if (cursor !== null) {
-      if (cursors.has(cursor) || ids.size >= total) return BAD;
-      cursors.add(cursor);
-    }
+    if (cursor !== null && repeatedCursor(cursors, cursor, ids.size, total)) return BAD;
   } while (cursor !== null);
   if (ids.size !== total) return BAD;
   const impactDigest = sha256Hex(

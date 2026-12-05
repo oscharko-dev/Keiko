@@ -30,7 +30,12 @@ export interface GitHubMergePreview {
   readonly readiness: GitMergeReadinessSummary;
 }
 type Refusal =
-  GitHubReadRefusal | "approval-stale" | "merge-blocked" | "merge-rejected" | "storage-unavailable";
+  | GitHubReadRefusal
+  | "page-limit"
+  | "approval-stale"
+  | "merge-blocked"
+  | "merge-rejected"
+  | "storage-unavailable";
 export type GitHubMergeExecution =
   | { readonly outcome: "merged"; readonly mergeCommit: string }
   | {
@@ -57,7 +62,7 @@ export async function previewGitHubMerge(
   binding: GitHubReadBinding,
   args: CatalogJsonObject,
   read: GitHubReviewRead,
-): Promise<GitHubMergePreview | { readonly reason: GitHubReadRefusal }> {
+): Promise<GitHubMergePreview | { readonly reason: GitHubReadRefusal | "page-limit" }> {
   if (!Object.keys(args).every((key) => FIELDS.has(key))) return { reason: "invalid-arguments" };
   const repository = resolveGitHubRepository(binding.scope, args.repository);
   if (!repository) return { reason: "repository-outside-scope" };

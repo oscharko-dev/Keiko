@@ -145,3 +145,23 @@ it.each(["complete", "duplicate", "cursor-loop", "count-drift", "oversize"] as c
     expect(f.write).not.toHaveBeenCalled();
   },
 );
+
+it("caps source-PR native pages even when every supplied cursor is new", async () => {
+  const f = fixture();
+  f.connection.totalCount = 100;
+  let pages = 0;
+  const read: GitHubReviewSubmitPorts["read"] = (query) => {
+    if (query.kind === "branch-deletion") {
+      pages++;
+      if (pages > 10) throw new Error("Unbounded source-PR enumeration");
+      f.connection.nodes = [{ id: String(pages) }];
+      f.connection.pageInfo = { hasNextPage: true, endCursor: String(pages) };
+    }
+    return f.read(query);
+  };
+  expect(await previewGitHubBranchDeletion(binding, args, read)).toMatchObject({
+    reason: "page-limit",
+  });
+  expect(pages).toBe(10);
+  expect(f.write).not.toHaveBeenCalled();
+});

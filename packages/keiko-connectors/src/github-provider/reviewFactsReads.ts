@@ -29,7 +29,7 @@ type FactRead = Extract<
 >;
 const OPERATIONS = new Map(githubReadOperations().map((entry) => [entry.tool, entry]));
 const MAX_FILE_PAGES = 30;
-const MAX_SOURCE_PAGES = 10;
+export const MAX_SOURCE_PAGES = 10;
 
 export type FactReadFailure =
   | { readonly reason: GitHubReadRefusal }
