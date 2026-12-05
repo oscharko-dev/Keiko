@@ -2,8 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { MemoryId, MemoryRecord, MemoryUserId } from "@oscharko-dev/keiko-contracts";
-import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import {
+  createMemoryVault,
+  MEMORY_DB_FILENAME,
+  type MemoryVaultStore,
+} from "@oscharko-dev/keiko-memory-vault";
 import { persistCapturedMemory } from "./memory-capture-persistence.js";
 
 const roots: string[] = [];
@@ -14,12 +19,16 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function vault(): MemoryVaultStore {
-  const memoryDir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-capture-persistence-"));
-  roots.push(memoryDir);
+function vault(memoryDir = freshRoot()): MemoryVaultStore {
   const store = createMemoryVault({ memoryDir, redactString: (value) => value });
   vaults.push(store);
   return store;
+}
+
+function freshRoot(): string {
+  const memoryDir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-capture-persistence-"));
+  roots.push(memoryDir);
+  return memoryDir;
 }
 
 function record(
@@ -50,6 +59,43 @@ function record(
 }
 
 describe("persistCapturedMemory", () => {
+  it("reuses the original canonical capture after a V17 vault upgrade while rejecting changed identity", () => {
+    const root = freshRoot();
+    const dbPath = join(root, MEMORY_DB_FILENAME);
+    const before = createMemoryVault({ memoryDir: root, redactString: (value) => value });
+    const original = before.insertMemory(record("accepted"));
+    before.close();
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
+      raw.exec("PRAGMA user_version = 17");
+      expect(raw.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+    } finally {
+      raw.close();
+    }
+
+    const upgraded = vault(root);
+    const retry = record("accepted", 200);
+    const observed = {
+      ...retry,
+      provenance: { ...retry.provenance, sourceSurface: "voice" as const },
+    };
+    expect(persistCapturedMemory(upgraded, observed, true)).toEqual({
+      inserted: false,
+      memory: original,
+    });
+    const changed = [
+      { ...observed, body: "A different value." },
+      { ...observed, scope: { kind: "global" as const } },
+    ];
+    for (const candidate of changed) {
+      expect(() => persistCapturedMemory(upgraded, candidate, true)).toThrow(
+        "Canonical memory capture conflicted.",
+      );
+    }
+    expect(upgraded.listMemoriesByScope(original.scope)).toEqual([original]);
+  });
+
   it("reuses an identical canonical candidate without inserting it twice", () => {
     const store = vault();
     expect(persistCapturedMemory(store, record("accepted"), true).inserted).toBe(true);

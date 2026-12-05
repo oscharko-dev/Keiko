@@ -2058,6 +2058,25 @@ describe("exact body lookup by the keyed fingerprint index (v17)", () => {
     ).not.toHaveProperty("bodyHashFilledCount");
   });
 
+  it("constrains source surfaces on write and refuses a corrupt source label on read", () => {
+    const dir = freshDir();
+    const vault = openVault(dir);
+    const stored = vault.insertMemory(makeMemory({ id: "source" as MemoryId }));
+    const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
+    try {
+      const update = raw.prepare("UPDATE memories SET source_surface = ? WHERE id = ?");
+      update.run("voice", stored.id);
+      expect(vault.getMemory(stored.id)?.provenance.sourceSurface).toBe("voice");
+      expect(() => update.run("bad-source", stored.id)).toThrow(/CHECK constraint/u);
+      raw.exec("PRAGMA ignore_check_constraints = ON");
+      update.run("bad-source", stored.id);
+      expect(() => vault.getMemory(stored.id)).toThrow(/Memory row source is unreadable/u);
+    } finally {
+      raw.close();
+      vault.close();
+    }
+  });
+
   it("opens although the fill cannot write, still finds pending rows, and fills at a later open", () => {
     const dir = freshDir();
     const first = openVault(dir);

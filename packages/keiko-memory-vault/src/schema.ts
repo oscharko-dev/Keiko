@@ -358,7 +358,10 @@ const MIGRATION_SQL: Readonly<Record<number, string>> = {
   15: V15_SQL,
   16: V16_SQL,
   17: V17_SQL,
-  18: "ALTER TABLE memories ADD COLUMN source_surface TEXT;",
+  18: `ALTER TABLE memories ADD COLUMN source_surface TEXT CHECK (source_surface IN (
+    'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
+    'voice', 'coding', 'editor-context', 'git-description', 'workflow'
+  ));`,
 };
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the

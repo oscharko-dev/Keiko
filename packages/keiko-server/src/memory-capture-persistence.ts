@@ -8,13 +8,14 @@ export interface PersistedCapturedMemory {
 }
 
 function memoryCaptureProjection(record: MemoryRecord): string {
+  const { sourceSurface: _sourceSurface, ...provenance } = record.provenance;
   return canonicalise({
     schemaVersion: record.schemaVersion,
     scope: record.scope,
     type: record.type,
     body: record.body,
     payload: record.payload ?? null,
-    provenance: { ...record.provenance, capturedAt: 0 },
+    provenance: { ...provenance, capturedAt: 0 },
     validity: { ...record.validity, validFrom: 0 },
     pinned: record.pinned,
     staleReason: record.staleReason ?? null,

@@ -64,6 +64,13 @@ import {
   type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { initializeConfiguredConversationReadiness } from "./gateway-readiness.js";
+import {
+  canonicalChatTurnGroundingScopeIdentity,
+  canonicalChatTurnIdentityContent,
+  type CanonicalChatTurnMemorySemantics,
+} from "./chat-turn-identity.js";
+import { LOCAL_CONVERSATION_MEMORY_USER_ID } from "./memory-conversation-context.js";
+import { rewindSchemaFixture } from "./store/legacySchemaTestFixture.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const CHAT_MODEL = "example-chat-model";
@@ -418,6 +425,69 @@ async function restartWithDeps(handlerDeps: UiHandlerDeps): Promise<void> {
     });
   });
   await startServer(handlerDeps);
+}
+
+const LEGACY_TURN_ID = "completed-v91-turn";
+const LEGACY_TURN_CONTENT = "Repeat this completed turn only once.";
+
+function seedCompletedV91Turn(path: string): { chatId: string; messageIds: readonly string[] } {
+  const db = new DatabaseSync(path);
+  try {
+    runMigrations(db);
+    const fixture = buildUiStoreOverDatabase(db);
+    fixture.createProject(projectDir, "V91 fixture");
+    const chat = fixture.createChat(projectDir, "Before the memory upgrade", CHAT_MODEL);
+    const legacyScope: CanonicalChatTurnMemorySemantics["context"] = {
+      userId: LOCAL_CONVERSATION_MEMORY_USER_ID,
+      workspaceId: projectDir as CanonicalChatTurnMemorySemantics["context"]["workspaceId"],
+      projectId: projectDir as CanonicalChatTurnMemorySemantics["context"]["projectId"],
+      conversationId: chat.id as CanonicalChatTurnMemorySemantics["context"]["conversationId"],
+    };
+    // V91 included the four scope coordinates in the identity and had no source surface.
+    const identityContent = canonicalChatTurnIdentityContent({
+      routeKind: "plain",
+      content: LEGACY_TURN_CONTENT,
+      modelId: CHAT_MODEL,
+      groundingScopeIdentity: canonicalChatTurnGroundingScopeIdentity(chat),
+      memory: { enabled: false, context: legacyScope },
+      documentContext: [],
+      attachments: [],
+      discussionMode: null,
+    });
+    const message = {
+      chatId: chat.id,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    const admitted = fixture.admitChatTurn(
+      LEGACY_TURN_ID,
+      {
+        ...message,
+        content: LEGACY_TURN_CONTENT,
+        role: "user",
+        timestamp: 100,
+      },
+      { identityContent },
+    );
+    if (admitted.kind !== "admitted") throw new Error("Unable to seed the legacy turn");
+    const assistant = fixture.createTurnAssistant(admitted.userMessage.id, {
+      ...message,
+      role: "assistant",
+      content: "The original answer.",
+      timestamp: 101,
+    });
+    expect(
+      fixture.completeChatTurn(chat.id, LEGACY_TURN_ID, identityContent, assistant.id).kind,
+    ).toBe("completed");
+    rewindSchemaFixture(db, 91);
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 91 });
+    return { chatId: chat.id, messageIds: [admitted.userMessage.id, assistant.id] };
+  } finally {
+    db.close();
+  }
 }
 
 function legacyProjectStore(older: string): UiStore {
@@ -1512,6 +1582,40 @@ describe("desktop chat routes", () => {
     expect(rejected.status).toBe(400);
     expect(seenRequests).toHaveLength(1);
     expect(store.listMessages(created.chat.id)).toHaveLength(2);
+  });
+
+  it("replays a completed V91 memory turn after migration without reaching the provider", async () => {
+    const path = join(tmp, "v91-replay.sqlite");
+    const legacy = seedCompletedV91Turn(path);
+    const upgraded = new DatabaseSync(path);
+    runMigrations(upgraded);
+    const upgradedStore = buildUiStoreOverDatabase(upgraded);
+    const previous = store;
+    store = upgradedStore;
+    previous.close();
+    const provider = vi.fn((): never => {
+      throw new Error("Legacy replay reached the provider");
+    });
+    await restartWithDeps(deps(fakeModel("Unexpected new answer"), { modelPortFactory: provider }));
+
+    const reply = await fetch(`${base()}/api/desktop/chat`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: legacy.chatId,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: LEGACY_TURN_CONTENT,
+        clientTurnId: LEGACY_TURN_ID,
+        memory: { enabled: false, context: {} },
+      }),
+    });
+    const body = (await reply.json()) as { messages?: readonly { id: string; content: string }[] };
+    expect(reply.status).toBe(200);
+    expect(body.messages?.map(({ id }) => id)).toEqual(legacy.messageIds);
+    expect(body.messages?.[1]?.content).toBe("The original answer.");
+    expect(store.listMessages(legacy.chatId)).toHaveLength(2);
+    expect(provider).not.toHaveBeenCalled();
   });
 
   it("replays a completed canonical turn without a second model call or message pair", async () => {

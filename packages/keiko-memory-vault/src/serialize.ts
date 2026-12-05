@@ -32,6 +32,7 @@ import type {
   WorkflowRunId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { MEMORY_LEARNING_SURFACES } from "@oscharko-dev/keiko-contracts/memory";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import { MemoryStorageError } from "./errors.js";
 import type { MemoryContentCipher } from "./cipher.js";
@@ -89,7 +90,7 @@ export interface MemoryRow {
   readonly stale_reason: string | null;
   readonly tags_json: string;
   readonly source_kind: string;
-  readonly source_surface: NonNullable<MemoryRecord["provenance"]["sourceSurface"]> | null;
+  readonly source_surface: string | null;
   readonly source_conversation_id: string | null;
   readonly source_workflow_run_id: string | null;
   readonly source_evidence_manifest_id: string | null;
@@ -145,6 +146,17 @@ function parsedSourceMessageIds(json: string | null): readonly string[] | undefi
   return parsed as string[];
 }
 
+function storedSourceSurface(value: string): NonNullable<MemoryProvenance["sourceSurface"]> {
+  const surface = MEMORY_LEARNING_SURFACES.find((known) => known === value);
+  if (surface === undefined) {
+    throw new MemoryStorageError(
+      "schema-mismatch",
+      "Stored memory source surface is not recognized.",
+    );
+  }
+  return surface;
+}
+
 function modelFromRow(row: MemoryRow): MemoryProvenance["modelIdentity"] {
   if (row.model_provider === null || row.model_id === null) return undefined;
   return {
@@ -174,7 +186,7 @@ function buildProvenanceFromRow(row: MemoryRow): MemoryProvenance {
     confidence: row.confidence,
     sensitivity: row.sensitivity as MemorySensitivity,
   };
-  if (row.source_surface !== null) base.sourceSurface = row.source_surface;
+  if (row.source_surface !== null) base.sourceSurface = storedSourceSurface(row.source_surface);
   if (row.source_conversation_id !== null) {
     base.sourceConversationId = row.source_conversation_id as ConversationId;
   }
