@@ -44,10 +44,14 @@ import {
   commandTokens,
   invocationTokens,
   isVettedCommandSegment,
+  parseShellProgram,
   pathOptionLeavesWorkspace,
   shellSegments,
   shellWords,
   subcommandOf,
+  WRAPPER_OPTIONS_WITH_VALUE,
+  type ShellCommand,
+  type ShellWord,
 } from "./opencodeNativeShellPolicy.js";
 import { OPENCODE_NATIVE_PERMISSION_ACTIONS } from "./opencodeNativeTools.js";
 import type { NativeWorktreeDisposition } from "./opencodeNativeWorktree.js";
@@ -269,7 +273,7 @@ const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
  * Git operations Keiko owns as product actions (signed commits, bounded refs, human-controlled
  * merge, ADR-0135): a native shell may read the repository but never deliver through it.
  */
-const RESERVED_GIT_SUBCOMMANDS = new Set([
+export const RESERVED_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "commit",
   "push",
   "pull",
@@ -1931,6 +1935,267 @@ function reservedSegment(segment: string): boolean {
   return words !== undefined && reservedInvocation(invocationTokens(words));
 }
 
+// ---------------------------------------------------------------------------------------------
+// Reserved Git behind shell expansion
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Everything above reads the command's source tokens, but the shell runs the words it builds from
+ * them: expansion, substitution, quoting, variables, `eval`, nested shells, aliases and functions
+ * all decide the executable and the subcommand after the classifier has looked. So the rule is:
+ * when the exact words cannot be read from the text, a command that could invoke Git or gh is
+ * refused like the reserved operation it may turn out to be. "Could invoke" means the executable is
+ * not statically known (a variable, a substitution, a glob), or it is Git or gh whose subcommand is
+ * not statically known, or it is a launcher, shell, `eval`, `source`, alias or function definition
+ * through which a command line the classifier cannot read reaches a shell. A command whose
+ * executable is statically something else keeps its ordinary classification, whatever its
+ * arguments expand to. Script files, build tools and interpreters that call Git on their own are
+ * outside what a source-text classifier can read.
+ */
+const MAX_INDIRECTION = 6;
+const LINE_CONTINUATION = /\\\r?\n/gu;
+const GIT_HINT = /git|\bgh\b|[$`]/iu;
+/** Stand-ins for a word the shell builds: whole as one word, or possibly split into several. */
+const OPAQUE = "";
+const SPLITTING = "";
+const GIT_ALIAS_OPTION =
+  /(?:^|\s)(?:-c|--config-env)[\s=]?(?:[Aa][Ll][Ii][Aa][Ss]\.|[\uE000\uE001])|(?:^|\s)-c[Aa][Ll][Ii][Aa][Ss]\./u;
+const GIT_CONFIG_ENVIRONMENT = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_|VALUE_)/u;
+const CONTROL_WORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "while",
+  "until",
+  "!",
+  "{",
+  "coproc",
+]);
+const ASSIGNMENT_WORD = /^[A-Za-z_]\w*=/u;
+const SHELL_COMMAND_OPTION = /^-[A-Za-z]*c[A-Za-z]*$/u;
+const STDIN_SCRIPT = /^(?:\/dev\/(?:stdin|fd\/\d+)|\/proc\/self\/fd\/\d+)$/u;
+const FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/u;
+const ENV_SPLIT_OPTION = /^(?:-S|--split-string=?)/u;
+const COMMAND_LOOKUP_OPTION = /^-[pvV]*[vV][pvV]*$/u;
+
+interface Launch {
+  readonly depth: number;
+  /** The arguments continue on standard input (`xargs git`): a missing subcommand may arrive there. */
+  readonly openEnded: boolean;
+  /** The here-document or here-string the command reads, when the text names it. */
+  readonly stdin: string | undefined;
+}
+type ProgramRisk = (words: readonly ShellWord[], launch: Launch) => boolean;
+
+function placeholder(word: ShellWord): string {
+  if (!word.dynamic) return word.text;
+  return word.splits ? SPLITTING : OPAQUE;
+}
+
+/** The program a word names by its basename; undefined when the shell decides it at run time. */
+function programName(word: ShellWord): string | undefined {
+  const tail = word.text.slice(word.text.lastIndexOf("/") + 1);
+  if (!word.dynamic) return tail;
+  return /^[\w.+-]+$/u.test(tail) ? tail : undefined;
+}
+
+function withoutPrefix(words: readonly ShellWord[]): readonly ShellWord[] {
+  const first = words.findIndex(
+    (word) => !(ASSIGNMENT_WORD.test(word.text) || (!word.dynamic && CONTROL_WORDS.has(word.text))),
+  );
+  return first < 0 ? [] : words.slice(first);
+}
+
+/** Git or gh whose subcommand, or a word before it, the shell decides at run time. */
+function gitRisk(name: string, words: readonly ShellWord[], launch: Launch): boolean {
+  const tokens = [name, ...words.slice(1).map(placeholder)];
+  if (GIT_ALIAS_OPTION.test(tokens.join(" "))) return true;
+  const subcommand = subcommandOf(tokens);
+  if (subcommand === undefined) return launch.openEnded || tokens.includes(SPLITTING);
+  if (subcommand === OPAQUE || subcommand === SPLITTING) return true;
+  if (tokens.slice(0, tokens.lastIndexOf(subcommand)).includes(SPLITTING)) return true;
+  return reservedTokens(tokens);
+}
+
+function shellRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const args = words.slice(1);
+  const option = args.findIndex((word) => !word.dynamic && SHELL_COMMAND_OPTION.test(word.text));
+  if (option >= 0) {
+    const script = args[option + 1];
+    return script !== undefined && (script.dynamic || textRisk(script.text, launch.depth));
+  }
+  const readsStdin =
+    args.some((word) => !word.dynamic && word.text === "-s") ||
+    !args.some((word) => word.dynamic || !word.text.startsWith("-"));
+  if (!readsStdin) return false;
+  return launch.stdin === undefined || textRisk(launch.stdin, launch.depth);
+}
+
+function evalRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const args = words.slice(1);
+  return (
+    args.some((word) => word.dynamic) ||
+    textRisk(args.map((word) => word.text).join(" "), launch.depth)
+  );
+}
+
+function sourceRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const [, file] = words;
+  if (file === undefined) return false;
+  if (file.dynamic) return true;
+  if (!STDIN_SCRIPT.test(file.text)) return false;
+  return launch.stdin === undefined || textRisk(launch.stdin, launch.depth);
+}
+
+function findRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const next = { ...launch, depth: launch.depth + 1 };
+  return words.some(
+    (word, index) =>
+      !word.dynamic && FIND_EXEC.test(word.text) && invocationRisk(words.slice(index + 1), next),
+  );
+}
+
+function isLaunched(name: string | undefined): boolean {
+  return (
+    name === "git" || name === "gh" || (name !== undefined && Object.hasOwn(PROGRAM_RISKS, name))
+  );
+}
+
+function dynamicMayBeCommand(word: ShellWord, named: boolean, failClosed: boolean): boolean {
+  return failClosed || (!named && !ASSIGNMENT_WORD.test(word.text));
+}
+
+/**
+ * A program that runs another command given in its own arguments. The scan stops at the first
+ * argument that names Git or a program with a risk of its own, which then judges the rest. A word
+ * the shell builds before that point may be the command; a runner that takes its command from
+ * anywhere (`failClosed`) treats every such word that way.
+ */
+function launcherRisk(words: readonly ShellWord[], launch: Launch, failClosed: boolean): boolean {
+  let named = false;
+  for (let index = 1; index < words.length; index += 1) {
+    const word = words[index];
+    if (word === undefined) break;
+    if (word.dynamic) {
+      if (dynamicMayBeCommand(word, named, failClosed)) return true;
+    } else if (word.text.startsWith("-")) {
+      index += WRAPPER_OPTIONS_WITH_VALUE.has(word.text) ? 1 : 0;
+    } else if (!ASSIGNMENT_WORD.test(word.text)) {
+      if (isLaunched(programName(word)))
+        return invocationRisk(words.slice(index), { ...launch, depth: launch.depth + 1 });
+      named = true;
+    }
+  }
+  return false;
+}
+
+function envRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const index = words.findIndex(
+    (word, at) => at > 0 && !word.dynamic && ENV_SPLIT_OPTION.test(word.text),
+  );
+  const split = words[index];
+  if (split !== undefined) {
+    const attached = split.text.replace(ENV_SPLIT_OPTION, "");
+    const script = attached === "" ? words[index + 1] : { ...split, text: attached };
+    if (script === undefined || script.dynamic || textRisk(script.text, launch.depth)) return true;
+  }
+  return launcherRisk(words, launch, false);
+}
+
+function commandBuiltinRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  if (words.some((word) => !word.dynamic && COMMAND_LOOKUP_OPTION.test(word.text))) return false;
+  return launcherRisk(words, launch, false);
+}
+
+function packageRunnerRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const [, subcommand] = words;
+  if (subcommand === undefined || subcommand.dynamic) return false;
+  return PACKAGE_RUNNER_SUBCOMMANDS.has(subcommand.text)
+    ? launcherRisk(words.slice(1), launch, false)
+    : false;
+}
+
+const always: ProgramRisk = () => true;
+const wrapperRisk: ProgramRisk = (words, launch) => launcherRisk(words, launch, false);
+const runnerRisk: ProgramRisk = (words, launch) => launcherRisk(words, launch, true);
+const stdinRunnerRisk: ProgramRisk = (words, launch) =>
+  launcherRisk(words, { ...launch, openEnded: true }, true);
+
+const PROGRAM_RISKS: Readonly<Record<string, ProgramRisk>> = Object.freeze({
+  alias: always,
+  function: always,
+  eval: evalRisk,
+  source: sourceRisk,
+  ".": sourceRisk,
+  find: findRisk,
+  env: envRisk,
+  command: commandBuiltinRisk,
+  ...Object.fromEntries(
+    ["exec", "nice", "nohup", "time", "builtin", "npx", "bunx", "pnpx"].map((name) => [
+      name,
+      wrapperRisk,
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "fish", "csh", "tcsh", "su", "runuser"].map(
+      (name) => [name, shellRisk],
+    ),
+  ),
+  ...Object.fromEntries(
+    [
+      "timeout",
+      "watch",
+      "setsid",
+      "stdbuf",
+      "ionice",
+      "chrt",
+      "taskset",
+      "flock",
+      "strace",
+      "sudo",
+      "doas",
+    ].map((name) => [name, runnerRisk]),
+  ),
+  ...Object.fromEntries(["xargs", "parallel"].map((name) => [name, stdinRunnerRisk])),
+  ...Object.fromEntries([...VETTED_PACKAGE_MANAGERS].map((name) => [name, packageRunnerRisk])),
+});
+
+function invocationRisk(words: readonly ShellWord[], launch: Launch): boolean {
+  const [head] = words;
+  if (head === undefined) return false;
+  if (launch.depth > MAX_INDIRECTION) return true;
+  const name = programName(head);
+  if (name === undefined) return true;
+  if (name === "git" || name === "gh") return gitRisk(name, words, launch);
+  return Object.hasOwn(PROGRAM_RISKS, name) && PROGRAM_RISKS[name]?.(words, launch) === true;
+}
+
+function commandRisk(command: ShellCommand, depth: number): boolean {
+  const { words } = command;
+  if (command.definition || words.some((word) => GIT_CONFIG_ENVIRONMENT.test(word.text)))
+    return true;
+  const launch = { depth, openEnded: false, stdin: command.stdin };
+  const effective = withoutPrefix(words);
+  return (
+    reservedInvocation(invocationTokens(words.map(placeholder))) ||
+    invocationRisk(effective, launch)
+  );
+}
+
+function textRisk(text: string, depth: number): boolean {
+  if (depth >= MAX_INDIRECTION) return true;
+  const program = parseShellProgram(text.replaceAll(LINE_CONTINUATION, ""));
+  if (program.commands.some((command) => commandRisk(command, depth + 1))) return true;
+  return !program.complete && GIT_HINT.test(text);
+}
+
+/** Whether the shell could run Git or gh for this text although no literal reserved word shows. */
+function couldInvokeGit(command: string): boolean {
+  return textRisk(command, 0);
+}
+
 // Viewers a shell may point at the saved output of a shortened result: they only read.
 const SAVED_OUTPUT_VIEWERS: ReadonlySet<string> = new Set([
   "cat",
@@ -1990,7 +2255,7 @@ function savedOutputWrite(
 function classifyShell(resources: readonly string[], root: string): Classified {
   const commands = resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
   if (commands.length === 0) return SHELL_UNVETTED;
-  if (commands.some((command) => isReservedCommand(command) || reservedInvocationInText(command)))
+  if (commands.some(reservedShellCommand))
     return {
       reason: "delivery-reserved",
       message: OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE,
@@ -2004,6 +2269,11 @@ function classifyShell(resources: readonly string[], root: string): Classified {
 
 function isReservedCommand(command: string): boolean {
   return shellSegments(command).some(reservedSegment);
+}
+
+/** The one decision every shell resource passes: a literal reserved command or one Git could hide in. */
+function reservedShellCommand(command: string): boolean {
+  return isReservedCommand(command) || reservedInvocationInText(command) || couldInvokeGit(command);
 }
 
 function askEvent(

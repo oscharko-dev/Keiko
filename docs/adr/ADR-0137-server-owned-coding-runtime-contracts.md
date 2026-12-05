@@ -3442,6 +3442,19 @@ Delivery stays reserved when a runner carries it: `find -exec git push`, `xargs 
 segment and are refused as `delivery-reserved` in every mode. The reservation reads both the
 whitespace tokens and the words a shell reads, so `git 'push'` and `g''it push` are `git push`.
 
+The reservation is also fail-closed where the shell, not the classifier, builds the word that runs.
+When the executable is not statically known (`$g push`, `$(command -v git) push`, a glob), when Git
+or gh carries a subcommand the shell builds (`git $(echo push)`, `git ${X:-push}`, `git {push,x}`,
+a Git alias set with `-c alias.*` or `GIT_CONFIG_*`), or when a launcher, shell, `eval`, `source`,
+alias or function definition, or a shell fed by a here-string, here-document or pipe (`sh -c`, `eval`,
+`echo … | sh`) carries text that is not statically readable, the command is refused as
+`delivery-reserved` in every mode like the literal operation. Static text handed to `sh -c`, `eval`
+or a here-document is read as commands and judged on its own, and a command whose executable is
+statically something else keeps its ordinary classification whatever its arguments expand to. This
+is a source-text classifier: a script the model writes and then runs, a build tool or an interpreter
+that calls Git itself, and a copy or link of Git under another name are outside it and stay with the
+sandbox and the delivery path.
+
 A read or edit path is checked where it physically resolves as well as lexically. The deepest
 existing ancestor is resolved with `realpath`, the containment and sensitive-path rules run again on
 the result, and a symbolic link whose target leaves the workspace or is a protected file (a committed

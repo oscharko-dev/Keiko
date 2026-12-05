@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   decideOpenCodeNativePolicy,
   openCodeNativeVerificationKind,
+  RESERVED_GIT_SUBCOMMANDS,
   type OpenCodeNativePolicyRequest,
 } from "./opencodeNativePolicy.js";
 
@@ -294,7 +295,6 @@ describe("options that execute another command or write a file are never vetted 
     ["git -c core.fsmonitor=./x.sh status"],
     ["git -c core.pager=./x.sh log"],
     ["git -c diff.external=./x.sh diff"],
-    ["git -c alias.x=!sh x"],
     ["git --config-env=core.pager=X log"],
     ["git --exec-path=/tmp status"],
     ["git -C /tmp status"],
@@ -365,5 +365,172 @@ describe("the verification credit follows the same operands (#3901)", () => {
     [["make -C ../other test"], undefined],
   ] as const)("reads %j as %s", (resources, kind) => {
     expect(openCodeNativeVerificationKind(resources)).toBe(kind);
+  });
+});
+
+/**
+ * The classifier reads the source text, but the shell runs the words it builds from it. Whenever
+ * the exact executable or subcommand cannot be read from the text, a line that could invoke Git is
+ * refused exactly like a literal reserved operation: it is not an ordinary workspace command.
+ */
+const RESERVED_OPERATIONS = [...RESERVED_GIT_SUBCOMMANDS];
+
+describe("every reserved Git operation stays refused behind shell expansion", () => {
+  it("covers the reserved operations the policy names", () => {
+    expect(RESERVED_OPERATIONS).toEqual(expect.arrayContaining(["push", "reset", "commit"]));
+    expect(RESERVED_OPERATIONS.length).toBeGreaterThan(20);
+  });
+
+  it.each([
+    ["command substitution", (op: string): string => `git $(echo ${op}) origin HEAD`],
+    ["backtick substitution", (op: string): string => `git \`echo ${op}\` origin HEAD`],
+    [
+      "substitution inside a word",
+      (op: string): string => `git ${op.slice(0, 1)}$(printf ${op.slice(1)})`,
+    ],
+    ["nested substitution", (op: string): string => `git $(echo $(echo ${op}))`],
+    ["parameter default", (op: string): string => `git \${X:-${op}} origin`],
+    ["parameter default, no colon", (op: string): string => `git \${UNSET_VAR-${op}}`],
+    ["variable-held subcommand", (op: string): string => `s=${op}; git $s origin`],
+    ["quoted variable-held subcommand", (op: string): string => `S=${op}\ngit "$S"`],
+    ["variable-held executable", (op: string): string => `g=git; $g ${op}`],
+    ["quoted variable-held executable", (op: string): string => `g=git; "$g" ${op}`],
+    ["executable by default expansion", (op: string): string => `\${GIT:-git} ${op}`],
+    ["executable by substitution", (op: string): string => `$(command -v git) ${op}`],
+    ["eval of an assembled word", (op: string): string => `eval git $(echo ${op})`],
+    ["sh -c with a variable", (op: string): string => `sh -c "g=git; $g ${op}"`],
+    ["here-string to a shell", (op: string): string => `bash <<< 'git ${op} origin HEAD'`],
+    [
+      "line continuation",
+      (op: string): string => `git ${op.slice(0, 1)}\\\n${op.slice(1)} origin HEAD`,
+    ],
+  ])("refuses a %s in every mode", (_name, build) => {
+    for (const operation of RESERVED_OPERATIONS) {
+      const command = build(operation);
+      expect(effects([command]), command).toEqual(RESERVED_EFFECTS);
+    }
+  });
+});
+
+describe("shell indirection can no longer reach Git (finding 6)", () => {
+  it.each([
+    // Split quoting, glob and brace words that the shell turns into the subcommand.
+    ['git "pu""sh" origin HEAD'],
+    ["git $'pu\\x73h' origin"],
+    ["git {push,status}"],
+    ["git pus? origin HEAD"],
+    ["git -C . 'reset' --hard"],
+    // The executable itself is not known.
+    ["$GIT push"],
+    ["${GIT_BIN} reset --hard"],
+    ["/usr/bin/$G push"],
+    ['"$PWD"/bin/$X push'],
+    ["$(which git) push"],
+    ["`which git` push origin HEAD"],
+    ["g=git\n$g push"],
+    ["npm test | $G push"],
+    // Absolute and relative paths to Git.
+    ["/usr/bin/git $(echo push)"],
+    ["./git ${X:-push}"],
+    ["../bin/git $s"],
+    ['/usr/local/bin/git "pu""sh"'],
+    // Launchers, wrappers and runners.
+    ["command git $(echo push)"],
+    ["command $G push"],
+    ["env git $s"],
+    ["env $G push"],
+    ["exec $g push"],
+    ["exec -a x git push"],
+    ["nohup ${G} push &"],
+    ["xargs git $(echo push)"],
+    ["xargs $G"],
+    ["echo push | xargs git"],
+    ["find . -exec $G push \\;"],
+    ["timeout 5 $G push"],
+    ["npx $TOOL push"],
+    ["env -S 'g=git; $g push'"],
+    // eval, sh -c, here-strings and here-documents fed to a shell.
+    ['eval "g""it push"'],
+    ["eval 'git pu''sh'"],
+    ['eval "$CMD"'],
+    ["eval git $(echo push)"],
+    ['sh -c "git $(echo push)"'],
+    ["sh -c 'g=git; $g push'"],
+    ['bash -c "$X"'],
+    ['bash -lc \'git "pu""sh"\''],
+    ["zsh -c 'git ${X:-push}'"],
+    ["su -c 'git ${X:-push}'"],
+    ["sh <<< 'git push'"],
+    ["bash <<< 'git $(echo push)'"],
+    ["bash -s <<< 'git reset --hard'"],
+    ["sh <<EOF\ngit $(echo push)\nEOF"],
+    ["sh <<'EOF'\ng=git\n$g reset --hard\nEOF"],
+    ["cat <<EOF\n$(git push)\nEOF"],
+    ["echo 'git push' | sh"],
+    ["printf 'git reset --hard' | bash"],
+    ["bash < script.sh"],
+    ["source <(echo git push)"],
+    [". /dev/stdin <<< 'git push'"],
+    // Aliases, functions and Git's own aliases defined on the same line.
+    ["alias g=git; g push"],
+    ["shopt -s expand_aliases; alias g=git; g push"],
+    ['g() { git "$@"; }; g push'],
+    ['function g { /usr/bin/git "$@"; }; g push'],
+    ['git() { command git "$@"; }; git push'],
+    ["git -c alias.p=push p"],
+    // Moved from the "asks" table above: an alias definition is refused, not asked (finding 6).
+    ["git -c alias.x=!sh x"],
+    ["git --config-env=alias.p=PUSHCFG p"],
+    ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p"],
+    // Line continuations and chains where a later segment is the reserved one.
+    ["git pu\\\nsh origin HEAD"],
+    ["npm test && git $(echo push)"],
+    ["npm test; g=git; $g push"],
+    ["true || git ${X:-push}"],
+    ["if true; then git $(echo push); fi"],
+    ['for i in 1; do git "$S"; done'],
+    ["(git $(echo push))"],
+    ["{ git $s; }"],
+    ["! git $s"],
+    ["echo $(git push)"],
+    ['echo "$(git reset --hard)"'],
+    ['echo "${X:-$(git push)}"'],
+    ["echo x > $(git push)"],
+  ])("refuses %s in every mode", (command) => {
+    expect(effects([command]), command).toEqual(RESERVED_EFFECTS);
+  });
+});
+
+describe("harmless commands keep their classification next to the guard", () => {
+  it.each([
+    ["npm test", VETTED_EFFECTS],
+    ["git status", VETTED_EFFECTS],
+    ["git diff", VETTED_EFFECTS],
+    ["git log --oneline -5", VETTED_EFFECTS],
+    ["git branch --show-current", VETTED_EFFECTS],
+    ["echo git push", VETTED_EFFECTS],
+    ['echo "$HOME"', UNVETTED_EFFECTS],
+    ["echo ${HOME}", UNVETTED_EFFECTS],
+    ["echo $(whoami)", UNVETTED_EFFECTS],
+    ["cat `ls`", UNVETTED_EFFECTS],
+    ["for f in a b; do echo $f; done", UNVETTED_EFFECTS],
+    ['for f in *.ts; do wc -l "$f"; done', UNVETTED_EFFECTS],
+    ["ls $(pwd)", UNVETTED_EFFECTS],
+    ['git diff "$FILE"', UNVETTED_EFFECTS],
+    ['git -C "$DIR" status', UNVETTED_EFFECTS],
+    ["git log $(git merge-base HEAD main)..HEAD", UNVETTED_EFFECTS],
+    ["cat <<EOF\nit's $HOME\nEOF", UNVETTED_EFFECTS],
+    ["cat <<'EOF' > notes.txt\nthe agent never pushes\nEOF", UNVETTED_EFFECTS],
+    ["echo x > out.txt", UNVETTED_EFFECTS],
+    ["sh -c 'npm test'", UNVETTED_EFFECTS],
+    ["bash -c 'echo \"$HOME\"'", UNVETTED_EFFECTS],
+    ['env FOO="$BAR" npm test', UNVETTED_EFFECTS],
+    ["timeout 30 npm test", UNVETTED_EFFECTS],
+    ["find . -name '*.ts' -exec wc -l {} \\;", UNVETTED_EFFECTS],
+    ['find . -name "$PATTERN"', UNVETTED_EFFECTS],
+    ['grep -rn "git push" docs', VETTED_EFFECTS],
+    ["rm -rf build", UNVETTED_EFFECTS],
+  ])("%s", (command, expected) => {
+    expect(effects([command]), command).toEqual(expected);
   });
 });
