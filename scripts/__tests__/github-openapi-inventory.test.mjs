@@ -65,6 +65,14 @@ describe("GitHub OpenAPI provenance", () => {
         families.set(family, (families.get(family) ?? 0) + 1);
       }
       expect(Object.fromEntries(families)).toEqual(source.resourceFamilies);
+      for (const route of [
+        "GET /repos/{owner}/{repo}/issues/{issue_number}",
+        "GET /repos/{owner}/{repo}/branches",
+        "GET /repos/{owner}/{repo}/commits",
+        "GET /search/code",
+      ]) {
+        expect(source.connectorRequests, source.id).toHaveProperty([route]);
+      }
       for (const identity of Object.keys(source.connectorRequests)) {
         expect(identity).toMatch(/^GET \//u);
         expect(manifest.operations[identity]).toHaveProperty([source.id]);

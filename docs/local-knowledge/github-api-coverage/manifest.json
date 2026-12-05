@@ -75,6 +75,100 @@
             "type": "string"
           }
         ],
+        "GET /repos/{owner}/{repo}/branches": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "protected",
+            "location": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/commits": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "author",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "committer",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "path",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "sha",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "since",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "until",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "GET /repos/{owner}/{repo}/commits/{ref}/check-runs": [
           {
             "name": "owner",
@@ -218,6 +312,26 @@
             "name": "ref",
             "location": "query",
             "required": false,
+            "type": "string"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/issues/{issue_number}": [
+          {
+            "name": "issue_number",
+            "location": "path",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
             "type": "string"
           }
         ],
@@ -479,6 +593,38 @@
             "location": "query",
             "required": false,
             "type": "integer"
+          }
+        ],
+        "GET /search/code": [
+          {
+            "name": "order",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "q",
+            "location": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "sort",
+            "location": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "GET /search/issues": [
@@ -660,6 +806,100 @@
             "type": "string"
           }
         ],
+        "GET /repos/{owner}/{repo}/branches": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "protected",
+            "location": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/commits": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "author",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "committer",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "path",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "sha",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "since",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "until",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "GET /repos/{owner}/{repo}/commits/{ref}/check-runs": [
           {
             "name": "owner",
@@ -803,6 +1043,26 @@
             "name": "ref",
             "location": "query",
             "required": false,
+            "type": "string"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/issues/{issue_number}": [
+          {
+            "name": "issue_number",
+            "location": "path",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
             "type": "string"
           }
         ],
@@ -1064,6 +1324,38 @@
             "location": "query",
             "required": false,
             "type": "integer"
+          }
+        ],
+        "GET /search/code": [
+          {
+            "name": "order",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "q",
+            "location": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "sort",
+            "location": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "GET /search/issues": [
@@ -1231,6 +1523,100 @@
             "type": "string"
           }
         ],
+        "GET /repos/{owner}/{repo}/branches": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "protected",
+            "location": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/commits": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "author",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "committer",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "path",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "sha",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "since",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "until",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "GET /repos/{owner}/{repo}/commits/{ref}/check-runs": [
           {
             "name": "owner",
@@ -1374,6 +1760,26 @@
             "name": "ref",
             "location": "query",
             "required": false,
+            "type": "string"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/issues/{issue_number}": [
+          {
+            "name": "issue_number",
+            "location": "path",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
             "type": "string"
           }
         ],
@@ -1635,6 +2041,38 @@
             "location": "query",
             "required": false,
             "type": "integer"
+          }
+        ],
+        "GET /search/code": [
+          {
+            "name": "order",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "q",
+            "location": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "sort",
+            "location": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "GET /search/issues": [
@@ -1802,6 +2240,100 @@
             "type": "string"
           }
         ],
+        "GET /repos/{owner}/{repo}/branches": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "protected",
+            "location": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/commits": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "author",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "committer",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "path",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "sha",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "since",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "until",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "GET /repos/{owner}/{repo}/commits/{ref}/check-runs": [
           {
             "name": "owner",
@@ -1945,6 +2477,26 @@
             "name": "ref",
             "location": "query",
             "required": false,
+            "type": "string"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/issues/{issue_number}": [
+          {
+            "name": "issue_number",
+            "location": "path",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
             "type": "string"
           }
         ],
@@ -2206,6 +2758,38 @@
             "location": "query",
             "required": false,
             "type": "integer"
+          }
+        ],
+        "GET /search/code": [
+          {
+            "name": "order",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "q",
+            "location": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "sort",
+            "location": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "GET /search/issues": [
@@ -2373,6 +2957,100 @@
             "type": "string"
           }
         ],
+        "GET /repos/{owner}/{repo}/branches": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "protected",
+            "location": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/commits": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "author",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "committer",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "path",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "sha",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "since",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "until",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "GET /repos/{owner}/{repo}/commits/{ref}/check-runs": [
           {
             "name": "owner",
@@ -2516,6 +3194,26 @@
             "name": "ref",
             "location": "query",
             "required": false,
+            "type": "string"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/issues/{issue_number}": [
+          {
+            "name": "issue_number",
+            "location": "path",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
             "type": "string"
           }
         ],
@@ -2777,6 +3475,38 @@
             "location": "query",
             "required": false,
             "type": "integer"
+          }
+        ],
+        "GET /search/code": [
+          {
+            "name": "order",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "q",
+            "location": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "sort",
+            "location": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "GET /search/issues": [
@@ -2944,6 +3674,100 @@
             "type": "string"
           }
         ],
+        "GET /repos/{owner}/{repo}/branches": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "protected",
+            "location": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/commits": [
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "author",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "committer",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "path",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "sha",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "since",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "until",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "GET /repos/{owner}/{repo}/commits/{ref}/check-runs": [
           {
             "name": "owner",
@@ -3087,6 +3911,26 @@
             "name": "ref",
             "location": "query",
             "required": false,
+            "type": "string"
+          }
+        ],
+        "GET /repos/{owner}/{repo}/issues/{issue_number}": [
+          {
+            "name": "issue_number",
+            "location": "path",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "name": "owner",
+            "location": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "repo",
+            "location": "path",
+            "required": true,
             "type": "string"
           }
         ],
@@ -3348,6 +4192,38 @@
             "location": "query",
             "required": false,
             "type": "integer"
+          }
+        ],
+        "GET /search/code": [
+          {
+            "name": "order",
+            "location": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "per_page",
+            "location": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "q",
+            "location": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "sort",
+            "location": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "GET /search/issues": [

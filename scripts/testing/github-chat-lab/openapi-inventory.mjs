@@ -6,7 +6,7 @@ import { URL, pathToFileURL } from "node:url";
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
 // Review and update this pin after regenerating from the verified upstream descriptions.
-const MANIFEST_SHA256 = "a92c51c159e41e4235791a4e1aad3ccad646767e245e2a58be43870a15b623f5";
+const MANIFEST_SHA256 = "eea2445237280ad35ab2a35a5b72194632d56bb358b62a77f8f5663381f15e67";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
@@ -43,6 +43,10 @@ const CONNECTOR_READS = new Set([
   "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
   "GET /repos/{owner}/{repo}/commits/{ref}/status",
   "GET /search/issues",
+  "GET /search/code",
+  "GET /repos/{owner}/{repo}/issues/{issue_number}",
+  "GET /repos/{owner}/{repo}/branches",
+  "GET /repos/{owner}/{repo}/commits",
 ]);
 
 function digest(value) {
