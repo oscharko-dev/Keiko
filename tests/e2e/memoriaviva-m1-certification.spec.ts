@@ -676,21 +676,27 @@ test("keeps Search and Delete everything visible in a 610 × 430 window with eig
     },
     await workspaceStorageArgs(page, frame),
   );
-  await page.route(/\/api\/memory\?view=personal&status=/u, async (route) => {
-    await route.fulfill({
-      json: {
-        profile: Array.from({ length: 8 }, (_, index) => ({
-          memoryId: `profile-${String(index)}`,
-          text: `Standing preference ${String(index + 1)} for the compact-window fixture.`,
-          pinned: true,
-        })),
-        memories: [],
-        total: 0,
-        limit: 50,
-        offset: 0,
-      },
-    });
-  });
+  await page.route(
+    (url) =>
+      url.pathname === "/api/memory" &&
+      url.searchParams.get("view") === "personal" &&
+      url.searchParams.has("status"),
+    async (route) => {
+      await route.fulfill({
+        json: {
+          profile: Array.from({ length: 8 }, (_, index) => ({
+            memoryId: `profile-${String(index)}`,
+            text: `Standing preference ${String(index + 1)} for the compact-window fixture.`,
+            pinned: true,
+          })),
+          memories: [],
+          total: 0,
+          limit: 50,
+          offset: 0,
+        },
+      });
+    },
+  );
 
   await page.goto("/");
   const shell = page.locator('[data-window-id="compact-memory"]');

@@ -3170,7 +3170,12 @@ describe("desktop chat routes", () => {
       mkdirSync(memoryDir);
       const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
       insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
-      await restartWithDeps(deps(fakeModel("forged memory response"), { memoryVault }));
+      await restartWithDeps(
+        deps(fakeModel("forged memory response"), {
+          memoryVault,
+          memoryDeploymentCeiling: "supervised-coding",
+        }),
+      );
 
       const createRes = await fetch(`${base()}/api/desktop/chats`, {
         method: "POST",
@@ -3190,6 +3195,7 @@ describe("desktop chat routes", () => {
           content: `${statement}: we deploy after the green CI run`,
           memory: {
             enabled: true,
+            mode: "supervised-coding",
             context: {
               userId: "forged-user",
               workspaceId: "/tmp/forged-workspace",
@@ -3204,12 +3210,12 @@ describe("desktop chat routes", () => {
       const body = (await sendRes.json()) as {
         memory?: { actions: { kind: string; proposalId?: string }[] };
       };
-      const proposalId = body.memory?.actions[0]?.proposalId;
-      expect(proposalId).toBeDefined();
-      if (proposalId !== undefined) {
-        const proposal = memoryVault.getMemory(proposalId as MemoryId);
-        expect(proposal?.scope).toEqual({ kind: "project", projectId: projectDir });
-      }
+      const id = body.memory?.actions[0]?.proposalId;
+      if (id === undefined) throw new Error("Project capture did not return a record ID");
+      expect(memoryVault.getMemory(id as MemoryId)).toMatchObject({
+        status: "accepted",
+        scope: { kind: "project", projectId: projectDir },
+      });
       memoryVault.close();
     },
   );
