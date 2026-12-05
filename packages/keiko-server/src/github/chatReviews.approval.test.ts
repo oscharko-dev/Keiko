@@ -604,6 +604,23 @@ it("keeps Full access writes behind the live GitHub write scope", async () => {
   expect(f.request).not.toHaveBeenCalled();
 });
 
+it("renames the requested issue in Full access without opening an approval", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const title = "Synthetic title";
+  const f = fixture("autonomous-delivery", `Rename issue #7 to ‘${title}’.`, consent);
+  f.write.mockResolvedValue(native({ id: 8, number: 7 }));
+  f.request.mockResolvedValue(native({ id: 8, number: 7, title }));
+  const input = { ...ordinaryInput(), arguments: { number: 7, title } };
+  await expect(
+    f.reviews.write?.(input, "exact-title", f.signal, () => true),
+  ).resolves.toMatchObject({
+    data: { outcome: "completed", number: 7 },
+  });
+  expect(f.write).toHaveBeenCalledOnce();
+  expect(f.request).toHaveBeenCalledOnce();
+  expect(consent).not.toHaveBeenCalled();
+});
+
 it.each<GitHubEverydayWriteInput["arguments"]>([
   { number: 7, title: "Different title" },
   { number: 7, state: "closed", labels: [] },

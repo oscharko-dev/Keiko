@@ -52,7 +52,10 @@ async function declineIssue(ctx, title, body) {
   );
 }
 
-export async function issueWalk(ctx, { createOnly = false, expectNoApproval = false } = {}) {
+export async function issueWalk(
+  ctx,
+  { createOnly = false, expectNoApproval = false, rename = false } = {},
+) {
   const { step, native, tag } = ctx;
   const title = "Keiko synthetic everyday issue " + tag;
   const body = "Exercise the GitHub issue card.";
@@ -77,6 +80,7 @@ export async function issueWalk(ctx, { createOnly = false, expectNoApproval = fa
         return owned && observed.body === body;
       },
     );
+    if (rename) await renameIssue(ctx, number, title + " renamed", expectNoApproval);
     if (!createOnly) {
       await readAndComment(ctx, number);
       await updateIssue(ctx, number, title);
@@ -85,6 +89,25 @@ export async function issueWalk(ctx, { createOnly = false, expectNoApproval = fa
     if (number !== undefined)
       await native("/issues/" + String(number), { method: "PATCH", data: { state: "closed" } });
   }
+}
+
+async function renameIssue(ctx, number, title, expectNoApproval) {
+  requireLab(Number.isSafeInteger(number), "created-issue-number-required");
+  const prompt = `Rename issue #${number} to ‘${title}’.`;
+  await ctx.step(
+    "issue-rename",
+    {
+      operation: "github.update-issue",
+      write: true,
+      fields: { number, title },
+      expectNoApproval,
+      prompt,
+    },
+    async (result) => {
+      const observed = await ctx.native("/issues/" + String(number));
+      return result.number === number && observed.number === number && observed.title === title;
+    },
+  );
 }
 
 async function readAndComment(ctx, number) {

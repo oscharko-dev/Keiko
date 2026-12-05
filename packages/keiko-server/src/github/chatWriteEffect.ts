@@ -1,9 +1,39 @@
 import { isDeepStrictEqual } from "node:util";
 import type { GitHubEverydayWriteInput } from "@oscharko-dev/keiko-connectors/github-provider";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 
-const POLITE = /^(?:(?:please|bitte|can you|could you|kannst du) )?/iu;
+const POLITE = /^(?:(?:please|bitte|can you|could you|kannst du) ){0,3}/iu;
 const EXACT_FIELDS = /^apply github operation (github\.[a-z-]+) with (\{.*\})$/isu;
 const CREATE_ISSUE = /^(?:create (?:an? )?issue titled |erstelle (?:ein )?issue mit titel )/iu;
+const QUOTES = [
+  ["'", "'"],
+  ["‘", "’"],
+  ["“", "”"],
+  ["„", "“"],
+  ["`", "`"],
+] as const;
+
+type Operation = GitHubEverydayWriteInput["operation"];
+
+function quoted(value: string): readonly string[] {
+  return [
+    JSON.stringify(value),
+    ...QUOTES.flatMap(([open, close]) =>
+      value.includes(open) || value.includes(close) ? [] : [open + value + close],
+    ),
+  ];
+}
+
+function follows(command: string, prefix: string, values: readonly string[]): boolean {
+  return (
+    command.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase() &&
+    values.includes(command.slice(prefix.length))
+  );
+}
+
+function strings(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((part) => typeof part === "string");
+}
 
 function exactFields(command: string, input: GitHubEverydayWriteInput): boolean {
   const parsed = EXACT_FIELDS.exec(command);
@@ -16,47 +46,237 @@ function exactFields(command: string, input: GitHubEverydayWriteInput): boolean 
   }
 }
 
-function exactIssueCreation(command: string, input: GitHubEverydayWriteInput): boolean {
-  if (input.operation !== "github.create-issue") return false;
-  const { title, body } = input.arguments;
-  if (typeof title !== "string") return false;
-  if (!isDeepStrictEqual(input.arguments, body === undefined ? { title } : { title, body }))
-    return false;
-  const prefix = CREATE_ISSUE.exec(command)?.[0];
-  if (prefix === undefined) return false;
-  const description = command.slice(prefix.length);
-  const quotedTitle = JSON.stringify(title);
-  if (body === undefined) return description === quotedTitle;
-  return (
-    typeof body === "string" &&
-    [" with body ", " und text "].some(
-      (joiner) => description === quotedTitle + joiner + JSON.stringify(body),
-    )
+function titledText(title: string, body: unknown): readonly string[] {
+  if (body === undefined) return quoted(title);
+  if (typeof body !== "string") return [];
+  return quoted(title).flatMap((t) =>
+    quoted(body).flatMap((b) => [t + " with body " + b, t + " und text " + b]),
   );
 }
 
-function exactIssueState(command: string, input: GitHubEverydayWriteInput): boolean {
-  if (input.operation !== "github.update-issue") return false;
-  const { number, state } = input.arguments;
-  if (typeof number !== "number" || !isDeepStrictEqual(input.arguments, { number, state }))
-    return false;
-  const target = `issue #${String(number)}`;
+function exactIssueCreation(command: string, fields: CatalogJsonObject): boolean {
+  const { title, body } = fields;
+  if (typeof title !== "string") return false;
+  if (!isDeepStrictEqual(fields, body === undefined ? { title } : { title, body })) return false;
+  const prefix = CREATE_ISSUE.exec(command)?.[0];
+  return prefix !== undefined && follows(command, prefix, titledText(title, body));
+}
+
+function issueState(command: string, target: string, state: unknown): boolean {
   const text = command.toLowerCase();
-  if (state === "closed") return text === `close ${target}` || text === `schließe ${target}`;
+  if (state === "closed")
+    return [`close ${target}`, `schließe ${target}`, `mach ${target} zu`].includes(text);
   return state === "open" && (text === `reopen ${target}` || text === `öffne ${target} wieder`);
+}
+
+function replaceList(command: string, target: string, field: string, value: unknown): boolean {
+  if (!strings(value)) return false;
+  if (value.length === 0) return command.toLowerCase() === `clear the ${field} on ${target}`;
+  const values = [value.map((name) => JSON.stringify(name)).join(", ")];
+  if (value.every((name) => /^[\w./-]+$/u.test(name))) values.push(value.join(", "));
+  return (
+    follows(command, `replace the ${field} on ${target} with `, values) ||
+    follows(command, `set the ${field} on ${target} to `, values)
+  );
+}
+
+function exactIssueField(command: string, target: string, field: string, value: unknown): boolean {
+  if (field === "state") return issueState(command, target, value);
+  if (field === "milestone") {
+    if (value === null) return command.toLowerCase() === `clear the milestone on ${target}`;
+    return (
+      typeof value === "number" &&
+      follows(command, `set the milestone on ${target} to #`, [String(value)])
+    );
+  }
+  return (
+    (field === "labels" || field === "assignees") && replaceList(command, target, field, value)
+  );
+}
+
+function exactEdit(
+  command: string,
+  target: string,
+  fields: CatalogJsonObject,
+  issue: boolean,
+): boolean {
+  const { number: _number, ...changes } = fields;
+  const entries = Object.entries(changes);
+  if (entries.length !== 1) return false;
+  const entry = entries[0];
+  if (entry === undefined) return false;
+  const [field, value] = entry;
+  if (field === "title" && typeof value === "string")
+    return [`rename ${target} to `, `benenne ${target} um in `].some((prefix) =>
+      follows(command, prefix, quoted(value)),
+    );
+  if (field === "body" && typeof value === "string")
+    return follows(command, `set the description of ${target} to `, quoted(value));
+  return issue
+    ? exactIssueField(command, target.toLowerCase(), field, value)
+    : exactPullBase(command, target, field, value);
+}
+
+function exactPullBase(command: string, target: string, field: string, value: unknown): boolean {
+  return (
+    field === "base" &&
+    typeof value === "string" &&
+    follows(command, `change the base of ${target} to `, [value, ...quoted(value)])
+  );
+}
+
+function numberTargets(number: number): readonly [string, string, string] {
+  return [`issue #${String(number)}`, `PR #${String(number)}`, `pull request #${String(number)}`];
+}
+
+function commentEffect(text: string, fields: CatalogJsonObject): boolean {
+  const { number, body } = fields;
+  if (typeof number !== "number" || typeof body !== "string") return false;
+  return (
+    isDeepStrictEqual(fields, { number, body }) &&
+    numberTargets(number).some((target) => {
+      const prefix = `comment on ${target}: `;
+      const start = text.charAt(prefix.length);
+      const delimited = start === '"' || QUOTES.some(([open]) => start === open);
+      return follows(text, prefix, delimited ? quoted(body) : [body]);
+    })
+  );
+}
+
+function reviewerEffect(
+  command: string,
+  target: string,
+  fields: CatalogJsonObject,
+  remove: boolean,
+): boolean {
+  const { number: _number, reviewers, teamReviewers } = fields;
+  const effect = remove ? "remove reviewer " : "request review from ";
+  const teamEffect = remove ? "remove team reviewers " : "request review from team ";
+  if (strings(reviewers) && reviewers.length > 0 && teamReviewers === undefined)
+    return follows(command, effect, [
+      reviewers.join(", ") + ` on ${target}`,
+      reviewers.map((login) => "@" + login).join(", ") + ` on ${target}`,
+    ]);
+  return (
+    strings(teamReviewers) &&
+    teamReviewers.length > 0 &&
+    reviewers === undefined &&
+    follows(command, teamEffect, [teamReviewers.join(", ") + ` on ${target}`])
+  );
+}
+
+function pullEffect(
+  command: string,
+  operation: Operation,
+  target: string,
+  fields: CatalogJsonObject,
+): boolean {
+  const { number } = fields;
+  if (operation === "github.update-pull-request") return exactEdit(command, target, fields, false);
+  if (operation === "github.mark-ready")
+    return (
+      isDeepStrictEqual(fields, { number }) &&
+      [`mark ${target} ready`, `mark ${target} ready for review`].some(
+        (phrase) => command.toLowerCase() === phrase.toLowerCase(),
+      )
+    );
+  if (operation === "github.request-reviewers" || operation === "github.remove-reviewers")
+    return reviewerEffect(command, target, fields, operation === "github.remove-reviewers");
+  return threadEffect(command, operation, target, fields);
+}
+
+function threadEffect(
+  command: string,
+  operation: Operation,
+  target: string,
+  fields: CatalogJsonObject,
+): boolean {
+  const { number, threadId } = fields;
+  if (typeof threadId !== "string" || !isDeepStrictEqual(fields, { number, threadId }))
+    return false;
+  if (operation !== "github.resolve-thread" && operation !== "github.reopen-thread") return false;
+  const verb = operation === "github.resolve-thread" ? "resolve" : "reopen";
+  return follows(command, `${verb} review thread `, [threadId + ` on ${target}`]);
+}
+
+function exactPullCreation(command: string, fields: CatalogJsonObject): boolean {
+  const { title, body, head, base, draft } = fields;
+  if (typeof title !== "string" || typeof head !== "string" || typeof base !== "string")
+    return false;
+  const expected = {
+    title,
+    head,
+    base,
+    ...(body === undefined ? {} : { body }),
+    ...(draft === undefined ? {} : { draft }),
+  };
+  if (!isDeepStrictEqual(fields, expected)) return false;
+  const kind = draft === true ? "draft " : "";
+  return ["PR", "pull request"].some((noun) =>
+    ["open", "create"].some((verb) =>
+      follows(
+        command,
+        `${verb} a ${kind}${noun} from `,
+        titledText(title, body).map((text) => `${head} into ${base} titled ${text}`),
+      ),
+    ),
+  );
+}
+
+function refEffect(command: string, operation: Operation, fields: CatalogJsonObject): boolean {
+  const { branch, commit } = fields;
+  if (typeof branch !== "string") return false;
+  if (operation === "github.delete-branch")
+    return (
+      isDeepStrictEqual(fields, { branch }) &&
+      follows(command, "delete branch ", [branch, ...quoted(branch)])
+    );
+  return (
+    operation === "github.create-branch" &&
+    typeof commit === "string" &&
+    isDeepStrictEqual(fields, { branch, commit }) &&
+    follows(command, "create branch ", [`${branch} at ${commit}`])
+  );
+}
+
+function proseEffect(command: string, operation: Operation, fields: CatalogJsonObject): boolean {
+  if (operation === "github.create-issue") return exactIssueCreation(command, fields);
+  if (operation === "github.create-pull-request") return exactPullCreation(command, fields);
+  if (operation === "github.create-branch" || operation === "github.delete-branch")
+    return refEffect(command, operation, fields);
+  const { number } = fields;
+  if (typeof number !== "number") return false;
+  const [issue, pr, pull] = numberTargets(number);
+  if (operation === "github.update-issue")
+    return exactIssueEdit(command, fields, [issue, pr, pull]);
+  return [pr, pull].some((target) => pullEffect(command, operation, target, fields));
+}
+
+function exactIssueEdit(
+  command: string,
+  fields: CatalogJsonObject,
+  [issue, ...pulls]: ReturnType<typeof numberTargets>,
+): boolean {
+  if (exactEdit(command, issue, fields, true)) return true;
+  const { number: _number, ...changes } = fields;
+  const keys = Object.keys(changes);
+  const field = keys[0];
+  if (keys.length !== 1 || (field !== "labels" && field !== "assignees")) return false;
+  return pulls.some((target) => replaceList(command, target.toLowerCase(), field, fields[field]));
 }
 
 /** An unconfirmed write must match the person's full request, including every proposed field. */
 export function exactGitHubWriteEffect(text: string, input: GitHubEverydayWriteInput): boolean {
-  const command = text
-    .trim()
-    .replace(POLITE, "")
-    .replace(/[.!?]$/u, "");
-  if (input.arguments.repository !== undefined) return exactFields(command, input);
-  if (input.repository.id !== input.binding.scope.defaultRepositoryId) return false;
-  return (
-    exactIssueState(command, input) ||
-    exactIssueCreation(command, input) ||
-    exactFields(command, input)
-  );
+  const raw = text.trim().replace(POLITE, "");
+  const command = raw.replace(/[.!?]$/u, "");
+  if (exactFields(command, input)) return true;
+  const { operation, repository } = input;
+  const { repository: _selector, ...fields } = input.arguments;
+  const isDefault = repository.id === input.binding.scope.defaultRepositoryId;
+  if (operation === "github.comment-issue") return isDefault && commentEffect(raw, fields);
+  const location = ` in ${repository.owner}/${repository.name}`;
+  const namesRepository = command.toLowerCase().endsWith(location.toLowerCase());
+  if (!namesRepository && !isDefault) return false;
+  const prose = namesRepository ? command.slice(0, -location.length) : command;
+  return proseEffect(prose, operation, fields);
 }

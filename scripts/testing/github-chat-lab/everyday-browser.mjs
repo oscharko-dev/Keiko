@@ -99,11 +99,13 @@ function walkContext(lab, browser, session, signal, cases, record) {
   };
 }
 
+const SMOKE_WALKS = new Set(["smoke", "smoke-rename"]);
+
 function validWalk(group, mode) {
   return (
     MODES.has(mode) &&
-    (mode === "governed-assist" || group === "smoke") &&
-    (group === "all" || group === "smoke" || Object.hasOwn(WALKS, group))
+    (mode === "governed-assist" || SMOKE_WALKS.has(group)) &&
+    (group === "all" || SMOKE_WALKS.has(group) || Object.hasOwn(WALKS, group))
   );
 }
 
@@ -145,10 +147,11 @@ async function main([
         const record = () =>
           privateJson(join(browser.state, "everyday-evidence.json"), receipt(false));
         const ctx = walkContext(verified, browser, session, signal, cases, record);
-        if (group === "smoke")
+        if (SMOKE_WALKS.has(group))
           await issueWalk(ctx, {
             createOnly: true,
             expectNoApproval: mode === "autonomous-delivery",
+            rename: group === "smoke-rename",
           });
         for (const [name, walk] of Object.entries(WALKS))
           if (group === "all" || group === name) await walk(ctx);
