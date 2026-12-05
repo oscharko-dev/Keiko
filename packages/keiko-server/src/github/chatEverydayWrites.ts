@@ -22,7 +22,6 @@ interface Prepared {
   readonly pin?: GitHubMergePin;
 }
 interface ChatWriteSession {
-  readonly configurationDigest: string;
   readonly recordError: (error: unknown) => void;
   readonly text: string;
   readonly journal: GitHubReviewJournal;
@@ -309,19 +308,16 @@ export async function executeChatGitHubWrite(
 ): Promise<ManagedMcpToolResult> {
   const prepared = await prepare(input, session);
   if ("data" in prepared) return prepared;
-  // Normalizing repository and operation prevents a repeat with a different spelling or call ID.
+  // Authorization is checked on the current Pod. A rename or rebind cannot erase a possible native effect.
+  const { repository: _selector, ...fields } = input.arguments;
   const key = sha256Hex(
     canonicalise({
-      scope: session.configurationDigest,
       instance: input.binding.endpoints.restUrl,
       account: input.binding.accountId,
-      target: {
-        operation: input.operation,
-        repository: prepared.confirmation.repository,
-        repositoryId: input.repository.id,
-        ...(prepared.pin ? { merge: prepared.confirmation.merge } : {}),
-      },
-      fields: { ...input.arguments, repository: prepared.confirmation.repository },
+      repositoryId: input.repository.id,
+      operation: input.operation,
+      fields,
+      ...(prepared.pin ? { merge: prepared.confirmation.merge } : {}),
     }),
   );
   const conflict = previousEffect(session, key);

@@ -83,6 +83,7 @@ type ReadPort = GitHubConnectionRuntime["request"];
 type Reviews = ReturnType<typeof createGitHubChatReviews>;
 
 interface ApprovalFixture {
+  readonly options: ChatReviewOptions;
   readonly db: DatabaseSync;
   readonly reviews: Reviews;
   readonly session: ReturnType<Reviews["forInvocation"]>;
@@ -166,7 +167,7 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
   const request = vi.fn<ReadPort>((_connection, query) =>
     Promise.resolve(native(query.kind === "rest" && query.path.endsWith("/reviews") ? [] : PULL)),
   );
-  const reviews = createGitHubChatReviews({
+  const options: ChatReviewOptions = {
     deps: {
       store,
       atlassianActionApprovalRegistry: registry,
@@ -180,10 +181,12 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
     correlationId: "fixture-review",
     current: () => true,
     consent: () => consent,
-  });
+  };
+  const reviews = createGitHubChatReviews(options);
   const signal = new AbortController().signal;
   return {
     db,
+    options,
     reviews,
     session: reviews.forInvocation("fixture-invocation", signal, () => true),
     write,
@@ -750,4 +753,52 @@ it("shows every replacement removal and refuses a newly added label after approv
   } finally {
     decide.resolve(undefined);
   }
+});
+
+it("retains an uncertain native effect across a fresh turn and Pod reconfiguration", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Create an issue", consent);
+  let subject = f.subject;
+  consent.mockImplementation((view) => {
+    f.registry.acceptChatWriteApproval(view.approvalId, subject, f.authority, view, DIGEST);
+    return Promise.resolve();
+  });
+  const input: GitHubEverydayWriteInput = {
+    ...ordinaryInput(),
+    operation: "github.create-issue",
+    arguments: { title: "Synthetic issue" },
+  };
+  f.write.mockRejectedValue(new Error("synthetic disconnect after dispatch"));
+  await expect(f.reviews.write?.(input, "first", f.signal, () => true)).resolves.toMatchObject({
+    data: { reason: "outcome-unknown" },
+  });
+  const { store } = f.options.deps;
+  const pod = { ...POD.pod, generation: POD.pod.generation + 1 };
+  const chat = store.findChatById(subject.chatId);
+  if (!chat) throw new Error("Missing test chat");
+  const liveChat = {
+    ...chat,
+    githubPodBinding: { podId: pod.id, bindingGeneration: 1, connectedAtMs: 1 },
+  };
+  const configurationDigest = githubAuthority.githubChatSubjectDigest(liveChat, pod);
+  if (!configurationDigest) throw new Error("Missing changed Pod digest");
+  expect(configurationDigest).not.toBe(f.subject.configurationDigest);
+  subject = { ...subject, configurationDigest };
+  const turn = store.admitChatTurn("fixture-retry", {
+    ...f.options.message,
+    timestamp: Date.now(),
+  });
+  if (turn.kind !== "admitted") throw new Error("Second turn was not admitted");
+  admitTestAuthority("autonomous-delivery", subject, f.authority);
+  const retry = createGitHubChatReviews({
+    ...f.options,
+    subject,
+    message: turn.userMessage,
+    pod: { ...POD, pod },
+  });
+  await expect(retry.write?.(input, "second", f.signal, () => true)).resolves.toMatchObject({
+    data: { reason: "outcome-unknown" },
+  });
+  expect(f.write).toHaveBeenCalledOnce();
+  expect(consent).toHaveBeenCalledOnce();
 });

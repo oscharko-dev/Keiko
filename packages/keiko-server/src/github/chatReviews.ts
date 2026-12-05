@@ -503,7 +503,6 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
         },
       };
     return executeChatGitHubWrite(input, {
-      configurationDigest: options.subject.configurationDigest,
       recordError: ports.failureLog.record,
       text: options.message.content,
       store,
