@@ -874,15 +874,12 @@ The `publish` job authenticates to the npm registry with [npm Trusted Publishing
   `NODE_AUTH_TOKEN` / `NPM_TOKEN`; `scripts/release-publish.mjs` only writes a registry auth line
   into its temporary `.npmrc` when one of those env vars (or a local `.env`) is actually present,
   so leaving them unset in CI is what lets the npm CLI attempt the OIDC exchange.
-- npm CLI `>= 11.5.1` is required. The workflow pins an exact npm version with
-  `npm install --global npm@<pinned>` right after `actions/setup-node`, where `<pinned>` is the
-  governed `EXPECTED_PACKAGE_MANAGER` constant in `scripts/check-runtime-toolchain.mjs`
-  (`scripts/__tests__/release-workflow-npm-pin.test.mjs` compares the workflow line against
-  that constant, so the two cannot drift; this document deliberately does not restate the
-  number and become a third copy). The approved Node 26 archive already
-  bundles the governed npm version, so the pin is not about clearing that floor: it holds the publish npm at
-  the exact governed version, because a drifted hand-maintained pin is what broke the 0.3.1
-  publish and a tag freezes whatever it captured.
+- npm CLI `>= 11.5.1` is required. The approved Node 26 archive bundles the governed npm version,
+  which satisfies that floor. The job verifies the exact Node and npm pair right after
+  `actions/setup-node` (`node scripts/check-runtime-toolchain.mjs --exact`) and publishes with that
+  bundled npm. No step replaces npm: a registry-served npm would run with the OIDC and signing
+  authority of the job without a repository-owned digest
+  (`scripts/__tests__/release-workflow-npm-pin.test.mjs` refuses such a step; ADR-0130 D2).
 - **The one-time npmjs.com setup is done (issue #3088).** The package's Settings → Trusted
   Publishers page names this repository, the workflow filename `release.yml`, and the `npm-publish`
   environment. It was verified by the v0.3.8 dispatch publish on 2026-08-16: the `Publish to npm`

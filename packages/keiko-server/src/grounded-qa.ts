@@ -4046,7 +4046,7 @@ function finalGroundedMemoryActivity(
   ).length;
   const requestedDisposition = markerCount > 0 ? "included" : "excluded";
   return {
-    ...memorySelectionLogFields(prepared.memory?.result),
+    ...memorySelectionLogFields(body.memory),
     uncitedMemoryContextMarkerCount: markerCount,
     memoryContextDisposition:
       prepared.input.memory?.enabled !== true ? "not-requested" : requestedDisposition,

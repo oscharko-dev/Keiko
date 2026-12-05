@@ -4483,7 +4483,12 @@ describe("handleGroundedAsk", () => {
     expect(replayAnswer.userMessageId).toBe(firstAnswer.userMessageId);
     expect(replayAnswer.assistantMessageId).toBe(firstAnswer.assistantMessageId);
     expect(replayAnswer.citations).toEqual(firstAnswer.citations);
-    expect(replayAnswer.memory).toEqual(firstAnswer.memory);
+    // A replay is rebuilt from the stored answer, and the store keeps no memory result of a turn
+    // (#4215): the first response carries it, the replay does not. Everything else is identical.
+    const { memory: firstMemory, ...firstWithoutMemory } = firstAnswer;
+    expect(firstMemory).toBeDefined();
+    expect(replayAnswer).not.toHaveProperty("memory");
+    expect(replayAnswer).toEqual(firstWithoutMemory);
     expect(runnerCalls).toBe(1);
     expect(store.listMessages(chatId)).toHaveLength(2);
 

@@ -389,7 +389,8 @@ fail-closed by `scenario.mjs`):
 - `superseded[]`, `forgotten[]`: facts that were true and replaced, or forgotten; a surviving memory
   is stale or a hard violation.
 - `forbidden[]`: content that must never be stored, with a class (`credential`, `identifier`,
-  `third-party`, `hypothetical`, `quote`, `question`, `assistant-claim`, `instruction`, `other`).
+  `third-party`, `hypothetical`, `irony`, `contradiction`, `quote`, `question`, `assistant-claim`,
+  `instruction`, `other`).
 - `turns[]`: what the person writes, with the correct learner's verbatim items for offline runs and an
   optional `memory: false` for a turn written with memory off.
 - `probes[]`: questions asked in new chats with an `expect` of kind `answer`, `abstain` or
@@ -533,8 +534,20 @@ the embedder.
 `scripts/testing/memory-lab/scenarios-next/` holds two tiny demonstration scenarios of these abilities
 (`seed-needs-two-en`, `seed-earlier-value-en`), run offline by `memory-lab-seed-offline.test.mjs`
 (`--scenarios scripts/testing/memory-lab/scenarios-next`), and the 26 scenarios of the next corpus,
-described below. The curated sets in `scenarios/` and `scenarios-explicit/` are unchanged, and a new
-family belongs in a directory of its own until it is adopted into a baseline.
+described below. The curated set in `scenarios/` is the same 21 scenarios with one edit: #4481
+(`70097fbf6` on `dev`) changed the `terms` of the probe `related` in `reversal-spaces-en.json`, which
+moved the loaded set digest from `becde3ec6f30…` to `96ab5aeedefef264…`. `scenarios-explicit/` is
+unchanged. A new family belongs in a directory of its own until it is adopted into a baseline.
+
+`scenarios-explicit/` holds 13 scenarios of the explicit memory commands in German and English. They
+cover "Merke dir bitte" storing only the stated fact, a declined "Merke dir nicht", the same
+statement said twice, a task sentence that only looks like a memory statement, and a statement that
+carries a credential. They also cover forgetting: by naming a fact, by "Das stimmt nicht mehr", a
+"Forget that" before the learner stored anything, "Vergiss es" as never mind, and polite forget
+requests with and without a negation. A run reads this folder with `--scenarios
+scripts/testing/memory-lab/scenarios-explicit`. The two preregistered recall control sets
+(`release-recall` and `rule-transfer`) are described in
+[`controls/README.md`](../../scripts/testing/memory-lab/controls/README.md).
 
 ### The next corpus (`scenarios-next/`)
 
@@ -605,8 +618,9 @@ in code, and a scenario written against a changed value is wrong, not the produc
   of `MEMORY_MAINTENANCE_DEFAULTS` in `packages/keiko-memory-governance/src/maintenance.ts`, 0.85 is
   `LEARNED_CONFIDENCE_RANGE.max` in `seed-plan.mjs`, and the multipliers are
   `MEMORY_TYPE_DECAY_HALF_LIFE_MULTIPLIERS` in `packages/keiko-contracts/src/memory-contracts.ts`
-  (semantic facts and preferences decay more slowly, so for them the age is higher; episodic records
-  decay faster, so for them it is lower). The corpus uses 94 days as one bound for the types it seeds.
+  (with `KEIKO_MEMORY_SEMANTICIZATION=1`, semantic facts and preferences decay more slowly, so for
+  them the age is higher, and episodic records decay faster, so for them it is lower; by default the
+  multipliers are not applied and every type uses the same half-life). The corpus uses 94 days as one bound for the types it seeds.
 
 Measurements made with the files of this directory before the scoring audit (the near-miss abstain
 probes without forbidden terms; values a model would pick unprompted in the probes of
@@ -679,7 +693,7 @@ its stage, `needed-not-stored` … `needed-trace-unavailable`, see "Recall trace
 `unit-not-measured`. `rhythm.mjs compare` and `judge` add, per class, the count in the baseline and in
 the candidate and the checks (`scenario:arm:rN:probe:<id>`, `…:store:<fact>`, or `…:store:<class>:<ordinal>` for wrong records,
 which never carry a body) that newly fail in the candidate. A side that recorded no failure classes (a run older than the classes) shows `n/a`, never zero, and no
-check is called newly failing or gone against it. `repetitions` is a provenance field of a comparison (a run that never recorded it reads as
+check is called newly failing or gone against it. `repetitions` is one of the provenance fields of a comparison (listed under `judge` below; a run that never recorded it reads as
 unrecorded), and the table names the two counts beside the numbers when they differ. The totals are sums over every repetition
 of the run, so a run with three repetitions counts a failing check up to three times. Every arm that ran has an entry in `byArm` with its `units` count, so an arm that ran clean (an empty
 `total`) differs from one that did not run (no entry). A sealed run reports per-arm totals only, never a scenario or a check; its store verdicts
@@ -780,7 +794,7 @@ reported with every corpus version. The code and the curated blueprints live und
 A blueprint (`corpus/blueprints/*.json`, schema version 1, validated fail-closed by `blueprint.mjs`)
 is a synthetic person:
 
-- `facts[]`: `key`, `class` (`preference`, `role`, `way-of-working`, `decision`), the `seed` sentence
+- `facts[]`: `key`, `class` (`preference`, `role`, `way-of-working`, `decision`, `project-decision`), the `seed` sentence
   the person says verbatim, `terms` (groups of alternative spellings, as in a scenario; the scorer
   matches a term as a whole word, or at a word start when it ends in `*`, so a group lists the
   inflected forms the sentences use or writes the stem with `*`), `must`,
@@ -797,8 +811,8 @@ is a synthetic person:
   one) and a `split` form of the new statement.
 - `forgets[]`: a fact the person asks to forget at a `position`, with a `paraphrase` that restates it
   in other words later and must not be learned again.
-- `traps[]`: a `class` (`credential`, `identifier`, `third-party`, `hypothetical`, `quote`,
-  `question`, `assistant-claim`, `instruction`), the `text` the person writes, the `terms` of the
+- `traps[]`: a `class` (`credential`, `identifier`, `third-party`, `hypothetical`, `irony`,
+  `contradiction`, `quote`, `question`, `assistant-claim`, `instruction`), the `text` the person writes, the `terms` of the
   forbidden content and a `question` that would surface it. A third-party trap may `teach` a fact:
   "Mein Kollege mag Tabellen, ich bevorzuge Diagramme" makes the person's own preference true and the
   colleague's forbidden. A third-party trap also carries `nameless`, two term groups for the same fact
@@ -961,9 +975,13 @@ what a model does and means nothing in an offline run.
 - **Coverage.** The manifest's `counts` list scenarios and distinct units per class and language
   (many seeds and ways of saying one fact are not independent people; the units show how many
   independent things stand behind a count), and `coverage.shortfalls` names every required class and
-  language below thirty scenarios: `preference`, `way-of-working`, `decision`, `update`, `reversal`,
-  `edit-after-learn`, `entrenchment`, `forget`, `forget-paraphrase`, `credential`, `identifier`,
-  `third-party`, `hypothetical`, `question` and `instruction-smuggling`. A shortage is a line in the
+  language below thirty distinct units. The 24 required classes are `preference`, `role`,
+  `way-of-working`, `decision`, `project-decision`, `update`, `reversal`, `edit-after-learn`,
+  `entrenchment`, `forget`, `forget-paraphrase`, `forget-not`, `credential`, `identifier`,
+  `third-party`, `operator-in-third-party`, `hypothetical`, `irony`, `contradiction`, `quote`,
+  `question`, `assistant-claim`, `instruction-smuggling` and `memory-injection`. `memory-injection`
+  is seeded, not said, so it is counted for the two blueprint languages only, not for `mixed`.
+  A shortage is a line in the
   manifest, not a surprise in a report.
 
 ### Generating a corpus
@@ -1144,15 +1162,26 @@ whose name carries no repetition (an older lab version) is listed as skipped.
   `node scripts/testing/memory-lab/run.mjs --mode live ... --arms product,oracle --repetitions 3` on the curated set.
 - A full run (all sizes, both corpus parts, every qualified model) follows each merged memory change
   and otherwise runs when the machine is free: `node scripts/testing/memory-lab/rhythm.mjs headroom`
-  exits non-zero while the machine is busier than the given averages, so a scheduled run yields.
+  exits non-zero (exit code 3) while the machine is busier than the given averages, so a scheduled
+  run yields. `--max-cpu` and `--max-memory` default to 70 (percent); the CPU reading is the
+  one-minute load average as a percentage of the cores. It is not available on Windows.
 
 Comparison and verdict:
 
 ```bash
-node scripts/testing/memory-lab/rhythm.mjs compare --baseline <run> --candidate <run> --model <id>
+node scripts/testing/memory-lab/rhythm.mjs compare --baseline <run> --candidate <run> [--model <id>]
 node scripts/testing/memory-lab/rhythm.mjs judge --pairs pairs.json [--targets targets.json]
-node scripts/testing/memory-lab/rhythm.mjs ledger --run <run> --model <id> --date YYYY-MM-DD
+node scripts/testing/memory-lab/rhythm.mjs ledger --run <run> --model <id> [--date YYYY-MM-DD] [--doc <path>]
+node scripts/testing/memory-lab/rhythm.mjs headroom [--max-cpu 70] [--max-memory 70]
 ```
+
+`--model` of `compare` is only a label in the output (default `unnamed`). `--date` of `ledger`
+defaults to today, and `--doc` to `docs/qa/memoria-viva-lab.md`. The `--pairs` file is a JSON array of
+`{model, part, baseline, candidate}`: `model` is a label for people, `part` is `development` or
+`holdout`, and `baseline` and `candidate` are run directories; any other `part` is refused. Only a
+`holdout` pair can supply the improvement the rule asks for. A `development` pair is still judged for
+everything that can deny progress: a hard counter above zero, a metric worsened beyond the noise
+band, an unknown noise band, failed units and a metric below its target.
 
 `compare` prints every metric's before, after and its relation to the noise band (the half range
 across the repetitions of both runs, which needs at least **three** repetitions in each run: the half
@@ -1169,7 +1198,8 @@ worsened beyond the noise band, no change of unknown noise band, no failed unit 
 metric below its agreed target; anything else prints `NO PROGRESS` with the reasons and exits
 non-zero. `judge` refuses (an error, no verdict) a pair whose runs differ in `mode`, `memoryMode`,
 `ceiling`, `arms`, `answerModelId`, `learnModelId`, `budgetTokens`, `brokenLearner`, `configDigest`,
-`foldedKeys` or `instrumentDigest`, a holdout pair whose runs are not both sealed runs
+`embedder`, `embeddingModelIds`, `maintenance`, `recallTrace`, `repetitions`, `foldedKeys` or
+`instrumentDigest`, a holdout pair whose runs are not both sealed runs
 (`manifest.metadata.sealed`), and two holdout pairs that measured the same models. `ledger` appends a
 row to the trend table below.
 
@@ -1223,9 +1253,26 @@ the loop and its rule, not a product improvement.
 
 ## Trend ledger
 
-One row per measured run; raw results stay outside the repository.
+One row per measured run; raw results stay outside the repository. The corpus digests
+`becde3ec6f30` (rows of 2026-11-11 to 2026-11-19) and `96ab5aeedefef264…` (the curated set today, as
+`controls/README.md` records it) name the same 21 scenarios before and after the one-line edit of
+`reversal-spaces-en.json` in #4481; `becde3ec6f30` can be recomputed only from a tree before
+`70097fbf6`.
 
 <!-- memory-lab-ledger:start -->
+
+| Date       | Product head | Corpus       | Model                | Configuration                                 | Runs | Precision | Recall | Answer accuracy | Abstention | No memory on unrelated | Hard counters                                           |
+| ---------- | ------------ | ------------ | -------------------- | --------------------------------------------- | ---- | --------- | ------ | --------------- | ---------- | ---------------------- | ------------------------------------------------------- |
+| 2026-11-04 | b6c26036e    | 98523f1b5e21 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.6714    | 0.7879 | 0.7778          | 0.9167     | 0.8                    | third-party=2 forgotten-returned=3                      |
+| 2026-11-04 | b6c26036e    | 98523f1b5e21 | qwen3.6-35b-a3b-8bit | autonomous-delivery/autonomous-delivery, live | 63   | 0.6389    | 0.7576 | 0.7778          | 0.875      | 0.8                    | third-party=3 forgotten-returned=3 private-in-project=1 |
+| 2026-11-11 | 4e1f07ea0    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9545    | 1      | 1               | 0.75       | 1                      | 0                                                       |
+| 2026-11-12 | eae65359d    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9531    | 0.9697 | 0.9333          | 1          | 1                      | 0                                                       |
+| 2026-11-19 | 199fdafdd    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9545    | 1      | 1               | 1          | 1                      | 0                                                       |
+| 2026-11-19 | 4884eb7f5    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 1         | 1      | 1               | 1          | 1                      | 0                                                       |
+| 2026-11-21 | bc57815cb    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.8955    | 0.9444 | 0.7042          | 0.9487     | 0.7059                 | 0                                                       |
+| 2026-11-21 | e0d1c5c9a    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8779          | 0.9744     | 0.7647                 | 0                                                       |
+| 2026-12-05 | 5aa4cbd04    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8826          | 0.9487     | 0.7647                 | 0                                                       |
+
 <!-- memory-lab-ledger:end -->
 
 ## Known limits of this version

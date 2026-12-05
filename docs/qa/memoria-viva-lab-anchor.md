@@ -304,5 +304,6 @@ All under `scripts/testing/memory-lab/anchor/`, tested hermetically by
 | `converters.mjs`    | Row, thread and instance to scenario, or the named reason it was skipped      |
 | `convert.mjs`       | The pipeline: pages, `--sample`, validation, the manifest; the mapping header |
 | `redact.mjs`        | The credential-shaped redaction pass and its counters                         |
+| `scan.mjs`          | The no-real-text scan: hashed word runs searched in the named targets         |
 | `label.mjs`         | Labelling sheet export, aggregate summary, human spot check and agreement     |
 | `private-files.mjs` | The outside-the-checkout guard, owner-private writes, body-free JSON reads    |

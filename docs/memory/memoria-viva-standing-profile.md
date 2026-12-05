@@ -56,7 +56,7 @@ memory budget of the turn; retrieved memories get what is left.
 **Pinning and unpinning.** Pinning puts a fact in the profile. Unpinning takes it out until it is
 pinned again, without forgetting it: the handler sets Keiko's own tag `profile:excluded`
 (`PROFILE_EXCLUDED_MEMORY_TAG`), and pinning lifts it. An edit keeps the tag as it was, and a person
-cannot set it through the tag field. The Memory Center hides it in the detail view, the edit dialog
+cannot set it through the tag field. The MemoriaViva window hides it in the detail view, the edit dialog
 and the list search; lexical recall and the "Vergiss das" target resolver do not read it. A fact
 that was never pinned leaves the profile through forgetting.
 
@@ -197,7 +197,8 @@ supplied unrelated one.
 
 `chat.context.selected` (Chat) and `chat.response.message` (grounded answer) carry the optional
 counts `profileEntryCount`, `profileTokens`, `profileDroppedCount` (entries dropped by the caps),
-`profileRetrievedCount` (profile facts sent with recall instead), `retrievedMemoryCount` and
+`profileRetrievedCount` (profile facts sent with recall instead), `retrievedMemoryCount`,
+`earlierValueCount` (earlier, superseded values the retrieved memories carried to the answer) and
 `belowFloorMemoryCount`, plus `semanticFloor` (the floor in force, a cosine) only when semantic
 scores were used. The wire memory context carries
 `profile {entries, tokens, droppedCount}`, `profileRetrievedCount`, `belowFloorCount` and
