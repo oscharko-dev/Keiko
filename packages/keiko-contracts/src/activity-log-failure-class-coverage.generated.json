@@ -41294,6 +41294,12 @@
               "required": false
             },
             {
+              "name": "scopeMismatchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "trimmed",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -41336,6 +41342,12 @@
               "required": false
             },
             {
+              "name": "scopeMismatchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "trimmed",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -41375,6 +41387,12 @@
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "scopeMismatchCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -41669,6 +41687,12 @@
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "scopeMismatchCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

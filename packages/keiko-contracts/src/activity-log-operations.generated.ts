@@ -35804,6 +35804,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unsupported-enterprise-server",
         ],
       },
+      scopeMismatchCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       hiddenContentCount: {
         type: "integer",
         dataClass: "count",
@@ -36731,6 +36736,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      scopeMismatchCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -36828,6 +36838,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      scopeMismatchCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -36923,6 +36938,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
       trimmed: {
         type: "boolean",
         dataClass: "closed-enum",
+        required: false,
+      },
+      scopeMismatchCount: {
+        type: "integer",
+        dataClass: "count",
         required: false,
       },
     },

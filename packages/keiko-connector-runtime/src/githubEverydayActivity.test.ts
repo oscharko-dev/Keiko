@@ -55,7 +55,7 @@ const context = {
   correlationId: "synthetic-github-op",
   invocationId: "synthetic-github-op",
   signal: new AbortController().signal,
-  beforeEffect: () => true,
+  beforeEffect: (): boolean => true,
 };
 it.each(Object.entries(PROOFS))(
   "persists one body-free failure for %s",
@@ -138,5 +138,23 @@ it("marks an uncertain mutation as unknown using closed evidence", () => {
     outcome: "uncertain",
     completeness: "unknown",
     errorKind: "unknown",
+  });
+});
+
+it("persists the mismatch count without file or repository identities", () => {
+  const write = vi.fn<(event: object) => void>();
+  recordEverydayGitHubRead({ write }, context.correlationId, "github.search-code", {
+    outcome: "refused",
+    reason: "repository-unavailable",
+    scopeMismatchCount: 2,
+    hiddenContentCount: 0,
+    trimmed: false,
+  });
+  const event = write.mock.calls[0]?.[0];
+  if (!event) throw new Error("Missing GitHub search event");
+  expect(JSON.parse(formatActivityLogProofLine(event))).toMatchObject({
+    op: "github.search-code",
+    outcome: "refused",
+    scopeMismatchCount: 2,
   });
 });

@@ -33,6 +33,17 @@ const REASONS = [
   "aborted",
   "internal",
 ] as const;
+const TERMINAL_FIELDS = {
+  outcome: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: true,
+    values: ["completed", "refused", "uncertain"],
+  },
+  reason: { type: "string", dataClass: "closed-enum", required: false, values: REASONS },
+  hiddenContentCount: { type: "integer", dataClass: "count", required: false },
+  trimmed: { type: "boolean", dataClass: "closed-enum", required: false },
+} as const;
 const TERMINAL = {
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -44,17 +55,7 @@ const TERMINAL = {
   analyzerProjection: "timeline",
   failureClasses: ["github-everyday-operation"],
   releaseImpact: "minor",
-  fields: {
-    outcome: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["completed", "refused", "uncertain"],
-    },
-    reason: { type: "string", dataClass: "closed-enum", required: false, values: REASONS },
-    hiddenContentCount: { type: "integer", dataClass: "count", required: false },
-    trimmed: { type: "boolean", dataClass: "closed-enum", required: false },
-  },
+  fields: TERMINAL_FIELDS,
   diagnosticWhen: [{ field: "outcome", values: ["refused", "uncertain"] }],
 } as const;
 const BRANCHES = defineActivityLogOperation({
@@ -127,18 +128,25 @@ const RESOLVE_THREAD = defineActivityLogOperation({
   op: "github.resolve-thread",
   proofIds: ["github.resolve-thread.body-free"],
 });
-const SEARCH_CODE = defineActivityLogOperation({
+const SEARCH_TERMINAL = {
   ...TERMINAL,
+  fields: {
+    ...TERMINAL_FIELDS,
+    scopeMismatchCount: { type: "integer", dataClass: "count", required: false },
+  },
+} as const;
+const SEARCH_CODE = defineActivityLogOperation({
+  ...SEARCH_TERMINAL,
   op: "github.search-code",
   proofIds: ["github.search-code.body-free"],
 });
 const SEARCH_ISSUES = defineActivityLogOperation({
-  ...TERMINAL,
+  ...SEARCH_TERMINAL,
   op: "github.search-issues",
   proofIds: ["github.search-issues.body-free"],
 });
 const SEARCH_PULLS = defineActivityLogOperation({
-  ...TERMINAL,
+  ...SEARCH_TERMINAL,
   op: "github.search-pulls",
   proofIds: ["github.search-pulls.body-free"],
 });

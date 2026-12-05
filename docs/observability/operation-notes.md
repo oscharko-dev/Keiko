@@ -1613,6 +1613,9 @@ credential.
 
 Each Release 2 issue, pull request, reviewer, branch, thread and search operation records its own
 typed `github.*` event when it finishes. Reads include the hidden-content count and trimming flag.
+A rejected search page records `scopeMismatchCount` when result identities fail verification.
+For code search this counts every unverified repository ID on the bounded page. Issue, pull and
+review-queue searches record the first detected unverified hit and stop scheduling validation reads.
 Writes record the result of the confirmed action and independent readback. A refused operation
 records its closed reason. An uncertain write records `outcome-unknown` and unknown completeness.
 The correlation joins the operation to the approval and transport. Arguments, identities, titles,

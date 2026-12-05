@@ -284,6 +284,12 @@ const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.pull-requests": pullItem,
   "github.review-queue": pullItem,
   "github.search-pulls": pullItem,
+  "github.search-code": (row, { budget }) => ({
+    ...projected("name", row.name, undefined, budget, 512),
+    ...pathFact(row.path, budget),
+    ...field("commit", identity(row.sha)),
+    untrusted: true,
+  }),
   "github.issue": issueItem,
   "github.search-issues": issueItem,
   "github.branches": (row, context) => ({

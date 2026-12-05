@@ -478,6 +478,82 @@ describe("GitHub everyday reads", () => {
   );
 });
 
+describe("GitHub code search scope and native limits", () => {
+  it.each(["repo", "org", "user", "owner", "in"])(
+    "refuses caller qualifier %s before the identity probe",
+    async (qualifier) => {
+      const f = fixture();
+      const result = await tool(f, "github.search-code").execute(
+        { query: "example " + qualifier + ":other" },
+        context,
+      );
+      expect(result.data.reason).toBe("invalid-arguments");
+      expect(f.request).not.toHaveBeenCalled();
+    },
+  );
+
+  it("counts foreign hits without returning any content from a mixed search page", async () => {
+    const f = fixture();
+    const rows = [33, 72, 81].map((id) => ({ path: "sample.txt", repository: { id } }));
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: rows }));
+    const result = await tool(f, "github.search-code").execute({ query: "sample" }, context);
+    expect(result.data).toMatchObject({ reason: "repository-unavailable" });
+    expect(result.data).not.toHaveProperty("scopeMismatchCount");
+    expect(result.data).not.toHaveProperty("items");
+    expect(f.activity.recordRead).toHaveBeenLastCalledWith(
+      context.correlationId,
+      "github.search-code",
+      expect.objectContaining({ outcome: "refused", scopeMismatchCount: 2 }),
+    );
+  });
+
+  it("returns only bounded untrusted file facts, withholding native snippets and unexpected fields", async () => {
+    const f = fixture();
+    const path = "p".repeat(900);
+    const upstream = {
+      name: "file.txt",
+      path,
+      sha: SHA,
+      message: "arbitrary response",
+      text_matches: [{ fragment: "raw snippet" }],
+      repository: { id: 33 },
+    };
+    f.request
+      .mockResolvedValueOnce(response(LIVE_IDENTITY))
+      .mockResolvedValueOnce(response({ items: [upstream] }));
+    const result = await tool(f, "github.search-code").execute({ query: "sample" }, context);
+    expect(result.data).toMatchObject({
+      truncated: true,
+      items: [{ name: "file.txt", untrusted: true, commit: SHA }],
+    });
+    expect(JSON.stringify(result.data)).not.toContain("raw snippet");
+    expect(JSON.stringify(result.data)).not.toContain("arbitrary response");
+    expect(JSON.stringify(result.data)).not.toContain(path);
+  });
+
+  it.each([403, 429])(
+    "surfaces search quota HTTP %d and Retry-After without retrying",
+    async (status) => {
+      const f = fixture();
+      f.request.mockResolvedValueOnce(response(LIVE_IDENTITY)).mockResolvedValueOnce({
+        kind: "response",
+        status,
+        headers: new Headers({ "retry-after": "11" }),
+        body: {},
+      });
+      const result = await tool(f, "github.search-code").execute({ query: "sample" }, context);
+      expect(result.data).toMatchObject({
+        outcome: "refused",
+        reason: "secondary-rate-limit",
+        retryAfterSeconds: 11,
+      });
+      expect(f.request).toHaveBeenCalledTimes(2);
+    },
+  );
+});
+
 describe("GitHub search across the active Pod", () => {
   function searchFixture(): ReturnType<typeof fixture> & {
     readonly scope: ReturnType<typeof createGitHubRepositoryScope>;

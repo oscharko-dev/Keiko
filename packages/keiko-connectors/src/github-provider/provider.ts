@@ -134,6 +134,7 @@ type GitHubRequestEffect = (
 ) => Promise<GitHubHttpReadResult>;
 
 interface GitHubReadFacts {
+  readonly scopeMismatchCount?: number;
   readonly hiddenContentCount: number;
   readonly trimmed: boolean;
 }
@@ -376,9 +377,8 @@ async function queueItemRefusal<Context extends ManagedMcpInvocationContext>(
   tool: GitHubReadTool,
 ): Promise<ManagedMcpToolResult | undefined> {
   const { options, binding, repository, context, requestEffect } = read;
-  if (tool === "github.search-code") return codeItemRefusal(item, repository);
   const claim = queueItemClaim(item);
-  if (claim === undefined) return refusal("repository-unavailable");
+  if (claim === undefined) return refusal("repository-unavailable", { scopeMismatchCount: 1 });
   context.signal.throwIfAborted();
   if (!context.beforeEffect()) return refusal("authorization-changed");
   const check = githubPullVerificationRequest(
@@ -392,7 +392,7 @@ async function queueItemRefusal<Context extends ManagedMcpInvocationContext>(
   if (failure !== undefined) return failure;
   return confirmedSearchItem(response, claim.nodeId, tool)
     ? undefined
-    : refusal("repository-unavailable");
+    : refusal("repository-unavailable", { scopeMismatchCount: 1 });
 }
 
 /**
@@ -413,14 +413,18 @@ function confirmedSearchItem(
   );
 }
 
-function codeItemRefusal(
-  item: unknown,
+function codePageRefusal(
+  items: readonly unknown[],
   repository: GitHubRepository,
 ): ManagedMcpToolResult | undefined {
-  const row = gitHubJsonObject(item);
-  return gitHubJsonObject(row?.repository)?.id === repository.id
-    ? undefined
-    : refusal("repository-unavailable");
+  const rows = items.map(gitHubJsonObject);
+  const scopeMismatchCount = rows.filter(
+    (row) => gitHubJsonObject(row?.repository)?.id !== repository.id,
+  ).length;
+  if (scopeMismatchCount > 0) return refusal("repository-unavailable", { scopeMismatchCount });
+  return rows.some((row) => typeof row?.path !== "string" || row.path.length === 0)
+    ? refusal("github-response-unavailable")
+    : undefined;
 }
 
 async function queueRefusal<Context extends ManagedMcpInvocationContext>(
@@ -434,6 +438,7 @@ async function queueRefusal<Context extends ManagedMcpInvocationContext>(
   if (items === undefined) return refusal("github-response-unavailable");
   // A page larger than the one asked for is not an answer to this request: nothing is dispatched.
   if (items.length > GITHUB_READ_PAGE_SIZE) return refusal("github-response-unavailable");
+  if (tool === "github.search-code") return codePageRefusal(items, read.repository);
   const state: { next: number; refused: ManagedMcpToolResult | undefined } = {
     next: 0,
     refused: undefined,
@@ -598,8 +603,9 @@ async function execute<Context extends ManagedMcpInvocationContext>(
 }
 
 function observeResult(result: ManagedMcpToolResult): GitHubReadObservation {
-  const { hiddenContentCount, truncated, reason } = result.data;
+  const { hiddenContentCount, truncated, reason, scopeMismatchCount } = result.data;
   const facts = {
+    ...(typeof scopeMismatchCount === "number" ? { scopeMismatchCount } : {}),
     hiddenContentCount: typeof hiddenContentCount === "number" ? hiddenContentCount : 0,
     trimmed: truncated === true,
   };
@@ -627,7 +633,8 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
   try {
     const result = await run(requestEffect);
     observation = observeResult(result);
-    return { ...result, data: { ...result.data, operation } };
+    const { scopeMismatchCount: _observed, ...data } = result.data;
+    return { ...result, data: { ...data, operation } };
   } catch (error) {
     if (error instanceof GitHubConnectionStorageError) thrownReason = "storage-unavailable";
     throw error;

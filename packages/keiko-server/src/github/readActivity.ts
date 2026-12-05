@@ -84,6 +84,7 @@ const GITHUB_READ = defineActivityLogOperation({
         "unsupported-enterprise-server",
       ],
     },
+    scopeMismatchCount: { type: "integer", dataClass: "count", required: false },
     hiddenContentCount: { type: "integer", dataClass: "count", required: true },
     trimmed: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
