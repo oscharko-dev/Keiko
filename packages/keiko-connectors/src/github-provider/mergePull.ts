@@ -80,17 +80,45 @@ function sameTarget(left: GitHubMergePin, right: GitHubMergePin): boolean {
   );
 }
 
+function targetBaseMatches(pin: GitHubMergePin, base: ReturnType<typeof object>): boolean {
+  return base?.ref === pin.baseRef && object(base.repo)?.id === pin.repositoryId;
+}
+
+function targetHeadMatches(pin: GitHubMergePin, pull: ReturnType<typeof object>): boolean {
+  return pull?.number === pin.number && object(pull.head)?.sha === pin.head;
+}
+
+async function checkApprovedTarget(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  pin: GitHubMergePin,
+): Promise<GitHubReadRefusal | undefined> {
+  const result = gitHubReviewReadReply(
+    await read(githubPullVerificationRequest(repository, pin.number)),
+  );
+  if ("reason" in result) return result.reason;
+  const pull = object(result.body);
+  const base = object(pull?.base);
+  if (
+    !targetHeadMatches(pin, pull) ||
+    !targetBaseMatches(pin, base) ||
+    pull?.state !== "open" ||
+    pull.merged !== false ||
+    base?.sha !== pin.base
+  )
+    return "pull-request-changed";
+  return undefined;
+}
+
 function readbackMatches(pin: GitHubMergePin, commit: string, body: unknown): boolean {
   const pull = object(body);
   if (!pull) return false;
   const base = object(pull.base);
   return (
-    pull.number === pin.number &&
+    targetHeadMatches(pin, pull) &&
+    targetBaseMatches(pin, base) &&
     pull.merged === true &&
-    object(pull.head)?.sha === pin.head &&
-    pull.merge_commit_sha === commit &&
-    base?.ref === pin.baseRef &&
-    object(base.repo)?.id === pin.repositoryId
+    pull.merge_commit_sha === commit
   );
 }
 
@@ -158,5 +186,8 @@ export async function executeGitHubMerge(
     return { outcome: "refused", reason: "merge-blocked", readiness: preview.readiness };
   const repository = resolveGitHubRepository(binding.scope, args.repository);
   if (!repository || !ports.current()) return { outcome: "refused", reason: "approval-stale" };
+  const changed = await checkApprovedTarget(ports.read, repository, pin);
+  if (changed !== undefined) return { outcome: "refused", reason: changed };
+  if (!ports.current()) return { outcome: "refused", reason: "approval-stale" };
   return submit(ports, pin, repository);
 }

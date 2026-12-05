@@ -74,8 +74,12 @@ function fixture(): Fixture {
       base: { ref: "main", repo: { id: 8 } },
     },
   };
+  let submitted = false;
   const read = vi.fn<GitHubReviewSubmitPorts["read"]>((request) => {
-    if (request.kind === "merge-readiness") return response(state.graph);
+    if (request.kind === "merge-readiness") {
+      submitted = false;
+      return response(state.graph);
+    }
     if (request.kind !== "rest") throw new Error("Unexpected request");
     if (request.path === "/repositories/8")
       return response({ id: 8, full_name: "team/product", node_id: "R_8" });
@@ -86,10 +90,24 @@ function fixture(): Fixture {
         commit: { sha: pull.baseRefOid },
       });
     if (request.path === "/repositories/8/rules/branches/main") return response(state.rules);
-    if (request.path === "/repositories/8/pulls/2") return response(state.readback);
+    if (request.path === "/repositories/8/pulls/2")
+      return response(
+        submitted
+          ? state.readback
+          : {
+              number: pull.number,
+              state: "open",
+              merged: false,
+              head: { sha: pull.headRefOid },
+              base: { ref: pull.baseRefName, sha: pull.baseRefOid, repo: { id: repo.databaseId } },
+            },
+      );
     throw new Error("Unexpected merge read");
   });
-  const write = vi.fn<GitHubReviewSubmitPorts["write"]>(() => response(state.receipt));
+  const write = vi.fn<GitHubReviewSubmitPorts["write"]>(() => {
+    submitted = true;
+    return response(state.receipt);
+  });
   return { pull, page, state, ports: { read, write, current: (): boolean => true } };
 }
 
@@ -294,4 +312,24 @@ it("uses the journal's native proof for cancellation and rejects only a complete
     outcome: "unknown",
     reason: "outcome-unknown",
   });
+});
+it("checks the open PR's exact base and head again at the last pre-dispatch read", async () => {
+  const { ports } = fixture();
+  const preview = await previewGitHubMerge(BINDING, ARGS, ports.read);
+  if ("reason" in preview) throw new Error(preview.reason);
+  const read: GitHubReviewSubmitPorts["read"] = (request) =>
+    request.kind === "rest" && request.path === "/repositories/8/pulls/2"
+      ? response({
+          number: 2,
+          state: "open",
+          merged: false,
+          head: { sha: HEAD },
+          base: { ref: "main", sha: COMMIT, repo: { id: 8 } },
+        })
+      : ports.read(request);
+  expect(await executeGitHubMerge(BINDING, ARGS, preview.pin, { ...ports, read })).toMatchObject({
+    outcome: "refused",
+    reason: "pull-request-changed",
+  });
+  expect(ports.write).not.toHaveBeenCalled();
 });
