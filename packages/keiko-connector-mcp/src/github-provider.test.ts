@@ -97,10 +97,12 @@ function fixtureRemote(onRead?: ObserveRead): {
   readonly fetchImpl: typeof fetch;
   readonly remoteReads: readonly string[];
   readonly deliveries: readonly object[];
+  readonly loseNextWriteResponse: () => void;
 } {
   const remoteReads: string[] = [];
   const deliveries: object[] = [];
   let review: unknown;
+  let loseWriteResponse = false;
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -112,6 +114,10 @@ function fixtureRemote(onRead?: ObserveRead): {
       const body = (await request.json()) as { readonly body: string };
       deliveries.push(body);
       review = { id: 42, user: { id: 15 }, commit_id: HEAD, state: "COMMENTED", body: body.body };
+      if (loseWriteResponse) {
+        loseWriteResponse = false;
+        throw new TypeError("Synthetic lost GitHub response");
+      }
       return Response.json(review);
     }
     remoteReads.push(path);
@@ -121,7 +127,14 @@ function fixtureRemote(onRead?: ObserveRead): {
     if (path.endsWith("/reviews")) return Response.json(review === undefined ? [] : [review]);
     return Response.json(fixtureBody(path));
   });
-  return { fetchImpl, remoteReads, deliveries };
+  return {
+    fetchImpl,
+    remoteReads,
+    deliveries,
+    loseNextWriteResponse: (): void => {
+      loseWriteResponse = true;
+    },
+  };
 }
 
 function call(confirm: ConnectorMcpInvocation["confirm"]): ConnectorMcpInvocation {
@@ -160,17 +173,19 @@ function fixture(
 ): {
   readonly compose: () => Promise<ConnectorApplication>;
   readonly fixtureRemote: ReturnType<typeof fixtureRemote>;
+  readonly restart: () => void;
   readonly close: () => void;
 } {
   const path = mkdtempSync(join(realpathSync(tmpdir()), "keiko-standalone-ghe-"));
-  const state = openConnectorState(join(path, "state"), "github");
+  const stateDirectory = join(path, "state");
+  let state = openConnectorState(stateDirectory, "github");
   const credential = { resolve: (): string => "synthetic-github-pat", assertNoCredential: vi.fn() };
   const config = gitHubConfig(
     {
       url: "https://github.com",
       repositories,
       defaultRepositoryId: REPO.id,
-      stateDirectory: join(path, "state"),
+      stateDirectory,
       credential: { kind: "environment", name: "SYN_GITHUB_PAT" },
       profile: writesEnabled ? "write" : "review",
       writesEnabled,
@@ -181,6 +196,10 @@ function fixture(
   return {
     compose: () => composeGitHub(config, { state, credential }, remote.fetchImpl),
     fixtureRemote: remote,
+    restart: (): void => {
+      state.close();
+      state = openConnectorState(stateDirectory, "github");
+    },
     close: (): void => {
       state.close();
       rmSync(path, { recursive: true, force: true });
@@ -577,6 +596,42 @@ it("requires confirmation of the exact assembled review and returns its native r
     expect(f.fixtureRemote.deliveries).toEqual([
       { body, commit_id: HEAD, event: "COMMENT", comments: [] },
     ]);
+  } finally {
+    f.close();
+  }
+});
+
+it("keeps a GitHub review with a lost response uncertain across a SQLite restart", async () => {
+  const f = fixture(true);
+  const confirm = vi.fn<ConnectorMcpInvocation["confirm"]>(() =>
+    Promise.resolve({ decision: "accepted", current: () => true, consume: () => true }),
+  );
+  try {
+    const app = await f.compose();
+    const draft = await operation(
+      app,
+      "keiko.github.stage.review",
+      { number: 2, summary: "Synthetic review", template: "Team Review" },
+      call(noConfirmation),
+    );
+    expect(draft).toMatchObject({ outcome: "staged", head: HEAD });
+    const { digest, draftId } = draft;
+    if (typeof digest !== "string" || typeof draftId !== "string")
+      throw new Error("The shared review workflow did not produce the staged draft");
+    const request = { draftId, digest, event: "COMMENT" };
+    const publish = (application: ConnectorApplication): Promise<CatalogJsonObject> =>
+      operation(application, "keiko.github.submit.review", request, call(confirm), "write");
+
+    f.fixtureRemote.loseNextWriteResponse();
+    expect(await publish(app)).toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+    f.restart();
+    expect(await publish(await f.compose())).toMatchObject({
+      outcome: "refused",
+      reason: "outcome-unknown",
+      matchingEffectObserved: true,
+    });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(f.fixtureRemote.deliveries).toHaveLength(1);
   } finally {
     f.close();
   }

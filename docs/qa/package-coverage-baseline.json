@@ -31,14 +31,14 @@
     },
     "keiko-connector-mcp": {
       "files": 19,
-      "uncoveredFiles": 3,
-      "uncoveredLines": 118,
-      "totalLines": 595,
+      "uncoveredFiles": 2,
+      "uncoveredLines": 68,
+      "totalLines": 779,
       "coverage": {
-        "lines": 80.17,
-        "statements": 78.24,
-        "branches": 70.42,
-        "functions": 82.95
+        "lines": 91.27,
+        "statements": 89.49,
+        "branches": 81.68,
+        "functions": 90.05
       }
     },
     "keiko-connector-runtime": {
@@ -152,13 +152,13 @@
     "keiko-mcp": {
       "files": 19,
       "uncoveredFiles": 0,
-      "uncoveredLines": 33,
-      "totalLines": 904,
+      "uncoveredLines": 37,
+      "totalLines": 1180,
       "coverage": {
-        "lines": 96.35,
-        "statements": 92.48,
-        "branches": 88.15,
-        "functions": 95.93
+        "lines": 96.86,
+        "statements": 92.67,
+        "branches": 87.49,
+        "functions": 96.07
       }
     },
     "keiko-memory-capture": {
