@@ -1658,6 +1658,43 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(JSON.stringify(memoryEvents)).not.toContain(rememberedFact);
   });
 
+  it("records project memory use once and keeps a withdrawn native prompt context withdrawn", async () => {
+    const captured = captureActivityLog();
+    const recordUse = vi.fn();
+    const rememberedFact = "Prefer the blue inventory badges.";
+    let enabled = true;
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      projectMemory: {
+        isEnabled: () => enabled,
+        getContextForRun: () =>
+          Promise.resolve({
+            text: rememberedFact,
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse,
+          }),
+      },
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    const context = f.taskDispatcher.dispatch.mock.calls[0]?.[0].initialContext;
+    expect(resolveCodingRuntimeInitialContext(context)).toContain(rememberedFact);
+    expect(resolveCodingRuntimeInitialContext(context)).toContain(rememberedFact);
+    expect(recordUse).toHaveBeenCalledOnce();
+
+    enabled = false;
+    expect(resolveCodingRuntimeInitialContext(context)).toBeUndefined();
+    enabled = true;
+    expect(resolveCodingRuntimeInitialContext(context)).toBeUndefined();
+    const decisions = captured.records.filter(
+      (record) => record.op === "coding-runtime.project-memory.context",
+    );
+    expect(decisions.map((record) => record.extra)).toMatchObject([
+      { outcome: "included", includedMemoryCount: 1 },
+      { outcome: "disabled", includedMemoryCount: 0 },
+    ]);
+  });
+
   it("keeps the initial turn available when project memory use cannot be recorded", async () => {
     const captured = captureActivityLog();
     const capturedDiag = captureDiagnostics();

@@ -616,8 +616,11 @@ function storedTurnPrompt(
   path: string,
   body: string,
 ): Promise<Response> {
-  const acknowledgement = runControl.promptAcknowledgement?.() ?? "deliver";
+  const acknowledgement = runControl.promptAcknowledgement?.(body) ?? "deliver";
   if (acknowledgement === "refuse") return Promise.resolve(new Response("", { status: 400 }));
+  if (acknowledgement === "unavailable") {
+    return Promise.resolve(new Response("", { status: 503 }));
+  }
   const receipt = promptReceipt(path, body);
   const stored = runControl.promptBodies.some(
     (held) => receipt.id !== undefined && promptReceipt(path, held).id === receipt.id,
@@ -855,11 +858,12 @@ interface StartBridgeControl {
     readonly promptBodies: string[];
     /**
      * How the producer answers each turn prompt: `deliver` (the default) stores it and returns its
-     * receipt, `lose` stores it and then loses the reply, `refuse` answers 400 and stores nothing. A
-     * prompt whose id is already stored is answered with its receipt and not stored twice, as the
-     * pinned producer deduplicates a resent input.
+     * receipt, `lose` stores it and then loses the reply, and `refuse` and `unavailable` answer
+     * 400 and 503 without storing. The pinned producer keeps a single input for each id.
      */
-    readonly promptAcknowledgement?: () => "deliver" | "lose" | "refuse";
+    readonly promptAcknowledgement?: (
+      body: string,
+    ) => "deliver" | "lose" | "refuse" | "unavailable";
     /** Each `POST /api/session/{id}/agent`, with how many prompts had been posted before it. */
     readonly agentRequests?: {
       readonly path: string;
@@ -9763,6 +9767,57 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
   function failureStages(diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][]): string[] {
     return diagnostics.map((record) => /^stage=([a-z-]+):/u.exec(record.code ?? "")?.[1] ?? "");
   }
+
+  it.each([
+    { fault: "a 503 before acceptance", acknowledgement: "unavailable", initiallyStored: 0 },
+    {
+      fault: "a lost acknowledgement after acceptance",
+      acknowledgement: "lose",
+      initiallyStored: 1,
+    },
+  ] as const)("withdraws project memory on retry after $fault", async (scenario) => {
+    const promptBodies: string[] = [];
+    const attemptedBodies: string[] = [];
+    const instructions = "Check inventory changes before delivery.";
+    const rememberedFact = "Prefer the blue inventory badges.";
+    const task = "Check the inventory";
+    let enabled = true;
+    let storedAtSwitch: number | undefined;
+    const context = (): string => (enabled ? `${instructions}\n\n${rememberedFact}` : instructions);
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      runControl: {
+        promptBodies,
+        abortSessions: [],
+        statusResponses: [{}],
+        promptAcknowledgement: (body) => {
+          attemptedBodies.push(body);
+          if (attemptedBodies.length !== 1) return "deliver";
+          queueMicrotask(() => {
+            storedAtSwitch = promptBodies.length;
+            enabled = false;
+          });
+          return scenario.acknowledgement;
+        },
+      },
+    });
+    try {
+      await expect(fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, task, context)).resolves.toBe(
+        true,
+      );
+      expect(storedAtSwitch).toBe(scenario.initiallyStored);
+      expect(attemptedBodies).toHaveLength(2);
+      const [initialBody, retryBody] = attemptedBodies;
+      expect(initialBody).toContain(rememberedFact);
+      expect(retryBody).not.toContain(rememberedFact);
+      expect(retryBody).toContain(instructions);
+      const [first, retry] = parsedBodies(attemptedBodies) as { readonly id: string }[];
+      expect(first?.id).toMatch(NATIVE_MESSAGE_ID);
+      expect(retry?.id).toBe(first?.id);
+      expect(promptBodies).toEqual([scenario.initiallyStored === 1 ? initialBody : retryBody]);
+    } finally {
+      await fixture.stop();
+    }
+  });
 
   it("resends a prompt whose acknowledgement was lost once, under the same id, and runs the turn", async () => {
     const { control, promptBodies, diagnostics, posts } = acknowledgementControl(["lose"]);

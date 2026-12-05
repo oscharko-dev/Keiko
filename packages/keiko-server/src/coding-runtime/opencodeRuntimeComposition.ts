@@ -1649,6 +1649,26 @@ function turnPromptInputs(
   };
 }
 
+function sendTurnPrompt(
+  run: ReadyRun,
+  text: string,
+  initialContext: string | undefined,
+  inputs: OpenCodeV2PromptInputs,
+): Promise<void> {
+  return run.client.prompt(
+    run.sessionId,
+    initialContext === undefined ? text : `${initialContext}${PROMPT_CONTEXT_SEPARATOR}${text}`,
+    undefined,
+    initialContext === undefined
+      ? undefined
+      : {
+          displayText: text,
+          hiddenContextSha256: createHash("sha256").update(initialContext).digest("hex"),
+        },
+    inputs,
+  );
+}
+
 async function postTurnPrompt(
   run: ReadyRun,
   text: string,
@@ -1669,34 +1689,30 @@ async function postTurnPrompt(
     return postTurnCommand(run, inputs.command.name, text, inputs, diagnostics, activityLog);
   }
   if (!reserveTurnInputs(run, inputs, activityLog)) return false;
-  // One id for the turn's input: a resend after a lost acknowledgement is the same input, never a
-  // second one, so a lost reply does not end a turn the runtime already started (#3897 review).
+  // Keep the id across a lost acknowledgement so a resend can recover the producer's receipt.
+  // Live context can be withdrawn before the resend without creating a second input.
   const id = mintTurnMessageId();
   bindNativeMcpHumanTurn(mcpMutations, run, { messageId: id, text, origin });
-  const initialContext = resolveCodingRuntimeInitialContext(preparedContext);
-  let attempts = 0;
+  const attempts = { count: 0, contextInEveryAttempt: true };
   const post = (): Promise<void> => {
-    attempts += 1;
-    return run.client.prompt(
-      run.sessionId,
-      initialContext === undefined ? text : `${initialContext}${PROMPT_CONTEXT_SEPARATOR}${text}`,
-      undefined,
-      initialContext === undefined
-        ? undefined
-        : {
-            displayText: text,
-            hiddenContextSha256: createHash("sha256").update(initialContext).digest("hex"),
-          },
+    attempts.count += 1;
+    const initialContext = resolveCodingRuntimeInitialContext(preparedContext);
+    attempts.contextInEveryAttempt &&= initialContext !== undefined;
+    return sendTurnPrompt(
+      run,
+      text,
+      initialContext,
       turnPromptInputs(id, inputs, initialContext, origin),
     );
   };
   try {
     await postOnceMore(post, diagnostics, run);
-    if (initialContext !== undefined) recordContextPresentation(activityLog, run.runId);
+    // Either send could own the receipt after a retry. Record presentation when both carried it.
+    if (attempts.contextInEveryAttempt) recordContextPresentation(activityLog, run.runId);
     if (inputs !== undefined) acceptPromptInputs(activityLog, run, inputs);
     return run.ready;
   } catch (error) {
-    releaseUnsentTurnInputs(run, inputs, attempts, error);
+    releaseUnsentTurnInputs(run, inputs, attempts.count, error);
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     run.runtimeAdapter.cancelTurn();
     return false;

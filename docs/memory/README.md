@@ -291,7 +291,9 @@ tombstones. The operator can inspect the resolved state and its deciding switch 
 
 Coding Workbench checks the switch again before sending its initial prompt to the native runtime.
 If the person switches memory off while the run is preparing, the prompt keeps its repository
-instructions and drops the prepared project memory. The Activity Log records the final disposition.
+instructions and drops the prepared project memory. OpenCode also checks the switch before resending
+a prompt after a lost reply. It keeps the original message ID, so a producer that already accepted
+the first prompt returns its receipt. The Activity Log records memory admission and withdrawal.
 
 | Variable                                            | Effect                                                                                                               | Default                                            |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |

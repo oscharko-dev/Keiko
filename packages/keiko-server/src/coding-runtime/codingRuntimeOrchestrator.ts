@@ -5233,13 +5233,9 @@ export class CodingRuntimeOrchestrator {
       return composeCodingRuntimeInitialContext([repositoryInstructions, ...otherParts]);
     }
     // Both native adapters can await readiness again. Decide at their prompt send boundary.
+    const projectMemory = this.projectMemoryForNativePrompt(runId, memoryContext);
     return (): string | undefined =>
-      composeCodingRuntimeInitialContext([
-        repositoryInstructions,
-        issue,
-        this.projectMemoryAtDispatch(runId, memoryContext),
-        history,
-      ]);
+      composeCodingRuntimeInitialContext([repositoryInstructions, issue, projectMemory(), history]);
   }
 
   private historyInitialContext(runId: string): string | undefined {
@@ -5307,22 +5303,32 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
-  private projectMemoryAtDispatch(
+  private projectMemoryForNativePrompt(
     runId: string,
     context: PreparedProjectMemory,
-  ): string | undefined {
-    if (this.deps.projectMemory?.isEnabled?.() === false) {
-      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
-      return undefined;
-    }
-    try {
-      context.recordUse();
-      return context.text;
-    } catch (error) {
-      recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
-      recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
-      return undefined;
-    }
+  ): () => string | undefined {
+    let withdrawn = false;
+    let recorded = false;
+    return (): string | undefined => {
+      // A retry can withdraw memory from this input. It cannot grant it back or audit use twice.
+      if (withdrawn) return undefined;
+      if (this.deps.projectMemory?.isEnabled?.() === false) {
+        withdrawn = true;
+        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
+        return undefined;
+      }
+      if (recorded) return context.text;
+      try {
+        context.recordUse();
+        recorded = true;
+        return context.text;
+      } catch (error) {
+        withdrawn = true;
+        recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+        return undefined;
+      }
+    };
   }
 
   private async resolveLaunch(
