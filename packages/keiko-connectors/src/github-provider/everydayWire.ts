@@ -160,11 +160,12 @@ function branchWrite(
   root: string,
   args: CatalogJsonObject,
 ): GitHubWriteWire | undefined {
-  if (!gitHubBranchName(args.branch)) return undefined;
+  const branch = args.branch;
+  if (typeof branch !== "string" || !gitHubBranchName(branch)) return undefined;
   if (tool === "github.delete-branch")
-    return { method: "DELETE", path: root + "/git/refs/heads/" + branchRefPath(args.branch) };
+    return { method: "DELETE", path: root + "/git/refs/heads/" + branchRefPath(branch) };
   return typeof args.commit === "string" && /^[a-f0-9]{40}$/u.test(args.commit)
-    ? jsonWrite("POST", root + "/git/refs", { ref: "refs/heads/" + args.branch, sha: args.commit })
+    ? jsonWrite("POST", root + "/git/refs", { ref: "refs/heads/" + branch, sha: args.commit })
     : undefined;
 }
 
