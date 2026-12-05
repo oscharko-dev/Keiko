@@ -84,6 +84,60 @@ it("binds every explicit English and German merge request to its repository, num
   expect(positives).toBe(runs);
   expect(negatives).toBe(3 * runs);
 });
+it("rejects negated, hypothetical, conflicting and compound merge requests for the exact target", async () => {
+  const name = "non-command text cannot authorize the corresponding merge";
+  let accepted = 0,
+    rejected = 0;
+  await checkProperty({
+    name,
+    generate: (r) => ({
+      number: r.integer(1, 100000),
+      strategy: r.pick(["squash", "rebase"]),
+      whereFirst: r.chance(0.5),
+    }),
+    property: ({ number, strategy, whereFirst }) => {
+      const expected = merge(number, strategy, repositories[0]);
+      const alternate = strategy === "squash" ? "rebase" : "squash";
+      const location = "in team/first";
+      const how = "using " + strategy;
+      for (const reference of [
+        "PR #" + String(number),
+        "team/first#" + String(number),
+        endpoints.webUrl + "/team/first/pull/" + String(number),
+      ]) {
+        const bare = "merge " + reference;
+        const full = bare + " " + (whereFirst ? location + " " + how : how + " " + location);
+        for (const valid of [bare, bare + " " + location, bare + " " + how, full]) {
+          expect(permitted(valid, expected)).toBe(true);
+          accepted++;
+          for (const bad of [
+            "Don't " + valid,
+            "Should I " + valid + "?",
+            "If I " + valid,
+            valid + "? not yet",
+          ]) {
+            expect(permitted(bad, expected), bad).toBe(false);
+            rejected++;
+          }
+        }
+        for (const bad of [
+          bare + " " + location + " " + location,
+          bare + " " + location + " and other/second",
+          bare + " " + how + " " + how,
+          bare + " " + how + " and " + alternate,
+          strategy + " " + bare + " using " + alternate,
+          full + " and delete the branch",
+        ]) {
+          expect(permitted(bad, expected), bad).toBe(false);
+          rejected++;
+        }
+      }
+    },
+  });
+  const runs = propertySettings({ name }).runs;
+  expect(accepted).toBe(12 * runs);
+  expect(rejected).toBe(66 * runs);
+});
 it("refuses an ambiguous same-number mutation whichever allowed repository the model selects", async () => {
   const name = "ambiguous repository-number pairs never authorize one write";
   let refused = 0;

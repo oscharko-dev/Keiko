@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import { explicitPull } from "./chatTurn.js";
+import type { ResolvedGitHubPod } from "./podRuntime.js";
 import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   checkProperty,
@@ -9,12 +12,26 @@ import {
 } from "../../../../tests/support/property-testing.js";
 import { planJiraPullLink } from "./jiraPullLink.js";
 const scope = createGitHubRepositoryScope([{ id: 1, owner: "team", name: "first" }], 1, 1);
+const endpoints = githubConnectionEndpoints("https://github.com");
+if (!endpoints) throw new Error("Missing GitHub target");
+const pod = {
+  binding: { endpoints },
+  pod: {
+    repositories: [
+      { id: 1, owner: "team", name: "first" },
+      { id: 2, owner: "other", name: "second" },
+    ],
+  },
+} as unknown as ResolvedGitHubPod;
 const base = {
   jiraBase: "https://jira.example.invalid",
-  githubBase: "https://github.example.invalid",
+  githubBase: endpoints.webUrl,
   scope,
   retained: false,
 };
+function planFromMessage(text: string): ReturnType<typeof planJiraPullLink> {
+  return planJiraPullLink({ ...base, text, target: explicitPull(text, pod) });
+}
 it("plans a reciprocal link only for one in-scope pull and one Jira key", async () => {
   const name = "reciprocal links bind a single Jira issue and GitHub pull";
   let exact = 0,
@@ -28,9 +45,8 @@ it("plans a reciprocal link only for one in-scope pull and one Jira key", async 
     }),
     property: ({ number, issue, verb }) => {
       const key = `TASK-${String(issue)}`;
-      const target = { number, repository: "team/first" };
       const text = `${verb} ${key} and ${base.githubBase}/team/first/pull/${String(number)}`;
-      const plan = planJiraPullLink({ ...base, text, target });
+      const plan = planFromMessage(text);
       expect(plan).toMatchObject({
         kind: "links",
         issueUrl: `${base.jiraBase}/browse/${key}`,
@@ -39,31 +55,15 @@ it("plans a reciprocal link only for one in-scope pull and one Jira key", async 
         value: { url: `${base.githubBase}/team/first/pull/${String(number)}` },
       });
       exact++;
-      expect(
-        planJiraPullLink({ ...base, text, target: { ...target, repository: "other/second" } })
-          ?.kind,
-      ).toBe("outside-scope");
-      refused++;
-      expect(
-        planJiraPullLink({ ...base, text: `${text} and TASK-${String(issue + 1)}`, target })?.kind,
-      ).toBe("ambiguous");
-      refused++;
-      expect(
-        planJiraPullLink({
-          ...base,
-          text: `${text} and PR #${String(number + 1)}`,
-          target: { ...target, numbers: [number + 1] },
-        })?.kind,
-      ).toBe("ambiguous");
-      refused++;
-      expect(
-        planJiraPullLink({
-          ...base,
-          text: `${text} and PR #${String(number)} in other/second`,
-          target: { ...target, others: ["other/second"] },
-        })?.kind,
-      ).toBe("ambiguous");
-      refused++;
+      expect(planFromMessage(text.replace("/team/first/", "/other/second/"))?.kind).toBe(
+        "outside-scope",
+      );
+      expect(planFromMessage(text + " and TASK-" + String(issue + 1))?.kind).toBe("ambiguous");
+      expect(planFromMessage(text + " and PR #" + String(number + 1))?.kind).toBe("ambiguous");
+      expect(planFromMessage(text + " and PR #" + String(number) + " in other/second")?.kind).toBe(
+        "ambiguous",
+      );
+      refused += 4;
     },
   });
   const runs = propertySettings({ name }).runs;
