@@ -275,6 +275,9 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   labels: "githubChange.field.labels",
   assignees: "githubChange.field.assignees",
   reviewers: "githubChange.field.reviewers",
+  removedLabels: "githubChange.field.removedLabels",
+  removedAssignees: "githubChange.field.removedAssignees",
+  removedMilestone: "githubChange.field.removedMilestone",
   teamReviewers: "githubChange.field.teamReviewers",
   milestone: "githubChange.field.milestone",
   branch: "githubChange.field.branch",
@@ -303,7 +306,12 @@ function GitHubChangeDetails({
   const fields = Object.fromEntries(
     values.filter(([key]) => key !== "repository" && key !== "operation"),
   );
-  const proposed = { repository: approval.repository, ...fields, ...approval.merge };
+  const proposed = {
+    repository: approval.repository,
+    ...fields,
+    ...approval.issueRemovals,
+    ...approval.merge,
+  };
   const named = Object.fromEntries(
     Object.entries(proposed).map(([field, value]) => {
       const label = Object.hasOwn(GITHUB_ARGUMENT_LABELS, field)

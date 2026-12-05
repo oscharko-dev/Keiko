@@ -691,3 +691,63 @@ it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
     expect(f.write).toHaveBeenCalledOnce();
   },
 );
+
+it("shows every replacement removal and refuses a newly added label after approval", async () => {
+  const wait = deferred<Parameters<GitHubWaitForConsent>[0]>();
+  const decide = deferred<undefined>();
+  const f = fixture(
+    "autonomous-delivery",
+    "Replace labels and assignees and clear the milestone on #7",
+    async (view) => {
+      wait.resolve(view);
+      await decide.promise;
+    },
+  );
+  const first = {
+    id: 8,
+    number: 7,
+    labels: [{ name: "Bug" }, { name: "P1" }],
+    assignees: [{ login: "old-owner" }],
+    milestone: { number: 4 },
+  };
+  f.request
+    .mockResolvedValueOnce(native(first))
+    .mockResolvedValueOnce(
+      native({ ...first, labels: [...first.labels, { name: "needs-triage" }] }),
+    );
+  const write = f.reviews.write;
+  if (!write) throw new Error("Missing GitHub change session");
+  const input = {
+    ...ordinaryInput(),
+    arguments: { number: 7, labels: ["bug"], assignees: [], milestone: null },
+  };
+  const pending = write(input, "replace-metadata", f.signal, () => true);
+  try {
+    const view = await Promise.race([
+      wait.promise,
+      pending.then(() => {
+        throw new Error("Missing replacement confirmation");
+      }),
+    ]);
+    expect(view).toMatchObject({
+      githubMutation: {
+        issueRemovals: {
+          removedLabels: ["P1"],
+          removedAssignees: ["old-owner"],
+          removedMilestone: 4,
+        },
+      },
+    });
+    expect(
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST).ok,
+    ).toBe(true);
+    decide.resolve(undefined);
+    await expect(pending).resolves.toMatchObject({
+      isError: true,
+      data: { reason: "approval-stale" },
+    });
+    expect(f.write).not.toHaveBeenCalled();
+  } finally {
+    decide.resolve(undefined);
+  }
+});

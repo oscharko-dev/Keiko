@@ -112,12 +112,36 @@ export interface GitHubMergeConfirmation {
   readonly baseRef: string;
   readonly strategy: "merge-commit" | "squash" | "rebase";
 }
+export interface GitHubIssueRemovals {
+  readonly removedLabels?: readonly string[];
+  readonly removedAssignees?: readonly string[];
+  readonly removedMilestone?: number;
+}
+
+function removedNames(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= 1000 &&
+    value.every((name: unknown) => typeof name === "string" && reviewTextFits(name, 100))
+  );
+}
+
+export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemovals {
+  if (!isRecord(value)) return false;
+  return Object.entries(value).every(([key, field]) =>
+    key === "removedMilestone"
+      ? positiveReviewCount(field)
+      : (key === "removedLabels" || key === "removedAssignees") && removedNames(field),
+  );
+}
+
 /** The transcript carries the exact action arguments. This preview adds the server-resolved target. */
 export interface GitHubMutationConfirmation {
   readonly operation: GitHubEverydayWriteOperation;
   readonly repository: string;
   readonly repositoryId: number;
   readonly merge?: GitHubMergeConfirmation;
+  readonly issueRemovals?: GitHubIssueRemovals;
 }
 
 const WRITE_OPERATIONS: ReadonlySet<unknown> = new Set(GITHUB_EVERYDAY_WRITE_OPERATIONS);
@@ -165,7 +189,9 @@ export function isGitHubMutationConfirmation(value: unknown): value is GitHubMut
   if (!isRecord(value) || !isGitHubEverydayWriteOperation(value.operation)) return false;
   const merge = value.operation === "github.merge-pull-request";
   return (
-    Object.keys(value).length === (merge ? 4 : 3) &&
+    Object.keys(value).length === 3 + Number(merge) + Number(value.issueRemovals !== undefined) &&
+    (value.issueRemovals === undefined ||
+      (value.operation === "github.update-issue" && isGitHubIssueRemovals(value.issueRemovals))) &&
     isGitHubConnectorRepositorySlug(value.repository) &&
     positiveReviewCount(value.repositoryId) &&
     (!merge || isMergeConfirmation(value.merge))
