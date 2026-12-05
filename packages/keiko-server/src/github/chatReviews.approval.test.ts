@@ -621,19 +621,23 @@ it("renames the requested issue in Full access without opening an approval", asy
   expect(consent).not.toHaveBeenCalled();
 });
 
-it.each<GitHubEverydayWriteInput["arguments"]>([
-  { number: 7, title: "Different title" },
-  { number: 7, state: "closed", labels: [] },
+it.each<[string, GitHubEverydayWriteInput["arguments"]]>([
+  ["Close issue #7", { number: 7, title: "Different title" }],
+  ["Close issue #7", { number: 7, state: "closed", labels: [] }],
+  [
+    'Apply GitHub operation github.update-issue with {"number":7,"state":"closed",}',
+    { number: 7, state: "closed" },
+  ],
 ])(
   "shows the exact approval when the proposed fields differ from the Full access request",
-  async (args) => {
+  async (command, args) => {
     const consent = vi.fn<GitHubWaitForConsent>((view) => {
       expect(view).toMatchObject({ githubMutation: { operation: "github.update-issue" } });
       expect(f.write).not.toHaveBeenCalled();
       f.registry.rejectChatWriteApproval(view.approvalId, f.subject, f.authority, view);
       return Promise.resolve();
     });
-    const f = fixture("autonomous-delivery", "Close issue #7", consent);
+    const f = fixture("autonomous-delivery", command, consent);
     f.write.mockResolvedValue(native({ id: 8, number: 7 }));
     f.request.mockResolvedValue(native({ id: 8, number: 7, state: "closed", ...args }));
     await expect(

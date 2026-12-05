@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { parseJsonRecord } from "@oscharko-dev/keiko-connectors";
 import type { GitHubEverydayWriteInput } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 
@@ -40,12 +41,8 @@ function strings(value: unknown): value is readonly string[] {
 function exactFields(command: string, input: GitHubEverydayWriteInput): boolean {
   const parsed = EXACT_FIELDS.exec(command);
   if (parsed?.[1] !== input.operation || parsed[2] === undefined) return false;
-  try {
-    const fields: unknown = JSON.parse(parsed[2]);
-    return isDeepStrictEqual(fields, { ...input.arguments });
-  } catch {
-    return false;
-  }
+  const fields = parseJsonRecord(parsed[2]);
+  return fields !== undefined && isDeepStrictEqual(fields, { ...input.arguments });
 }
 
 function titledText(title: string, body: unknown): readonly string[] {
@@ -139,14 +136,16 @@ function commentEffect(text: string, input: GitHubEverydayWriteInput): boolean {
   const { repository, binding, arguments: args } = input;
   const { repository: _selector, ...fields } = args;
   const { number, body } = fields;
-  if (typeof number !== "number" || typeof body !== "string") return false;
+  if (typeof body !== "string") return false;
   if (!isDeepStrictEqual(fields, { number, body })) return false;
   const command = COMMENT_COMMAND.exec(text);
   if (command === null || Number(command[2]) !== number) return false;
-  const selected = command[3]?.toLowerCase();
-  if (selected === undefined) {
-    if (repository.id !== binding.scope.defaultRepositoryId) return false;
-  } else if (selected !== `${repository.owner}/${repository.name}`.toLowerCase()) return false;
+  const selected = command[3];
+  const targetMatches =
+    selected === undefined
+      ? repository.id === binding.scope.defaultRepositoryId
+      : selected.toLowerCase() === `${repository.owner}/${repository.name}`.toLowerCase();
+  if (!targetMatches) return false;
   const payload = text.slice(command[0].length);
   const first = payload.charAt(0);
   const delimited = first === '"' || QUOTES.some(([open]) => first === open);
