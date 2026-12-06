@@ -279,6 +279,7 @@ function issueMergeApproval(
 
 const CONNECTED_REPO = { id: 21, owner: "oscharko-dev", name: "Keiko" };
 const CONFIRMED_HEAD = "a".repeat(40);
+const CONNECTED_MERGE_COMMIT = "e".repeat(40);
 const CONNECTED_POD: GitHubPodView = {
   id: "11111111-1111-4111-8111-111111111111",
   displayName: "Project",
@@ -307,6 +308,7 @@ function connectedMergeReads(merged: boolean): Record<string, GitHubHttpReadResu
       draft: false,
       mergeable_state: "clean",
       merged,
+      ...(merged ? { merge_commit_sha: CONNECTED_MERGE_COMMIT } : {}),
       base: { ref: "main", repo: { id: CONNECTED_REPO.id } },
       head: { ref: "feat/x", sha: CONFIRMED_HEAD, repo: { id: CONNECTED_REPO.id } },
     }),
@@ -356,7 +358,7 @@ function mergeConnectorPorts(
 }
 
 function switchMergeAuthorityAfter(
-  stage: "merge-write" | "readback",
+  stage: "merge-write" | "readback" | "missing-ack",
   baseAuthority: NonNullable<UiHandlerDeps["gitDeliveryAuthority"]>,
 ): {
   readonly ports: Partial<UiHandlerDeps>;
@@ -376,9 +378,10 @@ function switchMergeAuthorityAfter(
     if (!context.current())
       return Promise.resolve({ kind: "stale-connection", notDispatched: true });
     if (operation.kind !== "merge-pull") throw new Error("Unexpected branch deletion");
+    if (stage === "missing-ack") return Promise.resolve(providerResponse({}, 502));
     merged = true;
     if (stage === "merge-write") revoked = true;
-    return Promise.resolve(providerResponse({ merged: true }));
+    return Promise.resolve(providerResponse({ merged: true, sha: CONNECTED_MERGE_COMMIT }));
   });
   return {
     request,
@@ -877,6 +880,49 @@ describe("merge execute (governed)", () => {
       expect(evidence.raw()).toContain(`"outcomeClass":"${status}"`);
     },
   );
+
+  it("reports an indeterminate merge through the normal route and writes body-free evidence", async () => {
+    const evidence = capturingEvidenceStore();
+    const activity: ServerLogEvent[] = [];
+    const baseline = deps();
+    if (baseline.gitDeliveryAuthority === undefined) throw new Error("Missing authority fixture");
+    const { ports, write } = switchMergeAuthorityAfter(
+      "missing-ack",
+      baseline.gitDeliveryAuthority,
+    );
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const target = { expectedHeadRefHash: CONFIRMED_HEAD, deleteBranchAfterMerge: true };
+    const handler = createHandleMergeExecute({
+      execution: seams({
+        approvalStore,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+    const res = await handler(
+      {
+        ...ctxFor(
+          EXECUTE,
+          mergeBody({ ...target, approval: issueMergeApproval(approvalStore, target) }),
+        ),
+        correlationId: "merge-ack-unknown",
+      },
+      deps({ ...ports, evidenceStore: evidence.store }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "recovery-required", mergeConfirmation: "unknown" });
+    expect(res.body).not.toHaveProperty("mergeRejectionReason");
+    expect(res.body).not.toHaveProperty("merged");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(activity.find((entry) => entry.op === "git.delivery.mutation.completed")).toMatchObject({
+      extra: { status: "recovery-required", mergeConfirmation: "unknown" },
+    });
+    expect(evidence.count()).toBe(1);
+    expect(evidence.raw()).toContain('"succeededUnitCount":0');
+  });
 
   it("normalizes a provider rejection into a typed reason + recovery disposition (AC3/AC4)", async () => {
     const adapter = recordingMergeAdapter(READY_PROVIDER, {

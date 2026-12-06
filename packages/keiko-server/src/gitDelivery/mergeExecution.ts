@@ -23,6 +23,7 @@ import {
   gitMergeBlockerActionHintFor,
   gitMergeReadinessFor,
   gitMergeRecommendationFor,
+  type GitMergeConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import {
   evaluateGitPolicy,
@@ -459,7 +460,7 @@ export interface GitDeliveryMergeExecuteResponseBody extends GitDeliveryMutation
   readonly mergeable?: boolean;
   readonly readinessBlockers?: readonly GitDeliveryMergeBlockerView[];
   readonly merged?: boolean;
-  readonly mergeConfirmation?: "unconfirmed";
+  readonly mergeConfirmation?: GitMergeConfirmation;
   readonly branchDeleted?: boolean;
 }
 

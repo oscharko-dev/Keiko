@@ -1,16 +1,21 @@
 import type { CommandResult, GitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
+  createGitHubRepositoryScope,
   githubDeliveryHeadRequest,
   githubDeliveryMergeReadRequest,
   githubPullVerificationRequest,
+  nativeRefusalStatus,
+  previewGitHubBranchDeletion,
   projectGitHubDeliveryMergeRead,
   readGitHubDeliveryMergeReviews,
   type GitHubDeliveryMergeRead,
+  type GitHubBranchDeletionPin,
   type GitHubRepository,
   type GitHubReviewWriteRequest,
   type GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   GitMergeProvider,
   GitMergeProviderCall,
@@ -94,20 +99,41 @@ const STRATEGIES = {
   "provider-default": "provider-default",
 } as const satisfies Readonly<Record<GitDeliveryMergeStrategyHint, string>>;
 
-function mergeOperation(
-  call: Write,
-  repository: GitHubRepository,
-): Extract<GitHubReviewWriteRequest, { kind: "merge-pull" }> | undefined {
+type MergeOperation = Extract<GitHubReviewWriteRequest, { kind: "merge-pull" }>;
+
+interface MergeTarget {
+  readonly operation: MergeOperation;
+  readonly baseBranch: string;
+  readonly headBranch: string;
+}
+
+function mergeTarget(call: Write, repository: GitHubRepository): MergeTarget | undefined {
   const number = gitHubDeliveryPullNumber(call.target.prExternalId);
-  const head = call.target.expectedHeadRefHash?.toLowerCase();
-  if (number === undefined || head === undefined || !/^[a-f0-9]{40}$/u.test(head)) return undefined;
+  const {
+    baseBranchName: baseBranch,
+    headBranchName: headBranch,
+    expectedHeadRefHash,
+  } = call.target;
+  const head = nativeCommit(expectedHeadRefHash);
+  if (number === undefined || head === undefined || !isGitHubBranchName(baseBranch))
+    return undefined;
   return {
-    kind: "merge-pull",
-    repositoryId: repository.id,
-    number,
-    head,
-    strategy: STRATEGIES[call.target.mergeStrategy],
+    operation: {
+      kind: "merge-pull",
+      repositoryId: repository.id,
+      number,
+      head,
+      strategy: STRATEGIES[call.target.mergeStrategy],
+    },
+    baseBranch,
+    headBranch,
   };
+}
+
+function nativeCommit(value: unknown): string | undefined {
+  return typeof value === "string" && /^[a-f0-9]{40}$/iu.test(value)
+    ? value.toLowerCase()
+    : undefined;
 }
 
 interface MergedPull {
@@ -142,18 +168,29 @@ function guardMergeScope(
 
 function readBackMerge(
   result: GitHubReviewWriteResult,
-  operation: NonNullable<ReturnType<typeof mergeOperation>>,
+  target: MergeTarget,
+  acknowledgedCommit: string | undefined,
 ): MergedPull | undefined {
   if (result.kind !== "response" || result.status !== 200 || result.truncated === true)
     return undefined;
   const pull = gitHubDeliveryObject(result.body);
-  if (
-    pull?.merged !== true ||
-    pull.number !== operation.number ||
-    sourceRepositoryId(pull.base) !== operation.repositoryId
-  )
+  const commit = nativeCommit(pull?.merge_commit_sha);
+  if (commit === undefined || (acknowledgedCommit !== undefined && commit !== acknowledgedCommit))
     return undefined;
-  return mergedPullHead(pull, operation);
+  return matchesMergedPull(pull, target) ? mergedPullHead(pull, target) : undefined;
+}
+
+function matchesMergedPull(
+  pull: Readonly<Record<string, unknown>> | undefined,
+  { operation, baseBranch }: MergeTarget,
+): pull is Readonly<Record<string, unknown>> {
+  return (
+    pull?.state === "closed" &&
+    pull.merged === true &&
+    pull.number === operation.number &&
+    sourceRepositoryId(pull.base) === operation.repositoryId &&
+    gitHubDeliveryObject(pull.base)?.ref === baseBranch
+  );
 }
 
 function sourceRepositoryId(value: unknown): unknown {
@@ -162,15 +199,14 @@ function sourceRepositoryId(value: unknown): unknown {
 
 function mergedPullHead(
   pull: Readonly<Record<string, unknown>>,
-  operation: NonNullable<ReturnType<typeof mergeOperation>>,
+  { operation, headBranch }: MergeTarget,
 ): MergedPull | undefined {
   const head = gitHubDeliveryObject(pull.head);
-  const branch = head?.ref;
-  if (head?.sha !== operation.head || typeof branch !== "string") return undefined;
+  if (head?.sha !== operation.head || head.ref !== headBranch) return undefined;
   return {
     number: operation.number,
     head: operation.head,
-    branch,
+    branch: headBranch,
     branchInRepository: sourceRepositoryId(head) === operation.repositoryId,
   };
 }
@@ -182,25 +218,59 @@ async function performMerge(
   started: number,
   followUp: MergeFollowUp,
 ): Promise<{ readonly result: ProviderResult; readonly merged?: MergedPull }> {
-  const { connection, repository } = scope.binding;
-  const operation = mergeOperation(call, repository);
-  if (operation === undefined || connections.write === undefined)
+  const target = mergeTarget(call, scope.binding.repository);
+  if (target === undefined || connections.write === undefined)
     return { result: gitHubDeliveryCallResult(403, started) };
-  const write = await connections.write(connection, operation, scope.context);
-  if (write.kind !== "response" || write.truncated === true || write.status !== 200)
+  const write = await requestMergeWrite(connections.write, scope, target.operation, followUp.log);
+  if (
+    write !== undefined &&
+    (write.notDispatched === true || nativeRefusalStatus(write) !== undefined)
+  )
     return { result: gitHubDeliveryCallResult(write, started) };
-  if (gitHubDeliveryObject(write.body)?.merged !== true)
-    return { result: gitHubDeliveryCallResult(405, started) };
-  const merged = await confirmMerge(connections, operation, followUp);
-  const receipt = gitHubDeliveryCallResult(200, started, () => true);
-  return merged === undefined
-    ? { result: { ...receipt, mergeConfirmation: "unconfirmed" } }
-    : { merged, result: receipt };
+  const acknowledgedCommit = mergeAcknowledgement(write);
+  const merged = await confirmMerge(connections, target, acknowledgedCommit, followUp);
+  if (merged !== undefined)
+    return { merged, result: gitHubDeliveryCallResult(200, started, () => true) };
+  return { result: unconfirmedMergeResult(write, acknowledgedCommit, started) };
+}
+
+async function requestMergeWrite(
+  write: NonNullable<Connections["write"]>,
+  scope: GitHubDeliveryScope,
+  operation: MergeOperation,
+  log: ServerLogSink,
+): Promise<GitHubReviewWriteResult | undefined> {
+  try {
+    return await write(scope.binding.connection, operation, scope.context);
+  } catch (error) {
+    logGitDeliveryMutationFailure(log, "merge", "dispatch", error, scope.context.correlationId);
+    return undefined;
+  }
+}
+
+function mergeAcknowledgement(write: GitHubReviewWriteResult | undefined): string | undefined {
+  if (write?.kind !== "response" || write.status !== 200 || write.truncated === true)
+    return undefined;
+  const body = gitHubDeliveryObject(write.body);
+  return body?.merged === true ? nativeCommit(body.sha) : undefined;
+}
+
+function unconfirmedMergeResult(
+  write: GitHubReviewWriteResult | undefined,
+  acknowledgedCommit: string | undefined,
+  started: number,
+): ProviderResult {
+  return {
+    ...gitHubDeliveryCallResult(503, started),
+    timedOut: write?.kind === "transport-failure" && write.timedOut === true,
+    mergeConfirmation: acknowledgedCommit === undefined ? "unknown" : "unconfirmed",
+  };
 }
 
 async function confirmMerge(
   connections: Connections,
-  operation: NonNullable<ReturnType<typeof mergeOperation>>,
+  target: MergeTarget,
+  acknowledgedCommit: string | undefined,
   { scope, log }: MergeFollowUp,
 ): Promise<MergedPull | undefined> {
   try {
@@ -208,10 +278,10 @@ async function confirmMerge(
     const { connection, repository } = scope.binding;
     const read = await connections.request(
       connection,
-      githubPullVerificationRequest(repository, operation.number),
+      githubPullVerificationRequest(repository, target.operation.number),
       scope.context,
     );
-    return readBackMerge(read, operation);
+    return readBackMerge(read, target, acknowledgedCommit);
   } catch (error) {
     logGitDeliveryMutationFailure(
       log,
@@ -231,30 +301,56 @@ async function removeMergedBranch(
   merged: MergedPull | undefined,
   started: number,
 ): Promise<CommandResult> {
-  if (
-    merged === undefined ||
-    !merged.branchInRepository ||
-    merged.number !== gitHubDeliveryPullNumber(call.target.prExternalId) ||
-    merged.head !== call.target.expectedHeadRefHash?.toLowerCase() ||
-    merged.branch !== call.target.headBranchName ||
-    connections.write === undefined
-  )
+  if (!approvedCleanupTarget(merged, call) || connections.write === undefined)
     return gitHubDeliveryCallResult(403, started);
-  const ref = githubDeliveryHeadRequest(scope.binding.repository, merged.branch, "commit");
+  const { repository, connection } = scope.binding;
+  const read = (
+    operation: Parameters<Connections["request"]>[1],
+  ): ReturnType<Connections["request"]> =>
+    connections.request(connection, operation, scope.context);
+  const binding = {
+    scope: createGitHubRepositoryScope([repository], repository.id, connection.generation),
+  };
+  const preview = (): ReturnType<typeof previewGitHubBranchDeletion> =>
+    previewGitHubBranchDeletion(binding, { branch: merged.branch }, read);
+  const impact = await preview();
+  if (!safeMergeCleanupImpact(impact, merged.head)) return gitHubDeliveryCallResult(409, started);
+  const ref = githubDeliveryHeadRequest(repository, merged.branch, "commit");
   if (ref === undefined) return gitHubDeliveryCallResult(400, started);
-  const head = await connections.request(scope.binding.connection, ref, scope.context);
-  if (!isMergedBranchHead(head, merged)) return gitHubDeliveryCallResult(409, started);
+  if (!isMergedBranchHead(await read(ref), merged)) return gitHubDeliveryCallResult(409, started);
+  const fresh = await preview();
+  if (!safeMergeCleanupImpact(fresh, merged.head) || fresh.impactDigest !== impact.impactDigest)
+    return gitHubDeliveryCallResult(409, started);
+  if (!scope.context.current()) return gitHubDeliveryCallResult(403, started);
   const write = await connections.write(
-    scope.binding.connection,
+    connection,
     {
       kind: "everyday",
-      repositoryId: scope.binding.repository.id,
+      repositoryId: repository.id,
       tool: "github.delete-branch",
       args: { branch: merged.branch },
     },
     scope.context,
   );
   return gitHubDeliveryCallResult(write, started);
+}
+
+function approvedCleanupTarget(merged: MergedPull | undefined, call: Write): merged is MergedPull {
+  return (
+    merged !== undefined &&
+    merged.branchInRepository &&
+    merged.number === gitHubDeliveryPullNumber(call.target.prExternalId) &&
+    merged.head === call.target.expectedHeadRefHash?.toLowerCase() &&
+    merged.branch === call.target.headBranchName
+  );
+}
+
+function safeMergeCleanupImpact(
+  impact: Awaited<ReturnType<typeof previewGitHubBranchDeletion>>,
+  head: string,
+): impact is GitHubBranchDeletionPin {
+  // The merge approval carries no consent to affect another open pull request.
+  return "headSha" in impact && impact.headSha === head && impact.openPullCount === 0;
 }
 
 function isMergedBranchHead(result: GitHubReviewWriteResult, merged: MergedPull): boolean {

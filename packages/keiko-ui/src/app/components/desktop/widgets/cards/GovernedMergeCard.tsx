@@ -14,6 +14,7 @@
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { useCallback, useId, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import {
   fetchGitDeliveryMergeApprove,
   fetchGitDeliveryMergeExecute,
@@ -207,7 +208,7 @@ interface MergeAsyncState {
   readonly outcome: GitDeliveryMergeExecuteResponse | null;
   readonly error: string | null;
   readonly busy: boolean;
-  readonly pendingConfirmation: ReadonlySet<string>;
+  readonly pendingConfirmation: ReadonlyMap<string, GitMergeConfirmation>;
 }
 
 interface MergeAsync extends MergeAsyncState {
@@ -237,7 +238,7 @@ function useGovernedMergeActions(client: GovernedMergeClient): MergeAsync {
       outcome: null,
       error: null,
       busy: false,
-      pendingConfirmation: new Set<string>(),
+      pendingConfirmation: new Map<string, GitMergeConfirmation>(),
     },
     requestPreview,
     withMergePreview,
@@ -276,14 +277,14 @@ function withMergePreview(
   input: GitDeliveryMergeInput,
   preview: GitDeliveryMergePreviewResponse,
 ): MergeAsyncState {
-  const pendingConfirmation = new Set(state.pendingConfirmation);
+  const pendingConfirmation = new Map(state.pendingConfirmation);
   if (preview.recommendation === "already-merged") pendingConfirmation.delete(pullKeyOf(input));
   return {
     ...state,
     busy: false,
     preview,
     pendingConfirmation,
-    outcome: state.outcome?.mergeConfirmation === "unconfirmed" ? null : state.outcome,
+    outcome: state.outcome?.mergeConfirmation === undefined ? state.outcome : null,
   };
 }
 
@@ -293,11 +294,13 @@ function withMergeOutcome(
   outcome: GitDeliveryMergeExecuteResponse,
 ): MergeAsyncState {
   const settled = { ...state, busy: false, outcome };
-  if (outcome.mergeConfirmation !== "unconfirmed") return settled;
+  if (outcome.mergeConfirmation === undefined) return settled;
+  const pendingConfirmation = new Map(state.pendingConfirmation);
+  pendingConfirmation.set(pullKeyOf(input), outcome.mergeConfirmation);
   return {
     ...settled,
     preview: null,
-    pendingConfirmation: new Set([...state.pendingConfirmation, pullKeyOf(input)]),
+    pendingConfirmation,
   };
 }
 
@@ -555,20 +558,19 @@ function outcomeCodes(outcome: GitDeliveryMergeExecuteResponse): readonly string
 function MergeOutcome({
   outcome,
   error,
-  awaitingConfirmation,
+  pendingMessage,
 }: {
   readonly outcome: GitDeliveryMergeExecuteResponse | null;
   readonly error: string | null;
-  readonly awaitingConfirmation: boolean;
+  readonly pendingMessage: string;
 }): ReactNode {
-  const t = useOptionalWidgetTranslate();
-  if (awaitingConfirmation && error === null) {
+  if (pendingMessage !== "" && error === null) {
     return (
       <p
         data-testid="gm-outcome"
         style={{ font: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}
       >
-        <InfoIcon size={12} /> {t("governedDelivery.ui.mergeUnconfirmed")}
+        <InfoIcon size={12} /> {pendingMessage}
       </p>
     );
   }
@@ -579,6 +581,18 @@ function MergeOutcome({
       error={error}
       details={outcome === null ? [] : outcomeCodes(outcome)}
     />
+  );
+}
+
+function mergeConfirmationMessage(
+  confirmation: GitMergeConfirmation | undefined,
+  translate: ReturnType<typeof useOptionalWidgetTranslate>,
+): string {
+  if (confirmation === undefined) return "";
+  return translate(
+    confirmation === "unconfirmed"
+      ? "governedDelivery.ui.mergeUnconfirmed"
+      : "governedDelivery.ui.mergeOutcomeUnknown",
   );
 }
 
@@ -644,7 +658,8 @@ function GovernedMergeBody({
   // The loaded preview must be for the CURRENT target — editing a target field after a preview re-gates
   // the merge until a fresh preview confirms the new target's readiness/approval (AC1).
   const targetKey = targetKeyOf(form);
-  const awaitingConfirmation = async.pendingConfirmation.has(pullKeyOf(form));
+  const confirmation = async.pendingConfirmation.get(pullKeyOf(form));
+  const pendingMessage = mergeConfirmationMessage(confirmation, t);
   const preview = previewedKey === targetKey ? async.preview : null;
   const requiresApproval = preview?.requiresApproval ?? false;
 
@@ -669,7 +684,7 @@ function GovernedMergeBody({
     previewMatchesTarget &&
     form.mergeStrategy !== "" &&
     mergeable &&
-    !awaitingConfirmation &&
+    confirmation === undefined &&
     (!requiresApproval || confirmed);
   return (
     <div
@@ -702,7 +717,7 @@ function GovernedMergeBody({
         {governedDeliveryLiveText(
           { busy: async.busy, error: visibleError, outcome: visibleOutcome, preview },
           "Merge",
-          awaitingConfirmation ? t("governedDelivery.ui.mergeUnconfirmed") : "",
+          pendingMessage,
         )}
       </p>
       <MergeTargetFields form={form} busy={async.busy} onChange={onChange} />
@@ -730,11 +745,7 @@ function GovernedMergeBody({
           {t("governedDelivery.ui.mergePr")}
         </button>
       </div>
-      <MergeOutcome
-        outcome={visibleOutcome}
-        error={visibleError}
-        awaitingConfirmation={awaitingConfirmation}
-      />
+      <MergeOutcome outcome={visibleOutcome} error={visibleError} pendingMessage={pendingMessage} />
     </div>
   );
 }

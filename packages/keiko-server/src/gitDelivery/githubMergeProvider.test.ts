@@ -21,7 +21,9 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
 
 const REPO = { id: 21, owner: "Team", name: "Project" };
 const HEAD = "ab".repeat(20);
+const MERGE_COMMIT = "12".repeat(20);
 const BRANCH = "work/sample";
+const BRANCH_NODE = "R_fixture";
 const WORKSPACE = contentFreeWorkspaceFor("/workspace");
 const WEB_URL = "https://forge.example/github";
 const POD: GitHubPodView = {
@@ -48,13 +50,14 @@ function response(body: unknown, status = 200): GitHubHttpReadResult {
   return { kind: "response", status, headers: new Headers(), body };
 }
 
-function pull(merged: boolean, head = HEAD): unknown {
+function pull(merged: boolean, head = HEAD, mergeCommit = MERGE_COMMIT): unknown {
   return {
     state: merged ? "closed" : "open",
     number: 23,
     draft: false,
     mergeable_state: "clean",
     merged,
+    ...(merged ? { merge_commit_sha: mergeCommit } : {}),
     base: { ref: READY.baseBranchName, repo: { id: REPO.id } },
     head: { ref: BRANCH, sha: head, repo: { id: REPO.id } },
   };
@@ -62,7 +65,10 @@ function pull(merged: boolean, head = HEAD): unknown {
 
 type Connections = NonNullable<GitHubDeliveryTransportDeps["githubConnections"]>;
 
-function fixture(current = (): boolean => true): {
+function fixture(
+  current = (): boolean => true,
+  signal?: AbortSignal,
+): {
   readonly adapter: ReturnType<typeof createNodeGitMergeAdapter>;
   readonly request: ReturnType<typeof vi.fn<Connections["request"]>>;
   readonly write: ReturnType<typeof vi.fn<NonNullable<Connections["write"]>>>;
@@ -94,8 +100,87 @@ function fixture(current = (): boolean => true): {
     },
     { workspace: WORKSPACE },
   );
-  const adapter = createNodeGitMergeAdapter({ workspace: WORKSPACE, provider, spawn });
+  const adapter = createNodeGitMergeAdapter({ workspace: WORKSPACE, provider, spawn, signal });
   return { adapter, spawn, request, write };
+}
+
+function mergeAck(): GitHubHttpReadResult {
+  return response({ merged: true, sha: MERGE_COMMIT });
+}
+
+interface CleanupFacts {
+  readonly defaultBranch?: string;
+  readonly protectedBranch?: boolean;
+  readonly openBaseCount?: number;
+  readonly openHeadCount?: number;
+  readonly commit?: string;
+}
+
+function cleanupFacts({
+  defaultBranch = READY.baseBranchName,
+  openBaseCount = 0,
+  openHeadCount = 0,
+  commit = HEAD,
+}: CleanupFacts): unknown {
+  return {
+    data: {
+      node: {
+        databaseId: REPO.id,
+        defaultBranchRef: { name: defaultBranch },
+        pullRequests: { totalCount: openBaseCount },
+        ref: {
+          name: BRANCH,
+          prefix: "refs/heads/",
+          target: { oid: commit },
+          associatedPullRequests: {
+            totalCount: openHeadCount,
+            pageInfo: { hasNextPage: false },
+            nodes: Array.from({ length: openHeadCount }, (_, index) => ({
+              id: `PR_${String(index)}`,
+            })),
+          },
+        },
+      },
+    },
+  };
+}
+
+function mockCleanup(
+  request: ReturnType<typeof vi.fn<Connections["request"]>>,
+  facts: CleanupFacts = {},
+  later?: CleanupFacts,
+): void {
+  let observedImpact = 0;
+  request.mockImplementation((_connection, operation) => {
+    if (operation.kind === "branch-deletion") {
+      expect(operation.variables).toMatchObject({
+        repository: BRANCH_NODE,
+        branch: BRANCH,
+        ref: `refs/heads/${BRANCH}`,
+      });
+      const impact = observedImpact++ === 0 ? facts : (later ?? facts);
+      return Promise.resolve(response(cleanupFacts(impact)));
+    }
+    if (operation.kind !== "rest") throw new Error("Unexpected operation");
+    const byPath: Record<string, GitHubHttpReadResult> = {
+      "/repositories/21": response({
+        id: REPO.id,
+        full_name: `${REPO.owner}/${REPO.name}`,
+        node_id: BRANCH_NODE,
+      }),
+      "/repositories/21/pulls/23": response(pull(true)),
+      "/repositories/21/branches/work%2Fsample": response({
+        name: BRANCH,
+        protected: facts.protectedBranch ?? false,
+        commit: { sha: facts.commit ?? HEAD },
+      }),
+      "/repositories/21/git/ref/heads/work/sample": response({
+        ref: `refs/heads/${BRANCH}`,
+        object: { sha: HEAD, type: "commit" },
+      }),
+    };
+    return Promise.resolve(byPath[operation.path] ?? response({}, 500));
+  });
 }
 
 beforeEach(() => {
@@ -126,14 +211,8 @@ describe("workspace GitHub merge connector", () => {
 
   it("writes the exact head, reads back the merge and verifies the branch before deleting it", async () => {
     const { adapter, request, write, spawn } = fixture();
-    write
-      .mockResolvedValueOnce(response({ merged: true }))
-      .mockResolvedValueOnce(response(null, 204));
-    request
-      .mockResolvedValueOnce(response(pull(true)))
-      .mockResolvedValueOnce(
-        response({ ref: `refs/heads/${BRANCH}`, object: { sha: HEAD, type: "commit" } }),
-      );
+    write.mockResolvedValueOnce(mergeAck()).mockResolvedValueOnce(response(null, 204));
+    mockCleanup(request);
     await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
       outcome: "succeeded",
       merged: true,
@@ -150,7 +229,13 @@ describe("workspace GitHub merge connector", () => {
     ]);
     expect(request.mock.calls.map(([, operation]) => operation)).toMatchObject([
       { path: "/repositories/21/pulls/23" },
+      { path: "/repositories/21" },
+      { path: "/repositories/21/branches/work%2Fsample" },
+      { kind: "branch-deletion" },
       { path: "/repositories/21/git/ref/heads/work/sample" },
+      { path: "/repositories/21" },
+      { path: "/repositories/21/branches/work%2Fsample" },
+      { kind: "branch-deletion" },
     ]);
     const [mergeOrder, deleteOrder] = write.mock.invocationCallOrder;
     for (const order of request.mock.invocationCallOrder) {
@@ -162,10 +247,11 @@ describe("workspace GitHub merge connector", () => {
 
   it.each([
     ["unavailable", response(null, 503)],
-    ["mismatched", response(pull(true, "cd".repeat(20)))],
+    ["mismatched head", response(pull(true, "cd".repeat(20)))],
+    ["mismatched merge commit", response(pull(true, HEAD, "34".repeat(20)))],
   ])("reports an accepted merge and never deletes after %s readback", async (_reason, readback) => {
     const { adapter, request, write } = fixture();
-    write.mockResolvedValueOnce(response({ merged: true }));
+    write.mockResolvedValueOnce(mergeAck());
     request.mockResolvedValueOnce(readback);
     await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
       outcome: "partial",
@@ -178,12 +264,137 @@ describe("workspace GitHub merge connector", () => {
 
   it("preserves a merge accepted before a readback exception", async () => {
     const { adapter, request, write } = fixture();
-    write.mockResolvedValueOnce(response({ merged: true }));
+    write.mockResolvedValueOnce(mergeAck());
     request.mockRejectedValueOnce(new Error("Synthetic readback failure"));
     await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
       outcome: "partial",
       mergeConfirmation: "unconfirmed",
     });
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["timeout", { kind: "transport-failure", reason: "unreachable", timedOut: true }],
+    ["connection reset", { kind: "transport-failure", reason: "unreachable" }],
+    ["proxy failure", response(null, 502)],
+    ["truncated response", { ...response({ merged: true }), truncated: true }],
+    ["missing response fields", response({})],
+    ["missing merge commit", response({ merged: true })],
+  ] as const)("requires confirmation after a dispatched merge has a %s", async (_label, ack) => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValueOnce(ack);
+    request.mockResolvedValueOnce(response(pull(false)));
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "partial",
+      mergeConfirmation: "unknown",
+      partialDetail: { attemptedUnitCount: 2, succeededUnitCount: 0 },
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports uncertainty after a merge write aborts without an acknowledgement", async () => {
+    const controller = new AbortController();
+    const { adapter, request, write } = fixture(undefined, controller.signal);
+    write.mockImplementationOnce(() => {
+      controller.abort();
+      return Promise.reject(controller.signal.reason as Error);
+    });
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "partial",
+      mergeConfirmation: "unknown",
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirms the exact merged pull after an acknowledgement is lost", async () => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValueOnce({ kind: "transport-failure", reason: "unreachable" });
+    request.mockResolvedValueOnce(response(pull(true)));
+    await expect(
+      adapter.mergePullRequest({ ...COMMAND, deleteBranchAfterMerge: false }),
+    ).resolves.toMatchObject({
+      outcome: "succeeded",
+      merged: true,
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a native refusal distinct from an unknown merge", async () => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValueOnce(
+      response(
+        {
+          message: "Head branch was modified",
+          documentation_url: "https://docs.github.com/rest/pulls/pulls#merge-a-pull-request",
+        },
+        409,
+      ),
+    );
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "failed",
+      rejectionReason: "head-modified",
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a timed-out request known not to have dispatched retryable", async () => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValueOnce({
+      kind: "transport-failure",
+      reason: "unreachable",
+      timedOut: true,
+      notDispatched: true,
+    });
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "failed",
+      errorCode: "timeout",
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the default branch", { defaultBranch: BRANCH }],
+    ["a protected branch", { protectedBranch: true }],
+    ["a branch used as the base of another open pull", { openBaseCount: 1 }],
+    ["a branch used as the head of another open pull", { openHeadCount: 1 }],
+  ] as const)("preserves the merge and retains %s", async (_label, facts) => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValueOnce(mergeAck());
+    mockCleanup(request, facts);
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "succeeded",
+      merged: true,
+      branchDeleted: false,
+    });
+    expect(
+      request.mock.calls.filter(
+        ([, operation]) =>
+          operation.kind === "rest" && operation.path === "/repositories/21/branches/work%2Fsample",
+      ),
+    ).toHaveLength(1);
+    expect(
+      request.mock.calls.filter(([, operation]) => operation.kind === "branch-deletion"),
+    ).toHaveLength("protectedBranch" in facts ? 0 : 1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the head branch when its impact changes before deletion", async () => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValueOnce(mergeAck());
+    mockCleanup(request, {}, { openBaseCount: 1 });
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "succeeded",
+      merged: true,
+      branchDeleted: false,
+    });
+    expect(
+      request.mock.calls.filter(([, operation]) => operation.kind === "branch-deletion"),
+    ).toHaveLength(2);
     expect(write).toHaveBeenCalledTimes(1);
   });
 

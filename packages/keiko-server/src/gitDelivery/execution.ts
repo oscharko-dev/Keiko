@@ -312,7 +312,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["unconfirmed"],
+      values: ["unconfirmed", "unknown"],
     },
     stdoutBytes: { type: "integer", dataClass: "count", required: false },
     stderrBytes: { type: "integer", dataClass: "count", required: false },

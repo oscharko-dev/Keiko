@@ -5,6 +5,7 @@
  */
 
 import { isInconclusiveReadinessProbe } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 
 import type {
@@ -3533,7 +3534,7 @@ export interface GitDeliveryMergeExecuteResponse extends GitDeliveryMutationResp
   readonly mergeable?: boolean;
   readonly readinessBlockers?: readonly GitDeliveryMergeBlocker[];
   readonly merged?: boolean;
-  readonly mergeConfirmation?: "unconfirmed";
+  readonly mergeConfirmation?: GitMergeConfirmation;
   readonly branchDeleted?: boolean;
 }
 

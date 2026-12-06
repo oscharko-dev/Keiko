@@ -123,10 +123,19 @@ export function gitHubDeliveryCallResult(
   response: GitHubReviewWriteResult | number,
   started: number,
   project: (value: unknown) => unknown = () => undefined,
-): CommandResult {
+): CommandResult & { readonly notDispatched?: true } {
   if (typeof response === "number") return completeDeliveryResult(response, started, project);
-  if (response.kind !== "response") return completeDeliveryResult(503, started, project);
-  return completeDeliveryResult(response.status, started, project, response);
+  const result =
+    response.kind === "response"
+      ? completeDeliveryResult(response.status, started, project, response)
+      : completeDeliveryResult(503, started, project);
+  return {
+    ...result,
+    ...(response.notDispatched === true ? { notDispatched: true } : {}),
+    ...(response.kind === "transport-failure" && response.timedOut === true
+      ? { timedOut: true }
+      : {}),
+  };
 }
 
 function completeDeliveryResult(

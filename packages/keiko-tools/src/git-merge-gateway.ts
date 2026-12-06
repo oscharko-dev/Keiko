@@ -44,6 +44,7 @@ import type {
   GitMergeRejectionReason,
   GitMergeStrategyPolicy,
 } from "@oscharko-dev/keiko-contracts";
+import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import {
   deriveEligibleMergeStrategies,
   gitMergeReadinessFor,
@@ -104,6 +105,7 @@ export type GitBranchProtectionRequest = Pick<
 export interface GitMergeExecRequest {
   readonly ownerAndRepo: string;
   readonly prExternalId: string;
+  readonly baseBranchName?: string | undefined;
   readonly headBranchName: string;
   readonly mergeStrategy: GitDeliveryMergeStrategyHint;
   readonly deleteBranchAfterMerge: boolean;
@@ -133,7 +135,7 @@ export interface GitMergeProviderReadiness {
 export interface GitMergeExecResult extends GitDeliveryExecutionResult {
   readonly rejectionReason?: GitMergeRejectionReason | undefined;
   readonly merged?: boolean | undefined;
-  readonly mergeConfirmation?: "unconfirmed" | undefined;
+  readonly mergeConfirmation?: GitMergeConfirmation | undefined;
   readonly branchDeleted?: boolean | undefined;
 }
 
@@ -540,7 +542,7 @@ export interface GitMergeLifecycleResult {
   // The merge-readiness summary read from the provider (present whenever the readiness gate was reached).
   readonly readiness?: GitMergeReadinessSummary | undefined;
   readonly rejection?: GitMergeRejection | undefined;
-  readonly failure?: { readonly mergeConfirmation: "unconfirmed" } | undefined;
+  readonly failure?: { readonly mergeConfirmation: GitMergeConfirmation } | undefined;
   readonly merged?: boolean | undefined;
   readonly branchDeleted?: boolean | undefined;
 }
@@ -739,6 +741,7 @@ async function runMergeAdapter(
     return await adapter.mergePullRequest({
       ownerAndRepo: command.ownerAndRepo,
       prExternalId: command.prExternalId,
+      baseBranchName: command.baseBranchName,
       headBranchName: command.headBranchName,
       mergeStrategy: command.mergeStrategy,
       deleteBranchAfterMerge: command.deleteBranchAfterMerge,
@@ -907,7 +910,7 @@ function settledMergeResult(
     ...(result.merged !== undefined ? { merged: result.merged } : {}),
     ...(result.branchDeleted !== undefined ? { branchDeleted: result.branchDeleted } : {}),
   };
-  if (result.mergeConfirmation === "unconfirmed") {
+  if (result.mergeConfirmation !== undefined) {
     return { ...base, failure: { mergeConfirmation: result.mergeConfirmation } };
   }
   if (result.outcome !== "succeeded" && result.outcome !== "aborted") {

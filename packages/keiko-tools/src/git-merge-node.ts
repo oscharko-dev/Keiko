@@ -111,7 +111,8 @@ export type GitMergeProviderCall =
   | { readonly kind: "merge"; readonly target: GitMergeExecRequest }
   | { readonly kind: "delete-branch"; readonly target: GitMergeExecRequest };
 
-type GitMergeProviderResult = CommandResult & Pick<GitMergeExecResult, "mergeConfirmation">;
+type GitMergeProviderResult = CommandResult &
+  Pick<GitMergeExecResult, "mergeConfirmation"> & { readonly notDispatched?: true };
 
 export type GitMergeProvider = (
   call: GitMergeProviderCall,
@@ -813,13 +814,16 @@ async function mergePullRequest(
   if (result instanceof Error) {
     return failureFromThrow(result, 0);
   }
-  if (result.mergeConfirmation === "unconfirmed") {
+  if (result.mergeConfirmation !== undefined) {
+    const succeededUnitCount = result.mergeConfirmation === "unconfirmed" ? 1 : 0;
     return executionResult("partial", result.durationMs, {
       errorCode: "precondition-failed",
       mergeConfirmation: result.mergeConfirmation,
-      partialDetail: { attemptedUnitCount: 2, succeededUnitCount: 1 },
+      partialDetail: { attemptedUnitCount: 2, succeededUnitCount },
     });
   }
+  if (result.notDispatched === true && ctx.signal.aborted)
+    return executionResult("aborted", result.durationMs);
   if (result.exitCode !== 0) {
     return rejectionFromExit(result);
   }

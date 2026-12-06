@@ -107,11 +107,18 @@ remains unknown.
 
 A person confirms the exact merge in every autonomy mode. The adapter dispatches the connector's
 typed merge write with the head SHA checked by the gateway. A separate native pull request read
-confirms the merged result at that head. When GitHub acknowledges the write and the read cannot
-confirm it, delivery enters recovery and requires a fresh native observation before another merge.
-If the person also approved deleting the head branch,
-the adapter verifies that the observed merge used that same branch in the workspace repository
-before dispatching the non-fatal deletion. The connector holds credential custody under
+confirms the merged result for the approved head and base branch in the exact repository. When the
+write receipt includes a merge commit, the read must also match that commit. An acknowledged merge
+with missing confirmation is recorded as unconfirmed. A potentially dispatched merge with an
+unusable receipt and no confirmation is recorded as unknown. In both cases Preview refreshes the
+pull request before the UI offers another merge. An explicit native refusal or a known
+pre-dispatch stop retains its own outcome.
+
+If the person approved deleting the head branch, the adapter verifies that the observed merge used
+that branch in the workspace repository. The connector's existing branch-deletion preview and its
+fresh read verify that the branch still points to the approved head and has stable impact. The
+optional cleanup refuses default or protected branches and any branch that another open pull
+request uses. A cleanup refusal leaves the confirmed merge successful. The connector holds credential custody under
 ADR-0128 D2 and logs body-free operation outcomes. ADR-0135 continues to govern integration
 into Keiko's protected development branch.
 
@@ -143,7 +150,7 @@ and exact-head technical-readiness projection are the further #3388 work on this
 The Authority Envelope is re-checked immediately before provider dispatch. If continuity is lost
 before the write, the route returns the correlated 403 and records the `blocked`, `authority-denied`
 and `policy-forbidden` disposition. Confirmation and branch cleanup still check continuity after
-GitHub acknowledges a merge. A refusal at either step preserves the observed write disposition.
+a potentially dispatched write. A refusal at either step preserves the observed write disposition.
 The terminal activity log carries the body-free outcome for each governed merge.
 
 ### D7 — A new sibling card GovernedMergeCard.tsx, not an extension of GovernedGitFlowCard or GovernedPullRequestCard
