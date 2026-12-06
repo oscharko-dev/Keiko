@@ -20,7 +20,11 @@ import { makeGitHubFetchScratch } from "../github/nativeFetchScratch.js";
 import type { GitHubPushCredentialChannel } from "../github/pushCredentialChannel.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { prepareGitHubFetchNegotiation } from "./githubFetchNegotiation.js";
-import { privateFetchRefspecs, readGitHubFetchRefspecs } from "./githubFetchRefspecs.js";
+import {
+  privateFetchRefspecs,
+  readGitHubFetchRefspecs,
+  type FetchRefspecs,
+} from "./githubFetchRefspecs.js";
 
 interface GitHubNativeFetchOptions {
   readonly remoteAlias: string;
@@ -81,18 +85,28 @@ const CONFIGURATION_UNAVAILABLE: GitProcessResult = {
   truncated: false,
 };
 
-function localSourceArgs(remoteAlias: string, privateDirectory: string): readonly string[] {
-  const privateUrl = pathToFileURL(privateDirectory).href;
-  const key = `remote.${remoteAlias}.url`;
+function importArgs(privateRemote: string, directory: string, plan: FetchRefspecs): string[] {
+  // Git 2.39 keeps the first URL of a named remote even with a later command-line override.
+  // A fresh name has just the isolated local URL, and the original tracking refspecs still apply.
+  const privateUrl = pathToFileURL(directory).href.replaceAll("=", "%3D");
+  const remoteKey = `remote.${privateRemote}`;
+  const branchConfig =
+    plan.branch === undefined ? [] : ["-c", `branch.${plan.branch}.remote=${privateRemote}`];
+  const command = plan.branch === undefined ? ["fetch"] : ["pull", "--ff-only", "--no-edit"];
   return [
+    ...GIT_BASE_ARGS,
+    ...QUIET_PRIVATE_CONFIG,
     "-c",
-    `${key}=`,
-    "-c",
-    `${key}=${privateUrl}`,
+    `${remoteKey}.url=${privateUrl}`,
     "-c",
     `url.${privateUrl}.insteadOf=${privateUrl}`,
-    "-c",
-    `remote.${remoteAlias}.uploadpack=git-upload-pack`,
+    ...plan.refspecs.flatMap((refspec) => ["-c", `${remoteKey}.fetch=${refspec}`]),
+    ...plan.pruning.flatMap(([key, value]) => ["-c", `${remoteKey}.${key}=${value}`]),
+    ...branchConfig,
+    ...command,
+    ...plan.tags,
+    "--",
+    privateRemote,
   ];
 }
 
@@ -101,10 +115,10 @@ async function fetchPrivately(
   options: GitProcessOptions,
   scope: GitHubNativeFetchOptions,
   read: GitProcessRunner,
-  plan: NonNullable<Awaited<ReturnType<typeof readGitHubFetchRefspecs>>>,
+  plan: FetchRefspecs,
+  privateHead: string,
 ): Promise<GitProcessResult> {
   const started = performance.now();
-  const privateHead = `keiko-fetch-${randomBytes(12).toString("hex")}`;
   const initialization = await read(
     [
       ...GIT_BASE_ARGS,
@@ -160,6 +174,7 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
       options.scratchRoot === undefined
         ? await mkdtemp(join(tmpdir(), "keiko-github-fetch-"))
         : await makeGitHubFetchScratch(options.scratchRoot);
+    const privateRemote = `keiko-fetch-${randomBytes(12).toString("hex")}`;
     try {
       const fetched = await fetchPrivately(
         directory,
@@ -167,6 +182,7 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
         options,
         read,
         plan,
+        privateRemote,
       );
       if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
       const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
@@ -174,10 +190,11 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
       if (!(await options.importIsCurrent())) return cancelled();
       const timeoutMs = timeRemaining(invocation.timeoutMs, started);
       if (timeoutMs === 0) return timedOut();
-      return await importFetched(
-        [...QUIET_PRIVATE_CONFIG, ...localSourceArgs(options.remoteAlias, directory), ...args],
-        { ...invocation, timeoutMs, beforeNetworkDispatch: options.fetchIsCurrent },
-      );
+      return await importFetched(importArgs(privateRemote, directory, plan), {
+        ...invocation,
+        timeoutMs,
+        beforeNetworkDispatch: options.fetchIsCurrent,
+      });
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

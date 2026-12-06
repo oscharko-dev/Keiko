@@ -253,6 +253,15 @@ async function nativeSync({ root, repository, destination, events, network }) {
   expect((await sync(["pull", "--ff-only", "--no-edit"])).exitCode).toBe(0);
   expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(expected);
   expect(nativeGit(checkout, "rev-parse", "refs/tags/follow-on-pull")).toBe(expected);
+  nativeGit(checkout, "config", "remote.origin.prune", "true");
+  nativeGit(checkout, "config", "remote.origin.pruneTags", "true");
+  nativeGit(checkout, "update-ref", "refs/remotes/origin/stale", before);
+  nativeGit(checkout, "tag", "stale", before);
+  expect((await sync(["fetch", "--no-tags", "origin"])).exitCode).toBe(0);
+  expect(nativeGit(checkout, "remote", "get-url", "origin")).toBe(destination.href);
+  expect(nativeGit(checkout, "branch", "--remote", "--list", "origin/stale")).toBe("");
+  expect(nativeGit(checkout, "tag", "--list", "stale")).toBe("");
+  expect(nativeGit(checkout, "rev-parse", "refs/tags/follow-on-pull")).toBe(expected);
 }
 
 it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull", async () => {
@@ -276,7 +285,7 @@ it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull
     );
     expect(events).toEqual(["redeemed"]);
     await nativeSync({ root, repository, destination, events, network });
-    expect(events).toEqual(Array(5).fill("redeemed"));
+    expect(events).toEqual(Array(6).fill("redeemed"));
   } finally {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));

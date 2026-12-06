@@ -9,17 +9,24 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 
-interface FetchRefspecs {
+export interface FetchRefspecs {
   readonly sources: readonly string[];
+  readonly refspecs: readonly string[];
   readonly tags: readonly string[];
+  readonly pruning: readonly (readonly [string, string])[];
+  readonly pruneTags: boolean;
+  readonly branch: string | undefined;
 }
+
+const PRUNING_KEYS = ["prune", "prunetags"] as const;
 
 async function configValues(
   read: GitProcessRunner,
   key: string,
   options: GitProcessOptions,
+  flags: readonly string[] = [],
 ): Promise<readonly string[] | undefined> {
-  const result = await read([...GIT_BASE_ARGS, "config", "--null", "--get-all", key], {
+  const result = await read([...GIT_BASE_ARGS, "config", ...flags, "--null", "--get-all", key], {
     ...options,
     expectedExitCodes: [0, 1],
     maxBytes: 16_384,
@@ -52,6 +59,58 @@ function sourceOf(refspec: string): string | undefined {
   return admittedSource(ref) ? source : undefined;
 }
 
+async function pullBranch(
+  read: GitProcessRunner,
+  options: GitProcessOptions,
+): Promise<string | undefined> {
+  const result = await read([...GIT_BASE_ARGS, "symbolic-ref", "--quiet", "HEAD"], {
+    ...options,
+    maxBytes: 1024,
+    timeoutMs: Math.min(options.timeoutMs, 5000),
+  });
+  const ref = result.stdout.trimEnd();
+  if (result.exitCode !== 0 || result.truncated || !ref.startsWith("refs/heads/")) return undefined;
+  const branch = ref.slice("refs/heads/".length);
+  return isSafeGitRefName(branch) ? branch : undefined;
+}
+
+async function readPruningConfig(
+  read: GitProcessRunner,
+  remoteAlias: string,
+  options: GitProcessOptions,
+): Promise<Pick<FetchRefspecs, "pruning" | "pruneTags"> | undefined> {
+  const flags = ["--type=bool"];
+  const [settings, defaultTags] = await Promise.all([
+    Promise.all(
+      PRUNING_KEYS.map(async (key) => ({
+        key,
+        values: await configValues(read, `remote.${remoteAlias}.${key}`, options, flags),
+      })),
+    ),
+    configValues(read, "fetch.prunetags", options, flags),
+  ]);
+  if (defaultTags === undefined || settings.some(({ values }) => values === undefined)) {
+    return undefined;
+  }
+  const pruning = settings.flatMap(({ key, values }) => {
+    const value = values?.at(-1);
+    return value === undefined ? [] : [[key, value] as const];
+  });
+  const tagOverride = pruning.find(([key]) => key === "prunetags")?.[1];
+  return { pruning, pruneTags: (tagOverride ?? defaultTags.at(-1)) === "true" };
+}
+
+async function pullTags(
+  read: GitProcessRunner,
+  remoteAlias: string,
+  options: GitProcessOptions,
+): Promise<readonly string[] | undefined> {
+  const tagOptions = await configValues(read, `remote.${remoteAlias}.tagopt`, options);
+  if (tagOptions === undefined) return undefined;
+  const tag = tagOptions.at(-1);
+  return tag === "--tags" || tag === "--no-tags" ? [tag] : [];
+}
+
 /** Use the sources the checkout's existing fetch and pull expect, with no remote-controlled argv. */
 export async function readGitHubFetchRefspecs(
   read: GitProcessRunner,
@@ -60,29 +119,36 @@ export async function readGitHubFetchRefspecs(
   options: GitProcessOptions,
 ): Promise<FetchRefspecs | undefined> {
   const pull = gitSubcommand(args) === "pull";
-  const config = await configValues(read, `remote.${remoteAlias}.fetch`, options);
-  if (config === undefined) return undefined;
-  const sources = [...new Set(config.map(sourceOf))];
+  const refspecs = await configValues(read, `remote.${remoteAlias}.fetch`, options);
+  if (refspecs === undefined) return undefined;
+  const sources = [...new Set(refspecs.map(sourceOf))];
   if (sources.includes(undefined)) return undefined;
-  const tagOptions = pull
-    ? await configValues(read, `remote.${remoteAlias}.tagopt`, options)
-    : ["--no-tags"];
-  if (tagOptions === undefined) return undefined;
-  const configuredTags = tagOptions.at(-1);
-  const tags =
-    configuredTags === "--tags" || configuredTags === "--no-tags" ? [configuredTags] : [];
-  return { sources: sources.filter((source): source is string => source !== undefined), tags };
+  const tags = pull ? await pullTags(read, remoteAlias, options) : ["--no-tags"];
+  if (tags === undefined) return undefined;
+  const branch = pull ? await pullBranch(read, options) : undefined;
+  if (pull && branch === undefined) return undefined;
+  const pruningConfig = await readPruningConfig(read, remoteAlias, options);
+  if (pruningConfig === undefined) return undefined;
+  return {
+    sources: sources.filter((source): source is string => source !== undefined),
+    refspecs,
+    tags,
+    ...pruningConfig,
+    branch,
+  };
 }
 
 export function privateFetchRefspecs(plan: FetchRefspecs, privateHead: string): readonly string[] {
   const sources = plan.sources.some((source) => !source.startsWith("^"))
     ? plan.sources
     : ["HEAD", ...plan.sources];
-  return sources.map((source) => {
+  const refspecs = sources.map((source) => {
     if (source.startsWith("^")) return source;
     if (source === "HEAD") return `+HEAD:refs/heads/${privateHead}`;
     const ref = source.startsWith("refs/") ? source : `refs/heads/${source}`;
     const destination = isGitObjectId(source) ? `refs/keiko-fetch/${source}` : ref;
     return `+${source}:${destination}`;
   });
+  if (plan.pruneTags) refspecs.push("+refs/tags/*:refs/tags/*");
+  return refspecs;
 }
