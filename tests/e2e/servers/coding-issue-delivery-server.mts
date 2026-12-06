@@ -73,6 +73,7 @@ export async function runIssueDeliveryServer(
     bindDeliveryConnector: createDeliveryFixtureConnector({
       stateDir,
       realGit: transport.realGit,
+      defaultCiFacts: options.ciReader === undefined,
       overrides: options.connectorOverrides,
     }),
     issue: {

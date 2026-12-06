@@ -53,6 +53,7 @@ function response(
 interface Fixture {
   readonly stateDir: string;
   readonly realGit: string;
+  readonly defaultCiFacts: boolean;
   readonly overrides?: DeliveryConnectorOverrides | undefined;
 }
 
@@ -139,6 +140,9 @@ function restRead(
   if (path === "/pulls") return readPullList(operation.query, state);
   const pull = state.pullRequests.find((pr) => path === `/pulls/${String(pr.number)}`);
   if (pull !== undefined) return response(200, nativePull(state, pull));
+  // The CI suite owns its controlled observation. Its separate journey refresh must not
+  // substitute the clean defaults used only by the publish and handoff fixtures.
+  if (!fixture.defaultCiFacts) return response(403);
   const current = state.pullRequests.find((pr) => pr.headRef === state.headRef);
   return current === undefined ? response(403) : readCi(path, operation.query, current);
 }
