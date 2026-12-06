@@ -5,33 +5,35 @@ export interface ChatGitIndexIntent {
   readonly selection: string;
 }
 
-const ENGLISH = /^(?:(?:please|could you|can you)\s+)?(stage|unstage)\s+(.+)$/iu;
-const GERMAN = /^(?:bitte\s+)?(merke|nimm)\s+(.+)\s+(vor|zurück)$/iu;
 const ALL = new Set(["all", "all changes", "all changed files", "alle", "alle änderungen"]);
 
 function englishIntent(text: string): ChatGitIndexIntent | undefined {
-  const english = ENGLISH.exec(text);
-  return english?.[2] === undefined
-    ? undefined
-    : {
-        operation: english[1]?.toLowerCase() === "stage" ? "git.stage" : "git.unstage",
-        selection: english[2],
-      };
+  const command = text.replace(/^(?:please |could you |can you )/iu, "");
+  const end = command.indexOf(" ");
+  if (end < 0) return undefined;
+  const verb = command.slice(0, end).toLowerCase();
+  const selection = command.slice(end + 1).trim();
+  if (selection === "" || (verb !== "stage" && verb !== "unstage")) return undefined;
+  return { operation: verb === "stage" ? "git.stage" : "git.unstage", selection };
 }
 
 function germanIntent(text: string): ChatGitIndexIntent | undefined {
-  const german = GERMAN.exec(text);
-  if (german?.[2] === undefined) return undefined;
-  const verb = german[1]?.toLowerCase();
-  const suffix = german[3]?.toLowerCase();
-  if (verb === "merke" && suffix === "vor") return { operation: "git.stage", selection: german[2] };
-  return verb === "nimm" && suffix === "zurück"
-    ? { operation: "git.unstage", selection: german[2] }
-    : undefined;
+  const command = text.replace(/^bitte /iu, "");
+  const lower = command.toLowerCase();
+  if (lower.startsWith("merke ") && lower.endsWith(" vor")) {
+    const selection = command.slice("merke ".length, -" vor".length).trim();
+    return selection === "" ? undefined : { operation: "git.stage", selection };
+  }
+  if (lower.startsWith("nimm ") && lower.endsWith(" zurück")) {
+    const selection = command.slice("nimm ".length, -" zurück".length).trim();
+    return selection === "" ? undefined : { operation: "git.unstage", selection };
+  }
+  return undefined;
 }
 
 export function chatGitIndexIntent(message: string): ChatGitIndexIntent | undefined {
   const text = message.trim().replace(/[.!?]$/u, "");
+  if (/[\r\n]/u.test(text)) return undefined;
   return englishIntent(text) ?? germanIntent(text);
 }
 

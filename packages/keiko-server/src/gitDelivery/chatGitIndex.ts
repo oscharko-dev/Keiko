@@ -273,7 +273,7 @@ async function execute(
 
 let descriptor: ToolDescriptor | undefined;
 function indexDescriptor(): ToolDescriptor {
-  return (descriptor ??= createToolDescriptor({
+  descriptor ??= createToolDescriptor({
     toolRef: createToolRef("keiko.git.index", 1),
     description:
       "Stage or unstage changes in the registered repository connected to this Chat. Specify relative file paths or all changes. Use this tool when the person asks to change the index. Unstaging preserves worktree changes.",
@@ -314,7 +314,8 @@ function indexDescriptor(): ToolDescriptor {
     },
     idempotency: "server-key-required",
     cancellation: "before-effect",
-  }));
+  });
+  return descriptor;
 }
 
 export function createChatGitIndexTool<Context extends ConnectedFolderToolContext>(
