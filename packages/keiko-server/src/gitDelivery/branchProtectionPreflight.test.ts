@@ -44,6 +44,7 @@ describe("githubOwnerAndRepoFromRemoteUrl", () => {
     ["https://github.com/oscharko-dev/Keiko.git", "oscharko-dev/Keiko"],
     ["ssh://git@github.com/oscharko-dev/Keiko.git", "oscharko-dev/Keiko"],
     ["git@github.com:oscharko-dev/Keiko.git", "oscharko-dev/Keiko"],
+    ["https://alice@github.com/oscharko-dev/Keiko.git", "oscharko-dev/Keiko"],
   ])("derives a bounded repository operand from %s", (remoteUrl, expected) => {
     expect(githubOwnerAndRepoFromRemoteUrl(remoteUrl)).toBe(expected);
   });

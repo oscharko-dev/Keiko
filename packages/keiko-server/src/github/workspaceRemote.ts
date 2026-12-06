@@ -21,7 +21,8 @@ function sshTarget(remote: string): RemoteTarget | undefined {
 }
 
 function remoteTarget(remote: string): RemoteTarget | undefined {
-  const [, transport, authority, path] = WEB_REMOTE.exec(remote) ?? [];
+  const [, scheme, authority, path] = WEB_REMOTE.exec(remote) ?? [];
+  const transport = scheme?.toLowerCase();
   if ((transport === "https" || transport === "git") && authority && path) {
     return { transport, authority, path };
   }

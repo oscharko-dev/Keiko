@@ -24,7 +24,9 @@ export type GitDeliveryBranchProtectionReader = (
 ) => Promise<GitDeliveryBranchProtectionPreflight>;
 
 export function githubOwnerAndRepoFromRemoteUrl(remoteUrl: string): string | undefined {
-  return githubWorkspaceRepository(remoteUrl, "https://github.com");
+  // Checkout identity can omit user info. Connector dispatch still checks the original remote.
+  const remoteIdentity = remoteUrl.replace(/^https:\/\/[^/@?#\s\\]+@/iu, "https://");
+  return githubWorkspaceRepository(remoteIdentity, "https://github.com");
 }
 
 // Builds the branch-protection reader with the caller's own runCommand termination-evidence
