@@ -158,18 +158,42 @@ injection of `gitRouteOptions` so tests can supply a fake runner.
 
 #### Repository-bound Chat (#4615)
 
-A Chat bound to a single registered repository root reads through the typed Git read owners.
+A Chat bound to a single registered project root reads through the typed Git read owners.
 Read views apply the current repository scope, bounded projections and the Chat content boundary.
-Stage and unstage use the existing governed Git mutation and index transaction. The accepted
-human turn supplies the intent. The current branch, HEAD, staged tree and selected file effects
-bind the proposed change. Ask for approval requires a personal decision. Supervised workspace
-and Full access can perform exact local index requests within the authority envelope, and an
-ambiguous selection requires confirmation in every mode. A separate native read can verify the
-result without trusting Chat's account of it.
 
-Stage and unstage intent requires a standalone English or German request. A named path list must
-match exactly. Ambiguous separators, extra paths, or changes in path spelling require explicit
-confirmation. Chat explains the supported forms when the person's wording does not qualify.
+Every local Git write the Git client window offers has one Chat path, the `git.write` tool
+(`gitDelivery/chatGitWrite.ts`). It works with any remote and needs no Pod. Each operation runs
+on the existing owner, so the Chat adds no Git engine:
+
+- stage and unstage use the governed Git mutation and its index transaction;
+- branch creation and switching use the same governed mutation;
+- a commit first passes the governed commit-message policy, the nothing-staged check and the
+  staged conflict-marker check, then runs as a governed commit;
+- fetch and pull use the D4 sync executor and record its sync evidence;
+- push uses the governed publish gateway with the exact current commit, never forces, and sets
+  upstream tracking only when the branch has none;
+- initialization uses the initialization route's fixed `git init --initial-branch=main`.
+
+The repository's own policy pack still applies; the default pack refuses commit and push on a
+protected branch such as `main`. Every write except initialization also requires the connected
+folder to be its repository's own root.
+
+The Chat's access mode decides who approves, through the product-wide matrix (ADR-0138 D2):
+
+- index, branch and initialization changes are `workspace-contained`;
+- fetch and pull reach the network and count as `internet`;
+- commit and push are `delivery`.
+
+So Ask for approval asks for every write. Supervised workspace asks for fetch, pull, commit and
+push. Full access asks only for commit and push: outside an accepted Code task, delivery stays
+approval-gated in every mode. An approval binds the digest of every governed step the write runs.
+For a branch creation that is the creation and the switch to it. The approval card shows the
+paths, branch, remote, exact commit and commit message that digest covers. A write that cannot
+run is refused before anyone is asked; examples are nothing staged, a detached or unborn HEAD, an
+existing branch name or an already initialized folder. A separate native read can verify every
+result without trusting Chat's account of it. The person's wording is not parsed: the earlier
+standalone stage-instruction parser is retired, because the mode matrix and the bound approval
+already carry that decision.
 
 ### D3 — A shared porcelain-v2 parser is the single source of branch/ahead-behind/dirty truth
 

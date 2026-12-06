@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
@@ -158,7 +160,8 @@ function fixture(
     configPath: undefined,
     evidenceDir: join(runtimeDir, "evidence"),
     uiDbPath: join(runtimeDir, "runtime-ui.db"),
-    env: { KEIKO_STATE_DIR: runtimeDir },
+    // Production passes the process environment; the Git push preparation resolves `git` on PATH.
+    env: { KEIKO_STATE_DIR: runtimeDir, PATH: process.env.PATH },
     diagnostics: { record: (record) => diagnostics.push(record) },
   });
   cleanup.push(async () => {
@@ -242,7 +245,10 @@ function model(
         (tool) => tool.toolRef.canonicalId === "keiko.folder.files",
       );
       if (entry === undefined) throw new Error("Expected the folder tool");
-      expect(request.toolCatalog.projection.tools).toHaveLength(1);
+      expect(request.toolCatalog.projection.tools.map((tool) => tool.alias).sort()).toEqual([
+        "folder_files",
+        "git_write",
+      ]);
       expect(entry.alias).toBe("folder_files");
       const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
       beforeCall();
@@ -317,6 +323,7 @@ function gitReadModel(calls: GatewayCallRequest[]): ModelPort {
       expect(request.toolCatalog.projection.tools.map((tool) => tool.alias).sort()).toEqual([
         "folder_files",
         "git_read",
+        "git_write",
       ]);
       const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
       return Promise.resolve({
@@ -339,6 +346,15 @@ type IndexOperation = "git.stage" | "git.unstage";
 type IndexSelection = boolean | readonly string[];
 
 function gitIndexModel(operation: IndexOperation, selection: IndexSelection = false): ModelPort {
+  return gitWriteModel(
+    selection === true
+      ? { operation, all: true }
+      : { operation, paths: selection === false ? ["docs/budget.txt"] : selection },
+  );
+}
+
+/** Calls the Git write tool once with `args`, then answers. */
+function gitWriteModel(args: Record<string, unknown>): ModelPort {
   let calls = 0;
   return {
     call: (request): Promise<NormalizedResponse> => {
@@ -355,16 +371,7 @@ function gitIndexModel(operation: IndexOperation, selection: IndexSelection = fa
         ...answer,
         content: "",
         finishReason: "tool_calls",
-        toolCalls: [
-          bridge.bind({
-            id: "repository-index",
-            name: "git_index",
-            arguments:
-              selection === true
-                ? { operation, all: true }
-                : { operation, paths: selection === false ? ["docs/budget.txt"] : selection },
-          }),
-        ],
+        toolCalls: [bridge.bind({ id: "repository-write", name: "git_write", arguments: args })],
       });
     },
   };
@@ -429,8 +436,8 @@ function expectIndexEffect(f: Fixture, staged: boolean): void {
     encoding: "utf8",
   });
   expect(status).toBe(staged ? "A  docs/budget.txt\n" : "?? docs/budget.txt\n");
-  const event = sink.events.find((entry) => entry.op === "chat.git.index");
-  expectActivityLogProof("chat.git.index.body-free", formatActivityLogProofLine(event ?? {}));
+  const event = sink.events.find((entry) => entry.op === "chat.git.write");
+  expectActivityLogProof("chat.git.write.body-free", formatActivityLogProofLine(event ?? {}));
   expect(event?.extra).toMatchObject({ outcome: "completed", pathCount: 1 });
   expect(JSON.stringify(event)).not.toContain("docs/budget.txt");
 }
@@ -484,8 +491,8 @@ async function startIndexApproval(
 }
 
 function expectIndexLog(outcome: "refused" | "approval-refused" | "failed"): void {
-  const event = sink.events.filter((entry) => entry.op === "chat.git.index").at(-1);
-  expectActivityLogProof("chat.git.index.body-free", formatActivityLogProofLine(event ?? {}));
+  const event = sink.events.filter((entry) => entry.op === "chat.git.write").at(-1);
+  expectActivityLogProof("chat.git.write.body-free", formatActivityLogProofLine(event ?? {}));
   expect(event?.extra).toMatchObject({ outcome });
   expect(JSON.stringify(event)).not.toContain("docs/budget.txt");
   expect(JSON.stringify(event)).not.toContain("outside.txt");
@@ -550,7 +557,7 @@ describe("turn selection for a Chat with a connected folder", () => {
           throw new Error("Git index turn ended before its approval was available");
         }),
       ]);
-      expect(pending.gitIndex).toMatchObject({
+      expect(pending.gitWrite).toMatchObject({
         operation,
         pathCount: 1,
         paths: ["docs/budget.txt"],
@@ -580,7 +587,7 @@ describe("turn selection for a Chat with a connected folder", () => {
     expect(indexPaths(f.root).split("\n")).toEqual(
       staged ? [".env"] : ["docs/budget.txt", "docs/plan.md"],
     );
-    expect(sink.events.find((event) => event.op === "chat.git.index")?.extra).toMatchObject({
+    expect(sink.events.find((event) => event.op === "chat.git.write")?.extra).toMatchObject({
       outcome: "completed",
       pathCount: 2,
     });
@@ -609,34 +616,6 @@ describe("turn selection for a Chat with a connected folder", () => {
       expectIndexEffect(f, !staged);
     },
   );
-
-  it.each([
-    ["supervised-coding", ["docs/plan.md"]],
-    ["supervised-coding", true],
-    ["autonomous-delivery", ["docs/plan.md"]],
-    ["autonomous-delivery", true],
-  ] as const)(
-    "asks for confirmation before %s expands a stage request to %s",
-    async (mode, selection) => {
-      const message = "Stage docs/budget.txt";
-      const f = nativeIndexFixture(message, mode, false);
-      const { pending, calling } = await startIndexApproval(f, message, "git.stage", selection);
-      expect(pending.gitIndex?.paths).toContain("docs/plan.md");
-      expect(indexPaths(f.root)).toBe("");
-      await approveIndex(f, pending, "reject");
-      await calling;
-      expect(indexPaths(f.root)).toBe("");
-      expectIndexLog("approval-refused");
-    },
-  );
-
-  it("refuses an unstage tool request when the person asked to stage", async () => {
-    const message = "Stage docs/budget.txt";
-    const f = nativeIndexFixture(message, "autonomous-delivery", true);
-    await callIndex(f, message, "git.unstage");
-    expect(indexPaths(f.root)).toBe("docs/budget.txt");
-    expectIndexLog("refused");
-  });
 
   it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
     "refuses denied and outside paths in %s",
@@ -704,7 +683,7 @@ describe("turn selection for a Chat with a connected folder", () => {
       reason: "invalid-arguments",
     });
     expect(indexPaths(f.root)).toBe("");
-    expect(sink.events.some(({ op }) => op === "chat.git.index")).toBe(false);
+    expect(sink.events.some(({ op }) => op === "chat.git.write")).toBe(false);
   });
 
   it("records a body-free failure if the governed native dispatch throws", async () => {
@@ -1119,4 +1098,270 @@ describe("grounded guidance of a folder tool turn", () => {
     expect(system).toContain(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE);
     expect(system.join("\n")).not.toContain("label Jira tool results");
   });
+});
+
+const MODES = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+const execFileAsync = promisify(execFile);
+
+function git(root: string, args: readonly string[]): string {
+  return execFileSync("git", args, { cwd: root, env: gitEnv(), encoding: "utf8" }).trim();
+}
+
+/**
+ * The test's own network Git: the isolated configuration, with HTTP allowed. Asynchronous, because
+ * the HTTP remote is served by this same process and a synchronous child would block it.
+ */
+async function gitNetwork(root: string, args: readonly string[]): Promise<void> {
+  await execFileAsync("git", args, {
+    cwd: root,
+    env: { ...gitEnv(), GIT_ALLOW_PROTOCOL: "http:file" },
+  });
+}
+
+/** A connected repository with one commit, under `mode`; the Chat asks whatever the test needs. */
+function repositoryFixture(mode: CodingWorkbenchMode): Fixture {
+  const f = fixture({ message: "Please take care of the repository." });
+  f.deps.store.updateChat(f.chatId, { toolMode: mode });
+  git(f.root, ["init", "--quiet", "--initial-branch=main"]);
+  git(f.root, ["config", "user.name", "Fixture Author"]);
+  git(f.root, ["config", "user.email", "fixture@example.invalid"]);
+  git(f.root, ["add", "--", "docs"]);
+  git(f.root, ["commit", "--quiet", "-m", "Initial plan"]);
+  // `main` is a protected branch for the default policy pack: delivery happens on a topic branch.
+  git(f.root, ["switch", "--quiet", "-c", "topic/plan"]);
+  return f;
+}
+
+let writeTurns = 0;
+
+async function writeTurn(
+  f: Fixture,
+  args: Record<string, unknown>,
+  decision?: "approve" | "reject",
+): Promise<Extract<ChatToolWriteApprovalView, { readonly kind: "mcp-chat-write" }> | undefined> {
+  writeTurns += 1;
+  const turn = await f.createTurn(`repository-write-proof-${String(writeTurns)}`);
+  if (turn === undefined) throw new Error("Expected a repository turn");
+  const ready = pendingIndexApproval(turn);
+  const calling = turn.call(
+    turn.meter(gitWriteModel(args)),
+    { modelId: MODEL, messages: [{ role: "user", content: "Please take care of it." }] },
+    new AbortController().signal,
+  );
+  const pending = await Promise.race([ready, calling.then(() => undefined)]);
+  if (pending !== undefined) await approveIndex(f, pending, decision ?? "approve");
+  await calling;
+  return pending;
+}
+
+function lastWrite(): Record<string, unknown> | undefined {
+  const event = sink.events.filter((entry) => entry.op === "chat.git.write").at(-1);
+  expectActivityLogProof("chat.git.write.body-free", formatActivityLogProofLine(event ?? {}));
+  return event?.extra;
+}
+
+/** A plain-HTTP Git server on loopback: a remote that is not GitHub and needs no Pod. */
+async function serveGit(bare: string): Promise<string> {
+  const server = createServer((request, response) => {
+    void serveGitRequest(bare, request, response).catch(() => {
+      response.writeHead(500).end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanup.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      }),
+  );
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("Expected a TCP port");
+  return `http://127.0.0.1:${String(address.port)}/${basename(bare)}`;
+}
+
+async function serveGitRequest(
+  bare: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk as Uint8Array));
+  const body = Buffer.concat(chunks);
+  const location = new URL(request.url ?? "/", "http://127.0.0.1");
+  const result = execFileSync("git", ["http-backend"], {
+    env: {
+      ...gitEnv(),
+      GIT_PROJECT_ROOT: dirname(bare),
+      GIT_HTTP_EXPORT_ALL: "1",
+      REMOTE_USER: "fixture",
+      PATH_INFO: location.pathname,
+      QUERY_STRING: location.search.slice(1),
+      REQUEST_METHOD: request.method ?? "GET",
+      CONTENT_TYPE: request.headers["content-type"] ?? "",
+      CONTENT_LENGTH: String(body.length),
+    },
+    input: body,
+  });
+  const boundary = result.indexOf("\r\n\r\n");
+  for (const header of result.subarray(0, boundary).toString().split("\r\n")) {
+    const separator = header.indexOf(":");
+    const name = header.slice(0, separator);
+    const value = header.slice(separator + 1).trim();
+    if (name === "Status") response.statusCode = Number.parseInt(value, 10);
+    else response.setHeader(name, value);
+  }
+  response.end(result.subarray(boundary + 4));
+}
+
+/** The fixture's repository wired to a fresh bare remote served over loopback HTTP. */
+async function withHttpRemote(f: Fixture): Promise<string> {
+  const bare = join(tempDir("keiko-chat-git-remote-"), "remote.git");
+  execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", bare], {
+    env: gitEnv(),
+  });
+  const url = await serveGit(bare);
+  git(f.root, ["remote", "add", "origin", url]);
+  return bare;
+}
+
+describe("Git writes in a repository-bound Chat", () => {
+  it.each(MODES)(
+    "asks before every commit in %s and commits exactly the approved message",
+    async (mode) => {
+      const f = repositoryFixture(mode);
+      writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nStart ist im April.\n");
+      git(f.root, ["add", "--", "docs/plan.md"]);
+      const before = git(f.root, ["rev-parse", "HEAD"]);
+      const message = "Move the start to April";
+      const pending = await writeTurn(f, { operation: "git.commit", message });
+      expect(pending?.gitWrite).toMatchObject({
+        operation: "git.commit",
+        branch: "topic/plan",
+        message,
+      });
+      expect(git(f.root, ["log", "-1", "--format=%s"])).toBe(message);
+      expect(git(f.root, ["rev-parse", "HEAD~1"])).toBe(before);
+      expect(git(f.root, ["status", "--porcelain"])).toBe("");
+      expect(lastWrite()).toMatchObject({ operation: "git.commit", outcome: "completed" });
+      expect(JSON.stringify(lastWrite())).not.toContain(message);
+    },
+  );
+
+  it("leaves HEAD and the index unchanged when the person rejects a commit", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nStart ist im April.\n");
+    git(f.root, ["add", "--", "docs/plan.md"]);
+    const before = git(f.root, ["rev-parse", "HEAD"]);
+    await writeTurn(f, { operation: "git.commit", message: "Rejected change" }, "reject");
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
+    expect(indexPaths(f.root)).toBe("docs/plan.md");
+    expect(lastWrite()).toMatchObject({ outcome: "approval-refused" });
+  });
+
+  it("refuses a commit with nothing staged before anyone is asked", async () => {
+    const f = repositoryFixture("governed-assist");
+    const before = git(f.root, ["rev-parse", "HEAD"]);
+    const pending = await writeTurn(f, { operation: "git.commit", message: "Nothing here" });
+    expect(pending).toBeUndefined();
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
+    expect(lastWrite()).toMatchObject({ outcome: "blocked" });
+  });
+
+  it.each([
+    ["governed-assist", true],
+    ["supervised-coding", false],
+    ["autonomous-delivery", false],
+  ] as const)("creates and switches to a branch in %s (asks: %s)", async (mode, asks) => {
+    const f = repositoryFixture(mode);
+    const head = git(f.root, ["rev-parse", "HEAD"]);
+    const pending = await writeTurn(f, { operation: "git.branch-create", branch: "feature/april" });
+    expect(pending !== undefined).toBe(asks);
+    if (asks) expect(pending?.gitWrite).toMatchObject({ branch: "feature/april", revision: head });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("feature/april");
+    expect(git(f.root, ["rev-parse", "feature/april"])).toBe(head);
+    expect(lastWrite()).toMatchObject({ operation: "git.branch-create", outcome: "completed" });
+  });
+
+  it("switches back to an existing branch and refuses one that does not exist", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await writeTurn(f, { operation: "git.branch-switch", branch: "main" });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("main");
+    await writeTurn(f, { operation: "git.branch-switch", branch: "missing" });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("main");
+    expect(lastWrite()).toMatchObject({ operation: "git.branch-switch" });
+    expect(lastWrite()?.outcome).not.toBe("completed");
+  });
+
+  it.each([
+    ["governed-assist", true],
+    ["supervised-coding", false],
+    ["autonomous-delivery", false],
+  ] as const)("initializes a connected folder in %s (asks: %s)", async (mode, asks) => {
+    const f = fixture({ message: "Please put this folder under Git." });
+    f.deps.store.updateChat(f.chatId, { toolMode: mode });
+    const pending = await writeTurn(f, { operation: "git.init" });
+    expect(pending !== undefined).toBe(asks);
+    expect(realpathSync(git(f.root, ["rev-parse", "--show-toplevel"]))).toBe(f.root);
+    expect(git(f.root, ["symbolic-ref", "HEAD"])).toBe("refs/heads/main");
+    expect(lastWrite()).toMatchObject({ operation: "git.init", outcome: "completed" });
+    await writeTurn(f, { operation: "git.init" });
+    expect(lastWrite()).toMatchObject({ operation: "git.init", outcome: "blocked" });
+  });
+
+  it.each(MODES)(
+    "pushes to a remote that is not GitHub in %s after the person approves",
+    async (mode) => {
+      const f = repositoryFixture(mode);
+      const bare = await withHttpRemote(f);
+      const head = git(f.root, ["rev-parse", "HEAD"]);
+      const pending = await writeTurn(f, { operation: "git.push" });
+      expect(pending?.gitWrite).toMatchObject({
+        branch: "topic/plan",
+        remote: "origin",
+        revision: head,
+      });
+      expect(git(bare, ["rev-parse", "refs/heads/topic/plan"])).toBe(head);
+      expect(git(f.root, ["rev-parse", "--abbrev-ref", "topic/plan@{upstream}"])).toBe(
+        "origin/topic/plan",
+      );
+      expect(lastWrite()).toMatchObject({ operation: "git.push", outcome: "completed" });
+    },
+  );
+
+  it.each([
+    ["governed-assist", true],
+    ["supervised-coding", true],
+    ["autonomous-delivery", false],
+  ] as const)(
+    "fetches and pulls from a remote that is not GitHub in %s (asks: %s)",
+    async (mode, asks) => {
+      const f = repositoryFixture(mode);
+      const bare = await withHttpRemote(f);
+      await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+      const other = tempDir("keiko-chat-git-other-");
+      await gitNetwork(other, ["clone", "--quiet", "--branch", "topic/plan", bare, "."]);
+      git(other, [
+        "-c",
+        "user.name=Other",
+        "-c",
+        "user.email=other@example.invalid",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "Remote change",
+      ]);
+      await gitNetwork(other, ["push", "--quiet", "origin", "topic/plan"]);
+      const remoteHead = git(bare, ["rev-parse", "refs/heads/topic/plan"]);
+      const local = git(f.root, ["rev-parse", "HEAD"]);
+      expect((await writeTurn(f, { operation: "git.fetch" })) !== undefined).toBe(asks);
+      expect(git(f.root, ["rev-parse", "refs/remotes/origin/topic/plan"])).toBe(remoteHead);
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+      expect((await writeTurn(f, { operation: "git.pull" })) !== undefined).toBe(asks);
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(remoteHead);
+      expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+    },
+  );
 });

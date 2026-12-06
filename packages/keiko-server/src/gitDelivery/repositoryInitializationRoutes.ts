@@ -41,7 +41,7 @@ const MAX_OUTPUT_BYTES = 16 * 1024;
 const TIMEOUT_MS = 15_000;
 const ALLOWED_KEYS = new Set(["projectId", "initialBranch"]);
 
-type InitializationOutcome =
+export type InitializationOutcome =
   | "already-initialized"
   | "git-missing"
   | "invalid-request"
@@ -269,6 +269,27 @@ async function executeInitialization(
   return inspection === "not-a-repository"
     ? initializeRepository(runner, root)
     : failureProjection(inspection);
+}
+
+/**
+ * Why a project cannot be initialized now, as the route would answer; undefined when it can.
+ * Shared with the repository-bound Chat, which asks the person only for a write that can run.
+ */
+export async function gitRepositoryInitializationBlocker(
+  runner: GitProcessRunner,
+  root: string,
+): Promise<InitializationOutcome | undefined> {
+  const inspection = await inspectExistingRepository(runner, root);
+  if (inspection === "repository-present") return "already-initialized";
+  return inspection === "not-a-repository" ? undefined : failureProjection(inspection).outcome;
+}
+
+/** Initializes the project with the route's fixed argv; re-inspects first, so a race is refused. */
+export async function initializeGitRepository(
+  runner: GitProcessRunner,
+  root: string,
+): Promise<InitializationOutcome> {
+  return (await executeInitialization(runner, root)).outcome;
 }
 
 function recordUnexpectedFailure(deps: UiHandlerDeps, correlationId: string, error: unknown): void {

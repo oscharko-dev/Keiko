@@ -8,8 +8,8 @@ import {
   gitHubMutationApprovalDigest,
   gitHubReviewApprovalDigest,
 } from "../github/reviewApprovalDigest.js";
-import { chatGitIndexApprovalDigest } from "../gitDelivery/chatGitIndexApprovalDigest.js";
-import { CONNECTED_FOLDER_GIT_INDEX_TOOL } from "../connectedFolderToolName.js";
+import { chatGitWriteApprovalDigest } from "../gitDelivery/chatGitWriteApprovalDigest.js";
+import { CONNECTED_FOLDER_GIT_WRITE_TOOL } from "../connectedFolderToolName.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
   type ChatClaimNotice,
@@ -353,8 +353,8 @@ function approvalActionDigest(
     return gitHubMutationApprovalDigest(argumentsDigest, approval.githubMutation);
   if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
     return gitHubReviewApprovalDigest(approval.operation, argumentsDigest, approval.githubReview);
-  if (approval.kind === "mcp-chat-write" && approval.gitIndex !== undefined)
-    return chatGitIndexApprovalDigest(argumentsDigest, approval.gitIndex);
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return chatGitWriteApprovalDigest(argumentsDigest, approval.gitWrite);
   return approval.kind === "jira-chat-write"
     ? jiraOperationActionDigest(
         approval.operation,
@@ -371,9 +371,9 @@ function matchesApprovalOperation(
 ): boolean {
   if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
     return matchesGitHubMutationApprovalCall(call, approval);
-  if (approval.kind === "mcp-chat-write" && approval.gitIndex !== undefined)
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
     return (
-      call.name === CONNECTED_FOLDER_GIT_INDEX_TOOL.replaceAll(".", "_") &&
+      call.name === CONNECTED_FOLDER_GIT_WRITE_TOOL.replaceAll(".", "_") &&
       call.arguments.operation === approval.operation
     );
   return call.name === approval.operation.replace(/[.-]/gu, "_");

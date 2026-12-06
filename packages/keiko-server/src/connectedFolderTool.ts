@@ -86,7 +86,7 @@ export interface ConnectedFolderToolContext extends ManagedMcpInvocationContext 
   readonly actionId?: string | undefined;
   readonly deadlineAt?: string | undefined;
   readonly connectedFolder?: ConnectedFolderToolSession | undefined;
-  readonly gitIndex?: import("./gitDelivery/chatGitIndex.js").ChatGitIndexSession | undefined;
+  readonly gitWrite?: import("./gitDelivery/chatGitWrite.js").ChatGitWriteSession | undefined;
 }
 
 const COUNT_SCHEMA = { type: "integer", minimum: 0 } as const;

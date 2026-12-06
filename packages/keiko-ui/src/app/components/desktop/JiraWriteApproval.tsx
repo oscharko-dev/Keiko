@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
-import type { ChatGitIndexApprovalPreview } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
+import type { ChatGitWriteApprovalPreview } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   decideJiraChatWriteApproval,
@@ -230,12 +230,8 @@ function approvalOperationLabel(
 ): string {
   if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
     return t(GITHUB_WRITE_LABELS[approval.githubMutation.operation]);
-  if (approval.kind === "mcp-chat-write" && approval.gitIndex !== undefined)
-    return t(
-      approval.gitIndex.operation === "git.stage"
-        ? "chat.git.index.stage"
-        : "chat.git.index.unstage",
-    );
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return t(`chat.git.write.${approval.gitWrite.operation}`);
   return approval.kind === "mcp-chat-write"
     ? approval.operation
     : t(jiraCallLabel(approval.operation, call.arguments));
@@ -348,15 +344,11 @@ function githubApprovalContent(
   return undefined;
 }
 
-function GitIndexDetails({
-  preview,
-}: {
-  readonly preview: ChatGitIndexApprovalPreview;
-}): ReactNode {
+function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
   const t = useTranslate();
   return (
     <fieldset className={styles.cmpFactsGroup}>
-      <legend>{t("chat.git.index.files", { count: preview.pathCount })}</legend>
+      <legend>{t("chat.git.write.files", { count: preview.pathCount })}</legend>
       <ul>
         {preview.paths.map((path) => (
           <li key={path}>
@@ -366,13 +358,48 @@ function GitIndexDetails({
       </ul>
       {preview.paths.length < preview.pathCount && (
         <p>
-          {t("chat.git.index.previewLimit", {
+          {t("chat.git.write.previewLimit", {
             shown: preview.paths.length,
             total: preview.pathCount,
           })}
         </p>
       )}
     </fieldset>
+  );
+}
+
+const GIT_WRITE_FACTS = ["branch", "remote", "revision"] as const;
+
+/** What a repository-bound Chat Git write would change, exactly as the server bound it. */
+function GitWriteDetails({
+  preview,
+}: {
+  readonly preview: ChatGitWriteApprovalPreview;
+}): ReactNode {
+  const t = useTranslate();
+  if (preview.pathCount > 0) return <GitWriteFiles preview={preview} />;
+  return (
+    <dl className={styles.cmpFactsGroup}>
+      {GIT_WRITE_FACTS.map((fact) => {
+        const value = preview[fact];
+        return value === undefined ? null : (
+          <div key={fact}>
+            <dt>{t(`chat.git.write.${fact}`)}</dt>
+            <dd>
+              <code>{value}</code>
+            </dd>
+          </div>
+        );
+      })}
+      {preview.message !== undefined && (
+        <div>
+          <dt>{t("chat.git.write.message")}</dt>
+          <dd>
+            <pre>{preview.message}</pre>
+          </dd>
+        </div>
+      )}
+    </dl>
   );
 }
 
@@ -391,8 +418,8 @@ function ApprovalContent({
   readonly editable: boolean;
   readonly toggle: (ref: string) => void;
 }): ReactNode {
-  if (approval.kind === "mcp-chat-write" && approval.gitIndex !== undefined)
-    return <GitIndexDetails preview={approval.gitIndex} />;
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return <GitWriteDetails preview={approval.gitWrite} />;
   const github = githubApprovalContent(approval, staged);
   if (github !== undefined) return github;
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.

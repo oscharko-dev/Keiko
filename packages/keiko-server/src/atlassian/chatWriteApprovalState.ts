@@ -41,8 +41,6 @@ export interface ChatWriteApprovalEntry {
   readonly reciprocalLink?: true;
   /** Private marker for a GitHub proposal whose effect the request did not fully specify. */
   readonly githubEffectAmbiguous?: true;
-  /** Private marker when a person requested an index change without naming the exact paths. */
-  readonly gitIndexEffectAmbiguous?: true;
   /**
    * Item refs of the reviewed backlog draft. Server-side only: it is never projected to the
    * client and lets the registry validate a human deselection before any state changes (#4178).
@@ -98,7 +96,7 @@ function matchesMcpApprovalProvider(
   const github = approval.githubReview !== undefined || approval.githubMutation !== undefined;
   return (
     github === (subject === "github-pod") &&
-    (approval.gitIndex !== undefined) === (subject === "connected-repository")
+    (approval.gitWrite !== undefined) === (subject === "connected-repository")
   );
 }
 function matchesJiraApprovalSubject(entry: ChatWriteApprovalEntry): boolean {

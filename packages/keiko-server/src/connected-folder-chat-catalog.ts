@@ -5,7 +5,7 @@ import type {
 import type { UiHandlerDeps } from "./deps.js";
 import { createConnectedFolderProvider } from "./connectedFolderTool.js";
 import { createChatGitReadTool } from "./gitDelivery/chatGitRead.js";
-import { createChatGitIndexTool } from "./gitDelivery/chatGitIndex.js";
+import { createChatGitWriteTool } from "./gitDelivery/chatGitWrite.js";
 import { CONNECTED_FOLDER_CHAT_TOOLS } from "./connectedFolderToolName.js";
 import {
   jiraChatCatalogRoutes,
@@ -57,7 +57,7 @@ export function createConnectedFolderChatCatalogRuntime(
     {
       provider: createConnectedFolderProvider(deps, [
         createChatGitReadTool(deps),
-        createChatGitIndexTool(deps),
+        createChatGitWriteTool(deps),
       ]),
       routes: connectedFolderCatalogRoutes(),
       profile: PROFILE,

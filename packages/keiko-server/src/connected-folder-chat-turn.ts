@@ -25,13 +25,12 @@ import {
 } from "./connectedFolderTool.js";
 import {
   CONNECTED_FOLDER_CHAT_TOOLS,
-  CONNECTED_FOLDER_GIT_INDEX_TOOL,
   CONNECTED_FOLDER_GIT_READ_TOOL,
+  CONNECTED_FOLDER_GIT_WRITE_TOOL,
 } from "./connectedFolderToolName.js";
 import { chatGitReadAvailable } from "./gitDelivery/chatGitRead.js";
 import type { WaitForChatGitApproval } from "./gitDelivery/chatGitWriteApproval.js";
-import type { ChatGitIndexSession } from "./gitDelivery/chatGitIndex.js";
-import { chatGitIndexIntent, type ChatGitIndexIntent } from "./gitDelivery/chatGitIndexIntent.js";
+import type { ChatGitWriteSession } from "./gitDelivery/chatGitWrite.js";
 import type { ConnectedFolderChatCatalogRuntime } from "./connected-folder-chat-catalog.js";
 import {
   logConnectedFolderTurnSelection,
@@ -79,15 +78,16 @@ export interface ConnectedFolderChatTurnOptions extends LocalChatSourceTurnOptio
   };
   readonly source: ConnectedFolderToolSource;
   readonly gitAvailable: boolean;
-  readonly gitIndexIntent: ChatGitIndexIntent | undefined;
+  /** The folder is a registered project connected as a whole: Git writes run under its authority. */
+  readonly repository: boolean;
 }
 
 const CONSUMER_PORT = localChatSourceConsumerPort("connected-folder-chat");
-const GIT_INDEX_GUIDANCE =
-  "Staging and unstaging require a standalone English or German instruction. For an unsupported form, explain this requirement in the person's language. Report only changes confirmed by the repository tool.";
+const GIT_WRITE_GUIDANCE =
+  "Change the repository only with the Git write tool. Report a change only when the tool confirmed it, and name the closed outcome it returned otherwise.";
 export const CONNECTED_FOLDER_CHAT_SOURCE_OWNER: LocalChatSourceOwner = {
   tools: new Set<string>(
-    CONNECTED_FOLDER_CHAT_TOOLS.filter((tool) => tool !== CONNECTED_FOLDER_GIT_INDEX_TOOL),
+    CONNECTED_FOLDER_CHAT_TOOLS.filter((tool) => tool !== CONNECTED_FOLDER_GIT_WRITE_TOOL),
   ),
   resolve: connectedFolderChatAuthority.resolve,
   reserve: connectedFolderChatAuthority.reserve,
@@ -152,23 +152,20 @@ function createTurnIndexFlusher(
   };
 }
 
-interface GitIndexConsent {
-  readonly session: ChatGitIndexSession;
+interface GitWriteConsent {
+  readonly session: ChatGitWriteSession;
   readonly setWait: (wait: WaitForChatGitApproval) => void;
 }
 
-function gitIndexConsent(
+function gitWriteConsent(
   authority: ConnectedFolderChatTurnOptions["authority"],
-  intent: ChatGitIndexIntent | undefined,
-): GitIndexConsent | undefined {
-  if (authority.envelope.subject.kind !== "connected-repository" || intent === undefined)
-    return undefined;
+): GitWriteConsent | undefined {
+  if (authority.envelope.subject.kind !== "connected-repository") return undefined;
   let waitForDecision: WaitForChatGitApproval | undefined;
   return {
     session: {
       chatId: authority.envelope.subject.chatId,
       authority: authority.reference,
-      intent,
       wait: (view, signal): Promise<void> => {
         if (waitForDecision === undefined) throw new Error("chat-git-consent-unavailable");
         return waitForDecision(view, signal);
@@ -189,7 +186,7 @@ export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
     const base = options.deps.workspaceIndexForRoot?.(scope.workspace.root);
     const index = base === undefined ? undefined : createTurnScopedWorkspaceIndex(base);
     const flusher = createTurnIndexFlusher(index, options);
-    const gitConsent = gitIndexConsent(options.authority, options.gitIndexIntent);
+    const gitConsent = gitWriteConsent(options.authority);
     super(options, {
       consumerPort: CONSUMER_PORT,
       owner:
@@ -197,7 +194,7 @@ export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
           ? CONNECTED_FOLDER_CHAT_SOURCE_OWNER
           : CONNECTED_REPOSITORY_CHAT_SOURCE_OWNER,
       context: {
-        gitIndex: gitConsent?.session,
+        gitWrite: gitConsent?.session,
         connectedFolder: {
           scope,
           fs,
@@ -210,7 +207,7 @@ export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
       },
       turn: {
         finalizeTurn: flusher.start,
-        ...(options.gitAvailable ? { guidance: GIT_INDEX_GUIDANCE } : {}),
+        ...(options.repository ? { guidance: GIT_WRITE_GUIDANCE } : {}),
         ...(gitConsent === undefined ? {} : { setLocalWriteConsent: gitConsent.setWait }),
       },
     });
@@ -243,7 +240,7 @@ async function connectedFolderCatalogForSource(
   | {
       readonly managed: ConnectedFolderChatTurnOptions["managed"];
       readonly gitAvailable: boolean;
-      readonly gitIndexIntent: ChatGitIndexIntent | undefined;
+      readonly repository: boolean;
     }
   | undefined
 > {
@@ -253,21 +250,16 @@ async function connectedFolderCatalogForSource(
     scope.relativePaths.length === 0 &&
     (await chatGitReadAvailable(deps, scope.workspace.selectedRoot, correlationId, signal));
   const chat = deps.store.findChatById(message.chatId);
-  const intent = chatGitIndexIntent(message.content);
   const repository =
-    hasGit &&
-    intent !== undefined &&
+    scope.relativePaths.length === 0 &&
     chat !== undefined &&
     connectedRepositoryConfigurationDigest(chat, deps) === source.configurationDigest;
-  if (repository) return { managed, gitAvailable: hasGit, gitIndexIntent: intent };
-  const readOnly = managed.omitting?.(
-    hasGit
-      ? [CONNECTED_FOLDER_GIT_INDEX_TOOL]
-      : [CONNECTED_FOLDER_GIT_READ_TOOL, CONNECTED_FOLDER_GIT_INDEX_TOOL],
-  );
-  return readOnly === undefined
-    ? undefined
-    : { managed: readOnly, gitAvailable: hasGit, gitIndexIntent: undefined };
+  const omitted = [
+    ...(hasGit ? [] : [CONNECTED_FOLDER_GIT_READ_TOOL]),
+    ...(repository ? [] : [CONNECTED_FOLDER_GIT_WRITE_TOOL]),
+  ];
+  const offered = omitted.length === 0 ? managed : managed.omitting?.(omitted);
+  return offered === undefined ? undefined : { managed: offered, gitAvailable: hasGit, repository };
 }
 
 function bindConnectedFolderTurn(
@@ -340,7 +332,7 @@ export async function createConnectedFolderChatToolTurn(
     logConnectedFolderTurnSelection(correlation, "one-shot-scope-unavailable");
     return undefined;
   }
-  const repository = selected.gitIndexIntent !== undefined;
+  const { repository } = selected;
   const bound = bindConnectedFolderTurn(deps, modelId, message, correlation, signal, repository);
   const turn = new ConnectedFolderChatToolTurn({
     deps,
@@ -348,7 +340,7 @@ export async function createConnectedFolderChatToolTurn(
     ...bound,
     managed: selected.managed,
     gitAvailable: selected.gitAvailable,
-    gitIndexIntent: selected.gitIndexIntent,
+    repository,
     source,
     correlationId: correlation,
   });

@@ -311,3 +311,58 @@ describe("the projects a write approval names (F09)", () => {
     expect(validateChatToolWriteApprovalView({ ...draft, projects }).ok).toBe(false);
   });
 });
+
+function gitWriteApproval(gitWrite: Record<string, unknown>): Record<string, unknown> {
+  return {
+    kind: "mcp-chat-write",
+    approvalId: "approval-git",
+    chatId: "chat-1",
+    configurationDigest: "c".repeat(64),
+    invocationId: "action-git",
+    operation: gitWrite.operation,
+    actionDigest: "a".repeat(64),
+    requestedAt: 1700000000000,
+    expiresAt: 1700000600000,
+    state: "pending",
+    gitWrite: { paths: [], pathCount: 0, effectDigest: "d".repeat(64), ...gitWrite },
+  };
+}
+
+describe("repository-bound Chat Git write approval", () => {
+  it.each([
+    { operation: "git.stage", paths: ["docs/plan.md"], pathCount: 1 },
+    { operation: "git.commit", branch: "topic/plan", message: "Move the start\n\nWhy." },
+    { operation: "git.branch-create", branch: "feature/april", revision: "b".repeat(40) },
+    { operation: "git.branch-switch", branch: "main" },
+    { operation: "git.fetch", remote: "origin" },
+    { operation: "git.pull", branch: "topic/plan", remote: "upstream" },
+    { operation: "git.push", branch: "topic/plan", remote: "origin", revision: "b".repeat(64) },
+    { operation: "git.init", branch: "main" },
+  ])("accepts the exact preview of $operation", (gitWrite) => {
+    const value = gitWriteApproval(gitWrite);
+    expect(validateChatToolWriteApprovalView(value)).toEqual({ ok: true, value });
+  });
+
+  it.each([
+    ["a commit without its message", { operation: "git.commit" }],
+    ["an empty commit message", { operation: "git.commit", message: "  " }],
+    ["an oversized commit message", { operation: "git.commit", message: "x".repeat(4_097) }],
+    ["paths on a commit", { operation: "git.commit", message: "m", paths: ["a"], pathCount: 1 }],
+    ["a stage without paths", { operation: "git.stage" }],
+    ["a message on a push", { operation: "git.push", message: "m" }],
+    ["an option as branch", { operation: "git.branch-switch", branch: "-f" }],
+    ["a full ref as branch", { operation: "git.branch-switch", branch: "refs/heads/main" }],
+    ["HEAD as branch", { operation: "git.branch-create", branch: "HEAD" }],
+    ["a URL as remote", { operation: "git.fetch", remote: "https://example.invalid/r.git" }],
+    ["a path as remote", { operation: "git.fetch", remote: "../other" }],
+    ["a short revision", { operation: "git.push", revision: "abc123" }],
+    ["an unknown key", { operation: "git.init", force: true }],
+  ])("refuses %s", (_label, gitWrite) => {
+    expect(validateChatToolWriteApprovalView(gitWriteApproval(gitWrite)).ok).toBe(false);
+  });
+
+  it("refuses a preview whose operation differs from the approval", () => {
+    const value = { ...gitWriteApproval({ operation: "git.fetch" }), operation: "git.pull" };
+    expect(validateChatToolWriteApprovalView(value).ok).toBe(false);
+  });
+});

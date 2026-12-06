@@ -3,13 +3,19 @@ import type {
   GitDeliveryApprovalRequirement,
 } from "@oscharko-dev/keiko-contracts";
 import {
-  isChatGitIndexOperation,
-  type ChatGitIndexApprovalPreview,
+  isChatGitWriteOperation,
+  type ChatGitWriteApprovalPreview,
+  type ChatGitWriteOperation,
   type ChatToolWriteApprovalView,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
-import { codingWorkbenchPolicyEffectFor } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import {
+  codingWorkbenchPolicyEffectFor,
+  type CodingWorkbenchApprovalRisk,
+  type CodingWorkbenchMode,
+  type CodingWorkbenchPolicyEffect,
+  type CodingWorkbenchPolicyResourceScope,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
-import type { GitStageCommand, GitUnstageCommand } from "@oscharko-dev/keiko-tools";
 import type {
   ChatToolWriteActionIdentity,
   ChatWriteApprovalEntry,
@@ -21,7 +27,7 @@ import {
 } from "../chat-tool-approvals.js";
 import { connectedRepositoryChatAuthority } from "../connected-folder-chat-authority.js";
 import type { UiHandlerDeps } from "../deps.js";
-import { chatGitIndexApprovalDigest } from "./chatGitIndexApprovalDigest.js";
+import { chatGitWriteApprovalDigest } from "./chatGitWriteApprovalDigest.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
   GIT_DELIVERY_LOCAL_OPERATOR_ID,
@@ -29,60 +35,81 @@ import {
 } from "./approvalStore.js";
 
 type Current = ReturnType<typeof connectedRepositoryChatAuthority.resolve>;
-type Envelope = Extract<Current, { ok: true }>["envelope"];
-type Identity = ChatToolWriteActionIdentity & {
-  readonly gitIndex: ChatGitIndexApprovalPreview;
-  readonly requiresConfirmation: boolean;
+export type ChatGitWriteEnvelope = Extract<Current, { ok: true }>["envelope"];
+type Identity = ChatToolWriteActionIdentity & { readonly gitWrite: ChatGitWriteApprovalPreview };
+
+/**
+ * Where each Chat Git write sits in the product-wide mode matrix (ADR-0138 D2). Index, branch and
+ * initialization changes stay inside the workspace; fetch and pull reach the network, and pull
+ * also rewrites the checkout; commit and push are delivery, which stays approval-gated in every
+ * mode outside an accepted Code task.
+ */
+const MODE_SCOPE: Readonly<
+  Record<
+    ChatGitWriteOperation,
+    readonly [CodingWorkbenchPolicyResourceScope, CodingWorkbenchApprovalRisk]
+  >
+> = {
+  "git.stage": ["workspace-contained", "medium"],
+  "git.unstage": ["workspace-contained", "medium"],
+  "git.branch-create": ["workspace-contained", "medium"],
+  "git.branch-switch": ["workspace-contained", "medium"],
+  "git.init": ["workspace-contained", "medium"],
+  "git.fetch": ["internet", "medium"],
+  "git.pull": ["internet", "medium"],
+  "git.commit": ["delivery", "high"],
+  "git.push": ["delivery", "high"],
 };
 
+export function chatGitWriteEffect(
+  mode: CodingWorkbenchMode,
+  operation: ChatGitWriteOperation,
+): CodingWorkbenchPolicyEffect {
+  const [scope, risk] = MODE_SCOPE[operation];
+  return codingWorkbenchPolicyEffectFor(mode, scope, risk);
+}
+
 function policy(
-  { approval, gitIndexEffectAmbiguous }: ChatWriteApprovalEntry,
-  envelope: Envelope,
+  { approval }: ChatWriteApprovalEntry,
+  envelope: ChatGitWriteEnvelope,
 ): "allowed" | "review-required" | "denied" {
   if (
-    !isChatGitIndexOperation(approval.operation) ||
+    !isChatGitWriteOperation(approval.operation) ||
     !envelope.connectorScopes.includes("source-control.write")
   )
     return "denied";
-  if (gitIndexEffectAmbiguous === true) return "review-required";
-  const effect = codingWorkbenchPolicyEffectFor(
-    envelope.effectiveMode,
-    "workspace-contained",
-    "medium",
-  );
+  const effect = chatGitWriteEffect(envelope.effectiveMode, approval.operation);
   return effect === "approval-required" ? "review-required" : effect;
 }
 
 function pending(
-  facts: ChatWriteFacts<Envelope>,
+  facts: ChatWriteFacts<ChatGitWriteEnvelope>,
   authority: EditorAgentGovernedAuthorityReference,
   action: Identity,
   now: number,
 ): ChatWriteApprovalEntry {
   const { subject } = facts.envelope;
-  const { requiresConfirmation, ...preview } = action;
   return {
     subject,
     authority,
     approvalProofDigest: null,
-    ...(requiresConfirmation ? { gitIndexEffectAmbiguous: true } : {}),
     approval: {
       kind: "mcp-chat-write",
       chatId: subject.chatId,
       configurationDigest: subject.configurationDigest,
-      ...preview,
+      ...action,
       ...chatWriteApprovalTiming(facts, now),
     },
   };
 }
 
-const owner = createChatWriteApprovalOwner<UiHandlerDeps, Envelope, Identity>({
+const owner = createChatWriteApprovalOwner<UiHandlerDeps, ChatGitWriteEnvelope, Identity>({
   resolve: connectedRepositoryChatAuthority.resolve,
   readCurrent: () => false,
   matchesEntry: (entry) =>
     entry.subject.kind === "connected-repository" &&
     entry.approval.kind === "mcp-chat-write" &&
-    entry.approval.gitIndex !== undefined,
+    entry.approval.gitWrite !== undefined,
   policy,
   pending,
 });
@@ -94,28 +121,28 @@ export type WaitForChatGitApproval = (
   signal: AbortSignal,
 ) => Promise<void>;
 
-interface GitIndexApprovalOptions {
+export interface GitWriteApprovalOptions {
   readonly deps: UiHandlerDeps;
-  readonly envelope: Envelope;
+  readonly envelope: ChatGitWriteEnvelope;
   readonly authority: EditorAgentGovernedAuthorityReference;
-  readonly projectId: string;
-  readonly command: GitStageCommand | GitUnstageCommand;
-  readonly preview: Omit<ChatGitIndexApprovalPreview, "effectDigest">;
+  /** One binding for each governed Git Delivery step the write runs; none for initialization. */
+  readonly bindings: readonly GitDeliveryApprovalBinding[];
+  readonly preview: Omit<ChatGitWriteApprovalPreview, "effectDigest">;
   readonly argumentsDigest: string;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly current: () => boolean;
   readonly signal: AbortSignal;
   readonly wait: WaitForChatGitApproval;
-  readonly requiresConfirmation: boolean;
 }
 
-interface GitIndexApproval {
-  readonly approval: GitDeliveryApprovalRequirement;
+export interface GitWriteApproval {
+  /** In binding order: the redeemed claim of each step, or none when the mode allows the write. */
+  readonly approvals: readonly GitDeliveryApprovalRequirement[];
   readonly current: () => boolean;
 }
 
-function projectApprovedGitIndex(
+function projectApproved(
   binding: GitDeliveryApprovalBinding,
   expiresAt: number,
 ): GitDeliveryApprovalRequirement | undefined {
@@ -131,12 +158,11 @@ function projectApprovedGitIndex(
   return store.consume({ binding, approval: issued.approval, nowMs });
 }
 
-function claimApprovedGitIndex(
-  options: GitIndexApprovalOptions,
+function claimApproved(
+  options: GitWriteApprovalOptions,
   action: Identity,
-  binding: GitDeliveryApprovalBinding,
   view: ChatToolWriteApprovalView,
-): GitIndexApproval | undefined {
+): GitWriteApproval | undefined {
   const { deps, envelope, authority, correlationId, current } = options;
   const registry = deps.atlassianActionApprovalRegistry;
   const entry = registry?.getChatWriteApproval(view.approvalId, correlationId);
@@ -150,10 +176,14 @@ function claimApprovedGitIndex(
     correlationId,
   );
   if (!claim.ok) return undefined;
-  const approval = projectApprovedGitIndex(binding, entry.approval.expiresAt);
-  if (approval === undefined) return undefined;
+  const approvals: GitDeliveryApprovalRequirement[] = [];
+  for (const binding of options.bindings) {
+    const approval = projectApproved(binding, entry.approval.expiresAt);
+    if (approval === undefined) return undefined;
+    approvals.push(approval);
+  }
   return {
-    approval,
+    approvals,
     current: () =>
       current() &&
       registry.isChatWriteClaimCurrent(
@@ -166,26 +196,23 @@ function claimApprovedGitIndex(
   };
 }
 
-export async function approveChatGitIndex(
-  options: GitIndexApprovalOptions,
-): Promise<GitIndexApproval | undefined> {
-  const { deps, envelope, authority, projectId, command, preview, invocationId, correlationId } =
-    options;
+/**
+ * Decides one repository-bound Chat Git write under the Chat's current mode: allowed at once,
+ * after the person's decision, or refused. The effect digest binds every governed step the write
+ * runs, so an approval covers exactly the reviewed effect and nothing else.
+ */
+export async function approveChatGitWrite(
+  options: GitWriteApprovalOptions,
+): Promise<GitWriteApproval | undefined> {
+  const { deps, envelope, authority, preview, invocationId, correlationId } = options;
   if (!options.current()) return undefined;
-  const binding: GitDeliveryApprovalBinding = {
-    projectId,
-    operation: "local-mutation",
-    command,
-    runId: envelope.runId,
-    envelopeDigest: authority.envelopeDigest,
-  };
-  const gitIndex = { ...preview, effectDigest: sha256Hex(canonicalise(binding)) };
+  const effect = { bindings: options.bindings, preview };
+  const gitWrite = { ...preview, effectDigest: sha256Hex(canonicalise(effect)) };
   const action: Identity = {
     invocationId,
     operation: preview.operation,
-    actionDigest: chatGitIndexApprovalDigest(options.argumentsDigest, gitIndex),
-    gitIndex,
-    requiresConfirmation: options.requiresConfirmation,
+    actionDigest: chatGitWriteApprovalDigest(options.argumentsDigest, gitWrite),
+    gitWrite,
   };
   const decision = owner.request(
     deps,
@@ -196,8 +223,11 @@ export async function approveChatGitIndex(
     correlationId,
   );
   if (decision.kind === "allowed")
-    return { approval: { required: false }, current: options.current };
+    return {
+      approvals: options.bindings.map(() => ({ required: false })),
+      current: options.current,
+    };
   if (decision.kind === "denied" || decision.kind === "claimed") return undefined;
   if (decision.kind === "review-required") await options.wait(decision.approval, options.signal);
-  return claimApprovedGitIndex(options, action, binding, decision.approval);
+  return claimApproved(options, action, decision.approval);
 }

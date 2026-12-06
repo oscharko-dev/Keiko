@@ -664,9 +664,14 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 under the accepted Chat invocation correlation. It carries no path, ref name, diff or commit text.
 The optional refusal identifies invalid arguments, a denied path or a missing current authority.
 
-`chat.git.index` records whether a repository-bound Chat stage or unstage completed, was refused,
-was refused at approval, or failed. The line carries the elapsed milliseconds and admitted path
-count under the Chat invocation correlation. File paths and contents stay out of the log.
+`chat.git.write` records one repository-bound Chat Git write: stage, unstage, commit, branch
+creation or switch, fetch, pull, push or initialization. The outcome is `completed`, `refused`
+(invalid arguments or no current repository authority), `blocked` (a state the write cannot run
+from, such as nothing staged or a protected branch), `approval-refused` or `failed`. The line
+carries the elapsed milliseconds and admitted path count under the Chat invocation correlation.
+The Git Delivery kernel, sync and process lines of the same write share that correlation and
+carry the closed reason. Paths, branch names, remote names, commit messages and contents stay out
+of the log.
 
 `coding-context.github.read` records the projected byte count and closed result of a GitHub
 issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
