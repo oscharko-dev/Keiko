@@ -534,7 +534,11 @@ function matchingRefspecSegment(pattern: string, ref: string): string | undefine
 
 function mappedFetchRef(pattern: string, destination: string, ref: string): string | undefined {
   const segment = matchingRefspecSegment(pattern, ref);
-  return segment === undefined ? undefined : destination.replace("*", () => segment);
+  if (segment === undefined) return undefined;
+  const wildcard = destination.indexOf("*");
+  if (wildcard < 0) return destination;
+  if (wildcard !== destination.lastIndexOf("*")) return undefined;
+  return destination.slice(0, wildcard) + segment + destination.slice(wildcard + 1);
 }
 
 /** Git chooses the first forward mapping for the upstream and applies exclusions to the source. */
