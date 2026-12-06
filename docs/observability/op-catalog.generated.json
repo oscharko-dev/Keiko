@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d55779505b0e1acd47e8ada9ab8ba463c5c428becd491be1b79b7893911edcae",
+    "catalogDigest": "f73504b1938d9f61d1875bf6a968acf49a3cb38198a1785db370699a8230755d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3255,11 +3255,23 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["observed", "refused", "unavailable", "result-too-large"]
+            "values": [
+              "observed",
+              "refused",
+              "unavailable",
+              "result-too-large",
+              "cancelled",
+              "timed-out"
+            ]
           },
           "byteCount": {
             "type": "integer",
             "dataClass": "count",
+            "required": true
+          },
+          "durationMs": {
+            "type": "integer",
+            "dataClass": "duration",
             "required": true
           }
         },
@@ -3269,8 +3281,8 @@
         "failureClasses": ["connected-folder-tool"],
         "proofIds": ["chat.git.read.observed"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:51",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitRead.ts:91"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:64",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitRead.ts:119"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -96592,6 +96604,12 @@
                   "required": true
                 },
                 {
+                  "name": "durationMs",
+                  "type": "integer",
+                  "dataClass": "duration",
+                  "required": true
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -96604,7 +96622,13 @@
                   "required": true
                 }
               ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "duration",
+                "loss-state"
+              ],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
@@ -134947,7 +134971,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1607",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1696",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135624,8 +135648,15 @@
     },
     {
       "op": "chat.git.read",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:370",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "chat.git.read",
       "category": "process",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:54",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:67",
       "package": "keiko-server"
     },
     {

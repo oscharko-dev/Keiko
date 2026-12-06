@@ -178,13 +178,37 @@ async function connectedFolderCatalogForSource(
   source: ConnectedFolderToolSource,
   signal: AbortSignal,
   correlationId: string,
-): Promise<ConnectedFolderChatTurnOptions["managed"]> {
+): Promise<ConnectedFolderChatTurnOptions["managed"] | undefined> {
   const { scope } = source;
   const managed = await catalog.get();
   const hasGit =
     scope.relativePaths.length === 0 &&
     (await chatGitReadAvailable(deps, scope.workspace.selectedRoot, correlationId, signal));
-  return hasGit ? managed : (managed.omitting?.([CONNECTED_FOLDER_GIT_READ_TOOL]) ?? managed);
+  return hasGit ? managed : managed.omitting?.([CONNECTED_FOLDER_GIT_READ_TOOL]);
+}
+
+function bindConnectedFolderTurn(
+  deps: UiHandlerDeps,
+  modelId: string,
+  message: ChatMessage,
+  correlationId: string,
+  signal: AbortSignal,
+): ReturnType<typeof mintAndBoundChatTurn<ConnectedFolderChatTurnOptions["authority"]>> {
+  return mintAndBoundChatTurn<ConnectedFolderChatTurnOptions["authority"]>(
+    deps,
+    modelId,
+    message,
+    correlationId,
+    (turn) =>
+      deps.chatGitHubSupplement === undefined
+        ? mintAcceptedConnectedFolderChatAuthority(deps, turn)
+        : mintChatSourceWithGitHub(
+            deps,
+            turn,
+            prepareAcceptedConnectedFolderChatAuthority(deps, turn),
+          ),
+    [signal],
+  );
 }
 
 /**
@@ -213,6 +237,10 @@ export async function createConnectedFolderChatToolTurn(
     return undefined;
   }
   const managed = await connectedFolderCatalogForSource(deps, catalog, source, signal, correlation);
+  if (managed === undefined) {
+    logConnectedFolderTurnSelection(correlation, "one-shot-catalog-unavailable");
+    return undefined;
+  }
   // The authority is minted from the Chat as it is now, after the await. A folder admitted from an
   // earlier selection would be read under an authority for another one: no tool turn then.
   const current = connectedFolderConfigurationDigest(deps.store.findChatById(message.chatId));
@@ -220,25 +248,10 @@ export async function createConnectedFolderChatToolTurn(
     logConnectedFolderTurnSelection(correlation, "one-shot-scope-unavailable");
     return undefined;
   }
-  const bound = mintAndBoundChatTurn<ConnectedFolderChatTurnOptions["authority"]>(
-    deps,
-    modelId,
-    message,
-    correlation,
-    (turn) =>
-      deps.chatGitHubSupplement === undefined
-        ? mintAcceptedConnectedFolderChatAuthority(deps, turn)
-        : mintChatSourceWithGitHub(
-            deps,
-            turn,
-            prepareAcceptedConnectedFolderChatAuthority(deps, turn),
-          ),
-    [signal],
-  );
   const turn = new ConnectedFolderChatToolTurn({
     deps,
     message,
-    ...bound,
+    ...bindConnectedFolderTurn(deps, modelId, message, correlation, signal),
     managed,
     source,
     correlationId: correlation,

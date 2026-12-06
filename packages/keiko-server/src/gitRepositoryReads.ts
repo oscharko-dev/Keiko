@@ -22,7 +22,8 @@ import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contr
 import {
   classifyFailure,
   optionsWithDefaults,
-  resolveRepository,
+  gitHttpReadRequest,
+  type GitReadRequest,
   selectedRootPathspecArgs,
   type GitProcessResult,
   type GitRouteOptions,
@@ -201,7 +202,10 @@ function isUnavailable(
 // `(\S+)\t(.+?)\s+\(...\)$` regex — or even an isolated `\s+\(...\)$` search — is unanchored at the
 // front, so a long non-matching run forces the engine to retry the same O(n) backtrack at every
 // position in that run: O(n^2) overall (S8786).
-const REMOTE_LINE_KIND_SUFFIXES: readonly { kind: "fetch" | "push"; suffix: string }[] = [
+const REMOTE_LINE_KIND_SUFFIXES: readonly {
+  kind: "fetch" | "push";
+  suffix: string;
+}[] = [
   { kind: "fetch", suffix: "(fetch)" },
   { kind: "push", suffix: "(push)" },
 ];
@@ -256,7 +260,11 @@ export function parseRemotes(stdout: string): readonly GitRemoteSummary[] {
   }
   return order.map((name) => {
     const entry = byName.get(name) ?? { name };
-    return { name: entry.name, fetchUrl: entry.fetchUrl, pushUrl: entry.pushUrl };
+    return {
+      name: entry.name,
+      fetchUrl: entry.fetchUrl,
+      pushUrl: entry.pushUrl,
+    };
   });
 }
 
@@ -387,7 +395,7 @@ export async function handleGitSummary(
     const cacheKey = gitSummaryCacheKey(ctx, deps, options);
     const cached = cachedGitSummary(deps, cacheKey);
     if (cached !== undefined) return cached.value;
-    const value = computeGitSummary(ctx, deps, options, {
+    const value = computeGitSummary(gitHttpReadRequest(ctx, deps), deps, options, {
       sink: (rawOptions ?? deps.gitRouteOptions)?.activityLog ?? processServerLogSink(),
       correlationId: ctx.correlationId,
     }).catch((error: unknown) => {
@@ -399,13 +407,25 @@ export async function handleGitSummary(
   });
 }
 
+export function readGitSummary(
+  ctx: GitReadRequest,
+  deps: UiHandlerDeps,
+  rawOptions?: GitRouteOptions,
+): Promise<RouteResult> {
+  const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
+  return computeGitSummary(ctx, deps, options, {
+    sink: (rawOptions ?? deps.gitRouteOptions)?.activityLog ?? processServerLogSink(),
+    correlationId: ctx.correlationId,
+  });
+}
+
 async function computeGitSummary(
-  ctx: RouteContext,
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   options: NormalizedGitRouteOptions,
   log: BoundedStatusLog,
 ): Promise<RouteResult> {
-  const repo = await resolveRepository(ctx, deps, options);
+  const repo = await ctx.resolve(options);
   if (isUnavailable(repo)) {
     const body = unavailableSummary(repo.root, repo.repositoryRoot, repo.reason);
     return { status: 200, body: redacted(deps, body) };
@@ -435,19 +455,30 @@ async function computeGitSummary(
     };
   }
   const remotes = remotesResult.exitCode === 0 ? parseRemotes(remotesResult.stdout) : [];
-  return { status: 200, body: redacted(deps, buildSummary(repo, status, remotes, lastSync)) };
+  return {
+    status: 200,
+    body: redacted(deps, buildSummary(repo, status, remotes, lastSync)),
+  };
 }
 
 // --- remotes route ----------------------------------------------------------
 
-export async function handleGitRemotes(
+export function handleGitRemotes(
   ctx: RouteContext,
+  deps: UiHandlerDeps,
+  rawOptions?: GitRouteOptions,
+): Promise<RouteResult> {
+  return readGitRemotes(gitHttpReadRequest(ctx, deps), deps, rawOptions);
+}
+
+export async function readGitRemotes(
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
     const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
-    const repo = await resolveRepository(ctx, deps, options);
+    const repo = await ctx.resolve(options);
     if (isUnavailable(repo)) {
       const body = unavailableRemotes(repo.root, repo.repositoryRoot, repo.reason);
       return { status: 200, body: redacted(deps, body) };
@@ -456,7 +487,10 @@ export async function handleGitRemotes(
     if (result.exitCode !== 0) {
       const reason = classifyFailure(result);
       const body = unavailableRemotes(repo.root, repo.repositoryRoot, reason);
-      return { status: 200, body: redacted(deps, { ...body, truncated: result.truncated }) };
+      return {
+        status: 200,
+        body: redacted(deps, { ...body, truncated: result.truncated }),
+      };
     }
     return {
       status: 200,
@@ -604,7 +638,11 @@ function toPage(
   for (const record of records) {
     const entry = parseHistoryEntry(record.fields, countOf(record));
     if (entry === undefined) {
-      return { entries, complete: false, unreadableRecordCount: records.length - entries.length };
+      return {
+        entries,
+        complete: false,
+        unreadableRecordCount: records.length - entries.length,
+      };
     }
     entries.push(entry);
   }
@@ -726,7 +764,11 @@ function historyArgs(
 type HistoryRead =
   | { readonly kind: "failed"; readonly result: GitProcessResult }
   | { readonly kind: "unreadable" }
-  | { readonly kind: "page"; readonly entries: readonly GitHistoryEntry[]; readonly cut: boolean };
+  | {
+      readonly kind: "page";
+      readonly entries: readonly GitHistoryEntry[];
+      readonly cut: boolean;
+    };
 
 // The byte cap ending the read is a bounded page, not a failure: the path lists of a very large
 // commit can outgrow it.
@@ -783,21 +825,24 @@ async function readHistoryPage(
   return { kind: "page", entries: first.entries, cut: true };
 }
 
-export async function handleGitHistory(
+export function handleGitHistory(
   ctx: RouteContext,
+  deps: UiHandlerDeps,
+  rawOptions?: GitRouteOptions,
+): Promise<RouteResult> {
+  return readGitHistory(gitHttpReadRequest(ctx, deps), deps, rawOptions);
+}
+
+export async function readGitHistory(
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
     const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
-    const limit = parseInteger(
-      ctx.url.searchParams.get("limit"),
-      HISTORY_LIMIT_DEFAULT,
-      1,
-      HISTORY_LIMIT_MAX,
-    );
-    const skip = parseInteger(ctx.url.searchParams.get("skip"), 0, 0, HISTORY_SKIP_MAX);
-    const repo = await resolveRepository(ctx, deps, options);
+    const limit = parseInteger(ctx.parameter("limit"), HISTORY_LIMIT_DEFAULT, 1, HISTORY_LIMIT_MAX);
+    const skip = parseInteger(ctx.parameter("skip"), 0, 0, HISTORY_SKIP_MAX);
+    const repo = await ctx.resolve(options);
     if (isUnavailable(repo)) {
       const body = unavailableHistory(repo.root, repo.repositoryRoot, repo.reason, limit, skip);
       return { status: 200, body: redacted(deps, body) };

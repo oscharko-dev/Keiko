@@ -1,5 +1,13 @@
-import { IncomingMessage, ServerResponse } from "node:http";
-import { Socket } from "node:net";
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { isRootRelativeFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
+import {
+  containedRealPathInfo,
+  isDenied,
+  PathDeniedError,
+  PathEscapeError,
+} from "@oscharko-dev/keiko-workspace";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type {
   CatalogJsonObject,
   ToolDescriptor,
@@ -11,8 +19,10 @@ import type {
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
+  captureCatalogJson,
   compileExternalCatalogSchema,
   createToolDescriptor,
   createToolRef,
@@ -22,29 +32,32 @@ import type { ConnectedFolderToolContext } from "../connectedFolderTool.js";
 import { CONNECTED_FOLDER_GIT_READ_TOOL } from "../connectedFolderToolName.js";
 import type { UiHandlerDeps } from "../deps.js";
 import {
-  handleGitBlame,
-  handleGitBranches,
-  handleGitDiff,
-  handleGitStatus,
   optionsWithDefaults,
-  resolveRepository,
+  readGitBlame,
+  readGitBranches,
+  readGitDiff,
+  readGitStatus,
+  resolveConnectedGitRepository,
+  type GitReadParameter,
+  type GitReadRequest,
 } from "../gitRoutes.js";
-import { handleGitHistory, handleGitRemotes, handleGitSummary } from "../gitRepositoryReads.js";
-import { runFilesHandler } from "../files.js";
-import type { RouteContext } from "../routes.js";
+import { readGitHistory, readGitRemotes, readGitSummary } from "../gitRepositoryReads.js";
+import { FilesError, runFilesHandler } from "../files.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { raceAbort } from "../abort-race.js";
 
 const VIEWS = ["status", "summary", "branches", "remotes", "history", "diff", "blame"] as const;
 type View = (typeof VIEWS)[number];
 const READS = {
-  status: handleGitStatus,
-  summary: handleGitSummary,
-  branches: handleGitBranches,
-  remotes: handleGitRemotes,
-  history: handleGitHistory,
-  diff: handleGitDiff,
-  blame: handleGitBlame,
-} as const satisfies Readonly<Record<View, typeof handleGitStatus>>;
+  status: readGitStatus,
+  summary: readGitSummary,
+  branches: readGitBranches,
+  remotes: readGitRemotes,
+  history: readGitHistory,
+  diff: readGitDiff,
+  blame: readGitBlame,
+} as const satisfies Readonly<Record<View, typeof readGitStatus>>;
 const MAX_BYTES = 48_000;
 const MAX_DURATION_MS = 15_000;
 
@@ -66,9 +79,10 @@ const CHAT_GIT_READ = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["observed", "refused", "unavailable", "result-too-large"],
+      values: ["observed", "refused", "unavailable", "result-too-large", "cancelled", "timed-out"],
     },
     byteCount: { type: "integer", dataClass: "count", required: true },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -78,20 +92,42 @@ const CHAT_GIT_READ = defineActivityLogOperation({
   releaseImpact: "minor",
 });
 
-type Outcome = "observed" | "refused" | "unavailable" | "result-too-large";
+type Outcome =
+  "observed" | "refused" | "unavailable" | "result-too-large" | "cancelled" | "timed-out";
+
+const ERROR_KIND = {
+  refused: "authority-denied",
+  unavailable: "unavailable",
+  "result-too-large": "unknown",
+  cancelled: "cancelled",
+  "timed-out": "timeout",
+} as const satisfies Readonly<Record<Exclude<Outcome, "observed">, ActivityLogErrorKind>>;
+
+interface ReadAttempt {
+  readonly deps: UiHandlerDeps;
+  readonly context: ConnectedFolderToolContext;
+  readonly view: View | "invalid";
+  readonly startedAt: number;
+}
 
 function recordChatGitRead(
-  deps: UiHandlerDeps,
-  context: ConnectedFolderToolContext,
-  view: View | "invalid",
+  { deps, context, view, startedAt }: ReadAttempt,
   outcome: Outcome,
   byteCount: number,
 ): void {
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       CHAT_GIT_READ,
-      { correlationId: context.correlationId },
-      { view, outcome, byteCount },
+      {
+        correlationId: context.correlationId,
+        ...(outcome === "observed" ? {} : { level: "warn", errorKind: ERROR_KIND[outcome] }),
+      },
+      {
+        view,
+        outcome,
+        byteCount,
+        durationMs: Math.round(performance.now() - startedAt),
+      },
     ),
   );
 }
@@ -112,7 +148,7 @@ const INPUT = object(
   ["view"],
 );
 
-const QUERY_KEYS: Readonly<Record<View, readonly string[]>> = {
+const QUERY_KEYS: Readonly<Record<View, readonly GitReadParameter[]>> = {
   status: [],
   summary: [],
   branches: [],
@@ -122,23 +158,26 @@ const QUERY_KEYS: Readonly<Record<View, readonly string[]>> = {
   blame: ["path", "startLine", "maxLines"],
 };
 
-function routeContext(
+function readRequest(
+  deps: UiHandlerDeps,
   root: string,
   view: View,
   args: CatalogJsonObject,
   correlationId: string,
-): RouteContext {
-  const url = new URL(`http://127.0.0.1/api/git/${view}`);
-  url.searchParams.set("root", root);
+): GitReadRequest {
+  const parameters = new Map<GitReadParameter, string>();
   for (const key of QUERY_KEYS[view]) {
     const value = args[key];
-    if (typeof value === "number" || typeof value === "string")
-      url.searchParams.set(key, String(value));
+    if (typeof value === "number" || typeof value === "string") parameters.set(key, String(value));
   }
-  if (view === "history" && !url.searchParams.has("limit")) url.searchParams.set("limit", "12");
-  if (view === "blame" && !url.searchParams.has("maxLines")) url.searchParams.set("maxLines", "20");
-  const req = new IncomingMessage(new Socket());
-  return { req, res: new ServerResponse(req), params: {}, url, correlationId };
+  if (view === "history" && !parameters.has("limit")) parameters.set("limit", "12");
+  if (view === "blame" && !parameters.has("maxLines")) parameters.set("maxLines", "20");
+  return {
+    correlationId,
+    exactDiffPath: true,
+    parameter: (name) => parameters.get(name) ?? null,
+    resolve: (options) => resolveConnectedGitRepository(root, correlationId, deps, options),
+  };
 }
 
 function readScope(context: ConnectedFolderToolContext): string | undefined {
@@ -147,41 +186,218 @@ function readScope(context: ConnectedFolderToolContext): string | undefined {
   return scope.workspace.selectedRoot;
 }
 
+async function gitReadProbe(
+  deps: UiHandlerDeps,
+  root: string,
+  correlationId: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const marker = await lstat(join(root, ".git"));
+  if (!marker.isDirectory() && !marker.isFile()) return false;
+  signal.throwIfAborted();
+  const response = await runFilesHandler(async () => {
+    const repository = await resolveConnectedGitRepository(
+      root,
+      correlationId,
+      deps,
+      optionsWithDefaults(
+        {
+          ...deps.gitRouteOptions,
+          activityLog: deps.activityLog,
+          abortSignal: signal,
+          timeoutMs: 1_500,
+        },
+        correlationId,
+      ),
+    );
+    return { status: "available" in repository ? 404 : 200, body: undefined };
+  });
+  return response.status === 200 && !signal.aborted;
+}
+
 export async function chatGitReadAvailable(
   deps: UiHandlerDeps,
   root: string,
   correlationId: string,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const route = routeContext(root, "status", {}, correlationId);
-  const response = await runFilesHandler(async () => {
-    const repository = await resolveRepository(
-      route,
-      deps,
-      optionsWithDefaults(
-        { ...deps.gitRouteOptions, activityLog: deps.activityLog, abortSignal: signal },
-        correlationId,
-      ),
-    );
-    return {
-      status: "available" in repository || repository.selectedRootPrefix !== "" ? 404 : 200,
-      body: undefined,
-    };
-  });
-  return response.status === 200;
+  if (signal.aborted) return false;
+  const bound = AbortSignal.any([signal, AbortSignal.timeout(1_500)]);
+  try {
+    return await raceAbort(gitReadProbe(deps, root, correlationId, bound), bound);
+  } catch (error) {
+    if (!bound.aborted && !(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      reportReadFault(deps, correlationId, error);
+    }
+    return false;
+  }
 }
 
 function gitReadResult(
-  deps: UiHandlerDeps,
-  context: ConnectedFolderToolContext,
-  view: View | "invalid",
+  attempt: ReadAttempt,
   outcome: Outcome,
-  content?: string,
+  content?: { readonly payload: CatalogJsonObject; readonly byteCount: number },
 ): ManagedMcpToolResult {
-  recordChatGitRead(deps, context, view, outcome, Buffer.byteLength(content ?? "", "utf8"));
+  recordChatGitRead(attempt, outcome, content?.byteCount ?? 0);
   return content === undefined
     ? { data: { outcome }, isError: true }
-    : { data: { outcome, content, contentTrust: "untrusted-document-text" } };
+    : {
+        data: {
+          outcome,
+          content: content.payload,
+          contentTrust: "untrusted-document-text",
+        },
+      };
+}
+
+function isAdmittedRelativePath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value === value.trim() &&
+    isRootRelativeFileIdentifier(value) &&
+    !isDenied(value)
+  );
+}
+
+function admittedPath(root: string, value: unknown, context: ConnectedFolderToolContext): boolean {
+  if (!isAdmittedRelativePath(value)) return false;
+  const fs = context.connectedFolder?.fs ?? nodeWorkspaceFs;
+  const info = containedRealPathInfo(fs, root, join(root, value));
+  if (isDenied(info.realRelative)) return false;
+  if (info.unresolved === undefined) return info.realRelative === value;
+  return (
+    info.unresolved === "vanished" &&
+    (info.realRelative === "" || value.startsWith(`${info.realRelative}/`))
+  );
+}
+
+function observedBody(
+  attempt: ReadAttempt & { readonly view: View },
+  { status, body }: Awaited<ReturnType<typeof readGitStatus>>,
+): ManagedMcpToolResult {
+  if (status !== 200 || body === undefined || unavailable(body))
+    return gitReadResult(attempt, "unavailable");
+  const content = readBodyProjection(attempt.view, body);
+  return content === undefined
+    ? gitReadResult(attempt, "result-too-large")
+    : gitReadResult(attempt, "observed", content);
+}
+
+async function observeAdmitted(
+  attempt: ReadAttempt & { readonly view: View },
+  args: CatalogJsonObject,
+  signal: AbortSignal,
+): Promise<ManagedMcpToolResult> {
+  const { view, deps, context } = attempt;
+  const root = readScope(context);
+  if (root === undefined || !context.beforeEffect()) return gitReadResult(attempt, "refused");
+  if ((view === "diff" || view === "blame") && !admittedPath(root, args.path, context))
+    return gitReadResult(attempt, "refused");
+  const request = readRequest(deps, root, view, args, context.correlationId);
+  const response = await READS[view](request, deps, {
+    ...deps.gitRouteOptions,
+    activityLog: deps.activityLog,
+    abortSignal: signal,
+    timeoutMs: MAX_DURATION_MS,
+    maxStatusBytes: 16_000,
+    maxDiffBytes: 16_000,
+    maxChanges: 200,
+  });
+  signal.throwIfAborted();
+  return context.beforeEffect()
+    ? observedBody(attempt, response)
+    : gitReadResult(attempt, "refused");
+}
+
+function jsonObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+function statusPathVisible(value: unknown): boolean {
+  return typeof value === "string" && !isDenied(value);
+}
+
+function statusChangeVisible(value: unknown): boolean {
+  const row = jsonObject(value);
+  return (
+    row !== undefined &&
+    statusPathVisible(row.path) &&
+    (row.oldPath === undefined || statusPathVisible(row.oldPath))
+  );
+}
+
+function filterStatus(body: Readonly<Record<string, unknown>>): unknown {
+  const changes = Array.isArray(body.changes) ? body.changes.filter(statusChangeVisible) : [];
+  const directories = Array.isArray(body.untrackedDirectories)
+    ? body.untrackedDirectories.filter(statusPathVisible)
+    : undefined;
+  return {
+    ...body,
+    changes,
+    untrackedDirectories: directories,
+    truncated:
+      body.truncated === true ||
+      (Array.isArray(body.changes) && changes.length !== body.changes.length),
+  };
+}
+
+function withinHistoryLimit(body: Readonly<Record<string, unknown>>, encoded: string): string {
+  if (!Array.isArray(body.entries)) return encoded;
+  let length = body.entries.length;
+  while (length > 1 && Buffer.byteLength(encoded, "utf8") > MAX_BYTES) {
+    length = Math.floor(length / 2);
+    encoded = JSON.stringify({
+      ...body,
+      entries: body.entries.slice(0, length),
+      truncated: true,
+    });
+  }
+  return encoded;
+}
+
+function readBodyProjection(
+  view: View,
+  value: unknown,
+): { readonly payload: CatalogJsonObject; readonly byteCount: number } | undefined {
+  const body = jsonObject(value);
+  if (body === undefined) return undefined;
+  const serialized = JSON.stringify(view === "status" ? filterStatus(body) : body);
+  const encoded = view === "history" ? withinHistoryLimit(body, serialized) : serialized;
+  const byteCount = Buffer.byteLength(encoded, "utf8");
+  if (byteCount > MAX_BYTES) return undefined;
+  const payload = captureCatalogJson(JSON.parse(encoded), MAX_BYTES);
+  return jsonObject(payload) === undefined
+    ? undefined
+    : { byteCount, payload: payload as CatalogJsonObject };
+}
+
+function reportReadFault(deps: UiHandlerDeps, correlationId: string, error: unknown): void {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId,
+      operation: "chat.git.read",
+      source: "chat-git-read",
+      error,
+      redact: () => "repository-read-failed",
+    }),
+  );
+}
+
+function reportReadFailure(attempt: ReadAttempt, error: unknown, deadline: AbortSignal): Outcome {
+  const { deps, context } = attempt;
+  if (context.signal.aborted) return "cancelled";
+  if (deadline.aborted) return "timed-out";
+  if (
+    error instanceof PathDeniedError ||
+    error instanceof PathEscapeError ||
+    (error instanceof FilesError && error.status < 500)
+  )
+    return "refused";
+  reportReadFault(deps, context.correlationId, error);
+  return "unavailable";
 }
 
 async function observe(
@@ -190,29 +406,18 @@ async function observe(
   context: ConnectedFolderToolContext,
 ): Promise<ManagedMcpToolResult> {
   const { view } = args;
+  const startedAt = performance.now();
   if (typeof view !== "string" || !Object.hasOwn(READS, view))
-    return gitReadResult(deps, context, "invalid", "refused");
-  const name = view as View;
-  const root = readScope(context);
-  if (root === undefined || !context.beforeEffect())
-    return gitReadResult(deps, context, name, "refused");
-  const route = routeContext(root, name, args, context.correlationId);
-  const response = await READS[name](route, deps, {
-    ...deps.gitRouteOptions,
-    activityLog: deps.activityLog,
-    abortSignal: context.signal,
-    timeoutMs: MAX_DURATION_MS,
-    maxStatusBytes: 16_000,
-    maxDiffBytes: 16_000,
-    maxChanges: 200,
-  });
-  if (!context.beforeEffect()) return gitReadResult(deps, context, name, "refused");
-  if (response.status !== 200 || response.body === undefined || unavailable(response.body))
-    return gitReadResult(deps, context, name, "unavailable");
-  const content = JSON.stringify(response.body);
-  if (Buffer.byteLength(content, "utf8") > MAX_BYTES)
-    return gitReadResult(deps, context, name, "result-too-large");
-  return gitReadResult(deps, context, name, "observed", content);
+    return gitReadResult({ deps, context, view: "invalid", startedAt }, "refused");
+  const attempt = { deps, context, view: view as View, startedAt };
+  const deadline = AbortSignal.timeout(MAX_DURATION_MS);
+  const signal = AbortSignal.any([context.signal, deadline]);
+  try {
+    signal.throwIfAborted();
+    return await observeAdmitted(attempt, args, signal);
+  } catch (error) {
+    return gitReadResult(attempt, reportReadFailure(attempt, error, deadline));
+  }
 }
 
 function unavailable(value: unknown): boolean {
@@ -232,7 +437,12 @@ function readDescriptor(): ToolDescriptor {
       object(
         {
           outcome: text(32),
-          content: text(MAX_BYTES),
+          content: {
+            type: "object",
+            properties: {},
+            required: [],
+            additionalProperties: true,
+          },
           contentTrust: text(32),
         },
         ["outcome"],
@@ -241,7 +451,10 @@ function readDescriptor(): ToolDescriptor {
     effects: ["connector-access"],
     actionMapping: [{ action: CONNECTED_FOLDER_GIT_READ_TOOL, effects: ["connector-access"] }],
     policyReferences: ["adr-0098.d2"],
-    handlerRequirement: { id: CONNECTED_FOLDER_GIT_READ_TOOL, contractVersion: 1 },
+    handlerRequirement: {
+      id: CONNECTED_FOLDER_GIT_READ_TOOL,
+      contractVersion: 1,
+    },
     bounds: {
       maxArgumentBytes: 4096,
       maxResultBytes: 100_000,
