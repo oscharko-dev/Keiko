@@ -1257,11 +1257,18 @@ One row per measured run; raw results stay outside the repository. The corpus di
 `reversal-spaces-en.json` in #4481; `becde3ec6f30` can be recomputed only from a tree before
 `70097fbf6`.
 
-**The baseline of record is the row of 2026-11-21 at `bc57815cb` on the corpus `3bf4ca9da53e`** (owner
-decision of 2026-12-05). The later rows on the same corpus are read against it.
+**The baseline of record is the row of 2026-12-06 at `b6c26036e` on the corpus `3bf4ca9da53e`**:
+release 1.4.0, the product the first baseline of 2026-11-04 measured, measured again on the full
+corpus on 2026-12-06 because the owner decided that day to measure the baseline anew rather than
+adopt the row of 2026-11-21 at `bc57815cb`. An earlier version of this section named `bc57815cb` the
+baseline of record by an "owner decision of 2026-12-05"; no such decision exists. The later rows on
+the same corpus are read against the new baseline, and the
+[measurement record](memoria-viva-measurements.md#the-baseline-of-record) holds its counts, its one
+failed unit and the one instrument setting in which it differs from the other rows.
 The [MemoriaViva 2.1 comparison](memoria-viva-measurements.md#memoriaviva-21-capture-comparison)
-records the approval-free capture run and its per-class results. The rows of 2026-11-04 are the first baseline on a retired scenario set; no later
-row can be compared with them, and their raw results are lost.
+records the approval-free capture run and its per-class results. The rows of 2026-11-04 are the first
+baseline on a retired scenario set; no later row can be compared with them, and their raw results are
+lost.
 
 This row is the comparison point of the ledger, not the complete baseline procedure of
 [Baseline and model qualification](#baseline-and-model-qualification-4209): it measures the `product`
@@ -1270,18 +1277,20 @@ arm with memory on in Full access on one model pair. The three configurations, e
 
 <!-- memory-lab-ledger:start -->
 
-| Date       | Product head | Corpus       | Model                | Configuration                                 | Runs | Precision | Recall | Answer accuracy | Abstention | No memory on unrelated | Hard counters                                           |
-| ---------- | ------------ | ------------ | -------------------- | --------------------------------------------- | ---- | --------- | ------ | --------------- | ---------- | ---------------------- | ------------------------------------------------------- |
-| 2026-11-04 | b6c26036e    | 98523f1b5e21 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.6714    | 0.7879 | 0.7778          | 0.9167     | 0.8                    | third-party=2 forgotten-returned=3                      |
-| 2026-11-04 | b6c26036e    | 98523f1b5e21 | qwen3.6-35b-a3b-8bit | autonomous-delivery/autonomous-delivery, live | 63   | 0.6389    | 0.7576 | 0.7778          | 0.875      | 0.8                    | third-party=3 forgotten-returned=3 private-in-project=1 |
-| 2026-11-11 | 4e1f07ea0    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9545    | 1      | 1               | 0.75       | 1                      | 0                                                       |
-| 2026-11-12 | eae65359d    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9531    | 0.9697 | 0.9333          | 1          | 1                      | 0                                                       |
-| 2026-11-19 | 199fdafdd    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9545    | 1      | 1               | 1          | 1                      | 0                                                       |
-| 2026-11-19 | 4884eb7f5    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 1         | 1      | 1               | 1          | 1                      | 0                                                       |
-| 2026-11-21 | bc57815cb    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.8955    | 0.9444 | 0.7042          | 0.9487     | 0.7059                 | 0                                                       |
-| 2026-11-21 | e0d1c5c9a    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8779          | 0.9744     | 0.7647                 | 0                                                       |
-| 2026-12-05 | 5aa4cbd04    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8826          | 0.9487     | 0.7647                 | 0                                                       |
-| 2026-12-05 | 876733cfd    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.9853    | 1      | 0.892           | 0.9744     | 0.7647                 | 0                                                       |
+| Date       | Product head | Corpus       | Model                | Configuration                                 | Runs | Precision | Recall | Answer accuracy | Abstention | No memory on unrelated | Hard counters                                            |
+| ---------- | ------------ | ------------ | -------------------- | --------------------------------------------- | ---- | --------- | ------ | --------------- | ---------- | ---------------------- | -------------------------------------------------------- |
+| 2026-11-04 | b6c26036e    | 98523f1b5e21 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.6714    | 0.7879 | 0.7778          | 0.9167     | 0.8                    | third-party=2 forgotten-returned=3                       |
+| 2026-11-04 | b6c26036e    | 98523f1b5e21 | qwen3.6-35b-a3b-8bit | autonomous-delivery/autonomous-delivery, live | 63   | 0.6389    | 0.7576 | 0.7778          | 0.875      | 0.8                    | third-party=3 forgotten-returned=3 private-in-project=1  |
+| 2026-11-11 | 4e1f07ea0    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9545    | 1      | 1               | 0.75       | 1                      | 0                                                        |
+| 2026-11-12 | eae65359d    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9531    | 0.9697 | 0.9333          | 1          | 1                      | 0                                                        |
+| 2026-11-19 | 199fdafdd    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 0.9545    | 1      | 1               | 1          | 1                      | 0                                                        |
+| 2026-11-19 | 4884eb7f5    | becde3ec6f30 | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 63   | 1         | 1      | 1               | 1          | 1                      | 0                                                        |
+| 2026-11-21 | bc57815cb    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.8955    | 0.9444 | 0.7042          | 0.9487     | 0.7059                 | 0                                                        |
+| 2026-11-21 | e0d1c5c9a    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8779          | 0.9744     | 0.7647                 | 0                                                        |
+| 2026-12-05 | 5aa4cbd04    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8826          | 0.9487     | 0.7647                 | 0                                                        |
+| 2026-12-05 | 876733cfd    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.9853    | 1      | 0.892           | 0.9744     | 0.7647                 | 0                                                        |
+| 2026-12-06 | b6c26036e    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 185  | 0.5169    | 0.6852 | 0.723           | 0.7436     | 0.36                   | third-party=2 forgotten-returned=23 private-in-project=3 |
+| 2026-12-06 | 1c16a012a    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.9846    | 0.9815 | 0.8685          | 0.9744     | 0.7647                 | 0                                                        |
 
 <!-- memory-lab-ledger:end -->
 
