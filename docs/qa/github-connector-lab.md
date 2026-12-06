@@ -1164,8 +1164,27 @@ creation. The Full access run required no personal confirmation for either effec
 | Supervised workspace |                  4 | `0c4b15635cd1033e32387552016c1ca1d9ca527af5476e85a0b5dd2abd7f7059` |
 | Full access          |                  0 | `fc0f9e7b1652626e8be9919dc6cc1bcc0deef633d944a1ced16b5f6a0a346f58` |
 
-The description, mark-ready and merge steps remain incomplete. The formal walk with a verified
-model remains pending.
+The Workbench description update and merge journey remain incomplete. The formal walk with a
+verified model remains pending.
+
+### Git Delivery merge confirmation
+
+On 2026-12-06, a separate check used the runtime built from `5c6817969` and a deterministic
+model fixture in the ordinary UI. Chat marked each disposable Workbench draft ready. The person
+then opened Git Delivery and reviewed the merge preview. Clearing the confirmation disabled the
+merge button, and a separate GitHub read found the pull request still unmerged. A fresh personal
+confirmation preceded each merge. Independent GitHub reads found each pull request merged and
+its base ref at the merge commit.
+
+| Access mode          | Git Delivery outcome                  | Body-free receipt SHA-256                                          |
+| -------------------- | ------------------------------------- | ------------------------------------------------------------------ |
+| Ask for approval     | Confirmed and independently read back | `e4532319c750b41d1ae878b592989110afc3b9abca00a2b608849872b8914b81` |
+| Supervised workspace | Confirmed and independently read back | `6c4cd26db44b1bae63025eba78ed2f390227d7b7bd14a1b27301d82700c23f98` |
+| Full access          | Confirmed and independently read back | `ac37817580ab33c703ace57749c5b55559567af9ec94a23c68fcda5a2e62f6cc` |
+
+In Full access, the first Chat request for the ready transition triggered a confirmation because
+its wording did not match the exact action rule. The repeat used an exact request. It marked the
+draft ready without a Chat decision, before the separate Git Delivery merge confirmation.
 
 ### Native HTTPS transport on macOS
 
