@@ -92,6 +92,29 @@ function git(root: string, ...args: string[]): string {
 }
 
 describe("repository-bound Chat Git reads", () => {
+  it("defaults blame to the first line when the person supplies only the file", async () => {
+    const { call, root } = fixture();
+    git(root, "add", "--", "fixture.txt");
+    git(root, "commit", "--quiet", "-m", "Add fixture");
+    const expected = git(root, "rev-parse", "HEAD");
+    const result = await call({ view: "blame", path: "fixture.txt" });
+    expect(result.data).toMatchObject({ outcome: "observed" });
+    expect(git(root, "blame", "--line-porcelain", "--", "fixture.txt")).toContain(expected);
+    expect(JSON.stringify(result.data.content)).toContain(expected);
+  });
+
+  it("reports a missing diff path as an invalid request", async () => {
+    const { call, events } = fixture();
+    await expect(call({ view: "diff" })).resolves.toMatchObject({
+      data: { outcome: "refused", reason: "invalid-request" },
+      isError: true,
+    });
+    expect(events.find((entry) => entry.op === "chat.git.read")).toMatchObject({
+      errorKind: "invalid-request",
+      extra: { refusal: "invalid-request", view: "diff" },
+    });
+  });
+
   it("observes the working tree through the normal owner and logs a body-free outcome", async () => {
     const { call, root, events } = fixture();
     const setup = execFileSync("git", ["status", "--porcelain", "--", "fixture.txt"], {
@@ -225,7 +248,7 @@ describe("repository-bound Chat Git reads", () => {
   it("does not read the repository when only individual paths are connected", async () => {
     const { call } = fixture(["fixture.txt"]);
     await expect(call({ view: "status" })).resolves.toEqual({
-      data: { outcome: "refused" },
+      data: { outcome: "refused", reason: "authority-denied" },
       isError: true,
     });
   });
@@ -234,7 +257,7 @@ describe("repository-bound Chat Git reads", () => {
     const { call } = fixture();
     let checks = 0;
     await expect(call({ view: "status" }, () => ++checks === 1)).resolves.toEqual({
-      data: { outcome: "refused" },
+      data: { outcome: "refused", reason: "authority-denied" },
       isError: true,
     });
   });
@@ -252,14 +275,16 @@ describe("repository-bound Chat Git reads", () => {
     writeFileSync(join(root, ".env"), "SYNTHETIC_SETTING=fixture\n");
     writeFileSync(join(root, "id_rsa"), "synthetic file\n");
     await expect(call({ view: "diff", path })).resolves.toMatchObject({
-      data: { outcome: "refused" },
+      data: { outcome: "refused", reason: "path-denied" },
       isError: true,
     });
     const durationMs: unknown = expect.any(Number);
     expect(events.find((entry) => entry.op === "chat.git.read")).toMatchObject({
+      errorKind: "authority-denied",
       extra: {
         view: "diff",
         outcome: "refused",
+        refusal: "path-denied",
         durationMs,
       },
     });

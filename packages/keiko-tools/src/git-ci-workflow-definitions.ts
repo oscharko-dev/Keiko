@@ -80,7 +80,9 @@ async function revision(
   if (required.ref === null || !isSafeGitRefName(required.ref)) return invalid();
   const result = await read(input, {
     kind: "workflow-revision",
+    workspaceRepository: input.repository,
     repository: ownerAndRepo,
+    repositoryId: required.repositoryId,
     ref: required.ref,
   });
   if (result.status === "unavailable") return { status: "unknown", failure: result.failure };

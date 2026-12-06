@@ -3191,6 +3191,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "timed-out",
         ],
       },
+      refusal: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["authority-denied", "invalid-request", "path-denied"],
+      },
       byteCount: {
         type: "integer",
         dataClass: "count",
@@ -36000,6 +36006,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         ],
       },
     ],
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
+    op: "github.fetch.stage-failed",
+    category: "diagnostic",
+    owner: "keiko-server",
+    emitter: "gitDelivery/githubNativeFetch.recordFetchFailure",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      stage: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["plan-unavailable", "plan-drift", "authority-changed", "deadline", "cleanup"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "failure",
+    analyzerProjection: "failure-cluster",
+    failureClasses: ["github-connection-custody"],
+    proofIds: ["github.fetch.stage-failed.body-free"],
+    releaseImpact: "patch",
   },
   {
     contractKind: "activity-log-operation",

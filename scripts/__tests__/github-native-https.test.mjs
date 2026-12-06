@@ -222,7 +222,13 @@ function syncThroughConnector(
   destination,
   events,
   args,
-  { importIsCurrent = () => Promise.resolve(true), reportNegotiation } = {},
+  {
+    importIsCurrent = () => Promise.resolve(true),
+    reportNegotiation,
+    activityLog,
+    scratchRoot,
+    removeScratch,
+  } = {},
 ) {
   return createGitHubNativeFetch({
     remoteAlias: "origin",
@@ -231,6 +237,9 @@ function syncThroughConnector(
     fetchIsCurrent: () => true,
     importIsCurrent,
     reportNegotiation,
+    activityLog,
+    scratchRoot,
+    removeScratch,
   })(["--no-pager", "-C", checkout, ...args], {
     cwd: checkout,
     timeoutMs: 8000,
@@ -311,6 +320,53 @@ it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull
     expect(events).toEqual(["redeemed"]);
     await nativeSync({ root, repository, destination, events, network });
     expect(events).toEqual(Array(6).fill("redeemed"));
+  });
+}, 35_000);
+
+it("keeps a successful import when the private fetch directory cannot be removed", async () => {
+  await withNativeHttps(async ({ root, repository, destination, events }) => {
+    const { checkout, bare, source } = repository;
+    nativeGit(root, "clone", "--no-hardlinks", bare, checkout);
+    nativeGit(checkout, "remote", "set-url", "origin", destination.href);
+    commit(source);
+    nativeGit(source, "push", bare, "HEAD:refs/heads/main");
+    const terminal = [];
+    const result = await syncThroughConnector(root, checkout, destination, events, ["fetch"], {
+      activityLog: { write: (event) => terminal.push(event) },
+      scratchRoot: join(root, "connector-scratch"),
+      removeScratch: (_directory, options) => {
+        expect(options).toMatchObject({ recursive: true, force: true, maxRetries: 3 });
+        return Promise.reject(new Error("Synthetic cleanup failure"));
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(nativeGit(checkout, "rev-parse", "refs/remotes/origin/main")).toBe(
+      nativeGit(bare, "rev-parse", "refs/heads/main"),
+    );
+    const event = terminal.find(({ op }) => op === "github.fetch.stage-failed");
+    expect(event).toMatchObject({ extra: { stage: "cleanup" } });
+    expect(JSON.stringify(event)).not.toContain(root);
+  });
+}, 35_000);
+
+it("pulls a branch containing a hash and non-ASCII characters", async () => {
+  await withNativeHttps(async ({ root, repository, destination, events }) => {
+    const { checkout, bare, source } = repository;
+    nativeGit(root, "clone", "--no-hardlinks", bare, checkout);
+    nativeGit(checkout, "branch", "--move", "fix/größe#123");
+    nativeGit(checkout, "remote", "set-url", "origin", destination.href);
+    commit(source);
+    nativeGit(source, "push", bare, "HEAD:refs/heads/main");
+    const result = await syncThroughConnector(root, checkout, destination, events, [
+      "pull",
+      "--ff-only",
+      "--no-edit",
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(
+      nativeGit(bare, "rev-parse", "refs/heads/main"),
+    );
+    expect(nativeGit(checkout, "symbolic-ref", "--short", "HEAD")).toBe("fix/größe#123");
   });
 }, 35_000);
 

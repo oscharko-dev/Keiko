@@ -106,8 +106,14 @@ checkout facts such as the workspace remote. The former GitHub CLI adapters and 
 are removed from the shipped runtime. Scripted subprocess and argv regression fixtures live
 under `tests/support/github-cli-regression`.
 
-A person confirms the exact merge in every autonomy mode. The adapter dispatches the connector's
-typed merge write with the head SHA checked by the gateway. A separate native pull request read
+A required workflow may live in another repository in the current GitHub Pod. The connector
+checks its immutable repository ID and slug before reading the workflow revision. A policy which
+names a repository outside that Pod cannot be verified through the workspace binding.
+
+A person confirms the exact merge in every autonomy mode. Immediately before dispatch, the adapter
+reads the pull request again and requires the approved repository, base branch and head on an open,
+ready pull request. The GitHub merge request carries the head SHA as a provider-side guard. GitHub's
+endpoint supplies no atomic compare for the base branch. A separate native pull request read
 confirms the merged result for the approved head and base branch in the exact repository. When the
 write receipt includes a merge commit, the read must also match that commit. An acknowledged merge
 with missing confirmation is recorded as unconfirmed. A potentially dispatched merge with an

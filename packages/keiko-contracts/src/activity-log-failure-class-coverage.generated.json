@@ -24548,6 +24548,12 @@
               "required": true
             },
             {
+              "name": "refusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "view",
               "type": "string",
               "dataClass": "closed-enum",
@@ -40602,17 +40608,21 @@
       "failureClass": "github-connection-custody",
       "requirementContract": "github-connection-custody",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["end"],
+      "lifecycleTransitions": ["end", "failure"],
       "lifecycleOperations": {
         "start": [],
         "state": [],
         "end": ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
-        "failure": [],
+        "failure": ["github.fetch.stage-failed"],
         "loss": []
       },
       "causalEdges": [
         {
           "op": "github.connection.activity",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.fetch.stage-failed",
           "mode": "correlation"
         },
         {
@@ -40671,6 +40681,30 @@
             "causeChain": false
           },
           "proofIds": ["github.connection.activity.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.fetch.stage-failed",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.fetch.stage-failed.body-free"],
           "replayReferences": [],
           "missingObligations": []
         },

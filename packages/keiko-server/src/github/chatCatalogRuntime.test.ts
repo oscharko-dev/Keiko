@@ -71,6 +71,7 @@ function invocation(): CatalogHandlerContext<GitHubCatalogConsumer> {
     authority: "synthetic-authority",
     authorityExpiresAt: expiresAt,
     deadlineAt: expiresAt,
+    actionId: "github-proof-action",
     invocationId: "github-proof-invocation",
     signal: new AbortController().signal,
     beforeEffect: () => true,

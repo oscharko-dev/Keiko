@@ -1,6 +1,7 @@
 import {
   resolveGitHubRepository,
   type GitHubRepository,
+  type GitHubRepositoryScope,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import type {
@@ -21,6 +22,7 @@ type Deps = Pick<UiHandlerDeps, "serverPrincipal"> & {
 export interface GitHubWorkspaceBinding {
   readonly connection: GitHubConnectionIdentity;
   readonly repository: GitHubRepository;
+  readonly repositoryScope: GitHubRepositoryScope;
   readonly endpoints: GitHubConnectionEndpoints;
   readonly current: () => boolean;
 }
@@ -28,6 +30,7 @@ export interface GitHubWorkspaceBinding {
 interface PodTarget {
   readonly endpoints: GitHubConnectionEndpoints;
   readonly repository: GitHubRepository | undefined;
+  readonly repositoryScope: GitHubRepositoryScope;
   readonly slug: string | undefined;
 }
 
@@ -48,6 +51,7 @@ function podBindingOnRemote(
   return {
     endpoints,
     slug,
+    repositoryScope: scope,
     repository: slug === undefined ? undefined : resolveGitHubRepository(scope, slug),
   };
 }
@@ -99,6 +103,7 @@ function chooseWorkspaceBinding(
     const candidate = {
       connection: pod.connection,
       repository: target.repository,
+      repositoryScope: target.repositoryScope,
       endpoints: target.endpoints,
       current: (): boolean =>
         localConnectorPodOwnerDigest(deps) === owner &&

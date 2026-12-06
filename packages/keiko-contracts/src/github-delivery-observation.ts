@@ -26,7 +26,13 @@ export type GitDeliveryObservationRead =
       readonly page: number;
     }
   | { readonly kind: "workflow-repository"; readonly repository: string; readonly id: number }
-  | { readonly kind: "workflow-revision"; readonly repository: string; readonly ref: string }
+  | {
+      readonly kind: "workflow-revision";
+      readonly workspaceRepository: string;
+      readonly repository: string;
+      readonly repositoryId: number;
+      readonly ref: string;
+    }
   | {
       readonly kind: "journey";
       readonly repository: string;

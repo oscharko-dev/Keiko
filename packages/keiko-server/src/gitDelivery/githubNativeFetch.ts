@@ -14,7 +14,13 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
-import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { reportServerLogFailure, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { correlationIdOrUnknown } from "../correlation.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { makeGitHubFetchScratch } from "../github/nativeFetchScratch.js";
 import type { GitHubPushCredentialChannel } from "../github/pushCredentialChannel.js";
@@ -36,6 +42,7 @@ interface GitHubNativeFetchOptions {
   readonly scratchRoot?: string | undefined;
   readonly fetchIsCurrent: () => boolean;
   readonly importIsCurrent: () => Promise<boolean>;
+  readonly removeScratch?: typeof rm | undefined;
   readonly reportNegotiation?: ((outcome: GitHubFetchNegotiationOutcome) => void) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
@@ -89,6 +96,77 @@ const CONFIGURATION_UNAVAILABLE: GitProcessResult = {
   truncated: false,
 };
 
+const FETCH_STAGE_ERROR = {
+  "plan-unavailable": "unavailable",
+  "plan-drift": "target-mutated",
+  "authority-changed": "authority-denied",
+  deadline: "timeout",
+  cleanup: "write-failed",
+} as const satisfies Readonly<Record<string, ActivityLogErrorKind>>;
+type FetchFailureStage = keyof typeof FETCH_STAGE_ERROR;
+
+const FETCH_STAGE_FAILURE = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.fetch.stage-failed",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "gitDelivery/githubNativeFetch.recordFetchFailure",
+  fields: {
+    stage: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["plan-unavailable", "plan-drift", "authority-changed", "deadline", "cleanup"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["github-connection-custody"],
+  proofIds: ["github.fetch.stage-failed.body-free"],
+  releaseImpact: "patch",
+});
+
+function recordFetchFailure(scope: GitHubNativeFetchOptions, stage: FetchFailureStage): void {
+  const correlationId = correlationIdOrUnknown(scope.correlationId);
+  try {
+    (scope.activityLog ?? processServerLogSink()).write(
+      activityLogEvent(
+        FETCH_STAGE_FAILURE,
+        { correlationId, level: "warn", errorKind: FETCH_STAGE_ERROR[stage] },
+        { stage },
+      ),
+    );
+  } catch (error) {
+    reportServerLogFailure(error, {
+      op: FETCH_STAGE_FAILURE.op,
+      correlationId,
+      loss: "event-dropped",
+    });
+  }
+}
+
+function stoppedFetch(
+  scope: GitHubNativeFetchOptions,
+  stage: Exclude<FetchFailureStage, "cleanup">,
+): GitProcessResult {
+  recordFetchFailure(scope, stage);
+  if (stage === "plan-unavailable") return CONFIGURATION_UNAVAILABLE;
+  return stage === "deadline" ? timedOut() : cancelled();
+}
+
+async function removeFetchScratch(
+  directory: string,
+  scope: GitHubNativeFetchOptions,
+): Promise<void> {
+  try {
+    await (scope.removeScratch ?? rm)(directory, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    recordFetchFailure(scope, "cleanup");
+  }
+}
+
 async function pullBranchConfig(
   branch: string | undefined,
   privateRemote: string,
@@ -97,7 +175,8 @@ async function pullBranchConfig(
   if (branch === undefined) return [];
   // The admitted branch name can contain "=". Git's -c parser would split the key at that sign.
   const path = join(directory, "keiko-import.config");
-  await writeFile(path, `[branch "${branch}"]\n\tremote = ${privateRemote}\n`, {
+  const quoted = branch.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  await writeFile(path, `[branch "${quoted}"]\n\tremote = ${privateRemote}\n`, {
     flag: "wx",
     mode: 0o600,
   });
@@ -153,7 +232,7 @@ async function fetchPrivately(
     { ...options, cwd: directory },
   );
   if (initialization.exitCode !== 0 || initialization.truncated) return initialization;
-  if (!scope.fetchIsCurrent()) return cancelled();
+  if (!scope.fetchIsCurrent()) return stoppedFetch(scope, "authority-changed");
   const negotiation = await prepareGitHubFetchNegotiation(
     read,
     directory,
@@ -163,8 +242,8 @@ async function fetchPrivately(
   );
   scope.reportNegotiation?.(negotiation.outcome);
   const timeoutMs = timeRemaining(options.timeoutMs, started);
-  if (timeoutMs === 0) return timedOut();
-  if (!scope.fetchIsCurrent()) return cancelled();
+  if (timeoutMs === 0) return stoppedFetch(scope, "deadline");
+  if (!scope.fetchIsCurrent()) return stoppedFetch(scope, "authority-changed");
   return await nativeFetchRunner(scope)(
     [
       ...GIT_BASE_ARGS,
@@ -191,9 +270,9 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
   return async (args, invocation) => {
     const started = performance.now();
     const plan = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
-    if (plan === undefined) return CONFIGURATION_UNAVAILABLE;
+    if (plan === undefined) return stoppedFetch(options, "plan-unavailable");
     const fetchTimeout = timeRemaining(invocation.timeoutMs, started);
-    if (fetchTimeout === 0) return timedOut();
+    if (fetchTimeout === 0) return stoppedFetch(options, "deadline");
     const directory =
       options.scratchRoot === undefined
         ? await mkdtemp(join(tmpdir(), "keiko-github-fetch-"))
@@ -210,18 +289,19 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
       );
       if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
       const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
-      if (JSON.stringify(current) !== JSON.stringify(plan)) return cancelled();
+      if (JSON.stringify(current) !== JSON.stringify(plan))
+        return stoppedFetch(options, "plan-drift");
       const localArgs = await importArgs(privateRemote, directory, plan);
-      if (!(await options.importIsCurrent())) return cancelled();
+      if (!(await options.importIsCurrent())) return stoppedFetch(options, "authority-changed");
       const timeoutMs = timeRemaining(invocation.timeoutMs, started);
-      if (timeoutMs === 0) return timedOut();
+      if (timeoutMs === 0) return stoppedFetch(options, "deadline");
       return await importFetched(localArgs, {
         ...invocation,
         timeoutMs,
         beforeNetworkDispatch: options.fetchIsCurrent,
       });
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await removeFetchScratch(directory, options);
     }
   };
 }

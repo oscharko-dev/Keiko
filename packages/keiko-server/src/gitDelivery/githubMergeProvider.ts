@@ -20,7 +20,7 @@ import type {
   GitMergeProvider,
   GitMergeProviderCall,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import { logGitDeliveryMutationFailure } from "./execution.js";
+import { logGitDeliveryMutationFailure, logGitDeliveryNoSpawnRefusal } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   createGitHubDeliveryScope,
@@ -182,19 +182,24 @@ function readBackMerge(
 
 function matchesMergedPull(
   pull: Readonly<Record<string, unknown>> | undefined,
-  { operation, baseBranch }: MergeTarget,
+  target: MergeTarget,
 ): pull is Readonly<Record<string, unknown>> {
-  return (
-    pull?.state === "closed" &&
-    pull.merged === true &&
-    pull.number === operation.number &&
-    sourceRepositoryId(pull.base) === operation.repositoryId &&
-    gitHubDeliveryObject(pull.base)?.ref === baseBranch
-  );
+  return pull?.state === "closed" && pull.merged === true && matchesPullDestination(pull, target);
 }
 
 function sourceRepositoryId(value: unknown): unknown {
   return gitHubDeliveryObject(gitHubDeliveryObject(value)?.repo)?.id;
+}
+
+function matchesPullDestination(
+  pull: Readonly<Record<string, unknown>>,
+  { operation, baseBranch }: MergeTarget,
+): boolean {
+  return (
+    pull.number === operation.number &&
+    sourceRepositoryId(pull.base) === operation.repositoryId &&
+    gitHubDeliveryObject(pull.base)?.ref === baseBranch
+  );
 }
 
 function mergedPullHead(
@@ -211,6 +216,81 @@ function mergedPullHead(
   };
 }
 
+function matchesOpenPull(
+  pull: Readonly<Record<string, unknown>> | undefined,
+  target: MergeTarget,
+): boolean {
+  const { operation, headBranch } = target;
+  const head = gitHubDeliveryObject(pull?.head);
+  return (
+    pull?.state === "open" &&
+    pull.draft === false &&
+    pull.merged === false &&
+    matchesPullDestination(pull, target) &&
+    head?.ref === headBranch &&
+    nativeCommit(head.sha) === operation.head
+  );
+}
+
+async function verifyMergeDispatchTarget(
+  connections: Connections,
+  scope: GitHubDeliveryScope,
+  target: MergeTarget,
+  log: ServerLogSink,
+): Promise<403 | 409 | 503 | undefined> {
+  if (!scope.context.current()) return 403;
+  const { connection, repository } = scope.binding;
+  try {
+    const response = await connections.request(
+      connection,
+      githubPullVerificationRequest(repository, target.operation.number),
+      scope.context,
+    );
+    if (!scope.context.current()) return 403;
+    if (response.kind !== "response" || response.status !== 200 || response.truncated === true) {
+      logGitDeliveryMutationFailure(
+        log,
+        "merge",
+        "readiness",
+        new Error("Merge target verification unavailable"),
+        scope.context.correlationId,
+      );
+      return 503;
+    }
+    return matchesOpenPull(gitHubDeliveryObject(response.body), target) ? undefined : 409;
+  } catch (error) {
+    logGitDeliveryMutationFailure(log, "merge", "readiness", error, scope.context.correlationId);
+    return 503;
+  }
+}
+
+function mergeDispatchRefusal(
+  status: 403 | 409 | 503,
+  started: number,
+  scope: GitHubDeliveryScope,
+  log: ServerLogSink,
+): ProviderResult {
+  const correlationId = scope.context.correlationId;
+  if (status === 403) logGitDeliveryNoSpawnRefusal(log, "merge", correlationId);
+  else if (status === 409)
+    logGitDeliveryMutationFailure(
+      log,
+      "merge",
+      "readiness",
+      new Error("Merge target changed"),
+      correlationId,
+    );
+  const result = gitHubDeliveryCallResult(status, started);
+  return {
+    ...result,
+    notDispatched: true,
+    stderr:
+      status === 409
+        ? "HTTP 409 Pull request is not mergeable with the approved target"
+        : result.stderr,
+  };
+}
+
 async function performMerge(
   connections: Connections,
   scope: GitHubDeliveryScope,
@@ -221,6 +301,10 @@ async function performMerge(
   const target = mergeTarget(call, scope.binding.repository);
   if (target === undefined || connections.write === undefined)
     return { result: gitHubDeliveryCallResult(403, started) };
+  const refusal = await verifyMergeDispatchTarget(connections, scope, target, followUp.log);
+  if (refusal !== undefined) {
+    return { result: mergeDispatchRefusal(refusal, started, scope, followUp.log) };
+  }
   const write = await requestMergeWrite(connections.write, scope, target.operation, followUp.log);
   if (
     write !== undefined &&

@@ -68,10 +68,15 @@ async function pullBranch(
     maxBytes: 1024,
     timeoutMs: Math.min(options.timeoutMs, 5000),
   });
-  const ref = result.stdout.trimEnd();
+  const ref = result.stdout.replace(/\r?\n$/u, "");
   if (result.exitCode !== 0 || result.truncated || !ref.startsWith("refs/heads/")) return undefined;
-  const branch = ref.slice("refs/heads/".length);
-  return isSafeGitRefName(branch) ? branch : undefined;
+  const checked = await read([...GIT_BASE_ARGS, "check-ref-format", ref], {
+    ...options,
+    maxBytes: 1024,
+    timeoutMs: Math.min(options.timeoutMs, 5000),
+    expectedExitCodes: [0, 1],
+  });
+  return checked.exitCode === 0 && !checked.truncated ? ref.slice("refs/heads/".length) : undefined;
 }
 
 async function readPruningConfig(

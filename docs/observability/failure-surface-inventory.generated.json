@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "044c39fd980ec02d760b637e31211aa51ef7e99d0a244ad59881dd0a913c0d54"
+    "catalogDigest": "be5b4b7ef774a534adc415478c33a193cb0b13016103a34b216bcf1801fd9ca6"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 785,
-    "proofCount": 811,
-    "resolvedProofCount": 811,
+    "operationCount": 786,
+    "proofCount": 812,
+    "resolvedProofCount": 812,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -821,6 +821,7 @@
         "git.snapshot.reserved",
         "git.status.bounded",
         "git.verified-commit",
+        "github.fetch.stage-failed",
         "github.push.preflight",
         "github.sync.preflight",
         "lsp.java.version-probe.completed",
@@ -2896,6 +2897,9 @@
     ],
     "github.delete-branch.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.fetch.stage-failed.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubNativeFetch.test.ts"
     ],
     "github.issue.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"

@@ -662,6 +662,7 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 
 `chat.git.read` records the selected repository view, its outcome and the returned byte count
 under the accepted Chat invocation correlation. It carries no path, ref name, diff or commit text.
+The optional refusal identifies invalid arguments, a denied path or a missing current authority.
 
 `chat.git.index` records whether a repository-bound Chat stage or unstage completed, was refused,
 was refused at approval, or failed. The line carries the elapsed milliseconds and admitted path
@@ -695,6 +696,10 @@ permissions or a missing repository, the operation returns `github-connection-re
 connected outcome also records whether the fetch shared local objects or fell back because of a
 shallow checkout, promisor configuration, nested alternates, missing tracking tips or unavailable
 metadata. The record contains no remote, repository identity or credential data.
+
+`github.fetch.stage-failed` records a closed refusal or failure stage for a connected fetch or
+pull. A cleanup failure after import retains the native operation's result. The record contains
+no ref names, filesystem paths, remote identifiers or credential data.
 
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 

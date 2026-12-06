@@ -151,6 +151,7 @@ function mockCleanup(
   later?: CleanupFacts,
 ): void {
   let observedImpact = 0;
+  request.mockResolvedValueOnce(response(pull(false)));
   request.mockImplementation((_connection, operation) => {
     if (operation.kind === "branch-deletion") {
       expect(operation.variables).toMatchObject({
@@ -209,6 +210,35 @@ describe("workspace GitHub merge connector", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
+  it("refuses to dispatch when the approved base changed after readiness", async () => {
+    const { adapter, request, write } = fixture();
+    const approvedPull = pull(false);
+    const currentPull = {
+      number: 23,
+      state: "open",
+      draft: false,
+      merged: false,
+      head: { sha: HEAD, ref: BRANCH, repo: { id: REPO.id } },
+      base: { ref: "another-base", repo: { id: REPO.id } },
+    };
+    let changed = false;
+    request.mockImplementation((_connection, operation) => {
+      if (operation.kind !== "rest") throw new Error("Unexpected graph request");
+      const byPath: Record<string, GitHubHttpReadResult> = {
+        "/repositories/21/pulls/23": response(changed ? currentPull : approvedPull),
+        "/repositories/21": response({ allow_squash_merge: true }),
+        "/repositories/21/pulls/23/reviews": response([]),
+        "/repositories/21/branches/work%2Fdev/protection": response({}),
+      };
+      return Promise.resolve(byPath[operation.path] ?? response({}, 500));
+    });
+    write.mockResolvedValue(mergeAck());
+    await expect(adapter.readMergeReadiness(READY)).resolves.toMatchObject({ headRefHash: HEAD });
+    changed = true;
+    await adapter.mergePullRequest(COMMAND);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("writes the exact head, reads back the merge and verifies the branch before deleting it", async () => {
     const { adapter, request, write, spawn } = fixture();
     write.mockResolvedValueOnce(mergeAck()).mockResolvedValueOnce(response(null, 204));
@@ -229,6 +259,7 @@ describe("workspace GitHub merge connector", () => {
     ]);
     expect(request.mock.calls.map(([, operation]) => operation)).toMatchObject([
       { path: "/repositories/21/pulls/23" },
+      { path: "/repositories/21/pulls/23" },
       { path: "/repositories/21" },
       { path: "/repositories/21/branches/work%2Fsample" },
       { kind: "branch-deletion" },
@@ -238,7 +269,9 @@ describe("workspace GitHub merge connector", () => {
       { kind: "branch-deletion" },
     ]);
     const [mergeOrder, deleteOrder] = write.mock.invocationCallOrder;
-    for (const order of request.mock.invocationCallOrder) {
+    const [verifyOrder, ...followUpOrders] = request.mock.invocationCallOrder;
+    expect(verifyOrder).toBeLessThan(mergeOrder ?? 0);
+    for (const order of followUpOrders) {
       expect(order).toBeGreaterThan(mergeOrder ?? Infinity);
       expect(order).toBeLessThan(deleteOrder ?? 0);
     }
@@ -252,20 +285,22 @@ describe("workspace GitHub merge connector", () => {
   ])("reports an accepted merge and never deletes after %s readback", async (_reason, readback) => {
     const { adapter, request, write } = fixture();
     write.mockResolvedValueOnce(mergeAck());
-    request.mockResolvedValueOnce(readback);
+    request.mockResolvedValueOnce(response(pull(false))).mockResolvedValueOnce(readback);
     await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
       outcome: "partial",
       mergeConfirmation: "unconfirmed",
       partialDetail: { attemptedUnitCount: 2, succeededUnitCount: 1 },
     });
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("preserves a merge accepted before a readback exception", async () => {
     const { adapter, request, write } = fixture();
     write.mockResolvedValueOnce(mergeAck());
-    request.mockRejectedValueOnce(new Error("Synthetic readback failure"));
+    request
+      .mockResolvedValueOnce(response(pull(false)))
+      .mockRejectedValueOnce(new Error("Synthetic readback failure"));
     await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
       outcome: "partial",
       mergeConfirmation: "unconfirmed",
@@ -283,19 +318,22 @@ describe("workspace GitHub merge connector", () => {
   ] as const)("requires confirmation after a dispatched merge has a %s", async (_label, ack) => {
     const { adapter, request, write } = fixture();
     write.mockResolvedValueOnce(ack);
-    request.mockResolvedValueOnce(response(pull(false)));
+    request
+      .mockResolvedValueOnce(response(pull(false)))
+      .mockResolvedValueOnce(response(pull(false)));
     await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
       outcome: "partial",
       mergeConfirmation: "unknown",
       partialDetail: { attemptedUnitCount: 2, succeededUnitCount: 0 },
     });
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("reports uncertainty after a merge write aborts without an acknowledgement", async () => {
     const controller = new AbortController();
     const { adapter, request, write } = fixture(undefined, controller.signal);
+    request.mockResolvedValueOnce(response(pull(false)));
     write.mockImplementationOnce(() => {
       controller.abort();
       return Promise.reject(controller.signal.reason as Error);
@@ -304,26 +342,29 @@ describe("workspace GitHub merge connector", () => {
       outcome: "partial",
       mergeConfirmation: "unknown",
     });
-    expect(request).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
     expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("confirms the exact merged pull after an acknowledgement is lost", async () => {
     const { adapter, request, write } = fixture();
     write.mockResolvedValueOnce({ kind: "transport-failure", reason: "unreachable" });
-    request.mockResolvedValueOnce(response(pull(true)));
+    request
+      .mockResolvedValueOnce(response(pull(false)))
+      .mockResolvedValueOnce(response(pull(true)));
     await expect(
       adapter.mergePullRequest({ ...COMMAND, deleteBranchAfterMerge: false }),
     ).resolves.toMatchObject({
       outcome: "succeeded",
       merged: true,
     });
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a native refusal distinct from an unknown merge", async () => {
     const { adapter, request, write } = fixture();
+    request.mockResolvedValueOnce(response(pull(false)));
     write.mockResolvedValueOnce(
       response(
         {
@@ -337,12 +378,13 @@ describe("workspace GitHub merge connector", () => {
       outcome: "failed",
       rejectionReason: "head-modified",
     });
-    expect(request).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
     expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a timed-out request known not to have dispatched retryable", async () => {
     const { adapter, request, write } = fixture();
+    request.mockResolvedValueOnce(response(pull(false)));
     write.mockResolvedValueOnce({
       kind: "transport-failure",
       reason: "unreachable",
@@ -353,7 +395,7 @@ describe("workspace GitHub merge connector", () => {
       outcome: "failed",
       errorCode: "timeout",
     });
-    expect(request).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
     expect(write).toHaveBeenCalledTimes(1);
   });
 

@@ -124,11 +124,12 @@ export function gitHubDeliveryCallResult(
   response: GitHubReviewWriteResult | number,
   started: number,
   project: (value: unknown) => unknown = () => undefined,
+  projection: "typed-metadata" | "diagnostic-text" = "typed-metadata",
 ): CommandResult & { readonly notDispatched?: true } {
   if (typeof response === "number") return completeDeliveryResult(response, started, project);
   const result =
     response.kind === "response"
-      ? completeDeliveryResult(response.status, started, project, response)
+      ? completeDeliveryResult(response.status, started, project, response, projection)
       : completeDeliveryResult(503, started, project);
   return {
     ...result,
@@ -144,14 +145,39 @@ function completeDeliveryResult(
   started: number,
   project: (value: unknown) => unknown,
   native?: Extract<GitHubReviewWriteResult, { kind: "response" }>,
+  projection: "typed-metadata" | "diagnostic-text" = "typed-metadata",
 ): CommandResult {
   const success = status >= 200 && status < 300;
-  const projected = success ? project(native?.body) : gitHubDeliveryObject(native?.body)?.message;
-  const raw = deliveryResultText(projected);
+  const body = native?.body;
+  const raw = deliveryResultText(success ? project(body) : gitHubDeliveryObject(body)?.message);
+  return deliveryResult(
+    status,
+    started,
+    success,
+    native?.truncated === true,
+    safeDeliveryOutput(raw, native?.exposesCredential, projection === "typed-metadata"),
+  );
+}
+
+interface DeliveryOutput {
+  readonly outputRedacted: boolean;
+  readonly withheld: boolean;
+  readonly scrubbed: string;
+}
+
+function safeDeliveryOutput(
+  raw: string,
+  exposesCredential: ((text: string) => boolean) | undefined,
+  strict: boolean,
+): DeliveryOutput {
   const scrubbed = redactCredentialShapes(raw);
-  const outputRedacted = native?.exposesCredential?.(raw) === true || scrubbed !== raw;
-  const truncated = native?.truncated === true;
-  return deliveryResult(status, started, success, truncated, outputRedacted, scrubbed);
+  const exposed = exposesCredential?.(raw) === true;
+  const outputRedacted = exposed || scrubbed !== raw;
+  return {
+    outputRedacted,
+    withheld: exposed || (outputRedacted && strict),
+    scrubbed,
+  };
 }
 
 function deliveryResultText(value: unknown): string {
@@ -164,21 +190,20 @@ function deliveryResult(
   started: number,
   success: boolean,
   truncated: boolean,
-  outputRedacted: boolean,
-  scrubbed: string,
+  output: DeliveryOutput,
 ): CommandResult {
-  const accepted = success && !truncated && !outputRedacted;
-  const message = outputRedacted ? "" : " " + scrubbed;
+  const accepted = success && !truncated && !output.withheld;
+  const message = output.withheld ? "" : " " + output.scrubbed;
   return {
     command: "github-connector",
     args: [],
     exitCode: accepted ? 0 : 1,
     signal: null,
-    stdout: accepted ? scrubbed : "",
+    stdout: accepted ? output.scrubbed : "",
     stderr: accepted ? "" : `HTTP ${String(status)}${message}`.trimEnd(),
     timedOut: false,
     truncated,
     durationMs: performance.now() - started,
-    ...(outputRedacted ? { outputRedacted } : {}),
+    ...(output.outputRedacted ? { outputRedacted: true } : {}),
   };
 }

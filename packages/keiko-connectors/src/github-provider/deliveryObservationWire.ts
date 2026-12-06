@@ -105,18 +105,25 @@ function observationResource(
   }
 }
 
+function matchesObservationRepository(
+  repository: GitHubRepository,
+  operation: GitDeliveryObservationRead,
+): boolean {
+  const slug = githubRepositorySlug(`${repository.owner}/${repository.name}`);
+  const requested = githubRepositorySlug(operation.repository);
+  if (!nativeNumber(repository.id) || slug === undefined || requested === undefined) return false;
+  if (operation.kind === "workflow-repository") return operation.id === repository.id;
+  if (operation.kind === "workflow-revision" && operation.repositoryId !== repository.id)
+    return false;
+  return slug === requested;
+}
+
 /** Delivery observations address one immutable repository on the already selected installation. */
 export function githubDeliveryObservationRequest(
   repository: GitHubRepository,
   operation: GitDeliveryObservationRead,
 ): GitHubOperationRequest | undefined {
-  const slug = githubRepositorySlug(`${repository.owner}/${repository.name}`);
-  if (
-    !nativeNumber(repository.id) ||
-    slug === undefined ||
-    slug !== githubRepositorySlug(operation.repository)
-  )
-    return undefined;
+  if (!matchesObservationRepository(repository, operation)) return undefined;
   if (operation.kind === "journey") return journeyRequest(repository, operation);
   const endpoint = observationResource(operation, repository.id);
   if (endpoint === undefined) return undefined;

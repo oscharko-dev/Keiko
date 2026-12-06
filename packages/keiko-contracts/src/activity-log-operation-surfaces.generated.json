@@ -485,6 +485,7 @@
   "github.create-issue": "bff",
   "github.create-pull-request": "bff",
   "github.delete-branch": "bff",
+  "github.fetch.stage-failed": "editor-delivery",
   "github.issue": "bff",
   "github.mark-ready": "bff",
   "github.merge-pull-request": "bff",

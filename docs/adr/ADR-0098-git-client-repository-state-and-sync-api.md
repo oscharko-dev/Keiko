@@ -264,7 +264,9 @@ network sync use different credential environments:
   A second native invocation imports the refs from that repository over the local file transport,
   with account helpers disabled, and performs the existing fast-forward-only pull when requested.
   The import rechecks authority, remote continuity, refspec and tag settings and, for pull, the
-  branch and upstream.
+  branch and upstream. Git validates native branch refs before they enter the isolated fetch
+  configuration. If removing the temporary object directory fails after the operation settles,
+  the recorded fetch or pull result stands and the Activity Log records the cleanup failure.
   Unconnected public GitHub remotes can fetch anonymously. An anonymous authentication refusal or
   missing-repository response reports `github-connection-required` with recovery in Knowledge Pods.
   A connected credential's rejection remains `auth-failed`.
