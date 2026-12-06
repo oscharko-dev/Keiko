@@ -165,10 +165,10 @@ files and logs carry no token. The channel closes at redemption or process exit.
 own shell has no access to the channel.
 
 **Git Delivery HTTPS fetch custody (#4614).** Connected native Fetch and Pull use a separate
-one-use fetch channel. A configuration-isolated temporary Git repository receives the credential
-for the exact verified destination. The owning sync operation imports the result over the file
-transport after rechecking the authority and the checkout binding. The production sync operation
-cannot redeem a push grant.
+one-use fetch channel. The channel resolves the connection's existing token, which can have write
+permission. A configuration-isolated temporary Git repository receives the token for the exact
+verified destination. The runner admits only HTTPS fetch. The owning sync operation imports the
+result over the file transport after rechecking the authority and the checkout binding.
 
 A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
 Knowledge Pods hub creates it, and the Pod's card checks it and replaces its token. Whether a
