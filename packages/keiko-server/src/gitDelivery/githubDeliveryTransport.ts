@@ -158,15 +158,14 @@ function deliveryResult(
   scrubbed: string,
 ): CommandResult {
   const accepted = success && !truncated && !outputRedacted;
+  const message = outputRedacted ? "" : " " + scrubbed;
   return {
     command: "github-connector",
     args: [],
     exitCode: accepted ? 0 : 1,
     signal: null,
     stdout: accepted ? scrubbed : "",
-    stderr: accepted
-      ? ""
-      : `HTTP ${String(status)}${outputRedacted ? "" : " " + scrubbed}`.trimEnd(),
+    stderr: accepted ? "" : `HTTP ${String(status)}${message}`.trimEnd(),
     timedOut: false,
     truncated,
     durationMs: performance.now() - started,
