@@ -1,5 +1,5 @@
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -74,6 +74,12 @@ function ctxRaw(rawBody: string): RouteContext {
   };
 }
 
+function parentFile(): string {
+  const file = join(tmp, "not-a-folder");
+  writeFileSync(file, "");
+  return file;
+}
+
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "keiko-repo-route-"));
   store = createInMemoryUiStore();
@@ -105,7 +111,10 @@ describe("git repository routes", () => {
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ correlationId }));
     expect(JSON.stringify(record.mock.calls)).not.toContain("private-host");
     expect(result.body).toMatchObject({ error: { correlationId } });
-    expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
+    expect(result).toMatchObject({
+      status: 403,
+      body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } },
+    });
     expect(JSON.stringify(result)).not.toContain("private-host");
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -128,7 +137,10 @@ describe("git repository routes", () => {
         deps(),
       );
       await vi.advanceTimersByTimeAsync(2_001);
-      expect(await result).toMatchObject({ status: 403 });
+      expect(await result).toMatchObject({
+        status: 403,
+        body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } },
+      });
       expect(cloneRunner).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -139,7 +151,7 @@ describe("git repository routes", () => {
     const handler = createCloneRepositoryHandler(cloneRunner);
     const request = ctxRaw("invalid private body");
     const result = await handler(request, deps(false));
-    expect(result.status).toBe(403);
+    expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
     expect(request.req.readableFlowing).toBeNull();
     expect(cloneRunner).not.toHaveBeenCalled();
     expect(store.listProjects()).toEqual([]);
@@ -161,16 +173,14 @@ describe("git repository routes", () => {
       Promise.resolve([{ address }]),
     );
     expect(
-      (
-        await handler(
-          ctx({
-            repositoryUrl: "https://alias.example.invalid/repo.git",
-            destinationPath: join(tmp, "app"),
-          }),
-          deps(),
-        )
-      ).status,
-    ).toBe(403);
+      await handler(
+        ctx({
+          repositoryUrl: "https://alias.example.invalid/repo.git",
+          destinationPath: join(tmp, "app"),
+        }),
+        deps(),
+      ),
+    ).toMatchObject({ status: 403, body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
   it("preserves an authorized enterprise DNS host on a private address", async () => {
@@ -356,7 +366,7 @@ describe("git repository routes", () => {
 
     expect(result.status).toBe(400);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "REPOSITORY_URL_INVALID" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -372,7 +382,7 @@ describe("git repository routes", () => {
     const result = await handler(ctx({ repositoryUrl, destinationPath: join(tmp, "app") }), deps());
 
     expect(result.status).toBe(400);
-    expect(result.body).toMatchObject({ error: { code: "BAD_REQUEST" } });
+    expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
@@ -396,7 +406,7 @@ describe("git repository routes", () => {
 
     expect(result.status).toBe(400);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "REPOSITORY_URL_INVALID" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -415,10 +425,34 @@ describe("git repository routes", () => {
       deps(),
     );
 
-    expect(result.status).toBe(400);
+    expect(result.status).toBe(409);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "DESTINATION_EXISTS" },
     });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a relative destination", (): string => "relative/app"],
+    ["a destination under a missing parent", (): string => join(tmp, "missing", "app")],
+    ["a destination under a file", (): string => join(parentFile(), "app")],
+  ])("refuses %s as DESTINATION_INVALID before invoking git", async (_name, destination) => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: "git@example.test:acme/app.git", destinationPath: destination() }),
+      deps(),
+    );
+    expect(result).toMatchObject({ status: 400, body: { error: { code: "DESTINATION_INVALID" } } });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  it("refuses a denied destination as DESTINATION_DENIED before invoking git", async () => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: "git@example.test:acme/app.git", destinationPath: join(tmp, ".ssh") }),
+      deps(),
+    );
+    expect(result).toMatchObject({ status: 403, body: { error: { code: "DESTINATION_DENIED" } } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 

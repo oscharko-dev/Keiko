@@ -3575,6 +3575,25 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.addRepository.cancel": "Cancel",
   "gitClientWindow.addRepository.adding": "Adding…",
   "gitClientWindow.addRepository.failed": "Could not add repository",
+  "gitClientWindow.addRepository.refusal.repository-url-invalid":
+    "Enter an HTTPS or SSH address such as https://host/org/repo.git or git@host:org/repo.git, without a password in it.",
+  "gitClientWindow.addRepository.refusal.repository-host-unverified":
+    "Keiko could not find this repository's server. Check the address.",
+  "gitClientWindow.addRepository.refusal.repository-access-refused":
+    "The repository was not found, or you have no access to it.",
+  "gitClientWindow.addRepository.refusal.repository-unreachable":
+    "The repository's server did not answer. Try again later.",
+  "gitClientWindow.addRepository.refusal.destination-exists":
+    "A folder with this name already exists there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.destination-invalid":
+    "Enter a full path inside a folder that exists.",
+  "gitClientWindow.addRepository.refusal.destination-denied":
+    "Keiko may not create a folder there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.folder-not-found": "This folder does not exist.",
+  "gitClientWindow.addRepository.refusal.folder-not-a-directory":
+    "This path is a file, not a folder.",
+  "gitClientWindow.addRepository.refusal.folder-invalid": "Enter the full path of a folder.",
+  "gitClientWindow.addRepository.refusal.folder-denied": "Keiko may not use this folder.",
   "gitClientWindow.repository.reconnectFailed": "Repository reconnection failed: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
     "This repository is not currently connected to a workspace. Connect it again to continue.",

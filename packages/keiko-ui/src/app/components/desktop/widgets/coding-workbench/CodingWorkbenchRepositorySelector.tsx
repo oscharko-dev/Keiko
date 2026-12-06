@@ -27,6 +27,11 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import { RetryMessage } from "./CodingWorkbenchChanges";
+import {
+  RepositoryAddDialog,
+  repositoryAddOptions,
+  useRepositoryAddition,
+} from "./CodingWorkbenchRepositoryAdd";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 interface CatalogState {
@@ -163,15 +168,7 @@ function chipTrigger(
       };
 }
 
-function RepositoryChip({
-  root,
-  locked,
-  busy,
-  catalog,
-  onSelect,
-  t,
-  placement,
-}: {
+interface RepositoryChipProps {
   readonly root: string | null;
   readonly locked: boolean;
   readonly busy: boolean;
@@ -179,7 +176,17 @@ function RepositoryChip({
   readonly onSelect: (root: string) => void;
   readonly t: CodingWorkbenchTranslate;
   readonly placement: SelectorPlacement;
-}): ReactNode {
+}
+
+function RepositoryMenu({
+  root,
+  locked,
+  busy,
+  catalog,
+  onSelect,
+  t,
+  placement,
+}: RepositoryChipProps): ReactNode {
   const options = repositoryOptions(catalog, root, t);
   const selected = options.find((option) => option.value === root);
   const label =
@@ -188,11 +195,11 @@ function RepositoryChip({
   return (
     <KeikoSelect
       value={root ?? ""}
-      sections={[{ options }]}
+      sections={[{ options }, { options: repositoryAddOptions(t) }]}
       onValueChange={onSelect}
       onOpen={catalog.reload}
       busy={busy}
-      disabled={locked || (catalog.loading && options.length === 0) || catalog.error}
+      disabled={locked || (catalog.loading && options.length === 0)}
       placeholder={label}
       ariaLabel={t("codingWorkbench.repository.choose")}
       leadingVisual={<FolderIcon size={15} aria-hidden="true" />}
@@ -204,6 +211,30 @@ function RepositoryChip({
       searchPlaceholder={t("codingWorkbench.repository.search")}
       searchEmptyLabel={t("codingWorkbench.repository.noMatches")}
     />
+  );
+}
+
+// The menu's last two entries clone a repository or open a folder (#4616); what they add is
+// selected at once, and the catalog reloads so it appears with its name.
+function RepositoryChip(props: RepositoryChipProps): ReactNode {
+  const { catalog, onSelect, t } = props;
+  const addition = useRepositoryAddition(t);
+  return (
+    <>
+      <RepositoryMenu
+        {...props}
+        onSelect={(value): void => {
+          if (!addition.start(value)) onSelect(value);
+        }}
+      />
+      <RepositoryAddDialog
+        addition={addition}
+        onAdded={(path): void => {
+          catalog.reload();
+          onSelect(path);
+        }}
+      />
+    </>
   );
 }
 
@@ -419,9 +450,9 @@ function selectorNoticeKey(
   return undefined;
 }
 
-// #D review: a catalog-error notice with no way back — the repository KeikoSelect disables itself
-// on `catalog.error`, so its own `onOpen={catalog.reload}` can never fire, and the composer
-// placement never rendered the setup form's "Open Git" escape at all. Reuses the one retry
+// #D review: a catalog-error notice with a way back. The repository menu stays open-able on
+// `catalog.error` so its Clone repository… and Open folder… entries stay reachable (#4616) and its
+// `onOpen={catalog.reload}` retries, and the notice offers an explicit Retry too. Reuses the one retry
 // affordance the Workbench already has (`RetryMessage`, CodingWorkbenchChanges.tsx) instead of a
 // second copy of "message plus button".
 function SelectorNotice({

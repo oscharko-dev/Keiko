@@ -3766,6 +3766,27 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.cancel": "Abbrechen",
   "gitClientWindow.addRepository.adding": "Wird hinzugefügt…",
   "gitClientWindow.addRepository.failed": "Repository konnte nicht hinzugefügt werden",
+  "gitClientWindow.addRepository.refusal.repository-url-invalid":
+    "Gib eine HTTPS- oder SSH-Adresse ein, etwa https://host/org/repo.git oder git@host:org/repo.git, ohne Passwort darin.",
+  "gitClientWindow.addRepository.refusal.repository-host-unverified":
+    "Keiko findet den Server dieses Repositorys nicht. Prüfe die Adresse.",
+  "gitClientWindow.addRepository.refusal.repository-access-refused":
+    "Das Repository wurde nicht gefunden, oder du hast keinen Zugriff darauf.",
+  "gitClientWindow.addRepository.refusal.repository-unreachable":
+    "Der Server des Repositorys hat nicht geantwortet. Versuche es später noch einmal.",
+  "gitClientWindow.addRepository.refusal.destination-exists":
+    "Dort gibt es schon einen Ordner mit diesem Namen. Wähle ein anderes Ziel.",
+  "gitClientWindow.addRepository.refusal.destination-invalid":
+    "Gib einen vollständigen Pfad in einem vorhandenen Ordner an.",
+  "gitClientWindow.addRepository.refusal.destination-denied":
+    "Keiko darf dort keinen Ordner anlegen. Wähle ein anderes Ziel.",
+  "gitClientWindow.addRepository.refusal.folder-not-found": "Diesen Ordner gibt es nicht.",
+  "gitClientWindow.addRepository.refusal.folder-not-a-directory":
+    "Dieser Pfad ist eine Datei, kein Ordner.",
+  "gitClientWindow.addRepository.refusal.folder-invalid":
+    "Gib den vollständigen Pfad eines Ordners an.",
+  "gitClientWindow.addRepository.refusal.folder-denied":
+    "Keiko darf diesen Ordner nicht verwenden.",
   "gitClientWindow.repository.reconnectFailed":
     "Die Repository-Verbindung ist fehlgeschlagen: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":

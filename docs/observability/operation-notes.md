@@ -677,6 +677,17 @@ vocabularies is recorded as `other`. The line carries the elapsed milliseconds a
 under the Chat invocation correlation, which the kernel, sync and process lines of the same write
 share. Paths, branch names, remote names, commit messages and contents stay out of the log.
 
+Adding a repository from the Git window or from the Coding Workbench composer's
+Clone repository… and Open folder… entries reports `client.git-operation.attempted` and the
+settlement through the shared Add-repository dialog. A failed addition's `client.diagnostic`
+line carries the closed `gitClientOperationRefusal` the person read: `repository-url-invalid`,
+`repository-host-unverified`, `repository-access-refused`, `repository-unreachable`,
+`destination-exists`, `destination-invalid`, `destination-denied`, `folder-not-found`,
+`folder-not-a-directory`, `folder-invalid`, `folder-denied` or `other`. The server answers the
+clone refusals with their own codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`,
+`DESTINATION_EXISTS`, `DESTINATION_INVALID`, `DESTINATION_DENIED`). The address, the paths and
+the server's sentence stay out of the log.
+
 `coding-context.github.read` records the projected byte count and closed result of a GitHub
 issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
 a refused checkout or Pod binding, unavailable transport, a retryable provider response,

@@ -546,6 +546,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Reconnect this repository in Git, then choose Retry.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git could not open this checkout. Check that Git is installed and that you chose the repository's top folder, then try again.",
+  "codingWorkbench.repository.cloneAction": "Clone repository…",
+  "codingWorkbench.repository.openFolderAction": "Open folder…",
   "codingWorkbench.repository.search": "Search repositories",
   "codingWorkbench.repository.searchBranch": "Search branches",
   "codingWorkbench.repository.noMatches": "No matching repositories.",

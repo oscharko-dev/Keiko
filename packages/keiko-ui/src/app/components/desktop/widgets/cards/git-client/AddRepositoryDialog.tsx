@@ -21,6 +21,11 @@ import { reportGitClientOperationDiagnostic } from "./git-client-operation-diagn
 import type { GitClientSeam } from "./git-client-seam";
 import { formatGitError } from "./git-client-seam";
 import {
+  repositoryAddRefusal,
+  repositoryAddRefusalKey,
+  type RepositoryAddMode,
+} from "./repository-add-refusal";
+import {
   INPUT_STYLE,
   PRIMARY_BTN,
   SECONDARY_BTN,
@@ -87,13 +92,19 @@ const MODE_TAB_ACTIVE_STYLE: CSSProperties = {
   color: "var(--accent-text)",
 };
 
-type AddMode = "clone" | "open";
+type AddMode = RepositoryAddMode;
 
 interface AddRepositoryDialogProps {
   readonly client: GitClientSeam;
   readonly onAdded: (project: ProjectWithAvailability) => void;
   readonly onClose: () => void;
   readonly initialMode?: AddMode | undefined;
+  /** A folder the person already chose in the system folder chooser (open mode only). */
+  readonly initialLocalPath?: string | undefined;
+  /** Opens `initialLocalPath` at once, so a chosen folder needs no second click (#4616). */
+  readonly submitOnOpen?: boolean | undefined;
+  /** A problem the caller already met, such as a system folder chooser that failed. */
+  readonly initialError?: string | undefined;
 }
 
 // `AddMode` is a UI-only label ("open" reads as "open local repository" in the mode tabs); the
@@ -114,6 +125,24 @@ function gitClientAddOperation(mode: AddMode): ClientGitClientOperationKind {
   return mode === "clone" ? "repository-clone" : "repository-register";
 }
 
+// A refusal the person can act on reads as its own plain sentence; anything else keeps the
+// server's message and code after the generic title (#4616).
+function addFailureMessage(err: unknown, mode: AddMode, t: OptionalWidgetTranslate): string {
+  const key = repositoryAddRefusalKey(repositoryAddRefusal(err, mode));
+  return key === undefined
+    ? `${t("gitClientWindow.addRepository.failed")}: ${formatGitError(err)}`
+    : t(key);
+}
+
+function pickerProblem(
+  outcome: Awaited<ReturnType<typeof pickWithNativeDialog>>,
+  t: OptionalWidgetTranslate,
+): string | null {
+  if (outcome.kind === "busy") return t("gitClientWindow.addRepository.pickerBusy");
+  if (outcome.kind === "unsupported") return t("gitClientWindow.addRepository.pickerUnsupported");
+  return outcome.kind === "error" ? outcome.message : null;
+}
+
 function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTranslate): string {
   let label: string;
   if (busy) {
@@ -131,15 +160,18 @@ export function AddRepositoryDialog({
   onAdded,
   onClose,
   initialMode = "clone",
+  initialLocalPath = "",
+  submitOnOpen = false,
+  initialError,
 }: AddRepositoryDialogProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const [mode, setMode] = useState<AddMode>(initialMode);
   const [repositoryUrl, setRepositoryUrl] = useState("");
   const [destinationPath, setDestinationPath] = useState("");
-  const [localPath, setLocalPath] = useState("");
+  const [localPath, setLocalPath] = useState(initialLocalPath);
   const [busy, setBusy] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
   const nativeDialogSupported = useNativeFileDialogCapability();
@@ -215,7 +247,11 @@ export function AddRepositoryDialog({
         const outcome = closedRef.current ? "discarded-failed" : "failed";
         reportGitClientOperationDiagnostic(
           `git-client: add-repository ${operation} ${outcome}`,
-          { operation, outcome },
+          {
+            operation,
+            outcome,
+            ...(outcome === "failed" ? { refusal: repositoryAddRefusal(err, mode) } : {}),
+          },
           {
             correlationId: correlationIdOf(err) ?? correlationId,
             errorKind: bffRequestErrorKind(err),
@@ -224,10 +260,20 @@ export function AddRepositoryDialog({
         );
         if (closedRef.current) return;
         setBusy(false);
-        setError(`${t("gitClientWindow.addRepository.failed")}: ${formatGitError(err)}`);
+        setError(addFailureMessage(err, mode, t));
       },
     );
   };
+
+  // A folder chosen in the system chooser opens at once (#4616). The first render's `submit` holds
+  // exactly that folder; the ref keeps StrictMode's replayed effect from sending it twice.
+  const submittedOnOpen = useRef(false);
+  const submitOnMount = useRef(submit);
+  useEffect(() => {
+    if (!submitOnOpen || initialMode !== "open" || submittedOnOpen.current) return;
+    submittedOnOpen.current = true;
+    submitOnMount.current();
+  }, [initialMode, submitOnOpen]);
 
   const chooseLocalRepository = useCallback((): void => {
     if (!nativeDialogSupported || pickingFolder) return;
@@ -240,10 +286,7 @@ export function AddRepositoryDialog({
     })
       .then((outcome): void => {
         if (outcome.kind === "picked") setLocalPath(outcome.paths[0] ?? "");
-        else if (outcome.kind === "busy") setError(t("gitClientWindow.addRepository.pickerBusy"));
-        else if (outcome.kind === "unsupported") {
-          setError(t("gitClientWindow.addRepository.pickerUnsupported"));
-        } else if (outcome.kind === "error") setError(outcome.message);
+        else setError(pickerProblem(outcome, t));
       })
       .finally(() => setPickingFolder(false));
   }, [localPath, nativeDialogSupported, pickingFolder, t]);

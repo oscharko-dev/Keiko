@@ -576,6 +576,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Verbinde dieses Repository in Git erneut und wähle dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git konnte diesen Checkout nicht öffnen. Prüfe, ob Git installiert ist und ob du den obersten Ordner des Repositorys gewählt hast, und versuche es dann erneut.",
+  "codingWorkbench.repository.cloneAction": "Repository klonen…",
+  "codingWorkbench.repository.openFolderAction": "Ordner öffnen…",
   "codingWorkbench.repository.search": "Repositories suchen",
   "codingWorkbench.repository.searchBranch": "Branches suchen",
   "codingWorkbench.repository.noMatches": "Keine passenden Repositories.",

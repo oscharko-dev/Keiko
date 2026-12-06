@@ -1126,3 +1126,13 @@ The original nine Chromium cases passed in 2.0 minutes on Linux arm64 with Node 
 including real BFF outage recovery. The three updater records bind the revised Chat message
 catalogs and pass the freshness gate. The same static export passed the Editor B1, B2 and B3
 budgets and supplied the updated bundle measurement.
+
+## Composer repository admission — 2026-12-06 (#4616)
+
+The composer's Clone repository… and Open folder… entries and the plain-language refusals of the
+Add repository dialog changed both optional catalogs, after the `dev` merge had already changed the
+German one. The original nine Chromium cases passed in 1.8 minutes in the Linux gates image with an
+init process, Node 26.13.1 and the OS keychain off, including real BFF outage recovery. Only the
+three records were kept; they bind the revised catalogs and pass the freshness gate. The 14
+committed screenshots keep their values. The same static export passed the Editor B1, B2 and B3
+budgets with a byte-identical bundle record.
