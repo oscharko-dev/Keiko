@@ -175,7 +175,7 @@ async function pullBranchConfig(
   if (branch === undefined) return [];
   // The admitted branch name can contain "=". Git's -c parser would split the key at that sign.
   const path = join(directory, "keiko-import.config");
-  const quoted = branch.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  const quoted = branch.replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`);
   await writeFile(path, `[branch "${quoted}"]\n\tremote = ${privateRemote}\n`, {
     flag: "wx",
     mode: 0o600,
