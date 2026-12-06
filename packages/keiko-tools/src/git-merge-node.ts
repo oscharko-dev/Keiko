@@ -29,7 +29,13 @@ import type {
   GitDeliveryExecutionResult,
   GitDeliveryMergeStrategyHint,
 } from "@oscharko-dev/keiko-contracts";
-import { GIT_DELIVERY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
+import {
+  gitDeliveryCommandContext,
+  gitDeliveryExecutionResult,
+  gitDeliveryExitFailure,
+  gitDeliveryInvocationFailure,
+  type GitDeliveryCommandContext,
+} from "./git-delivery-command-context.js";
 import {
   buildBranchProtectionArgv,
   buildBranchMetadataArgv,
@@ -66,15 +72,10 @@ import {
   runCommand,
   type ExecutableResolver,
   type HomeProvider,
-  type RunCommandDeps,
   type SpawnFn,
   type CommandTerminationEvidence,
 } from "./exec.js";
-import {
-  GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
-  type CommandResult,
-  type SandboxPolicy,
-} from "./types.js";
+import { type CommandResult, type SandboxPolicy } from "./types.js";
 
 export interface NodeGitMergeAdapterDeps {
   readonly workspace: WorkspaceInfo;
@@ -101,65 +102,26 @@ function executionResult(
   durationMs: number,
   extra?: Partial<GitMergeExecResult>,
 ): GitMergeExecResult {
-  return {
-    schemaVersion: GIT_DELIVERY_SCHEMA_VERSION,
-    outcome,
-    durationMs: Math.max(0, Math.trunc(durationMs)),
-    ...extra,
-  };
+  return { ...gitDeliveryExecutionResult(outcome, durationMs), ...extra };
 }
 
-interface RunContext {
-  readonly runDeps: RunCommandDeps;
-  readonly signal: AbortSignal;
-  readonly timeoutMs: number | undefined;
-}
+type RunContext = GitDeliveryCommandContext;
 
 function buildRunContext(deps: NodeGitMergeAdapterDeps): RunContext {
-  return {
-    runDeps: {
-      workspace: deps.workspace,
-      policy: deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
-      commandRules: GIT_MERGE_COMMAND_RULES,
-      spawn: deps.spawn ?? nodeSpawnFn,
-      processEnv: deps.processEnv ?? process.env,
-      now: deps.now ?? Date.now,
-      ...(deps.resolveExecutable !== undefined
-        ? { resolveExecutable: deps.resolveExecutable }
-        : {}),
-      ...(deps.home !== undefined ? { home: deps.home } : {}),
-      ...(deps.onTerminated !== undefined ? { onTerminated: deps.onTerminated } : {}),
-    },
-    signal: deps.signal ?? new AbortController().signal,
-    timeoutMs: deps.timeoutMs,
-  };
+  return gitDeliveryCommandContext(deps, GIT_MERGE_COMMAND_RULES, nodeSpawnFn);
 }
 
 function rejectionFromExit(result: CommandResult): GitMergeExecResult {
-  if (result.timedOut) {
-    return executionResult("failed", result.durationMs, {
-      errorCode: "timeout",
-      rejectionReason: "provider-unavailable",
-    });
-  }
-  const reason = classifyGitMergeRejection(`${result.stdout}\n${result.stderr}`);
-  return executionResult("failed", result.durationMs, {
-    errorCode: gitMergeRejectionToErrorCode(reason),
-    rejectionReason: reason,
-  });
+  return gitDeliveryExitFailure(
+    result,
+    "provider-unavailable",
+    classifyGitMergeRejection,
+    gitMergeRejectionToErrorCode,
+  );
 }
 
 function failureFromThrow(error: unknown, durationMs: number): GitMergeExecResult {
-  if (error instanceof CommandTimeoutError) {
-    return executionResult("failed", durationMs, {
-      errorCode: "timeout",
-      rejectionReason: "provider-unavailable",
-    });
-  }
-  if (error instanceof CommandCancelledError) {
-    return executionResult("aborted", durationMs);
-  }
-  return executionResult("failed", durationMs, { errorCode: "internal-error" });
+  return gitDeliveryInvocationFailure(error, durationMs, "provider-unavailable");
 }
 
 async function runGh(ctx: RunContext, argv: readonly string[]): Promise<CommandResult | Error> {

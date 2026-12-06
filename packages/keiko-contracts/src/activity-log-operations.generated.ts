@@ -35292,7 +35292,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["list", "create", "verify", "update", "delete", "cleanup"],
+        values: ["list", "create", "verify", "update", "delete", "cleanup", "push-credential"],
       },
       outcome: {
         type: "string",

@@ -23,7 +23,13 @@
 
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { GitDeliveryExecutionResult } from "@oscharko-dev/keiko-contracts";
-import { GIT_DELIVERY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
+import {
+  gitDeliveryCommandContext,
+  gitDeliveryExecutionResult,
+  gitDeliveryExitFailure,
+  gitDeliveryInvocationFailure,
+  type GitDeliveryCommandContext,
+} from "./git-delivery-command-context.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { PR_DESCRIPTION_ATTRIBUTION } from "@oscharko-dev/keiko-contracts/runtime/pr-description-region";
 import {
@@ -64,7 +70,7 @@ import {
   type GitPrBody,
   type GitPrBodyUpdateRequest,
 } from "./git-pr-body.js";
-import { CommandCancelledError, CommandTimeoutError } from "./errors.js";
+import { CommandCancelledError } from "./errors.js";
 import { gitRemoteReadContext, gitRemoteReadWasRedacted } from "./git-remote-read-context.js";
 import { redact } from "@oscharko-dev/keiko-security";
 import {
@@ -72,15 +78,10 @@ import {
   runCommand,
   type ExecutableResolver,
   type HomeProvider,
-  type RunCommandDeps,
   type SpawnFn,
   type CommandTerminationEvidence,
 } from "./exec.js";
-import {
-  GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
-  type CommandResult,
-  type SandboxPolicy,
-} from "./types.js";
+import { type CommandResult, type SandboxPolicy } from "./types.js";
 
 export type GitPullRequestProviderCall =
   | {
@@ -137,18 +138,10 @@ function executionResult<
   durationMs: number,
   extra?: Partial<Result>,
 ): Result {
-  return {
-    schemaVersion: GIT_DELIVERY_SCHEMA_VERSION,
-    outcome,
-    durationMs: Math.max(0, Math.trunc(durationMs)),
-    ...extra,
-  } as Result;
+  return { ...gitDeliveryExecutionResult(outcome, durationMs), ...extra } as Result;
 }
 
-interface RunContext {
-  readonly runDeps: RunCommandDeps;
-  readonly signal: AbortSignal;
-  readonly timeoutMs: number | undefined;
+interface RunContext extends GitDeliveryCommandContext {
   readonly provider: GitPullRequestProvider | undefined;
 }
 
@@ -158,53 +151,25 @@ function requirePullRequestProvider(): never {
 
 function buildRunContext(deps: NodeGitPullRequestAdapterDeps): RunContext {
   return {
-    runDeps: {
-      workspace: deps.workspace,
-      policy: deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
-      commandRules: GIT_PULL_REQUEST_COMMAND_RULES,
-      spawn: deps.spawn ?? requirePullRequestProvider,
-      processEnv: deps.processEnv ?? process.env,
-      now: deps.now ?? Date.now,
-      ...(deps.resolveExecutable !== undefined
-        ? { resolveExecutable: deps.resolveExecutable }
-        : {}),
-      ...(deps.home !== undefined ? { home: deps.home } : {}),
-      ...(deps.onTerminated !== undefined ? { onTerminated: deps.onTerminated } : {}),
-    },
-    signal: deps.signal ?? new AbortController().signal,
-    timeoutMs: deps.timeoutMs,
+    ...gitDeliveryCommandContext(deps, GIT_PULL_REQUEST_COMMAND_RULES, requirePullRequestProvider),
     provider: deps.provider,
   };
 }
 
 function rejectionFromExit(result: CommandResult): GitPrExecResult {
-  if (result.timedOut) {
-    return executionResult("failed", result.durationMs, {
-      errorCode: "timeout",
-      rejectionReason: "provider-unavailable",
-    });
-  }
-  const reason = classifyGitPullRequestRejection(`${result.stdout}\n${result.stderr}`);
-  return executionResult("failed", result.durationMs, {
-    errorCode: gitPrRejectionToErrorCode(reason),
-    rejectionReason: reason,
-  });
+  return gitDeliveryExitFailure(
+    result,
+    "provider-unavailable",
+    classifyGitPullRequestRejection,
+    gitPrRejectionToErrorCode,
+  );
 }
 
 function failureFromThrow(error: unknown, durationMs: number): GitPrExecResult {
-  if (error instanceof CommandTimeoutError) {
-    return executionResult("failed", durationMs, {
-      errorCode: "timeout",
-      rejectionReason: "provider-unavailable",
-    });
-  }
-  if (error instanceof CommandCancelledError) {
-    return executionResult("aborted", durationMs);
-  }
-  return executionResult("failed", durationMs, {
-    errorCode: "internal-error",
-    failureClass: "invocation-error",
-  });
+  const result = gitDeliveryInvocationFailure(error, durationMs, "provider-unavailable");
+  return result.errorCode === "internal-error"
+    ? { ...result, failureClass: "invocation-error" }
+    : result;
 }
 
 async function runGh(

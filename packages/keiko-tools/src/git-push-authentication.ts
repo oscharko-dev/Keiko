@@ -6,6 +6,7 @@ import {
   defaultResolveExecutable,
   type ExecutableResolver,
   type ExecutableResolverDeps,
+  type SpawnFn,
 } from "./exec.js";
 import { canonicalGitHubPushUrl } from "./git-push-destination.js";
 
@@ -15,6 +16,7 @@ export interface GitHubPushAuthenticationDeps extends ExecutableResolverDeps {
 export interface GitHubPushAuthentication {
   readonly configArgs: readonly string[];
   readonly pinnedEnv: Readonly<Record<string, string>>;
+  readonly wrapSpawn?: ((spawn: SpawnFn) => SpawnFn) | undefined;
 }
 
 /** Git runs its credential protocol through sh on POSIX and Git for Windows; operands stay quoted. */

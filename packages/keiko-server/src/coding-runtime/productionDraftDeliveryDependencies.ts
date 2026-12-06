@@ -51,6 +51,7 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
 import { createGitHubPullProvider } from "../gitDelivery/githubPullProvider.js";
+import { createGitHubPushPreparation } from "../gitDelivery/githubPushPreparation.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
@@ -244,6 +245,7 @@ export function createProductionDraftDeliveryDependencies(
         return createNodeGitPublishAdapter({
           ...factory.adapterDeps(context),
           ...(verifiedRemoteUrl === undefined ? {} : { verifiedRemoteUrl }),
+          prepareConnectedPush: factory.connectedPush(context, verifiedRemoteUrl),
           beforeRemoteDispatch: () => factory.live(context),
           onPreparationFailure: (error: unknown): void => {
             factory.preparationFailure(context, error);
@@ -680,6 +682,18 @@ class DraftDeliveryFactory {
         correlationId: context.correlationId,
         current: () => this.live(context),
       }),
+    });
+  }
+
+  public connectedPush(
+    context: DraftDeliveryRunContext,
+    expectedRemoteUrl: string | undefined,
+  ): ReturnType<typeof createGitHubPushPreparation> {
+    return createGitHubPushPreparation(this.deps, {
+      workspace: context.workspace,
+      correlationId: context.correlationId,
+      expectedRemoteUrl,
+      current: () => this.live(context),
     });
   }
 

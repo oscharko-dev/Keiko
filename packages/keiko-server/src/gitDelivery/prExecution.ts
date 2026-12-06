@@ -47,13 +47,12 @@ import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import {
-  defaultGitDeliveryActionId,
+  gitDeliveryKernelPolicy,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
-  logGitDeliveryPreconditionFailure,
-  recordGitDeliveryLifecycle,
-  readWorktreeSnapshotFor,
+  recordRemoteGitDeliveryLifecycle,
+  readRemoteWorktreeSnapshot,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -185,13 +184,13 @@ export async function executeGovernedPullRequest(
 ): Promise<GitPullRequestLifecycleResult> {
   const now = seams.now ?? Date.now;
   const activityLog = seams.activityLog ?? processServerLogSink();
-  let snapshot: GitWorktreeSnapshot;
-  try {
-    snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
-  } catch (error) {
-    logGitDeliveryPreconditionFailure(activityLog, command.kind, error, correlationId);
-    throw error;
-  }
+  const snapshot = await readRemoteWorktreeSnapshot(
+    workspace,
+    seams,
+    now,
+    correlationId,
+    command.kind,
+  );
   const adapter = authorityGuardedPrAdapter(
     prAdapterFor(workspace, deps, seams, now, correlationId),
     seams.beforeRemoteDispatch,
@@ -204,27 +203,17 @@ export async function executeGovernedPullRequest(
     {
       adapter,
       snapshot,
-      ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
-      ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
-      now,
-      newActionId: seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now())),
+      ...gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
     },
   );
-  // Replace the adapter's synthetic aborted result with the true terminal governance outcome when
-  // continuity refused dispatch. The client receives the captured 403; the ledger retains the matching
-  // blocked / authority-denied / policy-forbidden fact.
-  recordGitDeliveryLifecycle({
+  return recordRemoteGitDeliveryLifecycle(
     deps,
-    result: result.lifecycle,
+    result,
     snapshot,
-    repoId: workspace.root,
-    now,
-    activityLog,
+    workspace.root,
+    seams,
     correlationId,
-    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
-    ...(result.failure === undefined ? {} : { failureDetail: result.failure }),
-  });
-  return result;
+  );
 }
 
 // ─── Deterministic change-narrative derivation (content-free) ─────────────────────────────────────

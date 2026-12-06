@@ -2027,7 +2027,11 @@ export {
 // The Node remote publish executor (Issue #476) carries the same Node spawn effect and a DEDICATED
 // push allowlist; it is exposed on the SAME `./internal/git-mutation` subpath. Its allowlist is
 // structurally separate from both the mutation and the read-only inspection rules.
-export { createNodeGitPublishAdapter, type NodeGitPublishAdapterDeps } from "./git-publish-node.js";
+export {
+  createNodeGitPublishAdapter,
+  type GitConnectedPushPreparation,
+  type NodeGitPublishAdapterDeps,
+} from "./git-publish-node.js";
 
 // The pull request executor keeps the governed PR checks behind the internal subpath. Production
 // injects the workspace-bound provider. The regression harness can inject a scripted spawn.

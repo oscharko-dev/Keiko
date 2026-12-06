@@ -97,13 +97,12 @@ const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 import {
-  defaultGitDeliveryActionId,
+  gitDeliveryKernelPolicy,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
-  logGitDeliveryPreconditionFailure,
-  recordGitDeliveryLifecycle,
-  readWorktreeSnapshotFor,
+  recordRemoteGitDeliveryLifecycle,
+  readRemoteWorktreeSnapshot,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -265,13 +264,7 @@ export async function executeGovernedMerge(
 ): Promise<GitMergeLifecycleResult> {
   const now = seams.now ?? Date.now;
   const activityLog = seams.activityLog ?? processServerLogSink();
-  let snapshot: GitWorktreeSnapshot;
-  try {
-    snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
-  } catch (error) {
-    logGitDeliveryPreconditionFailure(activityLog, "merge", error, correlationId);
-    throw error;
-  }
+  const snapshot = await readRemoteWorktreeSnapshot(workspace, seams, now, correlationId, "merge");
   const adapter = authorityGuardedMergeAdapter(
     mergeAdapterFor(workspace, seams, now, correlationId),
     seams.beforeRemoteDispatch,
@@ -279,34 +272,23 @@ export async function executeGovernedMerge(
     correlationId,
   );
   const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_MERGE_POLICY_PACK);
-  const newActionId =
-    seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now()));
   const result = await runGitMerge(
     { command, approval },
     {
       adapter,
       snapshot,
-      ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
-      ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
+      ...gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
       ...(seams.strategyPolicy !== undefined ? { strategyPolicy: seams.strategyPolicy } : {}),
-      now,
-      newActionId,
     },
   );
-  // Replace the adapter's synthetic aborted result with the true terminal governance outcome when
-  // continuity refused dispatch. The client receives the captured 403; the ledger retains the matching
-  // blocked / authority-denied / policy-forbidden fact.
-  recordGitDeliveryLifecycle({
+  return recordRemoteGitDeliveryLifecycle(
     deps,
-    result: result.lifecycle,
+    result,
     snapshot,
-    repoId: workspace.root,
-    now,
-    activityLog,
+    workspace.root,
+    seams,
     correlationId,
-    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
-  });
-  return result;
+  );
 }
 
 // ─── Read-only preview projection ──────────────────────────────────────────────────────────────────

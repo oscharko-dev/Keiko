@@ -2,6 +2,7 @@ import {
   resolveGitHubRepository,
   type GitHubRepository,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import type { GitHubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import type {
   GitHubConnectionIdentity,
   GitHubPodView,
@@ -20,20 +21,31 @@ type Deps = Pick<UiHandlerDeps, "serverPrincipal"> & {
 export interface GitHubWorkspaceBinding {
   readonly connection: GitHubConnectionIdentity;
   readonly repository: GitHubRepository;
+  readonly endpoints: GitHubConnectionEndpoints;
   readonly current: () => boolean;
 }
 
-function repositoryOnRemote(
+function podBindingOnRemote(
   pods: PodReader,
   owner: string,
   pod: GitHubPodView,
   remote: string,
-): GitHubRepository | undefined {
+):
+  | {
+      readonly endpoints: GitHubConnectionEndpoints;
+      readonly repository: GitHubRepository | undefined;
+    }
+  | undefined {
   if (!pod.connectionCurrent) return undefined;
   const resolved = pods.resolve(owner, pod.id, pod.generation);
   if (resolved === undefined) return undefined;
   const slug = githubWorkspaceRepository(remote, resolved.binding.endpoints.webUrl);
-  return slug === undefined ? undefined : resolveGitHubRepository(resolved.binding.scope, slug);
+  return slug === undefined
+    ? undefined
+    : {
+        endpoints: resolved.binding.endpoints,
+        repository: resolveGitHubRepository(resolved.binding.scope, slug),
+      };
 }
 
 function sameTarget(left: GitHubWorkspaceBinding, right: GitHubWorkspaceBinding): boolean {
@@ -45,26 +57,37 @@ function sameTarget(left: GitHubWorkspaceBinding, right: GitHubWorkspaceBinding)
 }
 
 /** Find the one verified credential and immutable repository that match a workspace remote. */
-export function bindGitHubWorkspaceRemote(
+export function inspectGitHubWorkspaceRemote(
   deps: Deps,
   remote: string,
-): GitHubWorkspaceBinding | undefined {
+): { readonly binding?: GitHubWorkspaceBinding; readonly connectedHost: boolean } {
   const owner = localConnectorPodOwnerDigest(deps);
   const pods = deps.githubPods;
-  if (owner === undefined || pods === undefined) return undefined;
+  if (owner === undefined || pods === undefined) return { connectedHost: false };
   let binding: GitHubWorkspaceBinding | undefined;
+  let connectedHost = false;
   for (const pod of pods.list(owner)) {
-    const repository = repositoryOnRemote(pods, owner, pod, remote);
-    if (repository === undefined) continue;
+    const target = podBindingOnRemote(pods, owner, pod, remote);
+    if (target === undefined) continue;
+    connectedHost = true;
+    if (target.repository === undefined) continue;
     const candidate = {
       connection: pod.connection,
-      repository,
+      repository: target.repository,
+      endpoints: target.endpoints,
       current: (): boolean =>
         localConnectorPodOwnerDigest(deps) === owner &&
         pods.isCurrent(owner, pod.id, pod.generation),
     };
-    if (binding !== undefined && !sameTarget(binding, candidate)) return undefined;
+    if (binding !== undefined && !sameTarget(binding, candidate)) return { connectedHost };
     binding ??= candidate;
   }
-  return binding;
+  return binding === undefined ? { connectedHost } : { connectedHost, binding };
+}
+
+export function bindGitHubWorkspaceRemote(
+  deps: Deps,
+  remote: string,
+): GitHubWorkspaceBinding | undefined {
+  return inspectGitHubWorkspaceRemote(deps, remote).binding;
 }

@@ -854,6 +854,26 @@ export function readWorktreeSnapshotFor(
   });
 }
 
+export async function readRemoteWorktreeSnapshot(
+  workspace: WorkspaceInfo,
+  seams: GitDeliveryExecutionSeams,
+  now: () => number,
+  correlationId: string | undefined,
+  actionKind: GitDeliveryActionKind,
+): Promise<GitWorktreeSnapshot> {
+  try {
+    return await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
+  } catch (error) {
+    logGitDeliveryPreconditionFailure(
+      seams.activityLog ?? processServerLogSink(),
+      actionKind,
+      error,
+      correlationId,
+    );
+    throw error;
+  }
+}
+
 export function readStagedPathsFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
@@ -1066,6 +1086,25 @@ export function defaultGitDeliveryActionId(command: unknown, nowMs: number): str
   return `gde-action-${sha256Hex(fingerprintInput).slice(0, 24)}`;
 }
 
+export function gitDeliveryKernelPolicy(
+  packs: GitDeliveryTrustedPolicyPacks,
+  command: unknown,
+  now: () => number,
+  actionId?: () => string,
+): {
+  readonly orgPolicyPack?: NonNullable<GitDeliveryTrustedPolicyPacks["orgPack"]>;
+  readonly repoPolicyPack?: NonNullable<GitDeliveryTrustedPolicyPacks["repoPack"]>;
+  readonly now: () => number;
+  readonly newActionId: () => string;
+} {
+  return {
+    ...(packs.orgPack === undefined ? {} : { orgPolicyPack: packs.orgPack }),
+    ...(packs.repoPack === undefined ? {} : { repoPolicyPack: packs.repoPack }),
+    now,
+    newActionId: actionId ?? ((): string => defaultGitDeliveryActionId(command, now())),
+  };
+}
+
 // String-leaf redactor for the evidence ledger, reusing the deps payload redactor (deepRedactStrings
 // applies the inner audit redactString to a top-level string leaf). No new regex.
 function redactStringFor(deps: Pick<UiHandlerDeps, "redactor">): (input: string) => string {
@@ -1176,6 +1215,38 @@ export function recordGitDeliveryLifecycle(
   // repository summary reports, so no summary cached before it may be replayed (#3644).
   invalidateGitSummaryCache(input.deps);
   return lifecycle;
+}
+
+/** Record the exact governed outcome even when a continuity check stopped remote dispatch. */
+export function recordRemoteGitDeliveryLifecycle<
+  Result extends {
+    readonly lifecycle: GitMutationLifecycleResult;
+    readonly failure?: GitDeliveryFailureDetail | undefined;
+  },
+>(
+  deps: GitDeliveryLifecycleRecordInput["deps"],
+  result: Result,
+  snapshot: GitWorktreeSnapshot,
+  repoId: string,
+  seams: {
+    readonly now?: (() => number) | undefined;
+    readonly activityLog?: ServerLogSink | undefined;
+    readonly authorityDenialCapture?: { readonly result?: unknown } | undefined;
+  },
+  correlationId: string | undefined,
+): Result {
+  recordGitDeliveryLifecycle({
+    deps,
+    result: result.lifecycle,
+    snapshot,
+    repoId,
+    correlationId,
+    now: seams.now ?? Date.now,
+    activityLog: seams.activityLog ?? processServerLogSink(),
+    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
+    failureDetail: result.failure,
+  });
+  return result;
 }
 
 interface GovernedMutationKernelInput {

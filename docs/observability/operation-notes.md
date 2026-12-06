@@ -1638,6 +1638,9 @@ revoked authorization, a storage problem or an internal fault. Its correlation j
 transport and redacted diagnostic records. It carries no GitHub account, target URL, repository,
 credential reference, token or upstream response body.
 
+The `push-credential` action joins a governed HTTPS push to the inherited Git helper's one-use
+credential redemption or its closed refusal reason. It records no Git credential input or output.
+
 `github.transport.failed` records the closed `read`, `verify` or `write` phase and reason when the governed
 GitHub transport converts an exception into a connector outcome. Its correlation joins any
 gateway attempt, including when DNS admission or response projection fails outside the request.

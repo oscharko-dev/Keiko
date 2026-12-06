@@ -36,6 +36,11 @@ import {
   withGitHubConnectionStorage,
 } from "./connectionStore.js";
 import { recordGitHubConnectionActivity } from "./connectionActivity.js";
+import {
+  createGitHubPushCredentialChannel,
+  type GitHubPushCredentialChannel,
+} from "./pushCredentialChannel.js";
+import type { GitHubWorkspaceBinding } from "./workspaceBinding.js";
 
 type Identity = Pick<GitHubStoredConnection["view"], "id" | "generation">;
 interface ReadContext {
@@ -61,6 +66,10 @@ export interface GitHubConnectionRuntime {
   ) => boolean;
   readonly custody: GitHubConnectionCustody;
   readonly activityLog: ServerLogSink;
+  readonly preparePushCredential?: (
+    binding: GitHubWorkspaceBinding,
+    context: ReadContext,
+  ) => GitHubPushCredentialChannel;
   readonly read: (identity: Identity) => GitHubStoredConnection | undefined;
   readonly request: (
     identity: Identity,
@@ -190,6 +199,39 @@ function createConnectionWrite(
   };
 }
 
+function pushCredentialChannel(
+  options: GitHubRuntimeOptions,
+  execution: GitHubConnectionExecution,
+  binding: GitHubWorkspaceBinding,
+  context: ReadContext,
+): GitHubPushCredentialChannel {
+  const { owner, name } = binding.repository;
+  return createGitHubPushCredentialChannel({
+    destination: new URL(`${binding.endpoints.webUrl}/${owner}/${name}.git`),
+    current: () => context.current() && binding.current() && !context.signal.aborted,
+    resolve: () => execution.resolveForExecution(binding.connection, context.correlationId),
+    record: (outcome): void => {
+      if (outcome === "redeemed") {
+        recordGitHubConnectionActivity(
+          options.activityLog,
+          context.correlationId,
+          "push-credential",
+          "completed",
+        );
+      } else {
+        recordGitHubConnectionActivity(
+          options.activityLog,
+          context.correlationId,
+          "push-credential",
+          "refused",
+          outcome,
+          outcome === "storage-unavailable" ? "unavailable" : "authority-denied",
+        );
+      }
+    },
+  });
+}
+
 // A retirement intent is written before the metadata it protects, so a journal that cannot be
 // written fails the request as connection storage, like the metadata write it precedes.
 function retirementJournal(
@@ -207,6 +249,20 @@ function retirementJournal(
   };
 }
 
+function reportCleanupFailure(log: ServerLogSink, correlationId: string, error: unknown): void {
+  const kind = errorKindOf(error);
+  const reason =
+    kind === "metadata-missing" || kind === "storage-busy" ? kind : "storage-unavailable";
+  recordGitHubConnectionActivity(
+    log,
+    correlationId,
+    "cleanup",
+    "refused",
+    reason,
+    cleanupErrorKind(error),
+  );
+}
+
 export function createGitHubConnectionRuntime(
   options: GitHubRuntimeOptions,
 ): GitHubConnectionRuntime {
@@ -220,18 +276,8 @@ export function createGitHubConnectionRuntime(
         baseUrl,
         expectedAddressClass,
       }),
-    recordCleanupFailure: (correlationId, error) => {
-      const kind = errorKindOf(error);
-      const reason =
-        kind === "metadata-missing" || kind === "storage-busy" ? kind : "storage-unavailable";
-      recordGitHubConnectionActivity(
-        options.activityLog,
-        correlationId,
-        "cleanup",
-        "refused",
-        reason,
-        cleanupErrorKind(error),
-      );
+    recordCleanupFailure: (correlationId, error): void => {
+      reportCleanupFailure(options.activityLog, correlationId, error);
     },
     recordCleanupCompleted: (correlationId, recoveredCount) => {
       recordGitHubConnectionActivity(
@@ -250,6 +296,8 @@ export function createGitHubConnectionRuntime(
     reserveSearch: createGitHubSearchWindow(),
     activityLog: options.activityLog,
     read: execution.read,
+    preparePushCredential: (binding, context) =>
+      pushCredentialChannel(options, execution, binding, context),
     withPodWriteLease: execution.withCustodyLease,
     retireWithinPodWriteLease: execution.retireWithinLease,
     promoteWithinPodWriteLease: execution.promoteWithinLease,

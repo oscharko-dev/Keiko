@@ -6,7 +6,8 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
-type GitHubConnectionAction = "list" | "create" | "verify" | "update" | "delete" | "cleanup";
+type GitHubConnectionAction =
+  "list" | "create" | "verify" | "update" | "delete" | "cleanup" | "push-credential";
 type Outcome = "completed" | "refused";
 type Failure =
   | Exclude<GitHubConnectionFailureReason, "repository-unavailable">
@@ -33,7 +34,7 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["list", "create", "verify", "update", "delete", "cleanup"],
+      values: ["list", "create", "verify", "update", "delete", "cleanup", "push-credential"],
     },
     outcome: {
       type: "string",

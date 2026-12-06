@@ -32,6 +32,7 @@ import {
   type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
 import { createNodeGitPublishAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitHubPushPreparation } from "./githubPushPreparation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
@@ -41,14 +42,13 @@ import type {
   GitDeliverySignatureRequirement,
 } from "./branchProtectionPreflight.js";
 import {
-  defaultGitDeliveryActionId,
+  gitDeliveryKernelPolicy,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
-  logGitDeliveryPreconditionFailure,
   logGitDeliveryUpstreamTrackingFailed,
-  recordGitDeliveryLifecycle,
-  readWorktreeSnapshotFor,
+  recordRemoteGitDeliveryLifecycle,
+  readRemoteWorktreeSnapshot,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
@@ -146,6 +146,7 @@ function authorityGuardedPublishAdapter(
 
 function publishAdapterFor(
   workspace: WorkspaceInfo,
+  deps: Parameters<typeof createGitHubPushPreparation>[0],
   seams: GitDeliveryPublishSeams,
   now: () => number,
   correlationId: string | undefined,
@@ -156,6 +157,11 @@ function publishAdapterFor(
     workspace,
     processEnv: process.env,
     now,
+    prepareConnectedPush: createGitHubPushPreparation(deps, {
+      workspace,
+      correlationId,
+      current: seams.beforeRemoteDispatch,
+    }),
     onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
     onUpstreamTrackingFailure: (): void => {
       logGitDeliveryUpstreamTrackingFailed(activityLog, correlationId);
@@ -185,59 +191,37 @@ export async function executeGovernedPublish(
   command: GitPushCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor">,
+  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> &
+    Parameters<typeof createGitHubPushPreparation>[0],
   seams: GitDeliveryPublishSeams,
   correlationId: string | undefined,
 ): Promise<GitPublishLifecycleResult> {
   const now = seams.now ?? Date.now;
   const activityLog = seams.activityLog ?? processServerLogSink();
-  let snapshot: GitWorktreeSnapshot;
-  try {
-    snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
-  } catch (error) {
-    // Mirrors executeGovernedMutation's precondition line: the read-only snapshot step is the
-    // only thing that can throw here (the gateway never does), and it used to throw uncaught,
-    // leaving a failed push with NO activity-log evidence at all — the route's own `catch {}`
-    // (pushRoutes.ts) swallowed it into a content-free 409 with nothing in server.log to explain
-    // it. Reuses the local mutation path's logger rather than minting a second one; `actionKind`
-    // (`push`) is what tells the two apart in one vocabulary.
-    logGitDeliveryPreconditionFailure(activityLog, "push", error, correlationId);
-    throw error;
-  }
+  const snapshot = await readRemoteWorktreeSnapshot(workspace, seams, now, correlationId, "push");
   const adapter = authorityGuardedPublishAdapter(
-    publishAdapterFor(workspace, seams, now, correlationId),
+    publishAdapterFor(workspace, deps, seams, now, correlationId),
     seams.beforeRemoteDispatch,
     activityLog,
     correlationId,
   );
   const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
-  const newActionId =
-    seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now()));
   const result = await runGitPublish(
     { command, approval },
     {
       adapter,
       snapshot,
-      ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
-      ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
-      now,
-      newActionId,
+      ...gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
     },
   );
-  // Replace the adapter's synthetic aborted result with the true terminal governance outcome when
-  // continuity refused dispatch. The client receives the captured 403; the ledger retains the matching
-  // blocked / authority-denied / policy-forbidden fact.
-  recordGitDeliveryLifecycle({
+  return recordRemoteGitDeliveryLifecycle(
     deps,
-    result: result.lifecycle,
+    result,
     snapshot,
-    repoId: workspace.root,
-    now,
-    activityLog,
+    workspace.root,
+    seams,
     correlationId,
-    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
-  });
-  return result;
+  );
 }
 
 // ─── Read-only preview projection ────────────────────────────────────────────────────────────────
