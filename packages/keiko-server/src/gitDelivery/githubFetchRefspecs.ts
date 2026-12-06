@@ -48,7 +48,8 @@ function sourceOf(refspec: string): string | undefined {
   if (source === undefined || extra !== undefined) return undefined;
   const negative = source.startsWith("^");
   if (negative && source !== refspec) return undefined;
-  return admittedSource(negative ? source.slice(1) : source) ? source : undefined;
+  const ref = negative ? source.slice(1) : source;
+  return admittedSource(ref) ? source : undefined;
 }
 
 /** Use the sources the checkout's existing fetch and pull expect, with no remote-controlled argv. */
@@ -62,7 +63,7 @@ export async function readGitHubFetchRefspecs(
   const config = await configValues(read, `remote.${remoteAlias}.fetch`, options);
   if (config === undefined) return undefined;
   const sources = [...new Set(config.map(sourceOf))];
-  if (sources.some((source) => source === undefined)) return undefined;
+  if (sources.includes(undefined)) return undefined;
   const tagOptions = pull
     ? await configValues(read, `remote.${remoteAlias}.tagopt`, options)
     : ["--no-tags"];
