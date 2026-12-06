@@ -115,6 +115,7 @@ describe("isGitSyncOutcome", () => {
       "dirty-worktree": true,
       "not-fast-forward": true,
       "authority-denied": true,
+      "github-connection-required": true,
       "auth-failed": true,
       "untrusted-host-key": true,
       "remote-unavailable": true,
