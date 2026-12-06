@@ -6,7 +6,11 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { Buffer } from "node:buffer";
-import { hostCredentialConfigArgs, HOST_CREDENTIAL_CONFIG_QUERY } from "./network-credentials.js";
+import {
+  gitHubCredentialResetArgs,
+  hostCredentialConfigArgs,
+  HOST_CREDENTIAL_CONFIG_QUERY,
+} from "./network-credentials.js";
 import { gitEnv, networkGitEnv } from "./env.js";
 import { LINE_ENDING_CONFIG_QUERY, lineEndingConfigArgs } from "./line-ending-config.js";
 import { resolveGitExecutable } from "./git-executable.js";
@@ -847,6 +851,19 @@ function credentialDiscoveryFailure(listing: GitProcessResult): GitProcessResult
   return undefined;
 }
 
+function networkDispatchBudget(
+  options: GitProcessOptions,
+  listing: GitProcessResult,
+  startedAt: number,
+): number | GitProcessResult {
+  if (signalIsAborted(options.abortSignal) || options.beforeNetworkDispatch?.() === false)
+    return { ...abortedProcessResult(), credentialHelperSource: "unavailable" };
+  const remainingMs = options.timeoutMs - (performance.now() - startedAt);
+  return remainingMs > 0
+    ? remainingMs
+    : credentialDiscoveryUnavailable({ ...listing, timedOut: true });
+}
+
 // A network operation may use the user's direct system/global helpers, never executable settings
 // owned by the repository. Read only that narrow configuration, then append it after the existing
 // empty helper reset. No includes, ambient GIT_CONFIG_* overrides or other system settings cross
@@ -858,6 +875,8 @@ export const defaultGitNetworkProcessRunner: GitProcessRunner = async (args, opt
   const run = createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS);
   if (!NETWORK_CREDENTIAL_SUBCOMMANDS.has(gitSubcommand(args) ?? ""))
     return await run(args, options);
+  const resets = gitHubCredentialResetArgs(options.githubCredentialWebUrls);
+  if (resets === undefined) return credentialDiscoveryUnavailable();
   const startedAt = performance.now();
   const listing = await createGitProcessRunnerWithFixedArgs(
     () => ({ ...env, GIT_CONFIG_NOSYSTEM: "0" }),
@@ -867,13 +886,12 @@ export const defaultGitNetworkProcessRunner: GitProcessRunner = async (args, opt
   if (failure !== undefined) return failure;
   const helpers = hostCredentialConfigArgs(listing.stdout);
   if (helpers === undefined) return credentialDiscoveryUnavailable();
-  const remainingMs = options.timeoutMs - (performance.now() - startedAt);
-  if (signalIsAborted(options.abortSignal))
-    return { ...abortedProcessResult(), credentialHelperSource: "unavailable" };
-  if (remainingMs <= 0) return credentialDiscoveryUnavailable({ ...listing, timedOut: true });
+  const remainingMs = networkDispatchBudget(options, listing, startedAt);
+  if (typeof remainingMs !== "number") return remainingMs;
   const result = await createGitProcessRunnerWithFixedArgs(
     () => env,
-    [...NETWORK_CONFIG_ARGS, ...helpers],
+    // A final origin-specific empty helper neutralizes earlier matching helper values.
+    [...NETWORK_CONFIG_ARGS, ...helpers, ...resets],
   )(args, { ...options, timeoutMs: remainingMs });
   return { ...result, credentialHelperSource: helpers.length === 0 ? "none" : "host-config" };
 };

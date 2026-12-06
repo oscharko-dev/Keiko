@@ -518,7 +518,14 @@ function admitSyncExecute({
 }
 
 async function finishSyncExecute(input: SyncDispatchInput): Promise<RouteResult> {
-  const dispatched = await dispatchSync(input);
+  const dispatched = await dispatchSync({
+    ...input,
+    seams: {
+      ...input.seams,
+      githubCredentialWebUrls:
+        input.seams.githubCredentialWebUrls ?? input.deps.githubConnections?.listNativeSyncWebUrls,
+    },
+  });
   return syncResponse(
     input.deps,
     input.operation,

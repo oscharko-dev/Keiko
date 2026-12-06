@@ -131,6 +131,39 @@ describe("host credentials at the network Git boundary (#4411)", () => {
     expect(result.stdout + result.stderr).not.toContain("fixture-password");
   });
 
+  it.each(["fetch", "pull"])(
+    "does not run an account credential helper on a protected GitHub Enterprise web origin during %s",
+    async (operation) => {
+      config("credential.helper", helper("unscoped-gh-helper-used"));
+      config(`credential.${remote}.helper`, helper("url-scoped-gh-helper-used"));
+      const args =
+        operation === "pull" ? [operation, "--ff-only", remote, "HEAD"] : [operation, remote];
+      const result = await defaultGitNetworkProcessRunner(args, {
+        cwd: repository,
+        timeoutMs: 5_000,
+        maxBytes: 8_192,
+        githubCredentialWebUrls: [remote.replace("http:", "https:")],
+      });
+      expect(classifyGitRemoteFailure(result)).toBe("auth-failed");
+      expect(authenticated).toBe(0);
+      expect(existsSync(join(fixture, "unscoped-gh-helper-used"))).toBe(false);
+      expect(existsSync(join(fixture, "url-scoped-gh-helper-used"))).toBe(false);
+    },
+  );
+
+  it("retains the account shell helper on an unrelated web origin while GitHub resets are active", async () => {
+    config("credential.helper", helper("non-github-host-helper-used"));
+    const result = await defaultGitNetworkProcessRunner(["fetch", remote], {
+      cwd: repository,
+      timeoutMs: 5_000,
+      maxBytes: 8_192,
+      githubCredentialWebUrls: ["https://forge.invalid:8443/github"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(authenticated).toBeGreaterThan(0);
+    expect(existsSync(join(fixture, "non-github-host-helper-used"))).toBe(true);
+  });
+
   it("preserves URL-specific host helper matching", async () => {
     config("credential.https://unused.invalid.helper", helper("wrong-host-used"));
     config(`credential.${remote}.helper`, helper("right-host-used"));

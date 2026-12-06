@@ -35,6 +35,7 @@ import {
   createGitHubConnectionMetadataStore,
   withGitHubConnectionStorage,
 } from "./connectionStore.js";
+import { correlationIdOrUnknown } from "../correlation.js";
 import { recordGitHubConnectionActivity } from "./connectionActivity.js";
 import {
   createGitHubPushCredentialChannel,
@@ -66,6 +67,8 @@ export interface GitHubConnectionRuntime {
   ) => boolean;
   readonly custody: GitHubConnectionCustody;
   readonly activityLog: ServerLogSink;
+  readonly listNativeSyncWebUrls?:
+    ((correlationId?: string) => readonly string[] | undefined) | undefined;
   readonly preparePushCredential?: (
     binding: GitHubWorkspaceBinding,
     context: ReadContext,
@@ -263,11 +266,35 @@ function reportCleanupFailure(log: ServerLogSink, correlationId: string, error: 
   );
 }
 
+function readNativeSyncWebUrls(
+  metadata: ReturnType<typeof createGitHubConnectionMetadataStore>,
+  log: ServerLogSink,
+  correlationId: string | undefined,
+): readonly string[] | undefined {
+  try {
+    return metadata
+      .list()
+      .filter(({ staged }) => staged !== true)
+      .map(({ view }) => view.baseUrl);
+  } catch (error) {
+    recordGitHubConnectionActivity(
+      log,
+      correlationIdOrUnknown(correlationId),
+      "list",
+      "refused",
+      "storage-unavailable",
+      error instanceof GitHubConnectionStorageError ? error.kind : "read-failed",
+    );
+    return undefined;
+  }
+}
+
 export function createGitHubConnectionRuntime(
   options: GitHubRuntimeOptions,
 ): GitHubConnectionRuntime {
+  const metadata = createGitHubConnectionMetadataStore(options.configPath);
   const { custody, execution } = createGitHubConnectionCustody({
-    metadata: createGitHubConnectionMetadataStore(options.configPath),
+    metadata,
     vault: lazyVault(options),
     retirementJournal: retirementJournal(options.configPath),
     verify: (baseUrl, resolveToken, expectedAddressClass, signal, correlationId) =>
@@ -296,6 +323,8 @@ export function createGitHubConnectionRuntime(
     reserveSearch: createGitHubSearchWindow(),
     activityLog: options.activityLog,
     read: execution.read,
+    listNativeSyncWebUrls: (correlationId): readonly string[] | undefined =>
+      readNativeSyncWebUrls(metadata, options.activityLog, correlationId),
     preparePushCredential: (binding, context) =>
       pushCredentialChannel(options, execution, binding, context),
     withPodWriteLease: execution.withCustodyLease,

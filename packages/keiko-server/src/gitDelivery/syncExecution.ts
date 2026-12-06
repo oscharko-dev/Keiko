@@ -55,6 +55,8 @@ export interface GitDeliverySyncSeams {
   readonly maxBytes?: number | undefined;
   readonly timeoutMs?: number | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
+  readonly githubCredentialWebUrls?:
+    ((correlationId?: string) => readonly string[] | undefined) | undefined;
   /**
    * The request's correlation id, supplied per request by the route handlers (AGENTS.md §8 Rule 1).
    * Unlike the other members this is not a test seam: a fetch/pull answers a failure with a
@@ -84,10 +86,18 @@ interface NormalizedSyncSeams {
   readonly statusLog: BoundedStatusLog;
 }
 
+function syncGitHubWebUrls(seams: GitDeliverySyncSeams): readonly string[] | null {
+  if (seams.githubCredentialWebUrls === undefined) return [];
+  return seams.githubCredentialWebUrls(seams.correlationId) ?? null;
+}
+
 // An injected `seams.runner` overrides BOTH runners so tests stay deterministic; in production the
 // local reads use the hardened `defaultGitProcessRunner` while the fetch/pull command uses the
 // credential-capable `defaultGitNetworkProcessRunner` (see networkGitEnv in gitRoutes.ts).
-function normalizeSeams(seams: GitDeliverySyncSeams): NormalizedSyncSeams {
+function normalizeSeams(
+  seams: GitDeliverySyncSeams,
+  beforeNetworkDispatch?: () => boolean,
+): NormalizedSyncSeams {
   // Both runners are observed here, at the one place they are resolved, so every git run this
   // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
   // its own failure without any of the four call sites below opting in. Same helper the read-only
@@ -96,7 +106,15 @@ function normalizeSeams(seams: GitDeliverySyncSeams): NormalizedSyncSeams {
     observedGitRunner(runner, seams.activityLog ?? processServerLogSink(), seams.correlationId);
   return {
     readRunner: observe(seams.runner ?? defaultGitProcessRunner),
-    networkRunner: observe(seams.runner ?? defaultGitNetworkProcessRunner),
+    networkRunner: observe(
+      seams.runner ??
+        ((args, options): ReturnType<GitProcessRunner> =>
+          defaultGitNetworkProcessRunner(args, {
+            ...options,
+            githubCredentialWebUrls: syncGitHubWebUrls(seams),
+            beforeNetworkDispatch,
+          })),
+    ),
     maxBytes: seams.maxBytes ?? DEFAULT_SYNC_MAX_BYTES,
     timeoutMs: seams.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS,
     statusLog: {
@@ -425,10 +443,12 @@ async function runSyncNetworkGit(
   repoRoot: string,
   seams: ReturnType<typeof normalizeSeams>,
   remote: string | undefined,
-  report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId">,
-): Promise<Awaited<ReturnType<typeof runNetworkGit>> | "busy"> {
-  const run = (): ReturnType<typeof runNetworkGit> =>
-    runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+  report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId" | "beforeRemoteDispatch">,
+): Promise<GitProcessResult | "busy" | "authority-denied"> {
+  const run = async (): Promise<GitProcessResult | "authority-denied"> => {
+    if (report.beforeRemoteDispatch?.() === false) return "authority-denied";
+    return await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+  };
   if (operation !== "pull") return run();
   try {
     return await runHumanWorkspaceWrite(repoRoot, run, undefined, {
@@ -454,13 +474,21 @@ export async function runSyncExecute(
   seams: GitDeliverySyncSeams = {},
   preflight?: GitSyncPreview,
 ): Promise<SyncExecuteResult> {
-  const normalized = normalizeSeams(seams);
   const preview = preflight ?? (await buildSyncPreview(operation, repoRoot, remote, seams));
   if (!preview.executable) return blockedResultFor(preview);
-  if (!(seams.beforeRemoteDispatch?.() ?? true)) return authorityStoppedResultFor(preview);
+  const authority = { denied: false };
+  const checkAuthority = (): boolean => {
+    authority.denied ||= seams.beforeRemoteDispatch?.() === false;
+    return !authority.denied;
+  };
+  const normalized = normalizeSeams(seams, checkAuthority);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below
   // stays on the hardened local read runner.
-  const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, seams);
+  const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, {
+    ...seams,
+    beforeRemoteDispatch: checkAuthority,
+  });
+  if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
   // A Coding run is still writing the files: nothing was started, the person retries.
   if (result === "busy") return { outcome: "git-error", truncated: false };
   const outcome = classifyOutcome(operation, result);

@@ -134,7 +134,7 @@ types in the type block). The exports are additive; `KEIKO_CONTRACTS_VERSION` is
   `defaultGitProcessRunner`) wrapped by `observedGitRunner`, so an UNDECLARED non-zero outcome —
   including the spawn-boundary refusal — leaves one body-free line under the request's correlation
   id. A call site may declare an expected non-zero exit through `expectedExitCodes` (`git diff
-  --no-index` exits 1 to say "the files differ"), and a declared one is a success that stays off
+--no-index` exits 1 to say "the files differ"), and a declared one is a success that stays off
   the log rather than a `warn` contradicting the 200 the route returns. The
   process effect is unchanged: the wrapper returns the underlying result untouched. The
   UNOBSERVED runner remains reachable as `options.runnerIdentity` for one purpose only, the
@@ -235,12 +235,18 @@ it, because a **local read** and a **network sync** have opposite credential req
   so a CRLF checkout the user's own Git calls clean is not shown as modified. Any other key or
   value is dropped (`line-ending-config.ts`).
 - **`networkGitEnv` (the fetch/pull command only — `defaultGitNetworkProcessRunner`).** A fetch or
-  pull against a private or SSH remote *must* be able to authenticate, so this env preserves an
+  pull against a private or SSH remote _must_ be able to authenticate, so this env preserves an
   allowlist of account and SSH-agent state, including Windows credential-store profile paths.
   The runner admits only direct system/global credential-helper entries after clearing inherited
   helpers; this restores Git Credential Manager and macOS `osxkeychain` without executing helpers
-  from repository configuration or includes (#4411; ADR-0115). No ambient secrets or caller
-  `GIT_*` overrides are inherited. It still **never prompts**: `GIT_TERMINAL_PROMPT=0` and
+  from repository configuration or includes (#4411; ADR-0115). Fetch and pull also clear
+  matching helpers on GitHub.com, the published Enterprise Cloud data residency hosts and the
+  configured Enterprise Server origins. Git evaluates these resets against the effective web
+  credential context after URL resolution. Public and SSH access retain their existing transport.
+  A private GitHub HTTPS remote requires a dedicated connector read credential bound to the exact
+  destination and operation. Native sync never redeems the connector's push credential.
+  No ambient secrets or caller `GIT_*` overrides are inherited. It still **never prompts**:
+  `GIT_TERMINAL_PROMPT=0` and
   `GIT_SSH_COMMAND="ssh -oBatchMode=yes -oStrictHostKeyChecking=yes"` force the operation to
   **fail closed** when no stored credential satisfies the remote (`auth-failed`) or when SSH cannot
   verify a known host key (`untrusted-host-key`), rather than hang on an interactive prompt or trust
@@ -249,13 +255,14 @@ it, because a **local read** and a **network sync** have opposite credential req
 `syncExecution.ts` therefore resolves two runners from its seams: the local read runner
 (`seams.runner ?? defaultGitProcessRunner`) drives `buildSyncPreview` and the pre/post ahead-behind
 re-reads, while the network runner (`seams.runner ?? defaultGitNetworkProcessRunner`) drives **only**
-the actual `git fetch` / `git pull` command. Because tests inject `seams.runner`, both runners
+the actual `git fetch` / `git pull` command and includes the configured GitHub origin policy.
+Because tests inject `seams.runner`, both runners
 collapse to the single fake runner under test, so determinism is preserved; only in production do the
 two environments diverge. This corrects a latent availability defect: routing the network command
 through the config-isolated `gitEnv` hid every stored credential and pointed SSH key discovery at
 `/nonexistent/.ssh`, so an authenticated fetch/pull failed `auth-failed` regardless of valid
 credentials. The split keeps the security posture of the local reads exactly as before while making
-sync functional for private and SSH remotes. The deliberate output-display follow-ups (the shared
+sync functional for private remotes outside the protected GitHub web origins and for SSH remotes. The deliberate output-display follow-ups (the shared
 redactor not stripping the colon-less `https://<token>@host` token form, and git-output strings not
 being stripped of bidi/zero-width characters before reaching the browser) are recorded as
 low-severity items and are out of scope for #1573.

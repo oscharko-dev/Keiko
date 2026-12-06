@@ -39,3 +39,39 @@ export function hostCredentialConfigArgs(listing: string): readonly string[] | u
   }
   return args;
 }
+
+const GITHUB_HOSTED_ORIGINS = [
+  "http://github.com",
+  "https://github.com",
+  "http://*.ghe.com",
+  "https://*.ghe.com",
+] as const;
+const SAFE_URL_AUTHORITY = /^[a-z0-9.:[\]-]+$/u;
+
+/** Git matches the actual credential context, including a redirected URL, inside the process. */
+export function gitHubCredentialResetArgs(
+  webUrls: readonly string[] | null | undefined,
+): readonly string[] | undefined {
+  if (webUrls === undefined) return [];
+  if (webUrls === null) return undefined;
+  const origins = new Set<string>(GITHUB_HOSTED_ORIGINS);
+  for (const webUrl of webUrls) {
+    const host = gitHubCredentialHost(webUrl);
+    if (host === undefined) return undefined;
+    origins.add(`http://${host}`);
+    origins.add(`https://${host}`);
+  }
+  return [...origins].flatMap((origin) => ["-c", `credential.${origin}.helper=`]);
+}
+
+function gitHubCredentialHost(webUrl: string): string | undefined {
+  const url = URL.parse(webUrl);
+  return url?.protocol === "https:" &&
+    url.username === "" &&
+    url.password === "" &&
+    url.search === "" &&
+    url.hash === "" &&
+    SAFE_URL_AUTHORITY.test(url.host)
+    ? url.host
+    : undefined;
+}

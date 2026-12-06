@@ -15,6 +15,7 @@ import type {
   VerifiedCommitServiceOptions,
 } from "../gitDelivery/verifiedCommitTypes.js";
 import type { CodingRuntimeTrustedContext } from "./runtimeAuthorityService.js";
+import type { GitDeliverySyncSeams } from "../gitDelivery/syncExecution.js";
 import type { GovernedSyncHead } from "./governedSyncHeads.js";
 import type { GovernedTaskBranch } from "./governedTaskBranches.js";
 import type { CodingWorkbenchCodeTaskDeliveryAction } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
@@ -25,6 +26,7 @@ export interface VerifiedCommitRuntimeDependencies extends Omit<
 > {
   readonly resolveWorkspace: (root: string) => WorkspaceInfo | undefined;
   readonly buffersClean: (root: string, runId: string) => boolean;
+  readonly sync?: Pick<GitDeliverySyncSeams, "githubCredentialWebUrls">;
   /** Records the head a governed fast-forward of a run wrote (governedSyncHeads.ts, #3902 AC2). */
   readonly recordGovernedSyncHead?: ((head: GovernedSyncHead) => void) | undefined;
   /** The task branch Keiko moved a run onto, if any (governedTaskBranches.ts, #3907). */
