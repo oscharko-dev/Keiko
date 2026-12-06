@@ -514,17 +514,25 @@ interface FetchRefspecMapping {
   readonly destination: string;
 }
 
-function parseFetchRefspecMapping(value: string): FetchRefspecMapping | undefined {
+function hasRepeatedWildcard(ref: string): boolean {
+  return ref.indexOf("*") !== ref.lastIndexOf("*");
+}
+
+function parseFetchRefspecMapping(value: string): FetchRefspecMapping | null | undefined {
   const [source, destination, extra] = value.replace(/^\+/u, "").split(":");
   if (!source || !destination || extra !== undefined) return undefined;
-  if (source.includes("*") !== destination.includes("*")) return undefined;
+  if (
+    hasRepeatedWildcard(source) ||
+    hasRepeatedWildcard(destination) ||
+    source.includes("*") !== destination.includes("*")
+  )
+    return null;
   return { source, destination };
 }
 
 function matchingRefspecSegment(pattern: string, ref: string): string | undefined {
   const wildcard = pattern.indexOf("*");
   if (wildcard < 0) return pattern === ref ? "" : undefined;
-  if (pattern.lastIndexOf("*") !== wildcard) return undefined;
   const prefix = pattern.slice(0, wildcard);
   const suffix = pattern.slice(wildcard + 1);
   if (ref.length < prefix.length + suffix.length) return undefined;
@@ -537,21 +545,23 @@ function mappedFetchRef(pattern: string, destination: string, ref: string): stri
   if (segment === undefined) return undefined;
   const wildcard = destination.indexOf("*");
   if (wildcard < 0) return destination;
-  if (wildcard !== destination.lastIndexOf("*")) return undefined;
   return destination.slice(0, wildcard) + segment + destination.slice(wildcard + 1);
+}
+
+function excludesSource(spec: string, source: string): boolean {
+  if (!spec.startsWith("^")) return false;
+  const pattern = spec.slice(1);
+  return hasRepeatedWildcard(pattern) || matchingRefspecSegment(pattern, source) !== undefined;
 }
 
 /** Git chooses the first forward mapping for the upstream and applies exclusions to the source. */
 export function fetchMapsTrackingRef(listing: string, source: string, tracking: string): boolean {
   const specs = listing.split("\0");
   if (specs.pop() !== "") return false;
-  if (
-    specs.some(
-      (spec) => spec.startsWith("^") && matchingRefspecSegment(spec.slice(1), source) !== undefined,
-    )
-  )
-    return false;
-  const mappings = specs.flatMap((spec) => parseFetchRefspecMapping(spec) ?? []);
+  if (specs.some((spec) => excludesSource(spec, source))) return false;
+  const parsed = specs.map(parseFetchRefspecMapping);
+  if (parsed.includes(null)) return false;
+  const mappings = parsed.filter((mapping): mapping is FetchRefspecMapping => mapping != null);
   const firstDestination = mappings
     .map((mapping) => mappedFetchRef(mapping.source, mapping.destination, source))
     .find((destination) => destination !== undefined);

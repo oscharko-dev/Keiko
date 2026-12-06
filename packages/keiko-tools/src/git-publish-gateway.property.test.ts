@@ -22,6 +22,8 @@ it("creates a tracking candidate only for an unambiguous effective Git fetch ref
         [false, [`${source}:refs/remotes/other/feature`, exact]],
         [false, [exact, `refs/heads/${topic}/unrelated:${tracking}`]],
         [false, [`${unrelated}\n${exact}`]],
+        [false, [`+refs/heads/${topic}/*:refs/remotes/origin/${topic}/**`, exact]],
+        [false, [`+refs/heads/${topic}/*/x/*:refs/remotes/origin/${topic}/*`, exact]],
       ] as const;
       for (const [expected, specs] of fixtures) {
         expect(fetchMapsTrackingRef(`${specs.join("\0")}\0`, source, tracking)).toBe(expected);
@@ -31,5 +33,5 @@ it("creates a tracking candidate only for an unambiguous effective Git fetch ref
       cases += 1;
     },
   });
-  expect(cases).toBe(8 * propertySettings({ name }).runs);
+  expect(cases).toBe(10 * propertySettings({ name }).runs);
 });
