@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "07f13e04383f436b441d0c1d62ad60e48fd0c77ef06cd5af4a112fbfc34dad49",
+    "catalogDigest": "044c39fd980ec02d760b637e31211aa51ef7e99d0a244ad59881dd0a913c0d54",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3221,6 +3221,56 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "chat.git.index",
+        "category": "process",
+        "owner": "keiko-server",
+        "emitter": "gitDelivery/chatGitIndex.result",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "operation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["git.stage", "git.unstage", "invalid"]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused", "approval-refused", "failed"]
+          },
+          "pathCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "durationMs": {
+            "type": "integer",
+            "dataClass": "duration",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["connected-folder-tool"],
+        "proofIds": ["chat.git.index.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitIndex.ts:56",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitIndex.ts:108"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "chat.git.read",
         "category": "process",
         "owner": "keiko-server",
@@ -4392,8 +4442,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.marker-omitted.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:591",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:618"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:600",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:627"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4507,8 +4557,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.updated.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:224",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1376"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:226",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1385"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -68281,23 +68331,26 @@
         "requiredLifecycleOperations": {
           "start": [],
           "state": ["folder.files.turn-selected"],
-          "end": ["chat.git.read", "folder.files.operation"],
+          "end": ["chat.git.index", "chat.git.read", "folder.files.operation"],
           "failure": [],
           "loss": []
         },
         "requiredCausalOperations": [
+          "chat.git.index",
           "chat.git.read",
           "folder.files.operation",
           "folder.files.turn-selected"
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
+          "chat.git.index",
           "chat.git.read",
           "folder.files.operation",
           "folder.files.turn-selected"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
+          "chat.git.index",
           "chat.git.read",
           "folder.files.operation",
           "folder.files.turn-selected"
@@ -96576,11 +96629,15 @@
           "lifecycleOperations": {
             "start": [],
             "state": ["folder.files.turn-selected"],
-            "end": ["chat.git.read", "folder.files.operation"],
+            "end": ["chat.git.index", "chat.git.read", "folder.files.operation"],
             "failure": [],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "chat.git.index",
+              "mode": "correlation"
+            },
             {
               "op": "chat.git.read",
               "mode": "correlation"
@@ -96596,12 +96653,61 @@
           ],
           "lossSignals": [],
           "resourceSignals": [
+            "chat.git.index",
             "chat.git.read",
             "folder.files.operation",
             "folder.files.turn-selected"
           ],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "chat.git.index",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "durationMs",
+                  "type": "integer",
+                  "dataClass": "duration",
+                  "required": true
+                },
+                {
+                  "name": "operation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "pathCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "count",
+                "duration",
+                "loss-state"
+              ],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["chat.git.index.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "chat.git.read",
               "owner": "keiko-server",
@@ -134803,7 +134909,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-tool-turn.ts:486",
+      "site": "packages/keiko-server/src/chat-tool-turn.ts:489",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135666,6 +135772,19 @@
       "package": "keiko-server"
     },
     {
+      "op": "chat.git.index",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitIndex.ts:264",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "chat.git.index",
+      "category": "process",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitIndex.ts:59",
+      "package": "keiko-server"
+    },
+    {
       "op": "chat.git.read",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:381",
@@ -135742,13 +135861,13 @@
     {
       "op": "chat.tool-transcript.marker-omitted",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:594",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:603",
       "package": "keiko-server"
     },
     {
       "op": "chat.tool-transcript.updated",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:227",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:229",
       "package": "keiko-server"
     },
     {
@@ -137801,14 +137920,14 @@
     {
       "op": "folder.files",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/connectedFolderTool.ts:398",
+      "site": "packages/keiko-server/src/connectedFolderTool.ts:400",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "folder.files.index-flush",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:85",
+      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:105",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140042,7 +140161,7 @@
     {
       "op": "tool-catalog.dispatch-context-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/tool-catalog/catalogToolDispatch.ts:200",
+      "site": "packages/keiko-server/src/tool-catalog/catalogToolDispatch.ts:201",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140517,6 +140636,7 @@
     "chat.creation.opened",
     "chat.creation.rejected",
     "chat.draft.operation",
+    "chat.git.index",
     "chat.git.read",
     "chat.grounded-tool-round.completed",
     "chat.memory.auto-maintenance",

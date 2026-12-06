@@ -6,6 +6,7 @@ import {
   type ConnectedFolderChatToolName,
 } from "../connectedFolderToolName.js";
 import type { ConnectedFolderToolSession } from "../connectedFolderTool.js";
+import type { ChatGitIndexSession } from "../gitDelivery/chatGitIndex.js";
 import {
   createChatToolAuthorityPort,
   renewRunningReadGrant,
@@ -121,6 +122,7 @@ export interface JiraChatCatalogContext extends ToolConsumerContext {
   readonly confirmModelOperation?: (response: NormalizedResponse) => void;
   /** Server-private state of the connected-folder tool for this turn; never serialized. */
   readonly connectedFolder?: ConnectedFolderToolSession | undefined;
+  readonly gitIndex?: ChatGitIndexSession | undefined;
 }
 export interface JiraChatCatalogAction extends ToolConsumerActionIdentity {
   readonly tool:

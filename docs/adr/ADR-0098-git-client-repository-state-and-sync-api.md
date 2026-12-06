@@ -156,6 +156,17 @@ The three routes are registered in `routes.ts` immediately after `/api/git/branc
 `handler: (ctx, deps) => handleX(ctx, deps, deps.gitRouteOptions)`, matching the existing reads'
 injection of `gitRouteOptions` so tests can supply a fake runner.
 
+#### Repository-bound Chat (#4615)
+
+A Chat bound to a single registered repository root reads through the typed Git read owners.
+Read views apply the current repository scope, bounded projections and the Chat content boundary.
+Stage and unstage use the existing governed Git mutation and index transaction. The accepted
+human turn supplies the intent. The current branch, HEAD, staged tree and selected file effects
+bind the proposed change. Ask for approval requires a personal decision. Supervised workspace
+and Full access can perform exact local index requests within the authority envelope, and an
+ambiguous selection requires confirmation in every mode. A separate native read can verify the
+result without trusting Chat's account of it.
+
 ### D3 — A shared porcelain-v2 parser is the single source of branch/ahead-behind/dirty truth
 
 `gitPorcelainStatus.ts` exports `parsePorcelainV2Branch(stdout)` returning a `PorcelainV2Status`

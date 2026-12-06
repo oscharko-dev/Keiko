@@ -663,6 +663,10 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 `chat.git.read` records the selected repository view, its outcome and the returned byte count
 under the accepted Chat invocation correlation. It carries no path, ref name, diff or commit text.
 
+`chat.git.index` records whether a repository-bound Chat stage or unstage completed, was refused,
+was refused at approval, or failed. The line carries the elapsed milliseconds and admitted path
+count under the Chat invocation correlation. File paths and contents stay out of the log.
+
 `coding-context.github.read` records the projected byte count and closed result of a GitHub
 issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
 a refused checkout or Pod binding, unavailable transport, a retryable provider response,

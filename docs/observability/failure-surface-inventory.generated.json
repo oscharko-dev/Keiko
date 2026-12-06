@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "07f13e04383f436b441d0c1d62ad60e48fd0c77ef06cd5af4a112fbfc34dad49"
+    "catalogDigest": "044c39fd980ec02d760b637e31211aa51ef7e99d0a244ad59881dd0a913c0d54"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 784,
-    "proofCount": 810,
-    "resolvedProofCount": 810,
+    "operationCount": 785,
+    "proofCount": 811,
+    "resolvedProofCount": 811,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -729,6 +729,7 @@
       "owners": ["keiko-model-gateway", "keiko-server"],
       "ports": ["ModelGatewayLogSink", "ServerLogSink"],
       "operations": [
+        "chat.git.index",
         "chat.git.read",
         "chat.tool-authority.operation",
         "dap.debug-runtime.selected",
@@ -1548,6 +1549,7 @@
     "chat.creation.opened.line": ["packages/keiko-server/src/chat-handlers.test.ts"],
     "chat.creation.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
     "chat.draft.operation.lifecycle": ["packages/keiko-server/src/chat-draft-routes.test.ts"],
+    "chat.git.index.body-free": ["packages/keiko-server/src/connected-folder-chat-turn.test.ts"],
     "chat.git.read.observed": ["packages/keiko-server/src/gitDelivery/chatGitRead.test.ts"],
     "chat.grounded-tool-round.completed.schedule": [
       "packages/keiko-server/src/chat-activity.test.ts"

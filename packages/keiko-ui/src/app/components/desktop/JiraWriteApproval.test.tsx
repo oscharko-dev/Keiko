@@ -124,6 +124,44 @@ describe("Jira Chat write approvals", () => {
     await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
     expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
   });
+  it("shows the files bound by the Git index preview before accepting a decision", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "git.stage",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitIndex: {
+        operation: "git.stage",
+        paths: ["docs/approved.txt"],
+        pathCount: 1,
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "git_index", arguments: { operation: "git.stage", all: true } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    const files = screen.getByRole("group", { name: "Files (1)" });
+    expect(files).toHaveTextContent("docs/approved.txt");
+    expect(container.textContent).not.toContain(view.gitIndex?.effectDigest);
+    expect(decide).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+    expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
+    expect(await axe(container)).toHaveNoViolations();
+  });
   it("shows how deleting the pinned branch affects open pull requests before a decision", async () => {
     const view: ChatToolWriteApprovalView = {
       kind: "mcp-chat-write",

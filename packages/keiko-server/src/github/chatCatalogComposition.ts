@@ -90,6 +90,7 @@ function githubBinding<Primary extends CatalogConsumer>(
       return binding.execute(args, {
         ...github,
         signal: AbortSignal.any([github.signal, context.signal]),
+        actionId: context.actionId,
         invocationId: context.invocationId,
         beforeEffect: context.beforeEffect,
         mutationGuard: context.mutationGuard,

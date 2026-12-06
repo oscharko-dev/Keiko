@@ -41,6 +41,8 @@ export interface ChatWriteApprovalEntry {
   readonly reciprocalLink?: true;
   /** Private marker for a GitHub proposal whose effect the request did not fully specify. */
   readonly githubEffectAmbiguous?: true;
+  /** Private marker when a person requested an index change without naming the exact paths. */
+  readonly gitIndexEffectAmbiguous?: true;
   /**
    * Item refs of the reviewed backlog draft. Server-side only: it is never projected to the
    * client and lets the registry validate a human deselection before any state changes (#4178).
@@ -74,16 +76,30 @@ export function sameWriteAction(
 
 function matchesApprovalSubject(entry: ChatWriteApprovalEntry): boolean {
   const { approval, subject } = entry;
-  if (subject.kind === "github-pod" || subject.kind === "configured-mcp")
+  if (
+    subject.kind === "github-pod" ||
+    subject.kind === "configured-mcp" ||
+    subject.kind === "connected-repository"
+  )
     return (
       approval.kind === "mcp-chat-write" &&
-      (approval.githubReview !== undefined || approval.githubMutation !== undefined) ===
-        (subject.kind === "github-pod") &&
+      matchesMcpApprovalProvider(approval, subject.kind) &&
       sameReadGrantSubject(entry, subject) &&
       approval.chatId === subject.chatId &&
       approval.configurationDigest === subject.configurationDigest
     );
   return subject.kind === undefined && matchesJiraApprovalSubject(entry);
+}
+
+function matchesMcpApprovalProvider(
+  approval: Extract<ChatToolWriteApprovalView, { readonly kind: "mcp-chat-write" }>,
+  subject: "configured-mcp" | "connected-repository" | "github-pod",
+): boolean {
+  const github = approval.githubReview !== undefined || approval.githubMutation !== undefined;
+  return (
+    github === (subject === "github-pod") &&
+    (approval.gitIndex !== undefined) === (subject === "connected-repository")
+  );
 }
 function matchesJiraApprovalSubject(entry: ChatWriteApprovalEntry): boolean {
   const { approval, subject } = entry;

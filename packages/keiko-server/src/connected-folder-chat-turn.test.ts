@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
-import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type {
+  ChatToolWriteApprovalView,
+  CodingWorkbenchMode,
+  KnowledgeCapsuleId,
+} from "@oscharko-dev/keiko-contracts";
 import {
   createDefaultChatCapability,
   createGatewayToolCatalogBridge,
@@ -36,6 +40,8 @@ import {
 } from "./grounded-plural-synthesis.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { ChatMessage } from "./store/index.js";
+import { handleDecideChatWriteApproval } from "./atlassian/chatWriteApprovalRoutes.js";
+import { mockRequest, mockResponse } from "./_support.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import {
   createBufferedServerLogSink,
@@ -87,7 +93,11 @@ function folder(): string {
 }
 
 /** The setup placeholder of a model whose window nobody declared: not a window to plan with. */
-const ASSUMED_WINDOW = { contextWindow: 4096, maxOutputTokens: 4096, contextWindowAssumed: true };
+const ASSUMED_WINDOW = {
+  contextWindow: 4096,
+  maxOutputTokens: 4096,
+  contextWindowAssumed: true,
+};
 
 function configure(deps: UiHandlerDeps, toolCalling: boolean, assumedWindow = false): void {
   const provider = {
@@ -133,7 +143,11 @@ interface Fixture {
 }
 
 function fixture(
-  options: { readonly toolCalling?: boolean; readonly assumedWindow?: boolean } = {},
+  options: {
+    readonly toolCalling?: boolean;
+    readonly assumedWindow?: boolean;
+    readonly message?: string;
+  } = {},
 ): Fixture {
   const runtimeDir = tempDir("keiko-folder-turn-state-");
   const root = folder();
@@ -158,7 +172,7 @@ function fixture(
     const accepted = deps.store.admitChatTurn(key, {
       chatId: chat.id,
       role: "user",
-      content: "What does the folder say about the budget?",
+      content: options.message ?? "What does the folder say about the budget?",
       timestamp: Date.now(),
       runId: undefined,
       workflowId: undefined,
@@ -214,7 +228,10 @@ function model(
   return {
     call: (request): Promise<NormalizedResponse> => {
       calls.push(request);
-      const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+      const admission = request.attemptAdmission?.({
+        promptTokens: 100,
+        maxOutputTokens: 100,
+      });
       const answer = response(calls.length);
       admission?.settle(answer.usage, true, "observed");
       if (calls.length > 1) return Promise.resolve(answer);
@@ -231,7 +248,13 @@ function model(
         ...answer,
         content: "",
         finishReason: "tool_calls",
-        toolCalls: [bridge.bind({ id: "folder-call", name: entry.alias, arguments: args })],
+        toolCalls: [
+          bridge.bind({
+            id: "folder-call",
+            name: entry.alias,
+            arguments: args,
+          }),
+        ],
       });
     },
   };
@@ -245,7 +268,10 @@ function modelInRounds(
   return {
     call: (request): Promise<NormalizedResponse> => {
       calls.push(request);
-      const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+      const admission = request.attemptAdmission?.({
+        promptTokens: 100,
+        maxOutputTokens: 100,
+      });
       const answer = response(calls.length);
       admission?.settle(answer.usage, true, "observed");
       const args = rounds[calls.length - 1];
@@ -278,7 +304,10 @@ function gitReadModel(calls: GatewayCallRequest[]): ModelPort {
   return {
     call: (request): Promise<NormalizedResponse> => {
       calls.push(request);
-      const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+      const admission = request.attemptAdmission?.({
+        promptTokens: 100,
+        maxOutputTokens: 100,
+      });
       const answer = response(calls.length);
       admission?.settle(answer.usage, true, "observed");
       if (calls.length > 1) return Promise.resolve(answer);
@@ -293,11 +322,104 @@ function gitReadModel(calls: GatewayCallRequest[]): ModelPort {
         content: "",
         finishReason: "tool_calls",
         toolCalls: [
-          bridge.bind({ id: "git-status", name: "git_read", arguments: { view: "status" } }),
+          bridge.bind({
+            id: "git-status",
+            name: "git_read",
+            arguments: { view: "status" },
+          }),
         ],
       });
     },
   };
+}
+
+function gitIndexModel(operation: "git.stage" | "git.unstage", all = false): ModelPort {
+  let calls = 0;
+  return {
+    call: (request): Promise<NormalizedResponse> => {
+      const admission = request.attemptAdmission?.({
+        promptTokens: 100,
+        maxOutputTokens: 100,
+      });
+      const answer = response(++calls);
+      admission?.settle(answer.usage, true, "observed");
+      if (calls > 1) return Promise.resolve(answer);
+      if (request.toolCatalog?.kind !== "bound") throw new Error("Expected a bound tool catalog");
+      const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
+      return Promise.resolve({
+        ...answer,
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [
+          bridge.bind({
+            id: "repository-index",
+            name: "git_index",
+            arguments: all ? { operation, all } : { operation, paths: ["docs/budget.txt"] },
+          }),
+        ],
+      });
+    },
+  };
+}
+
+function indexPaths(root: string): string {
+  return execFileSync("git", ["diff", "--cached", "--name-only"], {
+    cwd: root,
+    encoding: "utf8",
+    env: gitEnv(),
+  }).trim();
+}
+
+function pendingIndexApproval(
+  turn: ChatToolTurnPort,
+): Promise<Extract<ChatToolWriteApprovalView, { readonly kind: "mcp-chat-write" }>> {
+  return new Promise((resolve) => {
+    turn.onTranscript((message) => {
+      const approval = message.toolTranscript?.exchanges.find(
+        (exchange) => exchange.approval?.state === "pending",
+      )?.approval;
+      if (approval?.kind === "mcp-chat-write") resolve(approval);
+    });
+  });
+}
+
+async function approveIndex(f: Fixture, approval: ChatToolWriteApprovalView): Promise<void> {
+  const decision = await handleDecideChatWriteApproval(
+    {
+      req: mockRequest({
+        body: JSON.stringify({ decision: "approve", actionDigest: approval.actionDigest }),
+      }),
+      res: mockResponse().res,
+      params: { approvalId: approval.approvalId },
+      url: new URL("http://127.0.0.1/api/desktop/chat"),
+      correlationId: "repository-index-proof",
+    },
+    f.deps,
+  );
+  expect(decision.status).toBe(200);
+}
+
+function nativeIndexFixture(message: string, mode: CodingWorkbenchMode, staged: boolean): Fixture {
+  const f = fixture({ message });
+  f.deps.store.updateChat(f.chatId, { toolMode: mode });
+  const git = { cwd: f.root, env: gitEnv() };
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main"], git);
+  if (staged) execFileSync("git", ["add", "--", "docs/budget.txt"], git);
+  return f;
+}
+
+function expectIndexEffect(f: Fixture, staged: boolean): void {
+  expect(indexPaths(f.root)).toBe(staged ? "docs/budget.txt" : "");
+  const status = execFileSync("git", ["status", "--porcelain", "--", "docs/budget.txt"], {
+    cwd: f.root,
+    env: gitEnv(),
+    encoding: "utf8",
+  });
+  expect(status).toBe(staged ? "A  docs/budget.txt\n" : "?? docs/budget.txt\n");
+  const event = sink.events.find((entry) => entry.op === "chat.git.index");
+  expectActivityLogProof("chat.git.index.body-free", formatActivityLogProofLine(event ?? {}));
+  expect(event?.extra).toMatchObject({ outcome: "completed", pathCount: 1 });
+  expect(JSON.stringify(event)).not.toContain("docs/budget.txt");
 }
 
 function selections(): readonly Record<string, unknown>[] {
@@ -320,7 +442,10 @@ describe("turn selection for a Chat with a connected folder", () => {
     const calls: GatewayCallRequest[] = [];
     await turn.call(
       turn.meter(gitReadModel(calls)),
-      { modelId: MODEL, messages: [{ role: "user", content: "What is the working tree status?" }] },
+      {
+        modelId: MODEL,
+        messages: [{ role: "user", content: "What is the working tree status?" }],
+      },
       new AbortController().signal,
     );
     const native = execFileSync("git", ["status", "--porcelain", "--", "docs/budget.txt"], {
@@ -334,6 +459,88 @@ describe("turn selection for a Chat with a connected folder", () => {
     expect(turn.hasUsableObservation()).toBe(true);
   });
 
+  it.each([
+    ["git.stage", "Stage", false],
+    ["git.unstage", "Unstage", true],
+  ] as const)(
+    "asks for an exact approval before %s changes the index",
+    async (operation, verb, staged) => {
+      const message = `${verb} docs/budget.txt`;
+      const f = nativeIndexFixture(message, "governed-assist", staged);
+      const turn = await f.createTurn("repository-index-proof");
+      if (turn === undefined) throw new Error("Expected a repository turn");
+      const approvalReady = pendingIndexApproval(turn);
+      const calling = turn.call(
+        turn.meter(gitIndexModel(operation)),
+        { modelId: MODEL, messages: [{ role: "user", content: message }] },
+        new AbortController().signal,
+      );
+      const pending = await Promise.race([
+        approvalReady,
+        calling.then(() => {
+          throw new Error("Git index turn ended before its approval was available");
+        }),
+      ]);
+      expect(pending.gitIndex).toMatchObject({
+        operation,
+        pathCount: 1,
+        paths: ["docs/budget.txt"],
+      });
+      expect(indexPaths(f.root)).toBe(staged ? "docs/budget.txt" : "");
+      await approveIndex(f, pending);
+      await calling;
+      expectIndexEffect(f, !staged);
+    },
+  );
+
+  it.each([
+    ["git.stage", "Stage all", false],
+    ["git.unstage", "Unstage all", true],
+  ] as const)("keeps denied paths outside %s all", async (operation, message, staged) => {
+    const f = nativeIndexFixture(message, "autonomous-delivery", staged);
+    const git = { cwd: f.root, env: gitEnv() };
+    writeFileSync(join(f.root, ".env"), "IGNORED=fixture\n");
+    if (staged) execFileSync("git", ["add", "--", ".env", "docs/plan.md"], git);
+    const turn = await f.createTurn("repository-index-proof");
+    if (turn === undefined) throw new Error("Expected a repository turn");
+    await turn.call(
+      turn.meter(gitIndexModel(operation, true)),
+      { modelId: MODEL, messages: [{ role: "user", content: message }] },
+      new AbortController().signal,
+    );
+    expect(indexPaths(f.root).split("\n")).toEqual(
+      staged ? [".env"] : ["docs/budget.txt", "docs/plan.md"],
+    );
+    expect(sink.events.find((event) => event.op === "chat.git.index")?.extra).toMatchObject({
+      outcome: "completed",
+      pathCount: 2,
+    });
+  });
+
+  it.each([
+    ["supervised-coding", "git.stage", "Stage", false],
+    ["supervised-coding", "git.unstage", "Unstage", true],
+    ["autonomous-delivery", "git.stage", "Stage", false],
+    ["autonomous-delivery", "git.unstage", "Unstage", true],
+  ] as const)(
+    "performs an exact index request in %s with %s",
+    async (mode, operation, verb, staged) => {
+      const message = `${verb} docs/budget.txt`;
+      const f = nativeIndexFixture(message, mode, staged);
+      const turn = await f.createTurn("repository-index-proof");
+      if (turn === undefined) throw new Error("Expected a repository turn");
+      await turn.call(
+        turn.meter(gitIndexModel(operation)),
+        { modelId: MODEL, messages: [{ role: "user", content: message }] },
+        new AbortController().signal,
+      );
+      expect(
+        f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.approval,
+      ).toBeUndefined();
+      expectIndexEffect(f, !staged);
+    },
+  );
+
   it("runs the folder tool turn when the model is ready for tools", async () => {
     const f = fixture();
     expect(f.deps.connectedFolderChatCatalog).toBeDefined();
@@ -343,7 +550,10 @@ describe("turn selection for a Chat with a connected folder", () => {
     const calls: GatewayCallRequest[] = [];
     const answer = await turn.call(
       turn.meter(model(calls, { view: "read", path: "docs/budget.txt" })),
-      { modelId: MODEL, messages: [{ role: "user", content: "What is the budget?" }] },
+      {
+        modelId: MODEL,
+        messages: [{ role: "user", content: "What is the budget?" }],
+      },
       new AbortController().signal,
     );
     expect(answer.content).toBe("The budget is 120000 Euro.");
@@ -388,7 +598,13 @@ describe("turn selection for a Chat with a connected folder", () => {
     if (turn?.connectedFolder === undefined) throw new Error("Expected a folder tool turn");
     const calls: GatewayCallRequest[] = [];
     await turn.call(
-      turn.meter(model(calls, { view: "read", path: "docs/budget.txt", startLine: 9000 })),
+      turn.meter(
+        model(calls, {
+          view: "read",
+          path: "docs/budget.txt",
+          startLine: 9000,
+        }),
+      ),
       { modelId: MODEL, messages: [{ role: "user", content: "Budget?" }] },
       new AbortController().signal,
     );
@@ -419,7 +635,11 @@ describe("turn selection for a Chat with a connected folder", () => {
   it("keeps the Knowledge turn of a Chat that also has a Knowledge Pod", async () => {
     const f = fixture();
     f.deps.store.updateChat(f.chatId, {
-      localKnowledgeScope: { kind: "capsule", capsuleId: POD, connectedAtMs: 1 },
+      localKnowledgeScope: {
+        kind: "capsule",
+        capsuleId: POD,
+        connectedAtMs: 1,
+      },
     });
     const turn = await f.createTurn("folder-with-knowledge");
     expect(turn).toBeDefined();
@@ -439,8 +659,18 @@ describe("turn selection for a Chat with a connected folder", () => {
     const second = folder();
     f.deps.store.updateChat(f.chatId, {
       connectedScopes: [
-        { kind: "workspace-root", root: f.root, relativePaths: [], connectedAtMs: 1 },
-        { kind: "workspace-root", root: second, relativePaths: [], connectedAtMs: 2 },
+        {
+          kind: "workspace-root",
+          root: f.root,
+          relativePaths: [],
+          connectedAtMs: 1,
+        },
+        {
+          kind: "workspace-root",
+          root: second,
+          relativePaths: [],
+          connectedAtMs: 2,
+        },
       ],
     });
     await expect(f.createTurn("two-folders")).resolves.toBeUndefined();
@@ -472,7 +702,12 @@ describe("turn selection for a Chat with a connected folder", () => {
       // The admitted folder is the old one; an authority minted now would cover the new one.
       f.deps.store.updateChat(f.chatId, {
         connectedScopes: [
-          { kind: "workspace-root", root: other, relativePaths: [], connectedAtMs: 2 },
+          {
+            kind: "workspace-root",
+            root: other,
+            relativePaths: [],
+            connectedAtMs: 2,
+          },
         ],
       });
       return managed;
@@ -511,7 +746,10 @@ describe("what the model keeps of a turn's earlier tool results", () => {
           { view: "read", path: "docs/plan.md" },
         ]),
       ),
-      { modelId: MODEL, messages: [{ role: "user", content: "Budget and start?" }] },
+      {
+        modelId: MODEL,
+        messages: [{ role: "user", content: "Budget and start?" }],
+      },
       new AbortController().signal,
     );
     expect(calls).toHaveLength(3);
@@ -533,14 +771,22 @@ describe("a folder tool turn whose Chat scope changes", () => {
     const changed = (): void => {
       f.deps.store.updateChat(f.chatId, {
         connectedScopes: [
-          { kind: "workspace-root", root: other, relativePaths: [], connectedAtMs: 2 },
+          {
+            kind: "workspace-root",
+            root: other,
+            relativePaths: [],
+            connectedAtMs: 2,
+          },
         ],
       });
     };
     const outcome = await turn
       .call(
         turn.meter(model(calls, { view: "read", path: "docs/budget.txt" }, changed)),
-        { modelId: MODEL, messages: [{ role: "user", content: "What is the budget?" }] },
+        {
+          modelId: MODEL,
+          messages: [{ role: "user", content: "What is the budget?" }],
+        },
         new AbortController().signal,
       )
       .then(
@@ -599,7 +845,10 @@ describe("the turn's workspace index", () => {
       new AbortController().signal,
     );
     expect(toolMessages(calls[1])).toContain(FACT);
-    return { savesWhileRunning, indexFlushed: turn.connectedFolder.indexFlushed };
+    return {
+      savesWhileRunning,
+      indexFlushed: turn.connectedFolder.indexFlushed,
+    };
   }
 
   it("holds index writes during the turn and flushes them when the turn ends", async () => {

@@ -8607,23 +8607,26 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLifecycleOperations: {
       start: [],
       state: ["folder.files.turn-selected"],
-      end: ["chat.git.read", "folder.files.operation"],
+      end: ["chat.git.index", "chat.git.read", "folder.files.operation"],
       failure: [],
       loss: [],
     },
     requiredCausalOperations: [
+      "chat.git.index",
       "chat.git.read",
       "folder.files.operation",
       "folder.files.turn-selected",
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
+      "chat.git.index",
       "chat.git.read",
       "folder.files.operation",
       "folder.files.turn-selected",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
+      "chat.git.index",
       "chat.git.read",
       "folder.files.operation",
       "folder.files.turn-selected",

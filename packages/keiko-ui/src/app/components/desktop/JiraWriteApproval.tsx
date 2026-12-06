@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import type { ChatGitIndexApprovalPreview } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   decideJiraChatWriteApproval,
@@ -229,6 +230,12 @@ function approvalOperationLabel(
 ): string {
   if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
     return t(GITHUB_WRITE_LABELS[approval.githubMutation.operation]);
+  if (approval.kind === "mcp-chat-write" && approval.gitIndex !== undefined)
+    return t(
+      approval.gitIndex.operation === "git.stage"
+        ? "chat.git.index.stage"
+        : "chat.git.index.unstage",
+    );
   return approval.kind === "mcp-chat-write"
     ? approval.operation
     : t(jiraCallLabel(approval.operation, call.arguments));
@@ -341,6 +348,34 @@ function githubApprovalContent(
   return undefined;
 }
 
+function GitIndexDetails({
+  preview,
+}: {
+  readonly preview: ChatGitIndexApprovalPreview;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <fieldset className={styles.cmpFactsGroup}>
+      <legend>{t("chat.git.index.files", { count: preview.pathCount })}</legend>
+      <ul>
+        {preview.paths.map((path) => (
+          <li key={path}>
+            <code>{path}</code>
+          </li>
+        ))}
+      </ul>
+      {preview.paths.length < preview.pathCount && (
+        <p>
+          {t("chat.git.index.previewLimit", {
+            shown: preview.paths.length,
+            total: preview.pathCount,
+          })}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 function ApprovalContent({
   approval,
   staged,
@@ -356,6 +391,8 @@ function ApprovalContent({
   readonly editable: boolean;
   readonly toggle: (ref: string) => void;
 }): ReactNode {
+  if (approval.kind === "mcp-chat-write" && approval.gitIndex !== undefined)
+    return <GitIndexDetails preview={approval.gitIndex} />;
   const github = githubApprovalContent(approval, staged);
   if (github !== undefined) return github;
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.

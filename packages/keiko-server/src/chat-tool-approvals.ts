@@ -232,7 +232,8 @@ function currentChatWriteFacts<Envelope extends ChatToolAuthorityEnvelope>(
 ): ChatWriteFacts<Envelope> | undefined {
   if (!current.ok || registry === undefined) return undefined;
   if (
-    current.envelope.subject.kind === "github-pod" &&
+    (current.envelope.subject.kind === "github-pod" ||
+      current.envelope.subject.kind === "connected-repository") &&
     current.envelope.connectorScopes.includes("source-control.write")
   ) {
     return { envelope: current.envelope, readExpiresAt: Date.parse(current.envelope.expiresAt) };

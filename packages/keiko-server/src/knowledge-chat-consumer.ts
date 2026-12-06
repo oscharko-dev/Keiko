@@ -20,7 +20,7 @@ export const knowledgeChatConsumerPort: CatalogConsumerPort<JiraChatCatalogConsu
   localChatSourceConsumerPort("knowledge-chat");
 
 export const KNOWLEDGE_CHAT_SOURCE_OWNER: LocalChatSourceOwner = {
-  reads: new Set<string>(KNOWLEDGE_CHAT_TOOLS),
+  tools: new Set<string>(KNOWLEDGE_CHAT_TOOLS),
   resolve: resolveCurrentKnowledgeChatAuthority,
   reserve: reserveCurrentKnowledgeChatAuthority,
 };

@@ -1119,3 +1119,10 @@ missing GitHub connection. The same Linux arm64 toolchain passed all nine Chromi
 minutes, including real BFF outage recovery. The three refreshed records bind the updated API and
 language sources to the existing capture set and pass the updater freshness gate. The Editor bundle
 record matches the committed measurement.
+
+## Chat Git index approval labels — 2026-12-06 (#4615)
+
+The original nine Chromium cases passed in 2.0 minutes on Linux arm64 with Node 26.13.1,
+including real BFF outage recovery. The three updater records bind the revised Chat message
+catalogs and pass the freshness gate. The same static export passed the Editor B1, B2 and B3
+budgets and supplied the updated bundle measurement.

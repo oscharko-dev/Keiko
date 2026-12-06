@@ -24442,11 +24442,15 @@
       "lifecycleOperations": {
         "start": [],
         "state": ["folder.files.turn-selected"],
-        "end": ["chat.git.read", "folder.files.operation"],
+        "end": ["chat.git.index", "chat.git.read", "folder.files.operation"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "chat.git.index",
+          "mode": "correlation"
+        },
         {
           "op": "chat.git.read",
           "mode": "correlation"
@@ -24461,9 +24465,62 @@
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["chat.git.read", "folder.files.operation", "folder.files.turn-selected"],
+      "resourceSignals": [
+        "chat.git.index",
+        "chat.git.read",
+        "folder.files.operation",
+        "folder.files.turn-selected"
+      ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "chat.git.index",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "operation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "pathCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.git.index.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "chat.git.read",
           "owner": "keiko-server",
