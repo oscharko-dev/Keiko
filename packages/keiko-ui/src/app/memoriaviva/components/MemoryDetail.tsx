@@ -224,6 +224,10 @@ export function MemoryDetail({
     (updated: MemoryRecord | null): void => {
       if (updated === null) showRemovedRecord();
       else if (removedIdRef.current !== id) {
+        // The saved record is the newest truth: a read that started before it (correctMemory
+        // announces the edit of the old entry first) must not settle over it.
+        requestSeqRef.current += 1;
+        setLoading(false);
         if (updated.id !== id) {
           savedSuccessor.current = updated.id;
           setSuccessor({ original: requestedId, id: updated.id });
