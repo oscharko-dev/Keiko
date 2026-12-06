@@ -1539,7 +1539,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // Issue #2242 (Epic #2238, ADR-0128 D5/D6) — explicit Confluence space sync into local
   // Knowledge Pods: start (initial sync creates the connector pod; re-sync reuses the persisted
   // approved scope), poll status/progress, cancel, and the content-free connector activity trail.
-  // Poll-with-cancel job model mirrors the memory-consolidation routes.
+  // A poll-with-cancel job model: start, poll status and progress, cancel.
   {
     method: "POST",
     pattern: "/api/atlassian-connectors/credentials/:authRef/sync-jobs",
