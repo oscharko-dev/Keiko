@@ -36,7 +36,7 @@ export function buildPrReadArgv(req: GitPrReadRequest): readonly string[] {
   return buildGitHubApiGetArgv(`/repos/${repo}/pulls/${req.prExternalId}`, GIT_PR_IDENTITY_JQ);
 }
 
-export function buildPrReadByHeadArgv(req: GitPrReadHeadRequest): readonly string[] {
+function buildPrReadByHeadArgv(req: GitPrReadHeadRequest): readonly string[] {
   assertPrHeadRequest(req);
   const { ownerAndRepo: repo, headBranchName: branch } = req;
   const owner = repo.split("/")[0] ?? "";
@@ -61,7 +61,7 @@ export function buildPrReadBranchHeadArgv(req: GitPrReadHeadRequest): readonly s
 
 export const GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS: readonly string[] = Object.freeze(["api"]);
 
-export const GIT_PULL_REQUEST_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
+const GIT_PULL_REQUEST_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
   {
     executable: "gh",
     allowedSubcommands: GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS,
