@@ -4,10 +4,12 @@ import {
   type GitHubHttpReadResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { GITHUB_ISSUE_NUMBER_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { CommandTimeoutError } from "@oscharko-dev/keiko-security";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { ResolvedGitHubPod } from "../github/podRuntime.js";
+import { deferred } from "../_support.js";
 import {
   buildGitHubCodeContextArgv,
   buildGitHubCodeContextCommentsArgv,
@@ -269,6 +271,83 @@ describe("GitHub connector code context", () => {
       pod.connection,
       pod.connection,
     ]);
+  });
+
+  it("keeps a shared binding probe live when its first caller is cancelled", async () => {
+    const { deps, request, events } = fixture();
+    const first = new AbortController();
+    const observedProbe = deferred<AbortSignal | undefined>();
+    const checkout = deferred<string>();
+    vi.mocked(readGitRemoteUrl).mockImplementation(({ signal }) => {
+      observedProbe.resolve(signal);
+      return checkout.promise;
+    });
+    const port = createGitHubConnectorCodeContextPort(deps, workspace);
+    const argv = buildGitHubCodeContextArgv(ref);
+    const cancelled = port.readJson(argv, {
+      signal: first.signal,
+      correlationId: "cancelled-read",
+    });
+    const waiting = port.readJson(argv, { correlationId: "live-read" });
+    const signals = await observedProbe.promise;
+    const aborted = expect(cancelled).rejects.toMatchObject({
+      name: "AbortRaceError",
+    });
+    const delivered = expect(waiting).resolves.toMatchObject({ id: "23" });
+    first.abort();
+    const probeWasAborted = signals?.aborted;
+    checkout.resolve(remote);
+    await Promise.all([aborted, delivered]);
+    expect(probeWasAborted).toBe(false);
+    expect(readGitRemoteUrl).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      pod.connection,
+      expect.objectContaining({
+        kind: "rest",
+        path: "/repositories/17/issues/5",
+      }),
+      expect.objectContaining({ correlationId: "live-read" }),
+    );
+    expect(events.find((event) => event.correlationId === "cancelled-read")?.extra).toMatchObject({
+      outcome: "cancelled",
+      byteCount: 0,
+    });
+  });
+
+  it.each([
+    {
+      error: new Error("Synthetic Git read failure"),
+      code: "connector-unavailable",
+    },
+    {
+      error: new CommandTimeoutError("Synthetic Git timeout", 30_000),
+      code: "connector-transient-failure",
+    },
+  ])("classifies and retries an interrupted checkout binding as $code", async ({ error, code }) => {
+    const { deps, request } = fixture();
+    vi.mocked(readGitRemoteUrl).mockRejectedValueOnce(error);
+    const port = createGitHubConnectorCodeContextPort(deps, workspace);
+    const argv = buildGitHubCodeContextArgv(ref);
+    await expect(port.readJson(argv)).rejects.toMatchObject({ code });
+    expect(request).not.toHaveBeenCalled();
+    await expect(port.readJson(argv)).resolves.toMatchObject({ id: "23" });
+    expect(readGitRemoteUrl).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("sees a repository connection added after an unbound read", async () => {
+    const pods: GitHubPodView[] = [];
+    const { deps, request } = fixture(pods);
+    const port = createGitHubConnectorCodeContextPort(deps, workspace);
+    const argv = buildGitHubCodeContextArgv(ref);
+    await expect(port.readJson(argv)).rejects.toMatchObject({
+      code: "connector-denied",
+    });
+    expect(request).not.toHaveBeenCalled();
+    pods.push(pod);
+    await expect(port.readJson(argv)).resolves.toMatchObject({ id: "23" });
+    expect(readGitRemoteUrl).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it("refuses a different repository before the connector dispatch", async () => {

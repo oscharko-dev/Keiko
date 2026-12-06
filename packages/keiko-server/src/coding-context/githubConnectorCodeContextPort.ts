@@ -6,10 +6,12 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { githubResponseFailure } from "@oscharko-dev/keiko-connectors";
 import { parseGitHubIssueNumber } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { TimeoutError } from "@oscharko-dev/keiko-security";
+import { DEFAULT_SANDBOX_POLICY } from "@oscharko-dev/keiko-contracts/runtime/tools";
+import { CommandTimeoutError, TimeoutError } from "@oscharko-dev/keiko-security";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
+import { AbortDeadlineRaceError, raceAbort, raceAbortDeadline } from "../abort-race.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import {
   bindGitHubWorkspaceRemote,
@@ -160,22 +162,56 @@ function classifyTimeout(
   if (signal?.aborted === true) return undefined;
   if (
     error instanceof TimeoutError ||
-    (error instanceof DOMException && error.name === "TimeoutError")
+    error instanceof CommandTimeoutError ||
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof AbortDeadlineRaceError && error.reason === "timeout")
   )
     return new GitHubCodeContextPortError("connector-transient-failure", error);
   return undefined;
 }
 
+async function checkoutRemote(deps: Deps, workspace: WorkspaceInfo): Promise<string> {
+  const nowMs = (): number => performance.now();
+  try {
+    return await raceAbortDeadline(
+      ({ signal }) => readGitRemoteUrl({ workspace, processEnv: deps.env, signal }, "origin"),
+      {
+        deadlineAtMs: nowMs() + DEFAULT_SANDBOX_POLICY.defaultTimeoutMs,
+        nowMs,
+      },
+    );
+  } catch (error) {
+    throw (
+      classifyTimeout(error, undefined) ??
+      new GitHubCodeContextPortError("connector-unavailable", error)
+    );
+  }
+}
+
 async function bindWorkspace(
   deps: Deps,
   workspace: WorkspaceInfo,
-  signal: AbortSignal,
 ): Promise<GitHubWorkspaceBinding | undefined> {
-  const remote = await readGitRemoteUrl({ workspace, processEnv: deps.env, signal }, "origin");
+  const remote = await checkoutRemote(deps, workspace);
   // The legacy context reference contains only the slug and implies github.com.
   return githubWorkspaceRepository(remote, "https://github.com") === undefined
     ? undefined
     : bindGitHubWorkspaceRemote(deps, remote);
+}
+
+function workspaceBindingProbe(
+  deps: Deps,
+  workspace: WorkspaceInfo,
+): (signal: AbortSignal) => Promise<GitHubWorkspaceBinding | undefined> {
+  let pending: Promise<GitHubWorkspaceBinding | undefined> | undefined;
+  return (signal) => {
+    signal.throwIfAborted();
+    // Concurrent reads share a checkout probe and binding. Callers cancel only their own wait.
+    pending ??= bindWorkspace(deps, workspace).finally(() => {
+      pending = undefined;
+    });
+    return raceAbort(pending, signal);
+  };
 }
 
 function isBoundRepository(binding: GitHubWorkspaceBinding, read: ContextRead): boolean {
@@ -214,18 +250,19 @@ export function createGitHubConnectorCodeContextPort(
   workspace: WorkspaceInfo,
 ): GitHubCodeContextApiPort {
   const log = deps.activityLog ?? processServerLogSink();
-  let binding: Promise<GitHubWorkspaceBinding | undefined> | undefined;
+  const acquireBinding = workspaceBindingProbe(deps, workspace);
   return {
     readJson: async (argv, context = {}): Promise<unknown> => {
       try {
         const read = contextRead(argv);
         const signal = context.signal ?? new AbortController().signal;
-        // The issue and its comments share one credential generation across their concurrent reads.
-        binding ??= bindWorkspace(deps, workspace, signal);
-        const projected = await dispatch(deps.githubConnections, await binding, read, {
+        const binding = await acquireBinding(signal);
+        signal.throwIfAborted();
+        const projected = await dispatch(deps.githubConnections, binding, read, {
           signal,
           correlationId: context.correlationId ?? UNKNOWN_CORRELATION_ID,
         });
+        signal.throwIfAborted();
         recordRead(log, context, undefined, Buffer.byteLength(JSON.stringify(projected)));
         return projected;
       } catch (error) {

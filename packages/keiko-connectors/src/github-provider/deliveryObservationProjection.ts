@@ -29,7 +29,10 @@ function list(value: unknown, project: (item: unknown) => unknown): readonly unk
 }
 
 function counted(value: unknown, key: string, project: (item: unknown) => unknown): JsonRow {
-  return { total: read(value, "total_count"), values: list(read(value, key), project) };
+  return {
+    total: read(value, "total_count"),
+    values: list(read(value, key), project),
+  };
 }
 
 const IDENTITY = [
@@ -196,8 +199,18 @@ const FAILURE_PROJECTIONS: Readonly<
 
 /** Transport responses pass through fixed projections before the Git Delivery validators. */
 export function projectGitHubDeliveryObservation(
+  operation: Exclude<GitDeliveryObservationRead, { kind: "journey" }>,
+  body: unknown,
+): unknown;
+export function projectGitHubDeliveryObservation(
   operation: GitDeliveryObservationRead,
   body: unknown,
+  repositoryId: number,
+): unknown;
+export function projectGitHubDeliveryObservation(
+  operation: GitDeliveryObservationRead,
+  body: unknown,
+  repositoryId?: number,
 ): unknown {
   switch (operation.kind) {
     case "ci":
@@ -209,6 +222,8 @@ export function projectGitHubDeliveryObservation(
     case "workflow-revision":
       return select(body, ["sha"]);
     case "journey":
-      return body;
+      return repositoryId !== undefined && read(body, "data.repository.databaseId") === repositoryId
+        ? body
+        : undefined;
   }
 }

@@ -63,6 +63,30 @@ describe("Git Delivery observation operations", () => {
     ).toBeUndefined();
   });
 
+  it("projects journey pages only for the immutable repository ID bound to the workspace", () => {
+    const journey = {
+      kind: "journey",
+      repository: "team/project",
+      pull: 23,
+      issue: 22,
+      cursor: undefined,
+    } as const;
+    const bound = {
+      data: {
+        repository: { nameWithOwner: "Team/Project", databaseId: REPO.id },
+      },
+    };
+    expect(projectGitHubDeliveryObservation(journey, bound, REPO.id)).toBe(bound);
+    const continuation = { ...journey, cursor: "AABB_==" };
+    for (const id of [REPO.id + 1, String(REPO.id), null, undefined]) {
+      const replacement = {
+        data: { repository: { nameWithOwner: "Team/Project", databaseId: id } },
+      };
+      expect(projectGitHubDeliveryObservation(journey, replacement, REPO.id)).toBeUndefined();
+      expect(projectGitHubDeliveryObservation(continuation, replacement, REPO.id)).toBeUndefined();
+    }
+  });
+
   it("projects check identity and status while excluding its native diagnostic text", () => {
     expect(
       projectGitHubDeliveryObservation(CI, {
