@@ -1,7 +1,16 @@
 import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -86,11 +95,13 @@ function pipeCgiResponse(stream, response) {
   stream.on("end", () => response.end());
 }
 
-function runHttpBackend(root, request, response) {
+function runHttpBackend(root, request, response, network) {
   if (request.headers.authorization !== AUTHORIZATION) {
+    network.challenges += 1;
     response.writeHead(401, { "WWW-Authenticate": 'Basic realm="synthetic"' }).end();
     return;
   }
+  network.authenticated += 1;
   const url = new URL(request.url, "https://127.0.0.1");
   const cgi = spawn("git", ["http-backend"], {
     env: {
@@ -107,6 +118,11 @@ function runHttpBackend(root, request, response) {
     stdio: ["pipe", "pipe", "ignore"],
   });
   cgi.on("error", () => response.destroy());
+  if (url.pathname.endsWith("/git-upload-pack")) {
+    cgi.stdout.on("data", (chunk) => {
+      network.fetchBytes += chunk.length;
+    });
+  }
   pipeCgiResponse(cgi.stdout, response);
   request.pipe(cgi.stdin);
 }
@@ -125,6 +141,14 @@ function commit(cwd) {
   );
 }
 
+function fixtureBytes() {
+  const bytes = Buffer.alloc(2 * 1024 * 1024);
+  for (let offset = 0; offset < bytes.length; offset += 32) {
+    createHash("sha256").update(String(offset)).digest().copy(bytes, offset);
+  }
+  return bytes;
+}
+
 function createRepository(root) {
   const source = join(root, "source");
   const team = join(root, "team");
@@ -132,6 +156,8 @@ function createRepository(root) {
   mkdirSync(source);
   mkdirSync(team);
   nativeGit(source, "init", "-qb", "main", "--template=");
+  writeFileSync(join(source, "fixture.bin"), fixtureBytes());
+  nativeGit(source, "add", "--", "fixture.bin");
   commit(source);
   nativeGit(team, "init", "--bare", "-qb", "main", "--template=", bare);
   return { source, bare, checkout: join(root, "checkout") };
@@ -149,7 +175,15 @@ function mint(destination, root, events) {
   return { ...channel, configArgs };
 }
 
-async function push(source, destination, grant) {
+function pushFailureClass(stderr) {
+  if (/certificate|ssl certificate|schannel:/iu.test(stderr)) return "tls";
+  if (/EBADF|bad file descriptor|unsupported fd/iu.test(stderr)) return "credential-descriptor";
+  if (/could not read username|authentication failed|access denied/iu.test(stderr))
+    return "credential-rejected";
+  return "native-git-failure";
+}
+
+async function push(source, destination, grant, network) {
   const dispatch = grant.wrapSpawn((command, args, options) => {
     expect(JSON.stringify({ args, env: options.env }).includes(TEST_CREDENTIAL)).toBe(false);
     return spawn(command, args, options);
@@ -172,19 +206,27 @@ async function push(source, destination, grant) {
     },
   );
   git.stdout.resume();
-  git.stderr.resume();
+  const stderr = [];
+  git.stderr.on("data", (chunk) => stderr.push(chunk));
   const [exitCode] = await once(git, "close");
-  expect(exitCode).toBe(0);
+  const label = pushFailureClass(Buffer.concat(stderr).toString("utf8"));
+  expect(
+    exitCode,
+    `${label}; challenges=${String(network.challenges)}; authenticated=${String(network.authenticated)}`,
+  ).toBe(0);
 }
 
-async function nativeSync({ root, repository, destination, events }) {
+async function nativeSync({ root, repository, destination, events, network }) {
   const { checkout, bare, source } = repository;
   nativeGit(root, "clone", "--no-hardlinks", bare, checkout);
   const before = nativeGit(checkout, "rev-parse", "HEAD");
   nativeGit(checkout, "remote", "set-url", "origin", destination.href);
+  nativeGit(checkout, "config", "--add", "remote.origin.fetch", "+refs/notes/*:refs/notes/*");
   commit(source);
-  await push(source, destination, mint(destination, root, events));
+  await push(source, destination, mint(destination, root, events), network);
   const expected = nativeGit(bare, "rev-parse", "refs/heads/main");
+  nativeGit(bare, "update-ref", "refs/notes/synthetic", expected);
+  nativeGit(bare, "tag", "follow-on-pull", expected);
   const sync = (args, importIsCurrent = () => Promise.resolve(true)) =>
     createGitHubNativeFetch({
       remoteAlias: "origin",
@@ -201,17 +243,25 @@ async function nativeSync({ root, repository, destination, events }) {
     true,
   );
   expect(nativeGit(checkout, "rev-parse", "refs/remotes/origin/main")).toBe(before);
+  const previousBytes = network.fetchBytes;
   expect((await sync(["fetch", "--no-tags", "origin"])).exitCode).toBe(0);
+  expect(network.fetchBytes - previousBytes).toBeLessThan(128 * 1024);
+  expect(nativeGit(checkout, "rev-parse", "refs/notes/synthetic")).toBe(expected);
+  expect(nativeGit(checkout, "tag", "--list", "follow-on-pull")).toBe("");
   expect(nativeGit(checkout, "rev-parse", "refs/remotes/origin/main")).toBe(expected);
   expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(before);
   expect((await sync(["pull", "--ff-only", "--no-edit"])).exitCode).toBe(0);
   expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(expected);
+  expect(nativeGit(checkout, "rev-parse", "refs/tags/follow-on-pull")).toBe(expected);
 }
 
 it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull", async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-github-native-"));
   const events = [];
-  const server = createServer(createTls(root), (req, res) => runHttpBackend(root, req, res));
+  const network = { challenges: 0, authenticated: 0, fetchBytes: 0 };
+  const server = createServer(createTls(root), (req, res) =>
+    runHttpBackend(root, req, res, network),
+  );
   try {
     const repository = createRepository(root);
     server.listen(0, "127.0.0.1");
@@ -220,12 +270,12 @@ it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull
     if (address === null || typeof address === "string")
       throw new Error("Expected a loopback port");
     const destination = new URL(`https://127.0.0.1:${address.port}/team/project.git`);
-    await push(repository.source, destination, mint(destination, root, events));
+    await push(repository.source, destination, mint(destination, root, events), network);
     expect(nativeGit(repository.bare, "rev-parse", "refs/heads/main")).toBe(
       nativeGit(repository.source, "rev-parse", "HEAD"),
     );
     expect(events).toEqual(["redeemed"]);
-    await nativeSync({ root, repository, destination, events });
+    await nativeSync({ root, repository, destination, events, network });
     expect(events).toEqual(Array(5).fill("redeemed"));
   } finally {
     server.closeAllConnections();

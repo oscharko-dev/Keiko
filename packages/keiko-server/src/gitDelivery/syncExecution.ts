@@ -45,7 +45,11 @@ import { settleCapCutStatus, type BoundedStatusLog } from "../gitStatusBounded.j
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
-import { runGitHubNativeSync, type GitHubNativeSyncDeps } from "./githubNativeSync.js";
+import {
+  runGitHubNativeSync,
+  type GitHubNativeSyncDeps,
+  type GitHubSyncTransportResult,
+} from "./githubNativeSync.js";
 
 const DEFAULT_SYNC_MAX_BYTES = 128 * 1024;
 const DEFAULT_SYNC_TIMEOUT_MS = 30_000;
@@ -78,11 +82,16 @@ export interface GitDeliverySyncSeams {
   readonly approvalStore?: GitDeliveryApprovalStore | undefined;
 }
 
+type SyncRunner<Result> = (
+  args: Parameters<GitProcessRunner>[0],
+  options: Parameters<GitProcessRunner>[1],
+) => Promise<Result>;
+
 interface NormalizedSyncSeams {
   // Local config-isolated reads (status / remote / post-op re-read): never authenticate.
   readonly readRunner: GitProcessRunner;
   // The actual `git fetch` / `git pull` network command: credential-capable, still fail-closed.
-  readonly networkRunner: GitProcessRunner;
+  readonly networkRunner: SyncRunner<GitHubSyncTransportResult>;
   readonly maxBytes: number;
   readonly timeoutMs: number;
   // Where a byte-cap-cut status read records that it was bounded (never a failed run).
@@ -111,7 +120,7 @@ function normalizeSeams(
     observedGitRunner(runner, sink, seams.correlationId);
   const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
   const fallback = observe(defaultGitNetworkProcessRunner);
-  const networkRunner: GitProcessRunner = (args, options) => {
+  const networkRunner: NormalizedSyncSeams["networkRunner"] = (args, options) => {
     const networkOptions = {
       ...options,
       abortSignal: seams.abortSignal,
@@ -167,14 +176,14 @@ function readStatus(
   );
 }
 
-function runWith(
-  runner: GitProcessRunner,
+function runWith<Result>(
+  runner: SyncRunner<Result>,
   repoRoot: string,
   seams: NormalizedSyncSeams,
   args: readonly string[],
   classifyFailure?: (result: GitProcessResult) => string | undefined,
   expectedTruncation = false,
-): Promise<GitProcessResult> {
+): Promise<Result> {
   return runner([...GIT_BASE_ARGS, "-C", repoRoot, ...args], {
     cwd: repoRoot,
     maxBytes: seams.maxBytes,
@@ -206,7 +215,7 @@ function runNetworkGit(
   seams: NormalizedSyncSeams,
   args: readonly string[],
   operation: GitSyncOperation,
-): Promise<GitProcessResult> {
+): Promise<GitHubSyncTransportResult> {
   const classifyFailure =
     operation === "pull"
       ? (result: GitProcessResult): string | undefined => classifyPullStderr(result.stderr)
@@ -462,8 +471,8 @@ async function runSyncNetworkGit(
   seams: ReturnType<typeof normalizeSeams>,
   remote: string | undefined,
   report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId" | "beforeRemoteDispatch">,
-): Promise<GitProcessResult | "busy" | "authority-denied"> {
-  const run = async (): Promise<GitProcessResult | "authority-denied"> => {
+): Promise<GitHubSyncTransportResult | "busy" | "authority-denied"> {
+  const run = async (): Promise<GitHubSyncTransportResult | "authority-denied"> => {
     if (report.beforeRemoteDispatch?.() === false) return "authority-denied";
     return await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
   };
@@ -509,6 +518,7 @@ export async function runSyncExecute(
   if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
   // A Coding run is still writing the files: nothing was started, the person retries.
   if (result === "busy") return { outcome: "git-error", truncated: false };
+  if (result === "github-connection-required") return { outcome: result, truncated: false };
   const outcome = classifyOutcome(operation, result);
   if (!isSettledOk(outcome)) {
     return { outcome, truncated: result.truncated };

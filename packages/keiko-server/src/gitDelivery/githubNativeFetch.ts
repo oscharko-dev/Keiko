@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,13 +16,17 @@ import {
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { observedGitRunner } from "../gitProcessActivity.js";
+import { makeGitHubFetchScratch } from "../github/nativeFetchScratch.js";
 import type { GitHubPushCredentialChannel } from "../github/pushCredentialChannel.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { prepareGitHubFetchNegotiation } from "./githubFetchNegotiation.js";
+import { privateFetchRefspecs, readGitHubFetchRefspecs } from "./githubFetchRefspecs.js";
 
 interface GitHubNativeFetchOptions {
   readonly remoteAlias: string;
   readonly remoteUrl: string;
   readonly credential: GitHubPushCredentialChannel;
+  readonly scratchRoot?: string | undefined;
   readonly fetchIsCurrent: () => boolean;
   readonly importIsCurrent: () => Promise<boolean>;
   readonly activityLog?: ServerLogSink | undefined;
@@ -68,6 +73,14 @@ function timedOut(): GitProcessResult {
   return { exitCode: 128, signal: null, stdout: "", stderr: "", truncated: true, timedOut: true };
 }
 
+const CONFIGURATION_UNAVAILABLE: GitProcessResult = {
+  exitCode: 128,
+  signal: null,
+  stdout: "",
+  stderr: "",
+  truncated: false,
+};
+
 function localSourceArgs(remoteAlias: string, privateDirectory: string): readonly string[] {
   const privateUrl = pathToFileURL(privateDirectory).href;
   const key = `remote.${remoteAlias}.url`;
@@ -87,18 +100,30 @@ async function fetchPrivately(
   directory: string,
   options: GitProcessOptions,
   scope: GitHubNativeFetchOptions,
+  read: GitProcessRunner,
+  plan: NonNullable<Awaited<ReturnType<typeof readGitHubFetchRefspecs>>>,
 ): Promise<GitProcessResult> {
   const started = performance.now();
-  const initialize = observedGitRunner(
-    createGitProcessRunner(gitEnv),
-    scope.activityLog ?? processServerLogSink(),
-    scope.correlationId,
-  );
-  const initialization = await initialize(
-    [...GIT_BASE_ARGS, "init", "--bare", "--template=", "--initial-branch=main", "--quiet"],
+  const privateHead = `keiko-fetch-${randomBytes(12).toString("hex")}`;
+  const initialization = await read(
+    [
+      ...GIT_BASE_ARGS,
+      "init",
+      "--bare",
+      "--template=",
+      `--initial-branch=${privateHead}`,
+      "--quiet",
+    ],
     { ...options, cwd: directory },
   );
   if (initialization.exitCode !== 0 || initialization.truncated) return initialization;
+  if (!scope.fetchIsCurrent()) return cancelled();
+  const negotiation = await prepareGitHubFetchNegotiation(
+    read,
+    directory,
+    scope.remoteAlias,
+    options,
+  );
   const timeoutMs = timeRemaining(options.timeoutMs, started);
   if (timeoutMs === 0) return timedOut();
   if (!scope.fetchIsCurrent()) return cancelled();
@@ -109,11 +134,12 @@ async function fetchPrivately(
       "-c",
       "http.followRedirects=false",
       "fetch",
-      "--no-tags",
+      ...plan.tags,
       "--no-write-fetch-head",
+      ...negotiation,
       "--",
       scope.remoteUrl,
-      "+refs/heads/*:refs/heads/*",
+      ...privateFetchRefspecs(plan, privateHead),
     ],
     { ...options, timeoutMs, cwd: directory },
   );
@@ -121,17 +147,30 @@ async function fetchPrivately(
 
 /** Use the connector credential only in a fresh bare repository over the verified HTTPS URL. */
 export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitProcessRunner {
-  const importFetched = observedGitRunner(
-    gitFileOnlySyncRunner,
-    options.activityLog ?? processServerLogSink(),
-    options.correlationId,
-  );
+  const log = options.activityLog ?? processServerLogSink();
+  const read = observedGitRunner(createGitProcessRunner(gitEnv), log, options.correlationId);
+  const importFetched = observedGitRunner(gitFileOnlySyncRunner, log, options.correlationId);
   return async (args, invocation) => {
     const started = performance.now();
-    const directory = await mkdtemp(join(tmpdir(), "keiko-github-fetch-"));
+    const plan = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
+    if (plan === undefined) return CONFIGURATION_UNAVAILABLE;
+    const fetchTimeout = timeRemaining(invocation.timeoutMs, started);
+    if (fetchTimeout === 0) return timedOut();
+    const directory =
+      options.scratchRoot === undefined
+        ? await mkdtemp(join(tmpdir(), "keiko-github-fetch-"))
+        : await makeGitHubFetchScratch(options.scratchRoot);
     try {
-      const fetched = await fetchPrivately(directory, invocation, options);
+      const fetched = await fetchPrivately(
+        directory,
+        { ...invocation, timeoutMs: fetchTimeout },
+        options,
+        read,
+        plan,
+      );
       if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
+      const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
+      if (JSON.stringify(current) !== JSON.stringify(plan)) return cancelled();
       if (!(await options.importIsCurrent())) return cancelled();
       const timeoutMs = timeRemaining(invocation.timeoutMs, started);
       if (timeoutMs === 0) return timedOut();

@@ -1,6 +1,11 @@
 import type { GitSyncPreview } from "@oscharko-dev/keiko-contracts";
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  classifyGitRemoteFailure,
   GIT_BASE_ARGS,
   type GitProcessOptions,
   type GitProcessResult,
@@ -9,18 +14,71 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
-import { bindGitHubWorkspaceRemote } from "../github/workspaceBinding.js";
+import {
+  inspectGitHubWorkspaceRemote,
+  type GitHubWorkspaceBinding,
+} from "../github/workspaceBinding.js";
 import {
   classifyWorkspaceRemoteHost,
   isHostedGitHubHostname,
   type WorkspaceRemoteHost,
 } from "../github/workspaceRemote.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
-export type GitHubNativeSyncDeps = Parameters<typeof bindGitHubWorkspaceRemote>[0] & {
+export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] & {
   readonly githubConnections?:
-    Pick<NonNullable<UiHandlerDeps["githubConnections"]>, "prepareFetchCredential"> | undefined;
+    | Pick<
+        NonNullable<UiHandlerDeps["githubConnections"]>,
+        "prepareFetchCredential" | "nativeFetchScratch"
+      >
+    | undefined;
 };
+
+export type GitHubSyncTransportResult = GitProcessResult | "github-connection-required";
+
+const GITHUB_SYNC_PREFLIGHT = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "github.sync.preflight",
+  category: "security",
+  owner: "keiko-server",
+  emitter: "gitDelivery/githubNativeSync.recordPreflight",
+  fields: {
+    bindingOutcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "connected",
+        "no-pod",
+        "ambiguous",
+        "not-in-scope",
+        "url-mismatch",
+        "authority",
+        "credential-unavailable",
+      ],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  analyzerProjection: "timeline",
+  failureClasses: ["github-connection-custody"],
+  proofIds: ["github.sync.preflight.body-free"],
+  releaseImpact: "minor",
+});
+
+type BindingOutcome = (typeof GITHUB_SYNC_PREFLIGHT.fields.bindingOutcome.values)[number];
+
+function recordPreflight(invocation: SyncInvocation, bindingOutcome: BindingOutcome): void {
+  (invocation.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      GITHUB_SYNC_PREFLIGHT,
+      { correlationId: invocation.correlationId ?? UNKNOWN_CORRELATION_ID },
+      { bindingOutcome },
+    ),
+  );
+}
 
 interface SyncInvocation {
   readonly options: GitProcessOptions;
@@ -122,26 +180,29 @@ async function scopedFetch(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
   target: { readonly alias: string; readonly url: string },
-): Promise<GitProcessResult | undefined> {
-  if (!directHttps(target.url)) return undefined;
-  const binding = bindGitHubWorkspaceRemote(deps, target.url);
-  if (binding === undefined) return undefined;
+  binding: GitHubWorkspaceBinding,
+): Promise<GitHubSyncTransportResult> {
   const { options, args, correlationId } = invocation;
   const signal = options.abortSignal ?? new AbortController().signal;
   const current = (): boolean =>
     !signal.aborted && binding.current() && options.beforeNetworkDispatch?.() !== false;
-  if (!current()) return unavailableSync(false);
+  if (!current()) {
+    recordPreflight(invocation, "authority");
+    return unavailableSync(false);
+  }
   const credential = deps.githubConnections?.prepareFetchCredential?.(binding, {
     signal,
     current,
     correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
   });
-  if (credential === undefined) return undefined;
+  if (credential === undefined) return fetchWithoutConnection(invocation, "credential-unavailable");
+  recordPreflight(invocation, "connected");
   const { owner, name } = binding.repository;
   return await createGitHubNativeFetch({
     remoteAlias: target.alias,
     remoteUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
     credential,
+    scratchRoot: deps.githubConnections?.nativeFetchScratch,
     fetchIsCurrent: current,
     activityLog: invocation.activityLog,
     correlationId,
@@ -157,10 +218,25 @@ async function scopedFetch(
   })(args, options);
 }
 
+async function fetchWithoutConnection(
+  invocation: SyncInvocation,
+  outcome: Exclude<BindingOutcome, "connected" | "authority">,
+): Promise<GitHubSyncTransportResult> {
+  recordPreflight(invocation, outcome);
+  const { args, options, fallback } = invocation;
+  const result = await fallback(args, { ...options, withoutCredentialHelpers: true });
+  const failure = classifyGitRemoteFailure(result);
+  return failure === "auth-failed" ||
+    failure === "permission-denied" ||
+    failure === "repository-not-found"
+    ? "github-connection-required"
+    : result;
+}
+
 async function dispatchSync(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
-): Promise<GitProcessResult> {
+): Promise<GitHubSyncTransportResult> {
   const { args, options, fallback } = invocation;
   if (options.githubCredentialWebUrls === null) return fallback(args, options);
   const target = await fetchTarget(invocation);
@@ -168,12 +244,15 @@ async function dispatchSync(
   const github = addressedToGitHub(host, options.githubCredentialWebUrls);
   if (options.abortSignal?.aborted === true) return unavailableSync(false);
   if (target !== undefined && github) {
-    const result = await scopedFetch(deps, invocation, target);
-    if (result !== undefined) return result;
+    if (!directHttps(target.url)) return fetchWithoutConnection(invocation, "url-mismatch");
+    const inspection = inspectGitHubWorkspaceRemote(deps, target.url);
+    return inspection.kind === "bound"
+      ? scopedFetch(deps, invocation, target, inspection.binding)
+      : fetchWithoutConnection(invocation, inspection.reason);
   }
   return fallback(args, {
     ...options,
-    withoutCredentialHelpers: github || host?.kind === "unrecognized",
+    withoutCredentialHelpers: host?.kind === "unrecognized",
   });
 }
 
@@ -181,7 +260,7 @@ async function dispatchSync(
 export async function runGitHubNativeSync(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
-): Promise<GitProcessResult> {
+): Promise<GitHubSyncTransportResult> {
   const { options } = invocation;
   const deadline = AbortSignal.timeout(Math.ceil(options.timeoutMs));
   const signal =
@@ -190,7 +269,10 @@ export async function runGitHubNativeSync(
     ...invocation,
     options: { ...options, abortSignal: signal },
   });
-  return result.aborted === true && deadline.aborted && options.abortSignal?.aborted !== true
+  return typeof result !== "string" &&
+    result.aborted === true &&
+    deadline.aborted &&
+    options.abortSignal?.aborted !== true
     ? unavailableSync(true)
     : result;
 }

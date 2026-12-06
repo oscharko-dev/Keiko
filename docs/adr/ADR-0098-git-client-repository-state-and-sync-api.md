@@ -244,11 +244,17 @@ network sync use different credential environments:
   For a connected GitHub HTTPS remote, the server resolves the selected remote to a current Pod
   repository and creates a one-use fetch credential. Native Git acquires it in a temporary bare
   repository with isolated Git configuration, HTTPS only, TLS verification and redirects disabled.
+  The private fetch follows the checkout's configured source refspecs and tag behavior. It uses
+  existing tracking tips and the checkout's read-only object store for negotiation when available.
+  The private object directory lives under the installation's state. Startup reclaims fetch
+  directories older than 24 hours, and completion removes the current directory.
   A second native invocation imports the refs from that repository over the local file transport,
   with account helpers disabled, and performs the existing fast-forward-only pull when requested.
-  The import rechecks authority, remote continuity and, for pull, the branch and upstream.
-  Unconnected public GitHub remotes can authenticate anonymously. The connector's push credential
-  remains specific to publish.
+  The import rechecks authority, remote continuity, refspec and tag settings and, for pull, the
+  branch and upstream.
+  Unconnected public GitHub remotes can fetch anonymously. An anonymous authentication refusal or
+  missing-repository response reports `github-connection-required` with recovery in Knowledge Pods.
+  A connected credential's rejection remains `auth-failed`.
   No ambient secrets or caller `GIT_*` overrides are inherited. It still **never prompts**:
   `GIT_TERMINAL_PROMPT=0` and
   `GIT_SSH_COMMAND="ssh -oBatchMode=yes -oStrictHostKeyChecking=yes"` force the operation to

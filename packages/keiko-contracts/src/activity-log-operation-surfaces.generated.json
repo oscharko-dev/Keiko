@@ -500,6 +500,7 @@
   "github.search-code": "bff",
   "github.search-issues": "bff",
   "github.search-pulls": "bff",
+  "github.sync.preflight": "editor-delivery",
   "github.transport.failed": "bff",
   "github.transport.write": "bff",
   "github.update-issue": "bff",

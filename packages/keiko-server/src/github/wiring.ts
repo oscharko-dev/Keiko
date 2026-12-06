@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { errorKindOf, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   activityLogErrorKindOr,
@@ -42,6 +43,7 @@ import {
   type GitHubPushCredentialChannel,
 } from "./pushCredentialChannel.js";
 import type { GitHubWorkspaceBinding } from "./workspaceBinding.js";
+import { nativeFetchScratchRoot, sweepGitHubFetchScratch } from "./nativeFetchScratch.js";
 
 type Identity = Pick<GitHubStoredConnection["view"], "id" | "generation">;
 interface ReadContext {
@@ -67,6 +69,7 @@ export interface GitHubConnectionRuntime {
   ) => boolean;
   readonly custody: GitHubConnectionCustody;
   readonly activityLog: ServerLogSink;
+  readonly nativeFetchScratch?: string | undefined;
   readonly listNativeSyncWebUrls?:
     ((correlationId?: string) => readonly string[] | undefined) | undefined;
   readonly preparePushCredential?: (
@@ -326,6 +329,7 @@ export function createGitHubConnectionRuntime(
     custody,
     reserveSearch: createGitHubSearchWindow(),
     activityLog: options.activityLog,
+    nativeFetchScratch: openNativeFetchScratch(options),
     read: execution.read,
     listNativeSyncWebUrls: (correlationId): readonly string[] | undefined =>
       readNativeSyncWebUrls(metadata, options.activityLog, correlationId),
@@ -339,6 +343,27 @@ export function createGitHubConnectionRuntime(
     request: createConnectionRequest(options, execution),
     write: createConnectionWrite(options, execution),
   };
+}
+
+function openNativeFetchScratch(options: GitHubRuntimeOptions): string {
+  const root = nativeFetchScratchRoot(options.configPath);
+  const correlationId = randomUUID();
+  try {
+    const removed = sweepGitHubFetchScratch(root, Date.now());
+    if (removed > 0)
+      recordGitHubConnectionActivity(
+        options.activityLog,
+        correlationId,
+        "cleanup",
+        "completed",
+        undefined,
+        undefined,
+        removed,
+      );
+  } catch (error) {
+    reportCleanupFailure(options.activityLog, correlationId, error);
+  }
+  return root;
 }
 
 function cleanupErrorKind(error: unknown): ActivityLogErrorKind {

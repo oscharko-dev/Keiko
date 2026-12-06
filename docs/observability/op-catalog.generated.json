@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "10c1bdbd0761f1f63011d03fd3de6e5b92e98d23256b2b01a8ce1c4f0fc4b8cf",
+    "catalogDigest": "d55779505b0e1acd47e8ada9ab8ba463c5c428becd491be1b79b7893911edcae",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -35357,6 +35357,7 @@
               "not-fast-forward",
               "authority-denied",
               "auth-failed",
+              "github-connection-required",
               "untrusted-host-key",
               "remote-unavailable",
               "timeout",
@@ -35406,7 +35407,7 @@
         "proofIds": ["git.runtime-action.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/runtimeGitService.ts:173",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/runtimeGitService.ts:1358"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/runtimeGitService.ts:1360"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39330,6 +39331,48 @@
         "proofIds": ["github.search-pulls.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:184",
         "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:224"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "github.sync.preflight",
+        "category": "security",
+        "owner": "keiko-server",
+        "emitter": "gitDelivery/githubNativeSync.recordPreflight",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "bindingOutcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "connected",
+              "no-pod",
+              "ambiguous",
+              "not-in-scope",
+              "url-mismatch",
+              "authority",
+              "credential-unavailable"
+            ]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-connection-custody"],
+        "proofIds": ["github.sync.preflight.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:40",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeSync.ts:75"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -60561,15 +60604,27 @@
         "requiredLifecycleOperations": {
           "start": [],
           "state": [],
-          "end": ["github.connection.activity", "github.push.preflight"],
+          "end": ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
           "failure": [],
           "loss": []
         },
-        "requiredCausalOperations": ["github.connection.activity", "github.push.preflight"],
+        "requiredCausalOperations": [
+          "github.connection.activity",
+          "github.push.preflight",
+          "github.sync.preflight"
+        ],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["github.connection.activity", "github.push.preflight"],
+        "requiredProofOperations": [
+          "github.connection.activity",
+          "github.push.preflight",
+          "github.sync.preflight"
+        ],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["github.connection.activity", "github.push.preflight"],
+        "requiredResourceOperations": [
+          "github.connection.activity",
+          "github.push.preflight",
+          "github.sync.preflight"
+        ],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -112779,7 +112834,7 @@
           "lifecycleOperations": {
             "start": [],
             "state": [],
-            "end": ["github.connection.activity", "github.push.preflight"],
+            "end": ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
             "failure": [],
             "loss": []
           },
@@ -112791,10 +112846,18 @@
             {
               "op": "github.push.preflight",
               "mode": "correlation"
+            },
+            {
+              "op": "github.sync.preflight",
+              "mode": "correlation"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["github.connection.activity", "github.push.preflight"],
+          "resourceSignals": [
+            "github.connection.activity",
+            "github.push.preflight",
+            "github.sync.preflight"
+          ],
           "replayReferences": [],
           "operations": [
             {
@@ -112860,6 +112923,30 @@
                 "causeChain": false
               },
               "proofIds": ["github.push.preflight.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "github.sync.preflight",
+              "owner": "keiko-server",
+              "category": "security",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "bindingOutcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.sync.preflight.body-free"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -138586,6 +138673,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "github.sync.preflight",
+      "category": "security",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:43",
+      "package": "keiko-server"
+    },
+    {
       "op": "grounded.entailment",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/grounded-entailment-stage.ts:166",
@@ -140911,6 +141004,7 @@
     "github.search-code",
     "github.search-issues",
     "github.search-pulls",
+    "github.sync.preflight",
     "github.transport.failed",
     "github.transport.write",
     "github.update-issue",

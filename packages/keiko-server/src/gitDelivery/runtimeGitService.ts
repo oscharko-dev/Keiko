@@ -261,6 +261,7 @@ const RUNTIME_GIT_OPERATION = defineActivityLogOperation({
         "not-fast-forward",
         "authority-denied",
         "auth-failed",
+        "github-connection-required",
         "untrusted-host-key",
         "remote-unavailable",
         "timeout",
@@ -499,6 +500,7 @@ const SYNC_BLOCKS: ReadonlySet<GitSyncOutcome> = new Set([
   "detached-head",
   "dirty-worktree",
   "not-fast-forward",
+  "github-connection-required",
   "git-missing",
   "unsafe-repository",
 ]);

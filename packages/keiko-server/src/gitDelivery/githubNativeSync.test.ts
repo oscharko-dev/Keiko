@@ -9,8 +9,13 @@ import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github
 import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import "../routes.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
-import type { GitHubNativeSyncDeps } from "./githubNativeSync.js";
+import { runGitHubNativeSync, type GitHubNativeSyncDeps } from "./githubNativeSync.js";
+import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { runSyncExecute } from "./syncExecution.js";
 
 vi.mock("./githubNativeFetch.js", () => ({ createGitHubNativeFetch: vi.fn() }));
@@ -81,6 +86,62 @@ function success(): GitProcessResult {
 }
 
 describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
+  it.each([
+    ["private", { ...success(), exitCode: 128, stderr: "remote: Repository not found." }],
+    ["public", success()],
+  ] as const)(
+    "reports the result of an anonymous fetch to a %s origin",
+    async (access, processResult) => {
+      const root = repository();
+      const preview = {
+        schemaVersion: "1",
+        operation: "fetch",
+        available: true,
+        state: "available",
+        remote: "origin",
+        detached: false,
+        hasRemote: true,
+        hasUpstream: false,
+        dirty: false,
+        executable: true,
+      } as const;
+      const activity = captureActivityLog();
+      const fallback = vi.fn(() => Promise.resolve(processResult));
+      const result = await runGitHubNativeSync(
+        {},
+        {
+          args: ["fetch", "--no-tags", "origin"],
+          options: {
+            cwd: root,
+            timeoutMs: 1000,
+            maxBytes: 1024,
+            githubCredentialWebUrls: [WEB_URL],
+          },
+          preview,
+          read: () => Promise.resolve({ ...success(), stdout: `${REMOTE}\n` }),
+          fallback,
+          correlationId: "synthetic-missing-sync-connection",
+          activityLog: activity.sink,
+        },
+      );
+      expect(result).toBe(access === "private" ? "github-connection-required" : processResult);
+      expect(fallback).toHaveBeenCalledExactlyOnceWith(
+        ["fetch", "--no-tags", "origin"],
+        expect.objectContaining({ withoutCredentialHelpers: true }),
+      );
+      const event = activity.events.find(({ op }) => op === "github.sync.preflight");
+      expect(event).toMatchObject({
+        op: "github.sync.preflight",
+        correlationId: "synthetic-missing-sync-connection",
+        extra: { bindingOutcome: "no-pod" },
+      });
+      const line = formatActivityLogProofLine(event ?? {});
+      expect(line).not.toContain(REMOTE);
+      expect(line).not.toContain(root);
+      expectActivityLogProof("github.sync.preflight.body-free", line);
+    },
+  );
+
   it("routes the ordinary sync entry point to a scoped connector fetch and refuses a changed remote before import", async () => {
     const root = repository();
     const deps = connector(() => true);
