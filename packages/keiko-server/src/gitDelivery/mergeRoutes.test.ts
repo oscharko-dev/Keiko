@@ -820,8 +820,8 @@ describe("merge execute (governed)", () => {
   });
 
   it.each([
-    ["merge-write", "recovery-required", { mergeConfirmation: "unconfirmed" }, 1],
-    ["readback", "succeeded", { merged: true, branchDeleted: false }, 2],
+    ["merge-write", "recovery-required", { mergeConfirmation: "unconfirmed" }, 0],
+    ["readback", "succeeded", { merged: true, branchDeleted: false }, 1],
   ] as const)(
     "preserves the merge outcome when authority is lost after %s",
     async (stage, status, result, observedPulls) => {
@@ -860,12 +860,16 @@ describe("merge execute (governed)", () => {
       ).toMatchObject({ status, ...result });
       expect(res.body).not.toHaveProperty("mergeRejectionReason");
       expect(write).toHaveBeenCalledTimes(1);
-      expect(
-        request.mock.calls.filter(
-          ([, operation]) =>
-            operation.kind === "rest" && operation.path === "/repositories/21/pulls/42",
-        ),
-      ).toHaveLength(observedPulls);
+      const writeOrder = write.mock.invocationCallOrder[0] ?? Number.NaN;
+      const pullReads = request.mock.calls.flatMap(([, operation], index) =>
+        operation.kind === "rest" && operation.path === "/repositories/21/pulls/42"
+          ? [request.mock.invocationCallOrder[index] ?? Number.NaN]
+          : [],
+      );
+      // The readiness observation and the dispatch-target verification precede the write; a lost
+      // authority stops every read after it except the one that already confirmed the merge.
+      expect(pullReads.filter((order) => order < writeOrder)).toHaveLength(2);
+      expect(pullReads.filter((order) => order > writeOrder)).toHaveLength(observedPulls);
       expect(activity.find((entry) => entry.op === "git.delivery.authority.denied")).toMatchObject({
         correlationId: "merge-follow-up",
       });
