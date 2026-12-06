@@ -157,18 +157,25 @@ metadata, vault paths, authentication schemes and live-Pod intents keep their ex
 **Git Delivery push custody (#4614).** The server checks that the fetch and push URLs name the
 same verified GitHub host and repository. It uses the installation's canonical HTTPS push URL,
 including for SSH clones, and prepares a single-use credential channel for the repository ID and
-credential generation. The dedicated
-Git helper inherits the anonymous channel from Keiko's Git process. At redemption the server
-checks the HTTPS host and repository path, current authority and generation. The token exists
-in custody and in the private exchange with Git. Git's environment, arguments, configuration
-files and logs carry no token. The channel closes at redemption or process exit. The Coding run's
-own shell has no access to the channel.
+credential generation. The channel is a local socket that the server opens for this one Git
+process: a named pipe with a random name on Windows, a Unix socket in the temporary directory
+elsewhere. Git for Windows starts `!` helpers through MSYS `sh.exe`, which does not hand an
+inherited descriptor to the helper, so a descriptor channel cannot work there. The dedicated Git
+helper receives the endpoint and a random nonce in its arguments, never the token. The server
+accepts exactly one connection and stops listening as soon as it arrives; a connection without
+the nonce gets nothing. At redemption the server checks the nonce, the HTTPS host and repository
+path, current authority and generation. The token exists in custody and in the private exchange
+with Git. Git's environment, arguments, configuration files and logs carry no token. The channel
+closes at its first connection or at process exit. The Coding run's own shell has no access to
+the channel.
 
 **Git Delivery HTTPS fetch custody (#4614).** Connected native Fetch and Pull use a separate
 one-use fetch channel. The channel resolves the connection's existing token, which can have write
 permission. A configuration-isolated temporary Git repository receives the token for the exact
 verified destination. The runner admits only HTTPS fetch. The owning sync operation imports the
-result over the file transport after rechecking the authority and the checkout binding.
+result over the file transport after rechecking the authority and the checkout binding. The import
+runs with the person's own Git configuration and no credential helper, so line endings and
+checkout filters convert files exactly as their ordinary pull does.
 
 A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
 Knowledge Pods hub creates it, and the Pod's card checks it and replaces its token. Whether a

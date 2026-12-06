@@ -1,12 +1,22 @@
-import { Duplex } from "node:stream";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 
-const PRIVATE_CHANNEL_FD = 3;
 const MAX_CONTEXT_BYTES = 16_384;
+const WINDOWS_PIPE_PREFIX = String.raw`\\.\pipe\keiko-git-`;
+// The helper Git starts for `get` connects to this channel's own endpoint, proves the nonce and
+// relays Git's request and the one reply. Git for Windows starts `!` helpers through MSYS `sh.exe`,
+// which does not hand an inherited descriptor to its child, so the channel is a local socket: a
+// named pipe on Windows and a Unix socket elsewhere, served once and only while Git runs.
 const HELPER = [
-  'const { Socket } = require("node:net");',
-  'if (process.argv[1] !== "get") process.exit(0);',
-  "const channel = new Socket({ fd: 3, readable: true, writable: true });",
+  'const { connect } = require("node:net");',
+  "const [, endpoint, nonce, operation] = process.argv;",
+  'if (operation !== "get") process.exit(0);',
+  'const path = process.platform === "win32" ? ' +
+    JSON.stringify(WINDOWS_PIPE_PREFIX) +
+    " + endpoint : endpoint;",
   'process.stdin.setEncoding("utf8");',
   'let request = "";',
   'process.stdin.on("data", chunk => {',
@@ -14,10 +24,11 @@ const HELPER = [
   "  if (Buffer.byteLength(request) > 16384) process.exit(1);",
   "});",
   'process.stdin.on("end", () => {',
-  "  channel.pipe(process.stdout);",
-  String.raw`  channel.write(request.trimEnd() + "\n\n");`,
-  "});",
+  "  const channel = connect(path);",
   'channel.on("error", () => { process.exitCode = 1; });',
+  "  channel.pipe(process.stdout);",
+  String.raw`  channel.write(nonce + "\n" + request.trimEnd() + "\n\n");`,
+  "});",
 ].join(" ");
 
 type CredentialOutcome =
@@ -39,14 +50,30 @@ export interface GitHubPushCredentialChannel {
   readonly wrapSpawn: (spawn: SpawnFn) => SpawnFn;
 }
 
+interface Endpoint {
+  /** What the helper receives: the pipe's random name on Windows, the socket path elsewhere. */
+  readonly argument: string;
+  readonly listenPath: string;
+}
+
+function createEndpoint(): Endpoint {
+  const name = randomBytes(16).toString("base64url");
+  if (process.platform === "win32")
+    return { argument: name, listenPath: WINDOWS_PIPE_PREFIX + name };
+  // The socket file only exists while the server listens. Connecting needs write permission on it,
+  // which the umask withholds from other accounts; the nonce covers the rest.
+  const listenPath = join(tmpdir(), `keiko-git-${name}.sock`);
+  return { argument: listenPath, listenPath };
+}
+
 function shellQuote(argument: string): string {
   return "'" + argument.replaceAll("'", String.raw`'\''`) + "'";
 }
 
-function helperCommand(): string {
+function helperCommand(endpoint: string, nonce: string): string {
   const executable =
     process.platform === "win32" ? process.execPath.replaceAll("\\", "/") : process.execPath;
-  return `!exec ${shellQuote(executable)} -e ${shellQuote(HELPER)} --`;
+  return `!exec ${shellQuote(executable)} -e ${shellQuote(HELPER)} -- ${shellQuote(endpoint)} ${nonce}`;
 }
 
 function targetMatches(context: string, target: URL): boolean {
@@ -91,40 +118,70 @@ function credentialReply(options: ChannelOptions, context: string): string {
   return `username=x-access-token\npassword=${token}\n\n`;
 }
 
-function serve(channel: Duplex, options: ChannelOptions): void {
+function nonceMatches(received: string, nonce: string): boolean {
+  const left = Buffer.from(received, "utf8");
+  const right = Buffer.from(nonce, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function serve(socket: Socket, options: ChannelOptions, nonce: string): void {
   let pending = "";
   const consume = (chunk: string): void => {
     pending += chunk;
     if (Buffer.byteLength(pending) > MAX_CONTEXT_BYTES) {
-      channel.off("data", consume);
+      socket.off("data", consume);
       options.record("target-refused");
-      channel.end();
+      socket.end();
       return;
     }
     const end = pending.indexOf("\n\n");
     if (end === -1) return;
-    channel.off("data", consume);
-    channel.end(credentialReply(options, pending.slice(0, end)));
+    socket.off("data", consume);
+    const message = pending.slice(0, end);
     pending = "";
+    const lineEnd = message.indexOf("\n");
+    if (lineEnd === -1 || !nonceMatches(message.slice(0, lineEnd), nonce)) {
+      options.record("target-refused");
+      socket.end();
+      return;
+    }
+    socket.end(credentialReply(options, message.slice(lineEnd + 1)));
   };
-  channel.setEncoding("utf8");
-  channel.on("data", consume);
-  channel.on("error", (): void => {
-    channel.destroy();
+  socket.setEncoding("utf8");
+  socket.on("data", consume);
+  socket.on("error", (): void => {
+    socket.destroy();
   });
 }
 
-/** Git and its credential helper alone inherit the other end of this one-use channel. */
+function listen(endpoint: Endpoint, options: ChannelOptions, nonce: string): Server {
+  // Exactly one connection is served; the server stops accepting as soon as it arrives, so a
+  // second `get`, or any other local process, finds nothing to connect to.
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    server.close();
+    serve(socket, options, nonce);
+  });
+  server.maxConnections = 1;
+  server.on("error", (): void => {
+    server.close();
+  });
+  server.listen(endpoint.listenPath);
+  return server;
+}
+
+/** Git's credential helper alone reaches this one-use channel, for exactly one connection. */
 export function createGitHubPushCredentialChannel(
   options: ChannelOptions,
 ): GitHubPushCredentialChannel {
+  const nonce = randomBytes(32).toString("hex");
+  const endpoint = createEndpoint();
   let attached = false;
   return {
     configArgs: [
       "-c",
       "credential.helper=",
       "-c",
-      `credential.helper=${helperCommand()}`,
+      `credential.helper=${helperCommand(endpoint.argument, nonce)}`,
       "-c",
       "credential.interactive=false",
       "-c",
@@ -135,21 +192,23 @@ export function createGitHubPushCredentialChannel(
     wrapSpawn:
       (spawn: SpawnFn): SpawnFn =>
       (command, args, settings) => {
-        if (attached || !options.current() || settings.stdio !== undefined) {
+        if (attached || !options.current()) {
           throw new Error("GitHub push credential channel unavailable");
         }
         attached = true;
-        const child = spawn(command, args, {
-          ...settings,
-          stdio: ["pipe", "pipe", "pipe", "pipe"],
-        });
-        const channel = child.stdio[PRIVATE_CHANNEL_FD];
-        if (!(channel instanceof Duplex)) {
-          child.kill();
-          throw new Error("GitHub push credential channel unavailable");
+        const server = listen(endpoint, options, nonce);
+        const release = (): void => {
+          server.close();
+        };
+        try {
+          const child = spawn(command, args, settings);
+          child.once("close", release);
+          child.once("error", release);
+          return child;
+        } catch (error) {
+          release();
+          throw error;
         }
-        serve(channel, options);
-        return child;
       },
   };
 }

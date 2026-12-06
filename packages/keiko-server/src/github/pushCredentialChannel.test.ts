@@ -59,7 +59,7 @@ async function gitCredential(
 }
 
 describe("private GitHub push credential channel", () => {
-  it("releases the credential through Git's inherited channel exactly once", async () => {
+  it("releases the credential to Git's helper exactly once", async () => {
     const { channel, outcome, resolve } = fixture();
     const result = await gitCredential(channel, gitContext);
     expect(result.status).toBe(0);
@@ -116,6 +116,60 @@ describe("private GitHub push credential channel", () => {
     expect(result.status).not.toBe(0);
     expect(result.output).toBe("");
     expect(outcome).toHaveBeenCalledExactlyOnceWith("storage-unavailable");
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("serves one connection with the nonce and nothing to a second or a wrong one", async () => {
+    const { channel, outcome, resolve } = fixture();
+    const helper = channel.configArgs.find((value) => value.startsWith("credential.helper=!"));
+    const match = / -- '([^']+)' ([0-9a-f]{64})$/u.exec(helper ?? "");
+    expect(match).not.toBeNull();
+    const [, endpoint = "", nonce = ""] = match ?? [];
+    const path =
+      process.platform === "win32" ? String.raw`\\.\pipe\keiko-git-` + endpoint : endpoint;
+    const probe = [
+      'const { connect } = require("node:net");',
+      "const [, path, nonce, context] = process.argv;",
+      "const ask = (prefix) => new Promise((done) => {",
+      '  let reply = "";',
+      "  const socket = connect(path);",
+      '  socket.setEncoding("utf8");',
+      '  socket.on("data", (chunk) => { reply += chunk; });',
+      '  socket.on("end", () => done(reply));',
+      '  socket.on("error", () => done("unreachable"));',
+      String.raw`  socket.end(prefix + "\n" + context);`,
+      "});",
+      "(async () => {",
+      '  const first = await ask("0".repeat(64));',
+      "  const second = await ask(nonce);",
+      "  process.stdout.write(JSON.stringify({ first, second }));",
+      "})();",
+    ].join(" ");
+    const child = channel.wrapSpawn(controlledGit)(
+      process.execPath,
+      ["-e", probe, path, nonce, gitContext],
+      {
+        cwd: process.cwd(),
+        env: { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "" },
+        shell: false,
+        detached: false,
+        windowsHide: true,
+      },
+    );
+    let output = "";
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      output += chunk;
+    });
+    let errors = "";
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      errors += chunk;
+    });
+    await once(child, "close");
+    expect(errors).toBe("");
+    const { first, second } = JSON.parse(output) as { first: string; second: string };
+    expect(first).toBe("");
+    expect(second).toBe("unreachable");
+    expect(outcome).toHaveBeenCalledExactlyOnceWith("target-refused");
     expect(resolve).not.toHaveBeenCalled();
   });
 });

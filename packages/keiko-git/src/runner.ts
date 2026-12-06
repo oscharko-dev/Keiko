@@ -859,16 +859,19 @@ async function runFilterNeutralized(
   ])(args, read);
 }
 
-/** Integrate Git data already fetched by the connector. Never use host credential configuration. */
+/**
+ * Integrate Git data already fetched by the connector. The import reads a local scratch repository
+ * only (`file` protocol) and never any credential helper, but otherwise runs with the person's own
+ * Git configuration, exactly like their ordinary pull: line endings and checkout filters convert the
+ * files the same way.
+ */
 export const gitFileOnlySyncRunner: GitProcessRunner = async (args, options) => {
   const command = gitSubcommand(args);
   if (command !== "fetch" && command !== "pull")
     return refusedOptionResult(command ?? "sync", "config-override");
   if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
-  const env = (): NodeJS.ProcessEnv => ({ ...gitEnv(), GIT_ALLOW_PROTOCOL: "file" });
-  return command === "fetch"
-    ? await createGitProcessRunnerWithFixedArgs(env, NETWORK_CONFIG_ARGS)(args, options)
-    : await runWithEffectiveLineEndings(() => process.env, args, options, env, NETWORK_CONFIG_ARGS);
+  const env = { ...networkGitEnv(), GIT_ALLOW_PROTOCOL: "file" };
+  return await createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS)(args, options);
 };
 
 const CREDENTIAL_LISTING_EXIT_CODES: ReadonlySet<number | null> = new Set([0, 1]);
