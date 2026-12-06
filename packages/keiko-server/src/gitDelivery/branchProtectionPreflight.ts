@@ -7,6 +7,7 @@ import {
   readGitRemoteUrl,
   readNodeGitBranchProtection,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { githubWorkspaceRepository } from "../github/workspaceRemote.js";
 
 export type GitDeliverySignatureRequirement = "required" | "not-required" | "unavailable";
 
@@ -22,55 +23,8 @@ export type GitDeliveryBranchProtectionReader = (
   branchName: string,
 ) => Promise<GitDeliveryBranchProtectionPreflight>;
 
-function validRepositorySegment(value: string): boolean {
-  return value !== "." && value !== ".." && /^[A-Za-z0-9_.-]+$/u.test(value);
-}
-
-function stripBoundarySlashes(path: string): string {
-  let start = 0;
-  let end = path.length;
-  while (start < end && path.codePointAt(start) === 47) start += 1;
-  while (end > start && path.codePointAt(end - 1) === 47) end -= 1;
-  return path.slice(start, end);
-}
-
-function ownerAndRepoFromPath(path: string): string | undefined {
-  const trimmed = stripBoundarySlashes(path);
-  const parts = trimmed.split("/");
-  if (parts.length !== 2) return undefined;
-  const owner = parts[0];
-  const rawRepo = parts[1];
-  if (owner === undefined || rawRepo === undefined) return undefined;
-  const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
-  return validRepositorySegment(owner) && validRepositorySegment(repo)
-    ? `${owner}/${repo}`
-    : undefined;
-}
-
-// `runCommand` replaces the value of every non-allowlisted env var with `[REDACTED]` before output
-// leaves the spawn boundary. `readGitRemoteUrl` runs under the identity lane so the account names
-// no longer corrupt this payload, but the scrub set is wider than that lane: any other
-// non-allowlisted value appearing inside the owner or repository name is still replaced. Deriving an
-// operand from such a string would silently address a different repository than the checkout's own.
-// No separate marker check is needed to refuse it — `validRepositorySegment` above already rejects
-// the marker's brackets, which are not legal in a GitHub owner or repository segment. The cases in
-// `branchProtectionPreflight.test.ts` pin that, so the refusal cannot be lost by loosening the
-// segment rule without a failing test.
 export function githubOwnerAndRepoFromRemoteUrl(remoteUrl: string): string | undefined {
-  const scpPrefix = "git@github.com:";
-  if (remoteUrl.startsWith(scpPrefix)) {
-    return ownerAndRepoFromPath(remoteUrl.slice(scpPrefix.length));
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(remoteUrl);
-  } catch {
-    return undefined;
-  }
-  if (parsed.hostname.toLowerCase() !== "github.com") return undefined;
-  if (!new Set(["https:", "ssh:", "git:"]).has(parsed.protocol)) return undefined;
-  if (parsed.search.length > 0 || parsed.hash.length > 0) return undefined;
-  return ownerAndRepoFromPath(parsed.pathname);
+  return githubWorkspaceRepository(remoteUrl, "https://github.com");
 }
 
 // Builds the branch-protection reader with the caller's own runCommand termination-evidence
