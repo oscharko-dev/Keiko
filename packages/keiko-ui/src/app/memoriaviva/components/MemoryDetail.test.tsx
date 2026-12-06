@@ -13,7 +13,12 @@ import {
 } from "@/lib/client-diagnostics";
 import { MemoryDetail } from "./MemoryDetail";
 import { deferred } from "./__tests__/test-support";
-import { deleteMemory, editMemory, type MemoryDetailResponse } from "@/lib/memory-api";
+import {
+  correctMemory,
+  deleteMemory,
+  editMemory,
+  type MemoryDetailResponse,
+} from "@/lib/memory-api";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import type { MemoryRecord, MemoryId } from "@oscharko-dev/keiko-contracts";
 
@@ -49,8 +54,19 @@ vi.mock("next/link", () => ({
 // module boundary so tests stay fast and focused on MemoryDetail behaviour.
 // ---------------------------------------------------------------------------
 
+const memoryActions = vi.hoisted(() => ({
+  onRecordChange: undefined as ((updated: MemoryRecord | null) => void) | undefined,
+}));
+
 vi.mock("./MemoryActions", () => ({
-  MemoryActions: () => <div data-testid="memory-actions" />,
+  MemoryActions: ({
+    onRecordChange,
+  }: {
+    onRecordChange: (updated: MemoryRecord | null) => void;
+  }) => {
+    memoryActions.onRecordChange = onRecordChange;
+    return <div data-testid="memory-actions" />;
+  },
 }));
 
 // ---------------------------------------------------------------------------
@@ -222,6 +238,31 @@ describe("MemoryDetail — live vault state", () => {
     expect(screen.getByText(edited.body)).toBeInTheDocument();
     expect(screen.queryByText(original.body)).not.toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a saved correction when the read of the corrected entry settles before the render", async () => {
+    const original = makeRecord({ body: "Before the correction" });
+    const successor = makeRecord({ id: makeMemoryId("mem-002"), body: "After the correction" });
+    const stale = deferred<MemoryDetailResponse>();
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ memory: original })
+      .mockReturnValueOnce(stale.promise);
+    render(<MemoryDetail id={original.id} fetchMemoryImpl={load} />);
+    expect(await screen.findByText(original.body)).toBeInTheDocument();
+
+    await act(async () => {
+      // correctMemory announces the edit of the old entry before the dialog hands over the
+      // successor, so a read of the old entry is already in flight when the successor arrives.
+      const saved = await correctMemory(original.id, { body: successor.body }, async () => ({
+        correction: successor,
+      }));
+      memoryActions.onRecordChange?.(saved.memory);
+      stale.resolve({ memory: original });
+    });
+
+    expect(screen.getByText(successor.body)).toBeInTheDocument();
+    expect(screen.queryByText(original.body)).not.toBeInTheDocument();
   });
 
   it("does not restore a confirmed deletion when a prior detail read settles", async () => {
