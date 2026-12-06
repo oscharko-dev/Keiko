@@ -22,6 +22,7 @@ import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contr
 import {
   classifyFailure,
   optionsWithDefaults,
+  gitHttpReadHandler,
   gitHttpReadRequest,
   type GitReadRequest,
   selectedRootPathspecArgs,
@@ -463,13 +464,7 @@ async function computeGitSummary(
 
 // --- remotes route ----------------------------------------------------------
 
-export function handleGitRemotes(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  rawOptions?: GitRouteOptions,
-): Promise<RouteResult> {
-  return readGitRemotes(gitHttpReadRequest(ctx, deps), deps, rawOptions);
-}
+export const handleGitRemotes = gitHttpReadHandler(readGitRemotes);
 
 export async function readGitRemotes(
   ctx: GitReadRequest,
@@ -825,13 +820,7 @@ async function readHistoryPage(
   return { kind: "page", entries: first.entries, cut: true };
 }
 
-export function handleGitHistory(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  rawOptions?: GitRouteOptions,
-): Promise<RouteResult> {
-  return readGitHistory(gitHttpReadRequest(ctx, deps), deps, rawOptions);
-}
+export const handleGitHistory = gitHttpReadHandler(readGitHistory);
 
 export async function readGitHistory(
   ctx: GitReadRequest,

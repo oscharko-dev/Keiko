@@ -466,6 +466,17 @@ export function gitHttpReadRequest(ctx: RouteContext, deps: UiHandlerDeps): GitR
   };
 }
 
+export function gitHttpReadHandler(
+  read: (
+    ctx: GitReadRequest,
+    deps: UiHandlerDeps,
+    options?: GitRouteOptions,
+  ) => Promise<RouteResult>,
+): (ctx: RouteContext, deps: UiHandlerDeps, options?: GitRouteOptions) => Promise<RouteResult> {
+  return (ctx, deps, options): Promise<RouteResult> =>
+    read(gitHttpReadRequest(ctx, deps), deps, options);
+}
+
 const WHITESPACE = /\s/u;
 
 // Strips a trailing whitespace-run-then-`[...]` tracking annotation (e.g. " [ahead 1]") by
@@ -886,13 +897,7 @@ async function readUnbornBranch(
   return name.length > 0 && isSafeGitRefName(name) ? name : undefined;
 }
 
-export function handleGitBranches(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  rawOptions?: GitRouteOptions,
-): Promise<RouteResult> {
-  return readGitBranches(gitHttpReadRequest(ctx, deps), deps, rawOptions);
-}
+export const handleGitBranches = gitHttpReadHandler(readGitBranches);
 
 function listGitBranches(
   repo: RepositoryContext,
@@ -1350,13 +1355,7 @@ async function runDiff(
   return runUntrackedDiff(repo, options, relativePath, path, result, maxBytes);
 }
 
-export function handleGitStatus(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  rawOptions?: GitRouteOptions,
-): Promise<RouteResult> {
-  return readGitStatus(gitHttpReadRequest(ctx, deps), deps, rawOptions);
-}
+export const handleGitStatus = gitHttpReadHandler(readGitStatus);
 
 // eslint-disable-next-line max-lines-per-function
 export async function readGitStatus(
@@ -1516,13 +1515,7 @@ function diffViewLog(
   return { sink, correlationId: ctx.correlationId };
 }
 
-export function handleGitDiff(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  rawOptions?: GitRouteOptions,
-): Promise<RouteResult> {
-  return readGitDiff(gitHttpReadRequest(ctx, deps), deps, rawOptions);
-}
+export const handleGitDiff = gitHttpReadHandler(readGitDiff);
 
 // eslint-disable-next-line max-lines-per-function
 export async function readGitDiff(
@@ -1887,13 +1880,7 @@ function blameBody(
   };
 }
 
-export function handleGitBlame(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  rawOptions?: GitRouteOptions,
-): Promise<RouteResult> {
-  return readGitBlame(gitHttpReadRequest(ctx, deps), deps, rawOptions);
-}
+export const handleGitBlame = gitHttpReadHandler(readGitBlame);
 
 export async function readGitBlame(
   ctx: GitReadRequest,
