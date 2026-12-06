@@ -106,33 +106,37 @@ function normalizeSeams(
   // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
   // its own failure without any of the four call sites below opting in. Same helper the read-only
   // git routes use; this is not a second logging mechanism (AGENTS.md §5).
+  const sink = seams.activityLog ?? processServerLogSink();
   const observe = (runner: GitProcessRunner): GitProcessRunner =>
-    observedGitRunner(runner, seams.activityLog ?? processServerLogSink(), seams.correlationId);
+    observedGitRunner(runner, sink, seams.correlationId);
+  const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
+  const fallback = observe(defaultGitNetworkProcessRunner);
+  const networkRunner: GitProcessRunner = (args, options) => {
+    const networkOptions = {
+      ...options,
+      abortSignal: seams.abortSignal,
+      githubCredentialWebUrls: syncGitHubWebUrls(seams),
+      beforeNetworkDispatch,
+    };
+    return seams.githubNativeSync === undefined || preview === undefined
+      ? fallback(args, networkOptions)
+      : runGitHubNativeSync(seams.githubNativeSync, {
+          args,
+          options: networkOptions,
+          preview,
+          read: readRunner,
+          fallback,
+          activityLog: sink,
+          correlationId: seams.correlationId,
+        });
+  };
   return {
-    readRunner: observe(seams.runner ?? defaultGitProcessRunner),
-    networkRunner: observe(
-      seams.runner ??
-        ((args, options): ReturnType<GitProcessRunner> => {
-          const networkOptions = {
-            ...options,
-            abortSignal: seams.abortSignal,
-            githubCredentialWebUrls: syncGitHubWebUrls(seams),
-            beforeNetworkDispatch,
-          };
-          return seams.githubNativeSync === undefined || preview === undefined
-            ? defaultGitNetworkProcessRunner(args, networkOptions)
-            : runGitHubNativeSync(seams.githubNativeSync, {
-                args,
-                options: networkOptions,
-                preview,
-                correlationId: seams.correlationId,
-              });
-        }),
-    ),
+    readRunner,
+    networkRunner: seams.runner === undefined ? networkRunner : observe(seams.runner),
     maxBytes: seams.maxBytes ?? DEFAULT_SYNC_MAX_BYTES,
     timeoutMs: seams.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS,
     statusLog: {
-      sink: seams.activityLog ?? processServerLogSink(),
+      sink,
       correlationId: seams.correlationId,
     },
   };

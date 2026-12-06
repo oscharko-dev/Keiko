@@ -13,7 +13,10 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { observedGitRunner } from "../gitProcessActivity.js";
 import type { GitHubPushCredentialChannel } from "../github/pushCredentialChannel.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 interface GitHubNativeFetchOptions {
   readonly remoteAlias: string;
@@ -21,6 +24,8 @@ interface GitHubNativeFetchOptions {
   readonly credential: GitHubPushCredentialChannel;
   readonly fetchIsCurrent: () => boolean;
   readonly importIsCurrent: () => Promise<boolean>;
+  readonly activityLog?: ServerLogSink | undefined;
+  readonly correlationId?: string | undefined;
 }
 
 const QUIET_PRIVATE_CONFIG = [
@@ -32,15 +37,23 @@ const QUIET_PRIVATE_CONFIG = [
   "fetch.recurseSubmodules=false",
 ] as const;
 
-function nativeFetchRunner(credential: GitHubPushCredentialChannel): GitProcessRunner {
+function nativeFetchRunner({
+  credential,
+  activityLog,
+  correlationId,
+}: GitHubNativeFetchOptions): GitProcessRunner {
   const spawn = credential.wrapSpawn(nodeSpawnFn);
-  return createGitConnectorFetchRunner(credential.configArgs, (command, args, cwd, environment) => {
-    const env: Record<string, string> = {};
-    for (const [name, value] of Object.entries(environment)) {
-      if (value !== undefined) env[name] = value;
-    }
-    return spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: false });
-  });
+  return observedGitRunner(
+    createGitConnectorFetchRunner(credential.configArgs, (command, args, cwd, environment) => {
+      const env: Record<string, string> = {};
+      for (const [name, value] of Object.entries(environment)) {
+        if (value !== undefined) env[name] = value;
+      }
+      return spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: false });
+    }),
+    activityLog ?? processServerLogSink(),
+    correlationId,
+  );
 }
 
 function cancelled(): GitProcessResult {
@@ -73,18 +86,23 @@ function localSourceArgs(remoteAlias: string, privateDirectory: string): readonl
 async function fetchPrivately(
   directory: string,
   options: GitProcessOptions,
-  { remoteUrl, credential, fetchIsCurrent }: GitHubNativeFetchOptions,
+  scope: GitHubNativeFetchOptions,
 ): Promise<GitProcessResult> {
   const started = performance.now();
-  const initialization = await createGitProcessRunner(gitEnv)(
+  const initialize = observedGitRunner(
+    createGitProcessRunner(gitEnv),
+    scope.activityLog ?? processServerLogSink(),
+    scope.correlationId,
+  );
+  const initialization = await initialize(
     [...GIT_BASE_ARGS, "init", "--bare", "--template=", "--initial-branch=main", "--quiet"],
     { ...options, cwd: directory },
   );
   if (initialization.exitCode !== 0 || initialization.truncated) return initialization;
   const timeoutMs = timeRemaining(options.timeoutMs, started);
   if (timeoutMs === 0) return timedOut();
-  if (!fetchIsCurrent()) return cancelled();
-  const result = await nativeFetchRunner(credential)(
+  if (!scope.fetchIsCurrent()) return cancelled();
+  return await nativeFetchRunner(scope)(
     [
       ...GIT_BASE_ARGS,
       ...QUIET_PRIVATE_CONFIG,
@@ -94,16 +112,20 @@ async function fetchPrivately(
       "--no-tags",
       "--no-write-fetch-head",
       "--",
-      remoteUrl,
+      scope.remoteUrl,
       "+refs/heads/*:refs/heads/*",
     ],
     { ...options, timeoutMs, cwd: directory },
   );
-  return result;
 }
 
 /** Use the connector credential only in a fresh bare repository over the verified HTTPS URL. */
 export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitProcessRunner {
+  const importFetched = observedGitRunner(
+    gitFileOnlySyncRunner,
+    options.activityLog ?? processServerLogSink(),
+    options.correlationId,
+  );
   return async (args, invocation) => {
     const started = performance.now();
     const directory = await mkdtemp(join(tmpdir(), "keiko-github-fetch-"));
@@ -113,7 +135,7 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
       if (!(await options.importIsCurrent())) return cancelled();
       const timeoutMs = timeRemaining(invocation.timeoutMs, started);
       if (timeoutMs === 0) return timedOut();
-      return await gitFileOnlySyncRunner(
+      return await importFetched(
         [...QUIET_PRIVATE_CONFIG, ...localSourceArgs(options.remoteAlias, directory), ...args],
         { ...invocation, timeoutMs, beforeNetworkDispatch: options.fetchIsCurrent },
       );

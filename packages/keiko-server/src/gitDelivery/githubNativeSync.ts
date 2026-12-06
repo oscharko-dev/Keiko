@@ -2,11 +2,11 @@ import type { GitSyncPreview } from "@oscharko-dev/keiko-contracts";
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
   GIT_BASE_ARGS,
-  defaultGitNetworkProcessRunner,
-  defaultGitProcessRunner,
   type GitProcessOptions,
   type GitProcessResult,
+  type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { bindGitHubWorkspaceRemote } from "../github/workspaceBinding.js";
@@ -26,6 +26,9 @@ interface SyncInvocation {
   readonly options: GitProcessOptions;
   readonly args: readonly string[];
   readonly preview: GitSyncPreview;
+  readonly read: GitProcessRunner;
+  readonly fallback: GitProcessRunner;
+  readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
 }
 
@@ -41,23 +44,28 @@ function addressedToGitHub(
 
 async function localRead(
   args: readonly string[],
-  options: GitProcessOptions,
+  { options, read }: SyncInvocation,
 ): Promise<string | undefined> {
-  const result = await defaultGitProcessRunner([...GIT_BASE_ARGS, "-C", options.cwd, ...args], {
+  const result = await read([...GIT_BASE_ARGS, "-C", options.cwd, ...args], {
     ...options,
     timeoutMs: Math.min(options.timeoutMs, 5000),
     maxBytes: 16_384,
+    expectedExitCodes: [0, 1],
   });
   return result.exitCode === 0 && !result.truncated ? result.stdout : undefined;
 }
 
-async function syncAlias({ options, preview }: SyncInvocation): Promise<string | undefined> {
+async function syncAlias(invocation: SyncInvocation): Promise<string | undefined> {
+  const { preview } = invocation;
   if (preview.remote !== undefined) return preview.remote;
   if (preview.branch !== undefined && isSafeGitRefName(preview.branch)) {
-    const config = await localRead(["config", "--get", `branch.${preview.branch}.remote`], options);
+    const config = await localRead(
+      ["config", "--get", `branch.${preview.branch}.remote`],
+      invocation,
+    );
     if (config !== undefined) return config.trim();
   }
-  const remotes = (await localRead(["remote"], options))?.trim().split(/\r?\n/u);
+  const remotes = (await localRead(["remote"], invocation))?.trim().split(/\r?\n/u);
   return remotes?.length === 1 ? remotes[0] : "origin";
 }
 
@@ -66,7 +74,7 @@ async function fetchTarget(
 ): Promise<{ readonly alias: string; readonly url: string } | undefined> {
   const alias = await syncAlias(invocation);
   if (alias === undefined || !isSafeGitRefName(alias) || alias === ".") return undefined;
-  const listing = await localRead(["remote", "get-url", "--", alias], invocation.options);
+  const listing = await localRead(["remote", "get-url", "--", alias], invocation);
   const url = listing?.trim();
   return url === undefined || url === "" || /[\r\n]/u.test(url) ? undefined : { alias, url };
 }
@@ -89,11 +97,11 @@ function directHttps(url: string): boolean {
 }
 
 async function samePullBranch(invocation: SyncInvocation): Promise<boolean> {
-  const { preview, options } = invocation;
+  const { preview } = invocation;
   if (preview.operation !== "pull") return true;
   const [branch, upstream] = await Promise.all([
-    localRead(["symbolic-ref", "--quiet", "--short", "HEAD"], options),
-    localRead(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], options),
+    localRead(["symbolic-ref", "--quiet", "--short", "HEAD"], invocation),
+    localRead(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], invocation),
   ]);
   return branch?.trim() === preview.branch && upstream?.trim() === preview.upstream?.ref;
 }
@@ -135,6 +143,8 @@ async function scopedFetch(
     remoteUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
     credential,
     fetchIsCurrent: current,
+    activityLog: invocation.activityLog,
+    correlationId,
     importIsCurrent: async () => {
       const live = await fetchTarget(invocation);
       return (
@@ -151,9 +161,8 @@ async function dispatchSync(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
 ): Promise<GitProcessResult> {
-  const { args, options } = invocation;
-  if (options.githubCredentialWebUrls === null)
-    return defaultGitNetworkProcessRunner(args, options);
+  const { args, options, fallback } = invocation;
+  if (options.githubCredentialWebUrls === null) return fallback(args, options);
   const target = await fetchTarget(invocation);
   const host = target === undefined ? undefined : classifyWorkspaceRemoteHost(target.url);
   const github = addressedToGitHub(host, options.githubCredentialWebUrls);
@@ -162,7 +171,7 @@ async function dispatchSync(
     const result = await scopedFetch(deps, invocation, target);
     if (result !== undefined) return result;
   }
-  return defaultGitNetworkProcessRunner(args, {
+  return fallback(args, {
     ...options,
     withoutCredentialHelpers: github || host?.kind === "unrecognized",
   });
