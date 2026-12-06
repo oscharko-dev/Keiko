@@ -1141,10 +1141,11 @@ native `git status` and ref reads agreed with the status and branch results. The
 SHA-256 is `213f84392acd22f87a0268fa468e8931f10ddb7d2b8938e540a409e5d901cf7d`.
 GitHub lab receipts and the write walks remain pending.
 
-### GitHub lab preflight and interrupted Workbench walk
+### GitHub lab preflight and Workbench transport checks
 
-On 2026-12-06, preflight verified two lab roles and eleven fixtures. On `6b4d7c2fa`,
-the ordinary Workbench in Ask for approval presented a push decision before dispatch.
+On 2026-12-06, preflight verified two lab roles and eleven fixtures. A deterministic model
+fixture drove the ordinary Workbench on `6b4d7c2fa` against GitHub.com. In Ask for approval,
+the Workbench presented a push decision before dispatch.
 After approval, GitHub's independent read matched the committed head and showed the base
 was unchanged. The body-free readback receipt SHA-256 is
 `184c7352d97591b44dde50948a50abd31281155176b5825ae53cc48ac7b231c8`. The walk is incomplete.
@@ -1163,13 +1164,15 @@ creation. The Full access run required no personal confirmation for either effec
 | Supervised workspace |                  4 | `0c4b15635cd1033e32387552016c1ca1d9ca527af5476e85a0b5dd2abd7f7059` |
 | Full access          |                  0 | `fc0f9e7b1652626e8be9919dc6cc1bcc0deef633d944a1ced16b5f6a0a346f58` |
 
-The subsequent description, mark-ready and merge steps remain incomplete.
+The description, mark-ready and merge steps remain incomplete. The formal walk with a verified
+model remains pending.
 
 ### Native HTTPS transport on macOS
 
 On 2026-12-06, native Git on macOS arm64 pushed to an HTTPS loopback fixture and separately
-fetched and fast-forwarded a connected checkout through private fetch grants. Separate Git reads
+fetched and fast-forwarded a connected checkout using the connection token through a one-use
+fetch-only channel. Separate Git reads
 matched the remote ref, tracking ref and checked-out HEAD. A revoked import preserved the local
 tracking ref. Each authenticated command redeemed one grant. The body-free receipt SHA-256 is
-`7a536b76b60ddb48a03a5ddb141449e8900515ae162e5c3c58c59d69221f3590`. Windows and the ordinary
-GitHub lab walks in the requested access modes remain pending.
+`7a536b76b60ddb48a03a5ddb141449e8900515ae162e5c3c58c59d69221f3590`. Windows qualification and the
+verified-model walks in the requested access modes remain pending.
