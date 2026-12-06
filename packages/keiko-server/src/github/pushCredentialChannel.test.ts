@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { spawn as spawnProcess } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { connect } from "node:net";
 import { dirname } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -219,6 +220,34 @@ describe("private GitHub push credential channel", () => {
     expect(first).toBe("");
     expect(second).toBe("unreachable");
     expect(outcome).toHaveBeenCalledExactlyOnceWith("channel-refused");
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("closes a connection that never asks once Git has ended", async () => {
+    const { channel, resolve } = fixture();
+    const path = listenPath(helperEndpoint(channel));
+    const child = channel.wrapSpawn(controlledGit)(
+      process.execPath,
+      ["-e", 'process.stdin.resume(); process.stdin.on("end", () => process.exit(0));'],
+      childSettings,
+    );
+    const socket = connect(path);
+    await once(socket, "connect");
+    const closed = once(socket, "close");
+    child.stdin?.end();
+    await once(child, "close");
+    let timer: NodeJS.Timeout | undefined;
+    const stuck = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("The channel kept a connection open after Git ended"));
+      }, 3000);
+    });
+    try {
+      await Promise.race([closed, stuck]);
+    } finally {
+      clearTimeout(timer);
+      socket.destroy();
+    }
     expect(resolve).not.toHaveBeenCalled();
   });
 });

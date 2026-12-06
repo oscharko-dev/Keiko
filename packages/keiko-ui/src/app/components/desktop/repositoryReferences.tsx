@@ -294,6 +294,12 @@ const ADJACENT_REFERENCE_DUPLICATE_PATTERN = new RegExp(
   "giu",
 );
 const SOURCE_LABEL_PATTERN = new RegExp(SOURCE_LABEL_FRAGMENT, "giu");
+// A grounded answer sometimes cites one of the connected folder's tools by name, as `[git_write]`,
+// `[git_read:history]` or `[[git-read:summary]]`, the way it echoes a source label: transport
+// metadata, never a reference the person can open (#4615). Only those tool names match, and never
+// as link text, so `[git-flow]` or `[github-actions](…)` stay as written.
+const TOOL_LABEL_PATTERN =
+  /\[\[?(?:folder[_-]files|git[_-](?:read|write))(?:[_-]tool)?(?::[a-z0-9][\w.-]{0,47})?\]\]?(?![\](])/giu;
 
 const KNOWN_REPOSITORY_EXTENSIONS = new Set([
   "astro",
@@ -433,6 +439,7 @@ function stripEvidenceSourceLabel(raw: string): string {
 function sanitizeEvidenceProse(source: string): string {
   return tidyEvidenceText(
     source
+      .replace(TOOL_LABEL_PATTERN, "")
       .replace(
         BRACKETED_REFERENCE_DUPLICATE_PATTERN,
         (raw: string, first: string, second: string) =>

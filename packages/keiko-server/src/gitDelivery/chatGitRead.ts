@@ -319,7 +319,8 @@ async function observeAdmitted(
     activityLog: deps.activityLog,
     abortSignal: signal,
     timeoutMs: MAX_DURATION_MS,
-    maxStatusBytes: 16_000,
+    // Git's own output keeps the routes' bound: a branch or remote list longer than one answer is
+    // shortened by the answer's projection, not ended as unavailable when Git is stopped mid-list.
     maxDiffBytes: 16_000,
     maxChanges: 200,
   });
@@ -348,7 +349,7 @@ function statusChangeVisible(value: unknown): boolean {
   );
 }
 
-function filterStatus(body: Readonly<Record<string, unknown>>): unknown {
+function filterStatus(body: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
   const changes = Array.isArray(body.changes) ? body.changes.filter(statusChangeVisible) : [];
   const directories = Array.isArray(body.untrackedDirectories)
     ? body.untrackedDirectories.filter(statusPathVisible)
@@ -363,16 +364,25 @@ function filterStatus(body: Readonly<Record<string, unknown>>): unknown {
   };
 }
 
-function withinHistoryLimit(body: Readonly<Record<string, unknown>>, encoded: string): string {
-  if (!Array.isArray(body.entries)) return encoded;
-  let length = body.entries.length;
+// The list a view answers with; diff, blame and summary have none.
+const LIST_KEYS: Partial<Record<View, string>> = {
+  status: "changes",
+  branches: "branches",
+  remotes: "remotes",
+  history: "entries",
+};
+
+// A list too long for one answer is shortened and marked truncated instead of refused whole, so the
+// model still sees its first entries and knows there are more.
+function withinLimit(view: View, body: Readonly<Record<string, unknown>>): string {
+  let encoded = JSON.stringify(body);
+  const key = LIST_KEYS[view];
+  const list = key === undefined ? undefined : body[key];
+  if (key === undefined || !Array.isArray(list)) return encoded;
+  let length = list.length;
   while (length > 1 && Buffer.byteLength(encoded, "utf8") > MAX_BYTES) {
     length = Math.floor(length / 2);
-    encoded = JSON.stringify({
-      ...body,
-      entries: body.entries.slice(0, length),
-      truncated: true,
-    });
+    encoded = JSON.stringify({ ...body, [key]: list.slice(0, length), truncated: true });
   }
   return encoded;
 }
@@ -383,8 +393,7 @@ function readBodyProjection(
 ): { readonly payload: CatalogJsonObject; readonly byteCount: number } | undefined {
   const body = jsonObject(value);
   if (body === undefined) return undefined;
-  const serialized = JSON.stringify(view === "status" ? filterStatus(body) : body);
-  const encoded = view === "history" ? withinHistoryLimit(body, serialized) : serialized;
+  const encoded = withinLimit(view, view === "status" ? filterStatus(body) : body);
   const byteCount = Buffer.byteLength(encoded, "utf8");
   if (byteCount > MAX_BYTES) return undefined;
   const payload = captureCatalogJson(JSON.parse(encoded), MAX_BYTES);

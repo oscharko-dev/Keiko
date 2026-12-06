@@ -37,6 +37,7 @@ import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
+import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import type {
   GitDeliveryBranchProtectionReader,
   GitDeliverySignatureRequirement,
@@ -295,6 +296,20 @@ export function buildGitDeliveryPushPreview(
     policyOutcome: effective.outcome,
     ...(effective.outcome === "blocked" ? { policyBlockReason: effective.blockReason } : {}),
   };
+}
+
+/**
+ * The refusal a governed push would meet before it dispatches — a blocking preflight finding, then
+ * a policy block — or undefined: the preview's verdict, against the same trusted packs.
+ */
+export function governedPublishRefusal(
+  command: GitPushCommand,
+  snapshot: GitWorktreeSnapshot,
+  seams: Pick<GitDeliveryPublishSeams, "policyPacks">,
+): string | undefined {
+  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
+  const preview = buildGitDeliveryPushPreview(command, snapshot, packs);
+  return preview.preflightBlockingCodes[0] ?? preview.policyBlockReason;
 }
 
 // ─── Execute response projection ─────────────────────────────────────────────────────────────────

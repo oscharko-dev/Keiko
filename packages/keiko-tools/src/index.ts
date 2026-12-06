@@ -227,6 +227,7 @@ export {
 export {
   createInMemoryGitMutationJournal,
   gitMutationOutcomeFailureCategory,
+  previewGitMutationRefusal,
   runGitMutation,
   type GitAbortCommand,
   type GitBranchCreateCommand,

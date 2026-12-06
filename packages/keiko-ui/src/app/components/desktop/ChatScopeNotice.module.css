@@ -8,9 +8,10 @@
   max-width: 100%;
 }
 @container (max-width: 480px) {
+  /* The bottom inset keeps the conversation's clipped first line from meeting the pills' edge. */
   .cmpScopeHeader[data-grounded="true"] {
     row-gap: 0;
-    padding-block: 3px 0;
+    padding-block: 3px 4px;
   }
   .cmpScopeHeader[data-grounded="true"] .cmpGrounding {
     row-gap: 0;

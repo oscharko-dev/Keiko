@@ -48,6 +48,10 @@ import { useJiraResultEvidence } from "./jira-result-evidence";
 import { knowledgeToolFailureView } from "./knowledge-tool-failure";
 import { connectedFolderToolOutcomeView } from "./connected-folder-tool-presentation";
 import {
+  connectedGitToolOutcomeView,
+  connectedGitToolState,
+} from "./connected-git-tool-presentation";
+import {
   jiraToolOutcomeView,
   knowledgeToolOutcomeView,
   JIRA_OUTCOME_ITEMS_SHOWN,
@@ -619,7 +623,8 @@ function readableResult(exchange: ChatToolExchange): boolean {
   return (
     isKnownJiraToolAlias(exchange.call.name) ||
     knowledgeToolOutcomeView(exchange) !== undefined ||
-    connectedFolderToolOutcomeView(exchange) !== undefined
+    connectedFolderToolOutcomeView(exchange) !== undefined ||
+    connectedGitToolOutcomeView(exchange) !== undefined
   );
 }
 /** States the progress beside the cards already shows; a card that says only this says nothing. */
@@ -665,6 +670,9 @@ function toolCardHasContent(
   turnState: ChatTurnState | undefined,
 ): boolean {
   if (isGitHubToolExchange(exchange)) return gitHubResultTitle(exchange) !== undefined;
+  // A declined Git change: its decision card already says that nothing changed.
+  if (connectedGitToolState(exchange) === "chat.git.state.notApproved")
+    return exchange.approval === undefined;
   if (batchProgressOf(exchange) !== undefined) return true;
   if (requirementsReadGroups([exchange]).cards.has(exchange.call.id)) return true;
   if (!PROGRESS_ONLY_STATES.has(jiraToolState(exchange, turnState))) return true;

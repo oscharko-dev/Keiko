@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
@@ -192,15 +192,19 @@ function serve(socket: Socket, options: ChannelOptions, nonce: string): void {
   });
 }
 
+// Starts the channel and returns what ends it: no new connection, and the one accepted connection
+// closed, so a peer that connected and never asked holds nothing open once Git has ended.
 function listen(
   endpoint: Endpoint,
   options: ChannelOptions,
   nonce: string,
   child: () => ChildProcess | undefined,
-): Server {
+): () => void {
+  let accepted: Socket | undefined;
   // Exactly one connection is served; the server stops accepting as soon as it arrives, so a
   // second `get`, or any other local process, finds nothing to connect to.
   const server = createServer({ allowHalfOpen: true }, (socket) => {
+    accepted = socket;
     server.close();
     serve(socket, options, nonce);
   });
@@ -213,7 +217,10 @@ function listen(
     child()?.kill();
   });
   server.listen(endpoint.listenPath);
-  return server;
+  return (): void => {
+    server.close();
+    accepted?.destroy();
+  };
 }
 
 function spawnAttached(
@@ -230,9 +237,9 @@ function spawnAttached(
       throw new Error("GitHub push credential channel unavailable", { cause: error });
     }
     let child: ChildProcess | undefined;
-    const server = listen(endpoint, options, nonce, () => child);
+    const close = listen(endpoint, options, nonce, () => child);
     const release = (): void => {
-      server.close();
+      close();
       removeEndpoint(endpoint);
     };
     try {

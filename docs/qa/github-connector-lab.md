@@ -1195,3 +1195,23 @@ matched the remote ref, tracking ref and checked-out HEAD. A revoked import pres
 tracking ref. Each authenticated command redeemed one grant. The body-free receipt SHA-256 is
 `7a536b76b60ddb48a03a5ddb141449e8900515ae162e5c3c58c59d69221f3590`. Windows qualification and the
 verified-model walks in the requested access modes remain pending.
+
+### Composer repository admission (#4616)
+
+On 2026-12-06, Chromium walked the ordinary Coding Workbench composer on `ae76b9243` with the
+verified local model `keiko-qwen36-35b-8bit`. The repository menu ended with Clone repository…
+and Open folder…. A public repository was cloned into a new folder. Open folder… opened a local
+repository through the folder chooser. Each folder was registered and selected, and its branch
+was shown. Separate Git reads matched the clone's remote and both branches. An invalid address,
+an occupied destination and a folder Keiko may not use each showed their own sentence. The
+occupied destination stayed untouched. The refusal did not echo the refused path, and the
+previous selection stayed. The Activity Log recorded `repository-url-invalid`,
+`destination-exists` and `folder-denied` as `gitClientOperationRefusal`. A Coding run started
+from the composer succeeded without a permission request and left the repository unchanged.
+
+The walk replaced the macOS system folder panel with an injected chooser adapter at the server's
+native dialog port. The route, the dialog and the composer ran unchanged. The body-free receipt
+SHA-256 is `8e5957d3225e749929a82d784579853009bf810b54186d25a2471caa7b6a3297`.
+
+This walk found the denied-folder gap fixed in `23be0063c`. Before that fix, the chooser's
+deny-listed folder showed the generic invalid-selection sentence and recorded no refusal.

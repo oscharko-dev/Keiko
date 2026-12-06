@@ -349,7 +349,7 @@ function githubApprovalContent(
 function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
   const t = useTranslate();
   return (
-    <fieldset className={styles.cmpFactsGroup}>
+    <fieldset className={`${styles.cmpFactsGroup} ${styles.cmpGitFiles}`}>
       <legend>{t("chat.git.write.files", { count: preview.pathCount })}</legend>
       <ul>
         {preview.paths.map((path) => (
@@ -370,19 +370,28 @@ function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPrev
   );
 }
 
-const GIT_WRITE_FACTS = ["branch", "remote", "revision"] as const;
+const GIT_WRITE_FACTS = ["branch", "remote", "destination", "revision"] as const;
+/** Git's own short form of a commit: enough to tell it apart, short enough to read at a glance. */
+const SHORT_REVISION_CHARS = 12;
+
+function gitFactText(
+  preview: ChatGitWriteApprovalPreview,
+  fact: (typeof GIT_WRITE_FACTS)[number],
+): string | undefined {
+  return fact === "revision" ? preview.revision?.slice(0, SHORT_REVISION_CHARS) : preview[fact];
+}
 
 function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
   const t = useTranslate();
   const facts = GIT_WRITE_FACTS.filter((fact) => preview[fact] !== undefined);
   if (facts.length === 0 && preview.message === undefined) return null;
   return (
-    <dl className={styles.cmpFactsGroup}>
+    <dl className={styles.cmpDraftFields}>
       {facts.map((fact) => (
         <div key={fact}>
           <dt>{t(`chat.git.write.${fact}`)}</dt>
           <dd>
-            <code>{preview[fact]}</code>
+            <code className={styles.cmpDraftValue}>{gitFactText(preview, fact)}</code>
           </dd>
         </div>
       ))}
@@ -390,7 +399,7 @@ function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPrev
         <div>
           <dt>{t("chat.git.write.message")}</dt>
           <dd>
-            <pre>{preview.message}</pre>
+            <pre className={styles.cmpGitMessage}>{preview.message}</pre>
           </dd>
         </div>
       )}
@@ -497,6 +506,19 @@ const GITHUB_APPROVAL_HINT_KEYS = {
   revoked: "githubReview.approvalRevoked",
   unknown: "githubReview.approvalOutcomeUnknown",
 } as const;
+const GIT_APPROVAL_HINT_KEYS = {
+  expired: "chat.git.approval.expiredHint",
+  revoked: "chat.git.approval.revokedHint",
+  unknown: "chat.git.approval.outcomeUnknownHint",
+} as const;
+/** A GitHub review or a local Git change names its own place; any other write names Jira. */
+function approvalHintKeys(
+  approval: ChatToolWriteApprovalView,
+): Readonly<Record<"expired" | "revoked" | "unknown", WidgetMessageKey>> {
+  if (approval.kind !== "mcp-chat-write") return APPROVAL_HINT_KEYS;
+  if (approval.githubReview !== undefined) return GITHUB_APPROVAL_HINT_KEYS;
+  return approval.gitWrite === undefined ? APPROVAL_HINT_KEYS : GIT_APPROVAL_HINT_KEYS;
+}
 /**
  * The state line never calls a write that may have run "expired": a lapsed clock turns a stored
  * approved or claimed approval into "expired" only where nothing proves that no write was sent.
@@ -517,11 +539,7 @@ function approvalHint(
   if (view !== "expired" && view !== "revoked") return undefined;
   if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
     return dispatch === "not-dispatched" ? "githubChange.noChange" : "githubChange.unknown";
-  const keys =
-    approval.kind === "mcp-chat-write" && approval.githubReview !== undefined
-      ? GITHUB_APPROVAL_HINT_KEYS
-      : APPROVAL_HINT_KEYS;
-  return keys[dispatch === "not-dispatched" ? view : "unknown"];
+  return approvalHintKeys(approval)[dispatch === "not-dispatched" ? view : "unknown"];
 }
 function approvalStatusKey(
   verified: boolean,

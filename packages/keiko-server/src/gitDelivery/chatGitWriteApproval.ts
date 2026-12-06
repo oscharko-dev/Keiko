@@ -142,6 +142,26 @@ export interface GitWriteApproval {
   readonly current: () => boolean;
 }
 
+/** Why a write did not get to run: the person's decision, the clock, or authority that ended. */
+export interface GitWriteApprovalRefused {
+  readonly refused: "declined" | "expired" | "revoked" | "authority-denied" | "turn-aborted";
+}
+
+type ApprovalEntry = NonNullable<
+  ReturnType<NonNullable<UiHandlerDeps["atlassianActionApprovalRegistry"]>["getChatWriteApproval"]>
+>;
+
+/** What the stored approval says about a write that may not run. */
+function unapproved(entry: ApprovalEntry): GitWriteApprovalRefused {
+  const { state, expiresAt } = entry.approval;
+  if (state === "rejected") return { refused: "declined" };
+  if (state === "revoked") return { refused: "revoked" };
+  if (state === "expired" || expiresAt <= Date.now()) return { refused: "expired" };
+  return { refused: "authority-denied" };
+}
+
+const AUTHORITY_DENIED: GitWriteApprovalRefused = { refused: "authority-denied" };
+
 function projectApproved(
   binding: GitDeliveryApprovalBinding,
   expiresAt: number,
@@ -162,12 +182,14 @@ function claimApproved(
   options: GitWriteApprovalOptions,
   action: Identity,
   view: ChatToolWriteApprovalView,
-): GitWriteApproval | undefined {
+): GitWriteApproval | GitWriteApprovalRefused {
   const { deps, envelope, authority, correlationId, current } = options;
   const registry = deps.atlassianActionApprovalRegistry;
   const entry = registry?.getChatWriteApproval(view.approvalId, correlationId);
-  if (registry === undefined || entry === undefined || !current()) return undefined;
-  if (!owner.isCurrent(deps, entry, new Date().toISOString(), correlationId)) return undefined;
+  if (registry === undefined || entry === undefined) return AUTHORITY_DENIED;
+  if (!current()) return { refused: "turn-aborted" };
+  if (!owner.isCurrent(deps, entry, new Date().toISOString(), correlationId))
+    return unapproved(entry);
   const claim = registry.claimChatWriteApproval(
     view.approvalId,
     envelope.subject,
@@ -175,11 +197,11 @@ function claimApproved(
     action,
     correlationId,
   );
-  if (!claim.ok) return undefined;
+  if (!claim.ok) return unapproved(entry);
   const approvals: GitDeliveryApprovalRequirement[] = [];
   for (const binding of options.bindings) {
     const approval = projectApproved(binding, entry.approval.expiresAt);
-    if (approval === undefined) return undefined;
+    if (approval === undefined) return { refused: "expired" };
     approvals.push(approval);
   }
   return {
@@ -203,9 +225,9 @@ function claimApproved(
  */
 export async function approveChatGitWrite(
   options: GitWriteApprovalOptions,
-): Promise<GitWriteApproval | undefined> {
+): Promise<GitWriteApproval | GitWriteApprovalRefused> {
   const { deps, envelope, authority, preview, invocationId, correlationId } = options;
-  if (!options.current()) return undefined;
+  if (!options.current()) return { refused: "turn-aborted" };
   const effect = { bindings: options.bindings, preview };
   const gitWrite = { ...preview, effectDigest: sha256Hex(canonicalise(effect)) };
   const action: Identity = {
@@ -227,7 +249,7 @@ export async function approveChatGitWrite(
       approvals: options.bindings.map(() => ({ required: false })),
       current: options.current,
     };
-  if (decision.kind === "denied" || decision.kind === "claimed") return undefined;
+  if (decision.kind === "denied" || decision.kind === "claimed") return AUTHORITY_DENIED;
   if (decision.kind === "review-required") await options.wait(decision.approval, options.signal);
   return claimApproved(options, action, decision.approval);
 }

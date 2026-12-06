@@ -1140,3 +1140,8 @@ budgets with a byte-identical bundle record.
 The same day, the Chat Git confirmation card title (#4615) changed both optional catalogs again.
 The nine Chromium cases passed again in 1.7 minutes in the same image, and only the three records
 were renewed. The Editor budgets and bundle record stayed unchanged.
+
+The Chat Git refusal sentences for a push address that cannot be shown unambiguously (#4615)
+changed both optional catalogs once more. The nine Chromium cases passed in 1.6 minutes in the same
+image, only the three records were renewed, and the Editor budgets passed with the committed bundle
+record.

@@ -496,9 +496,25 @@ export interface ChatGitWriteApprovalPreview {
   readonly pathCount: number;
   readonly branch?: string;
   readonly remote?: string;
+  /** Where a push goes: each push URL's host and path, never a user name or password. */
+  readonly destination?: string;
   readonly revision?: string;
   readonly message?: string;
   readonly effectDigest: string;
+}
+
+/** The longest push destination a Git write preview shows. */
+export const CHAT_GIT_DESTINATION_MAX_CHARS = 512;
+
+/**
+ * Characters that change how the text around them reads: control characters and line breaks,
+ * bidirectional overrides, zero-width marks and lone surrogates.
+ */
+const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+
+/** Text with every character that would hide or reorder it shown as a replacement mark. */
+export function withHiddenCharactersMarked(text: string): string {
+  return text.replace(HIDDEN_CHARACTERS, "\uFFFD");
 }
 
 const CHAT_GIT_WRITE_OPERATION_SET: ReadonlySet<unknown> = new Set(CHAT_GIT_WRITE_OPERATIONS);
@@ -667,7 +683,10 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
 }
 
 const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
-  Record<ChatGitWriteOperation, readonly ("branch" | "remote" | "revision" | "message")[]>
+  Record<
+    ChatGitWriteOperation,
+    readonly ("branch" | "remote" | "destination" | "revision" | "message")[]
+  >
 > = {
   "git.stage": [],
   "git.unstage": [],
@@ -676,7 +695,7 @@ const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
   "git.branch-switch": ["branch"],
   "git.fetch": ["remote"],
   "git.pull": ["branch", "remote"],
-  "git.push": ["branch", "remote", "revision"],
+  "git.push": ["branch", "remote", "destination", "revision"],
   "git.init": ["branch"],
 };
 
@@ -712,9 +731,26 @@ function isGitWritePreviewPaths(
   return pathCount === 0 && Array.isArray(paths) && paths.length === 0;
 }
 
+// A commit card always shows its message, and a push card always names where the push goes.
+const GIT_WRITE_PREVIEW_REQUIRED_KEYS: Partial<Record<ChatGitWriteOperation, readonly string[]>> = {
+  "git.commit": ["message"],
+  "git.push": ["destination"],
+};
+
+/** One line of visible text within the bound, so the card names the destination as it is. */
+function isPushDestination(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= CHAT_GIT_DESTINATION_MAX_CHARS &&
+    withHiddenCharactersMarked(value) === value
+  );
+}
+
 function isGitWritePreviewDetail(key: string, value: unknown): boolean {
   if (key === "branch") return isChatGitBranchName(value);
   if (key === "remote") return isChatGitRemoteName(value);
+  if (key === "destination") return isPushDestination(value);
   if (key === "revision") return typeof value === "string" && /^[a-f0-9]{40,64}$/u.test(value);
   return (
     typeof value === "string" &&
@@ -728,7 +764,7 @@ function isGitWriteApprovalPreview(value: unknown): value is ChatGitWriteApprova
   const details = GIT_WRITE_PREVIEW_DETAIL_KEYS[value.operation];
   const allowed = new Set<string>(["operation", "paths", "pathCount", "effectDigest", ...details]);
   if (Object.keys(value).some((key) => !allowed.has(key))) return false;
-  const required = value.operation === "git.commit" ? ["message"] : [];
+  const required = GIT_WRITE_PREVIEW_REQUIRED_KEYS[value.operation] ?? [];
   if (required.some((key) => !Object.hasOwn(value, key))) return false;
   return (
     typeof value.effectDigest === "string" &&

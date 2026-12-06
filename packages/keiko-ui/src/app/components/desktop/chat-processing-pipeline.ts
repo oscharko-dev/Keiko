@@ -13,6 +13,7 @@ import {
 } from "./github-result-view";
 import { batchStepCount } from "./jira-tool-progress";
 import { connectedFolderStepLabel } from "./connected-folder-tool-presentation";
+import { connectedGitStepLabel } from "./connected-git-tool-presentation";
 
 export type ChatProcessingState =
   | "done"
@@ -81,6 +82,11 @@ const MUTATION_STATES: Partial<Readonly<Record<WidgetMessageKey, ChatProcessingS
   "chat.mcp.write.notDispatched": "blocked",
   "chat.jira.write.rejected": "blocked",
   "chat.mcp.write.rejected": "blocked",
+  // A connected-folder Git change carries its own closed outcome (#4615).
+  "chat.git.state.done": "done",
+  "chat.git.state.notChanged": "blocked",
+  "chat.git.state.notApproved": "blocked",
+  "chat.git.state.failed": "failed",
 };
 
 function mutationState(
@@ -214,6 +220,11 @@ function exchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
   return github ? (title ?? "githubResults.read") : configuredExchangeLabel(exchange);
 }
 
+/** A look-up in the Chat's connected folder, or a Git look-up or change in its repository. */
+function connectedSourceStepLabel(exchange: ChatToolExchange): WidgetMessageKey | undefined {
+  return connectedFolderStepLabel(exchange) ?? connectedGitStepLabel(exchange);
+}
+
 function configuredExchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
   const view = exchange.call.arguments.view;
   const viewKey = typeof view === "string" ? view : "";
@@ -222,8 +233,8 @@ function configuredExchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {
   if (exchange.call.name === "knowledge_documents")
     return DOCUMENT_VIEWS.get(viewKey) ?? "chat.processing.documents";
   if (exchange.call.name === "knowledge_review") return "chat.processing.review";
-  const folder = connectedFolderStepLabel(exchange);
-  if (folder !== undefined) return folder;
+  const source = connectedSourceStepLabel(exchange);
+  if (source !== undefined) return source;
   if (exchange.call.name === CHAT_TOOL_BATCH_TOOL_NAME) return "chat.processing.draftBatch";
   return exchange.call.name.startsWith("mcp_") ? "chat.mcp.tool" : jiraToolLabel(exchange);
 }

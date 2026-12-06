@@ -342,7 +342,20 @@ describe("repository-bound Chat Git write approval", () => {
     { operation: "git.branch-switch", branch: "main" },
     { operation: "git.fetch", remote: "origin" },
     { operation: "git.pull", branch: "topic/plan", remote: "upstream" },
-    { operation: "git.push", branch: "topic/plan", remote: "origin", revision: "b".repeat(64) },
+    {
+      operation: "git.push",
+      branch: "topic/plan",
+      remote: "origin",
+      destination: "git.example.invalid/project.git",
+      revision: "b".repeat(64),
+    },
+    {
+      operation: "git.push",
+      branch: "topic/plan",
+      remote: "origin",
+      destination: "github.com/fixture/project.git",
+      revision: "b".repeat(40),
+    },
     { operation: "git.init", branch: "main" },
   ])("accepts the exact preview of $operation", (gitWrite) => {
     const value = gitWriteApproval(gitWrite);
@@ -363,13 +376,37 @@ describe("repository-bound Chat Git write approval", () => {
       { operation: "git.commit", message: "m", paths: ["../a"], pathCount: 1 },
     ],
     ["a stage without paths", { operation: "git.stage" }],
-    ["a message on a push", { operation: "git.push", message: "m" }],
+    [
+      "a message on a push",
+      { operation: "git.push", destination: "example.invalid/r.git", message: "m" },
+    ],
+    [
+      "a push that does not name its destination",
+      { operation: "git.push", branch: "topic/plan", remote: "origin", revision: "b".repeat(40) },
+    ],
     ["an option as branch", { operation: "git.branch-switch", branch: "-f" }],
     ["a full ref as branch", { operation: "git.branch-switch", branch: "refs/heads/main" }],
     ["HEAD as branch", { operation: "git.branch-create", branch: "HEAD" }],
     ["a URL as remote", { operation: "git.fetch", remote: "https://example.invalid/r.git" }],
     ["a path as remote", { operation: "git.fetch", remote: "../other" }],
-    ["a short revision", { operation: "git.push", revision: "abc123" }],
+    [
+      "a short revision",
+      { operation: "git.push", destination: "example.invalid/r.git", revision: "abc123" },
+    ],
+    ["a destination on a fetch", { operation: "git.fetch", destination: "example.invalid/r.git" }],
+    ["an empty destination", { operation: "git.push", destination: "" }],
+    ["a destination with a line break", { operation: "git.push", destination: "a\nb" }],
+    [
+      "a destination with a bidirectional override",
+      { operation: "git.push", destination: "github.com/\u202Etig.r" },
+    ],
+    [
+      "a destination with a zero-width space",
+      { operation: "git.push", destination: "git\u200Bhub.com" },
+    ],
+    ["a destination with a line separator", { operation: "git.push", destination: "a\u2028b" }],
+    ["a destination with a lone surrogate", { operation: "git.push", destination: "a\uD800" }],
+    ["an oversized destination", { operation: "git.push", destination: "x".repeat(513) }],
     ["an unknown key", { operation: "git.init", force: true }],
   ])("refuses %s", (_label, gitWrite) => {
     expect(validateChatToolWriteApprovalView(gitWriteApproval(gitWrite)).ok).toBe(false);

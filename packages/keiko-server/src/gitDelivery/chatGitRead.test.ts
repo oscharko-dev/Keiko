@@ -205,6 +205,35 @@ describe("repository-bound Chat Git reads", () => {
     });
   });
 
+  it("shortens a branch list too long for one answer instead of refusing it", async () => {
+    const { call, root } = fixture();
+    git(root, "add", "--", "fixture.txt");
+    git(root, "commit", "-m", "Fixture");
+    const head = git(root, "rev-parse", "HEAD");
+    const name = (index: number): string =>
+      `topic/${String(index).padStart(4, "0")}-${"b".repeat(120)}`;
+    const refs = Array.from(
+      { length: 600 },
+      (_, index) => `create refs/heads/${name(index)} ${head}`,
+    );
+    execFileSync("git", ["-C", root, "update-ref", "--stdin"], {
+      env: gitEnv(),
+      input: `${refs.join("\n")}\n`,
+    });
+    const result = await call({ view: "branches" });
+    expect(result.data).toMatchObject({ outcome: "observed", content: { truncated: true } });
+    expect(Buffer.byteLength(JSON.stringify(result.data.content), "utf8")).toBeLessThan(48_001);
+  });
+
+  it("shortens a status too long for one answer instead of refusing it", async () => {
+    const { call, root } = fixture();
+    for (let index = 0; index < 700; index += 1)
+      writeFileSync(join(root, `${String(index).padStart(4, "0")}-${"s".repeat(100)}.txt`), "x\n");
+    const result = await call({ view: "status" });
+    expect(result.data).toMatchObject({ outcome: "observed", content: { truncated: true } });
+    expect(Buffer.byteLength(JSON.stringify(result.data.content), "utf8")).toBeLessThan(48_001);
+  });
+
   it("withholds the tool on a failed repository probe and records only correlated diagnostics", async () => {
     const { deps, root } = fixture();
     const records: unknown[] = [];

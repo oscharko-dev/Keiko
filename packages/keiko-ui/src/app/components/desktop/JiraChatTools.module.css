@@ -216,6 +216,29 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A commit message keeps its own line breaks and wraps inside the card, at any width (#4615). */
+.cmpGitMessage {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The files a Git change takes, labelled like the facts above them (#4615). */
+.cmpGitFiles {
+  margin-block-start: 4px;
+  font-size: var(--text-body-sm);
+}
+.cmpGitFiles > legend {
+  padding: 0;
+  color: var(--text-secondary);
+}
+.cmpGitFiles > ul {
+  margin: 2px 0 0;
+  padding-inline-start: 1.25em;
+}
+.cmpGitFiles > p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+}
 .cmpDraftList {
   margin: 0;
   padding-inline-start: 16px;

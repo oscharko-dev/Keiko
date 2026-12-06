@@ -1023,8 +1023,87 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.write.previewLimit": "Nur die ersten {shown} von {total} Dateien werden angezeigt.",
   "chat.git.write.branch": "Branch",
   "chat.git.write.remote": "Remote",
+  "chat.git.write.destination": "Ziel",
   "chat.git.write.revision": "Commit",
   "chat.git.write.message": "Commit-Nachricht",
+  "chat.git.approval.expiredHint":
+    "Die Freigabe ist abgelaufen, bevor jemand entschieden hat. Im Repository wurde nichts geändert. Erneut fragen und freigeben, solange die Karte offen ist.",
+  "chat.git.approval.revokedHint":
+    "Die Freigabe wurde widerrufen. Im Repository wurde nichts geändert. Erneut fragen und freigeben, wenn die Änderung weiter gewünscht ist.",
+  "chat.git.approval.outcomeUnknownHint":
+    "Diese Karte kann nicht zeigen, ob die Änderung ausgeführt wurde. Ihr Ergebnis zeigt den Ausgang; fehlt es, nach dem Git-Status fragen.",
+  "chat.git.write.tool": "Git-Änderung",
+  "chat.git.read.tool": "Git-Abfrage",
+  "chat.git.details": "Git-Ergebnis ansehen",
+  "chat.git.state.done": "Erledigt",
+  "chat.git.state.notChanged": "Nichts geändert",
+  "chat.git.state.notApproved": "Nicht freigegeben, nichts geändert",
+  "chat.git.state.failed": "Konnte nicht abgeschlossen werden",
+  "chat.git.outcome.files": "Dateien",
+  "chat.git.outcome.upToDate": "Bereits auf dem neuesten Stand.",
+  "chat.git.reason.protectedBranch":
+    "Dieser Branch ist geschützt. Zuerst einen eigenen Branch für die Änderung anlegen.",
+  "chat.git.reason.nothingStaged": "Nichts ist vorgemerkt, also gibt es nichts zu committen.",
+  "chat.git.reason.noChangesToStage": "Es gibt keine Änderungen zum Vormerken.",
+  "chat.git.reason.nothingToUnstage": "Es ist nichts vorgemerkt, das zurückgenommen werden kann.",
+  "chat.git.reason.someUnchanged": "Einige dieser Dateien haben keine Änderungen zum Vormerken.",
+  "chat.git.reason.someNotStaged": "Einige dieser Dateien sind nicht vorgemerkt.",
+  "chat.git.reason.pathNotFound": "Es gibt keine Datei und keinen Ordner mit diesem Namen.",
+  "chat.git.reason.messagePolicy":
+    "Die Commit-Nachricht erfüllt die Commit-Regeln dieses Repositorys nicht.",
+  "chat.git.reason.conflictMarkers": "Vorgemerkte Dateien enthalten noch Konfliktmarkierungen.",
+  "chat.git.reason.branchExists": "Ein Branch mit diesem Namen existiert bereits.",
+  "chat.git.reason.branchMissing": "Es gibt keinen Branch mit diesem Namen.",
+  "chat.git.reason.noCommitYet": "Das Repository hat noch keinen Commit.",
+  "chat.git.reason.noBranch": "Es ist kein Branch ausgecheckt.",
+  "chat.git.reason.noRemote":
+    "Dafür lässt sich kein Remote verwenden. Bei mehreren Remotes das gewünschte nennen.",
+  "chat.git.reason.noUpstream": "Dieser Branch folgt noch keinem Remote-Branch.",
+  "chat.git.reason.nothingToPush": "Es gibt nichts Neues zu pushen.",
+  "chat.git.reason.uncommittedChanges":
+    "Es gibt nicht committete Änderungen. Diese zuerst committen.",
+  "chat.git.reason.pullFirst":
+    "Der Remote-Branch hat Commits, die dieser Branch noch nicht hat. Diese zuerst übernehmen.",
+  "chat.git.reason.permissionDenied": "Das Remote erlaubt diesem Konto nicht, hierhin zu pushen.",
+  "chat.git.reason.diverged":
+    "Dieser Branch und der Remote-Branch haben sich beide geändert. Keiko übernimmt nur Änderungen, die sich sauber anwenden lassen.",
+  "chat.git.reason.operationInProgress": "In diesem Repository läuft noch ein Merge oder Rebase.",
+  "chat.git.reason.signIn": "Das Remote hat die Anmeldung nicht angenommen.",
+  "chat.git.reason.githubConnection":
+    "Dieses Remote braucht eine GitHub-Verbindung. GitHub in den Knowledge Pods verbinden.",
+  "chat.git.reason.hostKey": "Keiko vertraut dem Host-Schlüssel dieses Remotes nicht.",
+  "chat.git.reason.remoteUnreachable": "Das Remote war nicht erreichbar.",
+  "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
+  "chat.git.reason.changedSinceReview":
+    "Das Repository hat sich geändert, nachdem die Karte angezeigt wurde. Erneut fragen, um den aktuellen Stand zu sehen.",
+  "chat.git.reason.alreadyInitialized": "Dieser Ordner ist bereits ein Git-Repository.",
+  "chat.git.reason.tooManyFiles":
+    "Es haben sich zu viele Dateien geändert, um sie zur Prüfung anzuzeigen.",
+  "chat.git.reason.destinationTooLong":
+    "Die Push-Adresse ist zu lang, um sie zur Prüfung anzuzeigen.",
+  "chat.git.reason.destinationAmbiguous":
+    "Die Push-Adresse lässt sich nicht eindeutig zur Prüfung anzeigen.",
+  "chat.git.reason.repositoryUnavailable":
+    "Der verbundene Ordner ist nicht als Repository verfügbar.",
+  "chat.git.reason.notAllowed": "Dieser Chat darf diese Änderung gerade nicht vornehmen.",
+  "chat.git.reason.invalidRequest":
+    "Die angeforderte Änderung war unvollständig. Nichts wurde geändert.",
+  "chat.git.reason.invalidView":
+    "Die angeforderte Git-Ansicht war unvollständig. Nichts wurde gelesen.",
+  "chat.git.reason.pathDenied": "Keiko darf diese Datei nicht lesen.",
+  "chat.git.reason.tooLarge":
+    "Das Ergebnis war zu groß. Nach einer engeren Ansicht fragen, etwa nach einer Datei.",
+  "chat.git.reason.policy":
+    "Die Auslieferungsregeln dieses Repositorys erlauben diese Änderung nicht.",
+  "chat.git.reason.other": "Git hat diese Änderung nicht vorgenommen.",
+  "chat.git.reason.readFailed": "Das Repository konnte gerade nicht gelesen werden.",
+  "chat.processing.gitStatus": "Git-Status prüfen",
+  "chat.processing.gitSummary": "Branch-Überblick lesen",
+  "chat.processing.gitBranches": "Branches auflisten",
+  "chat.processing.gitRemotes": "Remotes auflisten",
+  "chat.processing.gitHistory": "Verlauf lesen",
+  "chat.processing.gitDiff": "Änderungen vergleichen",
+  "chat.processing.gitBlame": "Zeilenherkunft lesen",
   "chat.jira.writeApproval.approved": "Für diese Aktion genehmigt",
   "chat.jira.writeApproval.claimed": "Freigabe für diese Aktion verwendet",
   "chat.jira.writeApproval.rejected": "Aktion abgelehnt",

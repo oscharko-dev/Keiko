@@ -32,6 +32,7 @@ import {
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   buildGitDeliveryEvidenceRecord,
+  previewGitMutationRefusal,
   runGitMutation,
   type GitLocalMutationAdapter,
   type GitMutationCommand,
@@ -1329,7 +1330,6 @@ function runGovernedMutationKernel(
   input: GovernedMutationKernelInput,
 ): Promise<GitMutationLifecycleResult> {
   const { command, seams, now } = input;
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK);
   const newActionId =
     seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now()));
   return runGitMutation(
@@ -1337,12 +1337,36 @@ function runGovernedMutationKernel(
     {
       adapter: input.adapter,
       snapshot: input.snapshot,
-      ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
-      ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
+      ...localMutationPolicyPacks(seams),
       now,
       newActionId,
     },
   );
+}
+
+// The trusted packs every governed local mutation is evaluated against: the configured ones, else
+// Keiko's default local pack. The kernel and its pre-approval preview read the same packs.
+function localMutationPolicyPacks(seams: Pick<GitDeliveryExecutionSeams, "policyPacks">): {
+  readonly orgPolicyPack?: GitDeliveryTrustedPolicyPacks["orgPack"];
+  readonly repoPolicyPack?: GitDeliveryTrustedPolicyPacks["repoPack"];
+} {
+  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK);
+  return {
+    ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
+    ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
+  };
+}
+
+/**
+ * The refusal the kernel's preflight and policy gates would give this mutation against this
+ * snapshot, or undefined: what a surface that asks a person first must refuse before it asks.
+ */
+export function governedMutationRefusal(
+  command: GitMutationCommand,
+  snapshot: GitWorktreeSnapshot,
+  seams: Pick<GitDeliveryExecutionSeams, "policyPacks">,
+): string | undefined {
+  return previewGitMutationRefusal(command, { snapshot, ...localMutationPolicyPacks(seams) });
 }
 
 // The live snapshot read, with its precondition failure classified before it propagates. Extracted

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
+import { CHAT_GIT_DESTINATION_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
 import * as gitDeliveryExecution from "./gitDelivery/execution.js";
 import type {
@@ -50,6 +51,12 @@ import {
   GROUNDED_TOOL_TURN_GUIDANCE,
   groundedToolTurnGuidance,
 } from "./grounded-plural-synthesis.js";
+import {
+  GROUNDED_FILE_CITATION_CLAUSE,
+  GROUNDED_FOLDER_CITATION_CLAUSE,
+  GROUNDED_GIT_RESULT_RULE,
+  GROUNDED_SYSTEM_PROMPT,
+} from "./grounded-prompt.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { ChatMessage } from "./store/index.js";
 import { handleDecideChatWriteApproval } from "./atlassian/chatWriteApprovalRoutes.js";
@@ -316,6 +323,13 @@ function toolMessages(request: GatewayCallRequest | undefined): string {
     .join("\n");
 }
 
+function systemMessages(request: GatewayCallRequest | undefined): string {
+  return (request?.messages ?? [])
+    .filter((message) => message.role === "system")
+    .map((message) => message.content)
+    .join("\n");
+}
+
 function gitReadModel(calls: GatewayCallRequest[]): ModelPort {
   return {
     call: (request): Promise<NormalizedResponse> => {
@@ -541,6 +555,9 @@ describe("turn selection for a Chat with a connected folder", () => {
     expect(toolMessages(calls[1])).toContain("docs/budget.txt");
     expect(toolMessages(calls[1])).toContain("untrusted-document-text");
     expect(turn.hasUsableObservation()).toBe(true);
+    // "Name the closed outcome" made the lab's local model repeat that jargon to the person.
+    expect(systemMessages(calls[0])).toContain("otherwise say plainly why it was not made");
+    expect(systemMessages(calls[0])).not.toContain("closed outcome");
   });
 
   it.each([
@@ -599,6 +616,50 @@ describe("turn selection for a Chat with a connected folder", () => {
       outcome: "completed",
       pathCount: 2,
     });
+    // The model learns which files "all" took, so its next step does not rest on a guess; the
+    // Activity Log line above stays path-free.
+    const exchanges = f.deps.store
+      .listMessages(f.chatId)
+      .flatMap((entry) => [...(entry.toolTranscript?.exchanges ?? [])]);
+    const data = exchanges.at(-1)?.result?.data as { readonly paths?: readonly string[] } | null;
+    expect([...(data?.paths ?? [])].sort()).toEqual(["docs/budget.txt", "docs/plan.md"]);
+    expect(
+      JSON.stringify(sink.events.filter((event) => event.op === "chat.git.write")),
+    ).not.toMatch(/budget\.txt|plan\.md/u);
+  });
+
+  it("tells the model about a change to more files than one result can name", async () => {
+    const f = nativeIndexFixture("Stage all", "autonomous-delivery", false);
+    // Forty long names: more than one result can name, fewer than the card lists.
+    const stem = "quarterly-ledger-reconciliation-".repeat(6);
+    const names = Array.from(
+      { length: 40 },
+      (_, index) => `docs/${stem}${String(index).padStart(2, "0")}.txt`,
+    );
+    for (const name of names) writeFileSync(join(f.root, name), "entry\n");
+    const turn = await f.createTurn("repository-index-proof");
+    if (turn === undefined) throw new Error("Expected a repository turn");
+    await turn.call(
+      turn.meter(gitIndexModel("git.stage", true)),
+      { modelId: MODEL, messages: [{ role: "user", content: "Stage all" }] },
+      new AbortController().signal,
+    );
+    expect(indexPaths(f.root).split("\n")).toHaveLength(42);
+    const exchange = f.deps.store
+      .listMessages(f.chatId)
+      .flatMap((entry) => [...(entry.toolTranscript?.exchanges ?? [])])
+      .at(-1);
+    expect(exchange?.result?.status).toBe("completed");
+    const data = exchange?.result?.data as {
+      readonly pathCount?: number;
+      readonly paths?: readonly string[];
+    } | null;
+    expect(data?.pathCount).toBe(42);
+    const named = data?.paths ?? [];
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.length).toBeLessThan(42);
+    const staged = new Set([...names, "docs/budget.txt", "docs/plan.md"]);
+    expect(named.every((path) => staged.has(path))).toBe(true);
   });
 
   it.each([
@@ -1080,6 +1141,7 @@ describe("grounded guidance of a folder tool turn", () => {
       "untrusted data",
       "[path:start-end]",
       "only line ranges you actually received",
+      GROUNDED_GIT_RESULT_RULE,
     ])
       expect(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE).toContain(phrase);
     expect(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE).not.toContain("Jira");
@@ -1093,7 +1155,10 @@ describe("grounded guidance of a folder tool turn", () => {
       turn.meter(model(calls, { view: "list" })),
       {
         modelId: MODEL,
-        messages: [{ role: "user", content: "What is in the folder?" }],
+        messages: [
+          { role: "system", content: GROUNDED_SYSTEM_PROMPT },
+          { role: "user", content: "What is in the folder?" },
+        ],
         attemptAdmission: tracker.admission,
       },
       new AbortController().signal,
@@ -1105,6 +1170,31 @@ describe("grounded guidance of a folder tool turn", () => {
       .map((message) => message.content);
     expect(system).toContain(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE);
     expect(system.join("\n")).not.toContain("label Jira tool results");
+    // A Git result has no file reference: the shared rule asking for one on every repository claim
+    // made the lab's local model cite Git answers with markers such as [git_write:stage] (#4615).
+    expect(system.join("\n")).toContain(GROUNDED_FOLDER_CITATION_CLAUSE);
+    expect(system.join("\n")).not.toContain(GROUNDED_FILE_CITATION_CLAUSE);
+  });
+
+  it("adds no Git write rule when the turn offers no Git tool", async () => {
+    const f = fixture();
+    f.deps.store.updateChat(f.chatId, {
+      connectedScopes: [
+        { kind: "files", root: f.root, relativePaths: ["docs/budget.txt"], connectedAtMs: 1 },
+      ],
+    });
+    const turn = await f.createTurn("folder-without-git");
+    if (turn?.connectedFolder === undefined) throw new Error("Expected a folder tool turn");
+    const calls: GatewayCallRequest[] = [];
+    await turn.call(
+      turn.meter(modelInRounds(calls, [])),
+      { modelId: MODEL, messages: [{ role: "user", content: "What is in the folder?" }] },
+      new AbortController().signal,
+    );
+    const catalog = calls[0]?.toolCatalog;
+    if (catalog?.kind !== "bound") throw new Error("Expected a bound tool catalog");
+    expect(catalog.projection.tools.map((tool) => tool.alias)).toEqual(["folder_files"]);
+    expect(systemMessages(calls[0])).not.toContain("Git");
   });
 });
 
@@ -1304,7 +1394,7 @@ describe("Git writes in a repository-bound Chat", () => {
     await writeTurn(f, { operation: "git.commit", message: "Rejected change" }, "reject");
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
     expect(indexPaths(f.root)).toBe("docs/plan.md");
-    expect(lastWrite()).toMatchObject({ outcome: "approval-refused" });
+    expect(lastWrite()).toMatchObject({ outcome: "approval-refused", reason: "declined" });
   });
 
   it("refuses a commit with nothing staged before anyone is asked", async () => {
@@ -1315,6 +1405,44 @@ describe("Git writes in a repository-bound Chat", () => {
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
     expect(lastWrite()).toMatchObject({ outcome: "blocked" });
   });
+
+  const NEW_FILE = "docs/april.md";
+  it.each([
+    ["git.stage", "an unchanged file", { paths: ["docs/plan.md"] }, "no-changes-to-stage"],
+    ["git.unstage", "an unchanged file", { paths: ["docs/plan.md"] }, "nothing-staged-to-unstage"],
+    ["git.stage", "a clean folder", { all: true }, "no-changes-to-stage"],
+    ["git.unstage", "a clean folder", { all: true }, "nothing-staged-to-unstage"],
+    ["git.stage", "a file that does not exist", { paths: ["all"] }, "path-not-found"],
+    ["git.unstage", "a file that does not exist", { paths: ["all"] }, "path-not-found"],
+    [
+      "git.stage",
+      "a changed and an unchanged file",
+      { paths: [NEW_FILE, "docs/plan.md"] },
+      "some-paths-unchanged",
+    ],
+    [
+      "git.unstage",
+      "a staged and an unstaged file",
+      { paths: [NEW_FILE, "docs/plan.md"] },
+      "some-paths-not-staged",
+    ],
+  ] as const)(
+    "refuses %s of %s with its own reason before anyone is asked",
+    async (operation, _subject, selection, reason) => {
+      const f = repositoryFixture("governed-assist");
+      const named: readonly string[] = "paths" in selection ? selection.paths : [];
+      if (named.includes(NEW_FILE)) {
+        writeFileSync(join(f.root, NEW_FILE), "# April\n");
+        if (operation === "git.unstage") git(f.root, ["add", "--", NEW_FILE]);
+      }
+      const before = indexPaths(f.root);
+      const pending = await writeTurn(f, { operation, ...selection });
+      expect(pending).toBeUndefined();
+      expect(indexPaths(f.root)).toBe(before);
+      expect(lastWrite()).toMatchObject({ outcome: "blocked" });
+      expect(lastReason()).toBe(reason);
+    },
+  );
 
   it.each([
     ["governed-assist", true],
@@ -1369,6 +1497,7 @@ describe("Git writes in a repository-bound Chat", () => {
         remote: "origin",
         revision: head,
       });
+      expect(pending?.gitWrite?.destination).toMatch(/^127\.0\.0\.1:\d+\/remote\.git$/u);
       expect(git(bare, ["rev-parse", "refs/heads/topic/plan"])).toBe(head);
       expect(git(f.root, ["rev-parse", "--abbrev-ref", "topic/plan@{upstream}"])).toBe(
         "origin/topic/plan",
@@ -1480,7 +1609,11 @@ describe("Chat Git write refusals and drift", () => {
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
     expect(await writeTurn(f, { operation: "git.push" }, "reject")).toBeDefined();
     expect(() => git(bare, ["rev-parse", "--verify", "refs/heads/topic/plan"])).toThrow();
-    expect(lastWrite()).toMatchObject({ operation: "git.push", outcome: "approval-refused" });
+    expect(lastWrite()).toMatchObject({
+      operation: "git.push",
+      outcome: "approval-refused",
+      reason: "declined",
+    });
   });
 
   it("asks again for a second commit and commits only the message that call named", async () => {
@@ -1543,13 +1676,77 @@ describe("Chat Git write refusals and drift", () => {
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "no-remote" });
   });
 
-  it("refuses an approved push from the protected default branch", async () => {
+  it("refuses a push from the protected default branch before anyone is asked", async () => {
     const f = repositoryFixture("autonomous-delivery");
     const bare = await withHttpRemote(f);
     git(f.root, ["switch", "--quiet", "main"]);
-    expect(await writeTurn(f, { operation: "git.push" })).toBeDefined();
+    expect(await writeTurn(f, { operation: "git.push" })).toBeUndefined();
     expect(() => git(bare, ["rev-parse", "--verify", "refs/heads/main"])).toThrow();
     expect(lastWrite()).toMatchObject({ outcome: "blocked", kernelReason: "protected-branch" });
+  });
+
+  it("refuses a commit on the protected default branch before anyone is asked", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    git(f.root, ["switch", "--quiet", "main"]);
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nStart ist im April.\n");
+    git(f.root, ["add", "--", "docs/plan.md"]);
+    const head = git(f.root, ["rev-parse", "HEAD"]);
+    const pending = await writeTurn(f, { operation: "git.commit", message: "Plan April" });
+    expect(pending).toBeUndefined();
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(head);
+    expect(git(f.root, ["diff", "--cached", "--name-only"])).toBe("docs/plan.md");
+    expect(lastWrite()).toMatchObject({
+      operation: "git.commit",
+      outcome: "blocked",
+      kernelReason: "protected-branch",
+    });
+  });
+
+  it("refuses an approved push when the remote was pointed elsewhere while the card was open", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const bare = await withHttpRemote(f);
+    const elsewhere = join(tempDir("keiko-chat-git-elsewhere-"), "remote.git");
+    execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", elsewhere], {
+      env: gitEnv(),
+    });
+    const pending = await writeTurn(f, { operation: "git.push" }, "approve", async () => {
+      git(f.root, ["remote", "set-url", "origin", await serveGit(elsewhere)]);
+    });
+    expect(pending?.gitWrite?.destination).toMatch(/^127\.0\.0\.1:\d+\/remote\.git$/u);
+    expect(() => git(bare, ["rev-parse", "--verify", "refs/heads/topic/plan"])).toThrow();
+    expect(() => git(elsewhere, ["rev-parse", "--verify", "refs/heads/topic/plan"])).toThrow();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "changed-since-review" });
+  });
+
+  it("refuses a push whose destination the card cannot show whole", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    const long = `/srv/${"a".repeat(CHAT_GIT_DESTINATION_MAX_CHARS)}/remote.git`;
+    git(f.root, ["remote", "set-url", "--push", "origin", long]);
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-too-long" });
+  });
+
+  it("refuses a push whose address would read as another host", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    // Git connects to "evil.example.invalid"; the rest would read as a login at github.com.
+    git(f.root, ["remote", "set-url", "--push", "origin", "evil.example.invalid:x@github.com:r"]);
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-ambiguous" });
+  });
+
+  it("names every destination a push goes to", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    const [one, two] = ["https://one.example.invalid/a.git", "https://two.example.invalid/b.git"];
+    git(f.root, ["remote", "set-url", "--push", "origin", one]);
+    git(f.root, ["remote", "set-url", "--add", "--push", "origin", two]);
+    const pending = await writeTurn(f, { operation: "git.push" }, "reject");
+    expect(pending?.gitWrite?.destination).toBe(
+      "one.example.invalid/a.git, two.example.invalid/b.git",
+    );
+    expect(lastWrite()).toMatchObject({ outcome: "approval-refused" });
   });
 
   it("refuses an approved push the remote would have to rewind", async () => {
@@ -1560,8 +1757,8 @@ describe("Chat Git write refusals and drift", () => {
     git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
     expect(await writeTurn(f, { operation: "git.push" })).toBeDefined();
     expect(git(bare, ["rev-parse", "refs/heads/topic/plan"])).toBe(remoteHead);
-    expect(lastWrite()?.outcome).not.toBe("completed");
-    expect(lastReason()).toBe("precondition-failed");
+    // The remote's own reason, not the kernel's generic precondition-failed category.
+    expect(lastWrite()).toMatchObject({ outcome: "failed", reason: "fetch-first" });
   });
 
   it("refuses a pull with a dirty tree or a diverged branch and leaves HEAD alone", async () => {

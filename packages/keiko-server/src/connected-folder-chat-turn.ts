@@ -83,8 +83,9 @@ export interface ConnectedFolderChatTurnOptions extends LocalChatSourceTurnOptio
 }
 
 const CONSUMER_PORT = localChatSourceConsumerPort("connected-folder-chat");
+// "Name the closed outcome" made the model write "the closed outcome completed" to the person.
 const GIT_WRITE_GUIDANCE =
-  "Change the repository only with the Git write tool. Report a change only when the tool confirmed it, and name the closed outcome it returned otherwise.";
+  "Change the repository only with the Git write tool. Report a change only when the tool confirmed it; otherwise say plainly why it was not made.";
 export const CONNECTED_FOLDER_CHAT_SOURCE_OWNER: LocalChatSourceOwner = {
   tools: new Set<string>(
     CONNECTED_FOLDER_CHAT_TOOLS.filter((tool) => tool !== CONNECTED_FOLDER_GIT_WRITE_TOOL),

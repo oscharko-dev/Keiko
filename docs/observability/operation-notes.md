@@ -663,19 +663,31 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 `chat.git.read` records the selected repository view, its outcome and the returned byte count
 under the accepted Chat invocation correlation. It carries no path, ref name, diff or commit text.
 The optional refusal identifies invalid arguments, a denied path or a missing current authority.
+A status, branch, remote or history list longer than one answer is shortened and marked truncated,
+so it stays `observed`; `result-too-large` is left for a diff, blame or summary beyond that bound.
 
 `chat.git.write` records one repository-bound Chat Git write: stage, unstage, commit, branch
 creation or switch, fetch, pull, push or initialization. The outcome is `completed`, `refused`,
 `blocked` (a state the write cannot run from, such as nothing staged or a protected branch),
 `approval-refused` or `failed`. A refusal names its cause in `reason`: `invalid-arguments`,
 `turn-aborted`, `folder-unavailable`, `repository-unavailable`, `authority-unavailable` or
-`session-unavailable`. Every other closed cause is recorded too: plan, sync and initialization
-reasons such as `nothing-staged`, `changed-since-review` or `dirty-worktree` in `reason`, and the
-Git Delivery kernel's policy block, preflight finding, execution error or lifecycle category,
-such as `protected-branch` or `precondition-failed`, in `kernelReason`. A value outside these
+`session-unavailable`. An `approval-refused` write says why: `declined`, `expired`, `revoked` or
+`authority-denied`. Every other closed cause is recorded too: plan, sync and initialization
+reasons such as `nothing-staged`, `changed-since-review` (also a push whose remote address changed
+while its card was open) or `dirty-worktree`, and a remote's push rejection (`fetch-first`,
+`permission-denied`, `protected-ref`) in `reason`, and the Git Delivery kernel's policy block,
+preflight finding, execution error or lifecycle category, such as `protected-branch`,
+`no-changes-to-stage` or `precondition-failed`, in `kernelReason`. A protected branch, or a stage
+or unstage that selects nothing, is refused before anyone is asked: a named path that does not
+exist is `path-not-found`, and a selection only some of whose paths have something to stage or
+unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. A push whose
+destinations do not fit its card is refused as `destination-too-long`, and one whose address
+could read as another login as `destination-ambiguous`. A value outside these
 vocabularies is recorded as `other`. The line carries the elapsed milliseconds and the path count
 under the Chat invocation correlation, which the kernel, sync and process lines of the same write
-share. Paths, branch names, remote names, commit messages and contents stay out of the log.
+share. Paths, branch names, remote names, commit messages and contents stay out of the log; only
+the tool result a completed stage, unstage or commit returns to the model names the files it took,
+as many as one result holds.
 
 Adding a repository from the Git window or from the Coding Workbench composer's
 Clone repository… and Open folder… entries reports `client.git-operation.attempted` and the

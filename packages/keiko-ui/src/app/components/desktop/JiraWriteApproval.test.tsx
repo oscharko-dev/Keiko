@@ -183,6 +183,7 @@ describe("Jira Chat write approvals", () => {
         pathCount: 0,
         branch: "feature/report",
         remote: "upstream",
+        destination: "git.example.invalid/team/report.git",
         revision: "b".repeat(40),
         effectDigest: "d".repeat(64),
       },
@@ -200,7 +201,12 @@ describe("Jira Chat write approvals", () => {
     expect(screen.getByText("Push to the remote")).toBeInTheDocument();
     expect(screen.getByText("feature/report")).toBeInTheDocument();
     expect(screen.getByText("upstream")).toBeInTheDocument();
-    expect(screen.getByText("b".repeat(40))).toBeInTheDocument();
+    // The person sees where the push goes, not only the remote's name.
+    expect(screen.getByText("Destination")).toBeInTheDocument();
+    expect(screen.getByText("git.example.invalid/team/report.git")).toBeInTheDocument();
+    // The commit in Git's short form: the full hash wraps over lines and says nothing more.
+    expect(screen.getByText("b".repeat(12))).toBeInTheDocument();
+    expect(screen.queryByText("b".repeat(40))).toBeNull();
     expect(screen.queryByRole("group")).toBeNull();
     expect(container.textContent).not.toContain("d".repeat(64));
     expect(await axe(container)).toHaveNoViolations();
@@ -713,6 +719,48 @@ it.each([
   );
   expect(screen.getByText(hint)).toBeVisible();
   expect(screen.queryByText(/changed in Jira/u)).toBeNull();
+});
+
+const gitApproval = {
+  kind: "mcp-chat-write",
+  approvalId: "git-approval",
+  chatId: "chat-1",
+  configurationDigest: "a".repeat(64),
+  invocationId: "git-call",
+  operation: "git.commit",
+  actionDigest: "b".repeat(64),
+  requestedAt: 0,
+  expiresAt: 1,
+  state: "pending",
+  gitWrite: {
+    operation: "git.commit",
+    paths: ["docs/plan.md"],
+    pathCount: 1,
+    branch: "topic/plan",
+    message: "Plan April",
+    effectDigest: "d".repeat(64),
+  },
+} as const satisfies ChatToolWriteApprovalView;
+
+it.each([
+  [
+    "pending",
+    "The approval expired before anyone decided, so nothing was changed in the repository. Ask again and approve while the card is open.",
+  ],
+  [
+    "revoked",
+    "This card cannot show whether the change ran. Its result shows the outcome; if there is none, ask for the Git status.",
+  ],
+] as const)("names the repository, never Jira, for a terminal %s Git approval", (state, hint) => {
+  render(
+    <JiraWriteApproval
+      approval={{ ...gitApproval, state }}
+      call={{ id: "git-call", name: "git_write", arguments: { operation: "git.commit" } }}
+      turnState="cancelled"
+    />,
+  );
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(screen.queryByText(/Jira/u)).toBeNull();
 });
 
 it("shows a verified pre-claim revocation with a way to retry from the GitHub draft", () => {

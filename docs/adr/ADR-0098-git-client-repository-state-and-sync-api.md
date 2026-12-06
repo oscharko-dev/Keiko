@@ -160,6 +160,8 @@ injection of `gitRouteOptions` so tests can supply a fake runner.
 
 A Chat bound to a single registered project root reads through the typed Git read owners.
 Read views apply the current repository scope, bounded projections and the Chat content boundary.
+A status, branch, remote or history list longer than one answer is shortened and marked truncated
+instead of refused, so a large repository still answers with its first entries.
 
 Every local Git write the Git client window offers has one Chat path, the `git.write` tool
 (`gitDelivery/chatGitWrite.ts`). It works with any remote and needs no Pod. Each operation runs
@@ -178,8 +180,8 @@ on the existing owner, so the Chat adds no Git engine:
 - initialization uses the initialization route's fixed `git init --initial-branch=main`.
 
 The repository's own policy pack still applies; the default pack refuses commit and push on a
-protected branch such as `main`. Every write except initialization also requires the connected
-folder to be its repository's own root.
+protected branch such as `main`, before a card is shown. Every write except initialization also
+requires the connected folder to be its repository's own root.
 
 The Chat's access mode decides who approves, through the product-wide matrix (ADR-0138 D2):
 
@@ -191,10 +193,31 @@ So Ask for approval asks for every write. Supervised workspace asks for fetch, p
 push. Full access asks only for commit and push: outside an accepted Code task, delivery stays
 approval-gated in every mode. An approval binds the digest of every governed step the write runs.
 For a branch creation that is the creation and the switch to it. The approval card shows the
-paths, branch, remote, exact commit and commit message that digest covers; a commit card lists
-the staged paths it takes. A write that cannot run is refused before anyone is asked; examples
-are nothing staged, a detached or unborn HEAD, an existing branch name or an already initialized
-folder. A separate native read can verify every result without trusting Chat's account of it.
+paths, branch, remote, commit (in Git's 12-character short form) and commit message that digest
+covers; a commit card lists the staged paths it takes, and the change's result does not repeat
+them. A push card also names every destination, the remote's push addresses as Git resolves them
+then, shown as host and path without user name, password, query or fragment, and an international
+host in its ASCII form. It reads an address as Git does (a backslash is not a slash, and a tab or a
+zero-width mark is not dropped, and in the scp form `user@host:path` the host ends at the first
+colon and follows the last "@", as ssh reads it), and a character that would hide or reorder text,
+such as a bidirectional override, shows as a replacement mark. A push whose destinations do not fit
+the card is refused as `destination-too-long`, and one whose scp path carries an "@" of its own,
+which would read as another login, as `destination-ambiguous`, so nobody approves an address they
+could not read; a remote re-pointed while the card is open refuses the push as
+`changed-since-review`. A write that
+cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a
+stage or unstage whose paths have nothing to change or do not exist (a selection only partly
+stageable is refused whole, with its own reason), a detached or unborn HEAD, an existing branch
+name or an already initialized folder. A completed stage, unstage or commit tells the model which
+files it took, as many as one tool result holds next to the full count, so the next step rests
+on what Git did rather than on a count. A separate native read can verify every result without trusting Chat's account of it.
+A connected-folder turn scopes the grounded rule "cite every repository claim with a file
+reference" to claims taken from a file excerpt and tells the model to report a Git result in plain
+words, without a bracketed marker or a link it did not return; under the unscoped rule a local
+model cited Git answers with invented markers that the Chat showed as written. A label that still
+names one of the connected folder's tools, such as `[git_write]` or `[[git-read:summary]]`, is
+dropped from the shown and copied answer like an echoed source label; other brackets and link text
+stay, and the stored answer keeps the label.
 
 The person's wording is not parsed. The earlier standalone stage-instruction gate offered the
 index tool only on a turn whose message was an English or German stage or unstage instruction,

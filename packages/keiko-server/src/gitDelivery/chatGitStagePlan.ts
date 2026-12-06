@@ -69,20 +69,42 @@ export async function readChatGitCommitIndex(
   return { verified: verifiedIndexPrecondition(raw), staged };
 }
 
+/**
+ * Why a stage or unstage request has nothing to give Git: no requested path names a change of that
+ * kind (`nothing-selected`), only some do (`partly-selected`; the request is refused whole, like
+ * every selection), or the change list was too long to judge the request against.
+ */
+export type ChatGitStageRefusal = "nothing-selected" | "partly-selected" | "output-truncated";
+
+// A refused selection is refused whole; whether any one of its paths alone would have been taken
+// tells "nothing to do" apart from "only some of these".
+async function refusedSelection(
+  { context, execution }: ChatGitStageOptions,
+  admit: typeof admitStageSelection,
+  requested: readonly string[],
+  raw: RawChangesRead,
+): Promise<"nothing-selected" | "partly-selected"> {
+  for (const path of requested)
+    if ((await admit(context, execution, [path], raw)) !== undefined) return "partly-selected";
+  return "nothing-selected";
+}
+
 export async function planChatGitStage(
   options: ChatGitStageOptions,
   kind: "stage" | "unstage",
   requested: readonly string[],
-): Promise<GitStageCommand | GitUnstageCommand | undefined> {
+): Promise<GitStageCommand | GitUnstageCommand | ChatGitStageRefusal | undefined> {
   const { context, execution, current } = options;
   if (!current()) return undefined;
   const raw = await readGitRawChangesAtHead(runtimeGitReadDeps(context, execution));
   logDeniedPathExclusion(execution, context.correlationId, raw.deniedPathCount);
   logLargeFilesStreamed(execution, context.correlationId, "status", raw);
-  if (!current() || raw.truncated || !isSafeGitRefName(raw.branch)) return undefined;
+  if (!current() || !isSafeGitRefName(raw.branch)) return undefined;
+  if (raw.truncated) return "output-truncated";
   const admit = kind === "stage" ? admitStageSelection : admitUnstageSelection;
   const selected = await admit(context, execution, requested, raw);
-  if (selected === undefined || !current()) return undefined;
+  if (!current()) return undefined;
+  if (selected === undefined) return refusedSelection(options, admit, requested, raw);
   const pathspecs = selected.map(({ path }) => path);
   const verified = verifiedIndexPrecondition(raw);
   if (kind === "unstage") return { kind, pathspecs, verified };

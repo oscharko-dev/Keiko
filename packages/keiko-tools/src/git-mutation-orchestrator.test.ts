@@ -14,9 +14,11 @@ import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import {
   createInMemoryGitMutationJournal,
   gitMutationOutcomeFailureCategory,
+  previewGitMutationRefusal,
   runGitMutation,
   type GitMutationCommand,
   type GitMutationOrchestratorDeps,
+  type GitMutationOutcome,
   type GitMutationRequest,
 } from "./git-mutation-orchestrator.js";
 
@@ -515,6 +517,55 @@ describe("orchestrator — constrained policy", () => {
     );
     expect(result.outcome).toMatchObject({ status: "blocked", blockReason: "risk-class-ceiling" });
     expect(fake.callCount()).toBe(0);
+  });
+});
+
+// ─── Refusal preview ─────────────────────────────────────────────────────────────────────────
+
+describe("orchestrator — refusal preview before anyone is asked", () => {
+  const protectedMain = repoPack([
+    {
+      actionKind: "commit",
+      decision: "constrained",
+      constraints: [
+        { kind: "protected-branch", patterns: [{ matchKind: "exact", value: "main" }] },
+      ],
+    },
+  ]);
+  type Case = readonly [string, Partial<GitMutationOrchestratorDeps>, GitMutationOutcome["status"]];
+  const cases: readonly Case[] = [
+    ["a commit on a protected branch", { repoPolicyPack: protectedMain }, "blocked"],
+    ["a commit with nothing staged", { snapshot: snapshot({ stagedFileCount: 0 }) }, "blocked"],
+    [
+      "a commit whose preflight and policy both refuse",
+      { repoPolicyPack: protectedMain, snapshot: snapshot({ stagedFileCount: 0 }) },
+      "blocked",
+    ],
+    [
+      "a commit on an unprotected branch",
+      { repoPolicyPack: protectedMain, snapshot: snapshot({ currentBranchName: "feature/x" }) },
+      "succeeded",
+    ],
+    [
+      "a commit the policy only gates on approval",
+      { repoPolicyPack: repoPack([], "approval-gated") },
+      "approval-required",
+    ],
+  ];
+
+  function refusalOf(outcome: GitMutationOutcome): string | undefined {
+    if (outcome.status !== "blocked") return undefined;
+    return outcome.category === "policy-block" ? outcome.blockReason : outcome.findings[0]?.code;
+  }
+
+  it.each(cases)("names the refusal the gates give %s", async (_name, overrides, status) => {
+    const fake = fakeAdapter(exec("succeeded"));
+    const run = deps(fake.adapter, overrides);
+    const preview = previewGitMutationRefusal(COMMIT, run);
+    const { outcome } = await runGitMutation(request(), run);
+    expect(outcome.status).toBe(status);
+    expect(preview).toBe(refusalOf(outcome));
+    if (status === "blocked") expect(preview).toBeDefined();
   });
 });
 

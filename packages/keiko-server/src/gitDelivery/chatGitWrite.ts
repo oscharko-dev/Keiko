@@ -6,6 +6,7 @@ import {
   type ChatGitWriteOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
+import { CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import type {
   CatalogJsonObject,
   ToolDescriptor,
@@ -23,6 +24,7 @@ import { GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS } from "@oscharko-dev/keiko-cont
 import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
+  catalogJsonBytes,
   compileExternalCatalogSchema,
   createToolDescriptor,
   createToolRef,
@@ -92,6 +94,9 @@ const LOG = defineActivityLogOperation({
       values: [
         "invalid-arguments",
         "turn-aborted",
+        "declined",
+        "expired",
+        "revoked",
         "folder-unavailable",
         "repository-unavailable",
         "authority-unavailable",
@@ -114,10 +119,18 @@ const LOG = defineActivityLogOperation({
         "authority-denied",
         "auth-failed",
         "github-connection-required",
+        "fetch-first",
+        "permission-denied",
+        "protected-ref",
         "untrusted-host-key",
         "remote-unavailable",
         "timeout",
         "output-truncated",
+        "destination-too-long",
+        "destination-ambiguous",
+        "path-not-found",
+        "some-paths-unchanged",
+        "some-paths-not-staged",
         "git-missing",
         "unsafe-repository",
         "git-error",
@@ -252,11 +265,18 @@ interface WriteAttempt {
 }
 
 const MAX_REASON_CHARS = 64;
+const MAX_RESULT_BYTES = 8_192;
+// The bound holds the whole settled envelope; its identity, digests and metrics take about 500 bytes.
+const MAX_DATA_BYTES = MAX_RESULT_BYTES - 1_024;
 
 function result(
   { deps, context, operation, startedAt }: WriteAttempt,
   outcome: Outcome,
-  detail: { readonly pathCount?: number; readonly reason?: string | undefined } = {},
+  detail: {
+    readonly pathCount?: number;
+    readonly reason?: string | undefined;
+    readonly paths?: readonly string[];
+  } = {},
 ): ManagedMcpToolResult {
   const pathCount = detail.pathCount ?? 0;
   const closed = closedReason(detail.reason);
@@ -275,7 +295,29 @@ function result(
     ),
   );
   const data = { operation, outcome, pathCount, ...(reason === undefined ? {} : { reason }) };
-  return outcome === "completed" ? { data } : { data, isError: true };
+  if (outcome !== "completed") return { data, isError: true };
+  // Which files a change took, so the model's next step rests on what Git did, not on a count; the
+  // Activity Log line above stays path-free.
+  const paths = pathsWithin(data, detail.paths ?? []);
+  return { data: paths.length === 0 ? data : { ...data, paths } };
+}
+
+/**
+ * As many of the change's files as one result holds; `pathCount` still counts them all. A longer
+ * list would fail the result after Git already made the change, so the change would read as failed.
+ */
+function pathsWithin(
+  data: Readonly<Record<string, string | number>>,
+  paths: readonly string[],
+): string[] {
+  const kept: string[] = [];
+  let bytes = catalogJsonBytes({ ...data, paths: [] });
+  for (const path of paths) {
+    bytes += catalogJsonBytes(path) + (kept.length === 0 ? 0 : 1);
+    if (bytes > MAX_DATA_BYTES) break;
+    kept.push(path);
+  }
+  return kept;
 }
 
 /** Every write but initialization needs the connected folder to be its repository's own root. */
@@ -347,9 +389,10 @@ async function writeContext(
 function finished(
   attempt: WriteAttempt,
   outcome: ChatGitWriteResult,
-  pathCount: number,
+  preview: { readonly pathCount: number; readonly paths: readonly string[] },
 ): ManagedMcpToolResult {
-  return result(attempt, outcome.outcome, { pathCount, reason: outcome.reason });
+  const { pathCount, paths } = preview;
+  return result(attempt, outcome.outcome, { pathCount, reason: outcome.reason, paths });
 }
 
 async function applyWrite(
@@ -381,8 +424,11 @@ async function applyWrite(
     signal: context.signal,
     wait: session.wait,
   });
-  if (decision?.current() !== true) return result(attempt, "approval-refused", { pathCount });
-  return finished(attempt, await planned.run(decision), pathCount);
+  if ("refused" in decision)
+    return result(attempt, "approval-refused", { pathCount, reason: decision.refused });
+  if (!decision.current())
+    return result(attempt, "approval-refused", { pathCount, reason: "authority-denied" });
+  return finished(attempt, await planned.run(decision), planned.preview);
 }
 
 async function execute(
@@ -419,44 +465,50 @@ async function execute(
 
 const DESCRIPTION = [
   "Change the registered repository connected to this Chat, on any Git remote.",
-  "git.stage and git.unstage take exact relative `paths` or `all`; unstaging keeps worktree changes.",
+  "git.stage and git.unstage take exact relative file `paths`, or `all: true` for every change; unstaging keeps worktree changes.",
   "git.commit commits the staged changes with `message`.",
   "git.branch-create creates `branch` at the current commit and switches to it; git.branch-switch switches to `branch`.",
   "git.fetch and git.pull take an optional `remote`; pull only fast-forwards the current branch.",
   "git.push pushes the current commit of the current branch to an optional `remote` without force and tracks it when it had no upstream.",
   "git.init initializes the connected folder with branch main.",
+  "A commit or push on a protected branch such as main is refused before anyone is asked; create a branch first.",
   "The Chat's access mode decides whether the person approves first; commit and push always ask.",
 ].join(" ");
+
+const WRITE_INPUT = object(
+  {
+    operation: { type: "string", enum: [...CHAT_GIT_WRITE_OPERATIONS] },
+    paths: {
+      type: "array",
+      items: text(1024),
+      minItems: 1,
+      maxItems: CODING_RUNTIME_GIT_MAX_STAGE_PATHS,
+    },
+    all: { type: "boolean" },
+    message: text(CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS),
+    branch: text(255),
+    remote: text(100),
+  },
+  ["operation"],
+);
 
 let descriptor: ToolDescriptor | undefined;
 function writeDescriptor(): ToolDescriptor {
   descriptor ??= createToolDescriptor({
     toolRef: createToolRef("keiko.git.write", 1),
     description: DESCRIPTION,
-    inputSchema: compileExternalCatalogSchema(
-      object(
-        {
-          operation: { type: "string", enum: [...CHAT_GIT_WRITE_OPERATIONS] },
-          paths: {
-            type: "array",
-            items: text(1024),
-            minItems: 1,
-            maxItems: CODING_RUNTIME_GIT_MAX_STAGE_PATHS,
-          },
-          all: { type: "boolean" },
-          message: text(CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS),
-          branch: text(255),
-          remote: text(100),
-        },
-        ["operation"],
-      ),
-    ),
+    inputSchema: compileExternalCatalogSchema(WRITE_INPUT),
     resultSchema: compileExternalCatalogSchema(
       object(
         {
           operation: text(24),
           outcome: text(32),
           pathCount: { type: "integer", minimum: 0 },
+          paths: {
+            type: "array",
+            items: text(1024),
+            maxItems: CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS,
+          },
           reason: text(MAX_REASON_CHARS),
         },
         ["operation", "outcome", "pathCount"],
@@ -468,7 +520,7 @@ function writeDescriptor(): ToolDescriptor {
     handlerRequirement: { id: CONNECTED_FOLDER_GIT_WRITE_TOOL, contractVersion: 1 },
     bounds: {
       maxArgumentBytes: 16_384,
-      maxResultBytes: 1_024,
+      maxResultBytes: MAX_RESULT_BYTES,
       maxResultCount: 1,
       maxDurationMs: GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS,
     },
