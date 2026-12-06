@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { readGitPushRemoteUrls } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  readGitPushRemoteUrls,
+  readGitRemoteUrl,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createGitHubPushPreparation } from "./githubPushPreparation.js";
 
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", () => ({
   readGitPushRemoteUrls: vi.fn(),
+  readGitRemoteUrl: vi.fn(),
 }));
 
 const REPO = { id: 21, owner: "Team", name: "Project" };
@@ -62,6 +66,7 @@ function fixture(webUrl: string): {
 
 beforeEach(() => {
   vi.mocked(readGitPushRemoteUrls).mockReset();
+  vi.mocked(readGitRemoteUrl).mockReset();
 });
 
 describe("connected GitHub push preparation", () => {
@@ -70,6 +75,7 @@ describe("connected GitHub push preparation", () => {
     async (webUrl) => {
       const { deps, preparePushCredential } = fixture(webUrl);
       vi.mocked(readGitPushRemoteUrls).mockResolvedValue([`${webUrl}/team/project`]);
+      vi.mocked(readGitRemoteUrl).mockResolvedValue(`${webUrl}/team/project`);
       const prepare = createGitHubPushPreparation(deps, { workspace: WORKSPACE });
       await expect(prepare("fork", new AbortController().signal)).resolves.toMatchObject({
         kind: "connected",
@@ -104,6 +110,44 @@ describe("connected GitHub push preparation", () => {
     vi.mocked(readGitPushRemoteUrls).mockResolvedValue(["https://git.example/team/project.git"]);
     await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
       kind: "unconnected",
+    });
+    expect(preparePushCredential).not.toHaveBeenCalled();
+  });
+
+  it("refuses a connected push URL that does not match the remote's fetch identity", async () => {
+    const { deps, preparePushCredential } = fixture("https://forge.example/github");
+    vi.mocked(readGitRemoteUrl).mockResolvedValue("https://forge.example/github/team/other");
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([
+      "https://forge.example/github/team/project",
+    ]);
+    const prepare = createGitHubPushPreparation(deps, { workspace: WORKSPACE });
+    await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
+      kind: "refused",
+    });
+    expect(preparePushCredential).not.toHaveBeenCalled();
+  });
+
+  it("uses the hosted credential for an SSH clone of the connected repository", async () => {
+    const { deps, preparePushCredential } = fixture("https://forge.example/github");
+    const remote = "git@forge.example:github/team/project.git";
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(remote);
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([remote]);
+    const prepare = createGitHubPushPreparation(deps, { workspace: WORKSPACE });
+    await expect(prepare("origin", new AbortController().signal)).resolves.toMatchObject({
+      kind: "connected",
+      remoteUrl: "https://forge.example/github/Team/Project.git",
+    });
+    expect(preparePushCredential).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses malformed remote credentials on a configured Enterprise host", async () => {
+    const { deps, preparePushCredential } = fixture("https://forge.example/github");
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([
+      "https://wrong-user@forge.example/github/team/project.git",
+    ]);
+    const prepare = createGitHubPushPreparation(deps, { workspace: WORKSPACE });
+    await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
+      kind: "refused",
     });
     expect(preparePushCredential).not.toHaveBeenCalled();
   });

@@ -29,6 +29,11 @@ function remoteTarget(remote: string): RemoteTarget | undefined {
   return sshTarget(remote);
 }
 
+/** Host classification also covers malformed operands so they cannot fall back to generic Git. */
+export function githubRemoteHostname(remote: string): string | undefined {
+  return URL.parse(remote)?.hostname.toLowerCase() ?? SCP_REMOTE.exec(remote)?.[1]?.toLowerCase();
+}
+
 function matchesInstance(target: RemoteTarget, instance: URL): boolean {
   const authority = target.authority.toLowerCase();
   if (target.transport === "https") {

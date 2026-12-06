@@ -1,6 +1,7 @@
 import { githubRepositorySlug } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   readGitPushRemoteUrls,
+  readGitRemoteUrl,
   type GitConnectedPushPreparation,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -10,7 +11,7 @@ import {
   inspectGitHubWorkspaceRemote,
   type GitHubWorkspaceBinding,
 } from "../github/workspaceBinding.js";
-import { githubWorkspaceRepository } from "../github/workspaceRemote.js";
+import { githubRemoteHostname, githubWorkspaceRepository } from "../github/workspaceRemote.js";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 
 type Deps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] & {
@@ -32,40 +33,27 @@ const REFUSED = { kind: "refused" } as const;
 const UNCONNECTED = { kind: "unconnected" } as const;
 
 function isHostedGitHub(remote: string): boolean {
-  if (!URL.canParse(remote)) return remote.startsWith("git@github.com:");
-  const { hostname } = new URL(remote);
-  return hostname === "github.com" || hostname.endsWith(".ghe.com");
+  const hostname = githubRemoteHostname(remote);
+  return hostname === "github.com" || hostname?.endsWith(".ghe.com") === true;
 }
 
-function sameExpectedTarget(
-  binding: GitHubWorkspaceBinding,
-  expected: string | undefined,
-): boolean {
-  if (expected === undefined) return true;
+function matchesTarget(binding: GitHubWorkspaceBinding, remote: string): boolean {
   const { owner, name } = binding.repository;
-  const expectedRepo = githubWorkspaceRepository(expected, binding.endpoints.webUrl);
-  return githubRepositorySlug(expectedRepo) === githubRepositorySlug(`${owner}/${name}`);
+  const slug = githubWorkspaceRepository(remote, binding.endpoints.webUrl);
+  return githubRepositorySlug(slug) === githubRepositorySlug(`${owner}/${name}`);
 }
 
 function prepareCredential(
   deps: Deps,
   options: Options,
   binding: GitHubWorkspaceBinding,
-  remote: string,
   signal: AbortSignal,
 ): Preparation {
-  if (!sameExpectedTarget(binding, options.expectedRemoteUrl)) return REFUSED;
+  const expected = options.expectedRemoteUrl;
+  if (expected !== undefined && !matchesTarget(binding, expected)) return REFUSED;
   const current = (): boolean =>
     !signal.aborted && binding.current() && options.current?.() !== false;
   if (!current()) return REFUSED;
-  if (!/^https:\/\//iu.test(remote)) {
-    return {
-      kind: "connected",
-      remoteUrl: remote,
-      credential: { configArgs: [], pinnedEnv: {} },
-      current,
-    };
-  }
   const credential = deps.githubConnections?.preparePushCredential?.(binding, {
     signal,
     current,
@@ -87,28 +75,27 @@ export function createGitHubPushPreparation(
   options: Options,
 ): GitConnectedPushPreparation {
   return async (remoteAlias, signal): Promise<Preparation> => {
-    const remotes = await readGitPushRemoteUrls(
-      {
-        workspace: options.workspace,
-        processEnv: deps.env,
-        signal,
-        onTerminated: (evidence): void => {
-          logCommandTermination(
-            deps.activityLog ?? processServerLogSink(),
-            options.correlationId ?? UNKNOWN_CORRELATION_ID,
-            evidence,
-          );
-        },
+    const readDeps: Parameters<typeof readGitRemoteUrl>[0] = {
+      workspace: options.workspace,
+      processEnv: deps.env,
+      signal,
+      onTerminated: (evidence): void => {
+        logCommandTermination(
+          deps.activityLog ?? processServerLogSink(),
+          options.correlationId ?? UNKNOWN_CORRELATION_ID,
+          evidence,
+        );
       },
-      remoteAlias,
-    );
-    const remote = remotes[0];
-    if (remote === undefined) return REFUSED;
+    };
+    const remotes = await readGitPushRemoteUrls(readDeps, remoteAlias);
+    if (remotes.length === 0) return REFUSED;
     const targets = remotes.map((url) => ({ url, ...inspectGitHubWorkspaceRemote(deps, url) }));
     if (!targets.some(({ url, connectedHost }) => connectedHost || isHostedGitHub(url)))
       return options.expectedRemoteUrl === undefined ? UNCONNECTED : REFUSED;
     const binding = targets[0]?.binding;
     if (remotes.length !== 1 || binding === undefined) return REFUSED;
-    return prepareCredential(deps, options, binding, remote, signal);
+    const fetchRemote = await readGitRemoteUrl(readDeps, remoteAlias);
+    if (!matchesTarget(binding, fetchRemote)) return REFUSED;
+    return prepareCredential(deps, options, binding, signal);
   };
 }

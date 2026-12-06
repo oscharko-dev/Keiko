@@ -4190,12 +4190,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/gitDelivery/branchProtectionPreflight.ts",
-      "owner": "githubOwnerAndRepoFromRemoteUrl",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/gitDelivery/ciObservationService.ts",
       "owner": "CiObservationController.observe",
       "kind": "unregistered-catch",

@@ -154,8 +154,10 @@ generation and unstored or retired credentials cannot authorize a request. Clean
 classified in the Activity Log and reclaimed on a later authorized vault open. Existing Jira
 metadata, vault paths, authentication schemes and live-Pod intents keep their existing formats.
 
-**Git Delivery HTTPS push custody (#4614).** The server prepares a single-use credential channel
-from the workspace's verified push host, repository ID and credential generation. The dedicated
+**Git Delivery push custody (#4614).** The server checks that the fetch and push URLs name the
+same verified GitHub host and repository. It uses the installation's canonical HTTPS push URL,
+including for SSH clones, and prepares a single-use credential channel for the repository ID and
+credential generation. The dedicated
 Git helper inherits the anonymous channel from Keiko's Git process. At redemption the server
 checks the HTTPS host and repository path, current authority and generation. The token exists
 in custody and in the private exchange with Git. Git's environment, arguments, configuration

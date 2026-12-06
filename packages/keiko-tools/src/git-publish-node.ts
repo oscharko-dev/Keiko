@@ -230,6 +230,7 @@ async function runConnectedOrPinnedPush(
   deps: NodeGitPublishAdapterDeps,
   prepare: GitConnectedPushPreparation,
 ): Promise<GitPublishExecResult> {
+  const { onPreparationFailure: reportPreparationFailure } = deps;
   try {
     const prepared = await prepare(request.remoteAlias, ctx.signal);
     if (prepared.kind === "refused")
@@ -244,7 +245,7 @@ async function runConnectedOrPinnedPush(
       request,
       prepared.remoteUrl,
       () => prepared.current() && deps.beforeRemoteDispatch?.() !== false,
-      deps.onPreparationFailure,
+      reportPreparationFailure,
       prepared.credential,
     );
     if (
@@ -255,7 +256,7 @@ async function runConnectedOrPinnedPush(
       await applyUpstreamTrackingIfRequested(ctx, request, deps.onUpstreamTrackingFailure);
     return result;
   } catch (error) {
-    deps.onPreparationFailure?.(error);
+    reportPreparationFailure?.(error);
     return failureFromThrow(error, 0);
   }
 }

@@ -15,7 +15,7 @@ const HELPER = [
   "});",
   'process.stdin.on("end", () => {',
   "  channel.pipe(process.stdout);",
-  '  channel.write(request.trimEnd() + "\\n\\n");',
+  String.raw`  channel.write(request.trimEnd() + "\n\n");`,
   "});",
   'channel.on("error", () => { process.exitCode = 1; });',
 ].join(" ");
@@ -40,7 +40,7 @@ export interface GitHubPushCredentialChannel {
 }
 
 function shellQuote(argument: string): string {
-  return "'" + argument.replaceAll("'", "'\\''") + "'";
+  return "'" + argument.replaceAll("'", String.raw`'\''`) + "'";
 }
 
 function helperCommand(): string {
@@ -67,26 +67,27 @@ function targetMatches(context: string, target: URL): boolean {
 }
 
 function credentialReply(options: ChannelOptions, context: string): string {
+  const { record: recordCredentialOutcome } = options;
   if (!targetMatches(context, options.destination)) {
-    options.record("target-refused");
+    recordCredentialOutcome("target-refused");
     return "";
   }
   if (!options.current()) {
-    options.record("authorization-changed");
+    recordCredentialOutcome("authorization-changed");
     return "";
   }
   let token: string | undefined;
   try {
     token = options.resolve();
   } catch {
-    options.record("storage-unavailable");
+    recordCredentialOutcome("storage-unavailable");
     return "";
   }
   if (token === undefined || token.length === 0 || /[\r\n\0]/u.test(token)) {
-    options.record("invalid-or-expired-token");
+    recordCredentialOutcome("invalid-or-expired-token");
     return "";
   }
-  options.record("redeemed");
+  recordCredentialOutcome("redeemed");
   return `username=x-access-token\npassword=${token}\n\n`;
 }
 

@@ -10,7 +10,7 @@ import type {
 import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { GitHubPodRuntime } from "./podRuntime.js";
-import { githubWorkspaceRepository } from "./workspaceRemote.js";
+import { githubRemoteHostname, githubWorkspaceRepository } from "./workspaceRemote.js";
 
 type PodReader = Pick<GitHubPodRuntime, "list" | "resolve" | "isCurrent">;
 
@@ -39,13 +39,13 @@ function podBindingOnRemote(
   if (!pod.connectionCurrent) return undefined;
   const resolved = pods.resolve(owner, pod.id, pod.generation);
   if (resolved === undefined) return undefined;
-  const slug = githubWorkspaceRepository(remote, resolved.binding.endpoints.webUrl);
-  return slug === undefined
-    ? undefined
-    : {
-        endpoints: resolved.binding.endpoints,
-        repository: resolveGitHubRepository(resolved.binding.scope, slug),
-      };
+  const { endpoints, scope } = resolved.binding;
+  if (githubRemoteHostname(remote) !== new URL(endpoints.webUrl).hostname) return undefined;
+  const slug = githubWorkspaceRepository(remote, endpoints.webUrl);
+  return {
+    endpoints,
+    repository: slug === undefined ? undefined : resolveGitHubRepository(scope, slug),
+  };
 }
 
 function sameTarget(left: GitHubWorkspaceBinding, right: GitHubWorkspaceBinding): boolean {
