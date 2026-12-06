@@ -29,7 +29,10 @@ import {
   type GitPublishLifecycleResult,
   type GitPushCommand,
 } from "./git-publish-gateway.js";
-import type { GitDeliveryRepoPolicyPack } from "@oscharko-dev/keiko-contracts";
+import type {
+  CommandTerminationEvidence,
+  GitDeliveryRepoPolicyPack,
+} from "@oscharko-dev/keiko-contracts";
 import { GIT_DELIVERY_POLICY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-policy";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 
@@ -115,12 +118,17 @@ function connectedPublishAdapter(
   options: {
     readonly trackingCurrent?: () => boolean;
     readonly onTrackingFailure?: () => void;
+    readonly signal?: AbortSignal;
+    readonly onTerminated?: (evidence: CommandTerminationEvidence) => void;
+    readonly spawn?: SpawnFn;
   } = {},
 ): ReturnType<typeof createNodeGitPublishAdapter> {
   return createNodeGitPublishAdapter({
     workspace: info,
     processEnv: { PATH: process.env.PATH ?? "" },
-    spawn: localTransport(),
+    spawn: options.spawn ?? localTransport(),
+    signal: options.signal,
+    onTerminated: options.onTerminated,
     beforeUpstreamTracking: options.trackingCurrent,
     onUpstreamTrackingFailure: options.onTrackingFailure,
     prepareConnectedPush: () =>
@@ -224,6 +232,55 @@ afterEach(() => {
 });
 
 describe("governed remote publish (Node) — AC5", () => {
+  it(
+    "reports termination for the native publish command after Git reaches the receiver",
+    async () => {
+      const controller = new AbortController();
+      const terminations: CommandTerminationEvidence[] = [];
+      let requestPath: string | undefined;
+      let childPid: number | undefined;
+      const server = createServer((request) => {
+        requestPath = request.url;
+        controller.abort();
+      });
+      server.listen(0, "127.0.0.1");
+      try {
+        await once(server, "listening");
+        const address = server.address();
+        if (address === null || typeof address === "string")
+          throw new Error("Git fixture is not listening");
+        const destination = `http://127.0.0.1:${String(address.port)}/remote.git`;
+        const adapter = connectedPublishAdapter({
+          signal: controller.signal,
+          onTerminated: (evidence) => {
+            terminations.push(evidence);
+          },
+          spawn: (command, args, options) => {
+            const child = nodeSpawnFn(
+              command,
+              args.map((arg) => (arg === APPROVED_URL ? destination : arg)),
+              options,
+            );
+            childPid = child.pid;
+            return child;
+          },
+        });
+        expect((await adapter.publish(pushCommand())).outcome).toBe("aborted");
+        expect(requestPath).toBe("/remote.git/info/refs?service=git-receive-pack");
+        expect(terminations).toEqual([expect.objectContaining({ reason: "abort", childPid })]);
+        expect(git(remote, ["for-each-ref", "--format=%(refname)"])).toBe("");
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((done) => {
+          server.close(() => {
+            done();
+          });
+        });
+      }
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
   it("refuses an admitted GitHub URL without a connector credential despite injected process ports", async () => {
     const adapter = createNodeGitPublishAdapter({
       workspace: info,
