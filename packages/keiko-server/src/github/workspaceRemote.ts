@@ -40,7 +40,10 @@ export type WorkspaceRemoteHost =
   | { readonly kind: "local" | "unrecognized" };
 
 function classifyHostname(value: string): WorkspaceRemoteHost {
-  const hostname = domainToASCII(value).replace(/\.+$/u, "").toLowerCase();
+  const ascii = domainToASCII(value);
+  let end = ascii.length;
+  while (end > 0 && ascii[end - 1] === ".") end -= 1;
+  const hostname = ascii.slice(0, end).toLowerCase();
   const valid = hostname.startsWith("[")
     ? hostname.endsWith("]") && isIP(hostname.slice(1, -1)) === 6
     : hostname.length <= 253 && hostname.split(".").every((label) => DNS_LABEL.test(label));
