@@ -17,6 +17,7 @@ import { logCommandTermination, processServerLogSink } from "../process-log-sink
 export type GitHubDeliveryTransportDeps = Parameters<typeof bindGitHubWorkspaceRemote>[0] & {
   readonly env?: UiHandlerDeps["env"];
   readonly activityLog?: UiHandlerDeps["activityLog"];
+  readonly diagnostics?: UiHandlerDeps["diagnostics"];
   readonly githubConnections?:
     | Pick<
         NonNullable<UiHandlerDeps["githubConnections"]>,

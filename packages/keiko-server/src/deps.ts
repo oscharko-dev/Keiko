@@ -7447,6 +7447,7 @@ function runtimeDraftDeliveryDependencies(
       workspaceProvisioning: args.bundle.workspaceProvisioning,
       workspaceLifecycle: input.workspaceLifecycle,
       codingContextGitHubPort: args.options.codingContextGitHubPort,
+      diagnostics: args.options.diagnostics,
       ...args.github,
     },
     args.bundle.codingRuntimeSnapshotStore,

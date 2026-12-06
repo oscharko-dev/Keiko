@@ -81,6 +81,8 @@ export interface GitPullRequestAdapterDependencies {
   readonly provider: GitPullRequestProvider;
   readonly signal?: AbortSignal | undefined;
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
+  readonly reportFailure?:
+    ((phase: "invocation" | "validation" | "inspection", error: unknown) => void) | undefined;
 }
 
 function executionResult<
@@ -97,6 +99,7 @@ interface RunContext {
   readonly provider: GitPullRequestProvider;
   readonly signal: AbortSignal;
   readonly processEnv: NodeJS.ProcessEnv;
+  readonly reportFailure: GitPullRequestAdapterDependencies["reportFailure"];
 }
 
 function buildRunContext(deps: GitPullRequestAdapterDependencies): RunContext {
@@ -104,6 +107,7 @@ function buildRunContext(deps: GitPullRequestAdapterDependencies): RunContext {
     provider: deps.provider,
     signal: deps.signal ?? new AbortController().signal,
     processEnv: deps.processEnv ?? process.env,
+    reportFailure: deps.reportFailure,
   };
 }
 
@@ -139,11 +143,13 @@ async function runPullRequestOperation(
   ctx: RunContext,
   call: GitPullRequestProviderCall,
 ): Promise<CommandResult | Error> {
+  const { reportFailure } = ctx;
   try {
     ctx.signal.throwIfAborted();
     return await ctx.provider(call, ctx.signal);
   } catch (error) {
     if (ctx.signal.aborted) return new CommandCancelledError("GitHub pull request cancelled");
+    reportFailure?.("invocation", error);
     return error instanceof Error ? error : new Error("Pull request connector operation failed");
   }
 }
@@ -227,10 +233,12 @@ async function dispatchPullRequestWrite(
   ctx: RunContext,
   call: PullRequestWrite,
 ): Promise<GitPrExecResult> {
+  const { reportFailure } = ctx;
   try {
     if (call.kind === "create") assertPrCreateRequest(call.request);
     else assertPrUpdateRequest(call.request);
-  } catch {
+  } catch (error) {
+    reportFailure?.("validation", error);
     return executionResult("failed", 0, {
       errorCode: "internal-error",
       ...(call.kind === "create" ? { failureClass: "argv-invalid" as const } : {}),
@@ -558,6 +566,7 @@ async function inspectRemote<T>(
   call: GitPullRequestProviderCall,
   parse: (value: unknown) => T | undefined,
 ): Promise<GitPrInspectionResult<T>> {
+  const { reportFailure } = ctx;
   try {
     assertRequest();
     const result = await runPullRequestOperation(ctx, call);
@@ -571,7 +580,8 @@ async function inspectRemote<T>(
       };
     const value = parse(JSON.parse(result.stdout) as unknown);
     return value === undefined ? { ok: false, reason: "invalid-response" } : { ok: true, value };
-  } catch {
+  } catch (error) {
+    reportFailure?.("inspection", error);
     return { ok: false, reason: "invalid-response" };
   }
 }
@@ -634,6 +644,7 @@ function bodyAdapter(ctx: RunContext): GitPullRequestBodyAdapter {
       );
     },
     updatePullRequestBody: async (request): Promise<GitPrExecResult> => {
+      const { reportFailure } = ctx;
       try {
         const input = { ...request };
         assertPrBodyUpdateRequest(input);
@@ -644,6 +655,7 @@ function bodyAdapter(ctx: RunContext): GitPullRequestBodyAdapter {
         if (result instanceof Error) return failureFromThrow(result, 0);
         return pullWriteFailure(result) ?? executionResult("succeeded", result.durationMs);
       } catch (error) {
+        reportFailure?.("validation", error);
         return failureFromThrow(error, 0);
       }
     },

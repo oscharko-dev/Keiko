@@ -12,7 +12,7 @@ import {
   type GitPullRequestProviderCall,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
-import { createGitHubPullProvider } from "./githubPullProvider.js";
+import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -24,6 +24,7 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
   readGitRemoteUrl: vi.fn(),
 }));
 
+const correlationId = "20723b8b-67a3-4f47-afc3-1598d802f640";
 const repo = { id: 17, owner: "example", name: "project" };
 const workspace = contentFreeWorkspaceFor("/workspace");
 const remote = "https://github.com/example/project.git";
@@ -119,6 +120,40 @@ beforeEach(() => {
 });
 
 describe("workspace GitHub pull request adapter", () => {
+  it("reports a transport exception with correlation and without provider content", async () => {
+    const { provider, write } = fixture();
+    const record = vi.fn();
+    const reportFailure = gitHubPullFailureReporter({ diagnostics: { record } }, correlationId);
+    const adapter = createGitPullRequestAdapter({ provider, reportFailure });
+    const body = "provider content must stay out of diagnostics";
+    write.mockRejectedValueOnce(new Error(body));
+
+    await expect(adapter.createPullRequest(createRequest)).resolves.toMatchObject({
+      outcome: "failed",
+    });
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ correlationId, source: "github-pull-invocation" }),
+    );
+    expect(JSON.stringify(record.mock.calls)).not.toContain(body);
+  });
+
+  it("reports invalid creation before dispatching a connector write", async () => {
+    const { provider, write } = fixture();
+    const record = vi.fn();
+    const reportFailure = gitHubPullFailureReporter({ diagnostics: { record } }, correlationId);
+    const adapter = createGitPullRequestAdapter({ provider, reportFailure });
+
+    await expect(adapter.createPullRequest({ ...createRequest, title: "" })).resolves.toMatchObject(
+      {
+        outcome: "failed",
+      },
+    );
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ correlationId, source: "github-pull-validation" }),
+    );
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("uses the provider for both live-head checks and PR creation without spawning gh", async () => {
     const { adapter, request, write, spawn } = fixture();
     await expect(adapter.createPullRequest(createRequest)).resolves.toMatchObject({

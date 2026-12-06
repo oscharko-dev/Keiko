@@ -41,7 +41,10 @@ import {
 import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
 import type { GitProcessRunner } from "@oscharko-dev/keiko-git";
 import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import { createGitHubPullProvider } from "./gitDelivery/githubPullProvider.js";
+import {
+  createGitHubPullProvider,
+  gitHubPullFailureReporter,
+} from "./gitDelivery/githubPullProvider.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import type { UiHandlerDeps } from "./deps.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "./routes.js";
@@ -331,6 +334,7 @@ async function resolvePullRequestByHead(
   const workspace = contentFreeWorkspaceFor(repositoryRoot);
   const adapter = createGitPullRequestAdapter({
     processEnv: deps.env,
+    reportFailure: gitHubPullFailureReporter(deps, correlationId),
     provider: createGitHubPullProvider(deps, {
       workspace,
       correlationId,

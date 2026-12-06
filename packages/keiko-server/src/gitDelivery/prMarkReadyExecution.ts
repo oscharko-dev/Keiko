@@ -65,7 +65,7 @@ import { processServerLogSink } from "../process-log-sink.js";
 import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import { produceCiReadinessSnapshot } from "./ciReadinessSnapshot.js";
 import { logGitDeliveryApprovalEvent } from "./approvalEvents.js";
-import { createGitHubPullProvider } from "./githubPullProvider.js";
+import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
 import { createGitHubObservationProvider } from "./githubObservationProvider.js";
 import {
   gitDeliveryActivityErrorKind,
@@ -453,6 +453,7 @@ function markReadyAdapterFor(input: GovernedMarkReadyDispatch): GitPullRequestMa
   if (options.adapterFactory !== undefined) return options.adapterFactory(workspace);
   return createGitPullRequestAdapter({
     processEnv: process.env,
+    reportFailure: gitHubPullFailureReporter(deps, correlationId),
     provider: createGitHubPullProvider(deps, {
       workspace,
       correlationId,

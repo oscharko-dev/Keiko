@@ -12,6 +12,12 @@ import {
   type GitPullRequestProvider,
   type GitPullRequestProviderCall,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
 import {
   createGitHubDeliveryScope,
   gitHubDeliveryObject as row,
@@ -26,6 +32,24 @@ type Plan =
   | { readonly kind: "write"; readonly operation: GitHubReviewWriteRequest };
 
 const EMPTY: Readonly<Record<string, unknown>> = Object.freeze({});
+
+export function gitHubPullFailureReporter(
+  deps: { readonly diagnostics?: ServerDiagnosticSink | undefined },
+  correlationId: string | undefined,
+): (phase: "invocation" | "validation" | "inspection", error: unknown) => void {
+  return (phase, error): void => {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+        operation: "git-delivery.github-pull",
+        source: `github-pull-${phase}`,
+        error,
+        redact: redactCredentialShapes,
+      }),
+    );
+  };
+}
 
 function pullPlan(
   call: Exclude<GitPullRequestProviderCall, { kind: "head" | "create" }>,

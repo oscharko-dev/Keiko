@@ -40,7 +40,7 @@ import {
   type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
 import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import { createGitHubPullProvider } from "./githubPullProvider.js";
+import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
@@ -152,6 +152,7 @@ function prAdapterFor(
   if (seams.prAdapterFactory !== undefined) return seams.prAdapterFactory(workspace);
   return createGitPullRequestAdapter({
     processEnv: process.env,
+    reportFailure: gitHubPullFailureReporter(deps, correlationId),
     provider: createGitHubPullProvider(deps, {
       workspace,
       correlationId,

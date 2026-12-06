@@ -45,7 +45,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { isGitHubIssueReaderAuthorized } from "../coding-context/githubIssueReaderAuthorization.js";
 import type { GitPullRequestBodyAdapter } from "@oscharko-dev/keiko-tools";
 import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import { createGitHubPullProvider } from "./githubPullProvider.js";
+import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -433,6 +433,7 @@ function defaultAdapterFactory(
     return createGitPullRequestAdapter({
       processEnv: deps.env,
       signal: context?.signal,
+      reportFailure: gitHubPullFailureReporter(deps, context?.correlationId),
       provider: createGitHubPullProvider(deps, {
         workspace,
         correlationId: context?.correlationId,

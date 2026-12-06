@@ -249,11 +249,10 @@ export function createNodeGitPublishAdapter(
       } catch {
         return Promise.resolve(executionResult("failed", 0, { errorCode: "internal-error" }));
       }
-      if (prepareConnectedPush !== undefined) {
-        return runConnectedOrPinnedPush(ctx, refspec, req, deps, prepareConnectedPush);
+      if (prepareConnectedPush === undefined && deps.verifiedRemoteUrl !== undefined) {
+        return Promise.resolve(connectionRequired());
       }
-      if (deps.verifiedRemoteUrl !== undefined) return Promise.resolve(connectionRequired());
-      return publishWithoutConnector(ctx, refspec, req, deps);
+      return runConnectedOrPinnedPush(ctx, refspec, req, deps, prepareConnectedPush);
     },
   };
 }
@@ -263,10 +262,14 @@ async function runConnectedOrPinnedPush(
   refspec: string,
   request: GitPublishExecRequest,
   deps: NodeGitPublishAdapterDeps,
-  prepare: GitConnectedPushPreparation,
+  prepare: GitConnectedPushPreparation | undefined,
 ): Promise<GitPublishExecResult> {
   const { onPreparationFailure: reportPreparationFailure } = deps;
   try {
+    if (prepare === undefined) {
+      const remotes = await readPinnedPushDestinations(ctx, request.remoteAlias);
+      return await runPinnedPush(ctx, refspec, request, deps, remotes);
+    }
     const prepared = await prepare(request.remoteAlias, ctx.signal);
     if (ctx.signal.aborted) return executionResult("aborted", 0);
     if (prepared.kind === "refused") {
@@ -381,21 +384,6 @@ function readPinnedPushDestinations(ctx: RunContext, alias: string): Promise<rea
     },
     alias,
   );
-}
-
-async function publishWithoutConnector(
-  ctx: RunContext,
-  refspec: string,
-  request: GitPublishExecRequest,
-  deps: NodeGitPublishAdapterDeps,
-): Promise<GitPublishExecResult> {
-  try {
-    const remotes = await readPinnedPushDestinations(ctx, request.remoteAlias);
-    return await runPinnedPush(ctx, refspec, request, deps, remotes);
-  } catch (error) {
-    deps.onPreparationFailure?.(error);
-    return failureFromThrow(error, 0);
-  }
 }
 
 function genericDestinationAllowed(remote: string): boolean {

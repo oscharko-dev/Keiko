@@ -51,7 +51,10 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
-import { createGitHubPullProvider } from "../gitDelivery/githubPullProvider.js";
+import {
+  createGitHubPullProvider,
+  gitHubPullFailureReporter,
+} from "../gitDelivery/githubPullProvider.js";
 import { createGitHubObservationProvider } from "../gitDelivery/githubObservationProvider.js";
 import { createGitHubPushPreparation } from "../gitDelivery/githubPushPreparation.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
@@ -62,6 +65,7 @@ import {
 } from "./productionVerifiedCommitDependencies.js";
 
 export type DraftDeliveryCompositionDeps = VerifiedCommitCompositionDeps &
+  Partial<Pick<UiHandlerDeps, "diagnostics">> &
   Pick<
     UiHandlerDeps,
     | "workspaceLifecycle"
@@ -693,6 +697,7 @@ class DraftDeliveryFactory {
     return createGitPullRequestAdapter({
       processEnv,
       signal,
+      reportFailure: gitHubPullFailureReporter(this.deps, context.correlationId),
       provider: createGitHubPullProvider(this.deps, {
         workspace: context.workspace,
         correlationId: context.correlationId,

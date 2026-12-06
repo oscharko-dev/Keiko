@@ -44,6 +44,7 @@ import type {
 import {
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
+  logGitDeliveryMutationFailure,
   logGitDeliveryNoSpawnRefusal,
   logGitDeliveryUpstreamTrackingFailed,
   executeRemoteDelivery,
@@ -165,6 +166,9 @@ function publishAdapterFor(
       current: seams.beforeRemoteDispatch,
     }),
     onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+    onPreparationFailure: (error): void => {
+      logGitDeliveryMutationFailure(activityLog, "push", "dispatch", error, correlationId);
+    },
     onUpstreamTrackingFailure: (): void => {
       logGitDeliveryUpstreamTrackingFailed(activityLog, correlationId);
     },
