@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d41ab5f6a38adf2850e4518ed2c033bff4ffcac606667fd2da0be03ee9d56638",
+    "catalogDigest": "c669df71a32c3518bf69b9787323d0aa9a43df561ef2c5c24eb4448f93519b73",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -35351,7 +35351,7 @@
         "proofIds": ["git.runtime-action.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/runtimeGitService.ts:173",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/runtimeGitService.ts:1354"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/runtimeGitService.ts:1357"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -137499,7 +137499,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7544",
+      "site": "packages/keiko-server/src/deps.ts:7545",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
