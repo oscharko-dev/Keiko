@@ -685,8 +685,11 @@ line carries the closed `gitClientOperationRefusal` the person read: `repository
 `destination-exists`, `destination-invalid`, `destination-denied`, `folder-not-found`,
 `folder-not-a-directory`, `folder-invalid`, `folder-denied` or `other`. The server answers the
 clone refusals with their own codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`,
-`DESTINATION_EXISTS`, `DESTINATION_INVALID`, `DESTINATION_DENIED`). The address, the paths and
-the server's sentence stay out of the log.
+`DESTINATION_EXISTS`, `DESTINATION_INVALID`, `DESTINATION_DENIED`). When the system folder chooser
+hands over a folder Keiko may not use, the native dialog route answers `NATIVE_DIALOG_SELECTION_DENIED`
+and the composer records the same attempted and failed `repository-register` pair with
+`folder-denied`, although no registration request was sent. The address, the paths and the
+server's sentence stay out of the log.
 
 `coding-context.github.read` records the projected byte count and closed result of a GitHub
 issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish

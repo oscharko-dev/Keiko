@@ -10,7 +10,7 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
-import { pickWithNativeDialog } from "@/lib/native-file-dialog";
+import { pickWithNativeDialog, type NativeDialogPickOutcome } from "@/lib/native-file-dialog";
 import type { ProjectWithAvailability } from "@/lib/types";
 import type { ClientGitClientOperationKind } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { Icons } from "../../../Icons";
@@ -103,8 +103,8 @@ interface AddRepositoryDialogProps {
   readonly initialLocalPath?: string | undefined;
   /** Opens `initialLocalPath` at once, so a chosen folder needs no second click (#4616). */
   readonly submitOnOpen?: boolean | undefined;
-  /** A problem the caller already met, such as a system folder chooser that failed. */
-  readonly initialError?: string | undefined;
+  /** What the system folder chooser answered before the dialog opened, such as a failure. */
+  readonly initialPickerOutcome?: NativeDialogPickOutcome | undefined;
 }
 
 // `AddMode` is a UI-only label ("open" reads as "open local repository" in the mode tabs); the
@@ -135,12 +135,37 @@ function addFailureMessage(err: unknown, mode: AddMode, t: OptionalWidgetTransla
 }
 
 function pickerProblem(
-  outcome: Awaited<ReturnType<typeof pickWithNativeDialog>>,
+  outcome: NativeDialogPickOutcome,
   t: OptionalWidgetTranslate,
 ): string | null {
   if (outcome.kind === "busy") return t("gitClientWindow.addRepository.pickerBusy");
   if (outcome.kind === "unsupported") return t("gitClientWindow.addRepository.pickerUnsupported");
-  return outcome.kind === "error" ? outcome.message : null;
+  if (outcome.kind !== "error") return null;
+  return outcome.denied === true
+    ? t("gitClientWindow.addRepository.refusal.folder-denied")
+    : outcome.message;
+}
+
+// A folder the system chooser handed over and Keiko refused is a refused addition, so the Activity
+// Log records the same closed refusal a refused path would (#4616). Recorded once per dialog.
+function useChooserRefusalDiagnostic(outcome: NativeDialogPickOutcome | undefined): void {
+  const recorded = useRef(false);
+  useEffect(() => {
+    if (recorded.current || outcome?.kind !== "error" || outcome.denied !== true) return;
+    recorded.current = true;
+    const operation = "repository-register";
+    const correlationId = newClientCorrelationId();
+    reportGitClientOperationDiagnostic(
+      `git-client: add-repository ${operation} started`,
+      { operation, outcome: "started" },
+      { correlationId },
+    );
+    reportGitClientOperationDiagnostic(
+      `git-client: add-repository ${operation} failed`,
+      { operation, outcome: "failed", refusal: "folder-denied" },
+      { correlationId, errorKind: "permission-denied" },
+    );
+  }, [outcome]);
 }
 
 function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTranslate): string {
@@ -162,7 +187,7 @@ export function AddRepositoryDialog({
   initialMode = "clone",
   initialLocalPath = "",
   submitOnOpen = false,
-  initialError,
+  initialPickerOutcome,
 }: AddRepositoryDialogProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const [mode, setMode] = useState<AddMode>(initialMode);
@@ -171,7 +196,10 @@ export function AddRepositoryDialog({
   const [localPath, setLocalPath] = useState(initialLocalPath);
   const [busy, setBusy] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
-  const [error, setError] = useState<string | null>(initialError ?? null);
+  const [error, setError] = useState<string | null>(() =>
+    initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
+  );
+  useChooserRefusalDiagnostic(initialPickerOutcome);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
   const nativeDialogSupported = useNativeFileDialogCapability();

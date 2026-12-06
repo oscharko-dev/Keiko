@@ -187,6 +187,20 @@ describe("Coding Workbench composer adds a repository (#4616)", () => {
     expect(screen.getByRole("dialog", { name: "Add repository" })).toBeInTheDocument();
   });
 
+  it("names a folder Keiko may not use when the system chooser hands one over", async () => {
+    nativeFileDialogSupported.mockResolvedValue(true);
+    pickWithNativeDialog.mockResolvedValue({
+      kind: "error",
+      message: "server sentence",
+      denied: true,
+    });
+    const { user, onSelect } = await openMenu();
+    await user.click(screen.getByRole("option", { name: "Open folder…" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Keiko may not use this folder.");
+    expect(registerRepository).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("asks for the path where Keiko has no system chooser", async () => {
     nativeFileDialogSupported.mockResolvedValue(false);
     const { user } = await openMenu();

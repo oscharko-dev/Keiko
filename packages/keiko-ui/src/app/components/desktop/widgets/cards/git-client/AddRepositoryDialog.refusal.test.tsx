@@ -55,6 +55,47 @@ async function clone(cloneRepository: GitClientSeam["cloneRepository"]): Promise
   await user.type(screen.getByLabelText("Clone to folder"), "/work/private-target{Enter}");
 }
 
+describe("AddRepositoryDialog after the system chooser answered (#4616)", () => {
+  it("names a folder Keiko may not use and records the closed refusal once", async () => {
+    const operations = captureOperations();
+    render(
+      <StrictMode>
+        <AddRepositoryDialog
+          client={client({})}
+          onAdded={vi.fn()}
+          onClose={vi.fn()}
+          initialMode="open"
+          initialPickerOutcome={{ kind: "error", message: "server sentence", denied: true }}
+        />
+      </StrictMode>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Keiko may not use this folder.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("server sentence");
+    await waitFor(() => expect(operations).toHaveLength(2));
+    expect(operations.map((meta) => meta?.gitClientOperation)).toEqual([
+      { operation: "repository-register", outcome: "started" },
+      { operation: "repository-register", outcome: "failed", refusal: "folder-denied" },
+    ]);
+    expect(operations[1]?.errorKind).toBe("permission-denied");
+    expect(operations[1]?.correlationId).toBe(operations[0]?.correlationId);
+  });
+
+  it("keeps the chooser's own sentence for a failure that is not a refusal, and records nothing", () => {
+    const operations = captureOperations();
+    render(
+      <AddRepositoryDialog
+        client={client({})}
+        onAdded={vi.fn()}
+        onClose={vi.fn()}
+        initialMode="open"
+        initialPickerOutcome={{ kind: "error", message: "The chooser failed." }}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The chooser failed.");
+    expect(operations).toHaveLength(0);
+  });
+});
+
 describe("AddRepositoryDialog refusals (#4616)", () => {
   it.each([
     ["REPOSITORY_URL_INVALID", 400, "repository-url-invalid", /HTTPS or SSH address/u],

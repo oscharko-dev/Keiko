@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useState, type ReactNode } from "react";
-import { nativeFileDialogSupported, pickWithNativeDialog } from "@/lib/native-file-dialog";
+import {
+  nativeFileDialogSupported,
+  pickWithNativeDialog,
+  type NativeDialogPickOutcome,
+} from "@/lib/native-file-dialog";
 import { AddRepositoryDialog } from "../cards/git-client/AddRepositoryDialog";
 import { DEFAULT_GIT_CLIENT } from "../cards/git-client/git-client-seam";
 import type { RepositoryAddMode } from "../cards/git-client/repository-add-refusal";
@@ -24,8 +28,8 @@ export function repositoryAddOptions(
 interface AdditionRequest {
   readonly mode: RepositoryAddMode;
   readonly path?: string;
-  /** Why the system chooser could not choose, shown in the dialog that asks for the path. */
-  readonly notice?: string;
+  /** A failed or refused choice, explained in the dialog that asks for the path. */
+  readonly picker?: NativeDialogPickOutcome;
 }
 
 export interface RepositoryAddition {
@@ -37,13 +41,13 @@ export interface RepositoryAddition {
 
 // "Open folder…" goes straight to the system folder chooser where Keiko has one, and the dialog
 // only opens the chosen folder or explains its refusal. Without a chooser the dialog asks for the
-// path itself, and a failed chooser says why there. A cancelled chooser, or one that is already
-// open and remains the person's way to choose, changes nothing.
+// path itself, and a failed or refused choice says why there. A cancelled chooser, or one that is
+// already open and remains the person's way to choose, changes nothing.
 async function chooseFolder(title: string): Promise<AdditionRequest | null> {
   if (!(await nativeFileDialogSupported())) return { mode: "open" };
   const outcome = await pickWithNativeDialog({ mode: "open-directory", title });
   if (outcome.kind === "cancelled" || outcome.kind === "busy") return null;
-  if (outcome.kind === "error") return { mode: "open", notice: outcome.message };
+  if (outcome.kind === "error") return { mode: "open", picker: outcome };
   const path = outcome.kind === "picked" ? outcome.paths[0] : undefined;
   return path === undefined ? { mode: "open" } : { mode: "open", path };
 }
@@ -83,7 +87,7 @@ export function RepositoryAddDialog({
       client={DEFAULT_GIT_CLIENT}
       initialMode={request.mode}
       initialLocalPath={request.path}
-      initialError={request.notice}
+      initialPickerOutcome={request.picker}
       submitOnOpen={request.path !== undefined}
       onAdded={(project) => {
         onAdded(project.path);

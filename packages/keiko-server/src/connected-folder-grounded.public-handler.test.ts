@@ -211,7 +211,12 @@ describe("grounded ask on a Chat connected to one folder", () => {
     const result = await ask(deps, chatId);
     expect(result.status, JSON.stringify(result.body)).toBe(200);
     expect(requests.length).toBeGreaterThanOrEqual(2);
-    expect(requests[0]?.tools?.map((tool) => tool.function?.name)).toEqual(["folder_files"]);
+    // The folder is read through exactly one tool. The registered folder connected as a whole also
+    // carries the approval-gated Git write, which initializes Git in a folder without it (#4615).
+    expect(requests[0]?.tools?.map((tool) => tool.function?.name)).toEqual([
+      "folder_files",
+      "git_write",
+    ]);
     expect(text(requests[0], "system")).toContain(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE);
     expect(text(requests[0], "system")).not.toContain("label Jira tool results");
     // The automatic first retrieval still seeds the prompt.

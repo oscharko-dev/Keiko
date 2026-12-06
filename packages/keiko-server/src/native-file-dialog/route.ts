@@ -145,10 +145,20 @@ function dialogError(
 const INVALID_SELECTION_MESSAGE = "The native dialog returned a selection Keiko cannot accept.";
 const DENIED_SELECTION_MESSAGE = "The selected path is excluded from Keiko's read surface.";
 
+// A deny-listed selection has its own code, so the client can say in plain words that Keiko may
+// not use that folder or file (#4616); every other refused selection stays an invalid one.
+const SELECTION_REJECTIONS = {
+  invalid: { code: "NATIVE_DIALOG_INVALID_SELECTION", message: INVALID_SELECTION_MESSAGE },
+  denied: { code: "NATIVE_DIALOG_SELECTION_DENIED", message: DENIED_SELECTION_MESSAGE },
+} as const;
+
 class SelectionRejection extends Error {
-  constructor(message: string) {
-    super(message);
+  readonly code: (typeof SELECTION_REJECTIONS)[keyof typeof SELECTION_REJECTIONS]["code"];
+
+  constructor(kind: keyof typeof SELECTION_REJECTIONS) {
+    super(SELECTION_REJECTIONS[kind].message);
     this.name = "SelectionRejection";
+    this.code = SELECTION_REJECTIONS[kind].code;
   }
 }
 
@@ -177,22 +187,20 @@ async function validateFileSelection(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
 ): Promise<void> {
-  if (!metadataIsSafe(path, deps.redactor)) throw new SelectionRejection(DENIED_SELECTION_MESSAGE);
-  if (await pathDeniedAsyncRecorded(path, correlationId))
-    throw new SelectionRejection(DENIED_SELECTION_MESSAGE);
+  if (!metadataIsSafe(path, deps.redactor)) throw new SelectionRejection("denied");
+  if (await pathDeniedAsyncRecorded(path, correlationId)) throw new SelectionRejection("denied");
   let real: string;
   try {
     real = await realpath(path);
   } catch {
-    throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
+    throw new SelectionRejection("invalid");
   }
-  if (!metadataIsSafe(real, deps.redactor)) throw new SelectionRejection(DENIED_SELECTION_MESSAGE);
-  if (await pathDeniedAsyncRecorded(real, correlationId))
-    throw new SelectionRejection(DENIED_SELECTION_MESSAGE);
+  if (!metadataIsSafe(real, deps.redactor)) throw new SelectionRejection("denied");
+  if (await pathDeniedAsyncRecorded(real, correlationId)) throw new SelectionRejection("denied");
   const stats = await stat(real).catch(() => {
-    throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
+    throw new SelectionRejection("invalid");
   });
-  if (!stats.isFile()) throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
+  if (!stats.isFile()) throw new SelectionRejection("invalid");
 }
 
 // Directory selections reuse the Files BFF root policy VERBATIM so a folder picked natively is
@@ -208,7 +216,7 @@ async function validateDirectorySelection(
   } catch (error) {
     if (error instanceof FilesError) {
       const denied = error.code === "DENIED";
-      throw new SelectionRejection(denied ? DENIED_SELECTION_MESSAGE : INVALID_SELECTION_MESSAGE);
+      throw new SelectionRejection(denied ? "denied" : "invalid");
     }
     throw error;
   }
@@ -221,12 +229,12 @@ async function validateSelection(
   correlationId: string | undefined,
 ): Promise<NativeFileDialogSelection> {
   if (path.includes("\0") || path.trim().length === 0) {
-    throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
+    throw new SelectionRejection("invalid");
   }
   // Both platform dialogs return platform-absolute paths; anything else means a broken helper.
   const looksAbsolute =
     path.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(path) || path.startsWith("\\\\");
-  if (!looksAbsolute) throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
+  if (!looksAbsolute) throw new SelectionRejection("invalid");
   if (kind === "directory") {
     await validateDirectorySelection(path, deps, correlationId);
   } else {
@@ -320,7 +328,7 @@ async function projectSelections(
       },
       helperEvidenceOf(adapterResult),
     );
-    throw new SelectionRejection(INVALID_SELECTION_MESSAGE);
+    throw new SelectionRejection("invalid");
   }
   const kind = nativeFileDialogExpectedKind(request.mode);
   // KEIKO-0817: keep validating every selection independently instead of aborting the whole batch
@@ -349,7 +357,7 @@ async function projectSelections(
     helperEvidenceOf(adapterResult),
   );
   if (selections.length === 0) {
-    throw firstRejection ?? new SelectionRejection(INVALID_SELECTION_MESSAGE);
+    throw firstRejection ?? new SelectionRejection("invalid");
   }
   return {
     cancelled: false,
@@ -455,7 +463,7 @@ async function openAndProject(
   } catch (error) {
     if (error instanceof NativeFileDialogAdapterError) return mapAdapterError(ctx, deps, error);
     if (error instanceof SelectionRejection) {
-      return dialogError(422, "NATIVE_DIALOG_INVALID_SELECTION", error.message, ctx.correlationId);
+      return dialogError(422, error.code, error.message, ctx.correlationId);
     }
     throw error;
   }

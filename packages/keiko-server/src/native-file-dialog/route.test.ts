@@ -655,6 +655,7 @@ describe("native file dialog route", () => {
       deniedDir.deps,
     );
     expect(dirResult.status).toBe(422);
+    expect(errorOf(dirResult.body).code).toBe("NATIVE_DIALOG_SELECTION_DENIED");
     expect(errorOf(dirResult.body).message).not.toContain(".ssh");
 
     const deniedFile = buildDeps({ adapter: fakeAdapter({ cancelled: false, paths: [keyFile] }) });
@@ -663,6 +664,7 @@ describe("native file dialog route", () => {
       deniedFile.deps,
     );
     expect(fileResult.status).toBe(422);
+    expect(errorOf(fileResult.body).code).toBe("NATIVE_DIALOG_SELECTION_DENIED");
     expect(errorOf(fileResult.body).message).not.toContain("id_rsa");
   });
 

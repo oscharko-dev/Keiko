@@ -60,7 +60,8 @@ shape, existence, expected kind (file vs directory), realpath, deny-list on BOTH
 resolved path, and metadata-redaction safety. Directory selections go through the exact
 `resolveRoot` policy `/api/files/*` applies to roots; file selections mirror that chain. Failures
 map to stable codes (`NATIVE_DIALOG_UNSUPPORTED` 501, `NATIVE_DIALOG_ALREADY_OPEN` 409,
-`NATIVE_DIALOG_TIMEOUT` 504, `NATIVE_DIALOG_FAILED` 502, `NATIVE_DIALOG_INVALID_SELECTION` 422)
+`NATIVE_DIALOG_TIMEOUT` 504, `NATIVE_DIALOG_FAILED` 502, `NATIVE_DIALOG_INVALID_SELECTION` 422,
+and `NATIVE_DIALOG_SELECTION_DENIED` 422 when the deny-list or metadata safety refuses the selection)
 with generic messages; selected paths and adapter stderr never appear in error bodies, and
 adapter failures emit a content-free operator diagnostic (exit code + byte counts) keyed by the
 request correlation id.
