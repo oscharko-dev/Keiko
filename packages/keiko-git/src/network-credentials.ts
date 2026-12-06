@@ -40,12 +40,9 @@ export function hostCredentialConfigArgs(listing: string): readonly string[] | u
   return args;
 }
 
-const GITHUB_HOSTED_ORIGINS = [
-  "http://github.com",
-  "https://github.com",
-  "http://*.ghe.com",
-  "https://*.ghe.com",
-] as const;
+const GITHUB_HOSTED_NAMES = ["github.com", "*.ghe.com"] as const;
+// Clear credentials for both schemes, including old HTTP remotes.
+const GIT_CREDENTIAL_SCHEMES = ["http", "https"] as const;
 const SAFE_URL_AUTHORITY = /^[a-z0-9.:[\]-]+$/u;
 
 /** Git matches the actual credential context, including a redirected URL, inside the process. */
@@ -54,14 +51,15 @@ export function gitHubCredentialResetArgs(
 ): readonly string[] | undefined {
   if (webUrls === undefined) return [];
   if (webUrls === null) return undefined;
-  const origins = new Set<string>(GITHUB_HOSTED_ORIGINS);
+  const hosts = new Set<string>(GITHUB_HOSTED_NAMES);
   for (const webUrl of webUrls) {
     const host = gitHubCredentialHost(webUrl);
     if (host === undefined) return undefined;
-    origins.add(`http://${host}`);
-    origins.add(`https://${host}`);
+    hosts.add(host);
   }
-  return [...origins].flatMap((origin) => ["-c", `credential.${origin}.helper=`]);
+  return [...hosts].flatMap((host) =>
+    GIT_CREDENTIAL_SCHEMES.flatMap((scheme) => ["-c", `credential.${scheme}://${host}.helper=`]),
+  );
 }
 
 function gitHubCredentialHost(webUrl: string): string | undefined {
