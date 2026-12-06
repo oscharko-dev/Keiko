@@ -140,6 +140,19 @@ describe("connected GitHub push preparation", () => {
     expect(preparePushCredential).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["git@github.com:/team/project.git", "refused"],
+    ["git@github.com:team/project.git", "connected"],
+    ["git@git.example:team/project.git", "unconnected"],
+  ])("routes the SCP remote %s as %s", async (remote, kind) => {
+    const { deps, preparePushCredential } = fixture("https://github.com");
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(remote);
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([remote]);
+    const prepare = createGitHubPushPreparation(deps, { workspace: WORKSPACE });
+    await expect(prepare("origin", new AbortController().signal)).resolves.toMatchObject({ kind });
+    expect(preparePushCredential).toHaveBeenCalledTimes(kind === "connected" ? 1 : 0);
+  });
+
   it("refuses malformed remote credentials on a configured Enterprise host", async () => {
     const { deps, preparePushCredential } = fixture("https://forge.example/github");
     vi.mocked(readGitPushRemoteUrls).mockResolvedValue([

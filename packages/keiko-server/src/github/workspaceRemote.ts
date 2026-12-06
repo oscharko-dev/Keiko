@@ -3,6 +3,7 @@ import { githubRepositorySlug } from "@oscharko-dev/keiko-connectors/github-prov
 const WEB_REMOTE = /^(https|git):\/\/([^/?#@\s\\]+)(\/[^?#\s\\]+)$/iu;
 const SSH_REMOTE = /^ssh:\/\/git@([^/?#@\s\\]+)(\/[^?#\s\\]+)$/iu;
 const SCP_REMOTE = /^git@([a-z0-9.-]+):([^/][^?#\s\\]*)$/iu;
+const SCP_HOST = /^(?:[^@/:\s]+@)?([a-z0-9.-]+):/iu;
 
 interface RemoteTarget {
   readonly transport: "https" | "git" | "ssh";
@@ -31,7 +32,9 @@ function remoteTarget(remote: string): RemoteTarget | undefined {
 
 /** Host classification also covers malformed operands so they cannot fall back to generic Git. */
 export function githubRemoteHostname(remote: string): string | undefined {
-  return URL.parse(remote)?.hostname.toLowerCase() ?? SCP_REMOTE.exec(remote)?.[1]?.toLowerCase();
+  const parsed = URL.parse(remote);
+  if (parsed?.hostname) return parsed.hostname.toLowerCase();
+  return SCP_HOST.exec(remote)?.[1]?.toLowerCase();
 }
 
 function matchesInstance(target: RemoteTarget, instance: URL): boolean {

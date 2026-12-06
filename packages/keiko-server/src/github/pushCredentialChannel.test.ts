@@ -92,4 +92,19 @@ describe("private GitHub push credential channel", () => {
     expect(outcome).toHaveBeenCalledExactlyOnceWith("authorization-changed");
     expect(resolve).not.toHaveBeenCalled();
   });
+
+  it("rejects redemption when the authority store becomes unavailable", async () => {
+    const current = vi
+      .fn<() => boolean>()
+      .mockReturnValueOnce(true)
+      .mockImplementation(() => {
+        throw new Error("Synthetic authority store failure");
+      });
+    const { channel, outcome, resolve } = fixture(current);
+    const result = await gitCredential(channel, gitContext);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toBe("");
+    expect(outcome).toHaveBeenCalledExactlyOnceWith("storage-unavailable");
+    expect(resolve).not.toHaveBeenCalled();
+  });
 });

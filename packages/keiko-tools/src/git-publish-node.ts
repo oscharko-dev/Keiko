@@ -21,6 +21,7 @@ import {
   type GitPublishView,
 } from "@oscharko-dev/keiko-workspace/internal/git-publish";
 import { gitEnv } from "@oscharko-dev/keiko-git";
+import { CommandCancelledError } from "./errors.js";
 import { canonicalGitHubPushUrl } from "./git-push-destination.js";
 import {
   prepareGitHubPushAuthentication,
@@ -136,6 +137,21 @@ function buildRunContext(deps: NodeGitPublishAdapterDeps): RunContext {
   return gitDeliveryCommandContext(deps, GIT_PUBLISH_COMMAND_RULES, nodeSpawnFn);
 }
 
+function guardRemoteDispatch(ctx: RunContext, current: (() => boolean) | undefined): RunContext {
+  if (current === undefined) return ctx;
+  const { spawn } = ctx.runDeps;
+  return {
+    ...ctx,
+    runDeps: {
+      ...ctx.runDeps,
+      spawn: (command, args, options): ReturnType<SpawnFn> => {
+        if (!current()) throw new CommandCancelledError("Git publish authority changed");
+        return spawn(command, args, options);
+      },
+    },
+  };
+}
+
 // A non-zero push exit means the remote (or a local precondition) rejected the push. The reason is
 // classified from the combined, already-redacted output; only the typed reason + content-free error
 // code are returned. A `timedOut` run is a transient network timeout, not a remote rejection.
@@ -216,7 +232,8 @@ export function createNodeGitPublishAdapter(
       if (prepareConnectedPush !== undefined) {
         return runConnectedOrPinnedPush(ctx, argv, { ...req }, deps, prepareConnectedPush);
       }
-      if (remoteUrl === undefined) return runPinnedPush(ctx, argv, req, onUpstreamTrackingFailure);
+      if (remoteUrl === undefined)
+        return runPinnedPush(ctx, argv, req, onUpstreamTrackingFailure, beforeRemoteDispatch);
       if (deps.spawn === undefined)
         return Promise.resolve(executionResult("failed", 0, { errorCode: "precondition-failed" }));
       return runVerifiedPush(
@@ -246,7 +263,13 @@ async function runConnectedOrPinnedPush(
         rejectionReason: "auth-failed",
       });
     if (prepared.kind !== "connected")
-      return await runPinnedPush(ctx, argv, request, deps.onUpstreamTrackingFailure);
+      return await runPinnedPush(
+        ctx,
+        argv,
+        request,
+        deps.onUpstreamTrackingFailure,
+        deps.beforeRemoteDispatch,
+      );
     const result = await runVerifiedPush(
       ctx,
       request,
@@ -280,8 +303,9 @@ async function runPinnedPush(
   argv: readonly string[],
   req: GitPublishExecRequest,
   onUpstreamTrackingFailure: (() => void) | undefined,
+  beforeRemoteDispatch: (() => boolean) | undefined,
 ): Promise<GitPublishExecResult> {
-  const result = await runPushExec(ctx, argv);
+  const result = await runPushExec(guardRemoteDispatch(ctx, beforeRemoteDispatch), argv);
   if (result.outcome === "succeeded" && req.setUpstreamTracking) {
     await applyUpstreamTrackingIfRequested(ctx, req, onUpstreamTrackingFailure);
   }
@@ -350,7 +374,11 @@ async function runVerifiedPush(
       const authentication = credential ?? prepareGitHubPushAuthentication(remoteUrl, ctx.runDeps);
       if (!view.isCurrent() || beforeRemoteDispatch?.() === false)
         return executionResult("aborted", 0);
-      return runPushExec(verifiedRunContext(ctx, view, authentication), [
+      const dispatch = guardRemoteDispatch(
+        verifiedRunContext(ctx, view, authentication),
+        () => view.isCurrent() && beforeRemoteDispatch?.() !== false,
+      );
+      return runPushExec(dispatch, [
         ...authentication.configArgs,
         "-c",
         "http.followRedirects=false",

@@ -30,7 +30,7 @@ const GH_API_MAX_STDOUT_BYTES = GOVERNED_GIT_REMOTE_SANDBOX_POLICY.maxOutputByte
 // Exported so tests exercise the ACTUAL rules the port enforces at the spawn boundary rather
 // than a parallel copy — KEIKO-0223 removed a weaker duplicate that lived in the connector
 // module and drifted independently.
-export const GH_API_DENY_FLAGS: readonly string[] = Object.freeze([
+const GH_API_DENY_FLAGS: readonly string[] = Object.freeze([
   "--method",
   "-X",
   "--field",

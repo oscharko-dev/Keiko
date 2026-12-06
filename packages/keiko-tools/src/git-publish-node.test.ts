@@ -7,7 +7,7 @@
 // default profile the child gets an empty HOME and no SSH agent, so it has no ~/.ssh, no credential
 // helper and no ~/.git-credentials — "Publish upstream" cannot authenticate against any real remote.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { makeWorkspace, recordingSpawn } from "./_support.js";
 import { createNodeGitPublishAdapter } from "./git-publish-node.js";
 import type { GitPublishExecRequest } from "./git-publish-gateway.js";
@@ -115,5 +115,25 @@ describe("node git publish adapter — the push can authenticate", (): void => {
   it("still copies by name only — an unrelated ambient secret never reaches the push", async () => {
     const env = await publishLaneEnv();
     expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+  });
+
+  it("refuses an unconnected push if authority changes during remote preparation", async () => {
+    let current = true;
+    const spawn = vi.fn(() => {
+      throw new Error("An unauthorized Git subprocess was started");
+    });
+    const adapter = createNodeGitPublishAdapter({
+      workspace: makeWorkspace().info,
+      spawn,
+      resolveExecutable: () => "git",
+      beforeRemoteDispatch: () => current,
+      prepareConnectedPush: async () => {
+        await Promise.resolve();
+        current = false;
+        return { kind: "unconnected" };
+      },
+    });
+    await expect(adapter.publish(PUSH)).resolves.toMatchObject({ outcome: "aborted" });
+    expect(spawn).not.toHaveBeenCalled();
   });
 });

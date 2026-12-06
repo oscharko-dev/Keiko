@@ -72,12 +72,12 @@ function credentialReply(options: ChannelOptions, context: string): string {
     recordCredentialOutcome("target-refused");
     return "";
   }
-  if (!options.current()) {
-    recordCredentialOutcome("authorization-changed");
-    return "";
-  }
   let token: string | undefined;
   try {
+    if (!options.current()) {
+      recordCredentialOutcome("authorization-changed");
+      return "";
+    }
     token = options.resolve();
   } catch {
     recordCredentialOutcome("storage-unavailable");
