@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
+import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
+import * as gitDeliveryExecution from "./gitDelivery/execution.js";
 import type {
   ChatToolWriteApprovalView,
   CodingWorkbenchMode,
@@ -438,11 +440,12 @@ function callIndexTurn(
   message: string,
   operation: IndexOperation,
   selection?: IndexSelection,
+  signal = new AbortController().signal,
 ): ReturnType<ChatToolTurnPort["call"]> {
   return turn.call(
     turn.meter(gitIndexModel(operation, selection)),
     { modelId: MODEL, messages: [{ role: "user", content: message }] },
-    new AbortController().signal,
+    signal,
   );
 }
 
@@ -462,6 +465,7 @@ async function startIndexApproval(
   message: string,
   operation: IndexOperation,
   selection?: IndexSelection,
+  signal?: AbortSignal,
 ): Promise<{
   readonly pending: Awaited<ReturnType<typeof pendingIndexApproval>>;
   readonly calling: ReturnType<ChatToolTurnPort["call"]>;
@@ -469,7 +473,7 @@ async function startIndexApproval(
   const turn = await f.createTurn("repository-index-proof");
   if (turn === undefined) throw new Error("Expected a repository turn");
   const ready = pendingIndexApproval(turn);
-  const calling = callIndexTurn(turn, message, operation, selection);
+  const calling = callIndexTurn(turn, message, operation, selection, signal);
   const pending = await Promise.race([
     ready,
     calling.then(() => {
@@ -665,6 +669,56 @@ describe("turn selection for a Chat with a connected folder", () => {
     expect(indexPaths(f.root)).toBe("");
     expectIndexLog("failed");
     await approveIndex(f, pending, "approve", 409);
+  });
+
+  it("refuses an expired Git index decision", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "governed-assist", false);
+    const controller = new AbortController();
+    const { pending, calling } = await startIndexApproval(
+      f,
+      message,
+      "git.stage",
+      false,
+      controller.signal,
+    );
+    try {
+      vi.setSystemTime(pending.expiresAt);
+      await approveIndex(f, pending, "approve", 404);
+      expect(indexPaths(f.root)).toBe("");
+    } finally {
+      controller.abort();
+      await Promise.allSettled([calling]);
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a staging operand list above the limit before dispatch", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", false);
+    const paths = Array.from(
+      { length: CODING_RUNTIME_GIT_MAX_STAGE_PATHS + 1 },
+      (_, index) => `file-${String(index)}`,
+    );
+    await expect(callIndex(f, message, "git.stage", paths)).rejects.toMatchObject({
+      reason: "invalid-arguments",
+    });
+    expect(indexPaths(f.root)).toBe("");
+    expect(sink.events.some(({ op }) => op === "chat.git.index")).toBe(false);
+  });
+
+  it("records a body-free failure if the governed native dispatch throws", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", false);
+    const hidden = "synthetic private process failure";
+    vi.spyOn(gitDeliveryExecution, "executeGovernedMutation").mockRejectedValueOnce(
+      new Error(hidden),
+    );
+    await callIndex(f, message, "git.stage");
+    expect(indexPaths(f.root)).toBe("");
+    expectIndexLog("failed");
+    expect(f.diagnostics).toHaveLength(1);
+    expect(JSON.stringify(f.diagnostics)).not.toContain(hidden);
   });
 
   it("runs the folder tool turn when the model is ready for tools", async () => {

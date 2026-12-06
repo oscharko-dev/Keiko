@@ -5,7 +5,13 @@ import {
   type GitHubHttpReadResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  assessGitCiFacts,
+  createGitHubCiReader,
+  createGitHubJourneyReader,
+  GitWorktreeReadError,
+  readGitRemoteUrl,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -24,6 +30,8 @@ const WEB_URL = "https://forge.example";
 const WORKSPACE_REPO = { id: 21, owner: "team", name: "project" };
 const WORKFLOW_REPO = { id: 22, owner: "team", name: "policy" };
 const WORKSPACE_SLUG = "team/project";
+const HEAD = "a".repeat(40);
+const BASE = "b".repeat(40);
 const POD: GitHubPodView = {
   id: "11111111-1111-4111-8111-111111111111",
   displayName: "Project",
@@ -41,12 +49,13 @@ function fixture(
   repositories = [WORKSPACE_REPO, WORKFLOW_REPO],
   connected = true,
   current = (): boolean => true,
+  webUrl = WEB_URL,
 ): {
   readonly observe: ReturnType<typeof createGitHubObservationProvider>;
   readonly request: ReturnType<typeof vi.fn<Connections["request"]>>;
   readonly log: ReturnType<typeof captureActivityLog>;
 } {
-  const endpoints = githubConnectionEndpoints(WEB_URL);
+  const endpoints = githubConnectionEndpoints(webUrl);
   if (endpoints === undefined) throw new Error("Invalid fixture installation");
   const scope = createGitHubRepositoryScope(repositories, WORKSPACE_REPO.id, POD.generation);
   const request = vi.fn<Connections["request"]>();
@@ -135,7 +144,102 @@ it.each([200, 429])("retains a bounded provider rate limit from HTTP %i", async 
     stdout: "",
     observationFailure: { reason: "rate-limited", state: "pending", retryAfterMs: 7000 },
   });
+  const reader = createGitHubJourneyReader({ observe, stillAuthorized: () => true });
+  expect(
+    await reader.readJourney({
+      repository: WORKSPACE_SLUG,
+      prNumber: 2,
+      prNodeId: "PULL_2",
+      issueNumber: 1,
+      issueIdDigest: "b".repeat(64),
+    }),
+  ).toMatchObject({ status: "unavailable", failure: { reason: "rate-limited" } });
 });
+
+it("records a missing native remote as a refused observation", async () => {
+  const { observe, request, log } = fixture();
+  vi.mocked(readGitRemoteUrl).mockRejectedValue(
+    new GitWorktreeReadError("Synthetic missing remote"),
+  );
+  expect(await observe(ANNOTATIONS, new AbortController().signal)).toMatchObject({
+    observationFailure: { reason: "invalid-binding", state: "blocked" },
+  });
+  expect(log.withOp("github.observation.refused")).toHaveLength(1);
+  expect(request).not.toHaveBeenCalled();
+});
+
+function nativeCiResponse(conclusion: "success" | "failure", path: string): GitHubHttpReadResult {
+  const paths: Readonly<Record<string, unknown>> = {
+    "/pulls/2": {
+      number: 2,
+      node_id: "PR_2",
+      html_url: `https://github.com/${WORKSPACE_SLUG}/pull/2`,
+      state: "open",
+      draft: false,
+      mergeable: true,
+      mergeable_state: "clean",
+      merged: false,
+      base: { ref: "main", sha: BASE, repo: { id: 21, full_name: WORKSPACE_SLUG } },
+      head: { ref: "work/sample", sha: HEAD, repo: { id: 21, full_name: WORKSPACE_SLUG } },
+      title: "Synthetic text outside the CI projection",
+    },
+    "/branches/main": { name: "main", protected: true, commit: { sha: BASE } },
+    "/branches/main/protection": {
+      required_status_checks: { strict: false, checks: [{ context: "build", app_id: 7 }] },
+    },
+    "/rules/branches/main": [],
+    [`/commits/${HEAD}/check-runs`]: {
+      total_count: 1,
+      check_runs: [
+        {
+          id: 17,
+          name: "build",
+          app: { id: 7 },
+          head_sha: HEAD,
+          status: "completed",
+          conclusion,
+          started_at: "2026-03-01T10:00:00Z",
+          completed_at: "2026-03-01T10:01:00Z",
+          check_suite: { id: 18 },
+          output: { annotations_count: 0, text: "Synthetic annotation kept outside the CI facts" },
+        },
+      ],
+    },
+    [`/commits/${HEAD}/statuses`]: [],
+    "/actions/runs": { total_count: 0, workflow_runs: [] },
+    "/pulls/2/reviews": [],
+  };
+  const body = paths[path.slice("/repositories/21".length)];
+  if (body === undefined) throw new Error("Unexpected GitHub CI read");
+  return response(body);
+}
+
+it.each([
+  ["success", "required-checks-passed"],
+  ["failure", "required-checks-failed"],
+] as const)(
+  "derives %s from native check and branch protection responses",
+  async (conclusion, reason) => {
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(`https://github.com/${WORKSPACE_SLUG}.git`);
+    const { observe, request } = fixture(undefined, true, undefined, "https://github.com");
+    request.mockImplementation((_connection, operation) => {
+      if (operation.kind !== "rest") throw new Error("Expected a GitHub REST read");
+      return Promise.resolve(nativeCiResponse(conclusion, operation.path));
+    });
+    const reader = createGitHubCiReader({ observe, stillAuthorized: () => true });
+    const facts = await reader.readFacts({
+      ownerAndRepo: WORKSPACE_SLUG,
+      prExternalId: "2",
+      baseBranchName: "main",
+      headSha: HEAD,
+    });
+    if (facts.status !== "observed")
+      throw new Error(`Native facts refused: ${facts.failure.reason}`);
+    expect(assessGitCiFacts(facts)).toMatchObject({ reason });
+    expect(JSON.stringify(facts)).not.toContain("Synthetic annotation");
+    expect(JSON.stringify(facts)).not.toContain("Synthetic text");
+  },
+);
 
 it("keeps sanitized GitHub failure text available to the delivery reader", async () => {
   const { observe, request } = fixture();
