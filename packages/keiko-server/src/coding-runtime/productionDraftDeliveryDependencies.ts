@@ -50,6 +50,7 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
+import { createGitHubPullProvider } from "../gitDelivery/githubPullProvider.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
@@ -60,7 +61,12 @@ import {
 export type DraftDeliveryCompositionDeps = VerifiedCommitCompositionDeps &
   Pick<
     UiHandlerDeps,
-    "workspaceLifecycle" | "codingContextGitHubPort" | "codingContextGitHubRemoteResolver"
+    | "workspaceLifecycle"
+    | "codingContextGitHubPort"
+    | "codingContextGitHubRemoteResolver"
+    | "githubConnections"
+    | "githubPods"
+    | "serverPrincipal"
   >;
 
 function snapshotIsDeliverable(state: string): boolean {
@@ -202,9 +208,7 @@ function livePullRequestAdapter(
   factory: DraftDeliveryFactory,
   context: Parameters<DraftDeliveryDependencies["inspectionAdapter"]>[0],
 ): ReturnType<typeof createNodeGitPullRequestAdapter> | undefined {
-  return factory.live(context)
-    ? createNodeGitPullRequestAdapter(factory.adapterDeps(context))
-    : undefined;
+  return factory.live(context) ? factory.pullRequestAdapter(context) : undefined;
 }
 
 /** Reuses the accepted run, managed workspace, checkout grant and existing Git delivery adapters. */
@@ -252,7 +256,7 @@ export function createProductionDraftDeliveryDependencies(
       beforeRemoteDispatch: () => factory.live(context),
       prAdapterFactory: (workspace): ReturnType<typeof createNodeGitPullRequestAdapter> => {
         factory.assertWorkspace(context, workspace);
-        return createNodeGitPullRequestAdapter(factory.adapterDeps(context));
+        return factory.pullRequestAdapter(context);
       },
     }),
   };
@@ -664,6 +668,19 @@ class DraftDeliveryFactory {
       signal: context.signal,
       onTerminated: gitDeliveryTerminationHandler({ activityLog: this.log }, context.correlationId),
     };
+  }
+
+  public pullRequestAdapter(
+    context: DraftDeliveryRunContext,
+  ): ReturnType<typeof createNodeGitPullRequestAdapter> {
+    return createNodeGitPullRequestAdapter({
+      ...this.adapterDeps(context),
+      provider: createGitHubPullProvider(this.deps, {
+        workspace: context.workspace,
+        correlationId: context.correlationId,
+        current: () => this.live(context),
+      }),
+    });
   }
 
   public preparationFailure(context: DraftDeliveryRunContext, error: unknown): void {

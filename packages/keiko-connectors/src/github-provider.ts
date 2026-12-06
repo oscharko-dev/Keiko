@@ -20,6 +20,7 @@ export {
 } from "./github-provider/registry.js";
 export {
   gitHubReviewWriteWire,
+  githubDeliveryHeadRequest,
   githubOperationRequest,
   githubPullVerificationRequest,
   type GitHubOperationRequest,

@@ -41,6 +41,7 @@ import {
 import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
 import type { GitProcessRunner } from "@oscharko-dev/keiko-git";
 import { createNodeGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitHubPullProvider } from "./gitDelivery/githubPullProvider.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import type { UiHandlerDeps } from "./deps.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "./routes.js";
@@ -327,9 +328,15 @@ async function resolvePullRequestByHead(
     correlationId,
   });
   if (ownerAndRepo === undefined) return "remote-unresolved";
+  const workspace = contentFreeWorkspaceFor(repositoryRoot);
   const adapter = createNodeGitPullRequestAdapter({
-    workspace: contentFreeWorkspaceFor(repositoryRoot),
+    workspace,
     processEnv: deps.env,
+    provider: createGitHubPullProvider(deps, {
+      workspace,
+      correlationId,
+      current: () => isGitHubIssueReaderAuthorized(deps, repositoryRoot, { correlationId }),
+    }),
   });
   const result = await adapter.findPullRequestsByHead({ ownerAndRepo, headBranchName: headRef });
   if (!result.ok) return "remote-unresolved";

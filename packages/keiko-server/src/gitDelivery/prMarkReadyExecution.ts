@@ -66,6 +66,7 @@ import { processServerLogSink } from "../process-log-sink.js";
 import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import { produceCiReadinessSnapshot } from "./ciReadinessSnapshot.js";
 import { logGitDeliveryApprovalEvent } from "./approvalEvents.js";
+import { createGitHubPullProvider } from "./githubPullProvider.js";
 import {
   gitDeliveryActivityErrorKind,
   gitDeliveryTerminationHandler,
@@ -447,17 +448,19 @@ export interface GitDeliveryPrMarkReadyRouteOptions {
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
 }
 
-function markReadyAdapterFor(
-  workspace: WorkspaceInfo,
-  options: GitDeliveryPrMarkReadyRouteOptions,
-  correlationId: string | undefined,
-): GitPullRequestMarkReadyAdapter {
+function markReadyAdapterFor(input: GovernedMarkReadyDispatch): GitPullRequestMarkReadyAdapter {
+  const { workspace, options, correlationId, continuityGuard, deps } = input;
   if (options.adapterFactory !== undefined) return options.adapterFactory(workspace);
   return createNodeGitPullRequestAdapter({
     workspace,
     processEnv: process.env,
     now: options.now ?? Date.now,
     onTerminated: gitDeliveryTerminationHandler(options, correlationId),
+    provider: createGitHubPullProvider(deps, {
+      workspace,
+      correlationId,
+      current: continuityGuard,
+    }),
   });
 }
 
@@ -779,7 +782,7 @@ async function dispatchGovernedMarkReady(
       errorCode: "precondition-failed",
     };
   }
-  const adapter = markReadyAdapterFor(workspace, options, correlationId);
+  const adapter = markReadyAdapterFor(input);
   const result = await adapter.markPullRequestReady({
     ownerAndRepo: command.ownerAndRepo,
     prExternalId: command.prExternalId,

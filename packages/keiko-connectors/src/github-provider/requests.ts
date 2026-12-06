@@ -10,12 +10,15 @@ import {
 } from "./registry.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import {
+  branchRefPath,
   everydayWriteWire,
+  gitHubNodeId,
   mergeWriteWire,
   type GitHubEverydayWrite,
   type GitHubMergeWrite,
   type GitHubWriteWire,
 } from "./everydayWire.js";
+import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 export interface GitHubRestReadRequest {
   readonly kind: "rest";
@@ -38,6 +41,11 @@ export type GitHubOperationRequest =
 export type GitHubReviewWriteRequest =
   | GitHubEverydayWrite
   | GitHubMergeWrite
+  | {
+      readonly kind: "delivery-convert-draft";
+      readonly repositoryId: number;
+      readonly nodeId: string;
+    }
   | ({
       readonly repositoryId: number;
       readonly number: number;
@@ -56,11 +64,28 @@ function reviewNumber(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }
 
+const CONVERT_DRAFT_DOCUMENT = `mutation KeikoGitHubDraftConversion($id: ID!) {
+  convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { id isDraft } }
+}`;
+
+function deliveryConvertDraftWire(
+  operation: Extract<GitHubReviewWriteRequest, { kind: "delivery-convert-draft" }>,
+): GitHubWriteWire | undefined {
+  if (!reviewNumber(operation.repositoryId) || !gitHubNodeId(operation.nodeId)) return undefined;
+  return {
+    method: "POST",
+    path: "/graphql",
+    graphql: true,
+    body: JSON.stringify({ query: CONVERT_DRAFT_DOCUMENT, variables: { id: operation.nodeId } }),
+  };
+}
+
 export function gitHubReviewWriteWire(
   operation: GitHubReviewWriteRequest,
 ): GitHubWriteWire | undefined {
   if (operation.kind === "everyday") return everydayWriteWire(operation);
   if (operation.kind === "merge-pull") return mergeWriteWire(operation);
+  if (operation.kind === "delivery-convert-draft") return deliveryConvertDraftWire(operation);
   if (!reviewNumber(operation.repositoryId) || !reviewNumber(operation.number)) return undefined;
   const pull = `/repositories/${String(operation.repositoryId)}/pulls/${String(operation.number)}`;
   if (operation.kind === "reply-review-comment") {
@@ -289,6 +314,35 @@ export function githubPullVerificationRequest(
     kind: "rest",
     path: `/repositories/${String(repository.id)}/${kind}/${String(number)}`,
     query: new URLSearchParams(),
+    accept: "json",
+  };
+}
+
+/** Git Delivery pins its approval to a live ref and observes open PRs by their exact head. */
+export function githubDeliveryHeadRequest(
+  repository: GitHubRepository,
+  branch: string,
+  view: "commit" | "open-pulls",
+): GitHubRestReadRequest | undefined {
+  if (!isGitHubBranchName(branch)) return undefined;
+  const root = `/repositories/${String(repository.id)}`;
+  if (view === "commit") {
+    return {
+      kind: "rest",
+      path: `${root}/git/ref/heads/${branchRefPath(branch)}`,
+      query: new URLSearchParams(),
+      accept: "json",
+    };
+  }
+  return {
+    kind: "rest",
+    path: `${root}/pulls`,
+    query: new URLSearchParams({
+      state: "open",
+      head: `${repository.owner}:${branch}`,
+      per_page: "2",
+      page: "1",
+    }),
     accept: "json",
   };
 }

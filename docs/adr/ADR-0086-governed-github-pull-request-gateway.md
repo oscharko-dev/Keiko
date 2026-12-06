@@ -60,28 +60,22 @@ We will introduce a new contracts leaf in keiko-contracts, a dedicated PR gatewa
 
 The local kernel (`runGitMutation`), the local adapter, and the publish gateway (`runGitPublish`) are **unchanged**.
 
-### D2 — Transport is `gh api` subprocess with a dedicated PR endpoint allowlist; no new npm dependency; token never handled by Keiko
+### D2 — Pull request transport uses the GitHub connector (#4614)
 
-`packages/keiko-tools/src/git-pr-node.ts` (Node executor) implements `GitPullRequestAdapter`. It:
+The Git Delivery and Coding Workbench pull request adapters delegate typed reads and writes to
+the GitHub connector through the server composition. This covers creation, metadata updates,
+body-only description application, the fixed draft transitions and readback. The server resolves
+the workspace remote against the verified web root and immutable repository ID. The credential
+generation and workspace authority are rechecked before a request. The connection is configured in
+the Knowledge Pods hub and its token stays in connector custody under ADR-0128.
 
-- Shells `gh api` using the existing keiko-tools no-shell spawn boundary (`runCommand`, `exec.ts`) with the dedicated `GIT_PULL_REQUEST_COMMAND_RULES` allowlist. The allowlist admits only the `api` subcommand and denies file-input flags; the endpoint and method of every invocation come from the D1 builders (create POST, update PATCH, the bounded GET reads, and the two draft-state GraphQL mutations), which are the only way an argv is produced. No merge, delete, or project-board endpoint has a builder.
-- Passes the process environment through (`processEnv: process.env`) so `gh` reads its own token from the keyring or from `GH_TOKEN`/`GITHUB_TOKEN` in the environment. Keiko never reads the token value; it is opaque to the server process.
-- Secret-redacts subprocess stdout/stderr before any classification or logging, exactly as the publish node adapter does. Raw API responses never leave the executor. A closed `GitPullRequestIdentity` projection may leave it for UI and durable reconciliation; the lifecycle evidence separately selects only `GitDeliveryExecutionResult` fields.
-- Classifies a non-OK HTTP status or non-zero exit via `classifyGitPullRequestRejection`, which matches error tokens in the redacted output and maps them to a typed `GitPullRequestRejectionReason`.
-
-`gh` is treated as an authenticated system binary. Keiko does not perform auth setup and has no auth-token lifecycle; write admission remains bound to the active server-owned runtime Authority Envelope.
-
-Issue-bound create and reconciliation explicitly select `github.com`; ambient `GH_HOST` cannot
-redirect them. `canonicalGitHubIdentity: true` selects the same bounded identity projection on
-create and returns the number, provider id, canonical URL, repository identities, base/head
-refs and full SHAs, state and draft flag. Invalid, truncated or mismatched responses never imply
-success. Requests are captured before asynchronous execution. Finding an existing PR queries
-all states for the exact owner/head, returns at most two matches, and deliberately omits a base
-filter so a retargeted or closed PR is visible. A separate exact branch-reference read returns
-only a commit SHA. Provider read failures and malformed responses stay typed; no title/body or
-credential fields enter this projection. A successful create response is one observation, not
-an atomic expected-head guarantee: the issue-bound owner must re-read remote state before
-recording exact-revision success.
+The existing Git Delivery approvals, live commit checks and result contracts govern the same
+effects. The bounded identity projection carries the PR number and node ID, repository identities,
+base and head refs and SHAs, state and draft flag. An open-PR search filters by exact owner and head
+branch and requests at most two matches. It omits the base filter to retain retargeted PRs. A
+separate exact branch-reference read pins the commit. The connector refuses truncated or
+credential-bearing data for exact reads. The gateway retains its typed rejection reason and logs
+only the lifecycle and body-free evidence. Exact-revision success requires the approved readback.
 
 ### D3 — Content-free guarantee preserved; metadata synthesis produces a deterministic, user-editable draft from structured facts
 

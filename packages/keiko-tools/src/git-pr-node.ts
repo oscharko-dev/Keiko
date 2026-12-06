@@ -62,13 +62,13 @@ import {
   parseGitPrBody,
   type GitPullRequestBodyAdapter,
   type GitPrBody,
+  type GitPrBodyUpdateRequest,
 } from "./git-pr-body.js";
 import { CommandCancelledError, CommandTimeoutError } from "./errors.js";
 import { gitRemoteReadContext, gitRemoteReadWasRedacted } from "./git-remote-read-context.js";
 import { redact } from "@oscharko-dev/keiko-security";
 import {
   defaultOutputScrubSecrets,
-  nodeSpawnFn,
   runCommand,
   type ExecutableResolver,
   type HomeProvider,
@@ -82,7 +82,34 @@ import {
   type SandboxPolicy,
 } from "./types.js";
 
+export type GitPullRequestProviderCall =
+  | {
+      readonly kind: "pull";
+      readonly request: GitPrReadRequest;
+      readonly view: "identity" | "body" | "node-id";
+    }
+  | {
+      readonly kind: "head";
+      readonly request: GitPrReadHeadRequest;
+      readonly view: "commit" | "open-pulls";
+    }
+  | { readonly kind: "create"; readonly request: GitPrCreateExecRequest }
+  | { readonly kind: "update"; readonly request: GitPrUpdateExecRequest }
+  | { readonly kind: "body-update"; readonly request: GitPrBodyUpdateRequest }
+  | {
+      readonly kind: "set-draft";
+      readonly request: GitPrReadRequest;
+      readonly nodeId: string;
+      readonly draft: boolean;
+    };
+
+export type GitPullRequestProvider = (
+  call: GitPullRequestProviderCall,
+  signal: AbortSignal,
+) => Promise<CommandResult>;
+
 export interface NodeGitPullRequestAdapterDeps {
+  readonly provider?: GitPullRequestProvider | undefined;
   // The repository root the operation runs in. Reused as the spawn-boundary workspace root.
   readonly workspace: WorkspaceInfo;
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -122,6 +149,11 @@ interface RunContext {
   readonly runDeps: RunCommandDeps;
   readonly signal: AbortSignal;
   readonly timeoutMs: number | undefined;
+  readonly provider: GitPullRequestProvider | undefined;
+}
+
+function requirePullRequestProvider(): never {
+  throw new Error("GitHub pull request connector is required");
 }
 
 function buildRunContext(deps: NodeGitPullRequestAdapterDeps): RunContext {
@@ -130,7 +162,7 @@ function buildRunContext(deps: NodeGitPullRequestAdapterDeps): RunContext {
       workspace: deps.workspace,
       policy: deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
       commandRules: GIT_PULL_REQUEST_COMMAND_RULES,
-      spawn: deps.spawn ?? nodeSpawnFn,
+      spawn: deps.spawn ?? requirePullRequestProvider,
       processEnv: deps.processEnv ?? process.env,
       now: deps.now ?? Date.now,
       ...(deps.resolveExecutable !== undefined
@@ -141,6 +173,7 @@ function buildRunContext(deps: NodeGitPullRequestAdapterDeps): RunContext {
     },
     signal: deps.signal ?? new AbortController().signal,
     timeoutMs: deps.timeoutMs,
+    provider: deps.provider,
   };
 }
 
@@ -174,13 +207,19 @@ function failureFromThrow(error: unknown, durationMs: number): GitPrExecResult {
   });
 }
 
-async function runGh(ctx: RunContext, argv: readonly string[]): Promise<CommandResult | Error> {
+async function runGh(
+  ctx: RunContext,
+  argv: readonly string[],
+  call: GitPullRequestProviderCall,
+): Promise<CommandResult | Error> {
   try {
+    if (ctx.provider !== undefined) return await ctx.provider(call, ctx.signal);
     return await runCommand(
       { command: "gh", args: argv, cwd: undefined, timeoutMs: ctx.timeoutMs, signal: ctx.signal },
       ctx.runDeps,
     );
   } catch (error) {
+    if (ctx.signal.aborted) return new CommandCancelledError("GitHub pull request cancelled");
     return error instanceof Error ? error : new Error("gh invocation failed");
   }
 }
@@ -279,7 +318,7 @@ async function dispatchCreatePullRequest(
   // predicates and never surfaced raw: it runs under the typed-read scrub like every other machine-
   // parsed pull request fact (ADR-0006), so an ordinary parent env value that legitimately overlaps
   // it -- a repository slug, a branch, a SHA -- cannot corrupt the identity (#3390, run-19).
-  const result = await runGh(gitRemoteReadContext(ctx), argv);
+  const result = await runGh(gitRemoteReadContext(ctx), argv, { kind: "create", request: req });
   if (result instanceof Error) {
     return failureFromThrow(result, 0);
   }
@@ -357,12 +396,11 @@ async function fetchPrNodeId(
   ownerAndRepo: string,
   prExternalId: string,
 ): Promise<NodeIdLookup> {
-  const idResult = await runGh(gitRemoteReadContext(ctx), [
-    "api",
-    `/repos/${ownerAndRepo}/pulls/${prExternalId}`,
-    "--jq",
-    ".node_id",
-  ]);
+  const idResult = await runGh(
+    gitRemoteReadContext(ctx),
+    ["api", `/repos/${ownerAndRepo}/pulls/${prExternalId}`, "--jq", ".node_id"],
+    { kind: "pull", request: { ownerAndRepo, prExternalId }, view: "node-id" },
+  );
   if (idResult instanceof Error) {
     return { ok: false, failure: failureFromThrow(idResult, 0) };
   }
@@ -402,7 +440,12 @@ async function runDraftTransition(
   const mutation = req.convertToDraft
     ? buildPrConvertDraftGraphqlArgv(node.nodeId)
     : buildPrMarkReadyGraphqlArgv(node.nodeId);
-  const mutationResult = await runGh(ctx, mutation);
+  const mutationResult = await runGh(ctx, mutation, {
+    kind: "set-draft",
+    request: req,
+    nodeId: node.nodeId,
+    draft: req.convertToDraft,
+  });
   if (mutationResult instanceof Error) {
     return failureFromThrow(mutationResult, totalDuration);
   }
@@ -420,6 +463,7 @@ function readPrIdentity(
   return inspectRemote(
     gitRemoteReadContext(ctx),
     () => buildPrReadArgv(input),
+    { kind: "pull", request: input, view: "identity" },
     (value) => {
       const identity = parseGitPrIdentity(value, input.ownerAndRepo);
       return String(identity?.number) === input.prExternalId ? identity : undefined;
@@ -480,7 +524,12 @@ async function runMarkReadyMutation(
   if (!node.ok) {
     return { ok: false, failure: asMarkReadyFailure(node.failure) };
   }
-  const mutationResult = await runGh(ctx, buildPrMarkReadyGraphqlArgv(node.nodeId));
+  const mutationResult = await runGh(ctx, buildPrMarkReadyGraphqlArgv(node.nodeId), {
+    kind: "set-draft",
+    request: req,
+    nodeId: node.nodeId,
+    draft: false,
+  });
   if (mutationResult instanceof Error) {
     return { ok: false, failure: asMarkReadyFailure(failureFromThrow(mutationResult, 0)) };
   }
@@ -558,7 +607,7 @@ async function dispatchUpdatePullRequest(
   } catch {
     return executionResult("failed", 0, { errorCode: "internal-error" });
   }
-  const patch = await runGh(ctx, argv);
+  const patch = await runGh(ctx, argv, { kind: "update", request: req });
   if (patch instanceof Error) {
     return failureFromThrow(patch, 0);
   }
@@ -593,6 +642,7 @@ export function createNodeGitPullRequestAdapter(
       return inspectRemote(
         gitRemoteReadContext(ctx),
         () => buildPrReadByHeadArgv(input),
+        { kind: "head", request: input, view: "open-pulls" },
         (value) => parseGitPrIdentityList(value, input.ownerAndRepo, input.headBranchName),
       );
     },
@@ -611,6 +661,7 @@ function readBranchHeadFor(
   return inspectRemote(
     gitRemoteReadContext(ctx),
     () => buildPrReadBranchHeadArgv(input),
+    { kind: "head", request: input, view: "commit" },
     (value) => parseGitPrBranchHead(value, input.headBranchName),
   );
 }
@@ -618,10 +669,11 @@ function readBranchHeadFor(
 async function inspectRemote<T>(
   ctx: RunContext,
   argv: () => readonly string[],
+  call: GitPullRequestProviderCall,
   parse: (value: unknown) => T | undefined,
 ): Promise<GitPrInspectionResult<T>> {
   try {
-    const result = await runGh(ctx, argv());
+    const result = await runGh(ctx, argv(), call);
     if (result instanceof Error) return { ok: false, reason: "provider-unavailable" };
     if (gitRemoteReadWasRedacted(result)) return { ok: false, reason: "invalid-response" };
     if (result.timedOut || result.truncated) return { ok: false, reason: "provider-unavailable" };
@@ -685,6 +737,7 @@ function bodyAdapter(ctx: RunContext): GitPullRequestBodyAdapter {
       return inspectRemote(
         gitRemoteReadContext(ctx),
         () => buildPrBodyReadArgv(input),
+        { kind: "pull", request: input, view: "body" },
         (value) => {
           const parsed = parseGitPrBody(value, input);
           return parsed !== undefined && contentScrubAlters(ctx, parsed.body) ? undefined : parsed;
@@ -693,7 +746,10 @@ function bodyAdapter(ctx: RunContext): GitPullRequestBodyAdapter {
     },
     updatePullRequestBody: async (request): Promise<GitPrExecResult> => {
       try {
-        const result = await runGh(ctx, buildPrBodyUpdateArgv({ ...request }));
+        const result = await runGh(ctx, buildPrBodyUpdateArgv({ ...request }), {
+          kind: "body-update",
+          request,
+        });
         if (result instanceof Error) return failureFromThrow(result, 0);
         if (result.exitCode !== 0 || result.timedOut) return rejectionFromExit(result);
         return executionResult("succeeded", result.durationMs);

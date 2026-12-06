@@ -40,6 +40,7 @@ import {
   type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
 import { createNodeGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitHubPullProvider } from "./githubPullProvider.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
@@ -149,6 +150,7 @@ function authorityGuardedPrAdapter(
 
 function prAdapterFor(
   workspace: WorkspaceInfo,
+  deps: Parameters<typeof createGitHubPullProvider>[0],
   seams: GitDeliveryPullRequestSeams,
   now: () => number,
   correlationId: string | undefined,
@@ -159,6 +161,11 @@ function prAdapterFor(
     processEnv: process.env,
     now,
     onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+    provider: createGitHubPullProvider(deps, {
+      workspace,
+      correlationId,
+      current: seams.beforeRemoteDispatch,
+    }),
   });
 }
 
@@ -171,7 +178,8 @@ export async function executeGovernedPullRequest(
   command: GitPullRequestCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor">,
+  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> &
+    Parameters<typeof createGitHubPullProvider>[0],
   seams: GitDeliveryPullRequestSeams,
   correlationId?: string,
 ): Promise<GitPullRequestLifecycleResult> {
@@ -185,14 +193,12 @@ export async function executeGovernedPullRequest(
     throw error;
   }
   const adapter = authorityGuardedPrAdapter(
-    prAdapterFor(workspace, seams, now, correlationId),
+    prAdapterFor(workspace, deps, seams, now, correlationId),
     seams.beforeRemoteDispatch,
     activityLog,
     correlationId,
   );
   const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PR_POLICY_PACK);
-  const newActionId =
-    seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now()));
   const result = await runGitPullRequest(
     { command, approval },
     {
@@ -201,7 +207,7 @@ export async function executeGovernedPullRequest(
       ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
       ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
       now,
-      newActionId,
+      newActionId: seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now())),
     },
   );
   // Replace the adapter's synthetic aborted result with the true terminal governance outcome when
