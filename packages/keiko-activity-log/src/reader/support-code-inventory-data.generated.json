@@ -2246,6 +2246,8 @@
     "keiko-server/gitDelivery/execution",
     "keiko-server/gitDelivery/githubDeliveryTransport",
     "keiko-server/gitDelivery/githubMergeProvider",
+    "keiko-server/gitDelivery/githubNativeFetch",
+    "keiko-server/gitDelivery/githubNativeSync",
     "keiko-server/gitDelivery/githubObservationProvider",
     "keiko-server/gitDelivery/githubPullProvider",
     "keiko-server/gitDelivery/githubPushPreparation",

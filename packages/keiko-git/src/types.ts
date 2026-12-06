@@ -81,6 +81,8 @@ export interface GitProcessOptions {
    * hosted origins; null means that configured origin metadata was unavailable and no command may run.
    */
   readonly githubCredentialWebUrls?: readonly string[] | null | undefined;
+  /** Skip account helpers for a known GitHub destination without an available native grant. */
+  readonly withoutCredentialHelpers?: boolean | undefined;
   /** Rechecks server-owned authority after credential discovery, before the network process. */
   readonly beforeNetworkDispatch?: (() => boolean) | undefined;
   /**

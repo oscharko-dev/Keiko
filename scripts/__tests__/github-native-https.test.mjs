@@ -1,0 +1,235 @@
+import { Buffer } from "node:buffer";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { URL } from "node:url";
+import { expect, it } from "vitest";
+import { gitEnv } from "@oscharko-dev/keiko-git";
+import { createGitHubPushCredentialChannel } from "../../packages/keiko-server/dist/github/pushCredentialChannel.js";
+import { createGitHubNativeFetch } from "../../packages/keiko-server/dist/gitDelivery/githubNativeFetch.js";
+
+const TEST_CREDENTIAL = "synthetic-loopback-only";
+const AUTHORIZATION = `Basic ${Buffer.from(`x-access-token:${TEST_CREDENTIAL}`).toString("base64")}`;
+
+function nativeGit(cwd, ...args) {
+  return execFileSync("git", args, {
+    cwd,
+    env: { ...gitEnv(), GIT_ALLOW_PROTOCOL: "file" },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+function openssl(cwd) {
+  if (process.platform !== "win32") return "openssl";
+  const gitExec = nativeGit(cwd, "--exec-path");
+  const bundled = resolve(gitExec, "../../../usr/bin/openssl.exe");
+  return existsSync(bundled) ? bundled : "openssl";
+}
+
+function createTls(cwd) {
+  execFileSync(
+    openssl(cwd),
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      "key.pem",
+      "-out",
+      "cert.pem",
+    ],
+    { cwd, stdio: "ignore", timeout: 10_000 },
+  );
+  return { cert: readFileSync(join(cwd, "cert.pem")), key: readFileSync(join(cwd, "key.pem")) };
+}
+
+function writeCgiHeaders(response, raw) {
+  const headers = {};
+  let status = 200;
+  for (const header of raw.toString().split("\r\n")) {
+    const pivot = header.indexOf(":");
+    const name = header.slice(0, pivot);
+    const value = header.slice(pivot + 1).trim();
+    if (name.toLowerCase() === "status") status = Number(value.slice(0, 3));
+    else headers[name] = value;
+  }
+  response.writeHead(status, headers);
+}
+
+function pipeCgiResponse(stream, response) {
+  let pending = Buffer.alloc(0);
+  let sent = false;
+  stream.on("data", (data) => {
+    if (sent) {
+      response.write(data);
+      return;
+    }
+    pending = Buffer.concat([pending, data]);
+    const delimiter = pending.indexOf("\r\n\r\n");
+    if (delimiter === -1) return;
+    writeCgiHeaders(response, pending.subarray(0, delimiter));
+    response.write(pending.subarray(delimiter + 4));
+    sent = true;
+  });
+  stream.on("end", () => response.end());
+}
+
+function runHttpBackend(root, request, response) {
+  if (request.headers.authorization !== AUTHORIZATION) {
+    response.writeHead(401, { "WWW-Authenticate": 'Basic realm="synthetic"' }).end();
+    return;
+  }
+  const url = new URL(request.url, "https://127.0.0.1");
+  const cgi = spawn("git", ["http-backend"], {
+    env: {
+      ...gitEnv(),
+      GIT_PROJECT_ROOT: root,
+      GIT_HTTP_EXPORT_ALL: "1",
+      REMOTE_USER: "x-access-token",
+      PATH_INFO: url.pathname,
+      QUERY_STRING: url.search.slice(1),
+      REQUEST_METHOD: request.method,
+      CONTENT_TYPE: request.headers["content-type"] ?? "",
+      CONTENT_LENGTH: request.headers["content-length"] ?? "",
+    },
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  cgi.on("error", () => response.destroy());
+  pipeCgiResponse(cgi.stdout, response);
+  request.pipe(cgi.stdin);
+}
+
+function commit(cwd) {
+  nativeGit(
+    cwd,
+    "-c",
+    "user.name=Lab",
+    "-c",
+    "user.email=lab@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Synthetic",
+  );
+}
+
+function createRepository(root) {
+  const source = join(root, "source");
+  const team = join(root, "team");
+  const bare = join(team, "project.git");
+  mkdirSync(source);
+  mkdirSync(team);
+  nativeGit(source, "init", "-qb", "main", "--template=");
+  commit(source);
+  nativeGit(team, "init", "--bare", "-qb", "main", "--template=", bare);
+  return { source, bare, checkout: join(root, "checkout") };
+}
+
+function mint(destination, root, events) {
+  const channel = createGitHubPushCredentialChannel({
+    destination,
+    current: () => true,
+    resolve: () => TEST_CREDENTIAL,
+    record: (outcome) => events.push(outcome),
+  });
+  const configArgs = [...channel.configArgs, "-c", `http.sslCAInfo=${join(root, "cert.pem")}`];
+  if (process.platform === "win32") configArgs.push("-c", "http.schannelUseSSLCAInfo=true");
+  return { ...channel, configArgs };
+}
+
+async function push(source, destination, grant) {
+  const dispatch = grant.wrapSpawn((command, args, options) => {
+    expect(JSON.stringify({ args, env: options.env }).includes(TEST_CREDENTIAL)).toBe(false);
+    return spawn(command, args, options);
+  });
+  const git = dispatch(
+    "git",
+    [
+      ...grant.configArgs,
+      "-c",
+      "http.followRedirects=false",
+      "push",
+      destination.href,
+      "HEAD:refs/heads/main",
+    ],
+    {
+      cwd: source,
+      env: { ...gitEnv(), GIT_ALLOW_PROTOCOL: "https" },
+      signal: globalThis.AbortSignal.timeout(8000),
+      shell: false,
+    },
+  );
+  git.stdout.resume();
+  git.stderr.resume();
+  const [exitCode] = await once(git, "close");
+  expect(exitCode).toBe(0);
+}
+
+async function nativeSync({ root, repository, destination, events }) {
+  const { checkout, bare, source } = repository;
+  nativeGit(root, "clone", "--no-hardlinks", bare, checkout);
+  const before = nativeGit(checkout, "rev-parse", "HEAD");
+  nativeGit(checkout, "remote", "set-url", "origin", destination.href);
+  commit(source);
+  await push(source, destination, mint(destination, root, events));
+  const expected = nativeGit(bare, "rev-parse", "refs/heads/main");
+  const sync = (args, importIsCurrent = () => Promise.resolve(true)) =>
+    createGitHubNativeFetch({
+      remoteAlias: "origin",
+      remoteUrl: destination.href,
+      credential: mint(destination, root, events),
+      fetchIsCurrent: () => true,
+      importIsCurrent,
+    })(["--no-pager", "-C", checkout, ...args], {
+      cwd: checkout,
+      timeoutMs: 8000,
+      maxBytes: 16_384,
+    });
+  expect((await sync(["fetch", "--no-tags", "origin"], () => Promise.resolve(false))).aborted).toBe(
+    true,
+  );
+  expect(nativeGit(checkout, "rev-parse", "refs/remotes/origin/main")).toBe(before);
+  expect((await sync(["fetch", "--no-tags", "origin"])).exitCode).toBe(0);
+  expect(nativeGit(checkout, "rev-parse", "refs/remotes/origin/main")).toBe(expected);
+  expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(before);
+  expect((await sync(["pull", "--ff-only", "--no-edit"])).exitCode).toBe(0);
+  expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(expected);
+}
+
+it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull", async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-github-native-"));
+  const events = [];
+  const server = createServer(createTls(root), (req, res) => runHttpBackend(root, req, res));
+  try {
+    const repository = createRepository(root);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (address === null || typeof address === "string")
+      throw new Error("Expected a loopback port");
+    const destination = new URL(`https://127.0.0.1:${address.port}/team/project.git`);
+    await push(repository.source, destination, mint(destination, root, events));
+    expect(nativeGit(repository.bare, "rev-parse", "refs/heads/main")).toBe(
+      nativeGit(repository.source, "rev-parse", "HEAD"),
+    );
+    expect(events).toEqual(["redeemed"]);
+    await nativeSync({ root, repository, destination, events });
+    expect(events).toEqual(Array(5).fill("redeemed"));
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    rmSync(root, { force: true, recursive: true, maxRetries: 3 });
+  }
+}, 35_000);

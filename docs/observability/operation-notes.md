@@ -683,6 +683,8 @@ requires recovery before further delivery. Branch cleanup only runs after a conf
 
 ## Delivery from an existing branch
 
+`github.push.preflight` records a closed binding outcome under the Git Delivery correlation id before any credential can be redeemed. The outcome distinguishes ordinary remotes, a verified connection, missing or ambiguous Pods, a repository outside the Pod, mismatched push and fetch URLs, multiple destinations, unavailable metadata, and revoked or cancelled authority. The line contains no URLs, repository identifiers, or credential data.
+
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 
 ## Governed index transaction cleanup
@@ -1649,6 +1651,8 @@ credential reference, token or upstream response body.
 
 The `push-credential` action joins a governed HTTPS push to the inherited Git helper's one-use
 credential redemption or its closed refusal reason. It records no Git credential input or output.
+The `fetch-credential` action records the same body-free outcome for the separate HTTPS fetch
+grant used by native Fetch and Pull.
 
 `github.transport.failed` records the closed `read`, `verify` or `write` phase and reason when the governed
 GitHub transport converts an exception into a connector outcome. A read or write that runs past the

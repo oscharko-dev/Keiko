@@ -397,7 +397,7 @@ interface RuntimeGitOptions extends VerifiedCommitServiceOptions {
   /** Git sync's server-owned credential metadata and deterministic execution seams. */
   readonly sync?: Pick<
     GitDeliverySyncSeams,
-    "runner" | "now" | "maxBytes" | "timeoutMs" | "githubCredentialWebUrls"
+    "runner" | "now" | "maxBytes" | "timeoutMs" | "githubCredentialWebUrls" | "githubNativeSync"
   >;
   /** Records the head a governed fast-forward wrote (governedSyncHeads.ts). */
   readonly recordGovernedSyncHead?: ((head: GovernedSyncHead) => void) | undefined;
@@ -887,6 +887,7 @@ export class RuntimeGitService {
     const root = context.workspace.root;
     const seams: GitDeliverySyncSeams = {
       ...this.options.sync,
+      abortSignal: context.signal,
       correlationId: context.correlationId,
       activityLog: this.options.execution?.activityLog,
       beforeRemoteDispatch: () => context.stillAuthorized(),

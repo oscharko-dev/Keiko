@@ -26,7 +26,7 @@ export interface VerifiedCommitRuntimeDependencies extends Omit<
 > {
   readonly resolveWorkspace: (root: string) => WorkspaceInfo | undefined;
   readonly buffersClean: (root: string, runId: string) => boolean;
-  readonly sync?: Pick<GitDeliverySyncSeams, "githubCredentialWebUrls">;
+  readonly sync?: Pick<GitDeliverySyncSeams, "githubCredentialWebUrls" | "githubNativeSync">;
   /** Records the head a governed fast-forward of a run wrote (governedSyncHeads.ts, #3902 AC2). */
   readonly recordGovernedSyncHead?: ((head: GovernedSyncHead) => void) | undefined;
   /** The task branch Keiko moved a run onto, if any (governedTaskBranches.ts, #3907). */

@@ -84,6 +84,17 @@ describe("private GitHub push credential channel", () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 
+  it("refuses an oversized Git credential request before reading custody", async () => {
+    const { channel, resolve } = fixture();
+    const result = await gitCredential(
+      channel,
+      gitContext.replace("project.git", "a".repeat(16_384)),
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.output).toBe("");
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
   it("checks current authority again when Git asks for the token", async () => {
     const current = vi.fn<() => boolean>().mockReturnValueOnce(true).mockReturnValue(false);
     const { channel, outcome, resolve } = fixture(current);

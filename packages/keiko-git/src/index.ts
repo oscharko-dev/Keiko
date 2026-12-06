@@ -10,9 +10,11 @@ export { gitEnv, networkGitEnv } from "./env.js";
 export { resolveGitExecutable } from "./git-executable.js";
 export {
   GIT_BASE_ARGS,
+  createGitConnectorFetchRunner,
   createGitProcessRunner,
   defaultGitProcessRunner,
   defaultGitNetworkProcessRunner,
+  gitFileOnlySyncRunner,
   gitSubcommand,
 } from "./runner.js";
 export type {

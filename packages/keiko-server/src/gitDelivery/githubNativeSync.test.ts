@@ -1,0 +1,125 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
+import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
+import "../routes.js";
+import { createGitHubNativeFetch } from "./githubNativeFetch.js";
+import type { GitHubNativeSyncDeps } from "./githubNativeSync.js";
+import { runSyncExecute } from "./syncExecution.js";
+
+vi.mock("./githubNativeFetch.js", () => ({ createGitHubNativeFetch: vi.fn() }));
+
+const WEB_URL = "https://forge.example:8443/github";
+const REMOTE = `${WEB_URL}/team/project`;
+const REPO = { owner: "Team", name: "Project", id: 21 };
+const POD: GitHubPodView = {
+  id: "11111111-1111-4111-8111-111111111111",
+  revision: 1,
+  generation: 1,
+  displayName: "Project",
+  connection: { id: "connection", generation: 2 },
+  connectionCurrent: true,
+  repositories: [],
+  defaultRepositoryId: REPO.id,
+  templateSource: { kind: "repository" },
+};
+const cleanup: (() => void)[] = [];
+
+afterEach(() => {
+  vi.resetAllMocks();
+  for (const dispose of cleanup.splice(0)) dispose();
+});
+
+function nativeGit(root: string, ...args: string[]): void {
+  execFileSync("git", args, { cwd: root, env: gitEnv(), stdio: "ignore" });
+}
+
+function repository(): string {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-native-sync-"));
+  cleanup.push(() => {
+    rmSync(root, { force: true, recursive: true });
+  });
+  nativeGit(root, "init", "--initial-branch=main", "--template=", "--quiet");
+  nativeGit(root, "remote", "add", "origin", REMOTE);
+  return root;
+}
+
+function connector(current: () => boolean): GitHubNativeSyncDeps {
+  const endpoints = githubConnectionEndpoints(WEB_URL);
+  if (endpoints === undefined) throw new Error("Synthetic GitHub instance is invalid");
+  return {
+    serverPrincipal: () => "synthetic-owner",
+    githubConnections: {
+      prepareFetchCredential: vi.fn(() => ({
+        configArgs: [],
+        wrapSpawn: (spawn: SpawnFn): SpawnFn => spawn,
+      })),
+    },
+    githubPods: {
+      list: () => [POD],
+      resolve: () => ({
+        pod: POD,
+        binding: {
+          endpoints,
+          scope: createGitHubRepositoryScope([REPO], REPO.id, POD.generation),
+          accountId: 7,
+        },
+      }),
+      isCurrent: current,
+    },
+  };
+}
+
+function success(): GitProcessResult {
+  return { exitCode: 0, signal: null, stdout: "", stderr: "", truncated: false };
+}
+
+describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
+  it("routes the ordinary sync entry point to a scoped connector fetch and refuses a changed remote before import", async () => {
+    const root = repository();
+    const deps = connector(() => true);
+    vi.mocked(createGitHubNativeFetch).mockImplementation(
+      (scope) => async (): Promise<GitProcessResult> => {
+        expect(scope.fetchIsCurrent()).toBe(true);
+        expect(await scope.importIsCurrent()).toBe(true);
+        nativeGit(root, "remote", "set-url", "origin", `${WEB_URL}/team/other`);
+        expect(await scope.importIsCurrent()).toBe(false);
+        return success();
+      },
+    );
+    const result = await runSyncExecute("fetch", root, undefined, {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: deps,
+      correlationId: "synthetic-fetch",
+    });
+    expect(result.outcome).toBe("succeeded");
+    expect(deps.githubConnections?.prepareFetchCredential).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ connection: POD.connection, repository: REPO }),
+      expect.objectContaining({ correlationId: "synthetic-fetch" }),
+    );
+    expect(createGitHubNativeFetch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        remoteAlias: "origin",
+        remoteUrl: `${WEB_URL}/Team/Project.git`,
+      }),
+    );
+  });
+
+  it("never starts an anonymous fetch after the admitted connection is revoked", async () => {
+    const deps = connector(() => false);
+    const result = await runSyncExecute("fetch", repository(), "origin", {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: deps,
+    });
+    expect(result.outcome).toBe("git-error");
+    expect(result.truncated).toBe(true);
+    expect(deps.githubConnections?.prepareFetchCredential).not.toHaveBeenCalled();
+    expect(createGitHubNativeFetch).not.toHaveBeenCalled();
+  });
+});

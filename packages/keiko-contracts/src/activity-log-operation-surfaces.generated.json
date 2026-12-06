@@ -489,6 +489,7 @@
   "github.merge-pull-request": "bff",
   "github.operation.read": "bff",
   "github.pod.activity": "bff",
+  "github.push.preflight": "editor-delivery",
   "github.remove-reviewers": "bff",
   "github.reopen-thread": "bff",
   "github.request-reviewers": "bff",

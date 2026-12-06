@@ -218,10 +218,8 @@ asymmetry by routing fetch/pull through the kernel.
 > now only re-exports these symbols. The security posture below is unchanged; only the module location and
 > the locale-pinning behaviour were tightened.
 
-The reused runner is parameterized over its environment by a small factory,
-`createGitProcessRunner(buildEnv)`, which holds the unchanged spawn / byte-cap / timeout /
-spawn-error-to-127 machinery and takes the environment as its only seam. Two runners are built from
-it, because a **local read** and a **network sync** have opposite credential requirements:
+The reused runner holds the spawn, byte cap, timeout and spawn-error handling. Local reads and
+network sync use different credential environments:
 
 - **`gitEnv` (local reads — `defaultGitProcessRunner`).** Fully config-isolated: `HOME` and
   `XDG_CONFIG_HOME` are pointed at `/nonexistent`, `GIT_CONFIG_GLOBAL` at the null device, and
@@ -243,8 +241,14 @@ it, because a **local read** and a **network sync** have opposite credential req
   matching helpers on GitHub.com, the published Enterprise Cloud data residency hosts and the
   configured Enterprise Server origins. Git evaluates these resets against the effective web
   credential context after URL resolution. Public and SSH access retain their existing transport.
-  A private GitHub HTTPS remote requires a dedicated connector read credential bound to the exact
-  destination and operation. Native sync never redeems the connector's push credential.
+  For a connected GitHub HTTPS remote, the server resolves the selected remote to a current Pod
+  repository and creates a one-use fetch credential. Native Git acquires it in a temporary bare
+  repository with isolated Git configuration, HTTPS only, TLS verification and redirects disabled.
+  A second native invocation imports the refs from that repository over the local file transport,
+  with account helpers disabled, and performs the existing fast-forward-only pull when requested.
+  The import rechecks authority, remote continuity and, for pull, the branch and upstream.
+  Unconnected public GitHub remotes can authenticate anonymously. The connector's push credential
+  remains specific to publish.
   No ambient secrets or caller `GIT_*` overrides are inherited. It still **never prompts**:
   `GIT_TERMINAL_PROMPT=0` and
   `GIT_SSH_COMMAND="ssh -oBatchMode=yes -oStrictHostKeyChecking=yes"` force the operation to
@@ -252,10 +256,10 @@ it, because a **local read** and a **network sync** have opposite credential req
   verify a known host key (`untrusted-host-key`), rather than hang on an interactive prompt or trust
   a first-use host implicitly.
 
-`syncExecution.ts` therefore resolves two runners from its seams: the local read runner
+`syncExecution.ts` resolves the two runners: the local read runner
 (`seams.runner ?? defaultGitProcessRunner`) drives `buildSyncPreview` and the pre/post ahead-behind
 re-reads, while the network runner (`seams.runner ?? defaultGitNetworkProcessRunner`) drives **only**
-the actual `git fetch` / `git pull` command and includes the configured GitHub origin policy.
+the actual `git fetch` / `git pull` operation through its configured GitHub origin policy.
 Because tests inject `seams.runner`, both runners
 collapse to the single fake runner under test, so determinism is preserved; only in production do the
 two environments diverge. This corrects a latent availability defect: routing the network command

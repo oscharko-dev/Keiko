@@ -7,7 +7,14 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 type GitHubConnectionAction =
-  "list" | "create" | "verify" | "update" | "delete" | "cleanup" | "push-credential";
+  | "list"
+  | "create"
+  | "verify"
+  | "update"
+  | "delete"
+  | "cleanup"
+  | "push-credential"
+  | "fetch-credential";
 type Outcome = "completed" | "refused";
 type Failure =
   | Exclude<GitHubConnectionFailureReason, "repository-unavailable">
@@ -34,7 +41,16 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["list", "create", "verify", "update", "delete", "cleanup", "push-credential"],
+      values: [
+        "list",
+        "create",
+        "verify",
+        "update",
+        "delete",
+        "cleanup",
+        "push-credential",
+        "fetch-credential",
+      ],
     },
     outcome: {
       type: "string",

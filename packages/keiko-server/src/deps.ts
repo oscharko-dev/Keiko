@@ -7422,7 +7422,10 @@ function runtimeVerifiedCommitDependencies(
     ? undefined
     : {
         ...verified,
-        sync: { githubCredentialWebUrls: args.github.githubConnections.listNativeSyncWebUrls },
+        sync: {
+          githubCredentialWebUrls: args.github.githubConnections.listNativeSyncWebUrls,
+          githubNativeSync: args.github,
+        },
         recordGovernedSyncHead: records.governedSyncHeads.record,
         governedTaskBranch: records.governedTaskBranches.latest,
       };

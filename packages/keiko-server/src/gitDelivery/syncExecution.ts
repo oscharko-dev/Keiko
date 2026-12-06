@@ -45,6 +45,7 @@ import { settleCapCutStatus, type BoundedStatusLog } from "../gitStatusBounded.j
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
+import { runGitHubNativeSync, type GitHubNativeSyncDeps } from "./githubNativeSync.js";
 
 const DEFAULT_SYNC_MAX_BYTES = 128 * 1024;
 const DEFAULT_SYNC_TIMEOUT_MS = 30_000;
@@ -57,6 +58,8 @@ export interface GitDeliverySyncSeams {
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
   readonly githubCredentialWebUrls?:
     ((correlationId?: string) => readonly string[] | undefined) | undefined;
+  readonly githubNativeSync?: GitHubNativeSyncDeps | undefined;
+  readonly abortSignal?: AbortSignal | undefined;
   /**
    * The request's correlation id, supplied per request by the route handlers (AGENTS.md §8 Rule 1).
    * Unlike the other members this is not a test seam: a fetch/pull answers a failure with a
@@ -97,6 +100,7 @@ function syncGitHubWebUrls(seams: GitDeliverySyncSeams): readonly string[] | nul
 function normalizeSeams(
   seams: GitDeliverySyncSeams,
   beforeNetworkDispatch?: () => boolean,
+  preview?: GitSyncPreview,
 ): NormalizedSyncSeams {
   // Both runners are observed here, at the one place they are resolved, so every git run this
   // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
@@ -108,12 +112,22 @@ function normalizeSeams(
     readRunner: observe(seams.runner ?? defaultGitProcessRunner),
     networkRunner: observe(
       seams.runner ??
-        ((args, options): ReturnType<GitProcessRunner> =>
-          defaultGitNetworkProcessRunner(args, {
+        ((args, options): ReturnType<GitProcessRunner> => {
+          const networkOptions = {
             ...options,
+            abortSignal: seams.abortSignal,
             githubCredentialWebUrls: syncGitHubWebUrls(seams),
             beforeNetworkDispatch,
-          })),
+          };
+          return seams.githubNativeSync === undefined || preview === undefined
+            ? defaultGitNetworkProcessRunner(args, networkOptions)
+            : runGitHubNativeSync(seams.githubNativeSync, {
+                args,
+                options: networkOptions,
+                preview,
+                correlationId: seams.correlationId,
+              });
+        }),
     ),
     maxBytes: seams.maxBytes ?? DEFAULT_SYNC_MAX_BYTES,
     timeoutMs: seams.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS,
@@ -481,7 +495,7 @@ export async function runSyncExecute(
     authority.denied ||= seams.beforeRemoteDispatch?.() === false;
     return !authority.denied;
   };
-  const normalized = normalizeSeams(seams, checkAuthority);
+  const normalized = normalizeSeams(seams, checkAuthority, preview);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below
   // stays on the hardened local read runner.
   const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, {

@@ -524,6 +524,7 @@ async function finishSyncExecute(input: SyncDispatchInput): Promise<RouteResult>
       ...input.seams,
       githubCredentialWebUrls:
         input.seams.githubCredentialWebUrls ?? input.deps.githubConnections?.listNativeSyncWebUrls,
+      githubNativeSync: input.seams.githubNativeSync ?? input.deps,
     },
   });
   return syncResponse(

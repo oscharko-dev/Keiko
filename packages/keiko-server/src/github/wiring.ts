@@ -73,6 +73,10 @@ export interface GitHubConnectionRuntime {
     binding: GitHubWorkspaceBinding,
     context: ReadContext,
   ) => GitHubPushCredentialChannel;
+  readonly prepareFetchCredential?: (
+    binding: GitHubWorkspaceBinding,
+    context: ReadContext,
+  ) => GitHubPushCredentialChannel;
   readonly read: (identity: Identity) => GitHubStoredConnection | undefined;
   readonly request: (
     identity: Identity,
@@ -202,11 +206,12 @@ function createConnectionWrite(
   };
 }
 
-function pushCredentialChannel(
+function nativeGitCredentialChannel(
   options: GitHubRuntimeOptions,
   execution: GitHubConnectionExecution,
   binding: GitHubWorkspaceBinding,
   context: ReadContext,
+  action: "push-credential" | "fetch-credential",
 ): GitHubPushCredentialChannel {
   const { owner, name } = binding.repository;
   return createGitHubPushCredentialChannel({
@@ -218,14 +223,14 @@ function pushCredentialChannel(
         recordGitHubConnectionActivity(
           options.activityLog,
           context.correlationId,
-          "push-credential",
+          action,
           "completed",
         );
       } else {
         recordGitHubConnectionActivity(
           options.activityLog,
           context.correlationId,
-          "push-credential",
+          action,
           "refused",
           outcome,
           outcome === "storage-unavailable" ? "unavailable" : "authority-denied",
@@ -272,10 +277,9 @@ function readNativeSyncWebUrls(
   correlationId: string | undefined,
 ): readonly string[] | undefined {
   try {
-    return metadata
-      .list()
-      .filter(({ staged }) => staged !== true)
-      .map(({ view }) => view.baseUrl);
+    // Staged and expired credentials confer no authority. Their instances still must not
+    // fall through to the account's Git helpers.
+    return metadata.list().map(({ view }) => view.baseUrl);
   } catch (error) {
     recordGitHubConnectionActivity(
       log,
@@ -326,7 +330,9 @@ export function createGitHubConnectionRuntime(
     listNativeSyncWebUrls: (correlationId): readonly string[] | undefined =>
       readNativeSyncWebUrls(metadata, options.activityLog, correlationId),
     preparePushCredential: (binding, context) =>
-      pushCredentialChannel(options, execution, binding, context),
+      nativeGitCredentialChannel(options, execution, binding, context, "push-credential"),
+    prepareFetchCredential: (binding, context) =>
+      nativeGitCredentialChannel(options, execution, binding, context, "fetch-credential"),
     withPodWriteLease: execution.withCustodyLease,
     retireWithinPodWriteLease: execution.retireWithinLease,
     promoteWithinPodWriteLease: execution.promoteWithinLease,
