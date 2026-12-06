@@ -1141,6 +1141,30 @@ native `git status` and ref reads agreed with the status and branch results. The
 SHA-256 is `213f84392acd22f87a0268fa468e8931f10ddb7d2b8938e540a409e5d901cf7d`.
 GitHub lab receipts and the write walks remain pending.
 
+### GitHub lab preflight and interrupted Workbench walk
+
+On 2026-12-06, preflight verified two lab roles and eleven fixtures. On `6b4d7c2fa`,
+the ordinary Workbench in Ask for approval presented a push decision before dispatch.
+After approval, GitHub's independent read matched the committed head and showed the base
+was unchanged. The body-free readback receipt SHA-256 is
+`184c7352d97591b44dde50948a50abd31281155176b5825ae53cc48ac7b231c8`. The walk is incomplete.
+The checkout's GitHub reader grant was absent, so the subsequent draft proposal was refused.
+
+After enabling that grant through the ordinary Security settings, the Workbench in Ask for
+approval pushed the verified head and opened a draft after personal confirmation. Independent
+GitHub reads matched both refs and the draft's repository, branch, head and state. The process
+and credential checks passed. Separate Supervised workspace and Full access walks produced the
+same independently confirmed effects on the same build. These receipts cover push and draft
+creation. The Full access run required no personal confirmation for either effect.
+
+| Access mode          | Observed decisions | Body-free receipt SHA-256                                          |
+| -------------------- | -----------------: | ------------------------------------------------------------------ |
+| Ask for approval     |                  7 | `9133a6e3603355c8bcd05998db0cf3b35731571132110ec322d844010b439ee9` |
+| Supervised workspace |                  4 | `0c4b15635cd1033e32387552016c1ca1d9ca527af5476e85a0b5dd2abd7f7059` |
+| Full access          |                  0 | `fc0f9e7b1652626e8be9919dc6cc1bcc0deef633d944a1ced16b5f6a0a346f58` |
+
+The subsequent description, mark-ready and merge steps remain incomplete.
+
 ### Native HTTPS transport on macOS
 
 On 2026-12-06, native Git on macOS arm64 pushed to an HTTPS loopback fixture and separately
