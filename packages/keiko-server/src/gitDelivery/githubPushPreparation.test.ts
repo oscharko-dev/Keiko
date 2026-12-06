@@ -127,6 +127,20 @@ describe("connected GitHub push preparation", () => {
     expect(preparePushCredential).not.toHaveBeenCalled();
   });
 
+  it("revalidates the tracking remote without minting another push credential", async () => {
+    const webUrl = "https://forge.example/github";
+    const { deps, preparePushCredential } = fixture(webUrl);
+    const remote = `${webUrl}/team/project`;
+    vi.mocked(readGitRemoteUrl).mockResolvedValueOnce(remote).mockResolvedValue(`${remote}-other`);
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([remote]);
+    const prepare = createGitHubPushPreparation(deps, { workspace: WORKSPACE });
+    const target = await prepare("origin", new AbortController().signal);
+    expect(target.kind).toBe("connected");
+    if (target.kind !== "connected") throw new Error("connected fixture was not admitted");
+    await expect(target.trackingRemoteIsCurrent()).resolves.toBe(false);
+    expect(preparePushCredential).toHaveBeenCalledTimes(1);
+  });
+
   it("uses the hosted credential for an SSH clone of the connected repository", async () => {
     const { deps, preparePushCredential } = fixture("https://forge.example/github");
     const remote = "git@forge.example:github/team/project.git";

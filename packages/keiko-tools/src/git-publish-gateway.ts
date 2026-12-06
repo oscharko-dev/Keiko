@@ -403,11 +403,13 @@ export function buildSetUpstreamToArgv(
   remoteAlias: string,
   remoteBranchName: string,
   sourceBranchName: string,
+  exactTrackingRef = false,
 ): readonly string[] {
   const remote = assertRef(remoteAlias, "remoteAlias");
   const target = assertRef(remoteBranchName, "remoteBranchName");
   const source = assertRef(sourceBranchName, "sourceBranchName");
-  return ["branch", `--set-upstream-to=${remote}/${target}`, source];
+  const qualifier = exactTrackingRef ? "refs/remotes/" : "";
+  return ["branch", `--set-upstream-to=${qualifier}${remote}/${target}`, source];
 }
 
 // The one read below runs under its own rule set, structurally separate from the push allowlist so
@@ -457,6 +459,45 @@ export function buildUpstreamRead(sourceBranchName: string): GitUpstreamRead {
   return {
     argv: Object.freeze(["config", "--default", "", "--get", `branch.${source}.merge`]),
     commandRules: GIT_UPSTREAM_READ_COMMAND_RULES,
+  };
+}
+
+const TRACKING_REF_CREATE_RULES: readonly CommandRule[] = Object.freeze([
+  {
+    executable: "git",
+    allowedSubcommands: Object.freeze(["update-ref"]),
+    valueFlags: Object.freeze(["-c"]),
+    denyFlags: Object.freeze(["--stdin", "--delete", "-d"]),
+  },
+]);
+
+/** Git does not update the checkout's tracking ref for a push from private Git metadata. */
+export function buildTrackingRefPreparation(request: GitPublishExecRequest):
+  | {
+      readonly ref: string;
+      readonly mapping: GitUpstreamRead;
+      readonly create: GitUpstreamRead;
+    }
+  | undefined {
+  const { remoteAlias, remoteBranchName, verifiedCommitSha } = request;
+  const ref = `refs/remotes/${remoteAlias}/${remoteBranchName}`;
+  if (
+    !isSafeGitRefName(remoteAlias) ||
+    !isSafeGitRefName(remoteBranchName) ||
+    !isGitObjectId(verifiedCommitSha)
+  ) {
+    return undefined;
+  }
+  return {
+    ref,
+    mapping: {
+      argv: ["config", "--get-all", `remote.${remoteAlias}.fetch`],
+      commandRules: GIT_UPSTREAM_READ_COMMAND_RULES,
+    },
+    create: {
+      argv: ["update-ref", "--no-deref", ref, verifiedCommitSha, ""],
+      commandRules: TRACKING_REF_CREATE_RULES,
+    },
   };
 }
 

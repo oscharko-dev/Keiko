@@ -45,6 +45,7 @@ import { startUiTestServer } from "../ui-test-server/_support.js";
 // unaffected. Mirrors the importOriginal-plus-delegating-wrapper pattern
 // defaultPolicyPacks.test.ts and execution.test.ts already use for this exact module graph.
 const createNodeGitPublishAdapterCalls: NodeGitPublishAdapterDeps[] = [];
+let publishOverride: ((options: NodeGitPublishAdapterDeps) => GitRemotePublishAdapter) | undefined;
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>();
@@ -52,7 +53,7 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
     ...actual,
     createNodeGitPublishAdapter: (deps: NodeGitPublishAdapterDeps): GitRemotePublishAdapter => {
       createNodeGitPublishAdapterCalls.push(deps);
-      return actual.createNodeGitPublishAdapter(deps);
+      return publishOverride?.(deps) ?? actual.createNodeGitPublishAdapter(deps);
     },
   };
 });
@@ -283,6 +284,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  publishOverride = undefined;
   store.close();
   rmSync(staticRoot, { recursive: true, force: true });
 });
@@ -1080,6 +1082,7 @@ describe("executeGovernedPublish — default publish-adapter termination wiring 
 
   it("wires the caller's activityLog + correlationId into the default createNodeGitPublishAdapter call", async () => {
     const activity: ServerLogEvent[] = [];
+    const current = (): boolean => true;
     await executeGovernedPublish(
       WIRING_COMMAND,
       { required: false },
@@ -1096,6 +1099,7 @@ describe("executeGovernedPublish — default publish-adapter termination wiring 
       {
         snapshotReader: () => Promise.resolve(SNAPSHOT),
         policyPacks: { repoPack: BLOCK_ALL_PUBLISH_PACK },
+        beforeRemoteDispatch: current,
         activityLog: {
           write: (event): void => {
             activity.push(event);
@@ -1105,6 +1109,7 @@ describe("executeGovernedPublish — default publish-adapter termination wiring 
       "request-correlation-push-wiring",
     );
     expect(createNodeGitPublishAdapterCalls).toHaveLength(1);
+    expect(createNodeGitPublishAdapterCalls[0]?.beforeRemoteDispatch).toBe(current);
     const onTerminated = createNodeGitPublishAdapterCalls[0]?.onTerminated;
     expect(onTerminated).toBeTypeOf("function");
     onTerminated?.({ reason: "timeout", childPid: 4321, windowsTreeKill: "not-attempted" });
@@ -1112,6 +1117,49 @@ describe("executeGovernedPublish — default publish-adapter termination wiring 
     expect(terminationEvents).toHaveLength(1);
     expect(terminationEvents[0]?.correlationId).toBe("request-correlation-push-wiring");
     expect(terminationEvents[0]?.extra?.childPid).toBe(4321);
+  });
+
+  it("keeps the confirmed push in the route response and evidence when local tracking loses authority", async () => {
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const activity = captureActivityLog();
+    const cap = capturingEvidenceStore();
+    const baseAuthority = deps().gitDeliveryAuthority;
+    let live = true;
+    let trackingAllowed: boolean | undefined;
+    publishOverride = (options): GitRemotePublishAdapter => ({
+      publish: (): Promise<GitPublishExecResult> => {
+        live = false;
+        trackingAllowed = options.beforeUpstreamTracking?.();
+        options.onUpstreamTrackingFailure?.();
+        return Promise.resolve({ schemaVersion: "1", outcome: "succeeded", durationMs: 1 });
+      },
+    });
+    const handler = createHandlePushExecute({
+      execution: seams({ approvalStore, activityLog: activity.sink }),
+    });
+    const command = { ...WIRING_COMMAND, setUpstreamTracking: true };
+    const response = await handler(
+      ctxFor(
+        EXECUTE,
+        pushBody({
+          setUpstreamTracking: true,
+          approval: issuePushApproval(approvalStore, command),
+        }),
+      ),
+      deps({
+        gitDeliveryAuthority: {
+          current: (nowIso) => (live ? baseAuthority?.current(nowIso) : undefined),
+        },
+        evidenceStore: cap.store,
+      }),
+    );
+    expect(trackingAllowed).toBe(false);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ status: "succeeded" });
+    expect(cap.raw()).toContain('"outcomeClass":"succeeded"');
+    expect(activity.events.some((event) => event.op === "git.delivery.authority.denied")).toBe(
+      true,
+    );
   });
 });
 

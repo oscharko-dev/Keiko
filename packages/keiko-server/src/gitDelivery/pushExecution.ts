@@ -117,6 +117,7 @@ export interface GitDeliveryPublishSeams {
   readonly now?: (() => number) | undefined;
   readonly newActionId?: (() => string) | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
+  readonly beforeUpstreamTracking?: (() => boolean) | undefined;
   // Set by the route alongside `beforeRemoteDispatch` when that guard is the continuity re-check. A
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied ledger/log
   // outcome; it never suppresses the terminal audit record.
@@ -154,6 +155,10 @@ function publishAdapterFor(
     workspace,
     processEnv: process.env,
     now,
+    ...(seams.beforeRemoteDispatch === undefined
+      ? {}
+      : { beforeRemoteDispatch: seams.beforeRemoteDispatch }),
+    beforeUpstreamTracking: seams.beforeUpstreamTracking,
     prepareConnectedPush: createGitHubPushPreparation(deps, {
       workspace,
       correlationId,

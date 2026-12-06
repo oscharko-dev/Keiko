@@ -384,11 +384,42 @@ function pushApprovalRequiredBlock(deps: Pick<UiHandlerDeps, "redactor">): Route
   };
 }
 
+function pushContinuitySeams(input: PushMutationInput): GitDeliveryPublishSeams & {
+  readonly authorityDenialCapture: GitDeliveryAuthorityContinuityDenialCapture;
+} {
+  const { ctx, deps, projectId, workspace, target, authority, seams } = input;
+  const authorityDenialCapture: GitDeliveryAuthorityContinuityDenialCapture = {};
+  const continuity = {
+    ctx,
+    deps,
+    projectId,
+    workspace,
+    operation: "push" as const,
+    target,
+    admitted: authority,
+    audit: { logSink: seams.activityLog, deliveryApprovalDeferred: true },
+  };
+  return {
+    ...seams,
+    authorityDenialCapture,
+    beforeRemoteDispatch: gitDeliveryAuthorityContinuityGuard({
+      ...continuity,
+      next: seams.beforeRemoteDispatch,
+      denialCapture: authorityDenialCapture,
+    }),
+    // A refusal of local tracking is logged separately from the already confirmed push outcome.
+    beforeUpstreamTracking: gitDeliveryAuthorityContinuityGuard({
+      ...continuity,
+      next: seams.beforeUpstreamTracking,
+    }),
+  };
+}
+
 // Resolves the approval requirement, arms the continuity guard, drives the publish gateway, and
 // projects the content-free response. Extracted from createHandlePushExecute's returned handler
 // purely to stay under the function-length budget (AGENTS.md §6) — no behavioral seam of its own.
 async function runPushMutation(input: PushMutationInput): Promise<RouteResult> {
-  const { ctx, deps, seams, projectId, workspace, command, approval, authority, target } = input;
+  const { deps, seams, projectId, workspace, command, approval, authority } = input;
   const verifiedApproval = resolveGitDeliveryApprovalRequirement(approval, {
     store: seams.approvalStore,
     binding: pushApprovalBinding(projectId, command, authority),
@@ -405,34 +436,18 @@ async function runPushMutation(input: PushMutationInput): Promise<RouteResult> {
     );
     return pushApprovalRequiredBlock(deps);
   }
-  const denialCapture: GitDeliveryAuthorityContinuityDenialCapture = {};
-  const beforeRemoteDispatch = gitDeliveryAuthorityContinuityGuard({
-    ctx,
-    deps,
-    projectId,
-    workspace,
-    operation: "push",
-    target,
-    admitted: authority,
-    next: seams.beforeRemoteDispatch,
-    denialCapture,
-    // Same deferral as the up-front admission gate above: the approval was already verified as
-    // consumed before this dispatch was reached, so the continuity re-check must not re-demand it.
-    audit: { logSink: seams.activityLog, deliveryApprovalDeferred: true },
-  });
+  const guarded = pushContinuitySeams(input);
   try {
     const result = await executeGovernedPublish(
       command,
       verifiedApproval,
       workspace,
       deps,
-      { ...seams, beforeRemoteDispatch, authorityDenialCapture: denialCapture },
+      guarded,
       input.correlationId,
     );
-    // The continuity guard denied mid-flight (revoked/replaced authority): nothing was dispatched, and
-    // `result` is the gateway's synthetic no-spawn stand-in. Return the SAME 403 the up-front admission
-    // gate would have returned, not a 200 that projects the stand-in as a retryable internal failure.
-    if (denialCapture.result !== undefined) return denialCapture.result;
+    if (guarded.authorityDenialCapture.result !== undefined)
+      return guarded.authorityDenialCapture.result;
     return { status: 200, body: deps.redactor(gitDeliveryPublishExecuteResponse(result)) };
   } catch {
     // Only the read-only snapshot step can throw (not a git repository); the gateway never throws.

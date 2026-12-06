@@ -6795,12 +6795,6 @@
     },
     {
       "path": "packages/keiko-tools/src/git-publish-node.ts",
-      "owner": "applyUpstreamTrackingIfRequested",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-publish-node.ts",
       "owner": "createNodeGitPublishAdapter",
       "kind": "unregistered-catch",
       "count": 1

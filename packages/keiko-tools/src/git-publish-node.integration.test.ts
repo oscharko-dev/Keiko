@@ -97,6 +97,29 @@ function localTransport(beforeSpawn?: () => void): SpawnFn {
   };
 }
 
+function connectedPublishAdapter(
+  options: {
+    readonly trackingCurrent?: () => boolean;
+    readonly onTrackingFailure?: () => void;
+  } = {},
+): ReturnType<typeof createNodeGitPublishAdapter> {
+  return createNodeGitPublishAdapter({
+    workspace: info,
+    processEnv: { PATH: process.env.PATH ?? "" },
+    spawn: localTransport(),
+    beforeUpstreamTracking: options.trackingCurrent,
+    onUpstreamTrackingFailure: options.onTrackingFailure,
+    prepareConnectedPush: () =>
+      Promise.resolve({
+        kind: "connected",
+        remoteUrl: APPROVED_URL,
+        credential: { configArgs: [], pinnedEnv: {} },
+        current: () => true,
+        trackingRemoteIsCurrent: () => Promise.resolve(true),
+      }),
+  });
+}
+
 // A pack permitting push to the `feat/` namespace within the publish ceiling (blocks force).
 const SAFE_PACK: GitDeliveryRepoPolicyPack = {
   schemaVersion: GIT_DELIVERY_POLICY_SCHEMA_VERSION,
@@ -183,6 +206,63 @@ afterEach(() => {
 });
 
 describe("governed remote publish (Node) — AC5", () => {
+  it("creates the local tracking ref after a connected first push from private Git metadata", async () => {
+    git(work, ["branch", "origin/feat/x"]);
+    const command = pushCommand({ setUpstreamTracking: true });
+    const result = await connectedPublishAdapter().publish(command);
+    expect(result.outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/x",
+    );
+  });
+
+  it("preserves a tracking ref already populated by an independent fetch", async () => {
+    const earlier = git(work, ["rev-parse", "HEAD"]).trim();
+    git(work, ["push", "origin", `${earlier}:refs/heads/feat/x`]);
+    git(work, ["commit", "--allow-empty", "-qm", "next verified commit"]);
+    const command = pushCommand({ setUpstreamTracking: true });
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(earlier);
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/x",
+    );
+  });
+
+  it("keeps a configured upstream when a connected push succeeds", async () => {
+    const command = pushCommand({ setUpstreamTracking: true });
+    git(work, ["push", "origin", `${command.verifiedCommitSha}:refs/heads/feat/existing`]);
+    git(work, ["branch", "--set-upstream-to=origin/feat/existing", "feat/x"]);
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/existing",
+    );
+    expect(git(work, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/feat/x"])).toBe(
+      "",
+    );
+  });
+
+  it("keeps the successful connected push when authority stops local tracking", async () => {
+    let trackingFailures = 0;
+    const adapter = connectedPublishAdapter({
+      trackingCurrent: () => false,
+      onTrackingFailure: (): void => {
+        trackingFailures += 1;
+      },
+    });
+    const command = pushCommand({ setUpstreamTracking: true });
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/feat/x"])).toBe(
+      "",
+    );
+    expect(trackingFailures).toBe(1);
+  });
+
   it("installs only the trusted host-scoped HTTPS credential helper after the reset", async () => {
     const commit = git(work, ["rev-parse", "HEAD"]).trim();
     expect(

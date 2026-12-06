@@ -48,6 +48,7 @@ function prepareCredential(
   options: Options,
   binding: GitHubWorkspaceBinding,
   signal: AbortSignal,
+  trackingRemoteIsCurrent: () => Promise<boolean>,
 ): Preparation {
   const expected = options.expectedRemoteUrl;
   if (expected !== undefined && !matchesTarget(binding, expected)) return REFUSED;
@@ -66,6 +67,7 @@ function prepareCredential(
     remoteUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
     credential: { ...credential, pinnedEnv: {} },
     current,
+    trackingRemoteIsCurrent,
   };
 }
 
@@ -96,6 +98,9 @@ export function createGitHubPushPreparation(
     if (remotes.length !== 1 || binding === undefined) return REFUSED;
     const fetchRemote = await readGitRemoteUrl(readDeps, remoteAlias);
     if (!matchesTarget(binding, fetchRemote)) return REFUSED;
-    return prepareCredential(deps, options, binding, signal);
+    return prepareCredential(deps, options, binding, signal, async () => {
+      if (signal.aborted || !binding.current()) return false;
+      return matchesTarget(binding, await readGitRemoteUrl(readDeps, remoteAlias));
+    });
   };
 }
