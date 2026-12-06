@@ -167,6 +167,10 @@ and Full access can perform exact local index requests within the authority enve
 ambiguous selection requires confirmation in every mode. A separate native read can verify the
 result without trusting Chat's account of it.
 
+Stage and unstage intent requires a standalone English or German request. A named path list must
+match exactly. Ambiguous separators, extra paths, or changes in path spelling require explicit
+confirmation. Chat explains the supported forms when the person's wording does not qualify.
+
 ### D3 — A shared porcelain-v2 parser is the single source of branch/ahead-behind/dirty truth
 
 `gitPorcelainStatus.ts` exports `parsePorcelainV2Branch(stdout)` returning a `PorcelainV2Status`

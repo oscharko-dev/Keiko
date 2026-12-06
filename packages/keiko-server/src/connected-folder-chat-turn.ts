@@ -78,10 +78,13 @@ export interface ConnectedFolderChatTurnOptions extends LocalChatSourceTurnOptio
     readonly reference: MintedFolderAuthority["reference"];
   };
   readonly source: ConnectedFolderToolSource;
+  readonly gitAvailable: boolean;
   readonly gitIndexIntent: ChatGitIndexIntent | undefined;
 }
 
 const CONSUMER_PORT = localChatSourceConsumerPort("connected-folder-chat");
+const GIT_INDEX_GUIDANCE =
+  "Staging and unstaging require a standalone English or German instruction. For an unsupported form, explain this requirement in the person's language. Report only changes confirmed by the repository tool.";
 export const CONNECTED_FOLDER_CHAT_SOURCE_OWNER: LocalChatSourceOwner = {
   tools: new Set<string>(
     CONNECTED_FOLDER_CHAT_TOOLS.filter((tool) => tool !== CONNECTED_FOLDER_GIT_INDEX_TOOL),
@@ -207,12 +210,8 @@ export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
       },
       turn: {
         finalizeTurn: flusher.start,
-        ...(gitConsent === undefined
-          ? {}
-          : {
-              setLocalWriteConsent: gitConsent.setWait,
-              guidance: "Report only the Git index changes confirmed by the repository tool.",
-            }),
+        ...(options.gitAvailable ? { guidance: GIT_INDEX_GUIDANCE } : {}),
+        ...(gitConsent === undefined ? {} : { setLocalWriteConsent: gitConsent.setWait }),
       },
     });
     this.connectedFolder = {
@@ -243,6 +242,7 @@ async function connectedFolderCatalogForSource(
 ): Promise<
   | {
       readonly managed: ConnectedFolderChatTurnOptions["managed"];
+      readonly gitAvailable: boolean;
       readonly gitIndexIntent: ChatGitIndexIntent | undefined;
     }
   | undefined
@@ -259,13 +259,15 @@ async function connectedFolderCatalogForSource(
     intent !== undefined &&
     chat !== undefined &&
     connectedRepositoryConfigurationDigest(chat, deps) === source.configurationDigest;
-  if (repository) return { managed, gitIndexIntent: intent };
+  if (repository) return { managed, gitAvailable: hasGit, gitIndexIntent: intent };
   const readOnly = managed.omitting?.(
     hasGit
       ? [CONNECTED_FOLDER_GIT_INDEX_TOOL]
       : [CONNECTED_FOLDER_GIT_READ_TOOL, CONNECTED_FOLDER_GIT_INDEX_TOOL],
   );
-  return readOnly === undefined ? undefined : { managed: readOnly, gitIndexIntent: undefined };
+  return readOnly === undefined
+    ? undefined
+    : { managed: readOnly, gitAvailable: hasGit, gitIndexIntent: undefined };
 }
 
 function bindConnectedFolderTurn(
@@ -345,6 +347,7 @@ export async function createConnectedFolderChatToolTurn(
     message,
     ...bound,
     managed: selected.managed,
+    gitAvailable: selected.gitAvailable,
     gitIndexIntent: selected.gitIndexIntent,
     source,
     correlationId: correlation,

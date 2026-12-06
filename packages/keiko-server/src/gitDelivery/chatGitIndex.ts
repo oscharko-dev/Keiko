@@ -276,7 +276,7 @@ function indexDescriptor(): ToolDescriptor {
   descriptor ??= createToolDescriptor({
     toolRef: createToolRef("keiko.git.index", 1),
     description:
-      "Stage or unstage changes in the registered repository connected to this Chat. Specify relative file paths or all changes. Use this tool when the person asks to change the index. Unstaging preserves worktree changes.",
+      "Stage or unstage changes in the registered repository connected to this Chat. The person must request the change in a standalone English or German instruction. Specify exact relative files or all changes. Unstaging preserves worktree changes.",
     inputSchema: compileExternalCatalogSchema(
       object(
         {

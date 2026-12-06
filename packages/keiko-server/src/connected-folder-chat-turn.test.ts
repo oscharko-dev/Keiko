@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -333,7 +333,10 @@ function gitReadModel(calls: GatewayCallRequest[]): ModelPort {
   };
 }
 
-function gitIndexModel(operation: "git.stage" | "git.unstage", all = false): ModelPort {
+type IndexOperation = "git.stage" | "git.unstage";
+type IndexSelection = boolean | readonly string[];
+
+function gitIndexModel(operation: IndexOperation, selection: IndexSelection = false): ModelPort {
   let calls = 0;
   return {
     call: (request): Promise<NormalizedResponse> => {
@@ -354,7 +357,10 @@ function gitIndexModel(operation: "git.stage" | "git.unstage", all = false): Mod
           bridge.bind({
             id: "repository-index",
             name: "git_index",
-            arguments: all ? { operation, all } : { operation, paths: ["docs/budget.txt"] },
+            arguments:
+              selection === true
+                ? { operation, all: true }
+                : { operation, paths: selection === false ? ["docs/budget.txt"] : selection },
           }),
         ],
       });
@@ -383,11 +389,16 @@ function pendingIndexApproval(
   });
 }
 
-async function approveIndex(f: Fixture, approval: ChatToolWriteApprovalView): Promise<void> {
+async function approveIndex(
+  f: Fixture,
+  approval: ChatToolWriteApprovalView,
+  choice: "approve" | "reject" = "approve",
+  status = 200,
+): Promise<void> {
   const decision = await handleDecideChatWriteApproval(
     {
       req: mockRequest({
-        body: JSON.stringify({ decision: "approve", actionDigest: approval.actionDigest }),
+        body: JSON.stringify({ decision: choice, actionDigest: approval.actionDigest }),
       }),
       res: mockResponse().res,
       params: { approvalId: approval.approvalId },
@@ -396,7 +407,7 @@ async function approveIndex(f: Fixture, approval: ChatToolWriteApprovalView): Pr
     },
     f.deps,
   );
-  expect(decision.status).toBe(200);
+  expect(decision.status).toBe(status);
 }
 
 function nativeIndexFixture(message: string, mode: CodingWorkbenchMode, staged: boolean): Fixture {
@@ -420,6 +431,60 @@ function expectIndexEffect(f: Fixture, staged: boolean): void {
   expectActivityLogProof("chat.git.index.body-free", formatActivityLogProofLine(event ?? {}));
   expect(event?.extra).toMatchObject({ outcome: "completed", pathCount: 1 });
   expect(JSON.stringify(event)).not.toContain("docs/budget.txt");
+}
+
+function callIndexTurn(
+  turn: ChatToolTurnPort,
+  message: string,
+  operation: IndexOperation,
+  selection?: IndexSelection,
+): ReturnType<ChatToolTurnPort["call"]> {
+  return turn.call(
+    turn.meter(gitIndexModel(operation, selection)),
+    { modelId: MODEL, messages: [{ role: "user", content: message }] },
+    new AbortController().signal,
+  );
+}
+
+async function callIndex(
+  f: Fixture,
+  message: string,
+  operation: IndexOperation,
+  selection?: IndexSelection,
+): Promise<void> {
+  const turn = await f.createTurn("repository-index-proof");
+  if (turn === undefined) throw new Error("Expected a repository turn");
+  await callIndexTurn(turn, message, operation, selection);
+}
+
+async function startIndexApproval(
+  f: Fixture,
+  message: string,
+  operation: IndexOperation,
+  selection?: IndexSelection,
+): Promise<{
+  readonly pending: Awaited<ReturnType<typeof pendingIndexApproval>>;
+  readonly calling: ReturnType<ChatToolTurnPort["call"]>;
+}> {
+  const turn = await f.createTurn("repository-index-proof");
+  if (turn === undefined) throw new Error("Expected a repository turn");
+  const ready = pendingIndexApproval(turn);
+  const calling = callIndexTurn(turn, message, operation, selection);
+  const pending = await Promise.race([
+    ready,
+    calling.then(() => {
+      throw new Error("Git index turn ended before its approval was available");
+    }),
+  ]);
+  return { pending, calling };
+}
+
+function expectIndexLog(outcome: "refused" | "approval-refused" | "failed"): void {
+  const event = sink.events.filter((entry) => entry.op === "chat.git.index").at(-1);
+  expectActivityLogProof("chat.git.index.body-free", formatActivityLogProofLine(event ?? {}));
+  expect(event?.extra).toMatchObject({ outcome });
+  expect(JSON.stringify(event)).not.toContain("docs/budget.txt");
+  expect(JSON.stringify(event)).not.toContain("outside.txt");
 }
 
 function selections(): readonly Record<string, unknown>[] {
@@ -540,6 +605,67 @@ describe("turn selection for a Chat with a connected folder", () => {
       expectIndexEffect(f, !staged);
     },
   );
+
+  it.each([
+    ["supervised-coding", ["docs/plan.md"]],
+    ["supervised-coding", true],
+    ["autonomous-delivery", ["docs/plan.md"]],
+    ["autonomous-delivery", true],
+  ] as const)(
+    "asks for confirmation before %s expands a stage request to %s",
+    async (mode, selection) => {
+      const message = "Stage docs/budget.txt";
+      const f = nativeIndexFixture(message, mode, false);
+      const { pending, calling } = await startIndexApproval(f, message, "git.stage", selection);
+      expect(pending.gitIndex?.paths).toContain("docs/plan.md");
+      expect(indexPaths(f.root)).toBe("");
+      await approveIndex(f, pending, "reject");
+      await calling;
+      expect(indexPaths(f.root)).toBe("");
+      expectIndexLog("approval-refused");
+    },
+  );
+
+  it("refuses an unstage tool request when the person asked to stage", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", true);
+    await callIndex(f, message, "git.unstage");
+    expect(indexPaths(f.root)).toBe("docs/budget.txt");
+    expectIndexLog("refused");
+  });
+
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "refuses denied and outside paths in %s",
+    async (mode) => {
+      for (const path of [".env", "../outside.txt", "linked/outside.txt"]) {
+        const message = `Stage ${path}`;
+        const f = nativeIndexFixture(message, mode, false);
+        const outside = tempDir("keiko-git-index-outside-");
+        writeFileSync(join(outside, "outside.txt"), "outside fixture\n");
+        writeFileSync(join(f.root, ".env"), "IGNORED=fixture\n");
+        symlinkSync(
+          outside,
+          join(f.root, "linked"),
+          process.platform === "win32" ? "junction" : "dir",
+        );
+        await callIndex(f, message, "git.stage", [path]);
+        expect(indexPaths(f.root)).toBe("");
+        expectIndexLog("refused");
+      }
+    },
+  );
+
+  it("fails a stage when the working file changes before the person decides", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "governed-assist", false);
+    const { pending, calling } = await startIndexApproval(f, message, "git.stage");
+    writeFileSync(join(f.root, "docs/budget.txt"), "Changed after the preview\n");
+    await approveIndex(f, pending);
+    await calling;
+    expect(indexPaths(f.root)).toBe("");
+    expectIndexLog("failed");
+    await approveIndex(f, pending, "approve", 409);
+  });
 
   it("runs the folder tool turn when the model is ready for tools", async () => {
     const f = fixture();
