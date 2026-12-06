@@ -665,13 +665,17 @@ under the accepted Chat invocation correlation. It carries no path, ref name, di
 The optional refusal identifies invalid arguments, a denied path or a missing current authority.
 
 `chat.git.write` records one repository-bound Chat Git write: stage, unstage, commit, branch
-creation or switch, fetch, pull, push or initialization. The outcome is `completed`, `refused`
-(invalid arguments or no current repository authority), `blocked` (a state the write cannot run
-from, such as nothing staged or a protected branch), `approval-refused` or `failed`. The line
-carries the elapsed milliseconds and admitted path count under the Chat invocation correlation.
-The Git Delivery kernel, sync and process lines of the same write share that correlation and
-carry the closed reason. Paths, branch names, remote names, commit messages and contents stay out
-of the log.
+creation or switch, fetch, pull, push or initialization. The outcome is `completed`, `refused`,
+`blocked` (a state the write cannot run from, such as nothing staged or a protected branch),
+`approval-refused` or `failed`. A refusal names its cause in `reason`: `invalid-arguments`,
+`turn-aborted`, `folder-unavailable`, `repository-unavailable`, `authority-unavailable` or
+`session-unavailable`. Every other closed cause is recorded too: plan, sync and initialization
+reasons such as `nothing-staged`, `changed-since-review` or `dirty-worktree` in `reason`, and the
+Git Delivery kernel's policy block, preflight finding, execution error or lifecycle category,
+such as `protected-branch` or `precondition-failed`, in `kernelReason`. A value outside these
+vocabularies is recorded as `other`. The line carries the elapsed milliseconds and the path count
+under the Chat invocation correlation, which the kernel, sync and process lines of the same write
+share. Paths, branch names, remote names, commit messages and contents stay out of the log.
 
 `coding-context.github.read` records the projected byte count and closed result of a GitHub
 issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish

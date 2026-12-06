@@ -24,7 +24,10 @@ interface ChatGitStageOptions {
   readonly current: () => boolean;
 }
 
-function stagePrecondition(raw: RawChangesRead): NonNullable<GitStageCommand["verified"]> {
+/** The exact HEAD, branch and index a governed index write or commit is bound to. */
+export function verifiedIndexPrecondition(
+  raw: RawChangesRead,
+): NonNullable<GitStageCommand["verified"]> {
   return {
     head: raw.head,
     stagedTreeDigest: raw.stagedTreeDigest,
@@ -48,6 +51,24 @@ async function candidateDigest(
   return options.current() ? digest : undefined;
 }
 
+export interface ChatGitCommitIndex {
+  readonly verified: NonNullable<GitStageCommand["verified"]>;
+  readonly staged: readonly string[];
+}
+
+/** What a commit would take from the index now, bound to the exact HEAD, branch and index. */
+export async function readChatGitCommitIndex(
+  options: Pick<ChatGitStageOptions, "context" | "execution">,
+): Promise<ChatGitCommitIndex | undefined> {
+  const { context, execution } = options;
+  const raw = await readGitRawChangesAtHead(runtimeGitReadDeps(context, execution));
+  logDeniedPathExclusion(execution, context.correlationId, raw.deniedPathCount);
+  logLargeFilesStreamed(execution, context.correlationId, "status", raw);
+  if (raw.truncated || !isSafeGitRefName(raw.branch)) return undefined;
+  const staged = raw.changes.filter((change) => change.staged).map(({ path }) => path);
+  return { verified: verifiedIndexPrecondition(raw), staged };
+}
+
 export async function planChatGitStage(
   options: ChatGitStageOptions,
   kind: "stage" | "unstage",
@@ -63,7 +84,7 @@ export async function planChatGitStage(
   const selected = await admit(context, execution, requested, raw);
   if (selected === undefined || !current()) return undefined;
   const pathspecs = selected.map(({ path }) => path);
-  const verified = stagePrecondition(raw);
+  const verified = verifiedIndexPrecondition(raw);
   if (kind === "unstage") return { kind, pathspecs, verified };
   const worktreeDigest = await candidateDigest(options, pathspecs);
   return worktreeDigest === undefined

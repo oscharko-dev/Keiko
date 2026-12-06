@@ -370,27 +370,20 @@ function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPrev
 
 const GIT_WRITE_FACTS = ["branch", "remote", "revision"] as const;
 
-/** What a repository-bound Chat Git write would change, exactly as the server bound it. */
-function GitWriteDetails({
-  preview,
-}: {
-  readonly preview: ChatGitWriteApprovalPreview;
-}): ReactNode {
+function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
   const t = useTranslate();
-  if (preview.pathCount > 0) return <GitWriteFiles preview={preview} />;
+  const facts = GIT_WRITE_FACTS.filter((fact) => preview[fact] !== undefined);
+  if (facts.length === 0 && preview.message === undefined) return null;
   return (
     <dl className={styles.cmpFactsGroup}>
-      {GIT_WRITE_FACTS.map((fact) => {
-        const value = preview[fact];
-        return value === undefined ? null : (
-          <div key={fact}>
-            <dt>{t(`chat.git.write.${fact}`)}</dt>
-            <dd>
-              <code>{value}</code>
-            </dd>
-          </div>
-        );
-      })}
+      {facts.map((fact) => (
+        <div key={fact}>
+          <dt>{t(`chat.git.write.${fact}`)}</dt>
+          <dd>
+            <code>{preview[fact]}</code>
+          </dd>
+        </div>
+      ))}
       {preview.message !== undefined && (
         <div>
           <dt>{t("chat.git.write.message")}</dt>
@@ -400,6 +393,23 @@ function GitWriteDetails({
         </div>
       )}
     </dl>
+  );
+}
+
+/**
+ * What a repository-bound Chat Git write would change, exactly as the server bound it: the files a
+ * stage, unstage or commit takes, and the branch, remote, revision and message it names.
+ */
+function GitWriteDetails({
+  preview,
+}: {
+  readonly preview: ChatGitWriteApprovalPreview;
+}): ReactNode {
+  return (
+    <>
+      <GitWriteFacts preview={preview} />
+      {preview.pathCount > 0 && <GitWriteFiles preview={preview} />}
+    </>
   );
 }
 

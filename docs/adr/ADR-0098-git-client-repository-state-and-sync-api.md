@@ -167,9 +167,12 @@ on the existing owner, so the Chat adds no Git engine:
 
 - stage and unstage use the governed Git mutation and its index transaction;
 - branch creation and switching use the same governed mutation;
-- a commit first passes the governed commit-message policy, the nothing-staged check and the
-  staged conflict-marker check, then runs as a governed commit;
-- fetch and pull use the D4 sync executor and record its sync evidence;
+- a commit is bound to the exact HEAD, branch and staged tree it shows, so anything staged or
+  moved while the card is open makes the kernel refuse it; the commit-message policy and the
+  staged conflict-marker check run when it is planned and again after the decision;
+- fetch and pull use the D4 sync executor and record its sync evidence; the sync preview is read
+  again after the decision, and a changed branch, remote or upstream refuses the sync as
+  `changed-since-review`;
 - push uses the governed publish gateway with the exact current commit, never forces, and sets
   upstream tracking only when the branch has none;
 - initialization uses the initialization route's fixed `git init --initial-branch=main`.
@@ -188,12 +191,20 @@ So Ask for approval asks for every write. Supervised workspace asks for fetch, p
 push. Full access asks only for commit and push: outside an accepted Code task, delivery stays
 approval-gated in every mode. An approval binds the digest of every governed step the write runs.
 For a branch creation that is the creation and the switch to it. The approval card shows the
-paths, branch, remote, exact commit and commit message that digest covers. A write that cannot
-run is refused before anyone is asked; examples are nothing staged, a detached or unborn HEAD, an
-existing branch name or an already initialized folder. A separate native read can verify every
-result without trusting Chat's account of it. The person's wording is not parsed: the earlier
-standalone stage-instruction parser is retired, because the mode matrix and the bound approval
-already carry that decision.
+paths, branch, remote, exact commit and commit message that digest covers; a commit card lists
+the staged paths it takes. A write that cannot run is refused before anyone is asked; examples
+are nothing staged, a detached or unborn HEAD, an existing branch name or an already initialized
+folder. A separate native read can verify every result without trusting Chat's account of it.
+
+The person's wording is not parsed. The earlier standalone stage-instruction gate offered the
+index tool only on a turn whose message was an English or German stage or unstage instruction,
+and asked in every mode when the model staged more than the person named. It is retired
+deliberately: a keyword parser cannot be the authority boundary for every Git write in every
+language, and ADR-0138 D2 already assigns workspace-contained changes to the access mode the
+person chose. The stricter guarantee moved to delivery: commit and push ask in every mode, also
+after staging nobody asked for, and the commit card shows exactly what the commit takes. Tests in
+`connected-folder-chat-turn.test.ts` pin that a `git.write` call on a turn that never asked for
+Git reaches neither commit nor push without a card.
 
 ### D3 — A shared porcelain-v2 parser is the single source of branch/ahead-behind/dirty truth
 

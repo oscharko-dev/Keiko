@@ -25,7 +25,7 @@ import type { UiHandlerDeps } from "../deps.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalBinding } from "./approvalStore.js";
-import { planChatGitStage } from "./chatGitStagePlan.js";
+import { planChatGitStage, readChatGitCommitIndex } from "./chatGitStagePlan.js";
 import type { GitWriteApproval } from "./chatGitWriteApproval.js";
 import { resolveGovernedCommitMessagePolicyDecision } from "./commitPolicySettings.js";
 import {
@@ -100,15 +100,25 @@ function snapshot(context: ChatGitWriteContext): Promise<GitWorktreeSnapshot> {
 
 function mutationResult(lifecycle: GitMutationLifecycleResult): ChatGitWriteResult {
   const { outcome } = lifecycle;
-  if (outcome.status === "succeeded") return { outcome: "completed" };
-  if (outcome.status === "blocked")
-    return {
-      outcome: "blocked",
-      reason: outcome.category === "policy-block" ? outcome.blockReason : outcome.category,
-    };
-  if (outcome.status === "approval-required")
-    return { outcome: "blocked", reason: "approval-required" };
-  return { outcome: "failed", reason: outcome.category };
+  switch (outcome.status) {
+    case "succeeded":
+      return { outcome: "completed" };
+    case "approval-required":
+      return { outcome: "blocked", reason: "approval-required" };
+    case "blocked":
+      return {
+        outcome: "blocked",
+        reason:
+          outcome.category === "policy-block"
+            ? outcome.blockReason
+            : (outcome.findings[0]?.code ?? outcome.category),
+      };
+    default:
+      return {
+        outcome: "failed",
+        reason: outcome.executionResult.errorCode ?? outcome.category,
+      };
+  }
 }
 
 async function mutateSteps(
@@ -116,7 +126,11 @@ async function mutateSteps(
   commands: readonly GitMutationCommand[],
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
-  const seams = { ...execution(context), beforeIndexUpdate: approval.current };
+  const seams = {
+    ...execution(context),
+    beforeIndexUpdate: approval.current,
+    beforeCommitRefUpdate: approval.current,
+  };
   for (const [index, command] of commands.entries()) {
     const claim = approval.approvals[index];
     if (claim === undefined || !approval.current())
@@ -219,9 +233,11 @@ async function planBranch(
   });
 }
 
-async function planCommit(context: ChatGitWriteContext, args: Args): Promise<Planned> {
-  const { message } = args;
-  if (typeof message !== "string" || message.trim().length === 0) return INVALID;
+/** The commit rules a commit must still meet when it runs: message policy, no conflict markers. */
+async function commitGuard(
+  context: ChatGitWriteContext,
+  message: string,
+): Promise<string | undefined> {
   const { deps, workspace } = context;
   const { policy } = await resolveGovernedCommitMessagePolicyDecision(
     deps,
@@ -229,23 +245,46 @@ async function planCommit(context: ChatGitWriteContext, args: Args): Promise<Pla
     undefined,
     context.correlationId,
   );
-  if (!validateGitCommitMessage(message, policy).ok)
-    return { refused: "blocked", reason: "message-policy" };
-  const current = await snapshot(context);
-  if (current.stagedFileCount === 0) return { refused: "blocked", reason: "nothing-staged" };
+  if (!validateGitCommitMessage(message, policy).ok) return "message-policy";
   const markers = await readStagedConflictMarkerFileCountFor(
     workspace,
     execution(context),
     Date.now,
     context.correlationId,
   );
-  if (markers > 0) return { refused: "blocked", reason: "unresolved-conflict-markers" };
-  const branch = current.currentBranchName;
-  return mutationPlan(context, "git.commit", [{ kind: "commit", message, allowEmpty: false }], {
-    ...NO_PATHS,
-    ...(branch === undefined ? {} : { branch }),
+  return markers > 0 ? "unresolved-conflict-markers" : undefined;
+}
+
+// The commit is bound to the exact HEAD, branch and index the person reviewed: anything staged or
+// moved while the card was open makes the kernel refuse it. The rules run again after the decision.
+async function planCommit(context: ChatGitWriteContext, args: Args): Promise<Planned> {
+  const { message } = args;
+  if (typeof message !== "string" || message.trim().length === 0) return INVALID;
+  const { workspace, signal, correlationId, deps } = context;
+  const index = await readChatGitCommitIndex({
+    context: { workspace, signal, correlationId },
+    execution: execution(context),
+  });
+  if (index === undefined) return { refused: "blocked", reason: "output-truncated" };
+  if (index.staged.length === 0) return { refused: "blocked", reason: "nothing-staged" };
+  const guard = await commitGuard(context, message);
+  if (guard !== undefined) return { refused: "blocked", reason: guard };
+  const { verified } = index;
+  const command: GitMutationCommand = { kind: "commit", message, allowEmpty: false, verified };
+  const shown = index.staged.filter((path) => deps.redactor(path) === path);
+  const plan = mutationPlan(context, "git.commit", [command], {
+    paths: shown.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS),
+    pathCount: index.staged.length,
+    branch: verified.branchName,
     message,
   });
+  return {
+    ...plan,
+    run: async (approval): Promise<ChatGitWriteResult> => {
+      const blocked = await commitGuard(context, message);
+      return blocked === undefined ? plan.run(approval) : { outcome: "blocked", reason: blocked };
+    },
+  };
 }
 
 function syncSeams(context: ChatGitWriteContext): GitDeliverySyncSeams {
@@ -279,16 +318,32 @@ function syncPreview(
 interface SyncRun {
   readonly kind: GitSyncOperation;
   readonly remote: string | undefined;
-  readonly before: GitSyncPreview;
+  readonly reviewed: GitSyncPreview;
   readonly seams: GitDeliverySyncSeams;
+}
+
+/** The branch, remote and upstream the card showed are still the ones the sync would use. */
+function sameSyncTarget(reviewed: GitSyncPreview, now: GitSyncPreview): boolean {
+  return (
+    reviewed.branch === now.branch &&
+    reviewed.remote === now.remote &&
+    reviewed.upstream?.remote === now.upstream?.remote &&
+    reviewed.upstream?.branch === now.upstream?.branch
+  );
 }
 
 async function runSync(
   context: ChatGitWriteContext,
-  { kind, remote, before, seams }: SyncRun,
+  { kind, remote, reviewed, seams }: SyncRun,
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
   const root = context.workspace.root;
+  // The preview is read again after the decision, as the sync route reads it right before it runs.
+  const before = await buildSyncPreview(kind, root, remote, seams);
+  if (!before.executable)
+    return { outcome: "blocked", reason: before.blockReason ?? "unavailable" };
+  if (!sameSyncTarget(reviewed, before))
+    return { outcome: "blocked", reason: "changed-since-review" };
   const result = await runSyncExecute(
     kind,
     root,
@@ -318,14 +373,14 @@ async function planSync(
   if (remote !== undefined && !isChatGitRemoteName(remote)) return INVALID;
   const kind: GitSyncOperation = operation === "git.fetch" ? "fetch" : "pull";
   const seams = syncSeams(context);
-  const before = await buildSyncPreview(kind, context.workspace.root, remote, seams);
-  if (!before.executable)
-    return { refused: "blocked", reason: before.blockReason ?? "unavailable" };
+  const reviewed = await buildSyncPreview(kind, context.workspace.root, remote, seams);
+  if (!reviewed.executable)
+    return { refused: "blocked", reason: reviewed.blockReason ?? "unavailable" };
   const projectId = context.workspace.root;
   return {
     bindings: [{ projectId, operation: kind, command: { kind, remote } }],
-    preview: syncPreview(operation, before, remote),
-    run: (approval) => runSync(context, { kind, remote, before, seams }, approval),
+    preview: syncPreview(operation, reviewed, remote),
+    run: (approval) => runSync(context, { kind, remote, reviewed, seams }, approval),
   };
 }
 

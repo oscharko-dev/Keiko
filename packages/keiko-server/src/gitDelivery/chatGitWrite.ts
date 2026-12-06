@@ -83,6 +83,104 @@ const LOG = defineActivityLogOperation({
     },
     pathCount: { type: "integer", dataClass: "count", required: true },
     durationMs: { type: "integer", dataClass: "duration", required: true },
+    // Why a write did not complete, or how a sync completed, from the Chat, plan, sync and
+    // initialization owners' closed vocabularies; anything outside them is recorded as `other`.
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "invalid-arguments",
+        "turn-aborted",
+        "folder-unavailable",
+        "repository-unavailable",
+        "authority-unavailable",
+        "session-unavailable",
+        "internal",
+        "message-policy",
+        "nothing-staged",
+        "unresolved-conflict-markers",
+        "unborn-head",
+        "detached-head",
+        "branch-exists",
+        "no-remote",
+        "already-initialized",
+        "changed-since-review",
+        "succeeded",
+        "up-to-date",
+        "no-upstream",
+        "dirty-worktree",
+        "not-fast-forward",
+        "authority-denied",
+        "auth-failed",
+        "github-connection-required",
+        "untrusted-host-key",
+        "remote-unavailable",
+        "timeout",
+        "output-truncated",
+        "git-missing",
+        "unsafe-repository",
+        "git-error",
+        "unavailable",
+        "invalid-request",
+        "not-authorized",
+        "timed-out",
+        "execution-failed",
+        "other",
+      ],
+    },
+    // The Git Delivery kernel's closed reason: policy block, preflight finding, execution error or
+    // lifecycle category.
+    kernelReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "approval-expired",
+        "approvals-missing",
+        "approver-not-authorized",
+        "branch-protection",
+        "checks-failing",
+        "conflicts",
+        "head-hash-mismatch",
+        "merge-queue-position",
+        "no-applicable-rule",
+        "policy-pack-blocked",
+        "protected-branch",
+        "provider-capability-absent",
+        "provider-policy",
+        "risk-class-ceiling",
+        "branch-already-exists",
+        "base-branch-missing",
+        "switch-target-missing",
+        "no-changes-to-stage",
+        "nothing-staged-to-unstage",
+        "nothing-staged-to-commit",
+        "untracked-files-impacted",
+        "no-upstream-configured",
+        "nothing-to-push",
+        "non-fast-forward",
+        "remote-alias-missing",
+        "remote-unreachable",
+        "operation-in-progress",
+        "no-operation-to-abort",
+        "recovery-target-unset",
+        "dirty-worktree-impacts-recovery",
+        "verified-commit-drifted",
+        "source-branch-not-checked-out",
+        "provider-rejected",
+        "network-failure",
+        "conflict",
+        "precondition-failed",
+        "signature-failed",
+        "internal-error",
+        "approval-required",
+        "preflight-block",
+        "execution-failure",
+        "provider-failure",
+        "recovery-required",
+      ],
+    },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -93,6 +191,16 @@ const LOG = defineActivityLogOperation({
 });
 
 type Outcome = (typeof LOG.fields.outcome.values)[number];
+type Reason = (typeof LOG.fields.reason.values)[number];
+type RefusalCause = Extract<
+  Reason,
+  | "invalid-arguments"
+  | "turn-aborted"
+  | "folder-unavailable"
+  | "repository-unavailable"
+  | "authority-unavailable"
+  | "session-unavailable"
+>;
 
 const ERROR_KIND = {
   refused: "invalid-request",
@@ -100,6 +208,41 @@ const ERROR_KIND = {
   "approval-refused": "authority-denied",
   failed: "unknown",
 } as const satisfies Readonly<Record<Exclude<Outcome, "completed">, ActivityLogErrorKind>>;
+
+const REFUSAL_ERROR_KIND = {
+  "invalid-arguments": "invalid-request",
+  "turn-aborted": "cancelled",
+  "folder-unavailable": "unavailable",
+  "repository-unavailable": "unavailable",
+  "authority-unavailable": "authority-denied",
+  "session-unavailable": "authority-denied",
+} as const satisfies Readonly<Record<RefusalCause, ActivityLogErrorKind>>;
+
+type KernelReason = (typeof LOG.fields.kernelReason.values)[number];
+const REASONS: ReadonlySet<string> = new Set(LOG.fields.reason.values);
+const KERNEL_REASONS: ReadonlySet<string> = new Set(LOG.fields.kernelReason.values);
+
+interface ClosedReason {
+  readonly reason?: Reason;
+  readonly kernelReason?: KernelReason;
+}
+
+function closedReason(value: string | undefined): ClosedReason {
+  if (value === undefined) return {};
+  if (REASONS.has(value)) return { reason: value as Reason };
+  if (KERNEL_REASONS.has(value)) return { kernelReason: value as KernelReason };
+  return { reason: "other" };
+}
+
+function errorKind(
+  outcome: Exclude<Outcome, "completed">,
+  reason: Reason | undefined,
+): ActivityLogErrorKind {
+  if (outcome === "refused" && reason !== undefined && reason in REFUSAL_ERROR_KIND)
+    return REFUSAL_ERROR_KIND[reason as RefusalCause];
+  if (outcome === "failed" && reason === "internal") return "internal";
+  return ERROR_KIND[outcome];
+}
 
 interface WriteAttempt {
   readonly deps: UiHandlerDeps;
@@ -116,17 +259,21 @@ function result(
   detail: { readonly pathCount?: number; readonly reason?: string | undefined } = {},
 ): ManagedMcpToolResult {
   const pathCount = detail.pathCount ?? 0;
+  const closed = closedReason(detail.reason);
+  const reason = closed.reason ?? closed.kernelReason;
+  const durationMs = Math.round(performance.now() - startedAt);
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       LOG,
       {
         correlationId: context.correlationId,
-        ...(outcome === "completed" ? {} : { level: "warn", errorKind: ERROR_KIND[outcome] }),
+        ...(outcome === "completed"
+          ? {}
+          : { level: "warn", errorKind: errorKind(outcome, closed.reason) }),
       },
-      { operation, outcome, pathCount, durationMs: Math.round(performance.now() - startedAt) },
+      { operation, outcome, pathCount, durationMs, ...closed },
     ),
   );
-  const reason = detail.reason?.slice(0, MAX_REASON_CHARS);
   const data = { operation, outcome, pathCount, ...(reason === undefined ? {} : { reason }) };
   return outcome === "completed" ? { data } : { data, isError: true };
 }
@@ -158,19 +305,20 @@ interface BoundWrite {
   >["envelope"];
 }
 
-/** The repository and authority the write runs on, re-read now; undefined when either is gone. */
+/** The repository and authority the write runs on, re-read now, or why it cannot run. */
 async function writeContext(
   attempt: WriteAttempt & { readonly operation: ChatGitWriteOperation },
   session: ChatGitWriteSession,
-): Promise<BoundWrite | undefined> {
+): Promise<BoundWrite | RefusalCause> {
   const { deps, context } = attempt;
   const { connectedFolder, correlationId, signal } = context;
   const current = (): boolean => !signal.aborted && context.beforeEffect();
-  if (connectedFolder === undefined || connectedFolder.scope.relativePaths.length > 0 || !current())
-    return undefined;
+  if (!current()) return "turn-aborted";
+  if (connectedFolder === undefined || connectedFolder.scope.relativePaths.length > 0)
+    return "folder-unavailable";
   const root = connectedFolder.scope.workspace.selectedRoot;
   if (attempt.operation !== "git.init" && !(await connectedRepositoryRoot(deps, root, context)))
-    return undefined;
+    return "repository-unavailable";
   const resolved = connectedRepositoryChatAuthority.resolve(
     deps,
     session.chatId,
@@ -179,7 +327,8 @@ async function writeContext(
     correlationId,
   );
   const workspace = resolveProjectWorkspace(deps, root);
-  if (!resolved.ok || workspace === undefined) return undefined;
+  if (!resolved.ok) return "authority-unavailable";
+  if (workspace === undefined) return "repository-unavailable";
   const { envelope } = resolved;
   return {
     envelope,
@@ -209,13 +358,15 @@ async function applyWrite(
   args: CatalogJsonObject,
 ): Promise<ManagedMcpToolResult> {
   const { deps, context, operation } = attempt;
+  if (context.actionId === undefined)
+    return result(attempt, "refused", { reason: "session-unavailable" });
   const bound = await writeContext(attempt, session);
-  if (bound === undefined || context.actionId === undefined) return result(attempt, "refused");
+  if (typeof bound === "string") return result(attempt, "refused", { reason: bound });
   const planned = await planChatGitWrite(bound.plan, operation, args);
   if (isChatGitWriteRefusal(planned))
-    return result(attempt, planned.refused === "invalid" ? "refused" : "blocked", {
-      reason: planned.reason,
-    });
+    return planned.refused === "invalid"
+      ? result(attempt, "refused", { reason: "invalid-arguments" })
+      : result(attempt, "blocked", { reason: planned.reason });
   const { pathCount } = planned.preview;
   const decision = await approveChatGitWrite({
     deps,
@@ -242,14 +393,16 @@ async function execute(
   const startedAt = performance.now();
   const operation = args.operation;
   if (!isChatGitWriteOperation(operation))
-    return result({ deps, context, operation: "invalid", startedAt }, "refused");
+    return result({ deps, context, operation: "invalid", startedAt }, "refused", {
+      reason: "invalid-arguments",
+    });
   const attempt = { deps, context, operation, startedAt };
   const session = context.gitWrite;
-  if (session === undefined) return result(attempt, "refused");
+  if (session === undefined) return result(attempt, "refused", { reason: "session-unavailable" });
   try {
     return await applyWrite(attempt, session, args);
   } catch (error) {
-    if (context.signal.aborted) return result(attempt, "refused");
+    if (context.signal.aborted) return result(attempt, "refused", { reason: "turn-aborted" });
     emitServerDiagnostic(
       deps.diagnostics,
       serverDiagnosticFromError({
@@ -260,7 +413,7 @@ async function execute(
         redact: () => "server-operation-failed",
       }),
     );
-    return result(attempt, "failed");
+    return result(attempt, "failed", { reason: "internal" });
   }
 }
 

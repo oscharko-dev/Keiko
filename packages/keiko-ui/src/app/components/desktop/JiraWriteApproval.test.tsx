@@ -202,7 +202,7 @@ describe("Jira Chat write approvals", () => {
     expect(container.textContent).not.toContain("d".repeat(64));
     expect(await axe(container)).toHaveNoViolations();
   });
-  it("shows the exact commit message a Git commit write binds", async () => {
+  it("shows the staged files, branch and exact message a Git commit write binds", async () => {
     const message = "Update the report\n\nExplain the new totals.";
     const view: ChatToolWriteApprovalView = {
       kind: "mcp-chat-write",
@@ -217,8 +217,8 @@ describe("Jira Chat write approvals", () => {
       expiresAt: Date.now() + 60_000,
       gitWrite: {
         operation: "git.commit",
-        paths: [],
-        pathCount: 0,
+        paths: ["docs/report.md", "src/totals.ts"],
+        pathCount: 3,
         branch: "main",
         message,
         effectDigest: "d".repeat(64),
@@ -236,6 +236,10 @@ describe("Jira Chat write approvals", () => {
     await ready();
     expect(screen.getByText("Commit staged changes")).toBeInTheDocument();
     expect(container.querySelector("pre")?.textContent).toBe(message);
+    expect(screen.getByText("docs/report.md")).toBeInTheDocument();
+    expect(screen.getByText("src/totals.ts")).toBeInTheDocument();
+    expect(screen.getByText("main")).toBeInTheDocument();
+    expect(screen.getByRole("group").textContent).toContain("2");
     expect(await axe(container)).toHaveNoViolations();
   });
   it("shows how deleting the pinned branch affects open pull requests before a decision", async () => {

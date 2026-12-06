@@ -331,7 +331,13 @@ function gitWriteApproval(gitWrite: Record<string, unknown>): Record<string, unk
 describe("repository-bound Chat Git write approval", () => {
   it.each([
     { operation: "git.stage", paths: ["docs/plan.md"], pathCount: 1 },
-    { operation: "git.commit", branch: "topic/plan", message: "Move the start\n\nWhy." },
+    {
+      operation: "git.commit",
+      paths: ["docs/plan.md"],
+      pathCount: 3,
+      branch: "topic/plan",
+      message: "Move the start\n\nWhy.",
+    },
     { operation: "git.branch-create", branch: "feature/april", revision: "b".repeat(40) },
     { operation: "git.branch-switch", branch: "main" },
     { operation: "git.fetch", remote: "origin" },
@@ -347,7 +353,15 @@ describe("repository-bound Chat Git write approval", () => {
     ["a commit without its message", { operation: "git.commit" }],
     ["an empty commit message", { operation: "git.commit", message: "  " }],
     ["an oversized commit message", { operation: "git.commit", message: "x".repeat(4_097) }],
-    ["paths on a commit", { operation: "git.commit", message: "m", paths: ["a"], pathCount: 1 }],
+    ["a commit without staged paths", { operation: "git.commit", message: "m" }],
+    [
+      "more commit paths than staged",
+      { operation: "git.commit", message: "m", paths: ["a", "b"], pathCount: 1 },
+    ],
+    [
+      "an escaping commit path",
+      { operation: "git.commit", message: "m", paths: ["../a"], pathCount: 1 },
+    ],
     ["a stage without paths", { operation: "git.stage" }],
     ["a message on a push", { operation: "git.push", message: "m" }],
     ["an option as branch", { operation: "git.branch-switch", branch: "-f" }],

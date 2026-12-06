@@ -680,13 +680,18 @@ const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
   "git.init": ["branch"],
 };
 
-function isGitWritePreviewPaths(
-  operation: ChatGitWriteOperation,
-  paths: unknown,
-  pathCount: unknown,
-): boolean {
-  if (operation !== "git.stage" && operation !== "git.unstage")
-    return pathCount === 0 && Array.isArray(paths) && paths.length === 0;
+// A commit shows what it takes from the index: every staged path up to the review bound, less any
+// the credential floor would alter, and the count of all of them.
+function isCommitPreviewPaths(paths: unknown, pathCount: unknown): boolean {
+  return (
+    positiveCount(pathCount) &&
+    Array.isArray(paths) &&
+    paths.length <= Math.min(pathCount, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS) &&
+    paths.every(isRootRelativeFileIdentifier)
+  );
+}
+
+function isIndexPreviewPaths(paths: unknown, pathCount: unknown): boolean {
   return (
     positiveCount(pathCount) &&
     pathCount <= CODING_RUNTIME_GIT_MAX_STAGE_PATHS &&
@@ -694,6 +699,17 @@ function isGitWritePreviewPaths(
     paths.length === Math.min(pathCount, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS) &&
     paths.every(isRootRelativeFileIdentifier)
   );
+}
+
+function isGitWritePreviewPaths(
+  operation: ChatGitWriteOperation,
+  paths: unknown,
+  pathCount: unknown,
+): boolean {
+  if (operation === "git.commit") return isCommitPreviewPaths(paths, pathCount);
+  if (operation === "git.stage" || operation === "git.unstage")
+    return isIndexPreviewPaths(paths, pathCount);
+  return pathCount === 0 && Array.isArray(paths) && paths.length === 0;
 }
 
 function isGitWritePreviewDetail(key: string, value: unknown): boolean {
