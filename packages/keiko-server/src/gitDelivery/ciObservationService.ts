@@ -248,7 +248,7 @@ function live(context: DraftDeliveryRunContext | undefined): context is DraftDel
   return context !== undefined && context.stillAuthorized() && context.signal?.aborted !== true;
 }
 function retryAfter(snapshot: ReadinessSnapshot): number {
-  if (snapshot.reason === "rate-limited") return 30_000;
+  if (snapshot.reason === "rate-limited") return snapshot.retryAfterMs ?? 30_000;
   return snapshot.state === "technical-ready" || snapshot.state === "blocked" ? 0 : 5_000;
 }
 function observationFailure(error: unknown): CodingRuntimeCiResult {

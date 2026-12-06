@@ -518,3 +518,65 @@ function reviewPage(query: URLSearchParams, pages: readonly number[]): GitHubHtt
     })),
   };
 }
+
+describe("workspace GitHub merge check pagination", () => {
+  it.each(["complete", "count-changed", "duplicate-id"] as const)(
+    "verifies readiness when the required check is on the second page (%s)",
+    async (sequence) => {
+      const { adapter, request, write } = fixture();
+      const first = Array.from({ length: 100 }, (_, index) => ({
+        id: index + 1,
+        name: `additional-${String(index)}`,
+        app: { id: 8 },
+        status: "completed",
+        conclusion: "success",
+      }));
+      request.mockImplementation((_connection, operation) => {
+        if (operation.kind !== "rest") throw new Error("Unexpected graph request");
+        if (operation.path.endsWith("/check-runs")) {
+          const second = operation.query.get("page") === "2";
+          return Promise.resolve(
+            response({
+              total_count: second && sequence === "count-changed" ? 102 : 101,
+              check_runs: second
+                ? [
+                    {
+                      id: sequence === "duplicate-id" ? 100 : 101,
+                      name: "Required build",
+                      app: { id: 8 },
+                      status: "completed",
+                      conclusion: "success",
+                    },
+                  ]
+                : first,
+            }),
+          );
+        }
+        const byPath: Record<string, GitHubHttpReadResult> = {
+          "/repositories/21/pulls/23": response(pull(false)),
+          "/repositories/21": response({ allow_squash_merge: true }),
+          "/repositories/21/pulls/23/reviews": response([]),
+          "/repositories/21/branches/work%2Fdev/protection": response({
+            required_status_checks: { checks: [{ context: "Required build", app_id: 8 }] },
+          }),
+        };
+        return Promise.resolve(byPath[operation.path] ?? response({}, 500));
+      });
+      const readiness = await adapter.readMergeReadiness(READY);
+      if (sequence === "complete") {
+        expect(readiness.providerError).toBeUndefined();
+        expect(readiness.checks).toMatchObject({ total: 1, passing: 1, pending: 0 });
+      } else {
+        expect(readiness.checks).toBeUndefined();
+        expect(readiness.providerError).toBe(true);
+      }
+      const pages = request.mock.calls.flatMap(([, operation]) =>
+        operation.kind === "rest" && operation.path.endsWith("/check-runs")
+          ? [operation.query.get("page")]
+          : [],
+      );
+      expect(pages).toEqual(["1", "2"]);
+      expect(write).not.toHaveBeenCalled();
+    },
+  );
+});

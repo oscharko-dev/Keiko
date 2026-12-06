@@ -29,6 +29,7 @@ export {
 export {
   githubDeliveryMergeReadRequest,
   projectGitHubDeliveryMergeRead,
+  readGitHubDeliveryMergeChecks,
   readGitHubDeliveryMergeReviews,
   type GitHubDeliveryMergeRead,
 } from "./github-provider/deliveryMergeWire.js";

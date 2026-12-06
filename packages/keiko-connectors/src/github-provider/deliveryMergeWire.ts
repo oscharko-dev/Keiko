@@ -2,19 +2,22 @@ import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github
 import { nativeNumber } from "./everydayWire.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import type { GitHubRestReadRequest } from "./requests.js";
-import { fetchCompleteGitHubReviewPages, type FactRow } from "./reviewFactsReads.js";
+import {
+  fetchCompleteGitHubReviewPages,
+  fetchCountedGitHubFactPages,
+  type FactRow,
+} from "./reviewFactsReads.js";
 import type { GitHubReviewRead } from "./reviewPull.js";
 
 export type GitHubDeliveryMergeRead =
   | { readonly kind: "merge-settings" }
   | { readonly kind: "merge-pull-facts"; readonly number: number }
-  | { readonly kind: "merge-protection" | "merge-branch-facts"; readonly branch: string }
-  | { readonly kind: "merge-check-facts"; readonly head: string };
+  | { readonly kind: "merge-protection" | "merge-branch-facts"; readonly branch: string };
 
 type Resource = Pick<GitHubRestReadRequest, "path" | "query">;
 
-function resource(path: string, pageSize?: string): Resource {
-  return { path, query: new URLSearchParams(pageSize === undefined ? {} : { per_page: pageSize }) };
+function resource(path: string): Resource {
+  return { path, query: new URLSearchParams() };
 }
 
 function pullResource(
@@ -35,10 +38,7 @@ function branchResource(
 function mergeResource(read: GitHubDeliveryMergeRead): Resource | undefined {
   if ("number" in read) return pullResource(read);
   if ("branch" in read) return branchResource(read);
-  if (read.kind === "merge-settings") return resource("");
-  return /^[a-f0-9]{40}$/u.test(read.head)
-    ? resource(`/commits/${read.head}/check-runs`, "100")
-    : undefined;
+  return resource("");
 }
 
 export function githubDeliveryMergeReadRequest(
@@ -47,10 +47,14 @@ export function githubDeliveryMergeReadRequest(
 ): GitHubRestReadRequest | undefined {
   const operation = mergeResource(read);
   if (operation === undefined || !nativeNumber(repository.id)) return undefined;
+  return scopedMergeResource(repository.id, operation);
+}
+
+function scopedMergeResource(id: number, operation: Resource): GitHubRestReadRequest {
   return {
     ...operation,
     kind: "rest",
-    path: `/repositories/${String(repository.id)}${operation.path}`,
+    path: `/repositories/${String(id)}${operation.path}`,
     accept: "json",
   };
 }
@@ -132,19 +136,36 @@ export async function readGitHubDeliveryMergeReviews(
   return facts;
 }
 
-function checkFacts(value: Readonly<Record<string, unknown>> | undefined): unknown {
-  if (!Array.isArray(value?.check_runs) || value.total_count !== value.check_runs.length)
-    return undefined;
-  return value.check_runs.map((item: unknown) => {
-    const check = row(item);
-    return {
-      id: check?.id,
-      name: check?.name,
-      providerId: row(check?.app)?.id ?? null,
-      status: check?.status,
-      conclusion: check?.conclusion,
-    };
-  });
+function checkFact(check: FactRow): Readonly<Record<string, unknown>> {
+  return {
+    id: check.id,
+    name: check.name,
+    providerId: row(check.app)?.id ?? null,
+    status: check.status,
+    conclusion: check.conclusion,
+  };
+}
+
+export async function readGitHubDeliveryMergeChecks(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  head: string,
+): Promise<readonly Readonly<Record<string, unknown>>[] | undefined> {
+  if (!nativeNumber(repository.id) || !/^[a-f0-9]{40}$/u.test(head)) return undefined;
+  const result = await fetchCountedGitHubFactPages(
+    read,
+    (page) =>
+      scopedMergeResource(repository.id, {
+        path: `/commits/${head}/check-runs`,
+        query: new URLSearchParams({ per_page: "100", page: String(page) }),
+      }),
+    { items: "check_runs", total: "total_count" },
+  );
+  if ("reason" in result) return undefined;
+  const ids = result.all.map(({ id }) => id);
+  if (!ids.every(nativeNumber) || new Set(ids).size !== ids.length) return undefined;
+  const facts = result.all.map(checkFact);
+  return result.confidential(JSON.stringify(facts)) ? undefined : facts;
 }
 
 /** Only the fields consumed by Git Delivery's provider-neutral readiness gate cross this port. */
@@ -168,7 +189,5 @@ export function projectGitHubDeliveryMergeRead(
       return value === undefined ? undefined : { name: value.name, protected: value.protected };
     case "merge-protection":
       return protection(value);
-    case "merge-check-facts":
-      return checkFacts(value);
   }
 }

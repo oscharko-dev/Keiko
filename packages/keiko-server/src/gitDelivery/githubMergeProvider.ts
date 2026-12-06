@@ -8,6 +8,7 @@ import {
   nativeRefusalStatus,
   previewGitHubBranchDeletion,
   projectGitHubDeliveryMergeRead,
+  readGitHubDeliveryMergeChecks,
   readGitHubDeliveryMergeReviews,
   type GitHubDeliveryMergeRead,
   type GitHubBranchDeletionPin,
@@ -49,7 +50,6 @@ function mergeRead(call: Read): GitHubDeliveryMergeRead | undefined {
       return number === undefined ? undefined : { kind: call.kind, number };
     }
     case "merge-check-facts":
-      return { kind: call.kind, head: call.target.head };
     case "merge-review-facts":
       return undefined;
   }
@@ -63,6 +63,8 @@ async function observe(
 ): Promise<CommandResult> {
   if (call.kind === "merge-review-facts")
     return observeReviews(connections, scope, call.target.prExternalId, started);
+  if (call.kind === "merge-check-facts")
+    return observeChecks(connections, scope, call.target.head, started);
   const operation = mergeRead(call);
   if (operation === undefined) return gitHubDeliveryCallResult(400, started);
   const request = githubDeliveryMergeReadRequest(scope.binding.repository, operation);
@@ -71,6 +73,23 @@ async function observe(
   return gitHubDeliveryCallResult(result, started, (body) =>
     projectGitHubDeliveryMergeRead(operation, body),
   );
+}
+
+async function observeChecks(
+  connections: Connections,
+  scope: GitHubDeliveryScope,
+  head: string,
+  started: number,
+): Promise<CommandResult> {
+  const { connection, repository } = scope.binding;
+  const checks = await readGitHubDeliveryMergeChecks(
+    (request) => connections.request(connection, request, scope.context),
+    repository,
+    head,
+  );
+  return checks === undefined
+    ? gitHubDeliveryCallResult(503, started)
+    : gitHubDeliveryCallResult(200, started, () => checks);
 }
 
 async function observeReviews(

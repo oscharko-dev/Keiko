@@ -37,7 +37,7 @@ import {
 import { readGitCiFacts, type GitCiProviderReader } from "./git-ci-facts.js";
 import { readGitCiFailureContext } from "./git-ci-failure-context.js";
 import { readGitJourneyFacts, type GitJourneyReader } from "./git-journey-facts.js";
-import type { GitProviderReadRunner } from "./git-provider-observation.js";
+import type { GitProviderReadResult, GitProviderReadRunner } from "./git-provider-observation.js";
 import type { CommandResult } from "./types.js";
 
 export interface GitHubMergeAdapterDependencies {
@@ -745,7 +745,7 @@ export interface GitHubObservationReaderDependencies {
 export type GitDeliveryObservationPort = (
   operation: GitDeliveryObservationRead,
   signal: AbortSignal,
-) => Promise<CommandResult>;
+) => Promise<GitProviderReadResult>;
 
 interface CiBudget {
   calls: number;
@@ -783,7 +783,7 @@ function boundedCiRunner(
 ) => ReturnType<GitProviderReadRunner> {
   const now = deps.now ?? Date.now;
   const budget: CiBudget = { calls: 0, bytes: 0, startedAt: now() };
-  return async (operation, typedMetadata = true): Promise<CommandResult | Error> => {
+  return async (operation, typedMetadata = true): Promise<GitProviderReadResult | Error> => {
     const current = now();
     const failure = ciAdmissionFailure(deps, signal, budget, current);
     if (failure !== undefined) return failure;
@@ -809,7 +809,7 @@ async function observeProvider(
   observe: GitDeliveryObservationPort | undefined,
   operation: GitDeliveryObservationRead,
   timeoutMs: number,
-): Promise<CommandResult | Error> {
+): Promise<GitProviderReadResult | Error> {
   if (observe === undefined) return new Error("GitHub observation connector is required");
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = AbortSignal.any([parentSignal, deadline]);

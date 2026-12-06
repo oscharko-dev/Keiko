@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "be5b4b7ef774a534adc415478c33a193cb0b13016103a34b216bcf1801fd9ca6"
+    "catalogDigest": "48bdd2a5fdc8d7b180b960a3f956abe0d89e46c63f2f45874a717da37e1929b0"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 786,
-    "proofCount": 812,
-    "resolvedProofCount": 812,
+    "operationCount": 787,
+    "proofCount": 813,
+    "resolvedProofCount": 813,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -822,6 +822,7 @@
         "git.status.bounded",
         "git.verified-commit",
         "github.fetch.stage-failed",
+        "github.observation.refused",
         "github.push.preflight",
         "github.sync.preflight",
         "lsp.java.version-probe.completed",
@@ -1018,7 +1019,7 @@
     "github-review-template": ["bff.dependency-failure"],
     "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
-    "github-connection-custody": ["bff.dependency-failure", "editor-delivery.dependency-failure"],
+    "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
     "chat-admission": ["bff.rejection"],
@@ -2909,6 +2910,9 @@
     ],
     "github.merge-pull-request.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.observation.refused.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubObservationProvider.test.ts"
     ],
     "github.operation.read.body-free": [
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",

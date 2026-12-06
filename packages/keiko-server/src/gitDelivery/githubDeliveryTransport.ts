@@ -4,7 +4,10 @@ import {
   type GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
-import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  GitWorktreeReadError,
+  readGitRemoteUrl,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -41,6 +44,9 @@ export interface GitHubDeliveryScope {
   >[2];
 }
 
+export type GitHubDeliveryScopeRefusal =
+  "binding-unavailable" | "repository-mismatch" | "authority-changed";
+
 function sameBinding(left: GitHubWorkspaceBinding, right: GitHubWorkspaceBinding): boolean {
   return (
     left.connection.id === right.connection.id &&
@@ -70,21 +76,33 @@ async function workspaceBinding(
         }),
     },
     options.remoteAlias ?? "origin",
-  );
-  return bindGitHubWorkspaceRemote(deps, remote);
+  ).catch((error: unknown) => {
+    if (error instanceof GitWorktreeReadError) return undefined;
+    throw error;
+  });
+  return remote === undefined ? undefined : bindGitHubWorkspaceRemote(deps, remote);
 }
 
 export function createGitHubDeliveryScope(
   deps: GitHubDeliveryTransportDeps,
   options: GitHubDeliveryProviderOptions,
-): (ownerAndRepo: string, signal: AbortSignal) => Promise<GitHubDeliveryScope | undefined> {
+): (
+  ownerAndRepo: string,
+  signal: AbortSignal,
+  onRefusal?: (reason: GitHubDeliveryScopeRefusal) => void,
+) => Promise<GitHubDeliveryScope | undefined> {
   let bound: GitHubWorkspaceBinding | undefined;
-  return async (ownerAndRepo, signal): Promise<GitHubDeliveryScope | undefined> => {
+  return async (ownerAndRepo, signal, onRefusal): Promise<GitHubDeliveryScope | undefined> => {
     const fresh = await workspaceBinding(deps, options, signal);
-    if (fresh === undefined) return undefined;
-    const { owner, name } = fresh.repository;
-    if (githubRepositorySlug(`${owner}/${name}`) !== githubRepositorySlug(ownerAndRepo))
+    if (fresh === undefined) {
+      onRefusal?.("binding-unavailable");
       return undefined;
+    }
+    const { owner, name } = fresh.repository;
+    if (githubRepositorySlug(`${owner}/${name}`) !== githubRepositorySlug(ownerAndRepo)) {
+      onRefusal?.("repository-mismatch");
+      return undefined;
+    }
     bound ??= fresh;
     const binding = bound;
     const current = (): boolean =>
@@ -93,16 +111,18 @@ export function createGitHubDeliveryScope(
       fresh.current() &&
       sameBinding(fresh, binding) &&
       options.current?.() !== false;
-    return current()
-      ? {
-          binding,
-          context: {
-            current,
-            signal,
-            correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID,
-          },
-        }
-      : undefined;
+    if (!current()) {
+      onRefusal?.("authority-changed");
+      return undefined;
+    }
+    return {
+      binding,
+      context: {
+        current,
+        signal,
+        correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID,
+      },
+    };
   };
 }
 

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "be5b4b7ef774a534adc415478c33a193cb0b13016103a34b216bcf1801fd9ca6",
+    "catalogDigest": "48bdd2a5fdc8d7b180b960a3f956abe0d89e46c63f2f45874a717da37e1929b0",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -37867,6 +37867,56 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "github.observation.refused",
+        "category": "diagnostic",
+        "owner": "keiko-server",
+        "emitter": "gitDelivery/githubObservationProvider.refusedObservation",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "operation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["ci", "failure", "journey", "workflow-repository", "workflow-revision"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "connection-unavailable",
+              "binding-unavailable",
+              "repository-mismatch",
+              "invalid-request",
+              "authority-changed",
+              "workflow-outside-scope",
+              "repository-identity-mismatch",
+              "graphql-errors",
+              "rate-limited"
+            ]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "failure",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-connection-custody"],
+        "proofIds": ["github.observation.refused.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/gitDelivery/githubObservationProvider.ts:31",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubObservationProvider.ts:96"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "github.operation.read",
         "category": "gateway",
         "owner": "keiko-server",
@@ -60720,12 +60770,13 @@
           "start": [],
           "state": [],
           "end": ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
-          "failure": ["github.fetch.stage-failed"],
+          "failure": ["github.fetch.stage-failed", "github.observation.refused"],
           "loss": []
         },
         "requiredCausalOperations": [
           "github.connection.activity",
           "github.fetch.stage-failed",
+          "github.observation.refused",
           "github.push.preflight",
           "github.sync.preflight"
         ],
@@ -60733,6 +60784,7 @@
         "requiredProofOperations": [
           "github.connection.activity",
           "github.fetch.stage-failed",
+          "github.observation.refused",
           "github.push.preflight",
           "github.sync.preflight"
         ],
@@ -113026,7 +113078,7 @@
             "start": [],
             "state": [],
             "end": ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
-            "failure": ["github.fetch.stage-failed"],
+            "failure": ["github.fetch.stage-failed", "github.observation.refused"],
             "loss": []
           },
           "causalEdges": [
@@ -113036,6 +113088,10 @@
             },
             {
               "op": "github.fetch.stage-failed",
+              "mode": "correlation"
+            },
+            {
+              "op": "github.observation.refused",
               "mode": "correlation"
             },
             {
@@ -113118,6 +113174,36 @@
                 "causeChain": false
               },
               "proofIds": ["github.fetch.stage-failed.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "github.observation.refused",
+              "owner": "keiko-server",
+              "category": "diagnostic",
+              "lifecycle": "failure",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "operation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.observation.refused.body-free"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -138009,7 +138095,7 @@
     {
       "op": "folder.files.index-flush",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:105",
+      "site": "packages/keiko-server/src/connected-folder-chat-turn.ts:108",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -138891,6 +138977,12 @@
       "op": "github.fetch.stage-failed",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:111",
+      "package": "keiko-server"
+    },
+    {
+      "op": "github.observation.refused",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/gitDelivery/githubObservationProvider.ts:34",
       "package": "keiko-server"
     },
     {
@@ -141250,6 +141342,7 @@
     "github.issue",
     "github.mark-ready",
     "github.merge-pull-request",
+    "github.observation.refused",
     "github.operation.read",
     "github.pod.activity",
     "github.push.preflight",

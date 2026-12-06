@@ -701,6 +701,12 @@ metadata. The record contains no remote, repository identity or credential data.
 pull. A cleanup failure after import retains the native operation's result. The record contains
 no ref names, filesystem paths, remote identifiers or credential data.
 
+`github.observation.refused` records the closed observation kind and the refusal reason for a
+missing connection or binding, a changed authority or repository identity, an invalid request,
+a required workflow outside the current Pod, a GraphQL error, or a provider rate limit. A
+rate-limited readiness snapshot can carry a bounded retry duration. Raw response data and
+provider headers stay out of the Activity Log and snapshot.
+
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 
 ## Governed index transaction cleanup

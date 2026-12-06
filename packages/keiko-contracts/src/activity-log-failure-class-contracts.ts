@@ -1208,12 +1208,13 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       start: [],
       state: [],
       end: ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
-      failure: ["github.fetch.stage-failed"],
+      failure: ["github.fetch.stage-failed", "github.observation.refused"],
       loss: [],
     },
     requiredCausalOperations: [
       "github.connection.activity",
       "github.fetch.stage-failed",
+      "github.observation.refused",
       "github.push.preflight",
       "github.sync.preflight",
     ],
@@ -1221,6 +1222,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: [
       "github.connection.activity",
       "github.fetch.stage-failed",
+      "github.observation.refused",
       "github.push.preflight",
       "github.sync.preflight",
     ],

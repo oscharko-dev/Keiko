@@ -541,6 +541,28 @@ describe("run-bound CI observations through existing draft authority", () => {
       retryAfterMs: 30_000,
     });
   });
+  it("honors the provider retry interval before another observation", async () => {
+    const test = configured(() =>
+      Promise.resolve({
+        status: "unavailable",
+        failure: { state: "pending", reason: "rate-limited", retryAfterMs: 7000 },
+      }),
+    );
+    expect(await test.service.observe()).toMatchObject({
+      status: "observed",
+      retryAfterMs: 7000,
+      snapshot: { state: "pending", complete: false },
+    });
+    fixture.now += 5000;
+    expect(await test.service.observe()).toMatchObject({
+      reason: "poll-backoff",
+      retryAfterMs: 2000,
+    });
+    expect(test.readFacts).toHaveBeenCalledOnce();
+    fixture.now += 2000;
+    expect(await test.service.observe()).toMatchObject({ status: "observed" });
+    expect(test.readFacts).toHaveBeenCalledTimes(2);
+  });
   it("keeps concurrent requests and older completion from replacing newer evidence", async () => {
     let release: ((value: GitCiFactsResult) => void) | undefined;
     const pending = new Promise<GitCiFactsResult>((resolve) => {

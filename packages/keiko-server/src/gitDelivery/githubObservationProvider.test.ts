@@ -6,6 +6,11 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createGitHubObservationProvider } from "./githubObservationProvider.js";
 import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
@@ -32,27 +37,34 @@ const POD: GitHubPodView = {
 };
 type Connections = NonNullable<GitHubDeliveryTransportDeps["githubConnections"]>;
 
-function fixture(repositories = [WORKSPACE_REPO, WORKFLOW_REPO]): {
+function fixture(
+  repositories = [WORKSPACE_REPO, WORKFLOW_REPO],
+  connected = true,
+  current = (): boolean => true,
+): {
   readonly observe: ReturnType<typeof createGitHubObservationProvider>;
   readonly request: ReturnType<typeof vi.fn<Connections["request"]>>;
+  readonly log: ReturnType<typeof captureActivityLog>;
 } {
   const endpoints = githubConnectionEndpoints(WEB_URL);
   if (endpoints === undefined) throw new Error("Invalid fixture installation");
   const scope = createGitHubRepositoryScope(repositories, WORKSPACE_REPO.id, POD.generation);
   const request = vi.fn<Connections["request"]>();
+  const log = captureActivityLog();
   const observe = createGitHubObservationProvider(
     {
       serverPrincipal: () => "local-principal",
-      githubConnections: { request },
+      activityLog: log.sink,
+      githubConnections: connected ? { request } : undefined,
       githubPods: {
         list: () => [POD],
         resolve: () => ({ pod: POD, binding: { endpoints, scope, accountId: 7 } }),
         isCurrent: () => true,
       },
     },
-    { workspace: contentFreeWorkspaceFor("/workspace") },
+    { workspace: contentFreeWorkspaceFor("/workspace"), current },
   );
-  return { observe, request };
+  return { observe, request, log };
 }
 
 function response(body: unknown): Extract<GitHubHttpReadResult, { kind: "response" }> {
@@ -71,6 +83,59 @@ const ANNOTATIONS = {
   page: 1,
   view: "annotations",
 } as const;
+
+it.each([
+  "connection-unavailable",
+  "binding-unavailable",
+  "repository-mismatch",
+  "invalid-request",
+  "authority-changed",
+  "workflow-outside-scope",
+] as const)("records a body-free delivery observation refusal for %s", async (reason) => {
+  const { observe, request, log } = fixture(
+    [WORKSPACE_REPO],
+    reason !== "connection-unavailable",
+    () => reason !== "authority-changed",
+  );
+  if (reason === "binding-unavailable")
+    vi.mocked(readGitRemoteUrl).mockResolvedValue("https://other.example/team/project.git");
+  const observation =
+    reason === "workflow-outside-scope"
+      ? ({ kind: "workflow-repository", id: WORKFLOW_REPO.id, repository: WORKSPACE_SLUG } as const)
+      : {
+          ...ANNOTATIONS,
+          repository: reason === "repository-mismatch" ? "team/another" : WORKSPACE_SLUG,
+          page: reason === "invalid-request" ? 100 : 1,
+        };
+  const result = await observe(observation, new AbortController().signal);
+  expect(result).toMatchObject({ exitCode: 1, stdout: "" });
+  expect(request).not.toHaveBeenCalled();
+  const [event] = log.withOp("github.observation.refused");
+  const fields = expectActivityLogProof(
+    "github.observation.refused.body-free",
+    formatActivityLogProofLine(event ?? {}),
+  );
+  expect(fields).toMatchObject({ operation: observation.kind, reason });
+  expect(JSON.stringify(event)).not.toContain(WORKSPACE_SLUG);
+});
+
+it.each([200, 429])("retains a bounded provider rate limit from HTTP %i", async (status) => {
+  const { observe, request } = fixture();
+  request.mockResolvedValue({
+    ...response({ errors: [{ type: "RATE_LIMITED" }], data: null }),
+    status,
+    headers: new Headers({ "retry-after": "7" }),
+  });
+  const result = await observe(
+    { kind: "journey", repository: WORKSPACE_SLUG, pull: 2, issue: 1, cursor: undefined },
+    new AbortController().signal,
+  );
+  expect(result).toMatchObject({
+    exitCode: 1,
+    stdout: "",
+    observationFailure: { reason: "rate-limited", state: "pending", retryAfterMs: 7000 },
+  });
+});
 
 it("keeps sanitized GitHub failure text available to the delivery reader", async () => {
   const { observe, request } = fixture();

@@ -123,6 +123,47 @@ export function fetchCompleteGitHubReviewPages(
   );
 }
 
+interface CountedFacts {
+  readonly items: string;
+  readonly total: string;
+}
+
+function countedFactRows(
+  value: unknown,
+  keys: CountedFacts,
+): { readonly rows: readonly FactRow[]; readonly total: number } | undefined {
+  const body = gitHubJsonObject(value);
+  const total = body?.[keys.total];
+  const rows = factRows(body?.[keys.items]);
+  return typeof total === "number" && Number.isSafeInteger(total) && rows !== undefined
+    ? { rows, total }
+    : undefined;
+}
+
+/** Counted REST facts must cover the same advertised total across every native page. */
+export function fetchCountedGitHubFactPages(
+  read: GitHubReviewRead,
+  request: (page: number) => GitHubOperationRequest,
+  keys: CountedFacts,
+): Promise<NativeRows | FactReadFailure> {
+  let expected: number | undefined;
+  return collectFactPages(MAX_SOURCE_PAGES, async (page) => {
+    const result = gitHubReviewReadReply(await read(request(page)));
+    if ("reason" in result) return result;
+    const facts = countedFactRows(result.body, keys);
+    if (facts === undefined) return BAD_RESPONSE;
+    const { rows, total } = facts;
+    expected ??= total;
+    const remaining = total - (page - 1) * MAX_FACT_ROWS;
+    if (total !== expected || rows.length !== Math.min(MAX_FACT_ROWS, remaining))
+      return BAD_RESPONSE;
+    const last = rows.length === remaining;
+    if (last && result.more === true) return BAD_RESPONSE;
+    const confidential = result.exposesCredential;
+    return { rows, last, ...(confidential === undefined ? {} : { confidential }) };
+  });
+}
+
 async function collectFactPages(
   maximum: number,
   getPage: (page: number) => ReturnType<typeof factPage>,

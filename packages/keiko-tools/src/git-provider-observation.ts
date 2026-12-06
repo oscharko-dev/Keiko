@@ -44,16 +44,22 @@ export function classifyGitProviderLocalFailure(error: Error): GitDeliveryObserv
 }
 
 export function classifyGitProviderReadFailure(
-  result: CommandResult | Error,
+  result: GitProviderReadResult | Error,
 ): GitDeliveryObservationFailure | undefined {
+  if (!(result instanceof Error) && result.observationFailure !== undefined)
+    return result.observationFailure;
   const reason = result instanceof Error ? localFailure(result) : providerFailure(result);
   return reason === undefined ? undefined : gitDeliveryObservationFailure(reason);
 }
 
+export type GitProviderReadResult = CommandResult & {
+  readonly observationFailure?: GitDeliveryObservationFailure;
+};
+
 /** Bounded observation receives only a closed GitHub connector operation. */
 export type GitProviderReadRunner = (
   operation: GitDeliveryObservationRead,
-) => Promise<CommandResult | Error>;
+) => Promise<GitProviderReadResult | Error>;
 
 export interface GitProviderPageInput {
   readonly run: GitProviderReadRunner;
@@ -132,7 +138,7 @@ function finish(state: PageState, failure?: GitDeliveryObservationFailure): GitP
 async function fetchPage(
   input: GitProviderPageInput,
   page: number,
-): Promise<CommandResult | Error> {
+): Promise<GitProviderReadResult | Error> {
   try {
     return await input.run(input.operation(page));
   } catch (error) {
@@ -169,7 +175,7 @@ function acceptPage(
 function evaluateResponse(
   input: GitProviderPageInput,
   state: PageState,
-  result: CommandResult | Error,
+  result: GitProviderReadResult | Error,
 ): { readonly done: boolean; readonly failure?: GitDeliveryObservationFailure } {
   if (result instanceof Error) {
     return { done: true, failure: classifyGitProviderLocalFailure(result) };
