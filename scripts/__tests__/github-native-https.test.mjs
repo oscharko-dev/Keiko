@@ -15,7 +15,7 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL, URL } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
 import { createGitHubPushCredentialChannel } from "../../packages/keiko-server/dist/github/pushCredentialChannel.js";
 import { createGitHubNativeFetch } from "../../packages/keiko-server/dist/gitDelivery/githubNativeFetch.js";
@@ -424,3 +424,39 @@ it.each([
   },
   35_000,
 );
+
+it("keeps the effective line endings of a checkout updated through the connector", async () => {
+  await withNativeHttps(async ({ root, repository, destination, events }) => {
+    const { checkout, bare, source } = repository;
+    const home = join(root, "git-home");
+    mkdirSync(home);
+    writeFileSync(join(home, ".gitconfig"), "[core]\n\tautocrlf = true\n");
+    writeFileSync(join(source, ".gitattributes"), "note.txt filter=fixture\n");
+    writeFileSync(join(source, "note.txt"), "before\n");
+    nativeGit(source, "add", "--", ".gitattributes", "note.txt");
+    commit(source);
+    nativeGit(source, "push", bare, "HEAD:refs/heads/main");
+    nativeGit(root, "-c", "core.autocrlf=true", "clone", "--no-hardlinks", bare, checkout);
+    expect(readFileSync(join(checkout, "note.txt"), "utf8")).toBe("before\r\n");
+    nativeGit(checkout, "remote", "set-url", "origin", destination.href);
+    writeFileSync(join(source, "note.txt"), "after\n");
+    nativeGit(source, "add", "--", "note.txt");
+    commit(source);
+    nativeGit(source, "push", bare, "HEAD:refs/heads/main");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    vi.stubEnv("XDG_CONFIG_HOME", home);
+    try {
+      const result = await syncThroughConnector(root, checkout, destination, events, [
+        "pull",
+        "--ff-only",
+      ]);
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(join(checkout, "note.txt"), "utf8")).toBe("after\r\n");
+      expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(nativeGit(bare, "rev-parse", "main"));
+      expect(nativeGit(checkout, "-c", "core.autocrlf=true", "status", "--porcelain")).toBe("");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+}, 35_000);

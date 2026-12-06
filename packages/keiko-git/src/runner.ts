@@ -800,20 +800,30 @@ export function createLocalGitProcessRunner(
       return await localGitProcessRunner(args, options);
     const reopening = nestedRepositoryReopeningFlag(args);
     if (reopening !== undefined) return refusedOptionResult(reopening, "config-override");
-    const startedAt = Date.now();
-    const lineEndings = await resolveLineEndingArgs(hostEnv, args, options);
-    // The query spends the read's own deadline: the read never outlives what its caller allowed.
-    const timeoutMs = options.timeoutMs - (Date.now() - startedAt);
-    if (timeoutMs <= 0) return timedOutProcessResult();
-    return await runFilterNeutralized(
+    return await runWithEffectiveLineEndings(
+      hostEnv,
       withNestedRepositoriesIsolated(args),
-      { ...options, timeoutMs },
-      lineEndings,
+      options,
     );
   };
 }
 
 export const defaultGitProcessRunner: GitProcessRunner = createLocalGitProcessRunner();
+
+async function runWithEffectiveLineEndings(
+  hostEnv: () => NodeJS.ProcessEnv,
+  args: readonly string[],
+  options: Parameters<GitProcessRunner>[1],
+  env = gitEnv,
+  extraConfig?: readonly string[],
+): Promise<GitProcessResult> {
+  const startedAt = Date.now();
+  const lineEndings = await resolveLineEndingArgs(hostEnv, args, options);
+  // The configuration lookup and checkout share the caller's deadline.
+  const timeoutMs = options.timeoutMs - (Date.now() - startedAt);
+  if (timeoutMs <= 0) return timedOutProcessResult();
+  return await runFilterNeutralized(args, { ...options, timeoutMs }, lineEndings, env, extraConfig);
+}
 
 async function runFilterNeutralized(
   args: readonly string[],
@@ -858,7 +868,7 @@ export const gitFileOnlySyncRunner: GitProcessRunner = async (args, options) => 
   const env = (): NodeJS.ProcessEnv => ({ ...gitEnv(), GIT_ALLOW_PROTOCOL: "file" });
   return command === "fetch"
     ? await createGitProcessRunnerWithFixedArgs(env, NETWORK_CONFIG_ARGS)(args, options)
-    : await runFilterNeutralized(args, options, [], env, NETWORK_CONFIG_ARGS);
+    : await runWithEffectiveLineEndings(() => process.env, args, options, env, NETWORK_CONFIG_ARGS);
 };
 
 const CREDENTIAL_LISTING_EXIT_CODES: ReadonlySet<number | null> = new Set([0, 1]);

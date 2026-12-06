@@ -267,6 +267,8 @@ network sync use different credential environments:
   directories older than 24 hours, and completion removes the current directory.
   A second native invocation imports the refs from that repository over the local file transport,
   with account helpers disabled, and performs the existing fast-forward-only pull when requested.
+  The pull uses the same validated effective line-ending settings as local Git reads. It keeps
+  executable checkout filters isolated from the import.
   The import rechecks authority, remote continuity, refspec and tag settings and, for pull, the
   branch and upstream. Git validates native branch refs before they enter the isolated fetch
   configuration. If removing the temporary object directory fails after the operation settles,
