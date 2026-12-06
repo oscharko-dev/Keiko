@@ -1132,3 +1132,11 @@ the actual UI result and the independent Git observation. A write needs a receip
 | Clone a repository or open a new local folder | After #4616, use the Workbench composer to add and select the folder before connecting it in Chat       | The registered folder, branch choices, successful Coding start and the three refused inputs are verified in the Workbench |
 
 Receipts are pending. The legacy window stays available until the parity and GitHub walks pass.
+
+### Local repository-bound Chat read smoke
+
+On 2026-12-06, Chromium exercised the ordinary composer on `5e5d6d671` with a connected
+synthetic local Git repository and a loopback model. Chat requested two read views. Separate
+native `git status` and ref reads agreed with the status and branch results. The body-free receipt
+SHA-256 is `213f84392acd22f87a0268fa468e8931f10ddb7d2b8938e540a409e5d901cf7d`.
+GitHub lab receipts and the write walks remain pending.
