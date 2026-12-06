@@ -216,7 +216,7 @@ async function decidePushPreparation(attempt: PushAttempt): Promise<PushDecision
     .find((destination) => destination.kind !== "unconnected");
   if (target === undefined)
     return options.expectedRemoteUrl === undefined
-      ? { outcome: "unconnected", preparation: { kind: "unconnected" } }
+      ? { outcome: "unconnected", preparation: { kind: "unconnected", remoteUrls: remotes } }
       : refused("expected-mismatch");
   if (remotes.length !== 1) return refused("multiple-push-urls");
   if (target.kind === "refused") return refused(target.outcome);

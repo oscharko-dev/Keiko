@@ -44,8 +44,10 @@ describe("delivery transport shim import graph", () => {
   it("still reads the argv builders it matches provider calls against", () => {
     const specifiers = valueImportSpecifiers(SOURCE);
 
-    expect(specifiers).toContain("../../../packages/keiko-tools/src/git-pr-body.js");
-    expect(specifiers).toContain("../../../packages/keiko-tools/src/git-pr-gateway.js");
+    expect(specifiers).toContain(
+      "../../../packages/keiko-tools/src/github-cli-regression/pr/_support.js",
+    );
+    expect(SOURCE).toMatch(/import\s*\{\s*buildPrBodyReadArgv,\s*GIT_PR_IDENTITY_JQ,?\s*\}/u);
   });
 
   it("recognises a barrel import written across several lines", () => {

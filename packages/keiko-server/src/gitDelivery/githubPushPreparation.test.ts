@@ -115,6 +115,7 @@ describe("connected GitHub push preparation", () => {
     vi.mocked(readGitPushRemoteUrls).mockResolvedValue(["https://git.example/team/project.git"]);
     await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
       kind: "unconnected",
+      remoteUrls: ["https://git.example/team/project.git"],
     });
     expect(preparePushCredential).not.toHaveBeenCalled();
   });

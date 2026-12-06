@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { makeWorkspace, recordingSpawn } from "./_support.js";
 import { createNodeGitPublishAdapter } from "./git-publish-node.js";
 import type { GitPublishExecRequest } from "./git-publish-gateway.js";
+import { runLegacyPublishLaneFixture } from "./git-push-cli-regression/_support.js";
 
 // #3394 review: `setUpstreamTracking` is false here so a successful push in these env-forwarding
 // tests never triggers the best-effort tracking follow-up (`applyUpstreamTrackingIfRequested`,
@@ -39,14 +40,13 @@ const REMOTE_PARENT_ENV: NodeJS.ProcessEnv = {
 async function publishLaneEnv(): Promise<Record<string, string>> {
   const rec = recordingSpawn();
   const { info } = makeWorkspace();
-  const adapter = createNodeGitPublishAdapter({
+  const pending = runLegacyPublishLaneFixture(PUSH, {
     workspace: info,
     processEnv: REMOTE_PARENT_ENV,
     now: () => 0,
     spawn: rec.fn,
     resolveExecutable: () => "git",
   });
-  const pending = adapter.publish(PUSH);
   rec.child.emit("close", 0, null);
   await pending;
   return rec.calls()[0]?.options.env ?? {};
@@ -55,20 +55,19 @@ async function publishLaneEnv(): Promise<Record<string, string>> {
 async function publishLaneArgs(): Promise<readonly string[]> {
   const rec = recordingSpawn();
   const { info } = makeWorkspace();
-  const adapter = createNodeGitPublishAdapter({
+  const pending = runLegacyPublishLaneFixture(PUSH, {
     workspace: info,
     processEnv: REMOTE_PARENT_ENV,
     now: () => 0,
     spawn: rec.fn,
     resolveExecutable: () => "git",
   });
-  const pending = adapter.publish(PUSH);
   rec.child.emit("close", 0, null);
   await pending;
   return rec.calls()[0]?.args ?? [];
 }
 
-describe("node git publish adapter — the push can authenticate", (): void => {
+describe("historical native push authentication policy fixture", (): void => {
   it("neutralizes executable repository config before the governed push", async (): Promise<void> => {
     const args = await publishLaneArgs();
     expect(args).toContain("core.fsmonitor=false");
@@ -147,7 +146,7 @@ describe("node git publish adapter — the push can authenticate", (): void => {
       prepareConnectedPush: async () => {
         await Promise.resolve();
         current = false;
-        return { kind: "unconnected" };
+        return { kind: "unconnected", remoteUrls: ["/workspace/unused-remote"] };
       },
     });
     await expect(adapter.publish(PUSH)).resolves.toMatchObject({ outcome: "aborted" });

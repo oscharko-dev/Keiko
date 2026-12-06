@@ -36,6 +36,7 @@ import {
   isGitObjectId,
   isSafeGitRefName,
 } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import { gitDeliveryRefArgumentError } from "./git-delivery-ref.js";
 import {
   evaluateGitDeliveryEffectivePolicy,
   evaluateGitPolicy,
@@ -45,7 +46,7 @@ import {
   GIT_DELIVERY_SCHEMA_VERSION,
   gitDeliveryRiskClassForInputs,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
-import { classifyGitRemoteFailure } from "@oscharko-dev/keiko-git";
+import { classifyGitRemoteFailure, HOST_CREDENTIAL_CONFIG_QUERY } from "@oscharko-dev/keiko-git";
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import { evaluateGitPreflight } from "./git-mutation-preflight.js";
 import type {
@@ -339,28 +340,9 @@ export class GitPublishArgvError extends Error {
   }
 }
 
-// NUL and the rest of the C0 control range plus DEL. A git ref never legitimately contains one;
-// rejecting them is defence-in-depth above git's own ref validation. NUL is NOT matched by \s, so
-// the control range is enumerated via a string-built RegExp (no literal control chars in source).
-// eslint-disable-next-line no-control-regex -- intentionally matches control chars to REJECT them
-const REF_CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
-
 function assertRef(value: string, label: string): string {
-  if (value.length === 0) {
-    throw new GitPublishArgvError(`${label} must not be empty`);
-  }
-  if (REF_CONTROL_CHAR.test(value)) {
-    throw new GitPublishArgvError(`${label} must not contain control characters`);
-  }
-  if (/\s/.test(value)) {
-    throw new GitPublishArgvError(`${label} must not contain whitespace`);
-  }
-  if (value.startsWith("-")) {
-    throw new GitPublishArgvError(`${label} must not start with "-" (flag-injection guard)`);
-  }
-  if (value.includes(":")) {
-    throw new GitPublishArgvError(`${label} must not contain ":" (refspec-injection guard)`);
-  }
+  const error = gitDeliveryRefArgumentError(value, label, " (refspec-injection guard)");
+  if (error !== undefined) throw new GitPublishArgvError(error);
   return value;
 }
 
@@ -368,7 +350,9 @@ function assertRef(value: string, label: string): string {
 // so every push now pins an explicit `<sha>:refs/heads/<target>` refspec — the plain branch-name
 // `src:dst` shape is unreachable by construction and no longer built here. AC4: a force push is
 // REFUSED here — there is no branch in this builder that can emit a force flag.
-export function buildPushArgv(command: GitPushCommand): readonly string[] {
+type GitPushArgv = readonly ["push", string, string];
+
+export function buildPushArgv(command: GitPushCommand): GitPushArgv {
   if (command.forcePush) {
     throw new GitPublishArgvError("force push is not permitted (AC4 — blocked by default)");
   }
@@ -383,11 +367,7 @@ export function buildPushArgv(command: GitPushCommand): readonly string[] {
 // local-only `git branch --set-upstream-to=…` follow-up explicitly after a successful pinned push
 // (see `applyUpstreamTrackingIfRequested`, git-publish-node.ts), so the combination is handled rather
 // than refused.
-function verifiedPushArgv(
-  command: GitPushCommand,
-  remote: string,
-  target: string,
-): readonly string[] {
+function verifiedPushArgv(command: GitPushCommand, remote: string, target: string): GitPushArgv {
   if (
     !isGitObjectId(command.verifiedCommitSha) ||
     !isSafeGitRefName(target) ||
@@ -467,7 +447,11 @@ export function buildUpstreamRead(sourceBranchName: string): GitUpstreamRead {
   };
 }
 
-const TRACKING_REF_CREATE_RULES: readonly CommandRule[] = Object.freeze([
+export function buildReadPublishHostCredentials(): GitUpstreamRead {
+  return { argv: HOST_CREDENTIAL_CONFIG_QUERY, commandRules: GIT_UPSTREAM_READ_COMMAND_RULES };
+}
+
+const TRACKING_REF_UPDATE_RULES: readonly CommandRule[] = Object.freeze([
   {
     executable: "git",
     allowedSubcommands: Object.freeze(["update-ref"]),
@@ -476,14 +460,21 @@ const TRACKING_REF_CREATE_RULES: readonly CommandRule[] = Object.freeze([
   },
 ]);
 
+const TRACKING_REF_READ_RULES: readonly CommandRule[] = Object.freeze([
+  { executable: "git", allowedSubcommands: ["for-each-ref"], valueFlags: ["-c"] },
+]);
+
+export interface GitTrackingRefPreparation {
+  readonly ref: string;
+  readonly mapping: GitUpstreamRead;
+  readonly read: GitUpstreamRead;
+  readonly update: (previous: string) => GitUpstreamRead;
+}
+
 /** Git does not update the checkout's tracking ref for a push from private Git metadata. */
-export function buildTrackingRefPreparation(request: GitPublishExecRequest):
-  | {
-      readonly ref: string;
-      readonly mapping: GitUpstreamRead;
-      readonly create: GitUpstreamRead;
-    }
-  | undefined {
+export function buildTrackingRefPreparation(
+  request: GitPublishExecRequest,
+): GitTrackingRefPreparation | undefined {
   const { remoteAlias, remoteBranchName, verifiedCommitSha } = request;
   const ref = `refs/remotes/${remoteAlias}/${remoteBranchName}`;
   if (
@@ -499,11 +490,23 @@ export function buildTrackingRefPreparation(request: GitPublishExecRequest):
       argv: ["config", "--null", "--get-all", `remote.${remoteAlias}.fetch`],
       commandRules: GIT_UPSTREAM_READ_COMMAND_RULES,
     },
-    create: {
-      argv: ["update-ref", "--no-deref", ref, verifiedCommitSha, ""],
-      commandRules: TRACKING_REF_CREATE_RULES,
+    read: {
+      argv: ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", ref],
+      commandRules: TRACKING_REF_READ_RULES,
     },
+    update: (previous): GitUpstreamRead => ({
+      argv: ["update-ref", "--no-deref", ref, verifiedCommitSha, previous],
+      commandRules: TRACKING_REF_UPDATE_RULES,
+    }),
   };
+}
+
+/** An empty value is Git's compare-and-swap value for a reference that does not exist. */
+export function previousTrackingObjectId(listing: string, ref: string): string | undefined {
+  const entry = listing.split("\n").find((line) => line.startsWith(`${ref}\0`));
+  if (entry === undefined) return "";
+  const [, objectId, symref] = entry.split("\0");
+  return symref === "" && isGitObjectId(objectId) ? objectId : undefined;
 }
 
 interface FetchRefspecMapping {

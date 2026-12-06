@@ -4,11 +4,19 @@ import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
   defaultResolveExecutable,
+  nodeSpawnFn,
+  runCommand,
   type ExecutableResolver,
   type ExecutableResolverDeps,
   type SpawnFn,
-} from "./exec.js";
-import { canonicalGitHubPushUrl } from "./git-push-destination.js";
+} from "../exec.js";
+import { canonicalGitHubPushUrl } from "../git-push-destination.js";
+import { gitDeliveryCommandContext } from "../git-delivery-command-context.js";
+import {
+  buildPushArgv,
+  GIT_PUBLISH_COMMAND_RULES,
+  type GitPublishExecRequest,
+} from "../git-publish-gateway.js";
 
 export interface GitHubPushAuthenticationDeps extends ExecutableResolverDeps {
   readonly resolveExecutable?: ExecutableResolver | undefined;
@@ -130,4 +138,40 @@ function assertAccountPaths(deps: GitHubPushAuthenticationDeps): void {
   if (config === undefined) return;
   for (const path of [config, join(config, "config.yml"), join(config, "hosts.yml")])
     assertExternalPath(path, deps);
+}
+
+/** Historical spawn environment assertions use a fake process and the retired argv here. */
+export function runLegacyPublishLaneFixture(
+  request: GitPublishExecRequest,
+  options: Parameters<typeof gitDeliveryCommandContext>[0],
+): ReturnType<typeof runCommand> {
+  const ctx = gitDeliveryCommandContext(options, GIT_PUBLISH_COMMAND_RULES, nodeSpawnFn);
+  return runCommand(
+    {
+      command: "git",
+      args: [
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+        "-c",
+        "core.pager=cat",
+        "-c",
+        "pager.push=false",
+        "-c",
+        "alias.push=",
+        "-c",
+        "credential.helper=",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "submodule.recurse=false",
+        ...buildPushArgv({ ...request, kind: "push", forcePush: false }),
+      ],
+      cwd: undefined,
+      timeoutMs: ctx.timeoutMs,
+      signal: ctx.signal,
+    },
+    ctx.runDeps,
+  );
 }

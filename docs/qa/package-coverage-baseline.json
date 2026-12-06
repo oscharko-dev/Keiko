@@ -114,7 +114,7 @@
       }
     },
     "keiko-git": {
-      "files": 10,
+      "files": 11,
       "uncoveredFiles": 0,
       "uncoveredLines": 8,
       "totalLines": 376,
@@ -306,7 +306,7 @@
       }
     },
     "keiko-tools": {
-      "files": 80,
+      "files": 77,
       "uncoveredFiles": 0,
       "uncoveredLines": 382,
       "totalLines": 5339,
