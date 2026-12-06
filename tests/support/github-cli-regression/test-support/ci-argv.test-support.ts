@@ -2,7 +2,7 @@ import {
   assertGitCiReadTarget,
   type GitCiReadKind,
   type GitCiReadTarget,
-} from "../../git-ci-read-operation.js";
+} from "../../../../packages/keiko-tools/src/git-ci-read-operation.js";
 import { GIT_PR_IDENTITY_JQ } from "../pr/_support.js";
 import { buildGitHubApiGetArgv } from "./provider-argv.test-support.js";
 

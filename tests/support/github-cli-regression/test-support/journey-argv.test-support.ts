@@ -1,5 +1,8 @@
 import { GIT_DELIVERY_JOURNEY_QUERY } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { assertJourneyTarget, type GitJourneyReadTarget } from "../../git-journey-read-target.js";
+import {
+  assertJourneyTarget,
+  type GitJourneyReadTarget,
+} from "../../../../packages/keiko-tools/src/git-journey-read-target.js";
 
 /** Fixed read-only GraphQL selection; bodies, users and commands have no query field. */
 export function buildGitJourneyReadArgv(

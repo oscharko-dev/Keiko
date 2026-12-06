@@ -3,7 +3,7 @@ import type {
   GitMergeExecRequest,
   GitMergeReadinessRequest,
   GitBranchProtectionRequest,
-} from "../../git-merge-gateway.js";
+} from "../../../../packages/keiko-tools/src/git-merge-gateway.js";
 
 // ─── Dedicated gh-api allowlist ──────────────────────────────────────────────────────────────────────
 // A closed allowlist permitting ONLY the `api` subcommand of `gh`. Structurally separate from the git

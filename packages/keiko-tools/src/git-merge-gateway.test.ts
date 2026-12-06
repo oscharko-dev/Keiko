@@ -18,7 +18,7 @@ import {
   GIT_MERGE_ALLOWED_SUBCOMMANDS,
   GitMergeArgvError,
   gitMergeArgvIsGoverned,
-} from "./github-cli-regression/test-support/merge-argv.test-support.js";
+} from "../../../tests/support/github-cli-regression/test-support/merge-argv.test-support.js";
 import {
   classifyGitMergeRejection,
   evaluateGitMergeEffectivePolicy,

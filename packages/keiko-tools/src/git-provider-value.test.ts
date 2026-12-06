@@ -10,15 +10,15 @@ import {
   OutputLimitError,
 } from "./errors.js";
 import { describe, expect, it, vi } from "vitest";
-import { buildGitHubApiGetArgv } from "./github-cli-regression/test-support/provider-argv.test-support.js";
+import { buildGitHubApiGetArgv } from "../../../tests/support/github-cli-regression/test-support/provider-argv.test-support.js";
 import { readGitProviderValue } from "./git-provider-value.js";
 import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   buildPrBodyReadArgv,
   buildPrReadArgv,
   GIT_PR_IDENTITY_JQ,
-} from "./github-cli-regression/pr/_support.js";
-import { buildGitCiReadArgv } from "./github-cli-regression/test-support/ci-argv.test-support.js";
+} from "../../../tests/support/github-cli-regression/pr/_support.js";
+import { buildGitCiReadArgv } from "../../../tests/support/github-cli-regression/test-support/ci-argv.test-support.js";
 import type { CommandResult } from "./types.js";
 
 function result(overrides: Partial<CommandResult> = {}): CommandResult {

@@ -1,7 +1,7 @@
 import { writeDeliveryJourneyReceipt } from "./support/coding-issue-delivery-evidence.js";
 import { captureDeliveryModes } from "./support/coding-issue-commit-evidence.js";
 import { join } from "node:path";
-import { buildPrReadBranchHeadArgv } from "../../packages/keiko-tools/src/github-cli-regression/pr/_support.js";
+import { buildPrReadBranchHeadArgv } from "../support/github-cli-regression/pr/_support.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";

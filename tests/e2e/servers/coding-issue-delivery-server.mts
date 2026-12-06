@@ -19,6 +19,10 @@ import {
   initializeDeliveryRemote,
   installDeliveryTransport,
 } from "./coding-issue-delivery-transport.mjs";
+import {
+  createDeliveryFixtureConnector,
+  type DeliveryConnectorOverrides,
+} from "./coding-issue-delivery-connector.mjs";
 import { functionalReadinessFetch } from "../../../packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.js";
 import {
   deliveryJourneyGatewayConfig,
@@ -35,6 +39,7 @@ export async function runIssueDeliveryServer(
     readonly ciReader?: DraftDeliveryDependencies["ciReader"];
     readonly installTransport?: (stateDir: string) => { readonly realGit: string };
     readonly port?: number;
+    readonly connectorOverrides?: DeliveryConnectorOverrides;
   } = {},
 ): Promise<void> {
   const stateDir = deliveryStateDir();
@@ -65,6 +70,11 @@ export async function runIssueDeliveryServer(
     launcherSessionSecret: DELIVERY_LAUNCHER_SECRET,
     commit: true,
     delivery: true,
+    bindDeliveryConnector: createDeliveryFixtureConnector({
+      stateDir,
+      realGit: transport.realGit,
+      overrides: options.connectorOverrides,
+    }),
     issue: {
       remoteUrl: DELIVERY_URL,
       initialize: (dir): void => {

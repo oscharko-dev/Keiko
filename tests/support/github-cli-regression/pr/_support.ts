@@ -11,16 +11,23 @@ import {
   type GitPrReadHeadRequest,
   type GitPrReadRequest,
   type GitPrUpdateExecRequest,
-} from "../../git-pr-gateway.js";
+} from "../../../../packages/keiko-tools/src/git-pr-gateway.js";
 import {
   assertPrBodyReadRequest,
   assertPrBodyUpdateRequest,
   type GitPrBodyUpdateRequest,
-} from "../../git-pr-body.js";
-import { createGitPullRequestAdapter, type GitPullRequestProviderCall } from "../../git-pr-node.js";
-import { runCommand, type SpawnFn, type RunCommandDeps } from "../../exec.js";
-import { gitDeliveryCommandContext } from "../../git-delivery-command-context.js";
-import { gitRemoteReadContext } from "../../git-remote-read-context.js";
+} from "../../../../packages/keiko-tools/src/git-pr-body.js";
+import {
+  createGitPullRequestAdapter,
+  type GitPullRequestProviderCall,
+} from "../../../../packages/keiko-tools/src/git-pr-node.js";
+import {
+  runCommand,
+  type SpawnFn,
+  type RunCommandDeps,
+} from "../../../../packages/keiko-tools/src/exec.js";
+import { gitDeliveryCommandContext } from "../../../../packages/keiko-tools/src/git-delivery-command-context.js";
+import { gitRemoteReadContext } from "../../../../packages/keiko-tools/src/git-remote-read-context.js";
 import { buildGitHubApiGetArgv } from "../test-support/provider-argv.test-support.js";
 
 export { GitPrArgvError };

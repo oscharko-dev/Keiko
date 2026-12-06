@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGitCiFailureArgv } from "./github-cli-regression/test-support/ci-failure-argv.test-support.js";
+import { buildGitCiFailureArgv } from "../../../tests/support/github-cli-regression/test-support/ci-failure-argv.test-support.js";
 
 const source = { repository: "owner/repo", id: 123, attempt: 2 };
 describe("closed CI diagnostic GET vocabulary", () => {

@@ -5,11 +5,11 @@ import { makeFakeChild, makeWorkspace } from "./_support.js";
 import {
   createNodeGitCiReader,
   type NodeGitCiReaderDeps,
-} from "./github-cli-regression/test-support/merge-transport.test-support.js";
+} from "../../../tests/support/github-cli-regression/test-support/merge-transport.test-support.js";
 import { createGitHubCiReader } from "./git-merge-node.js";
 import type { SpawnFn } from "./exec.js";
 
-import { failureFacts } from "./github-cli-regression/test-support/git-ci-failure-context-test-support.js";
+import { failureFacts } from "../../../tests/support/github-cli-regression/test-support/git-ci-failure-context-test-support.js";
 
 const TARGET = {
   ownerAndRepo: "owner/repo",

@@ -1,10 +1,10 @@
 import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { readGitCiFacts } from "../../git-ci-facts.js";
-import { readGitJourneyFacts } from "../../git-journey-facts.js";
-import { readGitCiWorkflowDefinitions } from "../../git-ci-workflow-definitions.js";
-import { readGitCiFailureContext } from "../../git-ci-failure-context.js";
-import type { GitProviderReadRunner } from "../../git-provider-observation.js";
-import type { CommandResult } from "../../types.js";
+import { readGitCiFacts } from "../../../../packages/keiko-tools/src/git-ci-facts.js";
+import { readGitJourneyFacts } from "../../../../packages/keiko-tools/src/git-journey-facts.js";
+import { readGitCiWorkflowDefinitions } from "../../../../packages/keiko-tools/src/git-ci-workflow-definitions.js";
+import { readGitCiFailureContext } from "../../../../packages/keiko-tools/src/git-ci-failure-context.js";
+import type { GitProviderReadRunner } from "../../../../packages/keiko-tools/src/git-provider-observation.js";
+import type { CommandResult } from "../../../../packages/keiko-tools/src/types.js";
 import { buildGitCiReadArgv } from "./ci-argv.test-support.js";
 import { buildGitCiFailureArgv } from "./ci-failure-argv.test-support.js";
 import { buildGitJourneyReadArgv } from "./journey-argv.test-support.js";

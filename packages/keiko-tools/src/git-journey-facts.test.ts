@@ -4,9 +4,9 @@ import {
   PR,
   payload,
   response,
-} from "./github-cli-regression/test-support/git-journey-test-support.js";
-import { readLegacyGitJourneyFacts as readGitJourneyFacts } from "./github-cli-regression/test-support/observation-argv.test-support.js";
-import { buildGitJourneyReadArgv } from "./github-cli-regression/test-support/journey-argv.test-support.js";
+} from "../../../tests/support/github-cli-regression/test-support/git-journey-test-support.js";
+import { readLegacyGitJourneyFacts as readGitJourneyFacts } from "../../../tests/support/github-cli-regression/test-support/observation-argv.test-support.js";
+import { buildGitJourneyReadArgv } from "../../../tests/support/github-cli-regression/test-support/journey-argv.test-support.js";
 import type { CommandResult } from "./types.js";
 
 function fixture(value = payload()): {

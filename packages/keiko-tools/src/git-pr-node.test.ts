@@ -8,7 +8,7 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { makeFakeChild, makeWorkspace, recordingSpawn } from "./_support.js";
 import { PR_DESCRIPTION_ATTRIBUTION } from "@oscharko-dev/keiko-contracts/runtime/pr-description-region";
-import { createLegacyPrTestAdapter } from "./github-cli-regression/pr/_support.js";
+import { createLegacyPrTestAdapter } from "../../../tests/support/github-cli-regression/pr/_support.js";
 import type { HomeProvider, SpawnFn } from "./exec.js";
 import type { GitPrCreateExecRequest, GitPrUpdateExecRequest } from "./git-pr-gateway.js";
 
