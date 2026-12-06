@@ -134971,7 +134971,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1696",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1700",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135649,7 +135649,7 @@
     {
       "op": "chat.git.read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:370",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:381",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
