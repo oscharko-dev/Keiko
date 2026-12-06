@@ -84,6 +84,18 @@ export function memoryEffectivelyEnabled(deps: MemoryEnablementDeps): boolean {
   return memoryCaptureDisabledReason(deps) === undefined;
 }
 
+/**
+ * Whether queued learning may run now. `indeterminate` means the person's setting could not be
+ * read: memory stays off, but waiting learning is kept for when the setting is readable again,
+ * because a fault is not the person's decision to switch memory off.
+ */
+export function memoryLearningState(deps: MemoryEnablementDeps): "on" | "off" | "indeterminate" {
+  if ((deps.memoryOperatorSwitch ?? "on") !== "on") return "off";
+  const person = readPersonState(deps);
+  if (person === "unreadable") return "indeterminate";
+  return person;
+}
+
 export type MemoryCaptureDisabledReason = "memory-off-operator" | "memory-off-person";
 
 export function memoryCaptureDisabledReason(

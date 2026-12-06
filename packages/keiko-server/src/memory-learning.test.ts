@@ -404,6 +404,34 @@ describe("memory learning passes", () => {
     expect(bodies(deps, chat)).toEqual(["I prefer tables for numbers."]);
   });
 
+  // An unreadable setting is a fault, not the person's decision: nothing is learned while it lasts,
+  // and nothing waiting is given up because of it.
+  it("keeps pending learning while the person's memory setting cannot be read", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    const learning = deps.store.memoryLearning;
+    if (learning === undefined) throw new Error("memory learning store missing");
+    const suppress = vi.spyOn(learning, "suppressPendingLearning");
+    const unreadable = vi.spyOn(deps.store, "readMemoryPersonSetting").mockImplementation(() => {
+      throw new Error("The settings database is busy.");
+    });
+    const runtime = memoryLearningRuntime(deps);
+    runtime.start();
+    expect(suppress).not.toHaveBeenCalled();
+    writeTurn(deps, chat, "I live in Hamburg.");
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
+    expect(learner.calls()).toBe(0);
+    expect(learning.hasPendingMarkedUser(chat.chatId)).toBe(true);
+
+    unreadable.mockRestore();
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+    expect(learner.calls()).toBe(2);
+    expect(bodies(deps, chat)).toEqual(["I live in Hamburg.", "I write Atlas in Rust."]);
+  });
+
   it("learns nothing at message time and the stated fact after the pause", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const learner = fakeLearner();

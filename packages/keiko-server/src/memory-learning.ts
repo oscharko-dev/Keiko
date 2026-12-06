@@ -32,7 +32,7 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
-import { memoryEffectivelyEnabled } from "./memory-enablement.js";
+import { memoryLearningState } from "./memory-enablement.js";
 import { replayPendingForget } from "./memory-learning-forget.js";
 import {
   emptyLearningPassTally,
@@ -160,6 +160,21 @@ function countMemoryOffTurn(tally: LearningPassTally): "done" {
   return "done";
 }
 
+// A turn whose learning was switched off is settled. While the person's setting cannot be read,
+// the turn stays pending: a fault is not their decision to switch memory off.
+function memorySwitchOutcome(
+  deps: UiHandlerDeps,
+  turn: LearningTurn,
+  tally: LearningPassTally,
+): ChatPassOutcome | undefined {
+  if (turn.user.learningSuppressed === true) return countMemoryOffTurn(tally);
+  const state = memoryLearningState(deps);
+  if (state === "on") return undefined;
+  if (state === "off") return countMemoryOffTurn(tally);
+  tally.failedTurnCount += 1;
+  return "unavailable";
+}
+
 interface TurnScope {
   readonly context: ConversationMemoryRuntimeContext;
   readonly signal: AbortSignal;
@@ -248,7 +263,8 @@ export class MemoryLearningRuntime {
   /** A turn was committed: learning waits until the person has paused. */
   noteTurn(mark: MemoryLearningMarkRequest, correlationId: string): void {
     const store = this.deps.store.memoryLearning;
-    if (store === undefined || this.disposed || !memoryEffectivelyEnabled(this.deps)) return;
+    // An unreadable setting still marks the turn: the pass learns it once the setting is readable.
+    if (store === undefined || this.disposed || memoryLearningState(this.deps) === "off") return;
     const { messageId, ...source } = mark;
     store.markMessage(messageId, source);
     this.notedTurnCorrelation = correlationId;
@@ -270,7 +286,7 @@ export class MemoryLearningRuntime {
   /** At start, anything left over from before is learned once the server has settled. */
   start(): void {
     if (this.disposed || !this.hasLearningStore()) return;
-    if (!memoryEffectivelyEnabled(this.deps))
+    if (memoryLearningState(this.deps) === "off")
       this.deps.store.memoryLearning?.suppressPendingLearning();
     this.schedule(STARTUP_DELAY_MS, "startup", undefined);
   }
@@ -587,9 +603,8 @@ export class MemoryLearningRuntime {
       tally.skippedTurnCount += 1;
       return "done";
     }
-    if (turn.user.learningSuppressed === true || !memoryEffectivelyEnabled(this.deps)) {
-      return countMemoryOffTurn(tally);
-    }
+    const switchedOff = memorySwitchOutcome(this.deps, turn, tally);
+    if (switchedOff !== undefined) return switchedOff;
     const learning = await learnStoredTurn(
       this.deps,
       {
