@@ -45,6 +45,8 @@ import { startUiTestServer } from "../ui-test-server/_support.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import type { RouteContext } from "../routes.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { createGitHubConnectionRuntime } from "../github/wiring.js";
+import { createGitHubPodRuntime } from "../github/podRuntime.js";
 
 // Spies on the default merge-adapter factory the F1 fix threads runCommand termination-evidence
 // through (readMergeProviderReadiness / executeGovernedMerge's shared `mergeAdapterFor`, exercised
@@ -313,6 +315,46 @@ function connectedMergeReads(merged: boolean): Record<string, GitHubHttpReadResu
 
 type ConnectedRoutes = NonNullable<UiHandlerDeps["githubConnections"]>;
 
+function mergeConnectorPorts(
+  request: ConnectedRoutes["request"],
+  write: NonNullable<ConnectedRoutes["write"]>,
+): Pick<UiHandlerDeps, "githubConnections" | "githubPods" | "serverPrincipal"> {
+  const endpoints = githubConnectionEndpoints("https://github.com");
+  if (endpoints === undefined) throw new Error("Missing GitHub endpoint fixture");
+  const configPath = join(staticRoot, "github-fixture.json");
+  const connections = {
+    ...createGitHubConnectionRuntime({
+      configPath,
+      env: { KEIKO_OS_KEYCHAIN: "off" },
+      activityLog: { write: (): void => undefined },
+      egress: () => undefined,
+    }),
+    request,
+    write,
+  };
+  return {
+    serverPrincipal: () => "local-principal",
+    githubConnections: connections,
+    githubPods: {
+      ...createGitHubPodRuntime({ configPath, connections }),
+      list: () => [CONNECTED_POD],
+      resolve: () => ({
+        pod: CONNECTED_POD,
+        binding: {
+          endpoints,
+          scope: createGitHubRepositoryScope(
+            [CONNECTED_REPO],
+            CONNECTED_REPO.id,
+            CONNECTED_POD.generation,
+          ),
+          accountId: 7,
+        },
+      }),
+      isCurrent: () => true,
+    },
+  };
+}
+
 function switchMergeAuthorityAfter(
   stage: "merge-write" | "readback",
   baseAuthority: NonNullable<UiHandlerDeps["gitDeliveryAuthority"]>,
@@ -321,8 +363,6 @@ function switchMergeAuthorityAfter(
   readonly request: ReturnType<typeof vi.fn<ConnectedRoutes["request"]>>;
   readonly write: ReturnType<typeof vi.fn<NonNullable<ConnectedRoutes["write"]>>>;
 } {
-  const endpoints = githubConnectionEndpoints("https://github.com");
-  if (endpoints === undefined) throw new Error("Missing GitHub endpoint fixture");
   let merged = false;
   let revoked = false;
   const request = vi.fn<ConnectedRoutes["request"]>((_identity, operation, context) => {
@@ -348,24 +388,7 @@ function switchMergeAuthorityAfter(
       gitDeliveryAuthority: {
         current: (nowIso) => (revoked ? undefined : baseAuthority.current(nowIso)),
       },
-      serverPrincipal: () => "local-principal",
-      githubConnections: { request, write } as ConnectedRoutes,
-      githubPods: {
-        list: () => [CONNECTED_POD],
-        resolve: () => ({
-          pod: CONNECTED_POD,
-          binding: {
-            endpoints,
-            scope: createGitHubRepositoryScope(
-              [CONNECTED_REPO],
-              CONNECTED_REPO.id,
-              CONNECTED_POD.generation,
-            ),
-            accountId: 7,
-          },
-        }),
-        isCurrent: () => true,
-      } as NonNullable<UiHandlerDeps["githubPods"]>,
+      ...mergeConnectorPorts(request, write),
     },
   };
 }

@@ -1249,6 +1249,10 @@ export function recordGitDeliveryLifecycle(
 }
 
 /** Record the exact governed outcome even when a continuity check stopped remote dispatch. */
+interface GitDeliveryRemoteExecutionSeams extends GitDeliveryExecutionSeams {
+  readonly authorityDenialCapture?: { readonly result?: unknown } | undefined;
+}
+
 function recordRemoteGitDeliveryLifecycle<
   Result extends {
     readonly lifecycle: GitMutationLifecycleResult;
@@ -1259,11 +1263,7 @@ function recordRemoteGitDeliveryLifecycle<
   result: Result,
   snapshot: GitWorktreeSnapshot,
   repoId: string,
-  seams: {
-    readonly now?: (() => number) | undefined;
-    readonly activityLog?: ServerLogSink | undefined;
-    readonly authorityDenialCapture?: { readonly result?: unknown } | undefined;
-  },
+  seams: Pick<GitDeliveryRemoteExecutionSeams, "now" | "activityLog" | "authorityDenialCapture">,
   correlationId: string | undefined,
 ): Result {
   const lifecycle = recordGitDeliveryLifecycle({
@@ -1289,7 +1289,7 @@ export async function executeRemoteDelivery<
 >(
   workspace: WorkspaceInfo,
   deps: GitDeliveryLifecycleRecordInput["deps"],
-  seams: GitDeliveryExecutionSeams,
+  seams: GitDeliveryRemoteExecutionSeams,
   correlationId: string | undefined,
   command: { readonly kind: GitDeliveryActionKind },
   defaultPack: GitDeliveryRepoPolicyPack,
