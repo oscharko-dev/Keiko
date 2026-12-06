@@ -44,7 +44,7 @@ The selected mode defaults to **Ask for approval**, and a saved human mode selec
 selection, not an installation side effect. Explicitly configured narrower ceilings still apply;
 invalid explicit values fail closed. This availability default is scoped to Coding: Memory retains
 its explicit deployment ceiling or `governed-assist` for its mode and standing maintenance; only an
-explicitly configured `governed-assist` ceiling holds routine facts for review (#4206). See ADR-0124 D2 and ADR-0163 D7. A person's own clear "Merke dir" or "Vergiss das" in a Chat is
+explicitly configured `governed-assist` ceiling refuses routine capture (#4206, #4214). See ADR-0124 D2 and ADR-0163 D7. A person's own clear "Merke dir" or "Vergiss das" in a Chat is
 their decision, not unattended learning: it acts at once in every mode, after the hard denials
 (ADR-0146 D4b). Routine private facts learned from natural conversation are used without approval in every mode
 (team and project facts keep the mode rule until project memory), and a correction replaces the old
@@ -352,3 +352,13 @@ move more expensive.
 
 The rule governs new work. It does not order the existing memory code in the chat path to be moved;
 a change that touches such code may move it, and should when that is cheap.
+
+## Existing memory proposals remain deletable (2026-12-05)
+
+Existing proposals in private, project, workspace, workflow and global scopes keep their
+original records and status on upgrade. The MemoriaViva window groups them as “Not used,” labels
+each scope in plain words and offers deletion as their only action. Confirming “Delete everything”
+includes the whole group. The recall path uses accepted records. The review queue and proposal
+acceptance routes are retired. Saying a fact again can create a separate private memory through
+normal capture. Accepted non-private records belong to the project-memory work in #4217–#4219.
+See the [disposition on #4214](https://github.com/oscharko-dev/Keiko/issues/4214#issuecomment-7440854320).

@@ -8,11 +8,8 @@ import type {
   CapturePolicyOptions,
   RejectionReason,
 } from "@oscharko-dev/keiko-memory-capture";
-import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
-import {
-  planMemoryMaintenance,
-  type MemoryAccessStatLike,
-} from "@oscharko-dev/keiko-memory-governance";
+import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import { acceptFreshMemoryCapture } from "@oscharko-dev/keiko-memory-governance";
 import type { UiHandlerDeps } from "./deps.js";
 import { currentRedactionSecrets } from "./deps.js";
 
@@ -30,12 +27,10 @@ export const FORGOTTEN_MEMORY_SUPPRESSION_REASON: MemoryCaptureSuppressionReason
   "suppressed-by-forget";
 export const REJECTED_MEMORY_SUPPRESSION_REASON: MemoryCaptureSuppressionReason =
   "suppressed-by-rejection";
-export const SENSITIVE_MEMORY_ACTION_BODY = "Sensitive memory pending review.";
 
 // The posture a memory surface falls back to when nothing narrower is resolvable: ADR-0124 D2 /
 // ADR-0138 D2 fail closed to the most restrictive mode, and ADR-0146 D5 restates that for memory.
 export const DEFAULT_MEMORY_AUTONOMY_MODE: CodingWorkbenchMode = "governed-assist";
-const EMPTY_CAPTURE_ACCESS_STATS: ReadonlyMap<MemoryId, MemoryAccessStatLike> = new Map();
 
 const DEFAULT_MEMORY_DENIED_CATEGORY_MATCHERS: NonNullable<
   CapturePolicyOptions["deniedCategoryMatchers"]
@@ -142,13 +137,6 @@ export function isPersistableMemoryCandidate(
   );
 }
 
-export function enforcePersistableMemoryOutcome(outcome: CaptureOutcome): CaptureOutcome {
-  if (outcome.kind !== "candidate" || isPersistableMemoryCandidate(outcome)) {
-    return outcome;
-  }
-  return { kind: "rejected", reason: SENSITIVE_MEMORY_REJECTION_REASON };
-}
-
 // Production supplies the Memory ceiling separately from Coding's all-mode availability. Existing
 // injected compositions retain their explicitly supplied shared ceiling; an absent ceiling remains
 // the approval baseline. All consumers use the same canonical mode clamp.
@@ -167,7 +155,7 @@ type MemoryCeilingDeps = Pick<
   "memoryDeploymentCeiling" | "memoryDeploymentCeilingConfigured" | "codingRuntimeDeploymentCeiling"
 >;
 
-// Whether an operator explicitly restricted Memory to review. Only a ceiling that somebody
+// Whether an operator explicitly restricted routine Memory capture. Only a ceiling that somebody
 // configured counts: production states whether its ceiling came from configuration, and an injected
 // composition that names a ceiling configured it. An invalid configured value already resolves to
 // `governed-assist`, so it restricts as well (fail closed). The absent default restricts nothing.
@@ -214,56 +202,48 @@ export function resolveMemoryMaintenanceAutonomyMode(
   return resolvePersistedMemoryAutonomyMode(deps);
 }
 
-// The lever for the STANDING maintenance sweep: may it promote a record that is still `proposed`?
-//
-// Records proposed before #4206 stay as they are in `governed-assist`, so this change never accepts
-// them silently; step 2.1 settles them. The set of modes it admits is upward-closed over
-// CODING_WORKBENCH_MODE_ORDER (governed-assist < supervised-coding < autonomous-delivery), so raising
-// the mode never removes eligibility (ADR-0138 D2 monotonicity). An absent, unknown, or malformed
-// mode fails closed to `governed-assist` (ADR-0124 D2 / ADR-0138 D2).
+// A fresh non-private routine capture is eligible in supervised and full-access modes.
 export function memoryUnattendedAcceptanceAllowed(mode: CodingWorkbenchMode | undefined): boolean {
   return isCodingWorkbenchMode(mode) && mode !== "governed-assist";
 }
 
-// Whether a captured routine fact is accepted at once (ADR-0146 D2, #4206). A routine PRIVATE fact
-// is, in every mode: nobody is asked to approve a memory about themselves. Hard denials stay upstream
-// and mode-invariant — a secret body never becomes a candidate, and `restricted` and `confidential`
-// content is refused before this is asked (`isPersistableMemoryCandidate`). Only an explicit operator
-// restriction keeps the fact for review. A fact about the team or project is project memory, which
-// #4206 leaves to step 3: it keeps the effective mode's rule (`mode` is already clamped by the
-// ceiling). A correction of a known fact is a candidate too, so it replaces that fact in the same
-// transaction (`applyLearnedSupersession`).
-export function memoryCaptureAutoAcceptEligible(
+type CaptureCandidate = Extract<CaptureOutcome, { readonly kind: "candidate" }>;
+
+function routineCaptureRefusal(
   deps: MemoryCeilingDeps,
   mode: CodingWorkbenchMode,
-  outcome: CaptureOutcome,
-): boolean {
-  if (!isPersistableMemoryCandidate(outcome) || memoryOperatorRestrictsAcceptance(deps)) {
-    return false;
+  outcome: CaptureCandidate,
+): RejectionReason | null {
+  if (memoryOperatorRestrictsAcceptance(deps)) return "operator-restriction";
+  if (outcome.proposal.scope.kind !== "user" && !memoryUnattendedAcceptanceAllowed(mode)) {
+    return "mode-restriction";
   }
-  return outcome.proposal.scope.kind === "user" || memoryUnattendedAcceptanceAllowed(mode);
+  return null;
 }
 
-// A person's own clear "Merke dir" is their decision, not unattended learning, so it holds in every
-// mode. Hard denials stay upstream: a credential never becomes a candidate, and a sensitive body
-// keeps its approval.
-export function memoryExplicitStatementEligible(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-): boolean {
-  return (
-    !outcome.requiresApproval &&
-    outcome.proposal.provenance.sensitivity === "public" &&
-    outcome.proposal.provenance.sourceKind === "explicit-user-instruction"
-  );
-}
+type FreshCapture =
+  | { readonly kind: "accepted"; readonly record: MemoryRecord }
+  | { readonly kind: "rejected"; readonly reason: RejectionReason };
 
-// Route every mode-eligible capture through the existing governance promotion plan. This keeps
-// promotion thresholds and future governance changes identical across all capture surfaces.
-export function promoteEligibleMemoryRecord(record: MemoryRecord): MemoryRecord {
-  const plan = planMemoryMaintenance([record], EMPTY_CAPTURE_ACCESS_STATS, {
-    nowMs: record.createdAt,
-  });
-  return plan.promote.includes(record.id)
-    ? { ...record, status: "accepted", updatedAt: record.createdAt }
-    : record;
+export function admitFreshMemoryCapture(
+  deps: MemoryCeilingDeps,
+  mode: CodingWorkbenchMode,
+  outcome: CaptureCandidate,
+  record: MemoryRecord,
+  directPrivateStatement = false,
+): FreshCapture {
+  if (!isPersistableMemoryCandidate(outcome)) {
+    return { kind: "rejected", reason: SENSITIVE_MEMORY_REJECTION_REASON };
+  }
+  const { provenance, scope } = outcome.proposal;
+  const explicit =
+    directPrivateStatement &&
+    scope.kind === "user" &&
+    provenance.sourceKind === "explicit-user-instruction";
+  const refusal = explicit ? null : routineCaptureRefusal(deps, mode, outcome);
+  if (refusal !== null) return { kind: "rejected", reason: refusal };
+  const accepted = acceptFreshMemoryCapture(record);
+  return accepted === null
+    ? { kind: "rejected", reason: "expired-preference" }
+    : { kind: "accepted", record: accepted };
 }

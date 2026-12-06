@@ -12,32 +12,21 @@ import { createRequire } from "node:module";
 
 import * as Barrel from "./index.js";
 import type {
-  BuildCorrectionInput,
   BuildForgetOperationsOptions,
-  ConflictPair,
-  ConflictReason,
-  ConflictResolution,
-  ConflictTransitionResult,
-  CorrectionEnvelopes,
   ForgetSelector,
   ForgetSelectorKind,
   GovernanceContext,
   GovernanceErrorCode,
   SelectMemoriesForForgetOptions,
-  StatusTransition,
   SuppressionOptions,
   SuppressionReason,
   SuppressionResult,
 } from "./index.js";
 import {
-  buildArchiveOperation,
-  buildConflictTransitions,
-  buildCorrection,
   buildExpirationUpdate,
   buildForgetOperations,
   buildPinOperation,
   buildUnpinOperation,
-  detectConflictPair,
   FORGET_SELECTOR_KINDS,
   GovernanceError,
   isMemorySuppressedFromRetrieval,
@@ -61,15 +50,11 @@ describe("public barrel", () => {
   });
 
   it("exports every envelope builder as a function", () => {
-    expect(typeof buildCorrection).toBe("function");
-    expect(typeof buildConflictTransitions).toBe("function");
-    expect(typeof detectConflictPair).toBe("function");
     expect(typeof selectMemoriesForForget).toBe("function");
     expect(typeof buildForgetOperations).toBe("function");
     expect(typeof buildExpirationUpdate).toBe("function");
     expect(typeof buildPinOperation).toBe("function");
     expect(typeof buildUnpinOperation).toBe("function");
-    expect(typeof buildArchiveOperation).toBe("function");
     expect(typeof isMemorySuppressedFromRetrieval).toBe("function");
   });
 
@@ -96,27 +81,16 @@ describe("public barrel", () => {
         "FORGET_SELECTOR_KINDS",
         "GovernanceError",
         "KEIKO_MEMORY_GOVERNANCE_VERSION",
-        "MEMORY_HEALTH_SCAN_DEFAULTS",
         "MEMORY_MAINTENANCE_DEFAULTS",
-        "boundedReason",
-        "buildArchiveOperation",
-        "buildConflictTransitions",
-        "buildCorrection",
         "buildExpirationUpdate",
         "buildForgetOperations",
         "buildPinOperation",
         "buildUnpinOperation",
-        "detectConflictPair",
+        "acceptFreshMemoryCapture",
         "effectiveStrength",
-        "findDanglingReviewItems",
-        "findMissingCrossReferences",
-        "findOrphanMemories",
-        "findStaleNotArchived",
         "isMemorySuppressedFromRetrieval",
-        "jaccardSimilarity",
         "planAcknowledgedArchivedForgets",
         "planMemoryMaintenance",
-        "scanMemoryHealth",
         "scopeCoordinateKey",
         "selectMemoriesForForget",
         "supersededValidity",
@@ -125,19 +99,12 @@ describe("public barrel", () => {
   });
 
   it("pins the public type surface and loads the barrel at runtime", async () => {
-    pin<BuildCorrectionInput>();
     pin<BuildForgetOperationsOptions>();
-    pin<ConflictPair>();
-    pin<ConflictReason>();
-    pin<ConflictResolution>();
-    pin<ConflictTransitionResult>();
-    pin<CorrectionEnvelopes>();
     pin<ForgetSelector>();
     pin<ForgetSelectorKind>();
     pin<GovernanceContext>();
     pin<GovernanceErrorCode>();
     pin<SelectMemoriesForForgetOptions>();
-    pin<StatusTransition>();
     pin<SuppressionOptions>();
     pin<SuppressionReason>();
     pin<SuppressionResult>();

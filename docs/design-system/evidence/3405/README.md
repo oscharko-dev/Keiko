@@ -1091,3 +1091,16 @@ real BFF outage recovery. The three producer records bind the revised sources an
 freshness gate; the published captures are kept from the earlier run. The same Linux build recorded
 the editor bundle evidence (423 static export files), which passes
 `npm run check:editor-release-evidence`.
+
+## MemoriaViva after the GitHub Chat merge — 2026-12-05
+
+The original producer ran against signed source `5f94133d1436f45add73772aa30d8c2b8bbc0c08` on
+Linux arm64 with Node 26.13.1, Playwright 1.64.1 and the OS keychain off. All nine Chromium cases
+passed, including real BFF outage recovery. The three generated records bind the combined
+MemoriaViva and GitHub Chat sources. The updater evidence freshness gate passed.
+
+The final #4214 audit named the evidence button of each unused memory entry in English and German
+and removed two unused autonomy-mode messages from the base catalogs. The complete nine-case
+producer passed in 1.4 minutes on macOS arm64 with Node 26.13.1 and the OS keychain off, including
+real BFF outage recovery. The three producer records bind the revised catalogs and pass the
+freshness gate; the published captures are kept from the earlier Linux run.

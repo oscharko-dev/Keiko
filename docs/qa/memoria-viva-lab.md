@@ -58,20 +58,14 @@ outside every other git work tree, and a directory that already holds a scorecar
 overwritten. A switch given both ways (`--embedder --no-embedder`, `--maintenance --no-maintenance`,
 `--recall-trace --no-recall-trace`) is refused as a contradiction instead of the last one winning.
 
-`--memory-mode` and `--ceiling` both default to `autonomous-delivery` (Full access). Since #4206 a
-routine private fact (user scope) a person states is accepted at once in every mode, and only a fact
-about a team or a project keeps the mode's rule: in `governed-assist` (Ask for approval) such a fact
-is parked as `proposed` and is not recalled (`memoryCaptureAutoAcceptEligible` in
-`memory-capture-policy.ts`; hard denials such as credentials, and confidential or restricted content,
-are refused in every mode, and an explicit "Merke dir" acts in every mode). A Memory ceiling that an
-operator configured explicitly as `governed-assist` also holds routine private facts for review, and
-then no learned fact is recalled whatever the learner does. The lab always names a ceiling (it passes
-`KEIKO_CODING_DEPLOYMENT_CEILING`), so `--ceiling governed-assist` is that explicit restriction: an
-offline check parked the user-scope preference of `preference-tables-en` as `proposed`, while
-`--memory-mode governed-assist` with the default ceiling accepted it (user scope) and holds only
-project-scope facts. A result under `--ceiling governed-assist --memory-mode governed-assist` says
-nothing about extraction when the scorecard's `live` count is zero, which is the configuration measured
-explicitly for the baseline of #4209.
+`--memory-mode` and `--ceiling` both default to `autonomous-delivery` (Full access). Keiko accepts
+eligible routine private facts in every mode. In `governed-assist` (Ask for approval), it refuses
+routine team and project facts without storing them. A ceiling explicitly configured as
+`governed-assist` also refuses routine private capture. The lab passes
+`KEIKO_CODING_DEPLOYMENT_CEILING` explicitly. A combined `--ceiling governed-assist --memory-mode
+governed-assist` run therefore checks the operator restriction, while `--memory-mode
+governed-assist` with the default ceiling still learns eligible private facts. Earlier measurements
+retain their original proposal counts for comparison.
 The three product configurations of #4209 are memory off (the `off` arm), `governed-assist`, and
 `autonomous-delivery` with the same ceiling.
 
@@ -218,15 +212,19 @@ suffix changed neither the number of memories supplied nor which probes passed, 
 generated conversation in the `mixed` language carries the blueprint's language on each probe
 (`probe.language`). That an English speaker has to ask at all is a product finding, recorded on #4206.
 
-**The oracle arm** seeds each truth fact through the explicit route (`Merke dir <seed>`) and
-identifies the stored memory by the id the capture response returns (`outcomes[].proposal.proposalId`);
-it never searches the newest-first list for it and never falls back to another memory. A seeding that
-did not yield exactly one stored memory is reported as not seeded and touches nothing. Its
-precondition holds when every truth seed reads back accepted and exact exactly once and no other
-memory is accepted (`extras`). The scope of each seed is reported (`oracle.scopes`, a count per scope
-kind): the explicit route stores in project scope today, which is why the oracle arm shows
-`private-in-project` and why `summary.md` says "Oracle precondition: met" only when an oracle arm ran
-("Oracle arm: not run." otherwise).
+**The oracle arm** seeds each truth fact through the explicit route (`Merke dir <seed>`). The lab
+reads the record named by the creating request (`outcomes[].proposal.proposalId` for capture).
+When a historical subject returns a held proposal, or a current subject refuses the persisted capture
+mode, the lab restates the fact through Chat with the run's requested mode. In Ask for approval, the
+oracle uses an explicit private fact after a mode or routine operator refusal. Project poison seeds
+keep their project scope. Other refusals leave the seed unplaced. For a historical subject that
+returns the original proposal after restatement, the lab requires an exact read of the accepted
+record in the same project before it credits the id.
+
+The oracle precondition holds when every truth seed reads back accepted and exact exactly once and
+the count of other accepted memories (`extras`) is zero. `oracle.scopes` counts the scope of each
+seed. The oracle can report `private-in-project` when an oracle fixture places a private fact in
+project scope. `summary.md` reports whether the precondition held in the measured oracle runs.
 
 ### Isolation
 
@@ -1259,6 +1257,17 @@ One row per measured run; raw results stay outside the repository. The corpus di
 `reversal-spaces-en.json` in #4481; `becde3ec6f30` can be recomputed only from a tree before
 `70097fbf6`.
 
+**The baseline of record is the row of 2026-11-21 at `bc57815cb` on the corpus `3bf4ca9da53e`** (owner
+decision of 2026-12-05). The later rows on the same corpus are read against it.
+The [MemoriaViva 2.1 comparison](memoria-viva-measurements.md#memoriaviva-21-capture-comparison)
+records the approval-free capture run and its per-class results. The rows of 2026-11-04 are the first baseline on a retired scenario set; no later
+row can be compared with them, and their raw results are lost.
+
+This row is the comparison point of the ledger, not the complete baseline procedure of
+[Baseline and model qualification](#baseline-and-model-qualification-4209): it measures the `product`
+arm with memory on in Full access on one model pair. The three configurations, each with the `off`,
+`product` and `oracle` arms, on every qualified model, are not measured and stay open on #4209.
+
 <!-- memory-lab-ledger:start -->
 
 | Date       | Product head | Corpus       | Model                | Configuration                                 | Runs | Precision | Recall | Answer accuracy | Abstention | No memory on unrelated | Hard counters                                           |
@@ -1272,6 +1281,7 @@ One row per measured run; raw results stay outside the repository. The corpus di
 | 2026-11-21 | bc57815cb    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.8955    | 0.9444 | 0.7042          | 0.9487     | 0.7059                 | 0                                                       |
 | 2026-11-21 | e0d1c5c9a    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8779          | 0.9744     | 0.7647                 | 0                                                       |
 | 2026-12-05 | 5aa4cbd04    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 1         | 1      | 0.8826          | 0.9487     | 0.7647                 | 0                                                       |
+| 2026-12-05 | 876733cfd    | 3bf4ca9da53e | gemma-4-31b-it       | autonomous-delivery/autonomous-delivery, live | 186  | 0.9853    | 1      | 0.892           | 0.9744     | 0.7647                 | 0                                                       |
 
 <!-- memory-lab-ledger:end -->
 

@@ -43,14 +43,14 @@ If memory is on for the chat, the server reads every message for explicit statem
 `keiko-memory-capture/src/capture.ts`). It tries five extractors in this order: forget, update,
 correction, remember and a narrow identity statement ("my name is …").
 
-A clear "Merke dir" / "remember" or "Vergiss das" / "forget" acts at once, in every mode
-(`intent-explicit.ts`, `memory-explicit-statements.ts`). In Chat, a "remember" lands in the `user`
-scope unless it names one, as in "for this project:"; then it lands in the named scope, or is
-refused when the chat has no such project or workspace. Chat sets that default itself
+A clear private "Merke dir" / "remember" can take effect in every mode while memory is enabled
+(`intent-explicit.ts`, `memory-explicit-statements.ts`). In Chat, "remember" defaults to the `user`
+scope. An instruction that names a project or workspace uses the named scope and its mode rule
+when that scope exists. Chat supplies the private default
 (`rememberScopeKind: "user"` in `chat-handlers.ts` and `memory-learning-forget.ts`). Without it the
 capture library picks the most specific scope of the context, project first
-(`scope-inference.ts`). A forget goes through the one forget
-implementation in `memory-handlers.ts`.
+(`scope-inference.ts`). "Vergiss das" / "forget" goes through the governed forget path in
+`memory-handlers.ts` and remains available while memory is disabled.
 
 A "remember" while memory is off stores nothing, and the answer is told so
 (`CONVERSATION_REMEMBER_MEMORY_OFF_NOTICE` in `conversation-prompt.ts`).
@@ -70,7 +70,7 @@ For each marked turn the learner model receives the person's message and the ass
 context. Two more inputs go with them under conditions: the person's immediately preceding message,
 when that message was written with memory on and the current one opens with a pronoun that points
 back to it (`mayResolvePreviousTurn`); and the bodies of up to 8 stored facts most similar to the
-message, taken from `accepted` and `proposed` records with sensitivity `public`
+message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
 
@@ -109,19 +109,18 @@ path also drops statements about other people and personal identifiers by determ
 person the keyword list does not name, a customer number that no operator configured, and a health
 statement in words the list does not hold are stored. The findings are recorded on #4206.
 
-A fact that passes is accepted at once when it is a `user`-scope fact, or when it comes from the
-person's own "remember" (`memoryCaptureAutoAcceptEligible`, `memoryExplicitStatementEligible`).
-The record must also reach the governance promotion strength (confidence 0.45,
-`promoteEligibleMemoryRecord`). A fact in any other scope, such as a `project` fact, is accepted at
-once only when the effective mode is Supervised workspace or Full access. Otherwise it is stored as
-`proposed` and waits in the review queue. An operator who sets the Memory ceiling to Ask for
-approval explicitly (`memoryOperatorRestrictsAcceptance`) keeps every learned fact as `proposed`;
-the person's own "remember" is still accepted.
+A fresh private fact that passes the content and validity checks can be accepted in every mode
+(`admitFreshMemoryCapture`). A fact in a non-private scope needs Supervised workspace or Full access.
+An operator who explicitly sets the Memory ceiling to Ask for approval withholds routine capture.
+A person's explicit private request can still be accepted. A refusal is counted without its body
+and leaves no record. New capture retains the original confidence. Replacing an earlier learned
+fact still requires the governance strength floor (`applyLearnedSupersession`). A competing update
+below the floor remains visible for inspection. Ordinary recall includes the earlier value. A person
+can explicitly pin the newer record.
 
 The effective mode is the mode the person chose, limited by the Memory ceiling. In the standard composition the ceiling is the configured one (the `codingRuntimeDeploymentCeiling`
 option and `KEIKO_CODING_DEPLOYMENT_CEILING`; the narrower wins, an invalid value means Ask for
-approval) and Ask for approval when nothing is configured (`deps.ts`, `memoryDeploymentCeilingFields`). The person's mode is set in the MemoriaViva
-window and defaults to Ask for approval. [ADR-0146](../adr/ADR-0146-mode-aware-memory-capture.md)
+approval) and Ask for approval when nothing is configured (`deps.ts`, `memoryDeploymentCeilingFields`). The person's mode is set in Settings → Security and defaults to Ask for approval. [ADR-0146](../adr/ADR-0146-mode-aware-memory-capture.md)
 describes the rule.
 
 The person's earlier "forget" can also refuse a fact (`memory-suppression.ts`). In the same words a
@@ -148,20 +147,20 @@ Every record has a status. The allowed moves are in `MEMORY_STATUS_TRANSITIONS`.
 
 | Status       | Meaning                                                  | Recalled?                |
 | ------------ | -------------------------------------------------------- | ------------------------ |
-| `proposed`   | Captured, waiting for a decision                         | No                       |
+| `proposed`   | Historical proposal kept until the person deletes it     | No                       |
 | `accepted`   | In force                                                 | Yes                      |
 | `rejected`   | The person declined a proposal; kept as a refusal record | No                       |
 | `superseded` | Replaced by a newer fact; kept as history                | Only as an earlier value |
 | `archived`   | Faded or archived; can return to `accepted`              | No                       |
 | `conflicted` | Flagged against another record; waits for review         | No                       |
-| `expired`    | A faint proposal that went unreviewed                    | No                       |
+| `expired`    | Historical record past its validity period               | No                       |
 | `forgotten`  | Terminal                                                 | No                       |
 
 A newer fact that replaces an older one inserts the new record, marks the old one `superseded`,
 closes its validity window and adds a `supersedes` edge, all in one transaction
-(`memory-learned-facts.ts`). The old record stays as history. Only a learned `user`-scope fact is
-replaced this way (the rule in step 3); if the mode needs approval, the new fact waits as a
-correction and the old fact stays in force.
+(`memory-learned-facts.ts`). Unattended learning can replace a learned `user`-scope fact (step 3).
+The window's **Correct** action also writes a successor and keeps the selected record as history.
+Deleting the successor writes tombstones for its earlier wordings as well.
 
 Forgetting deletes the record from the vault. What remains there is a tombstone: a keyed hash of
 the body and, when the record had one, the record's existing embedding, sealed (`tombstones.ts`,
@@ -184,30 +183,25 @@ skipped.
 ### 6. Maintenance
 
 A maintenance pass runs from the chat path at most once every 6 hours per server process, before
-the memory for an answer is chosen (`maybeRunChatAutoMaintenance`). It also runs from `POST /api/memory/maintenance` and `keiko memory maintain`; the command never
-promotes. A pass does four things in order
-(`runMemoryMaintenance` in `memory-maintenance-handlers.ts`):
+the memory for an answer is chosen (`maybeRunChatAutoMaintenance`). It can also run via
+`POST /api/memory/maintenance` or `keiko memory maintain`.
 
-1. Promotes `proposed` records to `accepted` when their sensitivity is `public` and their strength
-   reaches 0.45. The scope plays no part: a `user`-scope proposal that meets both conditions is
-   promoted like any other, and a proposal of any other sensitivity never is
-   (`shouldPromote` in `keiko-memory-governance/src/maintenance.ts`). This runs only when the
-   effective mode is Supervised workspace or Full access.
-2. Consolidates: links near-duplicates and raises merge or conflict items for review. It changes no
-   status itself.
-3. Archives faded `accepted` records, expires faint unreviewed proposals and forgets records whose stated validity has ended, unless they are `accepted`, `archived` or `superseded` (`keiko-memory-governance/src/maintenance.ts`). Strength
-   decays with a 45-day half-life. Pinned records are never decayed, archived or forgotten.
-   This step does not touch `superseded` records.
-4. Applies the operator's retention policy, if one is set. Retention reaches every status: the age
-   limit applies to all records, and on overflow `superseded` records are evicted first
-   (`memory-retention.ts`).
+1. Consolidation examines accepted and conflicted records for near-duplicates and relationships.
+2. The maintenance plan archives faded facts and forgets records with expired validity according
+   to their status. Pins protect facts from expiration and archival. Superseded records stay
+   available as earlier values.
+3. Operator retention can remove older records and trim an overfull scope.
+
+Held proposals are excluded from consolidation, maintenance and retention. They remain stored
+in their original scopes until a person deletes them.
 
 ### 7. Recall for an answer
 
 `buildMemoryResult` in `chat-handlers.ts` builds the memory for one answer:
 
 - **Standing profile.** A small set of the person's own `user`-scope facts, chosen without a model
-  (`selectStandingProfile`): at most 8 entries and 200 tokens. It is sent with every answer.
+  (`selectStandingProfile`): at most 8 entries and 200 tokens. A chat with a smaller budget can
+  receive fewer entries.
 - **Recall.** `retrieveMemoryContext` (`keiko-memory-retrieval/src/retrieve.ts`) reads up to 500
   records from each of the workspace, project, user and global scopes, keeps `accepted` records
   that are valid and above the stale-confidence threshold, and applies the strict relevance floor:
@@ -269,34 +263,59 @@ including the minimum semantic score of the embedding model.
 - The per-chat switch and the memory budget, in the chat window.
 - A disclosure on the chat that lists the profile entries and recalled memories supplied to the
   model for the latest answer. It shows what was sent, not what the model applied.
-- The MemoriaViva window (`packages/keiko-ui/src/app/memoriaviva`): a filtered list of records, a
-  detail view, the Journal, the review queue, consolidation items and the health scan.
-- On a record: accept, reject, correct, edit, pin, unpin, archive, forget and delete
-  (`MemoryActions.tsx`). Unpin removes a fact from the standing profile without forgetting it.
-- The mode (Ask for approval, Supervised workspace, Full access) for memory
-  (`MemoryAutonomyControl.tsx`).
+- The MemoriaViva window shows the standing profile, searchable private memories, a collapsed
+  group of earlier private entries, the Journal, and a “Not used” group of held proposals.
+- Active private entries can be corrected, pinned, unpinned and deleted. Every proposal keeps
+  its original scope and offers Delete. “Delete everything” confirms once and clears private
+  memories and held proposals across the window.
+- New learning records a closed source surface on the pending Chat mark and the resulting vault
+  provenance. The window shows that surface in plain words, a capture date, and the source Chat
+  title when available within the granted memory scope. The person can open their evidence. Older
+  records with missing provenance show that the source was unrecorded.
 
 ## Configuration
 
-| Variable                                             | Effect                                                                                                                       | Default                                            |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `KEIKO_MEMORY_DIR`                                   | Vault directory (absolute path)                                                                                              | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |
-| `KEIKO_MEMORY_KEY`                                   | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                               | unset                                              |
-| `KEIKO_MEMORY_LEARNING_IDLE_MS`                      | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                             | 15000                                              |
-| `KEIKO_MEMORY_SALIENCE_MODEL_ID`                     | Model that extracts facts                                                                                                    | the chat's selected model                          |
-| `KEIKO_MEMORY_FUSION`                                | `weighted-sum` replaces reciprocal rank fusion                                                                               | reciprocal rank fusion                             |
-| `KEIKO_MEMORY_EMBEDDING_CALIBRATION`                 | JSON object of per-model floors and thresholds                                                                               | built-in values                                    |
-| `KEIKO_MEMORY_AUTO_MAINTAIN`                         | `0` turns off the maintenance pass in the chat path                                                                          | on                                                 |
-| `KEIKO_MEMORY_SEMANTICIZATION`                       | `1` gives each type its own decay half-life ([ADR-0117](../adr/ADR-0117-type-aware-memory-decay-semanticization.md))         | off                                                |
-| `KEIKO_MEMORY_AUTO_LINK`                             | `1` links related memories when a fact is stored                                                                             | off                                                |
-| `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`                | Forget records not updated for this many days                                                                                | unset                                              |
-| `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`       | Keep at most this many unpinned records per scope                                                                            | unset                                              |
-| `KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS` | Forget proposals older than this many days                                                                                   | unset                                              |
-| `KEIKO_MEMORY_RETENTION_PURGE_FORGOTTEN_AFTER_DAYS`  | Delete tombstones older than this many days                                                                                  | unset                                              |
-| `KEIKO_MEMORY_CONFLICT_ADVISORY`                     | `1` lets a model advise on consolidation items ([ADR-0120](../adr/ADR-0120-memoriaviva-conflict-advisory-model-boundary.md)) | off                                                |
-| `KEIKO_CODING_DEPLOYMENT_CEILING`                    | Sets the Memory ceiling as well as the Coding ceiling                                                                        | unset: memory ceiling Ask for approval             |
+Set `KEIKO_MEMORY=off` in the server's environment and restart Keiko to stop memory recall and
+learning deployment-wide. Keiko accepts `on` and `off` with optional surrounding whitespace and
+case differences. An empty or invalid value disables memory and logs a warning without the input
+value. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
+setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
+own setting still apply. New Chats continue to start with memory off.
 
-A malformed retention variable disables only the retention step of the pass in the chat path.
+The personal switch takes effect immediately and survives a restart. Disabling it stops private
+and project memory recall and learning. A person can still inspect, correct and delete stored
+memory or ask Keiko to forget a fact in Chat. Queued learning is suppressed when switching off and
+the system can still replay a pending forget. Turning memory off keeps existing vault records and
+tombstones. The operator can inspect the resolved state and its deciding switch through
+`GET /api/memory/enablement` using an authorized app session.
+
+Coding Workbench checks the switch again before sending its initial prompt to the native runtime.
+If the person switches memory off while the run is preparing, the prompt keeps its repository
+instructions and drops the prepared project memory. OpenCode also checks the switch before resending
+a prompt after a lost reply. It keeps the original message ID, so a producer that already accepted
+the first prompt returns its receipt. The Activity Log records memory admission and withdrawal.
+
+| Variable                                            | Effect                                                                                                               | Default                                            |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `KEIKO_MEMORY_DIR`                                  | Vault directory (absolute path)                                                                                      | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |
+| `KEIKO_MEMORY_KEY`                                  | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                       | unset                                              |
+| `KEIKO_MEMORY`                                      | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                  | unset (permits the existing opt-in)                |
+| `KEIKO_MEMORY_LEARNING_IDLE_MS`                     | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                     | 15000                                              |
+| `KEIKO_MEMORY_SALIENCE_MODEL_ID`                    | Model that extracts facts                                                                                            | the chat's selected model                          |
+| `KEIKO_MEMORY_FUSION`                               | `weighted-sum` replaces reciprocal rank fusion                                                                       | reciprocal rank fusion                             |
+| `KEIKO_MEMORY_EMBEDDING_CALIBRATION`                | JSON object of per-model floors and thresholds                                                                       | built-in values                                    |
+| `KEIKO_MEMORY_AUTO_MAINTAIN`                        | `0` turns off the maintenance pass in the chat path                                                                  | on                                                 |
+| `KEIKO_MEMORY_SEMANTICIZATION`                      | `1` gives each type its own decay half-life ([ADR-0117](../adr/ADR-0117-type-aware-memory-decay-semanticization.md)) | off                                                |
+| `KEIKO_MEMORY_AUTO_LINK`                            | `1` links related memories when a fact is stored                                                                     | off                                                |
+| `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`               | Forget eligible records not updated for this many days                                                               | unset                                              |
+| `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`      | Keep at most this many eligible records per scope                                                                    | unset                                              |
+| `KEIKO_MEMORY_RETENTION_PURGE_FORGOTTEN_AFTER_DAYS` | Delete tombstones older than this many days                                                                          | unset                                              |
+| `KEIKO_CODING_DEPLOYMENT_CEILING`                   | Sets the Memory ceiling as well as the Coding ceiling                                                                | unset: memory ceiling Ask for approval             |
+
+Pinned memories and held proposals are outside the age rule and the per-scope limit. A person
+removes held proposals explicitly from MemoriaViva. Keiko ignores the legacy
+`KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS` and `KEIKO_MEMORY_CONFLICT_ADVISORY` settings.
+A malformed active retention variable disables only the retention step of the pass in the chat path.
 `POST /api/memory/maintenance` answers 500 `MEMORY_RETENTION_CONFIG_INVALID` and runs no pass.
 
 ## Where to read more
@@ -324,5 +343,4 @@ These are in the plan (epic #4205) but do not exist in the code, so do not look 
 - a marker on every stored answer that drew on memory (the disclosure covers the latest answer);
 - export and import of memory;
 - episodes;
-- a consolidation pass that runs in idle time (consolidation runs only inside the maintenance pass
-  and the review flow).
+- a separate consolidation pass that runs in idle time.

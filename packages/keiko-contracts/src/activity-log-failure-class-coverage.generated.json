@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 429,
-  "completeClassCount": 429,
+  "supportedClassCount": 430,
+  "completeClassCount": 430,
   "completeness": "complete",
   "classes": [
     {
@@ -46584,6 +46584,132 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "memory-switch",
+      "requirementContract": "memory-switch",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": [
+          "memory.recall.withdrawn",
+          "memory.switch.operator.resolved",
+          "memory.switch.person.changed"
+        ],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "memory.recall.withdrawn",
+          "mode": "none"
+        },
+        {
+          "op": "memory.switch.operator.resolved",
+          "mode": "none"
+        },
+        {
+          "op": "memory.switch.person.changed",
+          "mode": "none"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": [
+        "memory.recall.withdrawn",
+        "memory.switch.operator.resolved",
+        "memory.switch.person.changed"
+      ],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "memory.recall.withdrawn",
+          "owner": "keiko-server",
+          "category": "memory",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["memory.recall.withdrawn.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "memory.switch.operator.resolved",
+          "owner": "keiko-server",
+          "category": "memory",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["memory.switch.operator.resolved.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "memory.switch.person.changed",
+          "owner": "keiko-server",
+          "category": "memory",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "current",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "previous",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["memory.switch.person.changed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "memory-vault-corruption",
       "requirementContract": "memory-vault-corruption",
       "productSurfaces": ["keiko-memory-vault"],
@@ -46965,6 +47091,24 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "listDecodedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "metadataMatchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "profileDecodedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "selectedCount",

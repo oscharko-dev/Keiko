@@ -348,6 +348,12 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { createBffMemoryVault } from "./memory-handlers.js";
 import {
+  memoryEffectivelyEnabled,
+  resolveMemoryOperatorSwitch,
+  type MemoryOperatorSwitchDependency,
+} from "./memory-enablement.js";
+import { logMemoryOperatorSwitchResolved } from "./memory-enablement-log.js";
+import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
 } from "./memory-audit-handler.js";
@@ -356,10 +362,6 @@ import {
   createEditorLocalHistoryStore,
   type EditorLocalHistoryStore,
 } from "./editor/localHistory/localHistoryStore.js";
-import {
-  createConsolidationJobRegistry,
-  type ConsolidationJobRegistry,
-} from "./memory-consolidation-registry.js";
 import {
   createRelationshipStorePort,
   type RelationshipHandlerDeps,
@@ -431,6 +433,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   resolveGroundingLimits,
   type GroundingLimits,
+  type MemoryOperatorSwitchState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EditorLanguageRouteOptions } from "./editor/languageRoutes.js";
 import type { DapDebugRouteService } from "./editor/dap/dapDebugRoutes.js";
@@ -907,7 +910,8 @@ interface AgentAuthorityRegistryDependency {
   readonly agentAuthorityRegistry?: EditorAgentAuthorityRegistry | undefined;
 }
 
-export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
+export interface UiHandlerDeps
+  extends AgentAuthorityRegistryDependency, MemoryOperatorSwitchDependency {
   /** Revalidates the held native Jira call; secrets remain in credential custody. */
   readonly codingJiraInputContext?: import("./coding-runtime/codingJiraHumanInput.js").CodingJiraCurrentInputResolver;
 
@@ -1268,7 +1272,6 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   readonly qualityIntelligenceReviewPrincipal?:
     QualityIntelligenceReviewPrincipalResolver | undefined;
   // Issue #208 — explicit, bounded in-memory consolidation job registry for MemoriaViva polling.
-  readonly consolidationJobs?: ConsolidationJobRegistry | undefined;
   readonly gitChangeSnapshotService?: GitChangeSnapshotService | undefined;
   // #3399: the durable recordStatus/readStatus bridge over the shared node evidence store
   // (createPrDescriptionReceiptStatusBridge), so the PR-description application service persists
@@ -5030,6 +5033,7 @@ interface UiHandlerDepsAssemblyArgs {
   readonly bootstrapCorrelationId: string;
   /** #4098: the Chat content policy resolved once from the deployment environment. */
   readonly contentPolicy: ResolvedContentRedactionPolicy;
+  readonly memoryOperatorSwitch: MemoryOperatorSwitchState;
   /** The one native session continuity service the runtime host and the orchestrator share. */
   readonly codingSessionContinuity: CodingSessionContinuity;
   /** The one MCP relay the runtime host binds and the relay route serves (#3903 AC3). */
@@ -5875,6 +5879,12 @@ function createUiCodingRuntimeProjectMemory(
     vault: memoryVault,
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
+    isEnabled: () =>
+      memoryEffectivelyEnabled({
+        memoryOperatorSwitch: args.memoryOperatorSwitch,
+        store: args.bundle.uiStore,
+        diagnostics: args.options.diagnostics,
+      }),
   });
 }
 
@@ -6219,6 +6229,7 @@ type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
     | "preferredProjectPath"
     | "conversationAttachmentStore"
     | "contentRedaction"
+    | "memoryOperatorSwitch"
   >;
 
 function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerDeps {
@@ -6230,6 +6241,7 @@ function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerD
     egress: args.egress,
     redactor: args.contentRedactor,
     contentRedaction: args.contentPolicy.policy,
+    memoryOperatorSwitch: args.memoryOperatorSwitch,
     diagnostics: args.options.diagnostics,
     activityLog: args.options.activityLog ?? processServerLogSink(),
     store: args.bundle.uiStore,
@@ -6325,7 +6337,6 @@ type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
     | "contextProfile"
     | "contextProfileForModel"
     | "workspaceIndexForRoot"
-    | "consolidationJobs"
   >;
 
 function buildIntegrationUiHandlerDeps(
@@ -6373,7 +6384,6 @@ function buildIntegrationUiHandlerDeps(
       diagnostics: args.options.diagnostics,
       securityLogSink: processServerLogSink(),
     }),
-    consolidationJobs: createConsolidationJobRegistry({ evidenceStore: args.evidenceStore }),
   };
 }
 
@@ -7597,6 +7607,29 @@ function buildRedactionProjections(
   };
 }
 
+function startupMemorySwitch(
+  options: BuildHandlerDepsOptions,
+  correlationId: string,
+): MemoryOperatorSwitchState {
+  const state = resolveMemoryOperatorSwitch(options.env.KEIKO_MEMORY);
+  logMemoryOperatorSwitchResolved(
+    options.activityLog ?? processServerLogSink(),
+    state,
+    correlationId,
+  );
+  return state;
+}
+
+function codingWorkbenchEvidenceStoreOf(
+  options: BuildHandlerDepsOptions,
+  resolvedEvidenceDir: string,
+): EvidenceStore {
+  return (
+    options.codingWorkbenchEvidenceStore ??
+    createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench"))
+  );
+}
+
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
   const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
@@ -7632,9 +7665,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     runtimeConfig,
     egress,
     evidenceStore,
-    codingWorkbenchEvidenceStore:
-      options.codingWorkbenchEvidenceStore ??
-      createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench")),
+    codingWorkbenchEvidenceStore: codingWorkbenchEvidenceStoreOf(options, resolvedEvidenceDir),
     redactString: projections.redactString,
     liveRedactor: projections.liveRedactor,
     contentRedactor: projections.contentRedactor,
@@ -7643,6 +7674,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     contextProfileForModel: buildContextProfileResolver(() => runtimeConfig.current()),
     bootstrapCorrelationId,
     contentPolicy: projections.contentPolicy,
+    memoryOperatorSwitch: startupMemorySwitch(options, bootstrapCorrelationId),
     codingSessionContinuity: buildCodingSessionContinuity(options, resolvedUiDbPath, bundle),
     ...createProcessCredentialRelays(),
   });

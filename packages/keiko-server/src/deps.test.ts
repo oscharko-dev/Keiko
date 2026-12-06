@@ -2665,7 +2665,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
   it("seeds memory audit transition state before the first post-restart mutation (#3189)", () => {
     const memoryDir = tmp("memory-audit-restart-");
     const evidenceDir = tmp("memory-audit-restart-evidence-");
-    const fixture = memoryAuditFixture();
+    const fixture: MemoryRecord = { ...memoryAuditFixture(), status: "accepted" };
     const activityLog = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink: activityLog, level: "info" }));
     const first = buildUiHandlerDeps({
@@ -2694,7 +2694,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       vault.updateMemory(fixture.id, { tags: ["metadata-change"] }, fixture.updatedAt + 2);
 
       expect(memoryAuditEvents(restarted).map((event) => event.kind)).toEqual([
-        "memory:proposed",
+        "memory:accepted",
         "memory:archived",
         "memory:updated",
       ]);

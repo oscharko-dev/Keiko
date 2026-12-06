@@ -64,6 +64,13 @@ import {
   type ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { initializeConfiguredConversationReadiness } from "./gateway-readiness.js";
+import {
+  canonicalChatTurnGroundingScopeIdentity,
+  canonicalChatTurnIdentityContent,
+  type CanonicalChatTurnMemorySemantics,
+} from "./chat-turn-identity.js";
+import { LOCAL_CONVERSATION_MEMORY_USER_ID } from "./memory-conversation-context.js";
+import { rewindSchemaFixture } from "./store/legacySchemaTestFixture.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const CHAT_MODEL = "example-chat-model";
@@ -418,6 +425,72 @@ async function restartWithDeps(handlerDeps: UiHandlerDeps): Promise<void> {
     });
   });
   await startServer(handlerDeps);
+}
+
+const LEGACY_TURN_ID = "completed-legacy-turn";
+const LEGACY_TURN_CONTENT = "Repeat this completed turn only once.";
+
+function seedCompletedLegacyTurn(
+  path: string,
+  version: 91 | 92,
+): { chatId: string; messageIds: readonly string[] } {
+  const db = new DatabaseSync(path);
+  try {
+    runMigrations(db);
+    const fixture = buildUiStoreOverDatabase(db);
+    fixture.createProject(projectDir, "Legacy store fixture");
+    const chat = fixture.createChat(projectDir, "Before the memory upgrade", CHAT_MODEL);
+    const legacyScope: CanonicalChatTurnMemorySemantics["context"] = {
+      userId: LOCAL_CONVERSATION_MEMORY_USER_ID,
+      workspaceId: projectDir as CanonicalChatTurnMemorySemantics["context"]["workspaceId"],
+      projectId: projectDir as CanonicalChatTurnMemorySemantics["context"]["projectId"],
+      conversationId: chat.id as CanonicalChatTurnMemorySemantics["context"]["conversationId"],
+    };
+    // Both legacy versions included the four scope coordinates and had no source surface.
+    const identityContent = canonicalChatTurnIdentityContent({
+      routeKind: "plain",
+      content: LEGACY_TURN_CONTENT,
+      modelId: CHAT_MODEL,
+      groundingScopeIdentity: canonicalChatTurnGroundingScopeIdentity(chat),
+      memory: { enabled: false, context: legacyScope },
+      documentContext: [],
+      attachments: [],
+      discussionMode: null,
+    });
+    const message = {
+      chatId: chat.id,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    const admitted = fixture.admitChatTurn(
+      LEGACY_TURN_ID,
+      {
+        ...message,
+        content: LEGACY_TURN_CONTENT,
+        role: "user",
+        timestamp: 100,
+      },
+      { identityContent },
+    );
+    if (admitted.kind !== "admitted") throw new Error("Unable to seed the legacy turn");
+    const assistant = fixture.createTurnAssistant(admitted.userMessage.id, {
+      ...message,
+      role: "assistant",
+      content: "The original answer.",
+      timestamp: 101,
+    });
+    expect(
+      fixture.completeChatTurn(chat.id, LEGACY_TURN_ID, identityContent, assistant.id).kind,
+    ).toBe("completed");
+    rewindSchemaFixture(db, version);
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: version });
+    return { chatId: chat.id, messageIds: [admitted.userMessage.id, assistant.id] };
+  } finally {
+    db.close();
+  }
 }
 
 function legacyProjectStore(older: string): UiStore {
@@ -1513,6 +1586,47 @@ describe("desktop chat routes", () => {
     expect(seenRequests).toHaveLength(1);
     expect(store.listMessages(created.chat.id)).toHaveLength(2);
   });
+
+  it.each([91, 92] as const)(
+    "replays a completed V%s memory turn after migration without reaching the provider",
+    async (version) => {
+      const path = join(tmp, `v${String(version)}-replay.sqlite`);
+      const legacy = seedCompletedLegacyTurn(path, version);
+      const upgraded = new DatabaseSync(path);
+      runMigrations(upgraded);
+      const upgradedStore = buildUiStoreOverDatabase(upgraded);
+      const previous = store;
+      store = upgradedStore;
+      previous.close();
+      const provider = vi.fn((): never => {
+        throw new Error("Legacy replay reached the provider");
+      });
+      await restartWithDeps(
+        deps(fakeModel("Unexpected new answer"), { modelPortFactory: provider }),
+      );
+
+      const reply = await fetch(`${base()}/api/desktop/chat`, {
+        method: "POST",
+        headers: POST_JSON_HEADERS,
+        body: JSON.stringify({
+          chatId: legacy.chatId,
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: LEGACY_TURN_CONTENT,
+          clientTurnId: LEGACY_TURN_ID,
+          memory: { enabled: false, context: {} },
+        }),
+      });
+      const body = (await reply.json()) as {
+        messages?: readonly { id: string; content: string }[];
+      };
+      expect(reply.status).toBe(200);
+      expect(body.messages?.map(({ id }) => id)).toEqual(legacy.messageIds);
+      expect(body.messages?.[1]?.content).toBe("The original answer.");
+      expect(store.listMessages(legacy.chatId)).toHaveLength(2);
+      expect(provider).not.toHaveBeenCalled();
+    },
+  );
 
   it("replays a completed canonical turn without a second model call or message pair", async () => {
     const createRes = await fetch(`${base()}/api/desktop/chats`, {
@@ -2876,11 +2990,10 @@ describe("desktop chat routes", () => {
     memoryVault.close();
   });
 
-  it("holds an ambient identity statement for review under an operator restriction", async () => {
+  it("refuses identity capture under an operator restriction without offering an action to approve", async () => {
     const memoryDir = join(tmp, "memory-vault-ambient-identity-restricted");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
-    // #4206: only an operator restriction still holds a private fact for review.
     await restartWithDeps(
       deps(scriptedIdentityRecallModel(), {
         memoryVault,
@@ -2911,21 +3024,11 @@ describe("desktop chat routes", () => {
     const body = (await sendRes.json()) as {
       memory?: { actions: { kind: string; proposalId?: string; status?: string }[] };
     };
-    expect(body.memory?.actions[0]).toMatchObject({ kind: "candidate", status: "proposed" });
-    const proposalId = body.memory?.actions[0]?.proposalId;
-    if (proposalId === undefined) throw new Error("expected a proposal id");
-    expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("proposed");
-
-    const acceptRes = await fetch(
-      `${base()}/api/memory/proposals/${encodeURIComponent(proposalId)}/accept`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-        body: "{}",
-      },
-    );
-    expect(acceptRes.status).toBe(200);
-    expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("accepted");
+    expect(body.memory?.actions).toContainEqual({
+      kind: "rejected",
+      reason: "operator-restriction",
+    });
+    expect(memoryVault.listMemoryScopes()).toEqual([]);
     memoryVault.close();
   });
 
@@ -3077,7 +3180,12 @@ describe("desktop chat routes", () => {
       mkdirSync(memoryDir);
       const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
       insertAcceptedMemory(memoryVault, "Use pnpm instead of npm for installs.");
-      await restartWithDeps(deps(fakeModel("forged memory response"), { memoryVault }));
+      await restartWithDeps(
+        deps(fakeModel("forged memory response"), {
+          memoryVault,
+          memoryDeploymentCeiling: "supervised-coding",
+        }),
+      );
 
       const createRes = await fetch(`${base()}/api/desktop/chats`, {
         method: "POST",
@@ -3097,6 +3205,7 @@ describe("desktop chat routes", () => {
           content: `${statement}: we deploy after the green CI run`,
           memory: {
             enabled: true,
+            mode: "supervised-coding",
             context: {
               userId: "forged-user",
               workspaceId: "/tmp/forged-workspace",
@@ -3111,12 +3220,12 @@ describe("desktop chat routes", () => {
       const body = (await sendRes.json()) as {
         memory?: { actions: { kind: string; proposalId?: string }[] };
       };
-      const proposalId = body.memory?.actions[0]?.proposalId;
-      expect(proposalId).toBeDefined();
-      if (proposalId !== undefined) {
-        const proposal = memoryVault.getMemory(proposalId as MemoryId);
-        expect(proposal?.scope).toEqual({ kind: "project", projectId: projectDir });
-      }
+      const id = body.memory?.actions[0]?.proposalId;
+      if (id === undefined) throw new Error("Project capture did not return a record ID");
+      expect(memoryVault.getMemory(id as MemoryId)).toMatchObject({
+        status: "accepted",
+        scope: { kind: "project", projectId: projectDir },
+      });
       memoryVault.close();
     },
   );

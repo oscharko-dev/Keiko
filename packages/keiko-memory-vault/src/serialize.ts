@@ -32,6 +32,7 @@ import type {
   WorkflowRunId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { MEMORY_LEARNING_SURFACES } from "@oscharko-dev/keiko-contracts/memory";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import { MemoryStorageError } from "./errors.js";
 import type { MemoryContentCipher } from "./cipher.js";
@@ -89,6 +90,7 @@ export interface MemoryRow {
   readonly stale_reason: string | null;
   readonly tags_json: string;
   readonly source_kind: string;
+  readonly source_surface: string | null;
   readonly source_conversation_id: string | null;
   readonly source_workflow_run_id: string | null;
   readonly source_evidence_manifest_id: string | null;
@@ -144,12 +146,33 @@ function parsedSourceMessageIds(json: string | null): readonly string[] | undefi
   return parsed as string[];
 }
 
+function storedSourceSurface(value: string): NonNullable<MemoryProvenance["sourceSurface"]> {
+  const surface = MEMORY_LEARNING_SURFACES.find((known) => known === value);
+  if (surface === undefined) {
+    throw new MemoryStorageError(
+      "schema-mismatch",
+      "Stored memory source surface is not recognized.",
+    );
+  }
+  return surface;
+}
+
+function modelFromRow(row: MemoryRow): MemoryProvenance["modelIdentity"] {
+  if (row.model_provider === null || row.model_id === null) return undefined;
+  return {
+    provider: row.model_provider,
+    modelId: row.model_id,
+    ...(row.model_revision === null ? {} : { modelRevision: row.model_revision }),
+  };
+}
+
 function buildProvenanceFromRow(row: MemoryRow): MemoryProvenance {
   const base: {
     sourceKind: MemorySourceKind;
     capturedAt: number;
     confidence: number;
     sensitivity: MemorySensitivity;
+    sourceSurface?: NonNullable<MemoryProvenance["sourceSurface"]>;
     sourceConversationId?: ConversationId;
     sourceWorkflowRunId?: WorkflowRunId;
     sourceEvidenceManifestId?: EvidenceManifestId;
@@ -163,6 +186,7 @@ function buildProvenanceFromRow(row: MemoryRow): MemoryProvenance {
     confidence: row.confidence,
     sensitivity: row.sensitivity as MemorySensitivity,
   };
+  if (row.source_surface !== null) base.sourceSurface = storedSourceSurface(row.source_surface);
   if (row.source_conversation_id !== null) {
     base.sourceConversationId = row.source_conversation_id as ConversationId;
   }
@@ -178,14 +202,8 @@ function buildProvenanceFromRow(row: MemoryRow): MemoryProvenance {
   if (row.evidence_span !== null) base.evidenceSpan = row.evidence_span;
   const sourceMessageIds = parsedSourceMessageIds(row.source_message_ids_json);
   if (sourceMessageIds !== undefined) base.sourceMessageIds = sourceMessageIds;
-  if (row.model_provider !== null && row.model_id !== null) {
-    const identity: { provider: string; modelId: string; modelRevision?: string } = {
-      provider: row.model_provider,
-      modelId: row.model_id,
-    };
-    if (row.model_revision !== null) identity.modelRevision = row.model_revision;
-    base.modelIdentity = identity;
-  }
+  const model = modelFromRow(row);
+  if (model !== undefined) base.modelIdentity = model;
   return base;
 }
 
@@ -277,6 +295,7 @@ type ProvenanceRowFields = Pick<
   | "sensitivity"
   | "confidence"
   | "source_kind"
+  | "source_surface"
   | "source_conversation_id"
   | "source_workflow_run_id"
   | "source_evidence_manifest_id"
@@ -309,6 +328,7 @@ function provenanceFieldsToRow(prov: MemoryRecord["provenance"]): ProvenanceRowF
     sensitivity: prov.sensitivity,
     confidence: prov.confidence,
     source_kind: prov.sourceKind,
+    source_surface: prov.sourceSurface ?? null,
     source_conversation_id: prov.sourceConversationId ?? null,
     source_workflow_run_id: prov.sourceWorkflowRunId ?? null,
     source_evidence_manifest_id: prov.sourceEvidenceManifestId ?? null,

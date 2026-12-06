@@ -10,12 +10,12 @@ import {
   parseClientTurnId,
   parseMemoryRequest,
   logChatRejection,
-  memoryOffRememberNoticeFor,
   rememberRequestRefusedIn,
   runPostCommitCanonicalTurnMemorySideEffects,
   type CanonicalTurnMemoryRequest,
   type ParsedConversationMemoryRequest,
 } from "./chat-handlers.js";
+import { memoryOffRememberNoticeFor, withMemoryPromptAdmission } from "./memory-turn-enablement.js";
 import {
   chatToolTurnCancellationSignal,
   createChatToolTurn,
@@ -3618,9 +3618,10 @@ async function runAdmittedGroundedAsk(
     if (staleReadiness !== undefined) {
       return settleGroundedChatTurn(memoryPrepared, deps, staleReadiness);
     }
+    const guarded = withMemoryPromptAdmission(deps, memoryPrepared.memory?.result);
     const result = await dispatchPreparedGroundedAsk(
       memoryPrepared,
-      { ...deps, groundedMemoryContextAvailable: hasAnswerOnlyContext(memoryPrepared) },
+      { ...guarded, groundedMemoryContextAvailable: hasAnswerOnlyContext(memoryPrepared) },
       runner,
       multiSource,
       hybrid,
@@ -3854,7 +3855,7 @@ function runGroundedPostCommitMemorySideEffects(
   if (prepared.memoryContext === undefined) return;
   runPostCommitCanonicalTurnMemorySideEffects(
     deps,
-    groundedCanonicalMemoryRequest(prepared, answer.content),
+    groundedCanonicalMemoryRequest(prepared, answer),
     prepared.memoryContext,
     answer.memory,
     answer.content,
@@ -3968,17 +3969,18 @@ function recordGroundedMemoryFailure(
 
 function groundedCanonicalMemoryRequest(
   prepared: PreparedGroundedAsk,
-  assistantContent: string,
+  answer: GroundedAnswer,
 ): CanonicalTurnMemoryRequest {
   return {
     chatId: prepared.chat.id,
     projectPath: prepared.chat.projectPath,
     messages: [
       { role: "user", content: groundedSpokenContent(prepared) },
-      { role: "assistant", content: assistantContent },
+      { role: "assistant", content: answer.content },
     ],
     modelId: prepared.input.modelId,
     memory: prepared.input.memory,
+    groundingKind: answer.groundingKind,
     ...(prepared.userMessage === undefined ? {} : { sourceMessageId: prepared.userMessage.id }),
     ...(prepared.input.clientTurnId === undefined
       ? {}
@@ -4007,7 +4009,7 @@ async function attachGroundedMemory(
       deps,
       groundedCanonicalMemoryRequest(
         { ...prepared, chat, input: { ...prepared.input, memory: memoryRequest } },
-        result.body.content,
+        result.body,
       ),
       memoryPreparation.context,
       {

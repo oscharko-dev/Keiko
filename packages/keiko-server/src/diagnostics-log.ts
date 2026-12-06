@@ -873,7 +873,6 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "grounded-memory-enrichment-failed",
   "grounded-context-pack-validation-failed",
   "grounded-turn-completion-conflicted",
-  "advisory-phase-summary",
   "salience-extraction-diagnostic",
   "salience-capture-dropped-queue-full",
   "salience-capture-summary",

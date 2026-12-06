@@ -103,6 +103,9 @@ function statementScope(scopes: readonly MemoryScope[]): MemoryScope | undefined
 // before (#4206). Bookkeeping refusals, such as an empty or over-long text, an ambiguous target or
 // an unresolvable scope, decide nothing about what Keiko keeps and would bury the refusals that do.
 const JOURNALED_REFUSAL_REASONS: ReadonlySet<RejectionReason> = new Set<RejectionReason>([
+  "operator-restriction",
+  "mode-restriction",
+  "unattested-recap",
   "credential-shape",
   "private-credential-path",
   "provider-base-url",

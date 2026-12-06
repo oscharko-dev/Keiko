@@ -1,4 +1,5 @@
 import { createInMemoryUiStore } from "../store/index.js";
+import { deferred } from "../_support.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import {
   createCodingSessionContinuity,
@@ -25,10 +26,11 @@ import {
   createCodingSafeActivityProjection,
   type CodingSafeActivityProjection,
 } from "./codingSafeActivityProjection.js";
-import type {
-  CodingRuntimeTaskDispatcher,
-  CodingRuntimeTaskOutcome,
-  CodingRuntimeTaskDispatchResult,
+import {
+  resolveCodingRuntimeInitialContext,
+  type CodingRuntimeTaskDispatcher,
+  type CodingRuntimeTaskOutcome,
+  type CodingRuntimeTaskDispatchResult,
 } from "./productionCodingRuntimeHost.js";
 import {
   createCodingRuntimeOrchestrator,
@@ -231,10 +233,12 @@ function firstProjectMemoryRequest(
 
 function firstTaskDispatchRequest(
   calls: readonly (readonly [TaskDispatchRequest])[],
-): TaskDispatchRequest {
+): Omit<TaskDispatchRequest, "initialContext"> & { readonly initialContext?: string } {
   const request = calls[0]?.[0];
   if (request === undefined) throw new Error("expected initial turn dispatch");
-  return request;
+  const { initialContext, ...fields } = request;
+  const resolved = resolveCodingRuntimeInitialContext(initialContext);
+  return resolved === undefined ? fields : { ...fields, initialContext: resolved };
 }
 
 function deferredRuntimeStart(f: ReturnType<typeof fixture>) {
@@ -1603,6 +1607,121 @@ describe("CodingRuntimeOrchestrator", () => {
       dispatchRequest.initialContext?.indexOf("Local Project Memory") ?? -1,
     );
     expect(dispatchRequest.taskIntent).toBe(start.taskIntent);
+  });
+
+  it("withdraws project memory when switched off during the repository instructions load", async () => {
+    const captured = captureActivityLog();
+    const instructionsStarted = deferred<undefined>();
+    const instructions = deferred<string>();
+    const rememberedFact = "Prefer the blue inventory badges.";
+    const workingInstructions = "Check inventory changes before delivery.";
+    let enabled = true;
+    const recordUse = vi.fn();
+    const getContextForRun = vi.fn<CodingRuntimeProjectMemoryPort["getContextForRun"]>(() =>
+      Promise.resolve({
+        text: rememberedFact,
+        includedMemoryIds: ["memory-1" as MemoryId],
+        recordUse,
+      }),
+    );
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      projectMemory: { isEnabled: () => enabled, getContextForRun },
+      repositoryInstructions: {
+        loadForRun: () => {
+          instructionsStarted.resolve(undefined);
+          return instructions.promise;
+        },
+      },
+    });
+
+    const started = f.orchestrator.start(start);
+    await instructionsStarted.promise;
+    expect(getContextForRun).toHaveBeenCalledOnce();
+    expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+    enabled = false;
+    instructions.resolve(workingInstructions);
+    expect(await started).toMatchObject({ ok: true });
+
+    const dispatch = firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls);
+    expect(dispatch.initialContext).toBe(workingInstructions);
+    expect(recordUse).not.toHaveBeenCalled();
+    const memoryEvents = captured.records.filter(
+      (record) => record.op === "coding-runtime.project-memory.context",
+    );
+    expect(memoryEvents).toHaveLength(1);
+    expectProjectMemoryLog(memoryEvents, {
+      runId: "run-1",
+      outcome: "disabled",
+      includedMemoryCount: 0,
+    });
+    expect(JSON.stringify(memoryEvents)).not.toContain(rememberedFact);
+  });
+
+  it("records project memory use once and keeps a withdrawn native prompt context withdrawn", async () => {
+    const captured = captureActivityLog();
+    const recordUse = vi.fn();
+    const rememberedFact = "Prefer the blue inventory badges.";
+    let enabled = true;
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      projectMemory: {
+        isEnabled: () => enabled,
+        getContextForRun: () =>
+          Promise.resolve({
+            text: rememberedFact,
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse,
+          }),
+      },
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    const context = f.taskDispatcher.dispatch.mock.calls[0]?.[0].initialContext;
+    expect(resolveCodingRuntimeInitialContext(context)).toContain(rememberedFact);
+    expect(resolveCodingRuntimeInitialContext(context)).toContain(rememberedFact);
+    expect(recordUse).toHaveBeenCalledOnce();
+
+    enabled = false;
+    expect(resolveCodingRuntimeInitialContext(context)).toBeUndefined();
+    enabled = true;
+    expect(resolveCodingRuntimeInitialContext(context)).toBeUndefined();
+    const decisions = captured.records.filter(
+      (record) => record.op === "coding-runtime.project-memory.context",
+    );
+    expect(decisions.map((record) => record.extra)).toMatchObject([
+      { outcome: "included", includedMemoryCount: 1 },
+      { outcome: "disabled", includedMemoryCount: 0 },
+    ]);
+  });
+
+  it("keeps the initial turn available when project memory use cannot be recorded", async () => {
+    const captured = captureActivityLog();
+    const capturedDiag = captureDiagnostics();
+    const f = fixtureFrom({
+      activityLog: captured.activityLog,
+      diagnostics: capturedDiag.diagnostics,
+      projectMemory: {
+        getContextForRun: () =>
+          Promise.resolve({
+            text: "Prefer the blue inventory badges.",
+            includedMemoryIds: ["memory-1" as MemoryId],
+            recordUse: () => {
+              throw new Error("Unavailable memory audit");
+            },
+          }),
+      },
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(
+      firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext,
+    ).toBeUndefined();
+    expectProjectMemoryLog(captured.records, { outcome: "failed", includedMemoryCount: 0 });
+    expect(capturedDiag.records).toContainEqual(
+      expect.objectContaining({ message: "coding-runtime-project-memory-context-failed" }),
+    );
+    expect(JSON.stringify(capturedDiag.records)).not.toContain("Unavailable memory audit");
   });
 
   // #3873 review: the secure read follows the global active pointer, and the loader runs after the

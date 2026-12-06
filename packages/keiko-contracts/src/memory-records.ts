@@ -56,8 +56,23 @@ export interface MemoryModelIdentity {
 // when the FACT is valid; `capturedAt` describes when the OBSERVATION was made. Conflating
 // these is the most common modeling mistake in temporally-aware memory systems; the names
 // are deliberate so a reader is forced to disambiguate.
+export const MEMORY_LEARNING_SURFACES = [
+  "plain",
+  "knowledge-pod",
+  "connected-folder",
+  "hybrid",
+  "tool",
+  "attachment",
+  "voice",
+  "coding",
+  "editor-context",
+  "git-description",
+  "workflow",
+] as const;
+
 export interface MemoryProvenance {
   readonly sourceKind: MemorySourceKind;
+  readonly sourceSurface?: (typeof MEMORY_LEARNING_SURFACES)[number];
   readonly sourceConversationId?: ConversationId;
   readonly sourceWorkflowRunId?: WorkflowRunId;
   readonly sourceEvidenceManifestId?: EvidenceManifestId;
@@ -144,17 +159,6 @@ export interface MemoryRecord {
 // restart or concurrent write.
 export type MemoryUpdatePreImage = Pick<MemoryRecord, "id" | "status" | "pinned">;
 
-// Shared BFF request/response shapes for correction review. These live beside MemoryRecord so the
-// server and browser cannot independently widen or narrow the predecessor-selection contract.
-export interface AcceptMemoryProposalOptions {
-  readonly bodyOverride?: string;
-  readonly predecessorId?: MemoryId;
-}
-
-export interface MemoryCorrectionPredecessorsResponse {
-  readonly candidates: readonly MemoryRecord[];
-}
-
 // ─── Structured payload ───────────────────────────────────────────────────────
 // Discriminated union so future kinds (e.g. "key-value-typed", "ordered-rule-set") can be
 // added without breaking existing readers. Each kind carries only the fields it needs.
@@ -198,6 +202,13 @@ export interface MemoryEdge {
 // Keiko's own record tag (#4228): the person unpinned the fact, so it stays out of the standing
 // profile until pinned again. It is not the person's label; surfaces hide it and edits keep it.
 export const PROFILE_EXCLUDED_MEMORY_TAG = "profile:excluded";
+
+export const UNCONFIRMED_MEMORY_UPDATE_REASON =
+  "A learned update was too weak to replace the earlier value.";
+
+export function isUnconfirmedMemoryUpdate(record: MemoryRecord): boolean {
+  return !record.pinned && record.staleReason === UNCONFIRMED_MEMORY_UPDATE_REASON;
+}
 
 /** The tags a person sees and edits: Keiko's own tags are left out. */
 export function personMemoryTags(tags: readonly string[]): readonly string[] {
@@ -253,6 +264,9 @@ export function evaluateMemorySuppression(
   if (!isUnitInterval(staleConfidenceThreshold)) return undefined;
   const byStatus = suppressionByStatus(record.status);
   if (byStatus !== undefined) return byStatus;
+  if (record.status === "accepted" && isUnconfirmedMemoryUpdate(record)) {
+    return { suppressed: true, reason: "stale-low-confidence" };
+  }
   if (nowMs < record.validity.validFrom) return { suppressed: true, reason: "not-yet-valid" };
   if (record.validity.validUntil === undefined || record.validity.validUntil > nowMs) {
     return record.provenance.confidence > staleConfidenceThreshold

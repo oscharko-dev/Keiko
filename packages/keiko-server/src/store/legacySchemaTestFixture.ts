@@ -36,6 +36,11 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 94,
+    sql: "ALTER TABLE chat_messages DROP COLUMN memory_learning_suppressed; DROP TABLE memory_person_setting;",
+  },
+  { version: 93, sql: "ALTER TABLE chat_messages DROP COLUMN memory_learning_source;" },
+  {
     version: 92,
     sql: `ALTER TABLE chat_tool_github_receipts RENAME TO chat_tool_github_receipts_new;
       CREATE TABLE chat_tool_github_receipts (

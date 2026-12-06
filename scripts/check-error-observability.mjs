@@ -8,7 +8,7 @@
 //                                         round trip: opaque 500, header echo, no-leak, UI-id honoured)
 //   2. sink.terminal-event-tee         — keiko-server, the harness/workflow terminal-event tee (sink.ts)
 //   3. memory-handlers.handleGetMemory — keiko-server, a memory-handlers route catch
-//   4. memory-handlers.handleMemoryReviewQueue — keiko-server, a second, differently-shaped memory-handlers catch
+//   4. memory-handlers.handleListMemories — keiko-server, a second, differently-shaped memory-handlers catch
 //   5. memory-handlers.handlePinMemory — keiko-server, a third memory-handlers catch
 //   6. voice-realtime.negotiation-failure — keiko-server, the voice control-plane negotiation failure
 //   7. memory-maintenance-handlers.resolveMemoryRetentionPolicy — keiko-server, an env-driven catch
@@ -40,7 +40,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { URL, fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1071,7 +1071,7 @@ function makeMemoryHandlerVaultProbe(id, operation, source, throwingVault) {
         diagnostics: { record: (r) => records.push(r) },
         redactor: (value) => value,
       };
-      const ctx = { params: { id: "gate-memory-id" } };
+      const ctx = { params: { id: "gate-memory-id" }, url: new URL("http://127.0.0.1/api/memory") };
       const result = mod[operation.handlerName](ctx, deps);
       check(result.status === 500, `${id} expected 500, got ${result.status}`);
       return records;
@@ -1101,14 +1101,14 @@ function makeMemoryGetProbe() {
   );
 }
 
-function makeMemoryReviewQueueProbe() {
+function makeMemoryListProbe() {
   return makeMemoryHandlerVaultProbe(
-    "memory-handlers.handleMemoryReviewQueue",
-    { handlerName: "handleMemoryReviewQueue", label: "memory.review-queue" },
-    "memory-handlers.handleMemoryReviewQueue",
+    "memory-handlers.handleListMemories",
+    { handlerName: "handleListMemories", label: "memory.list" },
+    "memory-handlers.handleListMemories",
     (vaultMod) => ({
-      listMemoryReviewQueue() {
-        throw new vaultMod.MemoryStorageError("internal", "gate-vault-queue-failure");
+      listMemoryCenterPage() {
+        throw new vaultMod.MemoryStorageError("internal", "gate-vault-list-failure");
       },
     }),
   );
@@ -1448,7 +1448,7 @@ function makeQualityIntelligenceCapsuleStoreProbe() {
 export const SITE_PROBES = [
   makeSinkTerminalTeeProbe(),
   makeMemoryGetProbe(),
-  makeMemoryReviewQueueProbe(),
+  makeMemoryListProbe(),
   makeMemoryPinProbe(),
   makeVoiceRealtimeNegotiationProbe(),
   makeRetentionPolicyProbe(),

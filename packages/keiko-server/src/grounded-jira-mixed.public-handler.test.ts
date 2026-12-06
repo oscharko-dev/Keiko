@@ -3025,7 +3025,7 @@ it("rejects a bound mixed model without verified tool capability before any prov
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("keeps Memory capture governed when an empty-pack Jira turn has Full access", async () => {
+it("refuses routine Memory under the operator ceiling when an empty-pack Jira turn has Full access", async () => {
   const f = runtime(true);
   rmSync(join(f.root, "src"), { recursive: true });
   f.deps.store.updateChat(f.chatId, { toolMode: "autonomous-delivery" });
@@ -3033,9 +3033,8 @@ it("keeps Memory capture governed when an empty-pack Jira turn has Full access",
   const result = await handleGroundedAsk(
     context({
       chatId: f.chatId,
-      // Learned from natural conversation, so the operator's configured Memory ceiling holds it (#4206:
-      // only that restriction holds a private fact). A clear "remember" would
-      // be the person's own decision and act at once (ADR-0146 D4b).
+      // The configured ceiling refuses this routine fact. A clear private "remember" is the
+      // person's own decision and acts at once (ADR-0146 D4b).
       content: "My name is Ada Lovelace",
       modelId: MODEL,
       memory: {
@@ -3063,10 +3062,10 @@ it("keeps Memory capture governed when an empty-pack Jira turn has Full access",
   ).toBeUndefined();
   const vault = f.deps.memoryVault;
   if (vault === undefined) throw new Error("Missing Memory vault");
-  const memories = vault.listMemoriesAcrossScopes(vault.listMemoryScopes());
-  expect(memories.length).toBeGreaterThan(0);
-  expect(memories.every((memory) => memory.status === "proposed")).toBe(true);
-  expect((result.body as GroundedAnswer).memory?.context.memories).toEqual([]);
+  expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toEqual([]);
+  const memory = (result.body as GroundedAnswer).memory;
+  expect(memory?.context.memories).toEqual([]);
+  expect(memory?.actions).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
 });
 
 it("abstains from fabricated Jira facts after a rejected write with empty Data evidence", async () => {

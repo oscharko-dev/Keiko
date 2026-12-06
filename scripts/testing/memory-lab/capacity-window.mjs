@@ -111,18 +111,21 @@ function scoreProbe(ids, probe) {
 async function runRepetition(product, manifest, condition, repetition) {
   const dir = mkdtempSync(join(tmpdir(), "keiko-capacity-"));
   let vault;
+  let store;
   try {
     vault = product.createMemoryVault({
       memoryDir: dir,
       env: { KEIKO_MEMORY_DIR: dir },
       vaultKey: randomBytes(32),
     });
+    store = product.createInMemoryUiStore();
     await populate(vault, manifest, condition, product.embedDocument, Date.now());
     const deps = {
       env: { KEIKO_MEMORY_AUTO_MAINTAIN: "0" },
       config: product.config,
       configPresent: true,
       memoryVault: vault,
+      store,
       localKnowledgeEmbeddingRequest: product.adapter.invoke,
     };
     return await Array.fromAsync(manifest.probes, async (probe) => {
@@ -144,6 +147,7 @@ async function runRepetition(product, manifest, condition, repetition) {
       };
     });
   } finally {
+    store?.close();
     vault?.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -158,12 +162,14 @@ async function loadProduct(subject, gatewayPath, testAdapter) {
     { requestOpenAIEmbedding },
     { parseGatewayConfig },
     { createMemoryVault },
+    { createInMemoryUiStore },
   ] = await Promise.all([
     built("keiko-server", "chat-handlers.js"),
     built("keiko-server", "memory-embedding.js"),
     built("keiko-model-gateway", "openai-embedding-adapter.js"),
     built("keiko-model-gateway", "config.js"),
     built("keiko-memory-vault", "index.js"),
+    built("keiko-server", "store/index.js"),
   ]);
   const config = localEmbeddingConfig(
     parseGatewayConfig(JSON.parse(readFileSync(gatewayPath, "utf8"))),
@@ -171,7 +177,14 @@ async function loadProduct(subject, gatewayPath, testAdapter) {
   const adapter = measuredAdapter(testAdapter ?? requestOpenAIEmbedding);
   const embedDocument = createMemoryEmbedder(config, adapter.invoke, { write: () => undefined });
   assert.ok(embedDocument);
-  return { config, adapter, embedDocument, buildMemoryResult, createMemoryVault };
+  return {
+    config,
+    adapter,
+    embedDocument,
+    buildMemoryResult,
+    createMemoryVault,
+    createInMemoryUiStore,
+  };
 }
 
 export async function qualifyCapacity({ subject, head, gatewayPath, testAdapter }) {

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "69322dc4e2971ab49e88338a78fcde612afa67340417ff1c7178a75fef993420"
+    "catalogDigest": "2d0066013fd2d0596a76437e9a0ec872841aba1bc563efe17ff998f65009d07d"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 778,
-    "proofCount": 804,
-    "resolvedProofCount": 804,
-    "failureClassCount": 429,
+    "operationCount": 781,
+    "proofCount": 807,
+    "resolvedProofCount": 807,
+    "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -690,6 +690,9 @@
         "memory.learn.pass.started",
         "memory.learn.relation",
         "memory.maintenance.candidates.selected",
+        "memory.recall.withdrawn",
+        "memory.switch.operator.resolved",
+        "memory.switch.person.changed",
         "memory.vault.records.selected",
         "repository.fingerprint-diff.completed",
         "search.answer.assessed",
@@ -1285,6 +1288,7 @@
     "memory-vault-selection": ["memory-knowledge.dependency-failure"],
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
     "memory-audit-state-cache": ["lifecycle-crash.dependency-failure"],
+    "memory-switch": ["memory-knowledge.dependency-failure"],
     "memory-capture-novelty": ["memory-knowledge.dependency-failure"],
     "memory-explicit-statement": ["memory-knowledge.dependency-failure"],
     "memory-capture-decision": ["memory-knowledge.dependency-failure"],
@@ -3214,6 +3218,9 @@
     "memory.maintenance.candidates.selected.line": [
       "packages/keiko-server/src/memory-maintenance-handlers.test.ts"
     ],
+    "memory.recall.withdrawn.line": ["packages/keiko-server/src/chat-stream-handlers.test.ts"],
+    "memory.switch.operator.resolved.line": ["packages/keiko-server/src/memory-enablement.test.ts"],
+    "memory.switch.person.changed.line": ["packages/keiko-server/src/memory-enablement.test.ts"],
     "memory.vault.records.selected.line": ["packages/keiko-server/src/memory-handlers.test.ts"],
     "native-file-dialog.selection.projected.counts": [
       "packages/keiko-server/src/native-file-dialog/route.test.ts"

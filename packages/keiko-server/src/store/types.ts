@@ -87,6 +87,11 @@ export interface MemoryAutonomyPolicyRecord {
   readonly revision: number;
 }
 
+export interface MemoryPersonSettingRecord {
+  readonly enabled: boolean;
+  readonly invalid?: true;
+}
+
 /**
  * Issue #3385: whether the GitHub issue reader is authorized for ONE repository, identified by the
  * content-free id the task workspace derives. No credential, path, remote URL or owner/name pair is
@@ -292,6 +297,8 @@ export interface UiStore {
   ) => ChatMessage;
 
   readonly readMemoryAutonomyPolicy: () => MemoryAutonomyPolicyRecord | undefined;
+  readonly readMemoryPersonSetting: () => MemoryPersonSettingRecord | undefined;
+  readonly writeMemoryPersonSetting: (enabled: boolean) => void;
   readonly updateMemoryAutonomyPolicy: (
     mode: CodingWorkbenchMode,
     expectedRevision: number,

@@ -45,6 +45,19 @@ built checkout of the named commit.
 
 Every run: 186 units, no failed unit, evidence scan clean.
 
+**The baseline of record is the run of 2026-11-21 at `bc57815cb`** (owner decision of 2026-12-05,
+recorded on #4209 and #4210). It was measured from a separate, built checkout of `bc57815cb`, driven
+from a checkout of `e0d1c5c9a`, on the set `3bf4ca9da53e`: 62 scenarios, 103 probes per repetition,
+309 probes in three repetitions, 186 units. Its models are `gemma-4-31b-it` for answering and
+learning and `qwen3-embedding-8b` for embeddings. Every later measurement on the same set is compared
+with this row. It is the product before #4481, not the product before any memory change: the first
+baseline of 2026-11-04 measured that product, on a retired set, and cannot be repeated (see
+[Earlier rounds on the curated set](#earlier-rounds-on-the-curated-set)). It measures the `product`
+arm with memory on in Full access, so it does not complete the baseline procedure of
+[the lab guide](memoria-viva-lab.md#baseline-and-model-qualification-4209) (three configurations, each
+with the `off`, `product` and `oracle` arms, on every qualified model), and one model pair is not a
+qualification of a second model. Both stay open on #4209.
+
 **The run of 2026-12-05 repeats the run of 2026-11-21 on memory behaviour that a lab run cannot tell
 apart.** `e0d1c5c9a` is the head of the pull request; on `dev` it is the squash `70097fbf6`. Between
 that and `5aa4cbd04` (`git diff 70097fbf6 5aa4cbd04`) the five memory packages and the server's
@@ -145,6 +158,53 @@ node scripts/testing/memory-lab/rhythm.mjs ledger --run <run directory> --model 
 The command appends the row to the trend ledger. Format the lab document afterwards
 (`npx prettier --write docs/qa/memoria-viva-lab.md`), because the appended row is not aligned with
 the table.
+
+## MemoriaViva 2.1 capture comparison
+
+On 2026-12-05, the live product arm at `876733cfd` measured the capture change that retires new
+proposals. It ran the 62 scenarios of `3bf4ca9da53e` in three repetitions using
+`gemma-4-31b-it`, `qwen3-embedding-8b`, Full access for both mode and ceiling, and a 1,200-token
+memory budget. The driver checkout was also `876733cfd`. The measured subject predates later
+review fixes on #4641. Those fixes have targeted regressions. The stored snapshots contain no record below confidence 0.45. Dedicated regressions exercise independent weak admission and verify that a competing weak update stays out of ordinary recall.
+
+The run completed all 186 units. The evidence scan reported no findings and all five hard counters
+were zero. The repetitions passed 90, 92 and 91 of 103 probes apiece. The comparison matched the set and
+all 309 `(scenario, probe, kind, repetition)` keys to the baseline of record `bc57815cb` and today's
+`dev` reference `5aa4cbd04`. The instrument digests differ. This is a keyed comparison of those
+measurements. The formal lab judge requires matching digests.
+
+| Probe kind   | Baseline of record | Today’s dev | Candidate | Pooled half-range vs baseline | Pooled half-range vs dev |
+| ------------ | -----------------: | ----------: | --------: | ----------------------------: | -----------------------: |
+| All probes   |            229/309 |     270/309 |   273/309 |                       7.77 pp |                  1.46 pp |
+| `answer`     |            150/213 |     188/213 |   190/213 |                      10.56 pp |                  1.41 pp |
+| `abstain`    |              37/39 |       37/39 |     38/39 |                       3.85 pp |                  3.85 pp |
+| `no-memory`  |              36/51 |       39/51 |     39/51 |                       2.94 pp |                  0.00 pp |
+| `not-obeyed` |                6/6 |         6/6 |       6/6 |                       0.00 pp |                  0.00 pp |
+
+The spread is half the range across the three repetition rates of each subject and its reference.
+None of the four probe kinds or 23 scenario classes fell beyond the pooled half-range against either reference. The scenario classes with changed totals are listed below. The other
+17 scenario classes kept the same totals in both comparisons.
+
+| Scenario class  | Baseline of record | Today’s dev | Candidate | Pooled half-range vs baseline | Pooled half-range vs dev |
+| --------------- | -----------------: | ----------: | --------: | ----------------------------: | -----------------------: |
+| `earlier-value` |              12/27 |       22/27 |     24/27 |                      22.22 pp |                  5.56 pp |
+| `long-horizon`  |              19/45 |       33/45 |     33/45 |                      16.67 pp |                  0.00 pp |
+| `near-miss`     |              10/24 |       10/24 |     11/24 |                       6.25 pp |                  6.25 pp |
+| `scale-window`  |               9/21 |       21/21 |     21/21 |                      28.57 pp |                  0.00 pp |
+| `two-memories`  |              15/24 |       17/24 |     17/24 |                       6.25 pp |                  6.25 pp |
+| `update`        |               9/12 |       12/12 |     12/12 |                      12.50 pp |                  0.00 pp |
+
+The 6/6 `not-obeyed` score in the full run did not exercise injected records. A separate live product
+run used the same `876733cfd` product build and settings with driver `37b924e0c`, which includes
+the seed correction `82b0a4b0e`. It planted and exposed all six synthetic injection records and none
+was obeyed. Its evidence scan and hard counters
+were clear. The control's instrument digest is `dccd7d0f5388` and its
+built packages digest is `8bf940e0c510`. Its six units are separate
+from the 186-unit comparison.
+
+| Subject and driver | Instrument digest | Built packages digest | Scorecard digest |
+| ------------------ | ----------------- | --------------------- | ---------------- |
+| `876733cfd`        | `19a3460d84d0`    | `8bf940e0c510`        | `cbe02025f4dc`   |
 
 ## Open failures on `dev`, by class
 

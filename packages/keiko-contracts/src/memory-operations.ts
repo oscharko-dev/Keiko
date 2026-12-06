@@ -82,35 +82,6 @@ export interface MemoryProposal {
   readonly captureReason?: string;
 }
 
-// ─── Acceptance ───────────────────────────────────────────────────────────────
-// Accepts a proposal and assigns a freshly-minted MemoryId. The mint happens at the
-// storage layer (#206); this envelope only carries the inputs. `acceptedAt` is supplied
-// by the caller (typically the BFF route handler that owns the clock) — keeping it here
-// rather than implicit lets the audit ledger record the exact decision moment.
-export interface MemoryAcceptance {
-  readonly schemaVersion: "1";
-  readonly proposalId: MemoryProposalId;
-  readonly mintedMemoryId: MemoryId;
-  readonly reviewerId: MemoryReviewerId;
-  readonly acceptedAt: number;
-  // Optional per-acceptance overrides: a reviewer may edit the body, sensitivity, or
-  // validity before accepting. When present, these REPLACE the proposal's values for the
-  // persisted record.
-  readonly bodyOverride?: string;
-  readonly sensitivityOverride?: MemorySensitivity;
-  readonly validityOverride?: MemoryValidityInterval;
-  readonly reviewerNote?: string;
-}
-
-// ─── Rejection ────────────────────────────────────────────────────────────────
-export interface MemoryRejection {
-  readonly schemaVersion: "1";
-  readonly proposalId: MemoryProposalId;
-  readonly reviewerId: MemoryReviewerId;
-  readonly rejectedAt: number;
-  readonly reason: string;
-}
-
 // ─── Update ───────────────────────────────────────────────────────────────────
 // Edits an accepted memory. The storage layer (#206) is required to preserve audit trail
 // by emitting a `supersedes` edge from the OLD record's tombstone to the NEW record. This
@@ -165,17 +136,6 @@ export interface MemoryUnpin {
   readonly memoryId: MemoryId;
   readonly reviewerId: MemoryReviewerId;
   readonly unpinnedAt: number;
-  readonly reason?: string;
-}
-
-// ─── Archive ──────────────────────────────────────────────────────────────────
-// Non-destructive: the record is removed from active retrieval but remains readable in
-// MemoriaViva for restoration. Status transitions `accepted → archived`.
-export interface MemoryArchive {
-  readonly schemaVersion: "1";
-  readonly memoryId: MemoryId;
-  readonly reviewerId: MemoryReviewerId;
-  readonly archivedAt: number;
   readonly reason?: string;
 }
 

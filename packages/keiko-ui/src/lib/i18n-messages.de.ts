@@ -733,11 +733,6 @@ export const DE_MESSAGES = {
   "chat.grounding.connectGitChangeFailed":
     "Keiko konnte diese Git-Änderung nicht verbinden. Prüfe, ob Repository und Branches noch verfügbar sind, und versuche es erneut.",
 
-  "memoria.settings.mode.hydrateError":
-    "Der Erinnerungsautonomiemodus konnte nicht geladen werden. Wartende Erinnerungen bleiben Vorschläge.",
-  "memoria.settings.mode.persistError":
-    "Der Erinnerungsautonomiemodus konnte nicht gespeichert werden. Der vorherige Modus bleibt aktiv.",
-
   "footer.status": "Arbeitsbereich-Status",
   "footer.version": "Keiko-Version {version}",
   "footer.versionLoading": "Version wird geladen",
@@ -911,11 +906,6 @@ export const DE_MESSAGES = {
 
   // The voice-dialogue composer motion update adds no user-facing copy; this
   // catalog touch records the required German-copy review for ChatWindow.tsx.
-  // The SonarCloud cognitive-complexity refactor (S3776) reflows JSX in
-  // ChatWindow.tsx, GatewaySetupDialog.tsx, UpdateWindow.tsx, EditorDiffSurface.tsx,
-  // GitClientWindow.tsx, FigmaSnapshotWindow.tsx, QiRunCard.tsx, RunLauncher.tsx, and
-  // HealthScanFindings.tsx without changing any user-facing copy; this catalog touch
-  // records the required German-copy review.
   // Neue i18n-Schlüssel für das Quality-Widgets-Retrofit: AgentRunWidget, FilePreview,
   // FilesWidget, PdfCitationPreviewWindow, ReviewWidget, FigmaSnapshotWindow.
 

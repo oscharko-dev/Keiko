@@ -21,7 +21,7 @@ import {
   migrateWorkspaceRootObjectIdentities,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 92;
+export const SCHEMA_VERSION = 94;
 
 interface Migration {
   readonly version: number;
@@ -3751,6 +3751,27 @@ export const MIGRATIONS: readonly Migration[] = [
       INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
         SELECT invocation_id, native_effect_id FROM chat_tool_github_receipts_v90;
       DROP TABLE chat_tool_github_receipts_v90;`,
+  },
+  {
+    version: 93,
+    // #4214: keep a closed origin on new learning marks. Earlier chat rows and vault records
+    // are preserved. A missing origin on a historical mark is allowed.
+    sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_source TEXT
+      CHECK (memory_learning_source IS NULL OR memory_learning_source IN (
+        'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
+        'voice', 'coding', 'editor-context', 'git-description', 'workflow'
+      ));`,
+  },
+  {
+    version: 94,
+    // #4214: the person's switch and a durable block on pending learning. Keep the mark so a
+    // pending forget can still be replayed. Existing rows and preferences keep their values.
+    sql: `CREATE TABLE memory_person_setting (
+      id TEXT PRIMARY KEY NOT NULL CHECK (id = 'person'),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    ) STRICT;
+    ALTER TABLE chat_messages ADD COLUMN memory_learning_suppressed INTEGER NOT NULL DEFAULT 0
+      CHECK (memory_learning_suppressed IN (0, 1));`,
   },
 ];
 

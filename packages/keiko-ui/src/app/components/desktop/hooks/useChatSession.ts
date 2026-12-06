@@ -80,12 +80,7 @@ import {
   updateChat,
 } from "@/lib/api";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
-import {
-  acceptMemoryProposal,
-  forgetMemory,
-  loadMemoryAutonomyMode,
-  rejectMemoryProposal,
-} from "@/lib/memory-session-api";
+import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
 import {
   GATEWAY_CONFIG_UPDATED_EVENT,
   GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT,
@@ -1706,8 +1701,6 @@ export interface UseChatSessionResult {
   readonly setMemoryBudgetTokens: (next: number) => void;
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly clearLatestMemory: () => void;
-  readonly acceptMemoryCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectMemoryCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
 }
 
@@ -3969,34 +3962,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }),
     [memoryBudgetTokens, memoryEnabled, memoryMode],
   );
-
-  const acceptMemoryCandidate = useCallback(async (proposalId: string): Promise<void> => {
-    await acceptMemoryProposal(proposalId);
-    setLatestMemory((previous) =>
-      previous === undefined
-        ? previous
-        : {
-            ...previous,
-            actions: previous.actions.filter(
-              (action) => !(action.kind === "candidate" && action.proposalId === proposalId),
-            ),
-          },
-    );
-  }, []);
-
-  const rejectMemoryCandidate = useCallback(async (proposalId: string): Promise<void> => {
-    await rejectMemoryProposal(proposalId);
-    setLatestMemory((previous) =>
-      previous === undefined
-        ? previous
-        : {
-            ...previous,
-            actions: previous.actions.filter(
-              (action) => !(action.kind === "candidate" && action.proposalId === proposalId),
-            ),
-          },
-    );
-  }, []);
 
   const forgetMemoryAction = useCallback(async (memoryId: string): Promise<void> => {
     await forgetMemory(memoryId as MemoryId);
@@ -6275,8 +6240,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       setMemoryBudgetTokens,
       latestMemory,
       clearLatestMemory,
-      acceptMemoryCandidate,
-      rejectMemoryCandidate,
       forgetMemoryAction,
     }),
     [
@@ -6337,8 +6300,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       setMemoryBudgetTokens,
       latestMemory,
       clearLatestMemory,
-      acceptMemoryCandidate,
-      rejectMemoryCandidate,
       forgetMemoryAction,
     ],
   );

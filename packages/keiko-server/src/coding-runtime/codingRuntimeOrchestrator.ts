@@ -153,6 +153,7 @@ import {
   refusedLaunch,
 } from "./launchFailure.js";
 import type {
+  CodingRuntimeInitialContext,
   CodingRuntimeTaskDispatchResult,
   CodingRuntimeTaskOutcome,
 } from "./productionCodingRuntimeHost.js";
@@ -1638,6 +1639,11 @@ function recordRuntimeRunStarted(
 }
 
 type ProjectMemoryContextOutcome = "disabled" | "empty" | "failed" | "included" | "unavailable";
+
+interface PreparedProjectMemory {
+  readonly text: string;
+  readonly recordUse: () => void;
+}
 
 function recordRuntimeProjectMemoryContext(
   activityLog: ServerLogSink | undefined,
@@ -5192,7 +5198,7 @@ export class CodingRuntimeOrchestrator {
     active: ActiveWorkspaceView,
     runId: string,
     attachment: CodingRuntimeIssueAttachment | undefined,
-  ): Promise<string | undefined> {
+  ): Promise<CodingRuntimeInitialContext | undefined> {
     return this.startOrigin === "schedule-wake"
       ? Promise.resolve(undefined)
       : this.initialContextFor(request, active, runId, attachment);
@@ -5203,32 +5209,41 @@ export class CodingRuntimeOrchestrator {
     active: ActiveWorkspaceView,
     runId: string,
     attachment?: CodingRuntimeIssueAttachment,
-  ): Promise<string | undefined> {
+  ): Promise<CodingRuntimeInitialContext | undefined> {
     // A slash command's runtime expands its own template and has no field to hide a context in, so
     // a command start builds none: nothing is read or recorded as included that the model never sees.
     if (request.command !== undefined) return undefined;
     const issueContext =
       attachment === undefined ? undefined : renderInitialTurnContext(attachment);
     const memoryContext = await this.projectMemoryInitialContext(request, active, runId);
-    // A run whose runtime holds the task's conversation itself needs no replay of it (S02/S03).
-    const nativeHistory = this.deps.sessionContinuity?.outcome(runId)?.kind;
-    const historyContext =
-      nativeHistory === "resumed" || nativeHistory === "forked"
-        ? undefined
-        : this.deps.history?.initialContext(runId);
     // The repository's own AGENTS.md leads the context so its conventions frame the task; it is
     // loaded last so it can yield to the parts above under the sidecar prompt ceiling. No other
     // part can forge its frame: their `<repository-instructions` lookalikes are neutralized (#3873
     // review), and the file is read only while this run's workspace is still the active one.
-    const otherParts = [issueContext, memoryContext, historyContext].map((part) =>
+    const [issue, history] = [issueContext, this.historyInitialContext(runId)].map((part) =>
       part === undefined ? undefined : withoutRepositoryInstructionsTags(part),
     );
+    const otherParts = [issue, memoryContext?.text, history];
     const repositoryInstructions = await this.deps.repositoryInstructions?.loadForRun({
       runId,
       contentByteBudget: repositoryInstructionsContentBudget(request.taskIntent, otherParts),
       isRunWorkspace: (): boolean => this.isRunWorkspace(active),
     });
-    return composeCodingRuntimeInitialContext([repositoryInstructions, ...otherParts]);
+    if (memoryContext === undefined) {
+      return composeCodingRuntimeInitialContext([repositoryInstructions, ...otherParts]);
+    }
+    // Both native adapters can await readiness again. Decide at their prompt send boundary.
+    const projectMemory = this.projectMemoryForNativePrompt(runId, memoryContext);
+    return (): string | undefined =>
+      composeCodingRuntimeInitialContext([repositoryInstructions, issue, projectMemory(), history]);
+  }
+
+  private historyInitialContext(runId: string): string | undefined {
+    // A run whose runtime holds the task's conversation itself needs no replay of it (S02/S03).
+    const nativeHistory = this.deps.sessionContinuity?.outcome(runId)?.kind;
+    return nativeHistory === "resumed" || nativeHistory === "forked"
+      ? undefined
+      : this.deps.history?.initialContext(runId);
   }
 
   // Whether the workspace the global active pointer resolves to — the root every secure host read
@@ -5246,8 +5261,11 @@ export class CodingRuntimeOrchestrator {
     request: CodingWorkbenchRuntimeStartRequest,
     active: ActiveWorkspaceView,
     runId: string,
-  ): Promise<string | undefined> {
-    if (request.projectMemory?.enabled === false) {
+  ): Promise<PreparedProjectMemory | undefined> {
+    if (
+      request.projectMemory?.enabled === false ||
+      this.deps.projectMemory?.isEnabled?.() === false
+    ) {
       recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
       return undefined;
     }
@@ -5262,18 +5280,55 @@ export class CodingRuntimeOrchestrator {
         scopes: codingRuntimeProjectMemoryScopes(active.instance.repositoryRoot),
       });
       const rendered = renderCodingRuntimeProjectMemoryContext(context);
-      recordRuntimeProjectMemoryContext(
-        this.deps.activityLog,
-        runId,
-        rendered === undefined ? "empty" : "included",
-        context.includedMemoryIds.length,
-      );
-      return rendered;
+      if (rendered === undefined) {
+        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "empty");
+        return undefined;
+      }
+      return {
+        text: withoutRepositoryInstructionsTags(rendered),
+        recordUse: (): void => {
+          context.recordUse?.();
+          recordRuntimeProjectMemoryContext(
+            this.deps.activityLog,
+            runId,
+            "included",
+            context.includedMemoryIds.length,
+          );
+        },
+      };
     } catch (error) {
       recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
       recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
       return undefined;
     }
+  }
+
+  private projectMemoryForNativePrompt(
+    runId: string,
+    context: PreparedProjectMemory,
+  ): () => string | undefined {
+    let withdrawn = false;
+    let recorded = false;
+    return (): string | undefined => {
+      // A retry can withdraw memory from this input. It cannot grant it back or audit use twice.
+      if (withdrawn) return undefined;
+      if (this.deps.projectMemory?.isEnabled?.() === false) {
+        withdrawn = true;
+        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "disabled");
+        return undefined;
+      }
+      if (recorded) return context.text;
+      try {
+        context.recordUse();
+        recorded = true;
+        return context.text;
+      } catch (error) {
+        withdrawn = true;
+        recordRuntimeProjectMemoryFailure(this.deps.diagnostics, runId, error);
+        recordRuntimeProjectMemoryContext(this.deps.activityLog, runId, "failed");
+        return undefined;
+      }
+    };
   }
 
   private async resolveLaunch(

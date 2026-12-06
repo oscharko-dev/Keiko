@@ -291,15 +291,43 @@ describe("runConsolidation - updatesProposed without merge summary", () => {
 });
 
 describe("runConsolidation - explicit status scope", () => {
-  it("includes proposed/conflicted records by default but routes them to review instead of auto edges", () => {
+  it.each([false, true])(
+    "excludes proposals from summaries, edges and review even when requested: %s",
+    (explicit) => {
+      const accepted = ["a", "b", "c"].map((id) => makeRecord({ id, body: `accepted fact ${id}` }));
+      const proposal = makeRecord({
+        id: "held",
+        body: "never use this proposal",
+        status: "proposed",
+      });
+      const modelInputs: string[] = [];
+      const result = runConsolidation(
+        [...accepted, proposal],
+        baseOptions({
+          ...(explicit ? { includeStatuses: ["accepted", "proposed"] } : {}),
+          jaccardThreshold: 0,
+          summaryGenerator: (sources) => {
+            modelInputs.push(...sources.sourceBodies);
+            return null;
+          },
+        }),
+      );
+      expect(result.recordsInspected).toBe(3);
+      expect(modelInputs).toEqual(accepted.map((record) => record.body));
+      expect(JSON.stringify(result)).not.toContain("held");
+      expect(JSON.stringify(result)).not.toContain(proposal.body);
+    },
+  );
+
+  it("routes conflicted records to review instead of auto edges", () => {
     const accepted = makeRecord({ id: "m-a", body: "same body", createdAt: 100 });
-    const proposed = makeRecord({
-      id: "m-p",
+    const conflicted = makeRecord({
+      id: "m-c",
       body: "same body",
-      status: "proposed",
+      status: "conflicted",
       createdAt: 200,
     });
-    const result = runConsolidation([accepted, proposed], baseOptions());
+    const result = runConsolidation([accepted, conflicted], baseOptions());
     expect(result.state).toBe("completed");
     expect(result.edgesProposed).toEqual([]);
     expect(result.reviewItems).toHaveLength(1);

@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Retired by #4214. The memory window, HTTP consolidation jobs and gateway advisory were removed together.
+The original decision below records the former model boundary for Issue #2130.
 
 ## Context
 

@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { deferred } from "../_support.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -111,6 +112,7 @@ import { withJiraWriteReview } from "./opencodeRuntimeComposition.js";
 import type {
   McpOAuthIssuerPort,
   OpenCodeRuntimeCompositionInput,
+  OpenCodeRunPort,
 } from "./opencodeRuntimeComposition.js";
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { createCodingJiraPods, type CodingJiraPodDeps } from "./codingJiraPodMcp.js";
@@ -320,7 +322,7 @@ interface OpenCodeRuntimeComposition {
     readonly submitTask: (
       runId: string,
       text: string,
-      initialContext?: string,
+      initialContext?: Parameters<OpenCodeRunPort["submitTask"]>[2],
       // A built-in, or a custom primary agent the runtime lists (#3903 AC1).
       agent?: string,
       inputs?: AdmittedPromptInputs,
@@ -614,8 +616,11 @@ function storedTurnPrompt(
   path: string,
   body: string,
 ): Promise<Response> {
-  const acknowledgement = runControl.promptAcknowledgement?.() ?? "deliver";
+  const acknowledgement = runControl.promptAcknowledgement?.(body) ?? "deliver";
   if (acknowledgement === "refuse") return Promise.resolve(new Response("", { status: 400 }));
+  if (acknowledgement === "unavailable") {
+    return Promise.resolve(new Response("", { status: 503 }));
+  }
   const receipt = promptReceipt(path, body);
   const stored = runControl.promptBodies.some(
     (held) => receipt.id !== undefined && promptReceipt(path, held).id === receipt.id,
@@ -853,11 +858,12 @@ interface StartBridgeControl {
     readonly promptBodies: string[];
     /**
      * How the producer answers each turn prompt: `deliver` (the default) stores it and returns its
-     * receipt, `lose` stores it and then loses the reply, `refuse` answers 400 and stores nothing. A
-     * prompt whose id is already stored is answered with its receipt and not stored twice, as the
-     * pinned producer deduplicates a resent input.
+     * receipt, `lose` stores it and then loses the reply, and `refuse` and `unavailable` answer
+     * 400 and 503 without storing. The pinned producer keeps a single input for each id.
      */
-    readonly promptAcknowledgement?: () => "deliver" | "lose" | "refuse";
+    readonly promptAcknowledgement?: (
+      body: string,
+    ) => "deliver" | "lose" | "refuse" | "unavailable";
     /** Each `POST /api/session/{id}/agent`, with how many prompts had been posted before it. */
     readonly agentRequests?: {
       readonly path: string;
@@ -3078,6 +3084,46 @@ describe("private OpenCode run control", () => {
         message: expect.stringContaining("The user declined this step") as string,
       });
     } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("resolves live context after OpenCode synchronizes the turn baseline", async () => {
+    const enteredHistory = deferred<undefined>();
+    const history = deferred<Response>();
+    const promptBodies: string[] = [];
+    let holdHistory = false;
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl: { promptBodies, abortSessions: [], statusResponses: [] },
+      historyResponseFactory: () => {
+        if (!holdHistory) return Promise.resolve(v2Envelope([]));
+        holdHistory = false;
+        enteredHistory.resolve(undefined);
+        return history.promise;
+      },
+    });
+    const intent = "Check inventory changes";
+    let enabled = true;
+    const context = vi.fn(() => (enabled ? "Use blue inventory badges" : undefined));
+    try {
+      holdHistory = true;
+      const submitted = fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, intent, context);
+      await Promise.race([
+        enteredHistory.promise,
+        submitted.then(() => {
+          throw new Error("Expected the native turn to wait for its baseline");
+        }),
+      ]);
+      expect(context).not.toHaveBeenCalled();
+      expect(promptBodies).toHaveLength(0);
+      enabled = false;
+      history.resolve(v2Envelope([]));
+
+      await expect(submitted).resolves.toBe(true);
+      expect(parsedBodies(promptBodies)).toEqual([turnPrompt({ text: intent })]);
+      expect(context).toHaveBeenCalledOnce();
+    } finally {
+      history.resolve(v2Envelope([]));
       await fixture.stop();
     }
   });
@@ -9721,6 +9767,57 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
   function failureStages(diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][]): string[] {
     return diagnostics.map((record) => /^stage=([a-z-]+):/u.exec(record.code ?? "")?.[1] ?? "");
   }
+
+  it.each([
+    { fault: "a 503 before acceptance", acknowledgement: "unavailable", initiallyStored: 0 },
+    {
+      fault: "a lost acknowledgement after acceptance",
+      acknowledgement: "lose",
+      initiallyStored: 1,
+    },
+  ] as const)("withdraws project memory on retry after $fault", async (scenario) => {
+    const promptBodies: string[] = [];
+    const attemptedBodies: string[] = [];
+    const instructions = "Check inventory changes before delivery.";
+    const rememberedFact = "Prefer the blue inventory badges.";
+    const task = "Check the inventory";
+    let enabled = true;
+    let storedAtSwitch: number | undefined;
+    const context = (): string => (enabled ? `${instructions}\n\n${rememberedFact}` : instructions);
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      runControl: {
+        promptBodies,
+        abortSessions: [],
+        statusResponses: [{}],
+        promptAcknowledgement: (body) => {
+          attemptedBodies.push(body);
+          if (attemptedBodies.length !== 1) return "deliver";
+          queueMicrotask(() => {
+            storedAtSwitch = promptBodies.length;
+            enabled = false;
+          });
+          return scenario.acknowledgement;
+        },
+      },
+    });
+    try {
+      await expect(fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, task, context)).resolves.toBe(
+        true,
+      );
+      expect(storedAtSwitch).toBe(scenario.initiallyStored);
+      expect(attemptedBodies).toHaveLength(2);
+      const [initialBody, retryBody] = attemptedBodies;
+      expect(initialBody).toContain(rememberedFact);
+      expect(retryBody).not.toContain(rememberedFact);
+      expect(retryBody).toContain(instructions);
+      const [first, retry] = parsedBodies(attemptedBodies) as { readonly id: string }[];
+      expect(first?.id).toMatch(NATIVE_MESSAGE_ID);
+      expect(retry?.id).toBe(first?.id);
+      expect(promptBodies).toEqual([scenario.initiallyStored === 1 ? initialBody : retryBody]);
+    } finally {
+      await fixture.stop();
+    }
+  });
 
   it("resends a prompt whose acknowledgement was lost once, under the same id, and runs the turn", async () => {
     const { control, promptBodies, diagnostics, posts } = acknowledgementControl(["lose"]);

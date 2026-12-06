@@ -3,16 +3,14 @@
 import { ApiError } from "@/lib/api-shared-primitives";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 
-// Issue #211 — Inline edit form for memory body, tags, and sensitivity.
-// Controlled: caller owns the record; this dialog calls editMemory/correctMemory and reports back.
-//
+// A change to the wording saves a successor. Tags and sensitivity can be updated on the same entry.
 // WCAG: focus is trapped while open, first field receives focus on open, Escape closes.
 // focus-visible rings on all interactive elements. aria-modal on the dialog.
-// Sensitivity select uses <select> — native keyboard fully accessible.
 
 import { useCallback, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
-import type { MemoryId, MemoryRecord, MemorySensitivity } from "@oscharko-dev/keiko-contracts";
+import type { MemoryRecord, MemorySensitivity } from "@oscharko-dev/keiko-contracts";
 import {
   MEMORY_SENSITIVITIES,
   personMemoryTags,
@@ -22,25 +20,18 @@ import { correctMemory, editMemory, type EditMemoryInput } from "@/lib/memory-ap
 import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
 import { NATIVE_DIALOG_STYLE } from "../../components/desktop/native-element-styles";
-import { formatError } from "./format-error";
-import { sensitivityLabel } from "./MemoryFilters";
+import { explainMemoryFailure } from "./memory-failure";
 
 interface EditMemoryDialogProps {
   readonly record: MemoryRecord;
-  readonly mode?: "edit" | "correct";
   readonly onSave: (updated: MemoryRecord) => void;
   readonly onClose: () => void;
-  readonly editMemoryImpl?: typeof editMemory;
   readonly correctMemoryImpl?: typeof correctMemory;
+  readonly editMemoryImpl?: typeof editMemory;
 }
 
-function editableFieldsChanged(
-  original: MemoryRecord,
-  current: MemoryRecord,
-  versionConflict: boolean,
-): boolean {
+function editableFieldsChanged(original: MemoryRecord, current: MemoryRecord): boolean {
   return (
-    versionConflict ||
     original.body !== current.body ||
     original.provenance.sensitivity !== current.provenance.sensitivity ||
     JSON.stringify(personMemoryTags(original.tags)) !==
@@ -48,42 +39,113 @@ function editableFieldsChanged(
   );
 }
 
-function changedFields(
+interface MetadataDraft {
+  readonly tags: string;
+  readonly sensitivity: MemorySensitivity;
+}
+
+function metadataPatch(
   original: MemoryRecord,
-  body: string,
-  tagsRaw: string,
-  sensitivity: MemorySensitivity,
-): EditMemoryInput {
-  const originalTags = personMemoryTags(original.tags);
+  draft: MetadataDraft,
+): Pick<EditMemoryInput, "tags" | "sensitivity"> {
+  const before = personMemoryTags(original.tags);
   const tags =
-    tagsRaw === originalTags.join(", ")
-      ? originalTags
-      : tagsRaw
+    draft.tags === before.join(", ")
+      ? before
+      : draft.tags
           .split(",")
           .map((tag) => tag.trim())
           .filter(Boolean);
   return {
-    ...(body === original.body.trim() ? {} : { body }),
-    ...(JSON.stringify(tags) === JSON.stringify(originalTags) ? {} : { tags }),
-    ...(sensitivity === original.provenance.sensitivity ? {} : { sensitivity }),
+    ...(JSON.stringify(tags) === JSON.stringify(before) ? {} : { tags }),
+    ...(draft.sensitivity === original.provenance.sensitivity
+      ? {}
+      : { sensitivity: draft.sensitivity }),
   };
+}
+
+interface EditMetadataProps {
+  readonly draft: MetadataDraft;
+  readonly saving: boolean;
+  readonly onChange: (draft: MetadataDraft) => void;
+}
+
+function EditMetadata({ draft, saving, onChange }: EditMetadataProps): ReactNode {
+  const t = useTranslate();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details
+      className="mc-dialog-metadata"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary tabIndex={0}>{t("memoria.dialog.metadata")}</summary>
+      {expanded && (
+        <div className="mc-dialog-metadata-fields">
+          <label className="mc-dialog-field">
+            <span className="mc-dialog-label">{t("memoria.dialog.tags")}</span>
+            <input
+              className="mc-dialog-textarea"
+              value={draft.tags}
+              disabled={saving}
+              onChange={(event) => onChange({ ...draft, tags: event.currentTarget.value })}
+            />
+          </label>
+          <label className="mc-dialog-field">
+            <span className="mc-dialog-label">{t("memoria.dialog.sensitivity")}</span>
+            <select
+              className="mc-dialog-textarea"
+              value={draft.sensitivity}
+              disabled={saving}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                const sensitivity = MEMORY_SENSITIVITIES.find((known) => known === value);
+                if (sensitivity !== undefined) onChange({ ...draft, sensitivity });
+              }}
+            >
+              {MEMORY_SENSITIVITIES.map((value) => (
+                <option key={value} value={value}>
+                  {t(`memoria.dialog.sensitivity.${value}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+    </details>
+  );
+}
+
+async function saveMemoryDraft(
+  original: MemoryRecord,
+  record: MemoryRecord,
+  body: string,
+  draft: MetadataDraft,
+  write: { readonly correct: typeof correctMemory; readonly edit: typeof editMemory },
+): Promise<MemoryRecord> {
+  const patch = metadataPatch(original, draft);
+  const revision = { expectedUpdatedAt: record.updatedAt };
+  if (body !== original.body.trim())
+    return (await write.correct(record.id, { ...patch, ...revision, body })).memory;
+  if (Object.keys(patch).length === 0) return record;
+  return (await write.edit(record.id, { ...patch, ...revision })).memory;
 }
 
 export function EditMemoryDialog({
   record,
-  mode = "edit",
   onSave,
   onClose,
-  editMemoryImpl = editMemory,
   correctMemoryImpl = correctMemory,
+  editMemoryImpl = editMemory,
 }: EditMemoryDialogProps): ReactNode {
   const t = useTranslate();
   const [original] = useState(record);
   const [versionConflict, setVersionConflict] = useState(false);
-  const contentChanged = editableFieldsChanged(original, record, versionConflict);
+  const contentChanged = versionConflict || editableFieldsChanged(original, record);
   const [body, setBody] = useState(record.body);
-  const [tagsRaw, setTagsRaw] = useState(personMemoryTags(record.tags).join(", "));
-  const [sensitivity, setSensitivity] = useState<MemorySensitivity>(record.provenance.sensitivity);
+  const [draft, setDraft] = useState<MetadataDraft>(() => ({
+    tags: personMemoryTags(record.tags).join(", "),
+    sensitivity: record.provenance.sensitivity,
+  }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // True while the body field itself failed validation — drives aria-invalid +
@@ -96,25 +158,25 @@ export function EditMemoryDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const errorId = useId();
-  const isCorrectMode = mode === "correct";
 
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: firstRef });
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDialogElement>): void => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !saving) {
+        e.stopPropagation();
         onClose();
       }
     },
-    [onClose],
+    [onClose, saving],
   );
 
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>): void => {
-      if (e.target === backdropRef.current) onClose();
+      if (!saving && e.target === backdropRef.current) onClose();
     },
-    [onClose],
+    [onClose, saving],
   );
 
   const handleSave = useCallback(async (): Promise<void> => {
@@ -131,54 +193,26 @@ export function EditMemoryDialog({
     setSaving(true);
     setError(null);
     try {
-      if (isCorrectMode) {
-        const res = await correctMemoryImpl(record.id as MemoryId, trimmedBody);
-        onSave(res.correction);
-      } else {
-        const patch = changedFields(original, trimmedBody, tagsRaw, sensitivity);
-        const saved =
-          Object.keys(patch).length === 0
-            ? record
-            : (await editMemoryImpl(record.id, { ...patch, expectedUpdatedAt: record.updatedAt }))
-                .memory;
-        onSave(saved);
-      }
+      onSave(
+        await saveMemoryDraft(original, record, trimmedBody, draft, {
+          correct: correctMemoryImpl,
+          edit: editMemoryImpl,
+        }),
+      );
     } catch (err) {
-      if (!isCorrectMode && err instanceof ApiError && err.status === 409) setVersionConflict(true);
-      else setError(formatError(err));
+      if (err instanceof ApiError && err.code === "CONFLICT") setVersionConflict(true);
+      else setError(explainMemoryFailure(err, "edit", t));
     } finally {
       setSaving(false);
     }
-  }, [
-    contentChanged,
-    body,
-    tagsRaw,
-    sensitivity,
-    original,
-    record,
-    isCorrectMode,
-    correctMemoryImpl,
-    editMemoryImpl,
-    onSave,
-    t,
-  ]);
+  }, [contentChanged, body, original, record, draft, correctMemoryImpl, editMemoryImpl, onSave, t]);
 
   function saveErrorMessage(): string | null {
     return contentChanged ? t("memoria.dialog.editConflict") : error;
   }
   const errorMessage = saveErrorMessage();
 
-  // One of four mutually exclusive save-button labels — extracted as early
-  // returns instead of a nested ternary chain (mirrors ReviewRowActions in
-  // ReviewQueue.tsx).
-  function resolveSaveButtonLabel(): string {
-    if (saving && isCorrectMode) return t("memoria.dialog.submitting");
-    if (saving) return t("memoria.dialog.saving");
-    if (isCorrectMode) return t("memoria.dialog.submitCorrection");
-    return t("memoria.dialog.save");
-  }
-
-  return (
+  return createPortal(
     <>
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- pointer-only backdrop dismissal is additive; Escape and explicit Close provide keyboard dismissal. */}
       <div ref={backdropRef} className="mc-dialog-backdrop" onClick={handleBackdropClick}>
@@ -194,12 +228,12 @@ export function EditMemoryDialog({
           onKeyDown={handleKeyDown}
         >
           <h2 id={titleId} className="mc-dialog-title">
-            {isCorrectMode ? t("memoria.dialog.correctTitle") : t("memoria.dialog.editTitle")}
+            {t("memoria.dialog.correctTitle")}
           </h2>
 
           <div className="mc-dialog-field">
             <label htmlFor="edit-body" className="mc-dialog-label">
-              {isCorrectMode ? t("memoria.dialog.correctedBody") : t("memoria.dialog.body")}
+              {t("memoria.dialog.body")}
             </label>
             <textarea
               id="edit-body"
@@ -222,47 +256,7 @@ export function EditMemoryDialog({
             />
           </div>
 
-          {isCorrectMode ? null : (
-            <>
-              <div className="mc-dialog-field">
-                <label htmlFor="edit-tags" className="mc-dialog-label">
-                  {t("memoria.dialog.tags")}{" "}
-                  <span className="mc-dialog-hint">{t("memoria.dialog.commaSeparated")}</span>
-                </label>
-                <input
-                  id="edit-tags"
-                  type="text"
-                  className="mc-dialog-input"
-                  value={tagsRaw}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                    setTagsRaw(e.target.value);
-                  }}
-                  disabled={saving}
-                />
-              </div>
-
-              <div className="mc-dialog-field">
-                <label htmlFor="edit-sensitivity" className="mc-dialog-label">
-                  {t("memoria.sensitivity")}
-                </label>
-                <select
-                  id="edit-sensitivity"
-                  className="mc-dialog-select"
-                  value={sensitivity}
-                  onChange={(e: ChangeEvent<HTMLSelectElement>) => {
-                    setSensitivity(e.target.value as MemorySensitivity);
-                  }}
-                  disabled={saving}
-                >
-                  {MEMORY_SENSITIVITIES.map((s) => (
-                    <option key={s} value={s}>
-                      {sensitivityLabel(s, t)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
-          )}
+          <EditMetadata draft={draft} saving={saving} onChange={setDraft} />
 
           {errorMessage !== null ? (
             <p id={errorId} role="alert" className="mc-dialog-error">
@@ -288,11 +282,12 @@ export function EditMemoryDialog({
               disabled={saving || contentChanged}
               aria-busy={saving}
             >
-              {resolveSaveButtonLabel()}
+              {saving ? t("memoria.dialog.saving") : t("memoria.dialog.save")}
             </button>
           </div>
         </dialog>
       </div>
-    </>
+    </>,
+    document.body,
   );
 }

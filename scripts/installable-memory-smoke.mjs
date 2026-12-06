@@ -190,23 +190,28 @@ async function startFakeProvider() {
   };
 }
 
-async function waitForHealth(baseUrl) {
-  const deadline = Date.now() + HEALTH_TIMEOUT_MS;
-  let lastError = "health endpoint never answered";
-  while (Date.now() < deadline) {
-    try {
-      const res = await globalThis.fetch(`${baseUrl}/api/health`);
-      if (res.ok) {
-        const body = await res.json();
-        if (body.status === "ok") return;
-      }
-      lastError = `health returned HTTP ${String(res.status)}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-    await sleep(HEALTH_POLL_INTERVAL_MS);
+async function readHealthProblem(baseUrl) {
+  try {
+    const res = await globalThis.fetch(`${baseUrl}/api/health`);
+    if (res.ok && (await res.json()).status === "ok") return undefined;
+    return `health returned HTTP ${String(res.status)}`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
-  fail(`UI health check did not pass within ${String(HEALTH_TIMEOUT_MS)}ms: ${lastError}`);
+}
+
+async function waitForHealth(
+  baseUrl,
+  deadline = Date.now() + HEALTH_TIMEOUT_MS,
+  lastError = "health endpoint never answered",
+) {
+  if (Date.now() >= deadline) {
+    fail(`UI health check did not pass within ${String(HEALTH_TIMEOUT_MS)}ms: ${lastError}`);
+  }
+  const problem = await readHealthProblem(baseUrl);
+  if (problem === undefined) return;
+  await sleep(HEALTH_POLL_INTERVAL_MS);
+  return waitForHealth(baseUrl, deadline, problem);
 }
 
 // eslint-disable-next-line max-lines-per-function
@@ -238,6 +243,8 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
         env: {
           ...process.env,
           KEIKO_MEMORY_DIR: memoryDir,
+          KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
+          KEIKO_OS_KEYCHAIN: "off",
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -345,6 +352,7 @@ function memoryWire(projectPath, conversationId, enabled = true) {
   return {
     enabled,
     budgetTokens: 900,
+    mode: "autonomous-delivery",
     context: {
       userId: USER_ID,
       workspaceId: projectPath,
@@ -367,18 +375,43 @@ async function sendChat(baseUrl, projectPath, chatId, content, enabled = true) {
   });
 }
 
-async function acceptProposal(baseUrl, proposalId) {
-  return api(baseUrl, `/api/memory/proposals/${encodeURIComponent(proposalId)}/accept`, {
-    method: "POST",
-    body: "{}",
-  });
+async function rememberProjectFact(baseUrl, projectPath, fact) {
+  const chatId = await createChat(baseUrl, projectPath);
+  const result = await sendChat(
+    baseUrl,
+    projectPath,
+    chatId,
+    `remember about this project: ${fact}`,
+  );
+  const action = result.memory?.actions?.[0];
+  assert(
+    action?.status === "accepted" &&
+      typeof action.proposalId === "string" &&
+      action.proposalId.length > 0,
+    "a clear project remember statement with Full access did not store an accepted memory",
+  );
+  return action.proposalId;
 }
 
-async function correction(baseUrl, memoryId, body) {
-  return api(baseUrl, `/api/memory/${encodeURIComponent(memoryId)}/correct`, {
-    method: "POST",
-    body: JSON.stringify({ body }),
-  });
+async function correctMemory(baseUrl, memoryId, body) {
+  const original = await readStoredMemory(baseUrl, memoryId);
+  const { correction, originalMemoryId } = await api(
+    baseUrl,
+    `/api/memory/${encodeURIComponent(memoryId)}/correct`,
+    { method: "POST", body: JSON.stringify({ body, expectedUpdatedAt: original.updatedAt }) },
+  );
+  const predecessor = await readStoredMemory(baseUrl, memoryId);
+  assert(
+    originalMemoryId === memoryId &&
+      typeof correction?.id === "string" &&
+      correction.id !== memoryId,
+    "the correction did not create a successor",
+  );
+  assert(correction.body === body, "the successor did not contain the corrected wording");
+  assert(
+    predecessor.status === "superseded" && predecessor.body === original.body,
+    "the original wording did not survive as a superseded record",
+  );
 }
 
 async function forgetMemory(baseUrl, memoryId) {
@@ -389,9 +422,14 @@ async function forgetMemory(baseUrl, memoryId) {
 }
 
 async function deleteMemory(baseUrl, memoryId) {
+  const { updatedAt: expectedUpdatedAt } = await readStoredMemory(baseUrl, memoryId);
   return api(baseUrl, `/api/memory/${encodeURIComponent(memoryId)}`, {
     method: "DELETE",
-    body: JSON.stringify({ acknowledged: true, reason: "installable memory smoke" }),
+    body: JSON.stringify({
+      acknowledged: true,
+      reason: "installable memory smoke",
+      expectedUpdatedAt,
+    }),
   });
 }
 
@@ -411,6 +449,15 @@ async function fetchMemory(baseUrl, memoryId) {
   return { status: res.status, body };
 }
 
+async function readStoredMemory(baseUrl, memoryId) {
+  const { status, body } = await fetchMemory(baseUrl, memoryId);
+  assert(
+    status === 200 && body?.memory?.id === memoryId && Number.isSafeInteger(body.memory.updatedAt),
+    "the installed Vault did not return the named memory and its revision",
+  );
+  return body.memory;
+}
+
 function assertNoFreshMemories(body, label) {
   assert(body !== undefined && typeof body === "object", `${label} did not return an object body`);
   assert(Array.isArray(body.memories), `${label} did not return a memories array`);
@@ -424,8 +471,8 @@ function assertNoFreshMemories(body, label) {
 async function assertFreshMemoryState(baseUrl) {
   assertNoFreshMemories(await api(baseUrl, "/api/memory?limit=10"), "fresh /api/memory");
   assertNoFreshMemories(
-    await api(baseUrl, "/api/memory/review-queue"),
-    "fresh /api/memory/review-queue",
+    await api(baseUrl, "/api/memory?status=proposed"),
+    "fresh proposed memories",
   );
 }
 
@@ -456,23 +503,10 @@ async function main() {
     await assertFreshMemoryState(ui.baseUrl);
     await verifyConversationReady(ui.baseUrl);
 
-    const rememberChatId = await createChat(ui.baseUrl, projectA);
-    const remember = await sendChat(
+    const memoryId = await rememberProjectFact(
       ui.baseUrl,
       projectA,
-      rememberChatId,
-      // Names the project, so the isolation check below still proves project scope: a clear
-      // statement stays private otherwise, and takes effect without a review (ADR-0146 D4b).
-      "remember about this project: project alpha uses pnpm for installs",
-    );
-    const proposalId = remember.memory?.actions?.[0]?.proposalId;
-    assert(
-      typeof proposalId === "string" && proposalId.length > 0,
-      "remember flow did not store a memory",
-    );
-    assert(
-      remember.memory?.actions?.[0]?.status === "accepted",
-      "a clear remember statement did not take effect at once",
+      "project alpha uses pnpm for installs",
     );
 
     const retrievalChatId = await createChat(ui.baseUrl, projectA);
@@ -542,17 +576,7 @@ async function main() {
       "memory-off model call included a memory block despite memory being disabled",
     );
 
-    const corrected = await correction(
-      ui.baseUrl,
-      proposalId,
-      "project alpha uses yarn for installs",
-    );
-    const correctionId = corrected.correction?.id;
-    assert(
-      typeof correctionId === "string" && correctionId.length > 0,
-      "correction flow did not create a correction record",
-    );
-    await acceptProposal(ui.baseUrl, correctionId);
+    await correctMemory(ui.baseUrl, memoryId, "project alpha uses yarn for installs");
 
     const correctedChatId = await createChat(ui.baseUrl, projectA);
     const correctedRetrieval = await sendChat(
@@ -564,10 +588,11 @@ async function main() {
     const correctedPrompt = JSON.stringify(provider.latestChatRequest());
     assert(
       correctedPrompt.includes("yarn") &&
+        !correctedPrompt.includes("pnpm") &&
         correctedRetrieval.memory?.context?.memories?.some((memory) =>
           memory.bodyExcerpt.includes("yarn"),
         ),
-      "corrected memory was not surfaced after acceptance",
+      "the model did not receive only the corrected wording",
     );
 
     const isolatedChatId = await createChat(ui.baseUrl, projectB);
@@ -588,17 +613,10 @@ async function main() {
       "different-project model call contained out-of-scope memory",
     );
 
-    const forgetChatId = await createChat(ui.baseUrl, projectA);
-    const forgetSeed = await sendChat(
+    const forgetId = await rememberProjectFact(
       ui.baseUrl,
       projectA,
-      forgetChatId,
-      "remember about this project: project alpha deploys happen on Tuesdays",
-    );
-    const forgetId = forgetSeed.memory?.actions?.[0]?.proposalId;
-    assert(
-      typeof forgetId === "string" && forgetId.length > 0,
-      "forget flow did not store a memory",
+      "project alpha deploys happen on Tuesdays",
     );
     await forgetMemory(ui.baseUrl, forgetId);
     const afterForgetChatId = await createChat(ui.baseUrl, projectA);
@@ -614,17 +632,10 @@ async function main() {
       "forgotten memory still appeared in retrieval",
     );
 
-    const deleteChatId = await createChat(ui.baseUrl, projectA);
-    const deleteSeed = await sendChat(
+    const deleteId = await rememberProjectFact(
       ui.baseUrl,
       projectA,
-      deleteChatId,
-      "remember about this project: project alpha delete-me flag is disabled",
-    );
-    const deleteId = deleteSeed.memory?.actions?.[0]?.proposalId;
-    assert(
-      typeof deleteId === "string" && deleteId.length > 0,
-      "delete flow did not store a memory",
+      "project alpha delete-me flag is disabled",
     );
     await deleteMemory(ui.baseUrl, deleteId);
     const deleted = await fetchMemory(ui.baseUrl, deleteId);

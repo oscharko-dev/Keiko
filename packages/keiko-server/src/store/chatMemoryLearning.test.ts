@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createChatMemoryLearningStore } from "./chatMemoryLearning.js";
 import { runMigrations } from "./schema.js";
 import { rewindSchemaFixture } from "./legacySchemaTestFixture.js";
+import { readMemoryPersonSetting, writeMemoryPersonSetting } from "./memory-person-setting.js";
 
 // Node 26 exposes the counter before its TypeScript declarations do.
 function executedSteps(statement: StatementSync): number {
@@ -37,6 +38,46 @@ function seedTiedChat(db: DatabaseSync): void {
 }
 
 describe("pending learning pages", () => {
+  it("keeps earlier marked sources across v93 and keeps pending work blocked after an off-on flip", () => {
+    using db = new DatabaseSync(":memory:");
+    seedTiedChat(db);
+    rewindSchemaFixture(db, 92);
+    runMigrations(db);
+    const learning = createChatMemoryLearningStore(db);
+    expect(learning.listPending("c", 2)[1]?.mark).toEqual({ surface: "voice" });
+    expect(readMemoryPersonSetting(db)).toBeUndefined();
+    writeMemoryPersonSetting(db, false);
+    expect(readMemoryPersonSetting(db)).toEqual({ enabled: false });
+    writeMemoryPersonSetting(db, true);
+    expect(readMemoryPersonSetting(db)).toEqual({ enabled: true });
+    expect(learning.listPending("c", 2)[1]).toMatchObject({
+      mark: { surface: "voice" },
+      learningSuppressed: true,
+    });
+    expect(learning.markMessage("other", { surface: "desktop" })).toBe(true);
+    expect(learning.listPending("other", 1)[0]?.learningSuppressed).toBeUndefined();
+  });
+
+  it("preserves old marks and the first known source of a new mark across store reopens", () => {
+    using db = new DatabaseSync(":memory:");
+    seedTiedChat(db);
+    rewindSchemaFixture(db, 91);
+    runMigrations(db);
+    const store = createChatMemoryLearningStore(db);
+    expect(store.listPending("c", 2)[1]?.mark).toEqual({ surface: "voice" });
+    expect(store.markMessage("tie-4095", { surface: "desktop", sourceSurface: "attachment" })).toBe(
+      true,
+    );
+    expect(store.markMessage("tie-4095", { surface: "desktop", sourceSurface: "plain" })).toBe(
+      true,
+    );
+    const reopened = createChatMemoryLearningStore(db);
+    expect(reopened.listPending("c", 2)[0]?.mark).toEqual({
+      surface: "desktop",
+      sourceSurface: "attachment",
+    });
+  });
+
   it("seeks marked continuation work without reading old history or unmarked trailing rows", () => {
     using db = new DatabaseSync(":memory:");
     seedTiedChat(db);

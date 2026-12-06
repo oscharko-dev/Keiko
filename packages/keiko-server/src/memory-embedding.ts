@@ -41,7 +41,7 @@ import type {
   MemoryEdgeId,
   MemoryId,
   MemoryRecord,
-  MemoryScope,
+  MemoryStatus,
 } from "@oscharko-dev/keiko-contracts/memory";
 import type {
   MemoryEmbeddingInput,
@@ -49,6 +49,11 @@ import type {
   MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import {
+  memoryCaptureDisabledReason,
+  memoryEffectivelyEnabled,
+  type MemoryCaptureDisabledReason,
+} from "./memory-enablement.js";
 import {
   FORGOTTEN_MEMORY_SUPPRESSION_REASON,
   REJECTED_MEMORY_SUPPRESSION_REASON,
@@ -516,28 +521,41 @@ export async function embedMemoryText(
   kind: MemoryEmbeddingKind = "document",
   signal?: AbortSignal,
 ): Promise<MemoryEmbeddingInput | null> {
+  if (!memoryEffectivelyEnabled(deps)) return null;
   const embedder = createMemoryEmbedder(
     currentGatewayConfig(deps),
     requestEmbeddingImpl(deps),
     deps.activityLog ?? processServerLogSink(),
   );
   if (embedder === null) return null;
-  return embedder(text, kind, signal);
+  const embedding = await embedder(text, kind, signal);
+  return memoryEffectivelyEnabled(deps) ? embedding : null;
 }
 
 // Best-effort embed-on-capture. Stores the vector only while its captured body is still current.
 // A null embedding (no model / failure) is a no-op; a vault rejection (e.g. dimension/contract
 // guard) is swallowed so a malformed vector can never break the capture that already succeeded.
+function mayEmbedMemoryBody(vault: MemoryVaultStore, memoryId: MemoryId, text: string): boolean {
+  try {
+    const record = vault.getMemory(memoryId);
+    return record?.body === text && record.provenance.sensitivity === "public";
+  } catch (error) {
+    logEmbeddingStoreRejected("invalidation-failed", error);
+    return false;
+  }
+}
+
 export async function embedAndStoreMemory(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   memoryId: MemoryId,
   text: string,
 ): Promise<void> {
+  if (!mayEmbedMemoryBody(vault, memoryId, text)) return;
   const input = await embedMemoryText(deps, text, "document");
   if (input === null) return;
   try {
-    if (!vault.replaceEmbeddingForMemoryBody(memoryId, text, input)) logEmbeddingRefreshSkipped();
+    replaceCurrentEmbedding(vault, memoryId, text, input);
   } catch (error) {
     // gateEmbeddingInput / storage rejection — capture already succeeded; drop the embedding.
     logEmbeddingStoreRejected("store-rejected", error);
@@ -562,16 +580,31 @@ export async function refreshMemoryEmbeddingAfterBodyEdit(
     // A successful replacement can still recover from a failed initial invalidation.
     logEmbeddingStoreRejected("invalidation-failed", error);
   }
+  if (!mayEmbedMemoryBody(vault, memoryId, text)) return;
   const input = await embedMemoryText(deps, text, "document");
   if (input === null) {
     logUnavailableEditedEmbedding(vault, memoryId, text);
     return;
   }
   try {
-    if (!vault.replaceEmbeddingForMemoryBody(memoryId, text, input)) logEmbeddingRefreshSkipped();
+    replaceCurrentEmbedding(vault, memoryId, text, input);
   } catch (error) {
     logEmbeddingStoreRejected("store-rejected", error);
     logEmbeddingInvalidated("store-rejected");
+  }
+}
+
+function replaceCurrentEmbedding(
+  vault: MemoryVaultStore,
+  memoryId: MemoryId,
+  text: string,
+  input: MemoryEmbeddingInput,
+): void {
+  if (
+    !mayEmbedMemoryBody(vault, memoryId, text) ||
+    !vault.replaceEmbeddingForMemoryBody(memoryId, text, input)
+  ) {
+    logEmbeddingRefreshSkipped();
   }
 }
 
@@ -847,25 +880,20 @@ function autoLinkRelatedMemories(
 // dedup corpus bound). Scope-local list preserves cross-scope isolation.
 const MAX_DEDUP_NEIGHBORS = 200;
 
-// The dedup corpus covers every LIVE record — accepted AND proposed. A proposal is a real record
-// occupying the review queue, so a second capture of the same fact must reinforce it rather than
-// queue the operator a duplicate question. Excluding `proposed` here (and in gatherExistingBodies)
-// meant that in the default "Ask for approval" posture, where nothing is accepted at capture, the
-// corpus stayed empty for every newly learned fact and the extractor re-proposed it every turn.
-// Terminal and suppressed states (rejected / superseded / archived / forgotten / expired /
-// conflicted) stay OUT: merging into one of them would reinforce a record the human already
-// retired. Refused bodies are handled by the suppression gate, not by merging.
-const DEDUP_CORPUS_STATUSES = ["accepted", "proposed"] as const;
+// A fresh accepted fact stands on its own even if the same wording was held in an earlier turn.
+function duplicateStatusesFor(record: MemoryRecord): readonly MemoryStatus[] {
+  return record.status === "accepted" ? ["accepted"] : ["accepted", "proposed"];
+}
 
 function gatherScopeEmbeddings(
   vault: MemoryVaultStore,
-  scope: MemoryScope,
+  record: MemoryRecord,
   candidate: MemoryEmbeddingInput | null,
 ): ReadonlyMap<MemoryId, MemoryEmbeddingRow> {
   if (candidate === null) return new Map();
   const ids = vault
-    .listMemoryMetadataByScope(scope, {
-      status: DEDUP_CORPUS_STATUSES,
+    .listMemoryMetadataByScope(record.scope, {
+      status: duplicateStatusesFor(record),
       limit: MAX_DEDUP_NEIGHBORS,
     })
     .map(({ id }) => id);
@@ -885,7 +913,7 @@ function exactLiveDuplicate(
   const wording = sameWordingKey(record.body);
   for (let offset = 0; ; offset += EXACT_BODY_PAGE_ROWS) {
     const page = vault.listMemoryMetadataByBody(record.scope, record.body, {
-      status: DEDUP_CORPUS_STATUSES,
+      status: duplicateStatusesFor(record),
       limit: EXACT_BODY_PAGE_ROWS,
       offset,
     });
@@ -943,6 +971,7 @@ export type NoveltyInsertOutcome =
   // The local human already refused this fact (forgot or rejected it) and the candidate is a
   // PARAPHRASE of it: nothing was stored and nothing was reinforced.
   | { readonly kind: "suppressed"; readonly reason: MemoryCaptureSuppressionReason }
+  | { readonly kind: "disabled"; readonly reason: MemoryCaptureDisabledReason }
   // The model called it the same fact and no duplicate confirms that: nothing was stored.
   | { readonly kind: "unconfirmed" };
 
@@ -1168,6 +1197,9 @@ export async function insertSalienceMemoryWithNoveltyGate(
   const embedding = await embedMemoryText(deps, record.body, "document", options.signal);
   // A late provider response cannot write after the person's next Chat turn has started.
   assertCaptureNotCancelled(options.signal);
+  // The embedding can settle after Memory is switched off. Every Vault write below is synchronous.
+  const disabled = memoryCaptureDisabledReason(deps);
+  if (disabled !== undefined) return { kind: "disabled", reason: disabled };
   const embedded = embedding !== null;
   const scopeKind = record.scope.kind;
   const calibration = embedding === null ? {} : memoryEmbeddingCalibrationFor(deps.env, embedding);
@@ -1181,7 +1213,7 @@ export async function insertSalienceMemoryWithNoveltyGate(
     });
     return { kind: "suppressed", reason: suppression };
   }
-  const neighbors = gatherScopeEmbeddings(vault, record.scope, embedding);
+  const neighbors = gatherScopeEmbeddings(vault, record, embedding);
   const neighborCount = neighbors.size;
   const duplicateOf = confirmedDuplicate(
     vault,
@@ -1202,9 +1234,7 @@ export async function insertSalienceMemoryWithNoveltyGate(
     dedupThreshold,
     neighborCount,
   });
-  if (embedding !== null) {
-    storeEmbeddingAndLinks(deps, vault, inserted.id, embedding, neighbors, calibration);
-  }
+  storeEmbeddingAndLinks(deps, vault, inserted.id, embedding, neighbors, calibration);
   return { kind: "inserted", record: inserted };
 }
 
@@ -1212,10 +1242,11 @@ function storeEmbeddingAndLinks(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   id: MemoryRecord["id"],
-  embedding: MemoryEmbeddingInput,
+  embedding: MemoryEmbeddingInput | null,
   neighbors: ReturnType<typeof gatherScopeEmbeddings>,
   calibration: MemoryEmbeddingCalibration,
 ): void {
+  if (embedding === null) return;
   try {
     vault.upsertEmbedding(id, embedding);
   } catch (error) {

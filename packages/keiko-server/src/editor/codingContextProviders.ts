@@ -45,6 +45,7 @@ import {
 } from "@oscharko-dev/keiko-workspace";
 import { readCitationExcerpt } from "@oscharko-dev/keiko-local-knowledge";
 import { retrieveMemoryContext } from "@oscharko-dev/keiko-memory-retrieval";
+import { mapWithConcurrency } from "../bounded-concurrency.js";
 import type { UiHandlerDeps } from "../deps.js";
 import {
   buildCodeContextPack,
@@ -66,6 +67,7 @@ import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContex
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
 import { vaultAsQueryPort } from "../memory-conv-handlers.js";
+import { memoryEffectivelyEnabled } from "../memory-enablement.js";
 import { memoryCapturePolicyForDeps } from "../memory-capture-policy.js";
 import {
   buildConversationRetrievalSignals,
@@ -730,28 +732,24 @@ async function searchHitExcerpts(
   } catch {
     return "unavailable";
   }
-  const excerpts: RawExcerpt[] = [];
-  for (const atom of hits.atoms.slice(0, REPO_SEARCH_MAX_HITS)) {
-    if (isAborted(ctx.signal)) {
-      break;
-    }
-    const hit = await readHitExcerpt(ctx.signal, scope, ctx.fs, atom, ctx.maxBytesPerExcerpt);
-    if (hit === undefined) {
-      continue;
-    }
-    const prepared = prepareExcerpt(ctx, {
-      sourceKind: "repo-search",
-      id: atom.stableId,
-      score: atom.score,
-      citationRef: basename(atom.scopePath),
-      text: hit.content,
-      truncated: hit.truncated,
-    });
-    if (prepared !== undefined) {
-      excerpts.push(prepared);
-    }
-  }
-  return excerpts;
+  const excerpts = await mapWithConcurrency(
+    hits.atoms.slice(0, REPO_SEARCH_MAX_HITS),
+    1,
+    async (atom) => {
+      if (isAborted(ctx.signal)) return undefined;
+      const hit = await readHitExcerpt(ctx.signal, scope, ctx.fs, atom, ctx.maxBytesPerExcerpt);
+      if (hit === undefined) return undefined;
+      return prepareExcerpt(ctx, {
+        sourceKind: "repo-search",
+        id: atom.stableId,
+        score: atom.score,
+        citationRef: basename(atom.scopePath),
+        text: hit.content,
+        truncated: hit.truncated,
+      });
+    },
+  );
+  return excerpts.filter((excerpt) => excerpt !== undefined);
 }
 
 async function readFocusExcerpts(
@@ -764,17 +762,13 @@ async function readFocusExcerpts(
   if (focus === "denied") {
     return "denied";
   }
-  const excerpts: RawExcerpt[] = focus !== undefined ? [focus] : [];
-  for (const changed of (changedFiles ?? []).slice(0, FILES_FOCUS_MAX_CHANGED_FILES)) {
-    if (changed === documentPath || isAborted(ctx.signal)) {
-      continue;
-    }
-    const changedFocus = await readFocusExcerpt(ctx, scope, changed, 0.85);
-    if (changedFocus !== undefined && changedFocus !== "denied") {
-      excerpts.push(changedFocus);
-    }
-  }
-  return excerpts;
+  const changedPaths = (changedFiles ?? []).slice(0, FILES_FOCUS_MAX_CHANGED_FILES);
+  const changed = await mapWithConcurrency(changedPaths, 1, (path) =>
+    path === documentPath || isAborted(ctx.signal)
+      ? Promise.resolve(undefined)
+      : readFocusExcerpt(ctx, scope, path, 0.85),
+  );
+  return [focus, ...changed].filter((excerpt) => excerpt !== undefined && excerpt !== "denied");
 }
 
 export async function runRepoSearchProvider(
@@ -960,6 +954,9 @@ export async function runMemoryProvider(
   if (vault === undefined) {
     return { excerpts: [], omission: omission("memory", "unavailable") };
   }
+  if (!memoryEffectivelyEnabled(ctx.deps)) {
+    return { excerpts: [], omission: omission("memory", "denied") };
+  }
   let result: ReturnType<typeof retrieveMemoryContext>;
   try {
     result = await runMemoryRetrieval(
@@ -971,7 +968,9 @@ export async function runMemoryProvider(
   } catch {
     return { excerpts: [], omission: omission("memory", "unavailable") };
   }
-  return { excerpts: memoryExcerpts(ctx, result), omission: undefined };
+  return memoryEffectivelyEnabled(ctx.deps)
+    ? { excerpts: memoryExcerpts(ctx, result), omission: undefined }
+    : { excerpts: [], omission: omission("memory", "denied") };
 }
 
 // ─── connected-context provider (Issue #1989 intake, Epic #2556 Target Outcome 6) ────

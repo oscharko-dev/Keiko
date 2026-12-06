@@ -4826,30 +4826,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/memory-conflict-advisory.ts",
-      "owner": "callAdvisoryModel",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/memory-consolidation-handlers.ts",
-      "owner": "handleCreateConsolidationJob",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/memory-consolidation-handlers.ts",
-      "owner": "runScheduledJob",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/memory-consolidation-registry.ts",
-      "owner": "persistedRecordsFrom",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/memory-diagnostics.ts",
       "owner": "listQuarantinedStores",
       "kind": "unregistered-catch",
@@ -4875,18 +4851,6 @@
     },
     {
       "path": "packages/keiko-server/src/memory-handlers.ts",
-      "owner": "auditEventCountForDay",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/memory-handlers.ts",
-      "owner": "handleAcceptMemoryProposal",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/memory-handlers.ts",
       "owner": "handleDeleteMemory",
       "kind": "unregistered-catch",
       "count": 1
@@ -4900,12 +4864,6 @@
     {
       "path": "packages/keiko-server/src/memory-handlers.ts",
       "owner": "handleForgetMemory",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/memory-handlers.ts",
-      "owner": "handleResolveMemoryConflict",
       "kind": "unregistered-catch",
       "count": 1
     },

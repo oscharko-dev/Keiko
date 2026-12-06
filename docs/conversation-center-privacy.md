@@ -135,13 +135,13 @@ invalid: the route fails with status 500 and the code
 `MEMORY_RETENTION_CONFIG_INVALID`, the command stops with exit code 1 and names
 the variable, and the automatic pass of Chat skips only the retention step and
 still runs the rest of the maintenance. With `KEIKO_MEMORY_RETENTION_MAX_AGE_DAYS`, a memory that was not changed
-for that long is forgotten in every status, an accepted one and one kept as
-history included, also when its stated validity has not ended. With
+for that long is forgotten when it is eligible for retention, including accepted
+records and earlier values whose stated validity has not ended. With
 `KEIKO_MEMORY_RETENTION_MAX_RECORDS_PER_SCOPE`, the oldest memories of a scope
-above that number are forgotten, history first. With
-`KEIKO_MEMORY_RETENTION_EXPIRE_PROPOSALS_AFTER_DAYS`, a proposal nobody
-reviewed for that long is forgotten. A pinned memory is exempt from all three. Maintenance reports counts
-and review items; it does not print memory bodies.
+above that number are forgotten, history first. Pinned memories and held proposals
+are excluded from both the age rule and the per-scope limit. A person removes held
+proposals explicitly from MemoriaViva. The legacy proposal-age variable is ignored.
+Maintenance reports counts without memory bodies.
 
 Memory diagnostics are designed for local support and audit review. The
 `keiko memory diagnostics` command reports schema version, generated time, scope

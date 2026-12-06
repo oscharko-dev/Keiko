@@ -543,7 +543,7 @@ describe("keiko-contracts package surface", () => {
     expect(mod.MEMORY_AUDIT_INITIATOR_SURFACES).toContain("memory-center");
     expect(mod.MEMORY_UPDATE_FIELDS).toContain("body");
     expect(mod.MEMORY_STRUCTURED_PAYLOAD_KINDS).toContain("string-list");
-    expect(mod.MEMORY_STATUS_TRANSITIONS.proposed).toContain("accepted");
+    expect(mod.MEMORY_STATUS_TRANSITIONS.proposed).toEqual(["forgotten"]);
     expect(typeof mod.checkStatusTransition).toBe("function");
     expect(typeof mod.validateMemoryRecord).toBe("function");
     expect(typeof mod.validateMemoryProposal).toBe("function");
@@ -566,13 +566,10 @@ describe("keiko-contracts package surface", () => {
     type _MemoryRecord = import("./index.js").MemoryRecord;
     type _MemoryEdge = import("./index.js").MemoryEdge;
     type _MemoryProposal = import("./index.js").MemoryProposal;
-    type _MemoryAcceptance = import("./index.js").MemoryAcceptance;
-    type _MemoryRejection = import("./index.js").MemoryRejection;
     type _MemoryUpdate = import("./index.js").MemoryUpdate;
     type _MemorySupersession = import("./index.js").MemorySupersession;
     type _MemoryPin = import("./index.js").MemoryPin;
     type _MemoryUnpin = import("./index.js").MemoryUnpin;
-    type _MemoryArchive = import("./index.js").MemoryArchive;
     type _MemoryForget = import("./index.js").MemoryForget;
     type _MemoryRetrievalRequest = import("./index.js").MemoryRetrievalRequest;
     type _MemoryAuditRecord = import("./index.js").MemoryAuditRecord;
@@ -586,13 +583,10 @@ describe("keiko-contracts package surface", () => {
     pin<_MemoryRecord>();
     pin<_MemoryEdge>();
     pin<_MemoryProposal>();
-    pin<_MemoryAcceptance>();
-    pin<_MemoryRejection>();
     pin<_MemoryUpdate>();
     pin<_MemorySupersession>();
     pin<_MemoryPin>();
     pin<_MemoryUnpin>();
-    pin<_MemoryArchive>();
     pin<_MemoryForget>();
     pin<_MemoryRetrievalRequest>();
     pin<_MemoryAuditRecord>();

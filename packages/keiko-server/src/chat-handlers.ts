@@ -1,3 +1,4 @@
+import { contextWithMessageSurface, requestMemorySurface } from "./memory-source-surface.js";
 import { githubChatReviewRequest } from "./github/reviewIntent.js";
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
 import { browserChatMessages } from "./chat-message-projection.js";
@@ -33,8 +34,6 @@ import {
 } from "./markdown-skill-selection-admission.js";
 import { markdownSkillCompactionReserve } from "./markdown-skill-prompt.js";
 import {
-  CONVERSATION_REMEMBER_MEMORY_OFF_NOTICE,
-  CONVERSATION_REMEMBER_MEMORY_UNAVAILABLE_NOTICE,
   CONVERSATION_REMEMBER_REFUSED_NOTICE,
   conversationSystemPrompt,
   renderStandingProfileBlock,
@@ -105,7 +104,6 @@ import type {
   MemoryAuditEvent,
   MemoryId,
   MemoryProposalId,
-  MemoryRecord,
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import {
@@ -133,10 +131,8 @@ import {
   type ConversationRetrievalSignals,
 } from "./memory-retrieval-signals.js";
 import { memoriesUsedInAnswer } from "./memory-answer-use.js";
-import { logExplicitMemoryRemember } from "./memory-explicit-statement-log.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
-  isRememberRequest,
   extractCandidatesFromUserText,
   type CaptureContext,
   type CaptureOutcome,
@@ -208,45 +204,40 @@ import { processServerLogSink } from "./process-log-sink.js";
 import { type RouteContext, type RouteResult, errorBody } from "./routes.js";
 import {
   forgetActionFromOutcome,
-  persistExplicitStatement,
+  candidateActionFromOutcome,
+  aRememberStatementWasRefused,
   previousUserMessageReader,
-  refusedCandidateAction,
   recordForgetNotStored,
   rejectedActionFromOutcome,
   type ExplicitStatementContext,
-  type ExplicitStatementPersistence,
 } from "./memory-explicit-statements.js";
 import {
   createMemoryForgetResolver,
   createMemoryTargetResolver,
 } from "./memory-target-resolver.js";
 import {
-  FORGOTTEN_MEMORY_SUPPRESSION_REASON,
-  isPersistableMemoryCandidate,
-  memoryCaptureAutoAcceptEligible,
   memoryCapturePolicyForDeps,
-  memoryExplicitStatementEligible,
-  promoteEligibleMemoryRecord,
   resolveMemoryCaptureAutonomyMode,
-  SENSITIVE_MEMORY_ACTION_BODY,
-  SENSITIVE_MEMORY_REJECTION_REASON,
 } from "./memory-capture-policy.js";
-import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
 import { vaultAsQueryPort } from "./memory-conv-handlers.js";
 import {
   conversationMemoryScopes,
   resolveConversationMemoryContext,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
-import { buildMemoryRecordFromProposal } from "./memory-record-builders.js";
-import { persistCapturedMemory } from "./memory-capture-persistence.js";
-import { embedAndStoreMemory } from "./memory-embedding.js";
 import { recordMemoryAudit } from "./memory-audit-handler.js";
+import { recordRefusedStatementCaptureDecision } from "./memory-capture-audit.js";
+import { markCommittedTurnForLearning } from "./memory-learning.js";
+import { memoryTurnEnabled } from "./memory-enablement.js";
 import {
-  recordAutoAcceptedMemoryCaptureDecision,
-  recordRefusedStatementCaptureDecision,
-} from "./memory-capture-audit.js";
-import { memoryLearningRuntime } from "./memory-learning.js";
+  allowMemoryCaptureOutcome,
+  emptyMemoryResult,
+  memoryForPromptAssembly,
+  memoryOffRememberNoticeFor,
+  memoryRequestForRecall,
+  protectMemoryPromptRequest,
+  refusedMemoryStatement,
+} from "./memory-turn-enablement.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   logChatCreationOpenedEvent,
@@ -694,21 +685,6 @@ export type ParsedConversationMemoryRequest = Omit<
   readonly enabled: boolean;
   readonly context: Record<string, unknown>;
 };
-
-function scopeLabel(scope: MemoryScope): string {
-  switch (scope.kind) {
-    case "user":
-      return "User memory";
-    case "workspace":
-      return "Workspace memory";
-    case "project":
-      return "Project memory";
-    case "workflow":
-      return "Workflow memory";
-    case "global":
-      return "Global memory";
-  }
-}
 
 function parseMemoryContext(value: unknown): Record<string, unknown> | RouteResult {
   if (!isRecord(value)) {
@@ -1364,17 +1340,7 @@ export function createAssistantMessage(
   });
 }
 
-export function emptyMemoryResult(enabled: boolean): ConversationMemoryResultWire {
-  return {
-    context: {
-      enabled,
-      text: "",
-      memories: [],
-      budget: { tokens: 0, used: 0 },
-    },
-    actions: [],
-  };
-}
+export { emptyMemoryResult };
 
 function recordConversationMemoryRetrieval(
   deps: UiHandlerDeps,
@@ -1632,10 +1598,8 @@ export async function buildMemoryResult(
   context: ConversationMemoryRuntimeContext,
   signal?: AbortSignal,
 ): Promise<ConversationMemoryResultWire> {
-  const memory = request.memory;
-  if (memory === undefined) {
-    return emptyMemoryResult(false);
-  }
+  const memory = memoryRequestForRecall(deps, request.memory);
+  if (memory === undefined) return emptyMemoryResult(false);
   const vault = deps.memoryVault;
   if (vault === undefined || !memory.enabled) {
     return emptyMemoryResult(memory.enabled);
@@ -1662,6 +1626,7 @@ export async function buildMemoryResult(
     { profile, signal },
   );
   signal?.throwIfAborted();
+  if (!memoryTurnEnabled(deps, memory)) return emptyMemoryResult(false);
   // Recall awaits a model. Re-read the current profile afterwards: a confirmed forget, edit or
   // eligibility change during that wait must govern this new answer. Completed answer evidence
   // keeps its own immutable selection. Retrieval has spent only its reserved part of the budget.
@@ -1727,12 +1692,14 @@ function canonicalCaptureId(seed: string, kind: "memory" | "proposal", ordinal: 
 
 function buildCaptureContext(
   input: ConversationMemoryRuntimeContext,
+  sourceSurface: NonNullable<CaptureContext["sourceSurface"]>,
   clientTurnId?: string,
   lane = 0,
 ): CaptureContext {
   if (clientTurnId === undefined) {
     return {
       userId: input.userId,
+      sourceSurface,
       nowMs: Date.now(),
       newMemoryId: () => randomUUID() as MemoryId,
       newProposalId: () => randomUUID() as MemoryProposalId,
@@ -1746,6 +1713,7 @@ function buildCaptureContext(
   let proposalOrdinal = 0;
   return {
     userId: input.userId,
+    sourceSurface,
     nowMs: Date.now(),
     newMemoryId: () => canonicalCaptureId(seed, "memory", memoryOrdinal++) as MemoryId,
     newProposalId: () =>
@@ -1753,122 +1721,6 @@ function buildCaptureContext(
     workspaceId: input.workspaceId,
     projectId: input.projectId,
     conversationId: input.conversationId,
-  };
-}
-
-function capturedMemoryBody(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-  memory: MemoryRecord,
-): string {
-  if (outcome.requiresApproval || memory.provenance.sensitivity !== "public") {
-    return SENSITIVE_MEMORY_ACTION_BODY;
-  }
-  return memory.body;
-}
-
-function acceptedCaptureCandidate(
-  record: MemoryRecord,
-  deps: UiHandlerDeps,
-  mode: CodingWorkbenchMode,
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-): MemoryRecord {
-  return memoryCaptureAutoAcceptEligible(deps, mode, outcome) ||
-    memoryExplicitStatementEligible(outcome)
-    ? promoteEligibleMemoryRecord(record)
-    : record;
-}
-
-async function persistCandidateRecord(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-  deps: UiHandlerDeps,
-  vault: MemoryVaultStore,
-  candidate: MemoryRecord,
-  canonicalCapture: boolean,
-  correlationId: string,
-): Promise<ExplicitStatementPersistence> {
-  if (outcome.proposal.provenance.sourceKind === "explicit-user-instruction") {
-    return persistExplicitStatement(deps, vault, candidate, canonicalCapture, correlationId);
-  }
-  const persisted = persistCapturedMemory(vault, candidate, canonicalCapture);
-  // Best-effort embed-on-capture (#204): swallowed on failure / no model — never breaks capture.
-  if (persisted.inserted)
-    await embedAndStoreMemory(deps, vault, persisted.memory.id, persisted.memory.body);
-  return { kind: "persisted", persisted, confirmed: false };
-}
-
-function explicitStatementMark(explicit: boolean): { readonly explicitStatement?: true } {
-  return explicit ? { explicitStatement: true } : {};
-}
-
-interface SensitiveCandidateRefusal {
-  readonly mode: CodingWorkbenchMode;
-  readonly surface: ConversationMemoryCaptureSurfaceWire;
-  readonly scope: MemoryScope;
-  readonly explicit: boolean;
-  readonly correlationId: string;
-}
-
-// Content that is not a routine fact is refused; a person's own statement shows that in the Journal.
-function refusedSensitiveCandidate(
-  deps: UiHandlerDeps,
-  refusal: SensitiveCandidateRefusal,
-): ConversationMemoryActionWire {
-  const { mode, surface, scope, explicit, correlationId } = refusal;
-  if (explicit) {
-    const reason = SENSITIVE_MEMORY_REJECTION_REASON;
-    recordRefusedStatementCaptureDecision(deps, mode, surface, [scope], reason, correlationId);
-  }
-  return refusedCandidateAction(SENSITIVE_MEMORY_REJECTION_REASON, explicit, correlationId);
-}
-
-async function candidateActionFromOutcome(
-  outcome: Extract<CaptureOutcome, { readonly kind: "candidate" }>,
-  deps: UiHandlerDeps,
-  mode: CodingWorkbenchMode,
-  surface: ConversationMemoryCaptureSurfaceWire,
-  canonicalCapture: boolean,
-  correlationId: string,
-): Promise<ConversationMemoryActionWire | null> {
-  if (deps.memoryVault === undefined) return null;
-  const { scope, provenance } = outcome.proposal;
-  const explicit = provenance.sourceKind === "explicit-user-instruction";
-  if (!isPersistableMemoryCandidate(outcome)) {
-    return refusedSensitiveCandidate(deps, { mode, surface, scope, explicit, correlationId });
-  }
-  const proposalId = outcome.proposal.proposalId as unknown as MemoryId;
-  const record = buildMemoryRecordFromProposal(proposalId, outcome);
-  if (isSuppressedByForgetTombstone(deps.memoryVault, record, { explicitStatement: explicit })) {
-    return refusedCandidateAction(FORGOTTEN_MEMORY_SUPPRESSION_REASON, explicit, correlationId);
-  }
-  const candidate = acceptedCaptureCandidate(record, deps, mode, outcome);
-  const result = await persistCandidateRecord(
-    outcome,
-    deps,
-    deps.memoryVault,
-    candidate,
-    canonicalCapture,
-    correlationId,
-  );
-  if (result.kind === "suppressed") {
-    return {
-      kind: "rejected",
-      reason: result.reason,
-      ...explicitStatementMark(explicit),
-    };
-  }
-  const { persisted } = result;
-  const inserted = persisted.memory;
-  if ((persisted.inserted || persisted.promoted) && inserted.status === "accepted") {
-    recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, inserted, correlationId);
-  }
-  return {
-    kind: "candidate",
-    proposalId: String(inserted.id),
-    body: capturedMemoryBody(outcome, inserted),
-    scopeLabel: scopeLabel(inserted.scope),
-    requiresApproval: outcome.requiresApproval,
-    status: inserted.status === "accepted" ? "accepted" : "proposed",
-    ...explicitStatementMark(explicit),
   };
 }
 
@@ -1936,6 +1788,7 @@ function captureActionsFromOutcomes(
 ): Promise<ConversationMemoryActionWire[]> {
   return outcomes.reduce<Promise<ConversationMemoryActionWire[]>>(async (previous, outcome) => {
     const actions = await previous;
+    if (!allowMemoryCaptureOutcome(deps, outcome)) return actions;
     const action = await captureActionFromOutcome(
       outcome,
       deps,
@@ -1961,7 +1814,11 @@ function turnCaptureOutcomes(
 ): readonly CaptureOutcome[] {
   return extractCandidatesFromUserText(
     request.content,
-    buildCaptureContext(context, request.clientTurnId),
+    buildCaptureContext(
+      context,
+      requestMemorySurface(request, context.sourceSurface),
+      request.clientTurnId,
+    ),
     {
       ...memoryCapturePolicyForDeps(deps, {
         resolver: createMemoryTargetResolver(vault),
@@ -1976,48 +1833,6 @@ function turnCaptureOutcomes(
       }),
     },
   );
-}
-
-// Whether the outcome keeps what the person asked Keiko to remember, by the same checks capture
-// applies when it persists it.
-function keepsRememberedStatement(outcome: CaptureOutcome, vault: MemoryVaultStore): boolean {
-  if (outcome.kind !== "candidate") return false;
-  if (outcome.proposal.provenance.sourceKind !== "explicit-user-instruction") return false;
-  if (!isPersistableMemoryCandidate(outcome)) return false;
-  const proposalId = outcome.proposal.proposalId as unknown as MemoryId;
-  return !isSuppressedByForgetTombstone(vault, buildMemoryRecordFromProposal(proposalId, outcome), {
-    explicitStatement: true,
-  });
-}
-
-function asksToRemember(outcome: CaptureOutcome): boolean {
-  if (outcome.kind === "rejected") return outcome.statement === "remember";
-  return (
-    outcome.kind === "candidate" &&
-    outcome.proposal.provenance.sourceKind === "explicit-user-instruction"
-  );
-}
-
-// A clear "Merke dir" in a turn whose memory is switched off (or has no vault) stores nothing, so it
-// must not be answered as stored either.
-export function rememberMeetsMemoryOff(
-  deps: UiHandlerDeps,
-  request: Pick<SendDesktopChatRequest, "content" | "memory">,
-): boolean {
-  const memoryOff = request.memory?.enabled !== true || deps.memoryVault === undefined;
-  return memoryOff && isRememberRequest(request.content);
-}
-
-// Which notice such a request needs: memory switched on without a vault cannot be fixed by the
-// switch, so its notice never asks for it (PR #4568 review).
-export function memoryOffRememberNoticeFor(
-  deps: UiHandlerDeps,
-  request: Pick<SendDesktopChatRequest, "content" | "memory">,
-): string | undefined {
-  if (!rememberMeetsMemoryOff(deps, request)) return undefined;
-  return request.memory?.enabled === true
-    ? CONVERSATION_REMEMBER_MEMORY_UNAVAILABLE_NOTICE
-    : CONVERSATION_REMEMBER_MEMORY_OFF_NOTICE;
 }
 
 // What the answer must know about this turn's own remember request before it is written.
@@ -2035,7 +1850,7 @@ export function rememberRequestRefused(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
 ): boolean {
-  if (request.memory?.enabled !== true || deps.memoryVault === undefined) return false;
+  if (!memoryTurnEnabled(deps, request.memory) || deps.memoryVault === undefined) return false;
   const projectPath = normalizeDesktopProjectPath(request.projectPath, deps);
   if (isRouteResult(projectPath)) return false;
   const context = resolveConversationMemoryContext(deps, projectPath, request.chatId);
@@ -2050,28 +1865,27 @@ export function rememberRequestRefusedIn(
   context: ConversationMemoryRuntimeContext,
 ): boolean {
   const vault = deps.memoryVault;
-  if (request.memory?.enabled !== true || vault === undefined) return false;
+  if (!memoryTurnEnabled(deps, request.memory) || vault === undefined) return false;
   const outcomes = turnCaptureOutcomes(request, vault, deps, context);
-  return (
-    outcomes.some((outcome) => asksToRemember(outcome)) &&
-    !outcomes.some((outcome) => keepsRememberedStatement(outcome, vault))
-  );
+  return aRememberStatementWasRefused(vault, deps, request.memory?.mode, outcomes);
 }
 
 function captureMemoryActions(
   request: SendDesktopChatRequest,
   deps: UiHandlerDeps,
-  context: ConversationMemoryRuntimeContext,
+  memoryContext: ConversationMemoryRuntimeContext,
   correlationId: string,
+  userMessageId?: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
-  if (request.memory === undefined || !request.memory.enabled || deps.memoryVault === undefined) {
+  if (deps.memoryVault === undefined) {
     return Promise.resolve([]);
   }
+  const context = contextWithMessageSurface(memoryContext, deps.store, userMessageId);
   const previousMessage = previousUserMessageReader(deps, request.content, context.conversationId);
   const outcomes = turnCaptureOutcomes(request, deps.memoryVault, deps, context, previousMessage);
   recordForgetNotStored(request.content, outcomes, correlationId);
-  const mode = resolveMemoryCaptureAutonomyMode(deps, request.memory.mode);
-  const surface = request.memory.surface ?? "desktop";
+  const mode = resolveMemoryCaptureAutonomyMode(deps, request.memory?.mode);
+  const surface = request.memory?.surface ?? "desktop";
   return captureActionsFromOutcomes(
     outcomes,
     deps,
@@ -2091,15 +1905,14 @@ export async function collectMemoryActions(
   request: SendDesktopChatRequest,
   memoryContext: ConversationMemoryRuntimeContext | undefined,
   correlationId: string = UNKNOWN_CORRELATION_ID,
+  userMessageId?: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
-  if (rememberMeetsMemoryOff(deps, request)) {
-    logExplicitMemoryRemember("memory-off", correlationId);
-    return [];
-  }
+  const refusal = refusedMemoryStatement(deps, request, correlationId);
+  if (refusal !== undefined) return refusal;
   if (memoryContext === undefined) {
     return [];
   }
-  return captureMemoryActions(request, deps, memoryContext, correlationId);
+  return captureMemoryActions(request, deps, memoryContext, correlationId, userMessageId);
 }
 
 function recordPostCommitMemoryFailure(
@@ -2144,28 +1957,8 @@ export function runPostCommitConversationMemorySideEffects(
   });
   if (context === undefined) return;
   runPostCommitMemoryEffect(deps, correlationId, "chat.memory.salience", () => {
-    markTurnForLearning(deps, request, request.sourceMessageId, correlationId);
+    markCommittedTurnForLearning(deps, request, context, correlationId);
   });
-}
-
-// #4213: the turn is learned later, by a pass, from the Chat's own stored messages. What is
-// recorded now is that memory was on, from the request's own memory setting.
-function markTurnForLearning(
-  deps: UiHandlerDeps,
-  request: { readonly memory?: SendDesktopChatRequest["memory"] },
-  sourceMessageId: string | undefined,
-  correlationId: string,
-): void {
-  if (request.memory?.enabled !== true || deps.memoryVault === undefined) return;
-  if (sourceMessageId === undefined) return;
-  memoryLearningRuntime(deps).noteTurn(
-    {
-      messageId: sourceMessageId,
-      surface: request.memory.surface ?? "desktop",
-      ...(request.memory.mode === undefined ? {} : { mode: request.memory.mode }),
-    },
-    correlationId,
-  );
 }
 
 // On the first turn of a freshly-created chat (still bearing the default title), adopt the user's
@@ -2264,7 +2057,7 @@ function finalizeGatewayAssembly(
   modelId: string | undefined,
   historyDocumentCandidates: number,
   memory: ConversationMemoryResultWire,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
   if (selected === undefined) {
     throw new ContextOverflowError(
       "conversation prompt exceeds the effective input budget and cannot be assembled without overflow.",
@@ -2284,7 +2077,7 @@ function finalizeGatewayAssembly(
       compaction: selected.compaction,
       correlationId,
     });
-  return selected;
+  return { ...selected, memory };
 }
 
 // The standing profile rides with the system prompt, ahead of a rehydrated continuity context, so
@@ -2308,20 +2101,24 @@ function systemContextForTurn(
   );
 }
 
+type MemoryPromptAssembly = GatewayPromptAssembly & {
+  readonly memory: ConversationMemoryResultWire;
+};
+
 export function buildGatewayAssembly(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
-  memory: ConversationMemoryResultWire,
+  preparedMemory: ConversationMemoryResultWire,
   modelId: string | undefined,
   snapshot: GatewayTurnSnapshot,
   correlationId?: string,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
+  const memory = memoryForPromptAssembly(deps, preparedMemory, correlationId);
   const currentUser = snapshot.history.find(
     (message) => message.id === snapshot.currentUserMessageId,
   );
-  if (currentUser === undefined) {
+  if (currentUser === undefined)
     throw new UiStoreError("INTERNAL", "Admitted chat turn is missing from its history.", 500);
-  }
   const historyPrefix = gatewayHistoryPrefix(snapshot);
   const selected = selectGatewayPromptAssembly({
     protectedSkill: deps.store.markdownSkills.forTurn(snapshot.currentUserMessageId),
@@ -2851,7 +2648,7 @@ function buildBufferedGatewayAssembly(
   modelId: string,
   gatewayTurn: GatewayTurnSnapshot,
   correlationId: string | undefined,
-): GatewayPromptAssembly {
+): MemoryPromptAssembly {
   const baseAssembly = buildGatewayAssembly(
     deps,
     request,
@@ -2875,7 +2672,7 @@ interface BufferedAssemblyAttempt {
   readonly signal: AbortSignal;
   readonly correlationId: string | undefined;
   readonly attempt: ContextWindowAttempt;
-  readonly observeAssembly?: ((assembly: GatewayPromptAssembly) => void) | undefined;
+  readonly observeAssembly?: ((assembly: MemoryPromptAssembly) => void) | undefined;
 }
 
 async function prepareBufferedGatewayAssembly(
@@ -2888,7 +2685,7 @@ async function prepareBufferedGatewayAssembly(
   },
   gatewayTurn: GatewayTurnSnapshot,
   run: BufferedAssemblyAttempt,
-): Promise<GatewayPromptAssembly> {
+): Promise<MemoryPromptAssembly> {
   const { request, modelId } = prepared;
   const { admitted, executionAdmission } = admission;
   const { signal, correlationId, attempt } = run;
@@ -2921,28 +2718,25 @@ async function prepareBufferedGatewayAssembly(
 }
 
 function callPreparedAssembly(
+  deps: UiHandlerDeps,
   model: BufferedModelPort,
   modelId: string,
-  assembly: GatewayPromptAssembly,
-  signal: AbortSignal,
-  correlationId: string | undefined,
-  toolTurn: ChatToolTurnPort | undefined,
-  continuation: {
-    readonly chatId: string;
-    readonly retryFollows: ContextWindowAttempt["retryFollows"];
-  },
+  assembly: MemoryPromptAssembly,
+  run: BufferedAssemblyAttempt,
+  chatId: string,
 ): Promise<NormalizedResponse> {
-  const request = {
+  const { signal, correlationId, toolTurn, attempt } = run;
+  const request = protectMemoryPromptRequest(deps, assembly.memory, {
     modelId,
     messages: assembly.messages,
     ...gatewayAssemblyOutputAllocation(assembly),
     stream: false,
     logContext: { correlationId },
-    reasoningScope: `chat:${continuation.chatId}`,
-  };
+    reasoningScope: `chat:${chatId}`,
+  });
   return toolTurn === undefined
     ? model.call(request, signal)
-    : toolTurn.call(model, request, signal, undefined, continuation.retryFollows);
+    : toolTurn.call(model, request, signal, undefined, attempt.retryFollows);
 }
 
 // One assembled attempt: plans the prompt from the CURRENT context profile, re-checks the provider
@@ -2957,9 +2751,9 @@ async function assembleAndCallBuffered(
   },
   snapshot: GatewayTurnSnapshot,
   run: BufferedAssemblyAttempt,
-): Promise<{ assembly: GatewayPromptAssembly; response: NormalizedResponse } | RouteResult> {
+): Promise<{ assembly: MemoryPromptAssembly; response: NormalizedResponse } | RouteResult> {
   const { modelId } = prepared;
-  const { signal: abortSignal, correlationId } = run;
+  const { correlationId } = run;
   const assembly = await prepareBufferedGatewayAssembly(
     deps,
     prepared,
@@ -2986,13 +2780,12 @@ async function assembleAndCallBuffered(
     deps.markdownSkillAuthority,
   );
   const response = await callPreparedAssembly(
+    deps,
     guarded,
     modelId,
     assembly,
-    abortSignal,
-    correlationId,
-    run.toolTurn,
-    { chatId: prepared.chat.id, retryFollows: run.attempt.retryFollows },
+    run,
+    prepared.chat.id,
   );
   return { assembly, response };
 }
@@ -3092,7 +2885,7 @@ async function executePreparedBufferedModelTurn(
   return finalizeAndRecordBufferedTurn(
     deps,
     prepared,
-    run.memory,
+    assembly.memory,
     { userMessage: outcome.admitted.userMessage, response },
     run.abortSignal,
     {
@@ -3113,8 +2906,8 @@ function callBufferedWithinWindow(
     readonly executionAdmission: DesktopChatExecutionAdmission;
   },
   run: PreparedBufferedRun,
-): Promise<{ assembly: GatewayPromptAssembly; response: NormalizedResponse } | RouteResult> {
-  let retainedAssembly: GatewayPromptAssembly | undefined;
+): Promise<{ assembly: MemoryPromptAssembly; response: NormalizedResponse } | RouteResult> {
+  let retainedAssembly: MemoryPromptAssembly | undefined;
   return withAdoptedContextWindowRetry(
     deps,
     {
@@ -3262,6 +3055,7 @@ async function finalizeBufferedTurn(
     request,
     memoryContext,
     correlationId ?? UNKNOWN_CORRELATION_ID,
+    result.userMessage.id,
   );
   if (requestSignalAborted(abortSignal)) {
     failDesktopChatTurn(deps, request, "cancelled");
@@ -4476,6 +4270,7 @@ export interface CanonicalTurnMemoryRequest {
   readonly messages: readonly CanonicalTurnMemoryMessage[];
   readonly modelId: string | undefined;
   readonly memory: ParsedConversationMemoryRequest | undefined;
+  readonly groundingKind?: NonNullable<ChatMessage["groundedAnswer"]>["groundingKind"] | undefined;
   // The stored id of the request's one user message, when the caller committed it.
   readonly sourceMessageId?: string | undefined;
 }
@@ -4512,6 +4307,12 @@ function canonicalMessageMemoryActions(
   message: { readonly content: string; readonly ordinal: number },
   correlationId: string,
 ): Promise<ConversationMemoryActionWire[]> {
+  const refusal = refusedMemoryStatement(
+    deps,
+    { content: message.content, memory: request.memory },
+    correlationId,
+  );
+  if (refusal !== undefined) return Promise.resolve(refusal);
   const scopes = conversationMemoryScopes(context);
   // A grounded request holds only this turn, so the last turn comes from the conversation.
   const previousMessage = previousUserMessageReader(deps, message.content, context.conversationId);
@@ -4519,7 +4320,12 @@ function canonicalMessageMemoryActions(
     previousContent(request.messages, message.ordinal) ?? previousMessage()?.content;
   const outcomes = extractCandidatesFromUserText(
     message.content,
-    buildCaptureContext(context, request.clientTurnId, message.ordinal),
+    buildCaptureContext(
+      context,
+      requestMemorySurface(request, context.sourceSurface),
+      request.clientTurnId,
+      message.ordinal,
+    ),
     memoryCapturePolicyForDeps(deps, {
       resolver: createMemoryTargetResolver(vault),
       rememberScopeKind: "user",
@@ -4550,9 +4356,10 @@ function collectCanonicalTurnLocalMemoryActions(
   correlationId: string,
 ): Promise<readonly ConversationMemoryActionWire[]> {
   const vault = deps.memoryVault;
-  if (context === undefined || request.memory?.enabled !== true || vault === undefined) {
+  if (context === undefined || vault === undefined) {
     return Promise.resolve([]);
   }
+  const source = contextWithMessageSurface(context, deps.store, request.sourceMessageId);
   return request.messages.reduce<Promise<ConversationMemoryActionWire[]>>(
     async (previous, message, ordinal) => {
       const actions = await previous;
@@ -4563,7 +4370,7 @@ function collectCanonicalTurnLocalMemoryActions(
           deps,
           vault,
           request,
-          context,
+          source,
           current,
           correlationId,
         )),
@@ -4650,12 +4457,12 @@ function conversationImageDeliveryAllowed(
   );
 }
 
-export function assemblyWithConversationImages(
+export function assemblyWithConversationImages<Assembly extends GatewayPromptAssembly>(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
   modelId: string,
-  assembly: GatewayPromptAssembly,
-): GatewayPromptAssembly {
+  assembly: Assembly,
+): Assembly {
   const imageParts = conversationImageParts(deps, request, modelId);
   if (imageParts.length === 0) return assembly;
   const messages = withGatewayConversationImages(assembly.messages, imageParts);
@@ -4727,7 +4534,7 @@ function markCanonicalTurnForLearning(
       pair.userText,
       context.conversationId,
     );
-    markTurnForLearning(deps, request, sourceMessageId, correlationId);
+    markCommittedTurnForLearning(deps, { ...request, sourceMessageId }, context, correlationId);
   }
 }
 
@@ -4769,8 +4576,14 @@ export async function buildCanonicalTurnMemoryResult(
   // cannot bias memory recall for the same turn.
   const content = options.retrievalContent ?? canonicalTurnCombinedText(request.messages);
   const memory =
-    options.precomputedMemory ??
-    (await buildMemoryResult(canonicalTurnAsSendRequest(request, content), deps, memoryContext));
+    memoryRequestForRecall(deps, request.memory) === undefined
+      ? emptyMemoryResult(false)
+      : (options.precomputedMemory ??
+        (await buildMemoryResult(
+          canonicalTurnAsSendRequest(request, content),
+          deps,
+          memoryContext,
+        )));
   const actions = await collectCanonicalTurnLocalMemoryActions(
     deps,
     request,
@@ -4890,6 +4703,7 @@ async function buildRegenerateContext(
 ): Promise<{
   readonly messages: readonly GatewayConversationMessage[];
   readonly maxOutputTokens?: number;
+  readonly memory: ConversationMemoryResultWire;
 }> {
   const { modelId, turn, memoryRequest } = prepared;
   const executionRequest = await prepareDesktopChatPrompt(
@@ -4901,15 +4715,20 @@ async function buildRegenerateContext(
     correlationId,
     { operation: "chat.regeneration.rejected", userMessageId: turn.user.id },
   );
+  const admittedMemory = memoryForPromptAssembly(deps, memory, correlationId);
   const assembly = buildRegenerateGatewayAssembly(
     deps,
     executionRequest,
-    memory,
+    admittedMemory,
     modelId,
     turn.beforeAssistant,
     correlationId,
   );
-  return { messages: assembly.messages, ...gatewayAssemblyOutputAllocation(assembly) };
+  return {
+    messages: assembly.messages,
+    ...gatewayAssemblyOutputAllocation(assembly),
+    memory: admittedMemory,
+  };
 }
 
 function validateRegenerateCommit(
@@ -4972,15 +4791,16 @@ async function assembleAndCallRegeneration(
   memory: ConversationMemoryResultWire,
   signal: AbortSignal,
   correlationId: string | undefined,
-): Promise<NormalizedResponse | RouteResult> {
+): Promise<
+  | { readonly response: NormalizedResponse; readonly memory: ConversationMemoryResultWire }
+  | RouteResult
+> {
   const { modelId, executionAdmission } = prepared;
-  const { messages, maxOutputTokens } = await buildRegenerateContext(
-    deps,
-    prepared,
-    memory,
-    correlationId,
-    signal,
-  );
+  const {
+    messages,
+    maxOutputTokens,
+    memory: admittedMemory,
+  } = await buildRegenerateContext(deps, prepared, memory, correlationId, signal);
   if (requestSignalAborted(signal)) return requestCancelledResult();
   const model = bufferedModelAtProviderBoundary(
     deps,
@@ -4990,22 +4810,23 @@ async function assembleAndCallRegeneration(
     "chat.regeneration.rejected",
   );
   if (isRouteResult(model)) return model;
-  return withMarkdownSkillAdmission(
+  const response = await withMarkdownSkillAdmission(
     model,
     deps.store.markdownSkills,
     prepared.turn.user.id,
     deps.markdownSkillAuthority,
   ).call(
-    {
+    protectMemoryPromptRequest(deps, admittedMemory, {
       modelId,
       messages,
       ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
       stream: false,
       logContext: { correlationId },
       reasoningScope: `chat:${prepared.chat.id}`,
-    },
+    }),
     signal,
   );
+  return { response, memory: admittedMemory };
 }
 
 async function persistRegeneratedChatTurn(
@@ -5029,7 +4850,7 @@ async function persistRegeneratedChatTurn(
     );
     if (isRouteResult(response)) return response;
     if (requestSignalAborted(signal)) return requestCancelledResult();
-    return commitRegeneratedChatTurn(deps, prepared, memory, response);
+    return commitRegeneratedChatTurn(deps, prepared, response.memory, response.response);
   } catch (error) {
     return signal.aborted
       ? requestCancelledResult()

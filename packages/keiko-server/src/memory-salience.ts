@@ -14,11 +14,12 @@ import type {
   ConversationMemoryActionWire,
   ConversationMemoryCaptureSurfaceWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type {
-  MemoryId,
-  MemoryProposalId,
-  MemoryRecord,
-  MemoryScope,
+import {
+  isUnconfirmedMemoryUpdate,
+  type MemoryId,
+  type MemoryProposalId,
+  type MemoryRecord,
+  type MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
 import {
@@ -40,19 +41,25 @@ import {
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import type { UiHandlerDeps } from "./deps.js";
+import {
+  memoryEffectivelyEnabled,
+  memoryTurnEnabled,
+  type MemoryCaptureDisabledReason,
+} from "./memory-enablement.js";
 import { currentGatewayConfig } from "./deps.js";
 import { deploymentContentPolicy, strictRedactor } from "./content-redactor.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
-import { buildMemoryRecordFromProposal } from "./memory-record-builders.js";
+import { acceptedMemoryAction, buildMemoryRecordFromProposal } from "./memory-record-builders.js";
 import type { MemoryLearningPosition } from "./store/chatMemoryLearning.js";
 import {
   insertSalienceMemoryWithNoveltyGate,
   type NoveltyInsertOptions,
 } from "./memory-embedding.js";
 import {
+  recordAutoAcceptedMemoryCaptureDecision,
   recordMemoryCaptureDecision,
   type MemoryCaptureDecisionInput,
 } from "./memory-capture-audit.js";
@@ -63,14 +70,10 @@ import {
 } from "./diagnostics-log.js";
 import { LEARNED_REFUSAL_REASONS, type LearnedRefusalReason } from "./memory-capture-projection.js";
 import {
+  admitFreshMemoryCapture,
   isPersistableMemoryCandidate,
-  memoryCaptureAutoAcceptEligible,
   memoryCapturePolicyForDeps,
-  memoryOperatorRestrictsAcceptance,
-  memoryUnattendedAcceptanceAllowed,
-  promoteEligibleMemoryRecord,
   resolveMemoryCaptureAutonomyMode,
-  SENSITIVE_MEMORY_ACTION_BODY,
   SENSITIVE_MEMORY_REJECTION_REASON,
   type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
@@ -82,23 +85,6 @@ import {
   type LearnedRelationDecision,
 } from "./memory-learned-facts-log.js";
 import { exactCaptureSuppressionReason } from "./memory-suppression.js";
-
-// Mirror of chat-handlers' private scopeLabel (decision 3 — mirrored rather than exported to keep
-// the modules decoupled). Pure and trivial.
-function scopeLabel(scope: MemoryScope): string {
-  switch (scope.kind) {
-    case "user":
-      return "User memory";
-    case "workspace":
-      return "Workspace memory";
-    case "project":
-      return "Project memory";
-    case "workflow":
-      return "Workflow memory";
-    case "global":
-      return "Global memory";
-  }
-}
 
 // Bounds the comparison so it stays cheap even for a large vault.
 const MAX_KNOWN_FACTS = 200;
@@ -138,12 +124,8 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
   },
 };
 
-// What the learner compares a new fact with: every LIVE record — accepted AND proposed — because a
-// proposal is a real record already occupying the review queue, so re-deriving the same fact next
-// turn must not queue a second copy. A sensitive body is not shown to the model again. Refused bodies
-// (forgotten / rejected) are deliberately NOT here: they stay with the suppression gate in
-// persistCandidate, which records the refusal as a capture-decision audit event.
-// What it reads is also how each fact stood then, which a later replacement is checked against.
+// Only accepted, non-sensitive facts can be supplied to the model for comparison. Their
+// snapshot revisions also guard replacements. Refusals stay with the capture suppression gate.
 interface KnownFactSnapshot {
   readonly facts: readonly KnownFact[];
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
@@ -157,12 +139,12 @@ function gatherKnownFacts(
   const seen = new Map<MemoryId, SeenFact>();
   for (const scope of conversationMemoryScopes(context)) {
     const records = vault.listMemoriesByScope(scope, {
-      status: ["accepted", "proposed"],
+      status: ["accepted"],
       sensitivity: ["public"],
       limit: MAX_KNOWN_FACTS - known.length,
     });
     for (const record of records) {
-      if (record.provenance.sensitivity !== "public") continue;
+      if (record.provenance.sensitivity !== "public" || isUnconfirmedMemoryUpdate(record)) continue;
       seen.set(record.id, { status: record.status, updatedAt: record.updatedAt });
       known.push({
         id: record.id,
@@ -180,9 +162,13 @@ function gatherKnownFacts(
   return { facts: known, seen };
 }
 
-function buildSalienceContext(context: ConversationMemoryRuntimeContext): CaptureContext {
+function buildSalienceContext(
+  context: ConversationMemoryRuntimeContext,
+  sourceSurface: CaptureContext["sourceSurface"],
+): CaptureContext {
   return {
     userId: context.userId,
+    sourceSurface,
     nowMs: Date.now(),
     newMemoryId: () => randomUUID() as MemoryId,
     newProposalId: () => randomUUID() as MemoryProposalId,
@@ -255,8 +241,7 @@ function salienceSeedFor(deps: UiHandlerDeps, modelId: string): number | undefin
 }
 
 // Content-free operator diagnostic for the salience pipeline: routes through the single
-// redaction-safe server diagnostic sink (diagnostics-log.ts) instead of console.* directly, mirroring
-// the emitAdvisoryPhaseSummary pattern in memory-conflict-advisory.ts. errorClass doubles as a
+// redaction-safe server diagnostic sink (diagnostics-log.ts) instead of console.* directly. errorClass doubles as a
 // machine-readable event-kind tag; expected records explicitly select the routine observation channel.
 // `correlationId` is always the turn-scoped id `captureSalientFromTurn` already resolved (or its
 // own fallback default) — never minted fresh here — so an informational salience diagnostic joins
@@ -317,8 +302,7 @@ function logSalienceDiagnostic(
     diagnostic.kind === "dropped-model-items"
       ? `reason=${diagnostic.reason}:count=${String(diagnostic.count)}`
       : `rawItemCount=${String(diagnostic.rawItemCount)}`;
-  // `code` is a colon-joined machine token (no spaces — the same closed shape
-  // `memory-conflict-advisory.ts`'s `emitAdvisoryPhaseSummary` uses), bounded again by the writer
+  // `code` is a colon-joined machine token (no spaces), bounded again by the writer
   // (`diagnostics-log.ts` drops a `code` outside DIAGNOSTIC_CODE_SHAPE). It carries the
   // response-format bit, the diagnostic kind and counts only — never the model id (this file's
   // convention: a model id is recorded once by `gateway.config.resolved`, and the correlation id
@@ -352,13 +336,9 @@ function emitSalienceFailureDiagnostic(
   );
 }
 
-// Salience capture never tracks per-record access stats at capture time, so the governance planner
-// sees a fresh record with no recall/utility history: its strength collapses to provenance
-// confidence, exactly what shouldPromote's confidence >= promoteStrength gate expects.
-
 // How a candidate settled, for the content-free capture summary. "none" outcomes (non-candidate or
 // unbuildable records) are not tallied.
-type CaptureDisposition = "accepted" | "proposed" | "rejected" | "merged" | "none";
+type CaptureDisposition = "accepted" | "rejected" | "merged" | "none";
 
 type LearnedCandidate = Extract<SalienceOutcome, { readonly kind: "candidate" }>;
 
@@ -384,39 +364,6 @@ function recordCaptureDecision(
   );
 }
 
-// Why a persisted fact waits. A sensitive body never reaches this point (it is refused), so the
-// fact is held by an explicit operator restriction, by the mode for a team or project fact (project
-// memory is step 3, not #4206), or by the governance promotion strength.
-function proposedDecisionReason(
-  deps: UiHandlerDeps,
-  mode: CodingWorkbenchMode,
-  inserted: MemoryRecord,
-): CaptureDecisionEvidence["reason"] {
-  if (memoryOperatorRestrictsAcceptance(deps)) return "operator-requires-approval";
-  if (inserted.scope.kind !== "user" && !memoryUnattendedAcceptanceAllowed(mode)) {
-    return "mode-requires-approval";
-  }
-  return "governance-promotion-deferred";
-}
-
-function recordPersistedCandidateDecision(
-  deps: UiHandlerDeps,
-  trace: DecisionTrace,
-  inserted: MemoryRecord,
-): void {
-  const accepted = inserted.status === "accepted";
-  recordCaptureDecision(deps, trace, {
-    outcome: accepted ? "auto-accepted" : "proposed",
-    scope: inserted.scope,
-    sourceKind: inserted.provenance.sourceKind,
-    reason: accepted
-      ? "governance-auto-accepted"
-      : proposedDecisionReason(deps, trace.mode, inserted),
-    occurredAt: inserted.createdAt,
-    memoryId: inserted.id,
-  });
-}
-
 function recordRejectedCandidateDecision(
   deps: UiHandlerDeps,
   trace: DecisionTrace,
@@ -430,23 +377,6 @@ function recordRejectedCandidateDecision(
     reason,
     occurredAt: outcome.proposal.provenance.capturedAt,
   });
-}
-
-function candidateWireAction(
-  outcome: LearnedCandidate,
-  inserted: MemoryRecord,
-): ConversationMemoryActionWire {
-  return {
-    kind: "candidate",
-    proposalId: String(inserted.id),
-    body:
-      outcome.requiresApproval || inserted.provenance.sensitivity !== "public"
-        ? SENSITIVE_MEMORY_ACTION_BODY
-        : inserted.body,
-    scopeLabel: scopeLabel(inserted.scope),
-    requiresApproval: outcome.requiresApproval,
-    status: inserted.status === "accepted" ? "accepted" : "proposed",
-  };
 }
 
 // Records a candidate rejection and returns the standard rejected PersistedCandidate shape shared
@@ -498,8 +428,7 @@ function noveltyOptions(
     const seenFact = seen.get(duplicateOf);
     if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
     const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact);
-    if (applied.pendingApproval) onDecision("supersession-proposed");
-    else if (applied.superseded !== undefined) onDecision("superseded");
+    if (applied.superseded !== undefined) onDecision("superseded");
     return applied.record;
   };
   if (relation.kind === "same-unconfirmed") {
@@ -516,8 +445,7 @@ function noveltyOptions(
         relation.memoryId,
         seen.get(relation.memoryId),
       );
-      if (applied.pendingApproval) onDecision("supersession-proposed");
-      else if (applied.superseded !== undefined) onDecision("superseded");
+      if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;
     },
   };
@@ -647,9 +575,8 @@ function settleBeforeInsert(
 // Persists one learned candidate and returns its wire action plus how it settled. Returns a null
 // action when it merely confirmed a known fact. Embed-on-capture happens INSIDE the novelty gate: the
 // body is embedded once, used to detect a near-duplicate, and stored only when the record is actually
-// inserted. Graceful when no embedding model is configured (plain insert, no dedup). When the resolved
-// mode makes the candidate auto-accept-eligible the record is routed through governance promotion
-// before insert; every existing gate stays untouched.
+// inserted. Without an embedding model, the stored fact still goes through exact-match checks.
+// Only a fresh candidate admitted by capture policy reaches the insert.
 async function persistCandidate(
   deps: UiHandlerDeps,
   outcome: SalienceOutcome,
@@ -659,8 +586,11 @@ async function persistCandidate(
   trace.signal.throwIfAborted();
   if (outcome.kind === "confirmation") return confirmKnownFact(vault, outcome, trace);
   const { mode } = trace;
-  const refuse = (reason: RejectionReason): PersistedCandidate => {
+  const refuse = (reason: RejectionReason | MemoryCaptureDisabledReason): PersistedCandidate => {
     recordRelation(outcome, "refused", trace);
+    if (reason === "memory-off-person" || reason === "memory-off-operator") {
+      return { action: { kind: "rejected", reason }, disposition: "rejected" };
+    }
     return rejectedCandidate(deps, trace, outcome, reason);
   };
   if (!isPersistableMemoryCandidate(outcome)) return refuse(SENSITIVE_MEMORY_REJECTION_REASON);
@@ -668,22 +598,18 @@ async function persistCandidate(
   const record = buildMemoryRecordFromProposal(proposalId, outcome);
   const settledBeforeInsert = settleBeforeInsert(vault, record, outcome, trace, refuse);
   if (settledBeforeInsert !== null) return settledBeforeInsert;
-  const candidate = memoryCaptureAutoAcceptEligible(deps, mode, outcome)
-    ? promoteEligibleMemoryRecord(record)
-    : record;
+  const admission = admitFreshMemoryCapture(deps, mode, outcome, record);
+  if (admission.kind === "rejected") return refuse(admission.reason);
   let decision: LearnedRelationDecision = "new";
   const outcomeOfInsert = await insertSalienceMemoryWithNoveltyGate(
     deps,
     vault,
-    candidate,
+    admission.record,
     noveltyOptions(vault, outcome.relation, trace, (settled) => {
       decision = settled;
     }),
   );
-  if (outcomeOfInsert.kind === "suppressed") {
-    // A PARAPHRASE of a fact the human already forgot or rejected. Nothing was stored and nothing
-    // was reinforced — this is a refusal, so it is audited and tallied as one, exactly like the
-    // exact-body suppression above.
+  if (outcomeOfInsert.kind === "suppressed" || outcomeOfInsert.kind === "disabled") {
     return refuse(outcomeOfInsert.reason);
   }
   if (outcomeOfInsert.kind === "unconfirmed") {
@@ -695,11 +621,8 @@ async function persistCandidate(
     return { action: null, disposition: "merged" };
   }
   const inserted = outcomeOfInsert.record;
-  recordPersistedCandidateDecision(deps, trace, inserted);
-  return {
-    action: candidateWireAction(outcome, inserted),
-    disposition: inserted.status === "accepted" ? "accepted" : "proposed",
-  };
+  recordAutoAcceptedMemoryCaptureDecision(deps, mode, trace.surface, inserted, trace.correlationId);
+  return { action: acceptedMemoryAction(inserted), disposition: "accepted" };
 }
 
 // Another turn changed the memory this outcome would replace, so the vault refused the whole
@@ -846,23 +769,19 @@ async function extractTurnSalienceOutcomes(
 }
 
 interface SalienceCaptureSummary {
-  proposed: number;
   accepted: number;
   rejected: number;
   merged: number;
 }
 
 function emptySalienceCaptureSummary(): SalienceCaptureSummary {
-  return { proposed: 0, accepted: 0, rejected: 0, merged: 0 };
+  return { accepted: 0, rejected: 0, merged: 0 };
 }
 
 function tallyDisposition(summary: SalienceCaptureSummary, disposition: CaptureDisposition): void {
   switch (disposition) {
     case "accepted":
       summary.accepted += 1;
-      return;
-    case "proposed":
-      summary.proposed += 1;
       return;
     case "rejected":
       summary.rejected += 1;
@@ -889,7 +808,7 @@ function logSalienceCaptureSummary(
     "memory-salience.captureSalientFromTurn",
     "SalienceCaptureSummary",
     "salience-capture-summary",
-    `mode=${mode}:proposed=${String(summary.proposed)}:accepted=${String(summary.accepted)}:` +
+    `mode=${mode}:accepted=${String(summary.accepted)}:` +
       `rejected=${String(summary.rejected)}:merged=${String(summary.merged)}`,
   );
 }
@@ -910,7 +829,7 @@ async function persistSalienceActions(
   // One outcome after the other: a supersession must see what the previous outcome stored.
   const persistFrom = async (index: number): Promise<void> => {
     const outcome = outcomes[index];
-    if (outcome === undefined) return;
+    if (outcome === undefined || !memoryEffectivelyEnabled(deps)) return;
     const { action, disposition } = await settleCandidate(deps, outcome, vault, trace);
     if (action !== null) actions.push(action);
     tallyDisposition(summary, disposition);
@@ -958,10 +877,11 @@ function activeSalienceVault(
   deps: UiHandlerDeps,
   request: SalienceTurnRequest,
 ): MemoryVaultStore | undefined {
-  return request.memory?.enabled === true ? deps.memoryVault : undefined;
+  return memoryTurnEnabled(deps, request.memory) ? deps.memoryVault : undefined;
 }
 
 interface SalienceCaptureInputs extends TurnSalienceInputs {
+  readonly sourceSurface?: CaptureContext["sourceSurface"];
   readonly surface: SalienceCaptureSurface;
 }
 
@@ -982,7 +902,10 @@ async function runSalienceCapture(
   const { surface, correlationId } = inputs;
   const mode = resolveMemoryCaptureAutonomyMode(deps, request.memory?.mode);
   const decisionTrace: DecisionTrace = { mode, surface, correlationId };
-  const captureContext = buildSalienceContext(context);
+  const captureContext = buildSalienceContext(
+    context,
+    inputs.sourceSurface ?? (surface === "voice" ? "voice" : undefined),
+  );
   const extraction = await extractTurnSalienceOutcomes(
     deps,
     vault,
@@ -992,6 +915,7 @@ async function runSalienceCapture(
     inputs,
   );
   inputs.signal.throwIfAborted();
+  if (!memoryTurnEnabled(deps, request.memory)) return { kind: "captured", actions: [] };
   if (extraction.kind === "unavailable") return { kind: "unavailable" };
   if (extraction.kind === "refused") {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, extraction.reason);
@@ -1057,6 +981,7 @@ export async function captureSalientFromTurn(
 
 /** One stored turn a learning pass hands to the learner (#4213). */
 export interface StoredLearningTurn {
+  readonly sourceSurface?: CaptureContext["sourceSurface"];
   readonly request: SalienceTurnRequest;
   readonly context: ConversationMemoryRuntimeContext;
   readonly modelId: string;
@@ -1127,6 +1052,7 @@ export async function learnStoredTurn(
       modelId: turn.modelId,
       assistantText: memoryAssistantText(deps, turn.assistantText),
       surface: turn.surface,
+      sourceSurface: turn.sourceSurface,
       correlationId: turn.correlationId,
       parentCorrelationId: turn.parentCorrelationId,
       sourcePosition: turn.sourcePosition,

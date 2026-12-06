@@ -1194,9 +1194,6 @@ export interface MemoryAutonomyPolicyWire {
   readonly effectiveMode: CodingWorkbenchMode;
   readonly deploymentCeiling: CodingWorkbenchMode;
   readonly revision: number;
-  // True when an operator-configured ceiling holds new routine facts for review instead of using
-  // them right away (#4206). Absent from older servers, which never held them.
-  readonly routineFactsHeldForReview?: boolean | undefined;
 }
 
 export interface UpdateMemoryAutonomyPolicyWire {
@@ -1217,6 +1214,33 @@ export function parseUpdateMemoryAutonomyPolicyWire(
         expectedRevision: Number(candidate.expectedRevision),
       }
     : undefined;
+}
+
+export type MemoryOperatorSwitchState = "on" | "off" | "invalid";
+export type MemorySwitchDecider = "operator" | "person" | "chat" | "none";
+
+export interface MemoryEnablementWire {
+  readonly operator: MemoryOperatorSwitchState;
+  readonly person: boolean;
+  /** An unreadable preference fails closed. */
+  readonly personUnreadable?: true;
+  /** Present when the caller supplied the Chat's own opt-in. */
+  readonly chat?: boolean;
+  readonly effective: boolean;
+  readonly decidedBy: MemorySwitchDecider;
+}
+
+export interface UpdateMemoryEnablementWire {
+  readonly enabled: boolean;
+}
+
+export function parseUpdateMemoryEnablementWire(
+  value: unknown,
+): UpdateMemoryEnablementWire | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (Object.keys(candidate).length !== 1) return undefined;
+  return typeof candidate.enabled === "boolean" ? { enabled: candidate.enabled } : undefined;
 }
 
 /**
@@ -1309,6 +1333,23 @@ export interface ConversationStandingProfileEntryWire {
   readonly text: string;
 }
 
+/** An entry as shown by the personal memory window before question-specific recall. */
+export interface PersonalMemoryProfileEntryWire extends ConversationStandingProfileEntryWire {
+  readonly pinned: boolean;
+}
+
+/** A memory in the personal window, enriched with its source chat's current display title. */
+export type MemoryWindowRecord = import("./memory-records.js").MemoryRecord & {
+  readonly sourceChatTitle?: string;
+};
+
+export interface MemoryWindowClearPreviewWire {
+  readonly count: number;
+  readonly revision: string;
+}
+
+export type MemoryJournalForgetterSurfaceWire = "memory-center" | "chat-statement";
+
 export interface ConversationStandingProfileWire {
   readonly entries: readonly ConversationStandingProfileEntryWire[];
   readonly tokens: number;
@@ -1342,8 +1383,7 @@ export type ConversationMemoryActionWire =
       readonly body: string;
       readonly scopeLabel: string;
       readonly requiresApproval: boolean;
-      // Server-owned persistence result. UI consumers must never infer reviewability from mode or
-      // requiresApproval: an accepted candidate has already passed the unattended promotion gate.
+      // Fresh capture returns accepted. A persisted older turn can still contain a proposed action.
       readonly status: Extract<MemoryStatus, "proposed" | "accepted">;
       // True for a person's own clear statement, which the chat answers. Anything learned stays
       // invisible, even when its status is the same.

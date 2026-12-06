@@ -120,33 +120,20 @@ import { handleCloneRepository } from "./gitRepositoryRoutes.js";
 import {
   handleListMemories,
   handleListMemoryTombstones,
-  handleMemoryReviewQueue,
   handleGetMemory,
   handleEditMemory,
+  handleCorrectMemory,
   handlePinMemory,
   handleUnpinMemory,
-  handleArchiveMemory,
   handleForgetMemory,
   handleForgetMemories,
   handleDeleteMemory,
-  handleCorrectMemory,
-  handleResolveMemoryConflict,
-  handleAcceptMemoryProposal,
-  handleGetCorrectionPredecessors,
-  handleRejectMemoryProposal,
 } from "./memory-handlers.js";
 import {
   handleMemoryRetrieveContext,
   handleMemoryCaptureFromConversation,
 } from "./memory-conv-handlers.js";
-import {
-  handleApplyConsolidationReviewItem,
-  handleCancelConsolidationJob,
-  handleCreateConsolidationJob,
-  handleGetConsolidationJob,
-} from "./memory-consolidation-handlers.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
-import { handleGetMemoryHealthScan } from "./memory-health-scan-handlers.js";
 import {
   handleGetGitHubIssueReaderAuthorization,
   handlePutGitHubIssueReaderAuthorization,
@@ -156,6 +143,10 @@ import {
   handleGetMemoryAutonomyPolicy,
   handlePutMemoryAutonomyPolicy,
 } from "./memory-autonomy-policy-handlers.js";
+import {
+  handleGetMemoryEnablement,
+  handlePutMemoryEnablement,
+} from "./memory-enablement-handlers.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
 import { handleBuildVoiceRecap } from "./voice-recap.js";
 import {
@@ -1428,6 +1419,8 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/memory/autonomy-policy",
     handler: handlePutMemoryAutonomyPolicy,
   },
+  { method: "GET", pattern: "/api/memory/enablement", handler: handleGetMemoryEnablement },
+  { method: "PUT", pattern: "/api/memory/enablement", handler: handlePutMemoryEnablement },
   // #3385: the in-product grant/revoke surface for the GitHub issue reader, scoped to one local
   // checkout (not to the remote whose issues it reads — see githubIssueReaderAuthorization.ts). The
   // caller names a registered project; the server refuses an unregistered path and derives the
@@ -1447,65 +1440,21 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/coding-workbench/github-authorization",
     handler: handlePutGitHubIssueReaderAuthorization,
   },
-  { method: "GET", pattern: "/api/memory/review-queue", handler: handleMemoryReviewQueue },
-  { method: "GET", pattern: "/api/memory/health-scan", handler: handleGetMemoryHealthScan },
   { method: "GET", pattern: "/api/memory/tombstones", handler: handleListMemoryTombstones },
   { method: "POST", pattern: "/api/memory/forget", handler: handleForgetMemories },
-  {
-    method: "POST",
-    pattern: "/api/memory/conflicts/resolve",
-    handler: handleResolveMemoryConflict,
-  },
   { method: "GET", pattern: "/api/memory/:id", handler: handleGetMemory },
   { method: "PATCH", pattern: "/api/memory/:id", handler: handleEditMemory },
+  { method: "POST", pattern: "/api/memory/:id/correct", handler: handleCorrectMemory },
   { method: "POST", pattern: "/api/memory/:id/pin", handler: handlePinMemory },
   { method: "POST", pattern: "/api/memory/:id/unpin", handler: handleUnpinMemory },
-  { method: "POST", pattern: "/api/memory/:id/archive", handler: handleArchiveMemory },
   { method: "POST", pattern: "/api/memory/:id/forget", handler: handleForgetMemory },
   { method: "DELETE", pattern: "/api/memory/:id", handler: handleDeleteMemory },
-  { method: "POST", pattern: "/api/memory/:id/correct", handler: handleCorrectMemory },
-  {
-    method: "GET",
-    pattern: "/api/memory/proposals/:id/correction-predecessors",
-    handler: handleGetCorrectionPredecessors,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/proposals/:id/accept",
-    handler: handleAcceptMemoryProposal,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/proposals/:id/reject",
-    handler: handleRejectMemoryProposal,
-  },
   // Issue #212 — Conversation Center memory wiring.
   { method: "POST", pattern: "/api/memory/context", handler: handleMemoryRetrieveContext },
   {
     method: "POST",
     pattern: "/api/memory/capture-from-conversation",
     handler: handleMemoryCaptureFromConversation,
-  },
-  // Issue #208 — explicit consolidation jobs for the MemoriaViva review surface.
-  {
-    method: "POST",
-    pattern: "/api/memory/consolidation/jobs",
-    handler: handleCreateConsolidationJob,
-  },
-  {
-    method: "GET",
-    pattern: "/api/memory/consolidation/jobs/:jobId",
-    handler: handleGetConsolidationJob,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/consolidation/jobs/:jobId/cancel",
-    handler: handleCancelConsolidationJob,
-  },
-  {
-    method: "POST",
-    pattern: "/api/memory/consolidation/jobs/:jobId/review-items/:itemId/apply",
-    handler: handleApplyConsolidationReviewItem,
   },
   // Issue #204 — bounded, user-triggerable memory maintenance (consolidate + decay + forget).
   { method: "POST", pattern: "/api/memory/maintenance", handler: handleRunMaintenance },
@@ -1590,7 +1539,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // Issue #2242 (Epic #2238, ADR-0128 D5/D6) — explicit Confluence space sync into local
   // Knowledge Pods: start (initial sync creates the connector pod; re-sync reuses the persisted
   // approved scope), poll status/progress, cancel, and the content-free connector activity trail.
-  // Poll-with-cancel job model mirrors the memory-consolidation routes.
+  // A poll-with-cancel job model: start, poll status and progress, cancel.
   {
     method: "POST",
     pattern: "/api/atlassian-connectors/credentials/:authRef/sync-jobs",

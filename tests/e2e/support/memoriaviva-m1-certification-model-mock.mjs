@@ -19,6 +19,8 @@ const CANDIDATE_MARKERS = [
   "M1_REPEAT_CORRECTION",
   "M1_FIRST_CORRECTION",
   "M1_DISABLED_CAPTURE",
+  "M1_BULK_CLEAR_CAPTURE",
+  "M1_AFTER_BULK_CLEAR_CAPTURE",
   // #4206: proposed as facts so that the product, not the model, refuses them.
   "M1_DENIED_HEALTH",
   "M1_DENIED_THIRD_PARTY",

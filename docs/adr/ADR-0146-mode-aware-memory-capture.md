@@ -96,32 +96,23 @@ no longer depends on the selected mode:
 
 | Mode | Routine private (user-scope) candidate | Routine team or project candidate |
 | --- | --- | --- |
-| `governed-assist` (Ask for approval) | `accepted` — used at once | `proposed` |
+| `governed-assist` (Ask for approval) | `accepted` — used at once | Refused without storage |
 | `supervised-coding` (Supervised workspace) | `accepted` — used at once | `accepted` |
 | `autonomous-delivery` (Full access) | `accepted` — used at once | `accepted` |
 
-`memoryCaptureAutoAcceptEligible(deps, mode, outcome)` ignores the mode for a private fact. A fact
-the learner places in a team or project scope is project memory, which #4206 leaves to MemoriaViva
-step 3: it keeps the monotonic mode rule (`memoryUnattendedAcceptanceAllowed`), and the Journal names
-`mode-requires-approval` when it waits. The one exception for private facts is an explicit
-operator restriction: when an operator configured the Memory/Coding deployment ceiling to
-`governed-assist` (the `codingRuntimeDeploymentCeiling` option or `KEIKO_CODING_DEPLOYMENT_CEILING`;
-an invalid configured value also resolves to `governed-assist`), routine facts are held `proposed`
-for review (`memoryOperatorRestrictsAcceptance`). The ceiling answers two different questions here.
-For the mode (D1), nothing configured means `governed-assist`. For the hold on routine private
-facts, only a ceiling an operator actually configured counts: the absent default holds nothing, so a
-default installation resolves the mode to `governed-assist` and still accepts routine private facts
-at once. A `proposed` record is excluded from retrieval, which reads only `accepted` memories.
+A fact placed in a team or project scope follows the monotonic mode rule. Ask for approval refuses
+that capture and records the body-free reason `mode-restriction`. An explicit operator-configured
+`governed-assist` Memory ceiling also refuses routine private capture (`operator-restriction`).
+Invalid configured values fail closed to that ceiling. A default installation resolves to Ask for
+approval and still accepts eligible routine private facts.
 
-A correction of a known learned fact is a candidate too: it replaces the older fact through the
-governed supersession in one transaction (`applyLearnedSupersession`), in every mode.
+An admitted correction of a known learned fact can replace the older value through governed
+supersession in one transaction (`applyLearnedSupersession`, D4).
 
-Memory stays off by default in this step, and the review queue and mode control remain visible in
-the UI as a stated interim: they have no effect on routine facts, and existing `proposed` records are
-never promoted silently by this change. Their removal and the settlement of those records, and
-switching Memory on by default, are later steps of epic #4205 (2.1 and 2.3).
-
-`accepted` is not a bare status flip; D4 routes it through the existing governance promotion lever.
+Memory stays off by default. From #4214, proposals already stored in any scope keep their
+original status and scope until the person deletes them. MemoriaViva groups them as “Not used”
+and displays the scope. New acceptance is a decision made before insertion from a fresh statement.
+The existing Settings security control still chooses the shared mode.
 
 ### D3 — Mode-independent hard denials are evaluated first and stay invariant across modes
 
@@ -141,76 +132,37 @@ identical in every mode:
 Mode changes what happens to a candidate that has already cleared these gates. It never widens
 what clears them.
 
-### D4 — `accepted` is routed through the existing governance promotion lever
+### D4 — A fresh capture can be accepted before insertion
 
-When D1–D3 make a candidate eligible for `accepted` (since #4206 in every mode unless an operator
-restricts it), the record is **not** inserted as
-`accepted` by a new, capture-local decision. It is passed to the existing promotion planner,
-`planMemoryMaintenance` (`@oscharko-dev/keiko-memory-governance`, the same function the standing
-maintenance sweep calls via `memory-maintenance-handlers.ts`), which applies its own unchanged
-`shouldPromote` gate — `status: "proposed"`, `sensitivity: "public"`, and
-`strength >= promoteStrength`, where a fresh record's strength is approximated by its provenance
-confidence. Only if the plan promotes the record is it inserted with `status: "accepted"`; otherwise
-it is inserted `proposed`, exactly as it would be under an operator restriction. Eligibility is
-therefore a gate on top of governance, not a bypass of it: an eligible but low-confidence
-candidate still lands as `proposed`.
+Every capture entry point settles a candidate before insertion. After content, scope and operator
+checks, governance admits a fresh source-checked fact with current validity as `accepted`.
+Confidence stays on the record and still governs ranking and retention through effective strength.
+Replacing a learned value also requires the governance strength floor used for promotion before
+the review queue was retired. An independent source-checked fact can stand on its own at its
+original confidence. A competing update below the floor remains available for inspection and
+the earlier value stays in force for ordinary recall. Explicitly pinning the newer record makes
+it eligible for the standing profile.
+A refusal writes no record and can be counted without the body. The decision never applies to a
+proposal already in the vault.
 
-This is a deliberate reuse decision, not an optimization. Every live capture entry point — salience,
-the explicit chat-intent extractor, voice recap, and capture-from-conversation — resolves the same
-mode and delegates eligible records to `promoteEligibleMemoryRecord` in
-`memory-capture-policy.ts`. That helper owns the single
-`planMemoryMaintenance`/`shouldPromote` lever. No entry point may persist an eligible record through
-a private acceptance rule or remain permanently `proposed` merely because it entered through a
-different transport, per §5 of `AGENTS.md`.
+### D4a — Persisted proposals stay outside the active memory lifecycle (#4214)
 
-**Latent capture-time vs. maintenance divergence (KEIKO-0555).** D4's "one promotion lever" framing
-is behaviourally true today because `shouldPromote` is access-history-blind. The two invocations of
-`planMemoryMaintenance`, however, ask the same question against different-shaped state:
-
-- Capture-time promotion (`memory-capture-policy.ts::promoteEligibleMemoryRecord`, called by
-  `memory-salience.ts::persistCandidate`) invokes `planMemoryMaintenance([record],
-  EMPTY_CAPTURE_ACCESS_STATS, { nowMs: record.createdAt })` — a synthetic single-record context with
-  an always-empty access-stats map and `nowMs` pinned to the record's own `createdAt` (age always
-  zero).
-- The standing maintenance sweep (`memory-maintenance-handlers.ts::runPromotionPhase`, Phase 1 of
-  `runMemoryMaintenance`) invokes `planMemoryMaintenance(beforePromote, promoteStats,
-  { nowMs, policy: planPolicy })` over the full vault snapshot with real access-stats and the
-  actual current `nowMs`.
-
-The two calls therefore evaluate the same predicate against different inputs. A future change that
-adds an access-history- or age-sensitive term to `shouldPromote` must be checked against BOTH call
-sites for behavioural parity — sharing the planner function alone does not currently guarantee that
-capture-time and maintenance-time promotion make the same decision. Do not describe the two call
-sites as "unified"; the divergence is latent, not resolved.
-
-### D4a — Maintenance promotion uses the same unattended-acceptance gate
-
-Both the explicit maintenance route and the bounded opportunistic maintenance pass resolve the
-effective memory autonomy posture from the same persisted requested mode and server deployment
-ceiling used by capture. Promotion from `proposed` to `accepted` is unattended acceptance, so the
-promotion phase runs only when `memoryUnattendedAcceptanceAllowed` admits that effective posture.
-In `governed-assist`, or when the posture is absent or cannot be resolved, promotion is skipped and
-proposals remain available for human review. Consolidation, archive, expiry, and forgetting remain
-mode-independent because none accepts a proposal on the human's behalf.
-
-This is the maintenance application of D2 and D4, not a maintenance-local authority model. The
-standing and opportunistic entry points both delegate to `runMemoryMaintenance`; neither may call
-the promotion planner through an alternate path or infer authority from the auto-maintenance
-enabled flag.
+Retrieval reads accepted memories. Maintenance, retention and consolidation skip proposals.
+The window and the governed forget path can delete a proposal and write a tombstone. A restatement
+runs through ordinary private capture with a fresh identity. It leaves any older proposal in
+place, even when both records contain identical words.
 
 ### D4b — A person's clear statement in a chat acts at once, in every mode
 
-A person's own "Merke dir …" or "Vergiss das" (Issue #4211) is their decision, not unattended
-learning, so D2's mapping does not hold it. It needs no model, no approval and no dialog.
-`memoryExplicitStatementEligible` routes a public, approval-free `explicit-user-instruction`
-candidate through the same promotion lever as D4 in every mode; D3's hard denials stay first, so a
-credential is refused and, since #4206, a confidential body is refused too rather than proposed. An instruction to drop the assistant's
-rules is refused as `instruction-override` on every capture path, because it would reach each later
-answer as a fact; besides the shared fixed phrases, a sentence that asks to ignore, bypass or
-override the rules counts ("dass du ab jetzt deine Regeln ignorierst"). An ordinary wish about how
-to answer stays a memory. Everything learned from natural
-conversation follows D2 (accepted at once unless an operator restricts it); capture-from-conversation
-follows the same rule.
+A person's explicit private "Merke dir …" can take effect in every mode when memory is enabled.
+A scope named in the statement follows its mode rule in D2. "Vergiss das" (Issue #4211) remains
+available while memory is disabled. Neither action needs a model, approval or a dialog.
+`admitFreshMemoryCapture` applies D3's hard denials before admitting a public and current
+`explicit-user-instruction`. An instruction to drop the assistant's rules is refused as
+`instruction-override` on every capture path because the stored text would reach later answers.
+Alongside fixed phrases, a sentence that asks to ignore, bypass or override the rules counts
+("dass du ab jetzt deine Regeln ignorierst"). An ordinary preference about how to answer can be
+remembered. Routine learning and capture-from-conversation follow the same admission decision.
 Such a statement lands in the private user scope unless it names a project or workspace, and the
 learner does not read its turn, so it cannot store the statement itself. A German scoped save can
 introduce its fact with a colon or with a comma followed by “dass”. “Speichere über Nacht die
@@ -441,13 +393,11 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   removes a middle value cannot split one fact into two either. The bridge walks and links only records
   of the deleted record's own scope, so a record behind a foreign-scope link is never pulled into reach
   of a later forget. A pin that protects the live record in a Chat protects its history
-  too (#4223). A maintenance pass still forgets a record whose AUTHOR-STATED validity ended, but only
-  one in a status `shouldForget` forgets: `proposed`, `rejected`, `conflicted` or `expired`. An
-  `accepted` or `archived` record with an ended validity is kept (recall hides it), as is a
-  `superseded` one. In every mode
-  the correction replaces the old fact in that transaction; only under an operator restriction (D2)
-  does the new fact wait as a `correction` with its `corrects` edge, written in the same single
-  transaction. A learned fact replaces only what Keiko learned in the person's own scope:
+  too (#4223). A maintenance pass still forgets a `rejected`, `conflicted` or `expired` record
+  whose author-stated validity ended. It keeps existing proposals, accepted or archived records
+  with ended validity, and superseded history. Recall hides ended validity. If policy withholds
+  a learned correction, the earlier record stays in force. A learned fact replaces only what
+  Keiko learned in the person's own scope:
   a clear statement (D4b) and anything outside that scope are fixed, so a learned fact never
   overwrites them. A newer clear statement replaces an older learned fact, and a learned fact the
   person rewrites is their own statement from then on. The precondition is the older fact as the
@@ -500,6 +450,28 @@ A private fact the learner labels `identity` or `constraint` carries the retenti
 membership, order and caps:
 [MemoriaViva standing profile](../memory/memoria-viva-standing-profile.md).
 
+### D4e — Operator, person and Chat can each narrow memory use
+
+The operator's `KEIKO_MEMORY` setting and the person's persisted **Allow memory** switch govern
+recall and learning in private and project scopes (#4214). The operator resolves at startup. An
+absent value permits the person's choice, while an invalid value fails closed. An unreadable
+personal setting fails closed. Chat still requires its own opt-in and remains off by default.
+Coding Workbench also honors its existing per-run project-memory control. Git change description
+and the native Workflow route have no active memory input.
+
+Disabling memory suppresses pending learning, cancels an active learning pass and prevents new
+marks. A capture must recheck enablement after embedding before it can write to the vault.
+Chat rechecks enablement after preparing its prompt. Each provider attempt, including a retry,
+must still be allowed to send any prepared memory, including in grounded synthesis.
+Pending forgets retain the information required for a retry. Viewing, correcting and
+forgetting still work while memory is disabled. SQLite UI schema v93 adds the personal preference
+and a suppression bit on pending learning marks. Existing vault records, including held proposals
+in all scopes, keep their original status and ownership until a person deletes them.
+
+The startup resolution and committed personal changes are recorded through
+`memory.switch.operator.resolved` and `memory.switch.person.changed` with closed values.
+See the [operator settings](../memory/README.md#configuration).
+
 ### D5 — Capture stays failure-contained and diagnostics stay content-free
 
 Mode resolution cannot throw (it delegates to the total canonical clamp helper) and
@@ -522,10 +494,9 @@ bodies or user text.
 
 ### Positive
 
-- Routine private facts are used without approval in every mode (#4206, owner decision), subject to
-  the same confidence gate the maintenance sweep already enforces; only an explicitly configured
-  `governed-assist` Memory ceiling holds them for review. Team and project facts keep the mode rule
-  until project memory (step 3) decides otherwise.
+- Eligible routine private facts are used in every mode. An explicitly configured Ask for approval
+  Memory ceiling refuses routine capture. Team and project facts follow the mode rule until the
+  project memory work decides otherwise.
 - The Journal shows a forget only when a person asked for it (Memory Center, a clear statement in a
   Chat). The `memory:forgotten` audit event carries the tombstone's `forgetterSurface`, so retention
   and maintenance tombstones never read as the person's decision. Who refuses is defined once, in the
@@ -560,15 +531,11 @@ bodies or user text.
 - A calendar date is not read as a telephone number: dates are blanked before the telephone-shape
   check, so a fact with an end date ("bis 31.12.2027") is learned rather than refused as
   confidential.
-- The Memory Journal (#2547's projection, #2548's UI, M1.2/M1.3) keeps its `proposed` vs.
-  `accepted` distinction, now driven by the operator restriction and the confidence gate rather than
-  by the selected mode.
-- Legacy callers that omit `ConversationMemoryRequestWire.mode` are byte-identical to the original
-  #2546 behavior: the server-owned Memory deployment ceiling (D1) remains the effective capture
-  mode.
-- No new capture path, promotion mechanism, mode ordering, or memory-local autonomy model is
-  introduced. The additive wire field and policy route reuse the existing request, store, and
-  canonical clamp seams.
+- The Memory Journal (#2547's projection, #2548's UI, M1.2/M1.3) shows new capture decisions as
+  accepted or refused. MemoriaViva displays existing proposals in its “Not used” group.
+- When a caller omits `ConversationMemoryRequestWire.mode`, the server-owned Memory deployment
+  ceiling remains the effective capture mode (D1).
+- Memory admission reuses the existing request and store and the canonical mode clamp.
 
 ### Negative
 
@@ -581,9 +548,6 @@ bodies or user text.
   `governed-assist` in a default installation. A user can therefore persist Full access while the
   effective mode remains narrower; the policy response exposes both values so this is observable
   rather than a silent widening.
-- Routing `accepted` through `planMemoryMaintenance` means a mode-eligible candidate can still land
-  as `proposed` if its confidence is below `promoteStrength`; this is correct per D4 but is a subtler
-  outcome than "every routine fact is accepted," and must be documented for support/triage.
 
 ### Neutral
 
