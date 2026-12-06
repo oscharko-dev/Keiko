@@ -1,25 +1,8 @@
-// Node implementation of the narrow GitHub pull request adapter (Issue #477, Epic #470) — AC1/AC4/AC5.
+// Governed pull request adapter (ADR-0086).
 //
-// This is the ONLY place a governed pull request operation actually executes. It builds the governed
-// `gh api` argv from the pure builders (git-pr-gateway.ts) and runs it through the SAME keiko-tools
-// no-shell spawn boundary (`runCommand`, exec.ts) with a DEDICATED PR allowlist
-// (`GIT_PULL_REQUEST_COMMAND_RULES`) that permits only `gh api` and denies file-input flags. There is
-// no method that accepts an arbitrary command string and no parallel child_process path: the
-// deny-by-default allowlist, env isolation, redaction, and cancellation of the shared boundary apply to
-// the PR operation exactly as to every other tool.
-//
-// `gh` reads its own GitHub token from its keyring or from GH_TOKEN/GITHUB_TOKEN. Those names reach
-// the child ONLY because this adapter runs on the governed REMOTE env lane
-// (GOVERNED_GIT_REMOTE_SANDBOX_POLICY): the lane forwards the credential NAMES and the real HOME so
-// gh can resolve `~/.config/gh`, and the spawn boundary keeps their VALUES in its output scrub set —
-// Keiko never reads, stores, or logs the token, and a token echoed back by gh is redacted before it
-// leaves this layer. A non-OK HTTP status / non-zero
-// exit is classified into a typed GitPullRequestRejectionReason by matching GitHub's own error tokens in
-// the (already secret-redacted) output. Raw stdout/stderr never leave this module — only the typed
-// reason, the content-free contract error code, and the opaque provider-assigned PR number cross out.
-//
-// Lives on the `./internal/git-mutation` subpath (re-exported by git-mutation-node.ts) because it
-// carries the Node execution effect; the pure port, builders, and rules it implements are on the barrel.
+// The workspace-bound provider owns GitHub transport. This adapter keeps the existing approval,
+// live-head and native-identity checks, and converts rejected operations to closed delivery outcomes.
+// An injected spawn port preserves the command-boundary regression harness.
 
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { GitDeliveryExecutionResult } from "@oscharko-dev/keiko-contracts";
@@ -143,6 +126,7 @@ function executionResult<
 
 interface RunContext extends GitDeliveryCommandContext {
   readonly provider: GitPullRequestProvider | undefined;
+  readonly testSpawn: boolean;
 }
 
 function requirePullRequestProvider(): never {
@@ -153,6 +137,7 @@ function buildRunContext(deps: NodeGitPullRequestAdapterDeps): RunContext {
   return {
     ...gitDeliveryCommandContext(deps, GIT_PULL_REQUEST_COMMAND_RULES, requirePullRequestProvider),
     provider: deps.provider,
+    testSpawn: deps.spawn !== undefined,
   };
 }
 
@@ -179,6 +164,7 @@ async function runGh(
 ): Promise<CommandResult | Error> {
   try {
     if (ctx.provider !== undefined) return await ctx.provider(call, ctx.signal);
+    if (!ctx.testSpawn) return new Error("GitHub pull request connector is required");
     return await runCommand(
       { command: "gh", args: argv, cwd: undefined, timeoutMs: ctx.timeoutMs, signal: ctx.signal },
       ctx.runDeps,

@@ -26,6 +26,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { GIT_DELIVERY_JOURNEY_QUERY } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   GatewayResponseBodyValidationError,
   OutboundHttpEgressError,
@@ -285,6 +286,7 @@ function graphWire(
     "review-threads": GITHUB_REVIEW_THREADS_QUERY,
     "review-thread-anchors": anchor.document,
     "merge-readiness": GITHUB_MERGE_READINESS_QUERY,
+    "delivery-journey": GIT_DELIVERY_JOURNEY_QUERY,
     "branch-deletion": GITHUB_BRANCH_DELETION_QUERY,
   }[request.kind];
   return {

@@ -1,3 +1,4 @@
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   gitDeliveryObservationFailure,
   type GitDeliveryObservationFailure,
@@ -45,17 +46,23 @@ function read(
   input: Input,
   endpoint: string,
   projection: string,
+  operation: GitDeliveryObservationRead,
 ): ReturnType<typeof readGitProviderValue> {
   return readGitProviderValue({
     run: input.run,
     argv: buildGitHubApiGetArgv(endpoint, projection),
+    operation,
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
 }
 async function repository(input: Input, id: number): Promise<RepositoryResult> {
   if (id === input.repositoryId) return { status: "observed", repository: input.repository };
   if (!Number.isSafeInteger(id) || id <= 0) return invalid();
-  const result = await read(input, `/repositories/${String(id)}`, "{id,repository:.full_name}");
+  const result = await read(input, `/repositories/${String(id)}`, "{id,repository:.full_name}", {
+    kind: "workflow-repository",
+    repository: input.repository,
+    id,
+  });
   if (result.status === "unavailable") return { status: "unknown", failure: result.failure };
   const value = result.value;
   return object(value) &&
@@ -78,6 +85,7 @@ async function revision(
     input,
     `/repos/${ownerAndRepo}/commits/${encodeURIComponent(required.ref)}`,
     "{sha}",
+    { kind: "workflow-revision", repository: ownerAndRepo, ref: required.ref },
   );
   if (result.status === "unavailable") return { status: "unknown", failure: result.failure };
   return object(result.value) &&

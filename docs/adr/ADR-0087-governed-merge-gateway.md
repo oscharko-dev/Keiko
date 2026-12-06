@@ -99,6 +99,11 @@ strategies, reviews, head checks and branch protection. The existing gateway map
 projections to the provider-neutral readiness and rejection vocabulary. An opaque protection
 404 requires an independent branch metadata read with `protected: false`.
 
+CI observation, failure details and the delivery journey use closed operations on the same
+connection. They retain the existing revision, pagination, deadline and response-size checks.
+When a required workflow cannot be established inside the workspace repository scope, readiness
+remains unknown.
+
 A person confirms the exact merge in every autonomy mode. The adapter dispatches the connector's
 typed merge write with the head SHA checked by the gateway. A separate native pull request read
 confirms the merged result at that head. If the person also approved deleting the head branch,

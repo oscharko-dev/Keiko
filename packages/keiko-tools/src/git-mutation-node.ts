@@ -2052,6 +2052,7 @@ export {
   createNodeGitJourneyReader,
   type GitMergeProvider,
   type GitMergeProviderCall,
+  type GitDeliveryObservationPort,
   type NodeGitCiReaderDeps,
   readNodeGitBranchProtection,
   type GitBranchProtectionReadResult,

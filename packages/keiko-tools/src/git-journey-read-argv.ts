@@ -1,3 +1,4 @@
+import { GIT_DELIVERY_JOURNEY_QUERY } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { isGitHubOwnerAndRepo } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 
 export interface GitJourneyReadTarget {
@@ -7,15 +8,6 @@ export interface GitJourneyReadTarget {
   readonly issueNumber: number;
   readonly issueIdDigest: string;
 }
-const QUERY = `query KeikoJourneyObservation($owner:String!,$name:String!,$pr:Int!,$issue:Int!,$cursor:String){
-  repository(owner:$owner,name:$name){nameWithOwner databaseId defaultBranchRef{name}
-    issue(number:$issue){id number state closedAt repository{nameWithOwner}}
-    pullRequest(number:$pr){id number url state isDraft baseRefName baseRefOid headRefName headRefOid
-      mergedAt mergeCommit{oid} reviewDecision repository{nameWithOwner} headRepository{nameWithOwner}
-      reviewThreads(first:100,after:$cursor){totalCount nodes{id isResolved} pageInfo{hasNextPage endCursor}}
-    }
-  }
-}`;
 function number(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000_000;
 }
@@ -49,7 +41,7 @@ export function buildGitJourneyReadArgv(
     "POST",
     "graphql",
     "-f",
-    `query=${QUERY}`,
+    `query=${GIT_DELIVERY_JOURNEY_QUERY}`,
     "-f",
     `owner=${owner ?? ""}`,
     "-f",

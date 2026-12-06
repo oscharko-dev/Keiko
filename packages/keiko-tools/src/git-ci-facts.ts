@@ -4,6 +4,7 @@ import { gitDeliveryObservationFailure } from "@oscharko-dev/keiko-contracts/run
 import { canonicalise } from "@oscharko-dev/keiko-security/hashing";
 import {
   buildGitCiReadArgv,
+  gitCiReadOperation,
   type GitCiReadKind,
   type GitCiReadTarget,
 } from "./git-ci-read-argv.js";
@@ -85,6 +86,7 @@ function readValue(input: Input, kind: GitCiReadKind): Promise<GitProviderValueR
   return readGitProviderValue({
     run: input.run,
     argv: buildGitCiReadArgv(kind, input.target, 1),
+    operation: gitCiReadOperation(kind, input.target, 1),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
 }
@@ -173,6 +175,7 @@ function readList(input: Input, kind: ListKind): Promise<GitProviderPageResult> 
   return readGitProviderPages({
     run: input.run,
     argv: (page) => buildGitCiReadArgv(kind, input.target, page),
+    operation: (page) => gitCiReadOperation(kind, input.target, page),
     pageSize: 100,
     maxPages: 3,
     maxBytes: 262_144,

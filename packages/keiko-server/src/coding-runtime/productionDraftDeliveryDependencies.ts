@@ -11,6 +11,7 @@ import {
   canonicalGitHubPushUrl,
   createNodeGitCiReader,
   createNodeGitJourneyReader,
+  type NodeGitCiReaderDeps,
   createNodeGitPublishAdapter,
   createNodeGitPullRequestAdapter,
   readGitPushRemoteUrls,
@@ -51,6 +52,7 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
 import { createGitHubPullProvider } from "../gitDelivery/githubPullProvider.js";
+import { createGitHubObservationProvider } from "../gitDelivery/githubObservationProvider.js";
 import { createGitHubPushPreparation } from "../gitDelivery/githubPushPreparation.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
@@ -272,12 +274,41 @@ export type JourneyReadCompositionDeps = Pick<
   | "workspaceProvisioning"
   | "workspaceLifecycle"
   | "activityLog"
+  | "githubConnections"
+  | "githubPods"
+  | "serverPrincipal"
 >;
 
 export interface ProductionJourneyReadRequest {
   readonly repositoryId: string;
   readonly correlationId: string;
   readonly signal?: AbortSignal;
+}
+
+function productionObservationReaderDeps(
+  deps: JourneyReadCompositionDeps,
+  request: ProductionJourneyReadRequest,
+): NodeGitCiReaderDeps | undefined {
+  const root = journeyReaderRoot(deps, request.repositoryId);
+  if (root === undefined) return undefined;
+  const stillAuthorized = (): boolean =>
+    journeyReaderRoot(deps, request.repositoryId) === root &&
+    isGitHubIssueReaderAuthorized(deps, root, { correlationId: request.correlationId });
+  if (!stillAuthorized()) return undefined;
+  const workspace = journeyReaderWorkspace(root);
+  const correlationId = request.correlationId;
+  return {
+    workspace,
+    processEnv: deps.env,
+    signal: request.signal,
+    onTerminated: gitDeliveryTerminationHandler(deps, correlationId),
+    stillAuthorized,
+    observe: createGitHubObservationProvider(deps, {
+      workspace,
+      correlationId,
+      current: stillAuthorized,
+    }),
+  };
 }
 
 function journeyReaderWorkspace(root: string): WorkspaceInfo {
@@ -393,22 +424,8 @@ export function createProductionJourneyReader(
   deps: JourneyReadCompositionDeps,
   request: ProductionJourneyReadRequest,
 ): ReturnType<typeof createNodeGitJourneyReader> | undefined {
-  const root = journeyReaderRoot(deps, request.repositoryId);
-  if (root === undefined) return undefined;
-  const stillAuthorized = (): boolean =>
-    journeyReaderRoot(deps, request.repositoryId) === root &&
-    isGitHubIssueReaderAuthorized(deps, root, { correlationId: request.correlationId });
-  if (!stillAuthorized()) return undefined;
-  return createNodeGitJourneyReader({
-    workspace: journeyReaderWorkspace(root),
-    processEnv: deps.env,
-    signal: request.signal,
-    onTerminated: gitDeliveryTerminationHandler(
-      { activityLog: deps.activityLog ?? processServerLogSink() },
-      request.correlationId,
-    ),
-    stillAuthorized,
-  });
+  const options = productionObservationReaderDeps(deps, request);
+  return options === undefined ? undefined : createNodeGitJourneyReader(options);
 }
 
 /**
@@ -428,22 +445,8 @@ export function createProductionJourneyCiReader(
   deps: JourneyReadCompositionDeps,
   request: ProductionJourneyReadRequest,
 ): ReturnType<typeof createNodeGitCiReader> | undefined {
-  const root = journeyReaderRoot(deps, request.repositoryId);
-  if (root === undefined) return undefined;
-  const stillAuthorized = (): boolean =>
-    journeyReaderRoot(deps, request.repositoryId) === root &&
-    isGitHubIssueReaderAuthorized(deps, root, { correlationId: request.correlationId });
-  if (!stillAuthorized()) return undefined;
-  return createNodeGitCiReader({
-    workspace: journeyReaderWorkspace(root),
-    processEnv: deps.env,
-    signal: request.signal,
-    onTerminated: gitDeliveryTerminationHandler(
-      { activityLog: deps.activityLog ?? processServerLogSink() },
-      request.correlationId,
-    ),
-    stillAuthorized,
-  });
+  const options = productionObservationReaderDeps(deps, request);
+  return options === undefined ? undefined : createNodeGitCiReader(options);
 }
 
 function activeMatches(active: ActiveWorkspaceView, context: DraftDeliveryRunContext): boolean {
@@ -536,6 +539,7 @@ class DraftDeliveryFactory {
       ? createNodeGitCiReader({
           ...this.adapterDeps(context),
           stillAuthorized: () => this.live(context),
+          observe: this.observationProvider(context),
           redactText: (text) => redactEvidenceString(this.deps.redactor, text),
         })
       : undefined;
@@ -548,8 +552,19 @@ class DraftDeliveryFactory {
       ? createNodeGitJourneyReader({
           ...this.adapterDeps(context),
           stillAuthorized: () => this.live(context),
+          observe: this.observationProvider(context),
         })
       : undefined;
+  }
+
+  private observationProvider(
+    context: DraftDeliveryRunContext,
+  ): ReturnType<typeof createGitHubObservationProvider> {
+    return createGitHubObservationProvider(this.deps, {
+      workspace: context.workspace,
+      correlationId: context.correlationId,
+      current: () => this.live(context),
+    });
   }
 
   public live(context: DraftDeliveryRunContext, originalRoot?: string): boolean {

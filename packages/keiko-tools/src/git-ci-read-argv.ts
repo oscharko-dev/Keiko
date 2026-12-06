@@ -1,3 +1,4 @@
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { isGitHubOwnerAndRepo } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import {
   isGitObjectId,
@@ -77,4 +78,20 @@ export function buildGitCiReadArgv(
   assertTarget(target, page);
   if (!Object.hasOwn(PROJECTIONS, kind)) throw new TypeError("Invalid CI read surface");
   return buildGitHubApiGetArgv(endpoint(kind, target, page), PROJECTIONS[kind]);
+}
+
+export function gitCiReadOperation(
+  kind: GitCiReadKind,
+  target: GitCiReadTarget,
+  page: number,
+): GitDeliveryObservationRead {
+  return {
+    kind: "ci",
+    repository: target.ownerAndRepo,
+    view: kind,
+    pull: target.prExternalId,
+    branch: target.baseBranchName,
+    head: target.headSha,
+    page,
+  };
 }

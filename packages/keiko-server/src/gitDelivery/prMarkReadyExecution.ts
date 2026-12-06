@@ -67,6 +67,7 @@ import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolu
 import { produceCiReadinessSnapshot } from "./ciReadinessSnapshot.js";
 import { logGitDeliveryApprovalEvent } from "./approvalEvents.js";
 import { createGitHubPullProvider } from "./githubPullProvider.js";
+import { createGitHubObservationProvider } from "./githubObservationProvider.js";
 import {
   gitDeliveryActivityErrorKind,
   gitDeliveryTerminationHandler,
@@ -465,6 +466,7 @@ function markReadyAdapterFor(input: GovernedMarkReadyDispatch): GitPullRequestMa
 }
 
 function ciReaderFor(
+  deps: UiHandlerDeps,
   workspace: WorkspaceInfo,
   options: GitDeliveryPrMarkReadyRouteOptions,
   correlationId: string | undefined,
@@ -477,6 +479,11 @@ function ciReaderFor(
     now: options.now ?? Date.now,
     onTerminated: gitDeliveryTerminationHandler(options, correlationId),
     stillAuthorized,
+    observe: createGitHubObservationProvider(deps, {
+      workspace,
+      correlationId,
+      current: stillAuthorized,
+    }),
   });
 }
 
@@ -769,7 +776,7 @@ async function dispatchGovernedMarkReady(
     );
     return { schemaVersion: "1", outcome: "aborted", durationMs: 0 };
   }
-  const reader = ciReaderFor(workspace, options, correlationId, continuityGuard);
+  const reader = ciReaderFor(input.deps, workspace, options, correlationId, continuityGuard);
   const readiness = await liveReadinessDrifted(reader, command);
   if (readiness.readFailure !== undefined) {
     reportReadinessFailure(input, readiness.readFailure.error);

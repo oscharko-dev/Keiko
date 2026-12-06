@@ -44,6 +44,13 @@ async function page(input: Input, cursor: string | undefined): Promise<GitJourne
   const result = await readGitProviderValue({
     run: input.run,
     argv: buildGitJourneyReadArgv(input.target, cursor),
+    operation: {
+      kind: "journey",
+      repository: input.target.repository,
+      pull: input.target.prNumber,
+      issue: input.target.issueNumber,
+      cursor,
+    },
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
   live(input);

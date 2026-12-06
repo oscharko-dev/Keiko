@@ -1,3 +1,4 @@
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   gitDeliveryObservationFailure,
   type GitDeliveryObservationFailure,
@@ -14,6 +15,7 @@ export type GitProviderValueResult =
 interface Input {
   readonly run: GitProviderReadRunner;
   readonly argv: readonly string[];
+  readonly operation?: GitDeliveryObservationRead;
   readonly signal?: AbortSignal;
 }
 function cancelled(signal: AbortSignal | undefined): boolean {
@@ -35,7 +37,7 @@ export async function readGitProviderValue(request: Input): Promise<GitProviderV
     return { status: "unavailable", failure: gitDeliveryObservationFailure("cancelled") };
   let result;
   try {
-    result = await input.run(Object.freeze([...input.argv]));
+    result = await input.run(Object.freeze([...input.argv]), input.operation);
   } catch (error) {
     result = error instanceof Error ? error : new Error("Provider read failed");
   }

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "fc6e6ddbc1d27328956bdc452abfe639a8cc435fdd1534ec925fcf8d46e86f88",
+    "catalogDigest": "bb031281d3e4047d848916c2cdae8f5e4fe333587592831287f26712fc123e4c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -10178,8 +10178,8 @@
         "failureClasses": ["github-code-context-read"],
         "proofIds": ["coding-context.github.read.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:99",
-        "emitterSites": ["packages/keiko-server/src/coding-context/githubCodeContextPort.ts:329"]
+        "registrationSite": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:66",
+        "emitterSites": ["packages/keiko-server/src/coding-context/githubCodeContextPort.ts:111"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32507,8 +32507,8 @@
         "failureClasses": ["git-pr-mark-ready-drift"],
         "proofIds": ["git.delivery.pr-mark-ready.drift.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:207",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:839"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:208",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:846"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32582,8 +32582,8 @@
         "failureClasses": ["git-pr-mark-ready-execution"],
         "proofIds": ["git.delivery.pr-mark-ready.executed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:191",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:840"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:192",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:847"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32646,8 +32646,8 @@
         "failureClasses": ["git-pr-mark-ready-refresh"],
         "proofIds": ["git.delivery.pr-mark-ready.readiness-refreshed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:147",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:537"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:148",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:544"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -33538,9 +33538,9 @@
         "failureClasses": ["git-draft-push-preparation"],
         "proofIds": ["git.draft-push.preparation.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:96",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:98",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:702"
+          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:717"
         ]
       },
       {
@@ -33787,9 +33787,9 @@
         "failureClasses": ["git-draft-target-resolution"],
         "proofIds": ["git.draft-target.resolved.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:149",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:151",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:907"
+          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:922"
         ]
       },
       {
@@ -39254,8 +39254,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.failed.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:79",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:519"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:80",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:521"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39288,8 +39288,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.write.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:61",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:532"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:62",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:534"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -133042,13 +133042,13 @@
     {
       "op": "github.transport.failed",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:82",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:83",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.transport.write",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:64",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:65",
       "package": "keiko-connector-runtime"
     },
     {
@@ -134939,21 +134939,21 @@
     {
       "op": "POST /api/git-delivery/pr/mark-ready/execute",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:619",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:626",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/git-delivery/pr/mark-ready/execute",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:748",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:755",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/git-delivery/pr/mark-ready/execute",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:895",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:902",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -135803,7 +135803,7 @@
     {
       "op": "coding-context.github.read",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:101",
+      "site": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:68",
       "package": "keiko-server"
     },
     {
@@ -137955,7 +137955,7 @@
     {
       "op": "git.delivery.pr-mark-ready.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:678",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:685",
       "package": "keiko-server"
     },
     {
@@ -137967,25 +137967,25 @@
     {
       "op": "git.delivery.pr-mark-ready.approval.required",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:934",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:941",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.pr-mark-ready.drift",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:210",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:211",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.pr-mark-ready.executed",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:194",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:195",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.pr-mark-ready.readiness-refreshed",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:150",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:151",
       "package": "keiko-server"
     },
     {
@@ -138093,7 +138093,7 @@
     {
       "op": "git.draft-push.preparation",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:99",
+      "site": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:101",
       "package": "keiko-server"
     },
     {
@@ -138111,7 +138111,7 @@
     {
       "op": "git.draft-target.resolved",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:152",
+      "site": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:154",
       "package": "keiko-server"
     },
     {

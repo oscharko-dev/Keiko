@@ -31,6 +31,8 @@ export {
   projectGitHubDeliveryMergeRead,
   type GitHubDeliveryMergeRead,
 } from "./github-provider/deliveryMergeWire.js";
+export { githubDeliveryObservationRequest } from "./github-provider/deliveryObservationWire.js";
+export { projectGitHubDeliveryObservation } from "./github-provider/deliveryObservationProjection.js";
 export {
   GITHUB_REVIEW_TEMPLATES,
   type GitHubTemplateSourceOptions,

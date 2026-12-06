@@ -216,9 +216,16 @@ export function createNodeGitPublishAdapter(
       if (prepareConnectedPush !== undefined) {
         return runConnectedOrPinnedPush(ctx, argv, { ...req }, deps, prepareConnectedPush);
       }
-      return remoteUrl === undefined
-        ? runPinnedPush(ctx, argv, req, onUpstreamTrackingFailure)
-        : runVerifiedPush(ctx, { ...req }, remoteUrl, beforeRemoteDispatch, onPreparationFailure);
+      if (remoteUrl === undefined) return runPinnedPush(ctx, argv, req, onUpstreamTrackingFailure);
+      if (deps.spawn === undefined)
+        return Promise.resolve(executionResult("failed", 0, { errorCode: "precondition-failed" }));
+      return runVerifiedPush(
+        ctx,
+        { ...req },
+        remoteUrl,
+        beforeRemoteDispatch,
+        onPreparationFailure,
+      );
     },
   };
 }

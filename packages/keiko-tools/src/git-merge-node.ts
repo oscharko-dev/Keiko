@@ -1,28 +1,12 @@
-// Node implementation of the narrow governed merge adapter (Issue #478, Epic #470) — AC1/AC4/AC5.
+// Governed merge and read-only Git Delivery observations (ADR-0087).
 //
-// This is the ONLY place a governed merge operation actually executes. It builds the governed `gh api`
-// argv from the pure builders (git-merge-gateway.ts) and runs them through the SAME keiko-tools no-shell
-// spawn boundary (`runCommand`, exec.ts) with a DEDICATED merge allowlist (`GIT_MERGE_COMMAND_RULES`)
-// that permits only `gh api` and denies file-input flags. There is no method that accepts an arbitrary
-// command string and no parallel child_process path: the deny-by-default allowlist, env isolation,
-// redaction, and cancellation of the shared boundary apply to the merge operation exactly as to every
-// other tool.
-//
-// `gh` reads its own GitHub token from its keyring or from GH_TOKEN/GITHUB_TOKEN. Those names reach
-// the child ONLY because this adapter runs on the governed REMOTE env lane
-// (GOVERNED_GIT_REMOTE_SANDBOX_POLICY): the lane forwards the credential NAMES and the real HOME so
-// gh can resolve `~/.config/gh`, and the spawn boundary keeps their VALUES in its output scrub set —
-// Keiko never reads, stores, or logs the token. The readiness READ maps GitHub's
-// content-free PR facts (state / draft / mergeable_state) and repo merge configuration into the
-// provider-neutral contract interfaces; a non-OK merge status is classified into a typed
-// GitMergeRejectionReason. Raw stdout/stderr never leave this module — only the typed facts, the
-// content-free contract error code, and the typed rejection reason cross out.
-//
-// Lives on the `./internal/git-mutation` subpath (re-exported by git-mutation-node.ts) because it carries
-// the Node execution effect; the pure port, builders, and rules it implements are on the barrel.
+// The workspace-bound provider owns GitHub transport. This adapter validates readiness, classifies
+// merge rejections, and preserves the observation deadline, page and byte budgets. An injected
+// spawn port preserves the command-boundary regression harness.
 
 import { gitRemoteReadContext, gitRemoteReadWasRedacted } from "./git-remote-read-context.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   GitDeliveryBranchProtection,
   GitDeliveryChecksState,
@@ -852,7 +836,13 @@ export interface NodeGitCiReaderDeps extends NodeGitMergeAdapterDeps {
   /** Existing run/checkout admission owner, checked before every bounded provider read. */
   readonly stillAuthorized: () => boolean;
   readonly redactText?: (text: string) => string;
+  readonly observe?: GitDeliveryObservationPort | undefined;
 }
+
+export type GitDeliveryObservationPort = (
+  operation: GitDeliveryObservationRead,
+  signal: AbortSignal,
+) => Promise<CommandResult>;
 
 interface CiBudget {
   calls: number;
@@ -868,7 +858,7 @@ function ciAdmissionFailure(
 ): Error | undefined {
   if (ctx.signal.aborted) return new CommandCancelledError("CI observation cancelled");
   if (!deps.stillAuthorized())
-    return new CommandDeniedError("CI observation authority denied", "gh");
+    return new CommandDeniedError("CI observation authority denied", "github-connector");
   if (
     !Number.isFinite(now) ||
     !Number.isFinite(budget.startedAt) ||
@@ -884,10 +874,14 @@ function ciAdmissionFailure(
 function boundedCiRunner(
   ctx: RunContext,
   deps: NodeGitCiReaderDeps,
-): (argv: readonly string[], typedMetadata?: boolean) => ReturnType<GitProviderReadRunner> {
+): (
+  argv: readonly string[],
+  operation?: GitDeliveryObservationRead,
+  typedMetadata?: boolean,
+) => ReturnType<GitProviderReadRunner> {
   const now = deps.now ?? Date.now;
   const budget: CiBudget = { calls: 0, bytes: 0, startedAt: now() };
-  return async (argv, typedMetadata = true): Promise<CommandResult | Error> => {
+  return async (argv, operation, typedMetadata = true): Promise<CommandResult | Error> => {
     const current = now();
     const failure = ciAdmissionFailure(deps, ctx, budget, current);
     if (failure !== undefined) return failure;
@@ -897,10 +891,8 @@ function boundedCiRunner(
       Math.min(ctx.timeoutMs ?? 10_000, budget.startedAt + 30_000 - current),
     );
     const requestContext = { ...ctx, timeoutMs };
-    const result = await runGh(
-      typedMetadata ? gitRemoteReadContext(requestContext) : requestContext,
-      argv,
-    );
+    const request = typedMetadata ? gitRemoteReadContext(requestContext) : requestContext;
+    const result = await observeProvider(request, deps.observe, operation, argv, timeoutMs);
     if (!(result instanceof Error))
       budget.bytes +=
         Buffer.byteLength(result.stdout, "utf8") + Buffer.byteLength(result.stderr, "utf8");
@@ -912,7 +904,28 @@ function boundedCiRunner(
   };
 }
 
-/** Read-only port over the existing governed gh boundary; it exposes no merge or workflow effect. */
+async function observeProvider(
+  ctx: RunContext,
+  observe: GitDeliveryObservationPort | undefined,
+  operation: GitDeliveryObservationRead | undefined,
+  argv: readonly string[],
+  timeoutMs: number,
+): Promise<CommandResult | Error> {
+  if (observe === undefined) {
+    return ctx.testSpawn ? runGh(ctx, argv) : new Error("GitHub observation connector is required");
+  }
+  if (operation === undefined) return new Error("GitHub observation operation is required");
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const signal = AbortSignal.any([ctx.signal, deadline]);
+  const result = await observe(operation, signal).catch((error: unknown) =>
+    failureAsError(ctx, error),
+  );
+  if (deadline.aborted && !ctx.signal.aborted)
+    return new CommandTimeoutError("GitHub observation timed out", timeoutMs);
+  return result;
+}
+
+/** Read-only port over the workspace connector; it exposes no merge or workflow effect. */
 export function createNodeGitCiReader(deps: NodeGitCiReaderDeps): GitCiProviderReader {
   const ctx = buildRunContext(deps);
   const captured = { ...deps };
@@ -928,7 +941,7 @@ export function createNodeGitCiReader(deps: NodeGitCiReaderDeps): GitCiProviderR
       readGitCiFailureContext({
         facts,
         // Failure detail can contain log text; retain the diagnostic scrub and the SAME budget.
-        run: (argv) => run(argv, false),
+        run: (argv, operation) => run(argv, operation, false),
         signal: ctx.signal,
         stillAuthorized: captured.stillAuthorized,
         ...(captured.redactText === undefined ? {} : { redactText: captured.redactText }),

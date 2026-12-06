@@ -1,3 +1,4 @@
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   GitDeliveryObservationFailure,
   GitDeliveryObservationFailureReason,
@@ -50,11 +51,15 @@ export function classifyGitProviderReadFailure(
 }
 
 /** Internal read seam; production supplies the existing governed merge adapter's runGh. */
-export type GitProviderReadRunner = (argv: readonly string[]) => Promise<CommandResult | Error>;
+export type GitProviderReadRunner = (
+  argv: readonly string[],
+  operation?: GitDeliveryObservationRead,
+) => Promise<CommandResult | Error>;
 
 export interface GitProviderPageInput {
   readonly run: GitProviderReadRunner;
   readonly argv: (page: number) => readonly string[];
+  readonly operation?: (page: number) => GitDeliveryObservationRead;
   readonly pageSize: number;
   readonly maxPages: number;
   readonly maxBytes: number;
@@ -131,7 +136,7 @@ async function fetchPage(
   page: number,
 ): Promise<CommandResult | Error> {
   try {
-    return await input.run(input.argv(page));
+    return await input.run(input.argv(page), input.operation?.(page));
   } catch (error) {
     return error instanceof Error ? error : new Error("Provider read failed");
   }

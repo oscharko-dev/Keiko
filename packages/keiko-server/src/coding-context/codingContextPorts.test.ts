@@ -2,10 +2,8 @@ import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 
-import {
-  createGitHubCodeContextApiPort,
-  GitHubCodeContextPortError,
-} from "./githubCodeContextPort.js";
+import { createGitHubCodeContextApiPort } from "./github-cli-regression/_support.js";
+import { GitHubCodeContextPortError } from "./githubCodeContextPort.js";
 import { createGovernedJiraCodeContextHttpPort } from "./jiraCodeContextPort.js";
 import { GOVERNED_GIT_REMOTE_SANDBOX_POLICY, type SpawnFn } from "@oscharko-dev/keiko-tools";
 import type { AtlassianHttpBodyPort } from "@oscharko-dev/keiko-connectors";
