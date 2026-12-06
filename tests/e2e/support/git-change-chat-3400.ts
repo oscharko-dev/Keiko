@@ -4,10 +4,19 @@ import { workspaceStorageArgs } from "./workspace-storage.js";
 // helpers read as one unit, mirroring the existing coding-issue-* support modules.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
+import {
+  GIT_CHANGE_CHAT_REPOSITORY,
+  writeGitChangeChatProviderState,
+} from "./git-change-chat-3400-provider.js";
+
+export {
+  GIT_CHANGE_CHAT_REPOSITORY,
+  readGitChangeChatProviderState,
+} from "./git-change-chat-3400-provider.js";
 
 export const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
@@ -25,7 +34,6 @@ export interface GitChangeChatFixture {
   readonly headRef: string;
 }
 
-export const GIT_CHANGE_CHAT_REPOSITORY = "fixture/git-change-chat-fork";
 export const GIT_CHANGE_CHAT_MODEL_ID = "functional-model";
 
 // A REAL git repository with exactly one comparison: `main` (the base) with one commit ahead of
@@ -156,18 +164,15 @@ export async function authorizeGitHubForFixture(
     data: { repositoryPath, authorized: true, expectedRevision: revision },
   });
   if (!updated.ok()) throw new Error(`Authorization update failed (${String(updated.status())})`);
-}
-
-export interface GitChangeChatProviderState {
-  readonly body: string;
-  readonly updatedAt: string;
-  readonly updates: number;
-}
-
-export function readGitChangeChatProviderState(): GitChangeChatProviderState {
-  const path = process.env.KEIKO_GIT_CHANGE_CHAT_PROVIDER_STATE;
-  if (path === undefined || path.length === 0) throw new Error("provider state path missing");
-  return JSON.parse(readFileSync(path, "utf8")) as GitChangeChatProviderState;
+  writeGitChangeChatProviderState({
+    repositoryPath,
+    body:
+      "Human context before the managed region.\n\n" +
+      "<!-- keiko:managed:v1:start -->Initial description.<!-- keiko:managed:v1:end -->\n\n" +
+      "Human footer after the managed region.",
+    updatedAt: "2026-09-06T00:00:00.000Z",
+    updates: 0,
+  });
 }
 
 // Seeds the REAL app.workspace persistence key with a governedGit window bound to the fixture

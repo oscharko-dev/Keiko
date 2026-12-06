@@ -249,6 +249,22 @@ describe("draft delivery hard boundaries", () => {
     expect(fixture.pushCount).toBe(0);
   });
 
+  it("records GitHub connection remediation when push preparation refuses without writing", async () => {
+    fixture.refuseMissingGitHubConnection = true;
+    const result = await execute(await fixture.service.proposePush());
+    expect(result).toMatchObject({
+      status: "recorded",
+      record: { phase: "recovery-required", reason: "github-connection-required" },
+    });
+    expect(fixture.pushCount).toBe(0);
+    expect(
+      fixture.events.find(
+        ({ op, extra }) =>
+          op === "git.draft-delivery" && extra?.reason === "github-connection-required",
+      ),
+    ).toBeDefined();
+  });
+
   it("distinguishes unavailable provider facts from an observed base drift without publishing", async () => {
     vi.spyOn(fixture.adapter, "readBranchHead").mockResolvedValue({
       ok: false,

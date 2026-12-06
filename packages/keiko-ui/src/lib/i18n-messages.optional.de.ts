@@ -1009,6 +1009,21 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.writeApproval.unavailable": "Aktionsfreigabe derzeit nicht verfügbar",
   "chat.jira.writeApproval.title": "Jira-Aktion prüfen",
   "chat.jira.writeApproval.pending": "Deine Entscheidung steht aus",
+  "chat.git.write.git.stage": "Änderungen vormerken",
+  "chat.git.write.git.unstage": "Vorgemerkte Änderungen zurücknehmen",
+  "chat.git.write.git.commit": "Vorgemerkte Änderungen committen",
+  "chat.git.write.git.branch-create": "Branch anlegen und wechseln",
+  "chat.git.write.git.branch-switch": "Branch wechseln",
+  "chat.git.write.git.fetch": "Vom Remote abrufen",
+  "chat.git.write.git.pull": "Vom Remote übernehmen",
+  "chat.git.write.git.push": "Zum Remote pushen",
+  "chat.git.write.git.init": "Git-Repository anlegen",
+  "chat.git.write.files": "Dateien ({count})",
+  "chat.git.write.previewLimit": "Nur die ersten {shown} von {total} Dateien werden angezeigt.",
+  "chat.git.write.branch": "Branch",
+  "chat.git.write.remote": "Remote",
+  "chat.git.write.revision": "Commit",
+  "chat.git.write.message": "Commit-Nachricht",
   "chat.jira.writeApproval.approved": "Für diese Aktion genehmigt",
   "chat.jira.writeApproval.claimed": "Freigabe für diese Aktion verwendet",
   "chat.jira.writeApproval.rejected": "Aktion abgelehnt",
@@ -3751,6 +3766,27 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.cancel": "Abbrechen",
   "gitClientWindow.addRepository.adding": "Wird hinzugefügt…",
   "gitClientWindow.addRepository.failed": "Repository konnte nicht hinzugefügt werden",
+  "gitClientWindow.addRepository.refusal.repository-url-invalid":
+    "Gib eine HTTPS- oder SSH-Adresse ein, etwa https://host/org/repo.git oder git@host:org/repo.git, ohne Passwort darin.",
+  "gitClientWindow.addRepository.refusal.repository-host-unverified":
+    "Keiko findet den Server dieses Repositorys nicht. Prüfe die Adresse.",
+  "gitClientWindow.addRepository.refusal.repository-access-refused":
+    "Das Repository wurde nicht gefunden, oder du hast keinen Zugriff darauf.",
+  "gitClientWindow.addRepository.refusal.repository-unreachable":
+    "Der Server des Repositorys hat nicht geantwortet. Versuche es später noch einmal.",
+  "gitClientWindow.addRepository.refusal.destination-exists":
+    "Dort gibt es schon einen Ordner mit diesem Namen. Wähle ein anderes Ziel.",
+  "gitClientWindow.addRepository.refusal.destination-invalid":
+    "Gib einen vollständigen Pfad in einem vorhandenen Ordner an.",
+  "gitClientWindow.addRepository.refusal.destination-denied":
+    "Keiko darf dort keinen Ordner anlegen. Wähle ein anderes Ziel.",
+  "gitClientWindow.addRepository.refusal.folder-not-found": "Diesen Ordner gibt es nicht.",
+  "gitClientWindow.addRepository.refusal.folder-not-a-directory":
+    "Dieser Pfad ist eine Datei, kein Ordner.",
+  "gitClientWindow.addRepository.refusal.folder-invalid":
+    "Gib den vollständigen Pfad eines Ordners an.",
+  "gitClientWindow.addRepository.refusal.folder-denied":
+    "Keiko darf diesen Ordner nicht verwenden.",
   "gitClientWindow.repository.reconnectFailed":
     "Die Repository-Verbindung ist fehlgeschlagen: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
@@ -6579,6 +6615,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.fetchFirst": "das Remote hat neuere Commits",
   "gitClientWindow.sync.rejection.noUpstream": "kein Upstream-Branch konfiguriert",
   "gitClientWindow.sync.rejection.authFailed": "die Anmeldedaten wurden abgelehnt",
+  "gitClientWindow.sync.rejection.githubConnectionRequired":
+    "Fügen Sie die GitHub-Verbindung unter Wissens-Pods hinzu oder überprüfen Sie sie.",
   "gitClientWindow.sync.rejection.permissionDenied": "der Zugriff auf das Remote wurde verweigert",
   "gitClientWindow.sync.rejection.protectedRef": "der Ziel-Branch ist geschützt",
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
@@ -6727,6 +6765,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.highRiskHint":
     "Dieser Merge ist per Richtlinie als hohes Risiko eingestuft. Bestätigen Sie ausdrücklich, bevor Sie mergen; der Server erzwingt weiterhin das Genehmigungstoken.",
   "governedDelivery.ui.mergePr": "Pull Request mergen",
+  "governedDelivery.ui.mergeUnconfirmed":
+    "GitHub hat den Merge angenommen. Aktualisieren Sie den Pull Request mit der Vorschau, um seinen Status zu bestätigen.",
+  "governedDelivery.ui.mergeOutcomeUnknown":
+    "Keiko konnte nicht feststellen, ob GitHub den Pull Request gemergt hat. Prüfen Sie seinen Status mit der Vorschau.",
   "governedDelivery.ui.selectProjectMerge": "Wählen Sie ein Projekt, um einen Merge zu öffnen.",
   "governedDelivery.ui.draftState": "Entwurfsstatus",
   "governedDelivery.ui.noChange": "Keine Änderung",

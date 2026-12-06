@@ -45,7 +45,10 @@ The governed-git feat branch uses ADR numbers 0058–0064. An independent voice-
 
 ## Decision
 
-We will introduce a new contracts leaf in keiko-contracts, a dedicated PR gateway in keiko-tools, a Node `gh api` executor on the internal subpath, two new server routes reusing the kernel machinery and the ledger, a default-safe PR policy pack, and a new sibling UI card. keiko-contracts existing modules (`git-delivery.ts`, `git-delivery-policy.ts`, `git-delivery-provider.ts`, `git-delivery-evidence.ts`, `git-delivery-action-sheet.ts`) are **not** modified — the existing PR input shapes, execution error codes, and recovery vocabulary they define are sufficient.
+The PR gateway consists of contracts, a dedicated gateway in keiko-tools, a connector-backed
+adapter, server routes reusing the kernel and ledger, a default-safe PR policy pack and a UI card.
+The existing Git Delivery input shapes, execution error codes and recovery vocabulary govern PR
+delivery.
 
 ### D1 — The PR gateway is a parallel execution authority in keiko-tools, not an extension of the publish gateway
 
@@ -53,35 +56,34 @@ We will introduce a new contracts leaf in keiko-contracts, a dedicated PR gatewa
 
 - `GitPullRequestCommand` — a discriminated union of `GitPrCreateCommand` and `GitPrUpdateCommand`. Each carries the actual title/body strings (the content the `git-delivery.ts` inputs deliberately omit), plus all structured operands (`headBranchName`, `baseBranchName`, `isDraft`, `prExternalId`, etc.). The title and body flow command → adapter → GitHub and command → UI (for the editable metadata draft); they never enter evidence.
 - `GitPullRequestAdapter` — the narrow provider port with two typed mutation methods (`createPullRequest(req)` and `updatePullRequest(req)`). The same Node adapter also implements `GitPullRequestInspectionAdapter`: bounded `readPullRequest`, `findPullRequestsByHead` and `readBranchHead` reads for issue-bound reconciliation. No generic `run(args)` escape hatch; the port accepts only the typed request shapes, mirroring the ADR-0081 and ADR-0085 narrow-port discipline.
-- `GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS` — a closed allowlist containing only the `api` subcommand of `gh`, and `GIT_PULL_REQUEST_COMMAND_RULES`, which denies the file-input and pagination flags that could read an arbitrary file or walk beyond the targeted resource. Structurally separate from both `GIT_MUTATION_ALLOWED_SUBCOMMANDS` and `GIT_PUBLISH_ALLOWED_SUBCOMMANDS`; adding to one never touches the others. The allowlist does not enumerate REST paths: which endpoints and methods can be reached is decided by the pure argv builders below, because every `gh api` invocation is assembled by exactly one of them.
-- `buildPrApiArgv(req)`, `buildPrReadArgv`, `buildPrReadByHeadArgv`, `buildPrReadBranchHeadArgv` and the draft-state GraphQL builders — pure argv builders for `gh api` invocations. Each builder fixes its endpoint and method: `/repos/{owner}/{repo}/pulls` POST (create), `/repos/{owner}/{repo}/pulls/{number}` PATCH (update), the three bounded GET reads (by number, by head branch, branch head), and the two `markPullRequestReadyForReview` / `convertPullRequestToDraft` GraphQL mutations. No builder exists for merge, delete or project-board endpoints, so they are unreachable. Builders validate owner/repo and branch operands (no NUL, no whitespace, no leading `-`, no flag injection) and emit deterministic `gh api --method POST/PATCH ... --field title=... --field body=...` argument arrays. A builder never constructs a URL from unvalidated user input; the endpoint is assembled from validated, typed fields only, and `gitPrArgvIsGoverned` lets tests prove structurally that no argv leaves the `api` subcommand.
+- The adapter validates repository, branch and pull request identifiers. D2's connector takes
+  closed create, update, inspect and draft-state operations and builds requests from those values.
 - `evaluateGitPullRequestEffectivePolicy(decision, context, inputs)` — the effective policy outcome for a specific PR target, resolving a `constrained` decision's constraints against the target branch (mirrors `evaluateGitPublishEffectivePolicy`).
 - `runGitPullRequest(request, deps)` — the PR lifecycle orchestrator. It reuses `evaluateGitPreflight` (pr-create and pr-update already map to `preflightNoLocalPrecondition`; no modification to `git-mutation-preflight.ts`), `evaluateGitPolicy`, and the `GitMutationLifecycleResult` shape (so the #474 evidence builder consumes it unchanged). It returns a `GitPullRequestLifecycleResult` wrapping the lifecycle result with the live rejection reason when the provider rejected the operation.
 
 The local kernel (`runGitMutation`), the local adapter, and the publish gateway (`runGitPublish`) are **unchanged**.
 
-### D2 — Transport is `gh api` subprocess with a dedicated PR endpoint allowlist; no new npm dependency; token never handled by Keiko
+### D2 — Pull request transport uses the GitHub connector (#4614)
 
-`packages/keiko-tools/src/git-pr-node.ts` (Node executor) implements `GitPullRequestAdapter`. It:
+The Git Delivery and Coding Workbench pull request adapters delegate typed reads and writes to
+the GitHub connector through the server composition. This covers creation, metadata updates,
+body-only description application, the fixed draft transitions and readback. The server resolves
+the workspace remote against the verified web root and immutable repository ID. The credential
+generation and workspace authority are rechecked before a request. The connection is configured in
+the Knowledge Pods hub and its token stays in connector custody under ADR-0128.
 
-- Shells `gh api` using the existing keiko-tools no-shell spawn boundary (`runCommand`, `exec.ts`) with the dedicated `GIT_PULL_REQUEST_COMMAND_RULES` allowlist. The allowlist admits only the `api` subcommand and denies file-input flags; the endpoint and method of every invocation come from the D1 builders (create POST, update PATCH, the bounded GET reads, and the two draft-state GraphQL mutations), which are the only way an argv is produced. No merge, delete, or project-board endpoint has a builder.
-- Passes the process environment through (`processEnv: process.env`) so `gh` reads its own token from the keyring or from `GH_TOKEN`/`GITHUB_TOKEN` in the environment. Keiko never reads the token value; it is opaque to the server process.
-- Secret-redacts subprocess stdout/stderr before any classification or logging, exactly as the publish node adapter does. Raw API responses never leave the executor. A closed `GitPullRequestIdentity` projection may leave it for UI and durable reconciliation; the lifecycle evidence separately selects only `GitDeliveryExecutionResult` fields.
-- Classifies a non-OK HTTP status or non-zero exit via `classifyGitPullRequestRejection`, which matches error tokens in the redacted output and maps them to a typed `GitPullRequestRejectionReason`.
+The existing Git Delivery approvals, live commit checks and result contracts govern the same
+effects. The bounded identity projection carries the PR number and node ID, repository identities,
+base and head refs and SHAs, state and draft flag. An open-PR search filters by exact owner and head
+branch and requests at most two matches. It omits the base filter to retain retargeted PRs. A
+separate exact branch-reference read pins the commit. The connector refuses truncated or
+credential-bearing data for exact reads. It preserves the failure status of a truncated write
+response. An incomplete success response stops subsequent mutations and remains unconfirmed.
+The gateway retains its typed rejection reason and logs only the lifecycle and body-free
+evidence. Exact-revision success requires the approved readback.
 
-`gh` is treated as an authenticated system binary. Keiko does not perform auth setup and has no auth-token lifecycle; write admission remains bound to the active server-owned runtime Authority Envelope.
-
-Issue-bound create and reconciliation explicitly select `github.com`; ambient `GH_HOST` cannot
-redirect them. `canonicalGitHubIdentity: true` selects the same bounded identity projection on
-create and returns the number, provider id, canonical URL, repository identities, base/head
-refs and full SHAs, state and draft flag. Invalid, truncated or mismatched responses never imply
-success. Requests are captured before asynchronous execution. Finding an existing PR queries
-all states for the exact owner/head, returns at most two matches, and deliberately omits a base
-filter so a retargeted or closed PR is visible. A separate exact branch-reference read returns
-only a commit SHA. Provider read failures and malformed responses stay typed; no title/body or
-credential fields enter this projection. A successful create response is one observation, not
-an atomic expected-head guarantee: the issue-bound owner must re-read remote state before
-recording exact-revision success.
+The shipped adapter requires the typed connector port. The former GitHub CLI executor and argv
+builders live only in regression fixtures excluded from production builds.
 
 ### D3 — Content-free guarantee preserved; metadata synthesis produces a deterministic, user-editable draft from structured facts
 
@@ -342,12 +344,11 @@ immediately before execution" immediately before dispatching the mutation:
    `readPullRequest` already performs, now with `exactOutput: true` so a secret-redacted read is
    never trusted the same way `readPullRequestBody` already treats a comparable governed read)
    IMMEDIATELY BEFORE the mutation and refuses with `precondition-failed` (no spawn beyond the read)
-   unless the observed head/base SHA match the claim and the PR is still a draft; runs ONLY the
-   existing `buildPrMarkReadyGraphqlArgv` mutation; then re-reads the identity again and reports
-   `succeeded` only when the read-back confirms `isDraft === false` on the same head. A `gh` exit
-   code of `0` alone never proves the transition — only the read-back does.
+   unless the observed head/base SHA match the claim and the PR is still a draft. It dispatches the
+   fixed connector mark-ready mutation and reports `succeeded` only when live readback confirms
+   `isDraft === false` on the same head.
 2. **Requirements/conflict** — `prMarkReadyExecution.ts` independently re-derives the live
-   requirements/conflict facts through `createNodeGitCiReader`/`assessGitCiFacts` (the SAME
+   requirements/conflict facts through the connector CI reader and `assessGitCiFacts` (the SAME
    read-only port the CI observation service and the journey read already use — no second formula)
    and refuses the same way on an incomplete read, a live merge conflict, or a `requirementsDigest`
    that no longer matches the claim's bound `readinessDigest`. The digest is never merely trusted
@@ -475,21 +476,24 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
 
 ### Positive
 
-- PR orchestration becomes governed end-to-end (policy, approval, evidence) with no second policy system, no new evidence schema, and no npm dependency — the `gh` binary's keyring auth and the kernel's pure machinery are reused.
+- PR orchestration uses the existing policy, approval and evidence machinery and the GitHub
+  connector's credential custody.
 - The content-free invariant is preserved by construction: title and body never enter evidence; `synthesizePullRequestMetadata` accepts no raw content; the rejection classifier operates only on redacted output.
 - Readiness (object-exists, review-ready, blockers) is a pure derivation in the contracts leaf, testable without a running server or a live GitHub connection.
 - The PR card is a first-class workspace window with its own lifecycle, not a section in an already-complex card. Test surfaces are separable.
-- The narrow `GitPullRequestAdapter` port is the seam for a future non-gh transport (direct octokit, GitLab adapter, etc.) without touching the gateway orchestrator.
+- The narrow `GitPullRequestAdapter` port keeps the connector transport independent of the gateway
+  orchestrator.
 
 ### Negative
 
-- Shelling `gh api` adds a new subprocess dependency. Unlike `git`, `gh` must be separately installed and authenticated. If `gh` is absent or unauthenticated, the PR gateway will produce an `internal-error` or `permission-denied` at execution time; there is no pre-flight check for `gh` availability (reachability is classified at execution time, consistent with ADR-0085's treatment of remote availability).
+- PR operations require a current GitHub connection with access to the workspace repository.
 - A new `"governedPullRequest"` window kind in `WindowsRegistry` adds two new registration entries (descriptor meta + window renderer), maintaining the same registration overhead as the existing governed-git window.
 - Metadata synthesis (`synthesizePullRequestMetadata`) produces deterministic drafts from a small vocabulary. Teams with non-conventional branch-name patterns or uncommon area-token sets will get less useful title suggestions. The draft is always user-editable; the synthesis is advisory.
 
 ### Neutral
 
-- The PR allowlist (`GIT_PULL_REQUEST_COMMAND_RULES`) is structurally independent of the push allowlist and the read-only inspection rules. Adding a PR sub-path (e.g. for fetching PR reviews in a future slice) touches only the PR rules.
+- The connector's PR operations are structurally independent of Git publish and general-purpose
+  tool execution.
 - `KEIKO_DEFAULT_PR_POLICY_PACK` encodes this repository's base-branch conventions. A deployment with different conventions overrides it via injected server config; no default behaviour changes until governed git delivery is explicitly enabled.
 - The governed-git branch uses ADR numbers 0058–0064; the merge coordinator resolves the global sequence at feat-to-dev merge.
 

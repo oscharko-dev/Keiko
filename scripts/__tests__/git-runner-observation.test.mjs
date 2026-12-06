@@ -27,6 +27,8 @@ const RAW_RUNNERS = [
   "defaultGitProcessRunner",
   "defaultGitNetworkProcessRunner",
   "createGitProcessRunner",
+  "createGitConnectorFetchRunner",
+  "gitFileOnlySyncRunner",
 ];
 
 // `relative()` returns backslash-separated paths on Windows, while every literal below (EXEMPT,
@@ -291,6 +293,7 @@ describe("git runner observation", () => {
     expect(named).toContain("packages/keiko-server/src/gitRoutes.ts");
     expect(named).toContain("packages/keiko-server/src/gitRepositoryRoutes.ts");
     expect(named).toContain("packages/keiko-server/src/gitDelivery/syncExecution.ts");
+    expect(named).toContain("packages/keiko-server/src/gitDelivery/githubNativeFetch.ts");
     expect(named).toContain("packages/keiko-server/src/grounded-git-history-evidence.ts");
   });
 });

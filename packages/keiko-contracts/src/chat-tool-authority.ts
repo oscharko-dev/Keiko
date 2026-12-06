@@ -21,6 +21,10 @@ import {
 } from "./jira-tool-execution.js";
 import { isChatJiraPodId } from "./bff-wire.js";
 import { exactKeys, isRecord } from "./contract-validation-primitives.js";
+import { isSafeGitRefName } from "./git-repository.js";
+import { isRootRelativeFileIdentifier } from "./editor-workspace-path.js";
+import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "./coding-runtime-git.js";
+import { CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS } from "./coding-workbench-runtime-approval-review.js";
 import {
   invalid,
   result,
@@ -66,6 +70,9 @@ export type KnowledgeChatToolAuthoritySubject =
  */
 export type ConnectedFolderChatToolAuthoritySubject =
   DigestBoundChatToolAuthoritySubject<"connected-folder">;
+/** A registered worktree attached as a whole folder, identified by its Chat scope digest. */
+export type ConnectedRepositoryChatToolAuthoritySubject =
+  DigestBoundChatToolAuthoritySubject<"connected-repository">;
 /** A server-owned GitHub Pod generation and Chat selection bound as one digest. */
 export type GitHubChatToolAuthoritySubject = DigestBoundChatToolAuthoritySubject<"github-pod">;
 export type ChatToolAuthoritySubject =
@@ -73,9 +80,10 @@ export type ChatToolAuthoritySubject =
   | McpChatToolAuthoritySubject
   | KnowledgeChatToolAuthoritySubject
   | ConnectedFolderChatToolAuthoritySubject
+  | ConnectedRepositoryChatToolAuthoritySubject
   | GitHubChatToolAuthoritySubject;
 
-/** Ordinary Chat authority has no repository, branch, Editor session or Coding runtime. */
+/** Ordinary Chat authority binds the selected source and the accepted mode. */
 export interface ChatToolAuthorityEnvelope {
   readonly schemaVersion: "1";
   readonly kind: "chat-tool-authority";
@@ -119,6 +127,7 @@ function isDigestSubject(value: Record<string, unknown>): boolean {
   return (
     value.kind === "configured-mcp" ||
     value.kind === "github-pod" ||
+    value.kind === "connected-repository" ||
     LOCAL_SUBJECT_SCOPES.has(value.kind)
   );
 }
@@ -211,6 +220,8 @@ function scopesFor(subject: unknown): ReadonlySet<string> {
   if (local !== undefined) return new Set([local]);
   if (isRecord(subject) && subject.kind === "github-pod")
     return new Set(["source-control.read", "source-control.write"]);
+  if (isRecord(subject) && subject.kind === "connected-repository")
+    return new Set(["folder.read", "source-control.write"]);
   return isRecord(subject) && subject.kind === "configured-mcp"
     ? new Set(["mcp.tools"])
     : CONNECTOR_SCOPES;
@@ -459,6 +470,58 @@ export interface JiraChatToolWriteApprovalView {
    */
   readonly fields?: readonly JiraApprovalNamedId[];
 }
+export const CHAT_GIT_WRITE_OPERATIONS = [
+  "git.stage",
+  "git.unstage",
+  "git.commit",
+  "git.branch-create",
+  "git.branch-switch",
+  "git.fetch",
+  "git.pull",
+  "git.push",
+  "git.init",
+] as const;
+export type ChatGitWriteOperation = (typeof CHAT_GIT_WRITE_OPERATIONS)[number];
+/** The longest commit message a repository-bound Chat may propose and show for approval. */
+export const CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS = 4_096;
+
+/**
+ * What a repository-bound Chat Git write would do, shown for the person's decision. Index changes
+ * list their paths; a commit shows its exact message; a branch, sync or push names its branch,
+ * remote and the exact commit. Display only: `effectDigest` binds the executed command.
+ */
+export interface ChatGitWriteApprovalPreview {
+  readonly operation: ChatGitWriteOperation;
+  readonly paths: readonly string[];
+  readonly pathCount: number;
+  readonly branch?: string;
+  readonly remote?: string;
+  readonly revision?: string;
+  readonly message?: string;
+  readonly effectDigest: string;
+}
+
+const CHAT_GIT_WRITE_OPERATION_SET: ReadonlySet<unknown> = new Set(CHAT_GIT_WRITE_OPERATIONS);
+export function isChatGitWriteOperation(value: unknown): value is ChatGitWriteOperation {
+  return CHAT_GIT_WRITE_OPERATION_SET.has(value);
+}
+
+/** A Git remote name a Chat may name: no option, path or URL form. */
+export function isChatGitRemoteName(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u.test(value);
+}
+
+export function isChatGitBranchName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 255 &&
+    value !== "HEAD" &&
+    !value.startsWith("-") &&
+    !value.startsWith("refs/") &&
+    isSafeGitRefName(value)
+  );
+}
+
 export interface McpChatToolWriteApprovalView {
   readonly kind: "mcp-chat-write";
   readonly approvalId: string;
@@ -475,6 +538,7 @@ export interface McpChatToolWriteApprovalView {
   readonly state: ChatToolWriteApprovalState;
   readonly githubReview?: GitHubReviewConfirmation;
   readonly githubMutation?: GitHubMutationConfirmation;
+  readonly gitWrite?: ChatGitWriteApprovalPreview;
   /** A GitHub confirmation withdrawn while still pending cannot have dispatched a write. */
   readonly revokedBeforeClaim?: true;
 }
@@ -585,6 +649,12 @@ const GITHUB_REVIEW_APPROVAL_OPERATIONS = new Set<unknown>([
   "github.reply-to-review-comment",
 ]);
 function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: string[]): void {
+  if (isChatGitWriteOperation(value.operation)) {
+    validateKeys(value, [...MCP_WRITE_APPROVAL_KEYS, "gitWrite"], errors, "chatWriteApproval");
+    if (!isGitWriteApprovalPreview(value.gitWrite) || value.gitWrite.operation !== value.operation)
+      errors.push("chatWriteApproval.gitWrite is invalid");
+    return;
+  }
   const github = GITHUB_REVIEW_APPROVAL_OPERATIONS.has(value.operation);
   const mutation = isGitHubEverydayWriteOperation(value.operation);
   if (value.operation === "github.write")
@@ -594,6 +664,78 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
     return;
   }
   validateGitHubWriteApprovalPreview(value, mutation, errors);
+}
+
+const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
+  Record<ChatGitWriteOperation, readonly ("branch" | "remote" | "revision" | "message")[]>
+> = {
+  "git.stage": [],
+  "git.unstage": [],
+  "git.commit": ["branch", "message"],
+  "git.branch-create": ["branch", "revision"],
+  "git.branch-switch": ["branch"],
+  "git.fetch": ["remote"],
+  "git.pull": ["branch", "remote"],
+  "git.push": ["branch", "remote", "revision"],
+  "git.init": ["branch"],
+};
+
+// A commit shows what it takes from the index: every staged path up to the review bound, less any
+// the credential floor would alter, and the count of all of them.
+function isCommitPreviewPaths(paths: unknown, pathCount: unknown): boolean {
+  return (
+    positiveCount(pathCount) &&
+    Array.isArray(paths) &&
+    paths.length <= Math.min(pathCount, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS) &&
+    paths.every(isRootRelativeFileIdentifier)
+  );
+}
+
+function isIndexPreviewPaths(paths: unknown, pathCount: unknown): boolean {
+  return (
+    positiveCount(pathCount) &&
+    pathCount <= CODING_RUNTIME_GIT_MAX_STAGE_PATHS &&
+    Array.isArray(paths) &&
+    paths.length === Math.min(pathCount, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS) &&
+    paths.every(isRootRelativeFileIdentifier)
+  );
+}
+
+function isGitWritePreviewPaths(
+  operation: ChatGitWriteOperation,
+  paths: unknown,
+  pathCount: unknown,
+): boolean {
+  if (operation === "git.commit") return isCommitPreviewPaths(paths, pathCount);
+  if (operation === "git.stage" || operation === "git.unstage")
+    return isIndexPreviewPaths(paths, pathCount);
+  return pathCount === 0 && Array.isArray(paths) && paths.length === 0;
+}
+
+function isGitWritePreviewDetail(key: string, value: unknown): boolean {
+  if (key === "branch") return isChatGitBranchName(value);
+  if (key === "remote") return isChatGitRemoteName(value);
+  if (key === "revision") return typeof value === "string" && /^[a-f0-9]{40,64}$/u.test(value);
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.length <= CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS
+  );
+}
+
+function isGitWriteApprovalPreview(value: unknown): value is ChatGitWriteApprovalPreview {
+  if (!isRecord(value) || !isChatGitWriteOperation(value.operation)) return false;
+  const details = GIT_WRITE_PREVIEW_DETAIL_KEYS[value.operation];
+  const allowed = new Set<string>(["operation", "paths", "pathCount", "effectDigest", ...details]);
+  if (Object.keys(value).some((key) => !allowed.has(key))) return false;
+  const required = value.operation === "git.commit" ? ["message"] : [];
+  if (required.some((key) => !Object.hasOwn(value, key))) return false;
+  return (
+    typeof value.effectDigest === "string" &&
+    /^[a-f0-9]{64}$/u.test(value.effectDigest) &&
+    isGitWritePreviewPaths(value.operation, value.paths, value.pathCount) &&
+    details.every((key) => !Object.hasOwn(value, key) || isGitWritePreviewDetail(key, value[key]))
+  );
 }
 
 /** A GitHub review or everyday write approval carries exactly one matching preview. */

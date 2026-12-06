@@ -20,27 +20,40 @@ import {
   withGitPublishView,
   type GitPublishView,
 } from "@oscharko-dev/keiko-workspace/internal/git-publish";
-import { gitEnv } from "@oscharko-dev/keiko-git";
-import { canonicalGitHubPushUrl } from "./git-push-destination.js";
 import {
-  prepareGitHubPushAuthentication,
-  type GitHubPushAuthentication,
-} from "./git-push-authentication.js";
+  classifyWorkspaceRemoteHost,
+  gitEnv,
+  hostCredentialConfigArgs,
+  isHostedGitHubHostname,
+  isSafeGitPositional,
+} from "@oscharko-dev/keiko-git";
+import { CommandCancelledError } from "./errors.js";
+import { readGitPushRemoteUrls } from "./git-worktree-snapshot-node.js";
 import type { GitDeliveryExecutionResult } from "@oscharko-dev/keiko-contracts";
-import { GIT_DELIVERY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
+import {
+  gitDeliveryCommandContext,
+  gitDeliveryExecutionResult,
+  gitDeliveryExitFailure,
+  gitDeliveryInvocationFailure,
+  type GitDeliveryCommandContext,
+} from "./git-delivery-command-context.js";
 import {
   buildPushArgv,
+  buildReadPublishHostCredentials,
   buildSetUpstreamToArgv,
+  buildTrackingRefPreparation,
   buildUpstreamRead,
+  type GitTrackingRefPreparation,
   type GitUpstreamRead,
   classifyGitPublishRejection,
+  fetchMapsTrackingRef,
   GIT_PUBLISH_COMMAND_RULES,
   gitPublishRejectionToErrorCode,
+  previousTrackingObjectId,
   type GitPublishExecRequest,
   type GitPublishExecResult,
   type GitRemotePublishAdapter,
 } from "./git-publish-gateway.js";
-import { CommandCancelledError, CommandTimeoutError } from "./errors.js";
 import {
   nodeSpawnFn,
   nodeHomeProvider,
@@ -48,26 +61,22 @@ import {
   type ExecutableResolver,
   type HomeProvider,
   type CommandTerminationEvidence,
-  type RunCommandDeps,
   type SpawnFn,
 } from "./exec.js";
-import {
-  GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
-  type CommandResult,
-  type SandboxPolicy,
-} from "./types.js";
+import { type CommandResult, type SandboxPolicy } from "./types.js";
 
 export interface NodeGitPublishAdapterDeps {
   /** Exact canonical destination approved by the owning run; never supplied by a tool or form. */
   readonly verifiedRemoteUrl?: string;
+  readonly prepareConnectedPush?: GitConnectedPushPreparation | undefined;
   readonly beforeRemoteDispatch?: () => boolean;
+  readonly beforeUpstreamTracking?: (() => boolean) | undefined;
   /** Owning server logs the failure through its existing structured diagnostic port. */
   readonly onPreparationFailure?: (error: unknown) => void;
   // Best-effort content-free signal for the interactive pinned-push path's post-push
   // `--set-upstream-to` follow-up (`applyUpstreamTrackingIfRequested` below, #3394 review): the push
   // itself already succeeded by the time this can fire, so it is visibility for the owning server's
-  // activity log, never a reason to change the push's own reported outcome. Never invoked for the
-  // canonical-URL (`runVerifiedPush`) path, which does not perform this follow-up at all.
+  // activity log, never a reason to change the push's own reported outcome.
   readonly onUpstreamTrackingFailure?: (() => void) | undefined;
   // The repository root the push runs in. Reused as the spawn-boundary workspace root.
   readonly workspace: WorkspaceInfo;
@@ -90,24 +99,36 @@ export interface NodeGitPublishAdapterDeps {
   readonly onTerminated?: ((evidence: CommandTerminationEvidence) => void) | undefined;
 }
 
+interface GitConnectedPushTarget {
+  readonly kind: "connected";
+  readonly remoteUrl: string;
+  readonly credential: {
+    readonly configArgs: readonly string[];
+    readonly pinnedEnv: Readonly<Record<string, string>>;
+    readonly wrapSpawn: (spawn: SpawnFn) => SpawnFn;
+  };
+  readonly current: () => boolean;
+  readonly trackingRemoteIsCurrent: () => Promise<boolean>;
+}
+
+export type GitConnectedPushPreparation = (
+  remoteAlias: string,
+  signal: AbortSignal,
+) => Promise<
+  | GitConnectedPushTarget
+  | { readonly kind: "unconnected"; readonly remoteUrls: readonly string[] }
+  | { readonly kind: "refused"; readonly rejection?: "github-connection-required" }
+>;
+
 function executionResult(
   outcome: GitDeliveryExecutionResult["outcome"],
   durationMs: number,
   extra?: Partial<GitPublishExecResult>,
 ): GitPublishExecResult {
-  return {
-    schemaVersion: GIT_DELIVERY_SCHEMA_VERSION,
-    outcome,
-    durationMs: Math.max(0, Math.trunc(durationMs)),
-    ...extra,
-  };
+  return { ...gitDeliveryExecutionResult(outcome, durationMs), ...extra };
 }
 
-interface RunContext {
-  readonly runDeps: RunCommandDeps;
-  readonly signal: AbortSignal;
-  readonly timeoutMs: number | undefined;
-}
+type RunContext = GitDeliveryCommandContext;
 
 const GOVERNED_GIT_PUBLISH_CONFIG_ARGS: readonly string[] = [
   "-c",
@@ -129,22 +150,33 @@ const GOVERNED_GIT_PUBLISH_CONFIG_ARGS: readonly string[] = [
 ];
 
 function buildRunContext(deps: NodeGitPublishAdapterDeps): RunContext {
+  const ctx = gitDeliveryCommandContext(deps, GIT_PUBLISH_COMMAND_RULES, nodeSpawnFn);
+  const { policy } = ctx.runDeps;
   return {
+    ...ctx,
     runDeps: {
-      workspace: deps.workspace,
-      policy: deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
-      commandRules: GIT_PUBLISH_COMMAND_RULES,
-      spawn: deps.spawn ?? nodeSpawnFn,
-      processEnv: deps.processEnv ?? process.env,
-      now: deps.now ?? Date.now,
-      ...(deps.resolveExecutable !== undefined
-        ? { resolveExecutable: deps.resolveExecutable }
-        : {}),
-      ...(deps.home !== undefined ? { home: deps.home } : {}),
-      ...(deps.onTerminated !== undefined ? { onTerminated: deps.onTerminated } : {}),
+      ...ctx.runDeps,
+      policy: {
+        ...policy,
+        envAllowlist: policy.envAllowlist.filter((name) => !name.toUpperCase().startsWith("GH_")),
+        credentialEnvAllowlist: [],
+      },
     },
-    signal: deps.signal ?? new AbortController().signal,
-    timeoutMs: deps.timeoutMs,
+  };
+}
+
+function guardRemoteDispatch(ctx: RunContext, current: (() => boolean) | undefined): RunContext {
+  if (current === undefined) return ctx;
+  const { spawn } = ctx.runDeps;
+  return {
+    ...ctx,
+    runDeps: {
+      ...ctx.runDeps,
+      spawn: (command, args, options): ReturnType<SpawnFn> => {
+        if (!current()) throw new CommandCancelledError("Git publish authority changed");
+        return spawn(command, args, options);
+      },
+    },
   };
 }
 
@@ -152,32 +184,16 @@ function buildRunContext(deps: NodeGitPublishAdapterDeps): RunContext {
 // classified from the combined, already-redacted output; only the typed reason + content-free error
 // code are returned. A `timedOut` run is a transient network timeout, not a remote rejection.
 function rejectionFromExit(result: CommandResult): GitPublishExecResult {
-  if (result.timedOut) {
-    return executionResult("failed", result.durationMs, {
-      errorCode: "timeout",
-      rejectionReason: "remote-unavailable",
-    });
-  }
-  const reason = classifyGitPublishRejection(`${result.stdout}\n${result.stderr}`);
-  return executionResult("failed", result.durationMs, {
-    errorCode: gitPublishRejectionToErrorCode(reason),
-    rejectionReason: reason,
-  });
+  return gitDeliveryExitFailure(
+    result,
+    "remote-unavailable",
+    classifyGitPublishRejection,
+    gitPublishRejectionToErrorCode,
+  );
 }
 
 function failureFromThrow(error: unknown, durationMs: number): GitPublishExecResult {
-  if (error instanceof CommandTimeoutError) {
-    return executionResult("failed", durationMs, {
-      errorCode: "timeout",
-      rejectionReason: "remote-unavailable",
-    });
-  }
-  if (error instanceof CommandCancelledError) {
-    return executionResult("aborted", durationMs);
-  }
-  // A denied command (our own argv hit the allowlist), an argv-construction fault, or any other throw
-  // is an internal gateway error — it never means the remote is at fault.
-  return executionResult("failed", durationMs, { errorCode: "internal-error" });
+  return gitDeliveryInvocationFailure(error, durationMs, "remote-unavailable");
 }
 
 async function runPushExec(
@@ -185,6 +201,19 @@ async function runPushExec(
   argv: readonly string[],
 ): Promise<GitPublishExecResult> {
   return (await runPush(ctx, argv)).exec;
+}
+
+function runPublishGit(ctx: RunContext, argv: readonly string[]): Promise<CommandResult> {
+  return runCommand(
+    {
+      command: "git",
+      args: [...GOVERNED_GIT_PUBLISH_CONFIG_ARGS, ...argv],
+      cwd: undefined,
+      timeoutMs: ctx.timeoutMs,
+      signal: ctx.signal,
+    },
+    ctx.runDeps,
+  );
 }
 
 // This file's ONE governed git invocation: the push, the tracking follow-up and the read of the
@@ -195,16 +224,7 @@ async function runPush(
 ): Promise<{ readonly exec: GitPublishExecResult; readonly stdout: string }> {
   let result: CommandResult;
   try {
-    result = await runCommand(
-      {
-        command: "git",
-        args: [...GOVERNED_GIT_PUBLISH_CONFIG_ARGS, ...argv],
-        cwd: undefined,
-        timeoutMs: ctx.timeoutMs,
-        signal: ctx.signal,
-      },
-      ctx.runDeps,
-    );
+    result = await runPublishGit(ctx, argv);
   } catch (error) {
     return { exec: failureFromThrow(error, 0), stdout: "" };
   }
@@ -218,53 +238,331 @@ export function createNodeGitPublishAdapter(
   deps: NodeGitPublishAdapterDeps,
 ): GitRemotePublishAdapter {
   const ctx = buildRunContext(deps);
-  const remoteUrl = canonicalGitHubPushUrl(deps.verifiedRemoteUrl);
-  const beforeRemoteDispatch = deps.beforeRemoteDispatch;
-  const onPreparationFailure = deps.onPreparationFailure;
-  const onUpstreamTrackingFailure = deps.onUpstreamTrackingFailure;
+  const prepareConnectedPush = deps.prepareConnectedPush;
   return {
     publish: (req: GitPublishExecRequest): Promise<GitPublishExecResult> => {
-      let argv: readonly string[];
+      let refspec: string;
       try {
         // forcePush is hard-false and LAST so it can never be overridden by the request: a force
         // operand never reaches this executor (AC4 defence-in-depth above the gateway gate).
-        argv = buildPushArgv({ ...req, kind: "push", forcePush: false });
+        [, , refspec] = buildPushArgv({ ...req, kind: "push", forcePush: false });
       } catch {
         return Promise.resolve(executionResult("failed", 0, { errorCode: "internal-error" }));
       }
-      // Decision Point A (#3394 review): a canonical GitHub URL is wired only for the issue-bound
-      // workbench delivery path (verifiedRemoteUrl resolved from the task-accepted repository
-      // identity). The interactive route never supplies one, so routing every pinned push through
-      // `runVerifiedPush` (GitHub-only, dispatches to a literal URL rather than the user's own
-      // `remoteAlias`) would silently narrow every non-GitHub interactive push to a hard failure.
-      // When no canonical URL is wired, dispatch the SAME pinned-SHA argv through the ordinary,
-      // remote-host-agnostic transport instead — `buildPushArgv` already pins the exact commit
-      // regardless of which branch this fires through.
-      return remoteUrl === undefined
-        ? runPinnedPush(ctx, argv, req, onUpstreamTrackingFailure)
-        : runVerifiedPush(ctx, { ...req }, remoteUrl, beforeRemoteDispatch, onPreparationFailure);
+      if (prepareConnectedPush === undefined && deps.verifiedRemoteUrl !== undefined) {
+        return Promise.resolve(connectionRequired());
+      }
+      return runConnectedOrPinnedPush(ctx, refspec, req, deps, prepareConnectedPush);
     },
   };
 }
 
-// The interactive (non-GitHub-canonical) pinned-push path: run the pinned argv through the ordinary
-// transport, then — only after a SUCCESSFUL push and only when tracking was requested — best-effort
-// establish upstream tracking as a separate, local-only, no-network step. A raw commit SHA is not "a
-// branch" from `push --set-upstream`'s point of view (verified empirically: `-u` silently no-ops on
-// a raw-SHA source), so tracking cannot be folded into the push argv itself; the remote-tracking ref
-// (`refs/remotes/<alias>/<target>`) already exists locally immediately after a successful push, so
-// this needs no extra fetch.
-async function runPinnedPush(
+async function runConnectedOrPinnedPush(
   ctx: RunContext,
-  argv: readonly string[],
-  req: GitPublishExecRequest,
-  onUpstreamTrackingFailure: (() => void) | undefined,
+  refspec: string,
+  request: GitPublishExecRequest,
+  deps: NodeGitPublishAdapterDeps,
+  prepare: GitConnectedPushPreparation | undefined,
 ): Promise<GitPublishExecResult> {
-  const result = await runPushExec(ctx, argv);
-  if (result.outcome === "succeeded" && req.setUpstreamTracking) {
-    await applyUpstreamTrackingIfRequested(ctx, req, onUpstreamTrackingFailure);
+  const { onPreparationFailure: reportPreparationFailure } = deps;
+  try {
+    if (prepare === undefined) {
+      const remotes = await readPinnedPushDestinations(ctx, request.remoteAlias);
+      return await runPinnedPush(ctx, refspec, request, deps, remotes);
+    }
+    const prepared = await prepare(request.remoteAlias, ctx.signal);
+    if (ctx.signal.aborted) return executionResult("aborted", 0);
+    if (prepared.kind === "refused") {
+      const rejectionReason = prepared.rejection ?? "auth-failed";
+      return executionResult("failed", 0, {
+        errorCode: gitPublishRejectionToErrorCode(rejectionReason),
+        rejectionReason,
+      });
+    }
+    if (prepared.kind !== "connected") {
+      if (deps.verifiedRemoteUrl !== undefined) return connectionRequired();
+      return await runPinnedPush(ctx, refspec, request, deps, prepared.remoteUrls);
+    }
+    return await publishConnectedTarget(ctx, request, deps, prepared);
+  } catch (error) {
+    reportPreparationFailure?.(error);
+    return failureFromThrow(error, 0);
+  }
+}
+
+function connectionRequired(): GitPublishExecResult {
+  const rejectionReason = "github-connection-required";
+  return executionResult("failed", 0, {
+    errorCode: gitPublishRejectionToErrorCode(rejectionReason),
+    rejectionReason,
+  });
+}
+
+async function publishConnectedTarget(
+  ctx: RunContext,
+  request: GitPublishExecRequest,
+  deps: NodeGitPublishAdapterDeps,
+  prepared: GitConnectedPushTarget,
+): Promise<GitPublishExecResult> {
+  const current = (): boolean => prepared.current() && deps.beforeRemoteDispatch?.() !== false;
+  const result = await runVerifiedPush(
+    ctx,
+    request,
+    prepared.remoteUrl,
+    current,
+    deps.onPreparationFailure,
+    prepared.credential,
+  );
+  if (
+    result.outcome === "succeeded" &&
+    request.setUpstreamTracking &&
+    deps.verifiedRemoteUrl === undefined
+  ) {
+    const trackingCurrent = deps.beforeUpstreamTracking ?? current;
+    const reportFailure = deps.onUpstreamTrackingFailure ?? ((): void => undefined);
+    if (
+      await trackingRemoteStillMatches(
+        prepared.trackingRemoteIsCurrent,
+        trackingCurrent,
+        reportFailure,
+      )
+    ) {
+      const tracking = connectedTrackingContext(ctx, trackingCurrent);
+      await applyUpstreamTrackingIfRequested(tracking, request, reportFailure, "create-ref");
+    }
   }
   return result;
+}
+
+async function trackingRemoteStillMatches(
+  remoteIsCurrent: () => Promise<boolean>,
+  current: () => boolean,
+  reportFailure: () => void,
+): Promise<boolean> {
+  try {
+    if (current() && (await remoteIsCurrent())) return true;
+  } catch {
+    reportFailure();
+    return false;
+  }
+  reportFailure();
+  return false;
+}
+
+function connectedTrackingContext(ctx: RunContext, current: () => boolean): RunContext {
+  const { policy } = ctx.runDeps;
+  const { GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM } = gitEnv({});
+  return guardRemoteDispatch(
+    {
+      ...ctx,
+      runDeps: {
+        ...ctx.runDeps,
+        policy: {
+          ...policy,
+          credentialEnvAllowlist: [],
+          pinnedEnv: {
+            ...policy.pinnedEnv,
+            GIT_CONFIG_GLOBAL: GIT_CONFIG_GLOBAL ?? "",
+            GIT_CONFIG_NOSYSTEM: GIT_CONFIG_NOSYSTEM ?? "1",
+            GIT_NO_LAZY_FETCH: "1",
+          },
+        },
+      },
+    },
+    current,
+  );
+}
+
+function readPinnedPushDestinations(ctx: RunContext, alias: string): Promise<readonly string[]> {
+  return readGitPushRemoteUrls(
+    {
+      workspace: ctx.runDeps.workspace,
+      processEnv: ctx.runDeps.processEnv,
+      signal: ctx.signal,
+      timeoutMs: ctx.timeoutMs,
+      onTerminated: ctx.runDeps.onTerminated,
+    },
+    alias,
+  );
+}
+
+function genericDestinationAllowed(remote: string): boolean {
+  if (!isSafeGitPositional(remote) || /[\r\n\0]/u.test(remote)) return false;
+  const parsed = URL.parse(remote);
+  if (parsed?.password) return false;
+  return !parsed?.username || parsed.protocol === "ssh:";
+}
+
+async function readForeignPushHelpers(
+  ctx: RunContext,
+  remotes: readonly string[],
+): Promise<readonly string[]> {
+  if (!remotes.some((url) => /^https?:\/\//iu.test(url))) return [];
+  const { argv, commandRules } = buildReadPublishHostCredentials();
+  const inspection: RunContext = {
+    ...ctx,
+    runDeps: {
+      ...ctx.runDeps,
+      // The injected process effect belongs to the publisher. Inspect local configuration through
+      // the normal validated Git lookup, before dispatch can change the repository alias.
+      spawn: nodeSpawnFn,
+      commandRules,
+    },
+  };
+  const result = await runPublishGit(inspection, argv);
+  if (result.timedOut || result.truncated || (result.exitCode !== 0 && result.exitCode !== 1))
+    throw new Error("git-publish-credential-config-unavailable");
+  const helpers = hostCredentialConfigArgs(result.stdout);
+  if (helpers === undefined) throw new Error("git-publish-credential-config-unavailable");
+  return helpers;
+}
+
+async function runForeignTransport(
+  ctx: RunContext,
+  refspec: string,
+  sha: string,
+  remotes: readonly string[],
+  current: (() => boolean) | undefined,
+): Promise<GitPublishExecResult> {
+  const helpers = await readForeignPushHelpers(ctx, remotes);
+  const destination = remotes.flatMap((url) => ["-c", `remote.keiko-publish.pushurl=${url}`]);
+  return withPrivatePublishMetadata(ctx.runDeps.workspace, sha, async (view) => {
+    const base = privateRunContext(ctx, view);
+    const dispatch = guardRemoteDispatch(
+      {
+        ...base,
+        runDeps: {
+          ...base.runDeps,
+          policy: {
+            ...base.runDeps.policy,
+            pinnedEnv: {
+              ...base.runDeps.policy.pinnedEnv,
+              GIT_ALLOW_PROTOCOL: "file:http:https:git:ssh",
+            },
+          },
+        },
+      },
+      () => view.isCurrent() && current?.() !== false,
+    );
+    return runPushExec(dispatch, [
+      ...helpers,
+      ...destination,
+      "-c",
+      "http.followRedirects=false",
+      "push",
+      "keiko-publish",
+      refspec,
+    ]);
+  });
+}
+
+// Pin the inspected destinations in private Git metadata so neither workspace nor account
+// URL rewrites can change the push target after admission. The checkout receives tracking only
+// after its effective destination is independently re-read.
+async function runPinnedPush(
+  ctx: RunContext,
+  refspec: string,
+  req: GitPublishExecRequest,
+  deps: NodeGitPublishAdapterDeps,
+  remotes: readonly string[],
+): Promise<GitPublishExecResult> {
+  if (ctx.signal.aborted || deps.beforeRemoteDispatch?.() === false)
+    return executionResult("aborted", 0);
+  const refusal = classifyPinnedDestinations(remotes);
+  if (refusal !== undefined) return refusal;
+  const tracking = pinnedPushTracking(ctx, deps);
+  const previous = await readPinnedTrackingSnapshot(tracking.context, req);
+  const result = await runForeignTransport(
+    ctx,
+    refspec,
+    req.verifiedCommitSha,
+    remotes,
+    deps.beforeRemoteDispatch,
+  );
+  if (result.outcome === "succeeded") {
+    await trackPinnedPush(ctx, req, tracking, remotes, previous);
+  }
+  return result;
+}
+
+function classifyPinnedDestinations(remotes: readonly string[]): GitPublishExecResult | undefined {
+  const hosts = remotes.map(classifyWorkspaceRemoteHost);
+  if (hosts.some((host) => host.kind === "host" && isHostedGitHubHostname(host.hostname)))
+    return connectionRequired();
+  if (
+    remotes.length === 0 ||
+    !remotes.every(genericDestinationAllowed) ||
+    hosts.some((host) => host.kind === "unrecognized")
+  )
+    return executionResult("failed", 0, { errorCode: "precondition-failed" });
+  return undefined;
+}
+
+function pinnedPushTracking(
+  ctx: RunContext,
+  deps: NodeGitPublishAdapterDeps,
+): {
+  readonly current: () => boolean;
+  readonly reportFailure: () => void;
+  readonly context: RunContext;
+} {
+  const current = deps.beforeUpstreamTracking ?? ((): boolean => true);
+  const reportFailure = deps.onUpstreamTrackingFailure ?? ((): void => undefined);
+  return { current, reportFailure, context: connectedTrackingContext(ctx, current) };
+}
+
+interface PinnedTrackingSnapshot {
+  readonly preparation: GitTrackingRefPreparation;
+  readonly fetchMapping: string;
+  readonly objectId: string;
+}
+
+async function readPinnedTrackingSnapshot(
+  ctx: RunContext,
+  req: GitPublishExecRequest,
+): Promise<PinnedTrackingSnapshot | undefined> {
+  const preparation = buildTrackingRefPreparation(req);
+  if (preparation === undefined) return undefined;
+  const fetchMapping = await readTrackingFetchMapping(ctx, req, preparation);
+  if (fetchMapping === undefined) return undefined;
+  const observed = await runTrackingCommand(ctx, preparation.read);
+  if (observed.exec.outcome !== "succeeded") return undefined;
+  const objectId = previousTrackingObjectId(observed.stdout, preparation.ref);
+  return objectId === undefined ? undefined : { preparation, fetchMapping, objectId };
+}
+
+async function trackPinnedPush(
+  ctx: RunContext,
+  req: GitPublishExecRequest,
+  tracking: ReturnType<typeof pinnedPushTracking>,
+  remotes: readonly string[],
+  previous: PinnedTrackingSnapshot | undefined,
+): Promise<void> {
+  const { current, reportFailure, context } = tracking;
+  if (previous === undefined) {
+    if (req.setUpstreamTracking) reportFailure();
+    return;
+  }
+  const remoteIsCurrent = async (): Promise<boolean> => {
+    const observed = await readPinnedPushDestinations(ctx, req.remoteAlias);
+    return (
+      observed.length === remotes.length && observed.every((url, index) => url === remotes[index])
+    );
+  };
+  if (!(await trackingRemoteStillMatches(remoteIsCurrent, current, reportFailure))) return;
+  const mapping = await readTrackingFetchMapping(context, req, previous.preparation);
+  if (mapping !== previous.fetchMapping) {
+    reportFailure();
+    return;
+  }
+  const updated = await runTrackingCommand(context, previous.preparation.update(previous.objectId));
+  if (updated.exec.outcome !== "succeeded") {
+    reportFailure();
+    return;
+  }
+  if (req.setUpstreamTracking) {
+    await applyUpstreamTrackingIfRequested(context, req, reportFailure, "ref-current");
+  }
 }
 
 // Best-effort only: a failure here never changes the push's own outcome (the governed,
@@ -280,56 +578,98 @@ async function applyUpstreamTrackingIfRequested(
   ctx: RunContext,
   req: GitPublishExecRequest,
   onUpstreamTrackingFailure: (() => void) | undefined,
+  tracking: "create-ref" | "ref-current",
 ): Promise<void> {
+  const reportFailure = onUpstreamTrackingFailure ?? ((): void => undefined);
   let argv: readonly string[];
   let read: GitUpstreamRead;
   try {
-    argv = buildSetUpstreamToArgv(req.remoteAlias, req.remoteBranchName, req.sourceBranchName);
+    argv = buildSetUpstreamToArgv(
+      req.remoteAlias,
+      req.remoteBranchName,
+      req.sourceBranchName,
+      true,
+    );
     read = buildUpstreamRead(req.sourceBranchName);
   } catch {
-    onUpstreamTrackingFailure?.();
+    reportFailure();
     return;
   }
   // Tracking is established where the branch has none, read immediately before the write: an
   // upstream the operator configured, perhaps another branch or remote, is never redirected. A read
   // that fails says nothing about it, so nothing is written then either.
-  const current = await runPush(
-    { ...ctx, runDeps: { ...ctx.runDeps, commandRules: read.commandRules } },
-    read.argv,
-  );
+  const current = await runTrackingCommand(ctx, read);
   if (current.exec.outcome !== "succeeded") {
-    onUpstreamTrackingFailure?.();
+    reportFailure();
     return;
   }
   if (current.stdout.trim().length > 0) return;
+  if (tracking === "create-ref" && !(await prepareLocalTrackingRef(ctx, req))) {
+    reportFailure();
+    return;
+  }
   // Reuses `runPush`, this file's ONE governed git invocation (the run-command evidence-wiring pin
   // counts it as the file's single soft-verdict call site): the same sandboxed executor, command
   // rules and termination evidence, and no second call site to justify. Every non-succeeded
   // outcome -- a thrown spawn, a non-zero exit, a harness termination -- is the same best-effort
   // tracking failure and is never propagated to the push's own result.
   const result = await runPushExec(ctx, argv);
-  if (result.outcome !== "succeeded") onUpstreamTrackingFailure?.();
+  if (result.outcome !== "succeeded") reportFailure();
+}
+
+function runTrackingCommand(ctx: RunContext, command: GitUpstreamRead): ReturnType<typeof runPush> {
+  return runPush(
+    { ...ctx, runDeps: { ...ctx.runDeps, commandRules: command.commandRules } },
+    command.argv,
+  );
+}
+
+async function prepareLocalTrackingRef(
+  ctx: RunContext,
+  request: GitPublishExecRequest,
+): Promise<boolean> {
+  const preparation = buildTrackingRefPreparation(request);
+  if (preparation === undefined) return false;
+  if ((await readTrackingFetchMapping(ctx, request, preparation)) === undefined) return false;
+  // An existing ref belongs to the checkout's own fetch activity. An empty old value makes
+  // creation atomic, and branch --set-upstream-to independently requires a live tracking ref.
+  await runTrackingCommand(ctx, preparation.update(""));
+  return true;
+}
+
+async function readTrackingFetchMapping(
+  ctx: RunContext,
+  request: GitPublishExecRequest,
+  preparation: GitTrackingRefPreparation,
+): Promise<string | undefined> {
+  const mapping = await runTrackingCommand(ctx, preparation.mapping);
+  if (
+    mapping.exec.outcome === "succeeded" &&
+    fetchMapsTrackingRef(mapping.stdout, `refs/heads/${request.remoteBranchName}`, preparation.ref)
+  )
+    return mapping.stdout;
+  return undefined;
 }
 
 async function runVerifiedPush(
   ctx: RunContext,
   request: GitPublishExecRequest,
-  remoteUrl: string | undefined,
+  remoteUrl: string,
   beforeRemoteDispatch: (() => boolean) | undefined,
   onPreparationFailure: ((error: unknown) => void) | undefined,
+  credential: GitConnectedPushTarget["credential"],
 ): Promise<GitPublishExecResult> {
   const commit = request.verifiedCommitSha;
-  if (remoteUrl === undefined)
-    return executionResult("failed", 0, { errorCode: "precondition-failed" });
   try {
     return await withPrivatePublishMetadata(ctx.runDeps.workspace, commit, async (view) => {
       if (ctx.signal.aborted || !view.isCurrent() || beforeRemoteDispatch?.() === false)
         return executionResult("aborted", 0);
-      const authentication = prepareGitHubPushAuthentication(remoteUrl, ctx.runDeps);
-      if (!view.isCurrent() || beforeRemoteDispatch?.() === false)
-        return executionResult("aborted", 0);
-      return runPushExec(verifiedRunContext(ctx, view, authentication), [
-        ...authentication.configArgs,
+      const dispatch = guardRemoteDispatch(
+        privateRunContext(ctx, view, credential.wrapSpawn),
+        () => view.isCurrent() && beforeRemoteDispatch?.() !== false,
+      );
+      return runPushExec(dispatch, [
+        ...credential.configArgs,
         "-c",
         "http.followRedirects=false",
         "push",
@@ -356,10 +696,10 @@ async function withPrivatePublishMetadata<T>(
   }
 }
 
-function verifiedRunContext(
+function privateRunContext(
   ctx: RunContext,
   view: GitPublishView,
-  authentication: GitHubPushAuthentication,
+  wrapSpawn?: (spawn: SpawnFn) => SpawnFn,
 ): RunContext {
   const policy = ctx.runDeps.policy;
   const pinnedEnv = {
@@ -367,7 +707,6 @@ function verifiedRunContext(
     ...Object.fromEntries(
       Object.entries(gitEnv({})).filter(([key]) => key.startsWith("GIT_CONFIG_")),
     ),
-    ...authentication.pinnedEnv,
     GIT_DIR: view.gitDirectory,
     GIT_CONFIG_COUNT: "0",
     GIT_CONFIG_PARAMETERS: "",
@@ -377,5 +716,15 @@ function verifiedRunContext(
     GIT_NO_REPLACE_OBJECTS: "1",
     GIT_NO_LAZY_FETCH: "1",
   };
-  return { ...ctx, runDeps: { ...ctx.runDeps, policy: { ...policy, pinnedEnv } } };
+  return {
+    ...ctx,
+    runDeps: {
+      ...ctx.runDeps,
+      spawn: wrapSpawn?.(ctx.runDeps.spawn) ?? ctx.runDeps.spawn,
+      policy: {
+        ...policy,
+        pinnedEnv,
+      },
+    },
+  };
 }

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import { functionalGatewayConfig } from "../../../packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.js";
 import { runCodingRuntimeJourneyServer } from "./coding-runtime-server-shared.mjs";
+import { bindGitChangeChatFixtureConnector } from "./git-change-chat-3400-connector.mjs";
 
 const stateDir = process.env.KEIKO_STATE_DIR;
 const modelPort = Number(process.env.KEIKO_E2E_MODEL_PORT ?? "32210");
@@ -57,6 +58,7 @@ await runCodingRuntimeJourneyServer({
   stateDir: () => stateDir,
   repositoryRoot: (root) => join(root, "runtime-repository"),
   managedRoot: (root) => join(root, "managed-workspaces"),
+  bindDeliveryConnector: bindGitChangeChatFixtureConnector,
   chatResponse: descriptionResponse,
   gatewayConfig: {
     ...functionalGatewayConfig(),

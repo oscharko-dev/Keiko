@@ -112,6 +112,7 @@ export class DraftDeliveryFixture {
   public failReadAfterCreate = false;
   public failListAfterCreate = false;
   public targetReason: "issue-drift" | "remote-drift" | "provider-failed" | undefined;
+  public refuseMissingGitHubConnection = false;
   public asyncBeforeTarget: (() => Promise<void>) | undefined;
   public createBody = "";
   // The pull request body the refresh reads and writes (owner review on PR #3452).
@@ -445,6 +446,15 @@ export class DraftDeliveryFixture {
     };
   }
   private publish(request: GitPublishExecRequest): Promise<GitPublishExecResult> {
+    if (this.refuseMissingGitHubConnection) {
+      return Promise.resolve({
+        schemaVersion: "1",
+        outcome: "failed",
+        errorCode: "precondition-failed",
+        rejectionReason: "github-connection-required",
+        durationMs: 0,
+      });
+    }
     this.pushCount += 1;
     if (
       this.snapshots.get(this.changes.at(-1)?.binding.runId ?? "")?.draftDelivery?.phase !==

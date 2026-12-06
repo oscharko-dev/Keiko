@@ -117,6 +117,16 @@ function integerHeader(value: string | null): number | undefined {
   return Number(value);
 }
 
+function retryDelaySeconds(headers: Pick<Headers, "get">): number | undefined {
+  const value = headers.get("retry-after");
+  if (value === null) return undefined;
+  const seconds = integerHeader(value);
+  if (seconds !== undefined) return seconds;
+  if (!value.endsWith(" GMT")) return undefined;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, Math.ceil((date - Date.now()) / 1000)) : undefined;
+}
+
 function acceptedPermissions(header: string): readonly GitHubRepositoryPermission[] {
   const pairs = new Set(header.split(/[,;]/u).map((entry) => entry.trim()));
   return GITHUB_REPOSITORY_PERMISSIONS.filter(
@@ -127,7 +137,7 @@ function acceptedPermissions(header: string): readonly GitHubRepositoryPermissio
 function primaryRateLimit(headers: Pick<Headers, "get">): GitHubConnectionFailure | undefined {
   if (headers.get("x-ratelimit-remaining") !== "0") return undefined;
   const resetAt = integerHeader(headers.get("x-ratelimit-reset"));
-  const retryAfterSeconds = integerHeader(headers.get("retry-after"));
+  const retryAfterSeconds = retryDelaySeconds(headers);
   return {
     status: "failed",
     reason: "primary-rate-limit",
@@ -142,7 +152,7 @@ function githubForbidden(response: GitHubProbeResponse): GitHubConnectionFailure
   if (sso !== null && /^required(?:;|$)/iu.test(sso)) return failure("sso-authorization-required");
   const primary = primaryRateLimit(headers);
   if (primary !== undefined) return primary;
-  const retryAfterSeconds = integerHeader(headers.get("retry-after"));
+  const retryAfterSeconds = retryDelaySeconds(headers);
   const message = objectField(body, "message");
   const secondary = typeof message === "string" && /secondary rate limit/iu.test(message);
   if (response.status === 429 || retryAfterSeconds !== undefined || secondary) {

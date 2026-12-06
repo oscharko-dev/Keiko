@@ -1,6 +1,8 @@
 import { isGitHubOwnerAndRepo } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 
-export type GitCiFailureReadKind = "check-run" | "annotations" | "workflow-run" | "jobs";
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+
+type GitCiFailureReadKind = Extract<GitDeliveryObservationRead, { kind: "failure" }>["view"];
 export interface GitCiFailureReadSource {
   readonly repository: string;
   readonly id: number;

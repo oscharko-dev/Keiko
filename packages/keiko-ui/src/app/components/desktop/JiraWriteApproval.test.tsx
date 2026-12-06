@@ -124,6 +124,124 @@ describe("Jira Chat write approvals", () => {
     await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
     expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
   });
+  it("shows the files bound by the Git write preview before accepting a decision", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "git.stage",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitWrite: {
+        operation: "git.stage",
+        paths: ["docs/approved.txt"],
+        pathCount: 1,
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "git_write", arguments: { operation: "git.stage", all: true } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    const files = screen.getByRole("group", { name: "Files (1)" });
+    expect(files).toHaveTextContent("docs/approved.txt");
+    expect(container.textContent).not.toContain(view.gitWrite?.effectDigest);
+    expect(decide).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+    expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
+    expect(await axe(container)).toHaveNoViolations();
+  });
+  it("shows the exact branch, remote, commit and message a Git delivery write binds", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-2",
+      approvalId: "approval-2",
+      operation: "git.push",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitWrite: {
+        operation: "git.push",
+        paths: [],
+        pathCount: 0,
+        branch: "feature/report",
+        remote: "upstream",
+        revision: "b".repeat(40),
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-2", name: "git_write", arguments: { operation: "git.push" } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    expect(screen.getByText("Push to the remote")).toBeInTheDocument();
+    expect(screen.getByText("feature/report")).toBeInTheDocument();
+    expect(screen.getByText("upstream")).toBeInTheDocument();
+    expect(screen.getByText("b".repeat(40))).toBeInTheDocument();
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(container.textContent).not.toContain("d".repeat(64));
+    expect(await axe(container)).toHaveNoViolations();
+  });
+  it("shows the staged files, branch and exact message a Git commit write binds", async () => {
+    const message = "Update the report\n\nExplain the new totals.";
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-3",
+      approvalId: "approval-3",
+      operation: "git.commit",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitWrite: {
+        operation: "git.commit",
+        paths: ["docs/report.md", "src/totals.ts"],
+        pathCount: 3,
+        branch: "main",
+        message,
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-3", name: "git_write", arguments: { operation: "git.commit", message } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    expect(screen.getByText("Commit staged changes")).toBeInTheDocument();
+    expect(container.querySelector("pre")?.textContent).toBe(message);
+    expect(screen.getByText("docs/report.md")).toBeInTheDocument();
+    expect(screen.getByText("src/totals.ts")).toBeInTheDocument();
+    expect(screen.getByText("main")).toBeInTheDocument();
+    expect(screen.getByRole("group").textContent).toContain("2");
+    expect(await axe(container)).toHaveNoViolations();
+  });
   it("shows how deleting the pinned branch affects open pull requests before a decision", async () => {
     const view: ChatToolWriteApprovalView = {
       kind: "mcp-chat-write",

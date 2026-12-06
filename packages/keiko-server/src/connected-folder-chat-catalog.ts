@@ -4,6 +4,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { UiHandlerDeps } from "./deps.js";
 import { createConnectedFolderProvider } from "./connectedFolderTool.js";
+import { createChatGitReadTool } from "./gitDelivery/chatGitRead.js";
+import { createChatGitWriteTool } from "./gitDelivery/chatGitWrite.js";
 import { CONNECTED_FOLDER_CHAT_TOOLS } from "./connectedFolderToolName.js";
 import {
   jiraChatCatalogRoutes,
@@ -48,12 +50,15 @@ function connectedFolderCatalogRoutes(): readonly ManagedCatalogRoute<JiraChatCa
 }
 
 export function createConnectedFolderChatCatalogRuntime(
-  deps: Pick<UiHandlerDeps, "diagnostics">,
+  deps: UiHandlerDeps,
   log: CatalogLifecycleLogPort,
 ): ConnectedFolderChatCatalogRuntime {
   return createLocalChatSourceCatalogRuntime(
     {
-      provider: createConnectedFolderProvider(deps),
+      provider: createConnectedFolderProvider(deps, [
+        createChatGitReadTool(deps),
+        createChatGitWriteTool(deps),
+      ]),
       routes: connectedFolderCatalogRoutes(),
       profile: PROFILE,
     },

@@ -660,13 +660,72 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 
 ## Bounded git reads
 
+`chat.git.read` records the selected repository view, its outcome and the returned byte count
+under the accepted Chat invocation correlation. It carries no path, ref name, diff or commit text.
+The optional refusal identifies invalid arguments, a denied path or a missing current authority.
+
+`chat.git.write` records one repository-bound Chat Git write: stage, unstage, commit, branch
+creation or switch, fetch, pull, push or initialization. The outcome is `completed`, `refused`,
+`blocked` (a state the write cannot run from, such as nothing staged or a protected branch),
+`approval-refused` or `failed`. A refusal names its cause in `reason`: `invalid-arguments`,
+`turn-aborted`, `folder-unavailable`, `repository-unavailable`, `authority-unavailable` or
+`session-unavailable`. Every other closed cause is recorded too: plan, sync and initialization
+reasons such as `nothing-staged`, `changed-since-review` or `dirty-worktree` in `reason`, and the
+Git Delivery kernel's policy block, preflight finding, execution error or lifecycle category,
+such as `protected-branch` or `precondition-failed`, in `kernelReason`. A value outside these
+vocabularies is recorded as `other`. The line carries the elapsed milliseconds and the path count
+under the Chat invocation correlation, which the kernel, sync and process lines of the same write
+share. Paths, branch names, remote names, commit messages and contents stay out of the log.
+
+Adding a repository from the Git window or from the Coding Workbench composer's
+Clone repository… and Open folder… entries reports `client.git-operation.attempted` and the
+settlement through the shared Add-repository dialog. A failed addition's `client.diagnostic`
+line carries the closed `gitClientOperationRefusal` the person read: `repository-url-invalid`,
+`repository-host-unverified`, `repository-access-refused`, `repository-unreachable`,
+`destination-exists`, `destination-invalid`, `destination-denied`, `folder-not-found`,
+`folder-not-a-directory`, `folder-invalid`, `folder-denied` or `other`. The server answers the
+clone refusals with their own codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`,
+`DESTINATION_EXISTS`, `DESTINATION_INVALID`, `DESTINATION_DENIED`). The address, the paths and
+the server's sentence stay out of the log.
+
+`coding-context.github.read` records the projected byte count and closed result of a GitHub
+issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
+a refused checkout or Pod binding, unavailable transport, a retryable provider response,
+truncation and invalid JSON. Each read carries its caller's correlation ID. Repository
+identities and returned source content stay out of the log.
+
 `git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
+
+## Governed merge confirmation
+
+`git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
+acknowledged the merge and Keiko could not verify it with a separate native read. The outcome
+requires recovery before further delivery. Branch cleanup only runs after a confirmed merge.
 
 ## Governed commit signing decision
 
 `git.verified-commit` (its `result` line) and `git.delivery.mutation.completed` carry the optional closed field `signing` for a commit execution, so a "why was this commit unsigned" or "why did signing fail" question is answered from the log without any configuration text. `configured` means Git's effective `commit.gpgsign` (a Git boolean, read through the commit's own identity lane across system, global, repository and included scopes) was true and the commit was signed with `--gpg-sign` or `-S`. `required-by-branch-protection` means `commit.gpgsign` was not true but the trusted branch-protection read for the target branch said signatures are required, so the commit was signed all the same. A signer that then fails is `failed` / `signing-failed`, never an unsigned fallback. `not-configured` means the value was unset or false and signing was not required: the commit was made exactly as Git would make it, unsigned, with neither `--gpg-sign` nor `--no-gpg-sign`. `not-configured-protection-unavailable` is the same unsigned commit when the branch-protection read could not answer (unreachable, unauthenticated or no remote): unknown is never treated as required, and a protected branch that requires signatures still rejects the commit at push. `unknown-fail-closed` means the value could not be read, so the commit attempted to sign and any failure stays visible; the same lines then carry `signingReadFailure` (`timeout`, `cancelled`, `denied`, `spawn`, `truncated`, `exit`, `malformed`), and a `git.delivery.mutation.failed` line with `phaseReached: signing-read` carries the same class with `frames` and `causeChain`. Both fields are absent on lines that are not a finished commit execution, and on a verified commit refused for contradictory operands before any Git process started, where no signing decision was made (ADR-0006, #4491).
 
 ## Delivery from an existing branch
+
+`github.push.preflight` records a closed binding outcome under the Git Delivery correlation id before any credential can be redeemed. The outcome distinguishes ordinary remotes, a verified connection, missing or ambiguous Pods, a repository outside the Pod, mismatched push and fetch URLs, multiple destinations, unavailable metadata, and revoked or cancelled authority. The line contains no URLs, repository identifiers, or credential data.
+
+`github.sync.preflight` records the correlated binding outcome for a GitHub fetch or pull. An
+unbound anonymous fetch can succeed for a public repository. If it is refused for authentication,
+permissions or a missing repository, the operation returns `github-connection-required`. The
+connected outcome also records whether the fetch shared local objects or fell back because of a
+shallow checkout, promisor configuration, nested alternates, missing tracking tips or unavailable
+metadata. The record contains no remote, repository identity or credential data.
+
+`github.fetch.stage-failed` records a closed refusal or failure stage for a connected fetch or
+pull. A cleanup failure after import retains the native operation's result. The record contains
+no ref names, filesystem paths, remote identifiers or credential data.
+
+`github.observation.refused` records the closed observation kind and the refusal reason for a
+missing connection or binding, a changed authority or repository identity, an invalid request,
+a required workflow outside the current Pod, a GraphQL error, or a provider rate limit. A
+rate-limited readiness snapshot can carry a bounded retry duration. Raw response data and
+provider headers stay out of the Activity Log and snapshot.
 
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 
@@ -1632,10 +1691,16 @@ revoked authorization, a storage problem or an internal fault. Its correlation j
 transport and redacted diagnostic records. It carries no GitHub account, target URL, repository,
 credential reference, token or upstream response body.
 
+The `push-credential` action joins a governed HTTPS push to the inherited Git helper's one-use
+credential redemption or its closed refusal reason. It records no Git credential input or output.
+The `fetch-credential` action records the same body-free outcome for the separate HTTPS fetch
+grant used by native Fetch and Pull.
+
 `github.transport.failed` records the closed `read`, `verify` or `write` phase and reason when the governed
-GitHub transport converts an exception into a connector outcome. Its correlation joins any
-gateway attempt, including when DNS admission or response projection fails outside the request.
-It carries no error message, upstream response, credential or endpoint.
+GitHub transport converts an exception into a connector outcome. A read or write that runs past the
+transport deadline sets `timedOut: true`. Its correlation joins any gateway attempt, including when
+DNS admission or response projection fails outside the request. It carries no error message,
+upstream response, credential or endpoint.
 
 `github.connection.activity` records every refusal of a connection request, also the ones that
 never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,

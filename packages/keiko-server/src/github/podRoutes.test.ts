@@ -2088,6 +2088,7 @@ describe("GitHub token rotation", () => {
     });
     // The new token is the one connection over: staged, not listed, until every Pod moves.
     expect(storedConnections(f)).toHaveLength(32);
+    expect(f.connections.listNativeSyncWebUrls?.()).toHaveLength(33);
     const asked = askedWithNewToken(f).length;
     pods.lift();
     // After a restart the record still knows the five Pods' repositories it proved.

@@ -4190,12 +4190,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/gitDelivery/branchProtectionPreflight.ts",
-      "owner": "githubOwnerAndRepoFromRemoteUrl",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/gitDelivery/ciObservationService.ts",
       "owner": "CiObservationController.observe",
       "kind": "unregistered-catch",
@@ -6639,18 +6633,6 @@
     },
     {
       "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "deleteMergedBranch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "mergePullRequest",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
       "owner": "parseJsonArray",
       "kind": "unregistered-catch",
       "count": 1
@@ -6658,42 +6640,6 @@
     {
       "path": "packages/keiko-tools/src/git-merge-node.ts",
       "owner": "parseJsonObject",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "readBranchProtection",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "readCapableStrategies",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "readHeadChecks",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "readPrObject",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "readReceivedApprovalCount",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-merge-node.ts",
-      "owner": "runGh",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -6746,36 +6692,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-tools/src/git-pr-node.ts",
-      "owner": "bodyAdapter",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-pr-node.ts",
-      "owner": "dispatchCreatePullRequest",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-pr-node.ts",
-      "owner": "dispatchUpdatePullRequest",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-pr-node.ts",
-      "owner": "inspectRemote",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-pr-node.ts",
-      "owner": "runGh",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-tools/src/git-provider-observation.ts",
       "owner": "fetchPage",
       "kind": "unregistered-catch",
@@ -6796,12 +6712,6 @@
     {
       "path": "packages/keiko-tools/src/git-publish-gateway.ts",
       "owner": "runPublishAdapter",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-tools/src/git-publish-node.ts",
-      "owner": "applyUpstreamTrackingIfRequested",
       "kind": "unregistered-catch",
       "count": 1
     },

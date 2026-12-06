@@ -365,8 +365,13 @@ export function withStagedConversion(
     },
   };
 }
+export type RuntimeGitReadContext = Pick<
+  VerifiedCommitRunContext,
+  "workspace" | "signal" | "correlationId" | "readSession"
+>;
+
 export function runtimeGitReadDeps(
-  context: VerifiedCommitRunContext,
+  context: RuntimeGitReadContext,
   execution: GitDeliveryExecutionSeams,
 ): Parameters<typeof readGitRawChangesAtHead>[0] {
   const base = {
@@ -918,7 +923,7 @@ export interface StageSelectionReview {
  * observed is refused for its size.
  */
 export function admitStageSelection(
-  context: VerifiedCommitRunContext,
+  context: RuntimeGitReadContext,
   execution: GitDeliveryExecutionSeams,
   paths: readonly string[],
   read?: RawChangesRead,
@@ -942,7 +947,7 @@ export function admitStageSelection(
  * A directory expands to the staged, unconflicted files below it (U-28).
  */
 export function admitUnstageSelection(
-  context: VerifiedCommitRunContext,
+  context: RuntimeGitReadContext,
   execution: GitDeliveryExecutionSeams,
   paths: readonly string[],
   read?: RawChangesRead,
@@ -993,7 +998,7 @@ export type RawChangesRead = Awaited<ReturnType<typeof readGitRawChangesAtHead>>
 // denied paths that read already logged), so one proposal reads the repository once; its redemption
 // still re-verifies everything against a read of its own.
 async function admitSelection(
-  context: VerifiedCommitRunContext,
+  context: RuntimeGitReadContext,
   execution: GitDeliveryExecutionSeams,
   paths: readonly string[],
   rules: SelectionRules,

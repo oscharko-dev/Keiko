@@ -1104,3 +1104,35 @@ and removed two unused autonomy-mode messages from the base catalogs. The comple
 producer passed in 1.4 minutes on macOS arm64 with Node 26.13.1 and the OS keychain off, including
 real BFF outage recovery. The three producer records bind the revised catalogs and pass the
 freshness gate; the published captures are kept from the earlier Linux run.
+
+## GitHub merge confirmation — 2026-12-06 (#4614)
+
+The original producer passed all nine Chromium cases in 1.9 minutes, including real BFF outage
+recovery. The isolated Linux arm64 gates image used Node 26.13.1, npm 11.20.0 and Playwright
+1.64.1 with the OS keychain off. The three generated records bind the API change and the English
+and German merge confirmation labels to the existing capture set and pass the updater freshness
+gate. The static export passed the Editor B1, B2 and B3 bundle gates with a byte-identical
+editor evidence record.
+
+The follow-up review added recovery wording for an unknown GitHub merge result and guidance for a
+missing GitHub connection. The same Linux arm64 toolchain passed all nine Chromium cases in 2.5
+minutes, including real BFF outage recovery. The three refreshed records bind the updated API and
+language sources to the existing capture set and pass the updater freshness gate. The Editor bundle
+record matches the committed measurement.
+
+## Chat Git index approval labels — 2026-12-06 (#4615)
+
+The original nine Chromium cases passed in 2.0 minutes on Linux arm64 with Node 26.13.1,
+including real BFF outage recovery. The three updater records bind the revised Chat message
+catalogs and pass the freshness gate. The same static export passed the Editor B1, B2 and B3
+budgets and supplied the updated bundle measurement.
+
+## Composer repository admission — 2026-12-06 (#4616)
+
+The composer's Clone repository… and Open folder… entries and the plain-language refusals of the
+Add repository dialog changed both optional catalogs, after the `dev` merge had already changed the
+German one. The original nine Chromium cases passed in 1.8 minutes in the Linux gates image with an
+init process, Node 26.13.1 and the OS keychain off, including real BFF outage recovery. Only the
+three records were kept; they bind the revised catalogs and pass the freshness gate. The 14
+committed screenshots keep their values. The same static export passed the Editor B1, B2 and B3
+budgets with a byte-identical bundle record.

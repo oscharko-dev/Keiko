@@ -1,3 +1,4 @@
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   gitDeliveryObservationFailure,
   type GitDeliveryObservationFailure,
@@ -13,29 +14,21 @@ export type GitProviderValueResult =
   | { readonly status: "unavailable"; readonly failure: GitDeliveryObservationFailure };
 interface Input {
   readonly run: GitProviderReadRunner;
-  readonly argv: readonly string[];
+  readonly operation: GitDeliveryObservationRead;
   readonly signal?: AbortSignal;
 }
 function cancelled(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-// The ONE owner of the GitHub REST read-argv envelope (`gh api --hostname github.com --method GET
-// <endpoint> --jq <projection>`) — every governed GET read in this package builds its argv through
-// this function so the envelope shape (host pin, method, no --paginate/--input) can never drift
-// between call sites (#3384 audit F32).
-export function buildGitHubApiGetArgv(endpoint: string, projection: string): readonly string[] {
-  return ["api", "--hostname", "github.com", "--method", "GET", endpoint, "--jq", projection];
-}
-
-/** Bounded transient JSON projection over the existing governed command result. */
+/** Bounded transient JSON projection over the bounded connector result. */
 export async function readGitProviderValue(request: Input): Promise<GitProviderValueResult> {
   const input = Object.freeze({ ...request });
   if (cancelled(input.signal))
     return { status: "unavailable", failure: gitDeliveryObservationFailure("cancelled") };
   let result;
   try {
-    result = await input.run(Object.freeze([...input.argv]));
+    result = await input.run(Object.freeze({ ...input.operation }));
   } catch (error) {
     result = error instanceof Error ? error : new Error("Provider read failed");
   }

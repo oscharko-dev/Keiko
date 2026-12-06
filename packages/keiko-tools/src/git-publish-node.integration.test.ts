@@ -1,6 +1,6 @@
 // Integration coverage for the Node governed remote publish adapter (Issue #476) — AC3/AC4/AC5.
-// Exercises the real spawn boundary against disposable, hermetic git repositories: a bare "remote" and
-// a working clone, all on the local filesystem (no network, no credentials). It proves:
+// Exercises the real spawn boundary against disposable, hermetic git repositories. The authentication
+// control uses a loopback Git HTTP backend and a synthetic account. It proves:
 //   * a governed push actually runs through `git push` with the DEDICATED publish allowlist and reaches
 //     the remote;
 //   * the execution-time rejection classification turns a real non-fast-forward push failure into the
@@ -11,21 +11,28 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { buildGitDeliveryEvidenceRecord } from "./git-mutation-evidence.js";
 import { GIT_MUTATION_ALLOWED_SUBCOMMANDS } from "./git-mutation-adapter.js";
 import { readGitWorktreeSnapshot } from "./git-worktree-snapshot-node.js";
 import { createNodeGitPublishAdapter } from "./git-publish-node.js";
 import { defaultResolveExecutable, nodeSpawnFn, type SpawnFn } from "./exec.js";
+import { GOVERNED_GIT_REMOTE_SANDBOX_POLICY } from "./types.js";
+import { prepareGitHubPushAuthentication } from "./git-push-cli-regression/_support.js";
 import {
   GIT_PUBLISH_ALLOWED_SUBCOMMANDS,
   runGitPublish,
   type GitPublishLifecycleResult,
   type GitPushCommand,
 } from "./git-publish-gateway.js";
-import type { GitDeliveryRepoPolicyPack } from "@oscharko-dev/keiko-contracts";
+import type {
+  CommandTerminationEvidence,
+  GitDeliveryRepoPolicyPack,
+} from "@oscharko-dev/keiko-contracts";
 import { GIT_DELIVERY_POLICY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-policy";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 
@@ -62,22 +69,32 @@ function workspaceInfo(rootPath: string): WorkspaceInfo {
   };
 }
 
-function publishAdapter(beforeSpawn?: () => void): ReturnType<typeof createNodeGitPublishAdapter> {
-  // Only PATH is forwarded — deliberately no HOME and no credential, so the governed remote lane
-  // falls back to the ephemeral empty home and this suite stays hermetic against a local-filesystem
-  // remote. The credential lane itself is pinned by the unit suite in git-publish-node.test.ts,
-  // which asserts the env the push is actually spawned with.
+function publishAdapter(
+  beforeSpawn?: () => void,
+  preserveLegacyHelperAssertion = false,
+): ReturnType<typeof createNodeGitPublishAdapter> {
+  const processEnv = { PATH: process.env.PATH ?? "" };
+  const fixtureCredential = preserveLegacyHelperAssertion
+    ? prepareGitHubPushAuthentication(APPROVED_URL, {
+        workspace: info,
+        processEnv,
+        resolveExecutable: () => process.execPath,
+      })
+    : { configArgs: [], pinnedEnv: {} };
   return createNodeGitPublishAdapter({
     workspace: info,
-    processEnv: { PATH: process.env.PATH ?? "" },
+    processEnv,
     now: () => Date.now(),
     verifiedRemoteUrl: APPROVED_URL,
-    // No HTTP credential subprocess runs against the substituted local transport. The separate
-    // credential-protocol suite exercises gh; keep this Git integration independent of its install.
-    resolveExecutable: (command, deps): string =>
-      command === "gh" ? process.execPath : defaultResolveExecutable(command, deps),
-    // Replace only the network transport; retain the actual Git arguments and configuration.
     spawn: localTransport(beforeSpawn),
+    prepareConnectedPush: () =>
+      Promise.resolve({
+        kind: "connected",
+        remoteUrl: APPROVED_URL,
+        credential: { ...fixtureCredential, wrapSpawn: (spawn: SpawnFn): SpawnFn => spawn },
+        current: () => true,
+        trackingRemoteIsCurrent: () => Promise.resolve(true),
+      }),
   });
 }
 
@@ -95,6 +112,38 @@ function localTransport(beforeSpawn?: () => void): SpawnFn {
     });
     return child;
   };
+}
+
+function connectedPublishAdapter(
+  options: {
+    readonly trackingCurrent?: () => boolean;
+    readonly onTrackingFailure?: () => void;
+    readonly signal?: AbortSignal;
+    readonly onTerminated?: (evidence: CommandTerminationEvidence) => void;
+    readonly spawn?: SpawnFn;
+  } = {},
+): ReturnType<typeof createNodeGitPublishAdapter> {
+  return createNodeGitPublishAdapter({
+    workspace: info,
+    processEnv: { PATH: process.env.PATH ?? "" },
+    spawn: options.spawn ?? localTransport(),
+    signal: options.signal,
+    onTerminated: options.onTerminated,
+    beforeUpstreamTracking: options.trackingCurrent,
+    onUpstreamTrackingFailure: options.onTrackingFailure,
+    prepareConnectedPush: () =>
+      Promise.resolve({
+        kind: "connected",
+        remoteUrl: APPROVED_URL,
+        credential: {
+          configArgs: [],
+          pinnedEnv: {},
+          wrapSpawn: (spawn: SpawnFn): SpawnFn => spawn,
+        },
+        current: () => true,
+        trackingRemoteIsCurrent: () => Promise.resolve(true),
+      }),
+  });
 }
 
 // A pack permitting push to the `feat/` namespace within the publish ceiling (blocks force).
@@ -183,10 +232,170 @@ afterEach(() => {
 });
 
 describe("governed remote publish (Node) — AC5", () => {
+  it(
+    "reports termination for the native publish command after Git reaches the receiver",
+    async () => {
+      const controller = new AbortController();
+      const terminations: CommandTerminationEvidence[] = [];
+      let requestPath: string | undefined;
+      let childPid: number | undefined;
+      const server = createServer((request) => {
+        requestPath = request.url;
+        controller.abort();
+      });
+      server.listen(0, "127.0.0.1");
+      try {
+        await once(server, "listening");
+        const address = server.address();
+        if (address === null || typeof address === "string")
+          throw new Error("Git fixture is not listening");
+        const destination = `http://127.0.0.1:${String(address.port)}/remote.git`;
+        const adapter = connectedPublishAdapter({
+          signal: controller.signal,
+          onTerminated: (evidence) => {
+            terminations.push(evidence);
+          },
+          spawn: (command, args, options) => {
+            const child = nodeSpawnFn(
+              command,
+              args.map((arg) => (arg === APPROVED_URL ? destination : arg)),
+              options,
+            );
+            childPid = child.pid;
+            return child;
+          },
+        });
+        expect((await adapter.publish(pushCommand())).outcome).toBe("aborted");
+        expect(requestPath).toBe("/remote.git/info/refs?service=git-receive-pack");
+        expect(terminations).toEqual([expect.objectContaining({ reason: "abort", childPid })]);
+        expect(git(remote, ["for-each-ref", "--format=%(refname)"])).toBe("");
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((done) => {
+          server.close(() => {
+            done();
+          });
+        });
+      }
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
+  it("refuses an admitted GitHub URL without a connector credential despite injected process ports", async () => {
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+      verifiedRemoteUrl: APPROVED_URL,
+      resolveExecutable: (command, deps): string =>
+        command === "gh" ? process.execPath : defaultResolveExecutable(command, deps),
+      spawn: localTransport(),
+    });
+    expect(await adapter.publish(pushCommand())).toMatchObject({
+      outcome: "failed",
+      rejectionReason: "github-connection-required",
+    });
+    expect(transportArguments).toEqual([]);
+    expect(git(remote, ["for-each-ref", "--format=%(refname)"])).toBe("");
+  });
+  it("creates the local tracking ref after a connected first push from private Git metadata", async () => {
+    git(work, ["branch", "origin/feat/x"]);
+    const command = pushCommand({ setUpstreamTracking: true });
+    const result = await connectedPublishAdapter().publish(command);
+    expect(result.outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/x",
+    );
+  });
+
+  it("creates a tracking ref from the effective multi-valued fetch mapping", async () => {
+    git(work, [
+      "config",
+      "--replace-all",
+      "remote.origin.fetch",
+      "+refs/heads/main:refs/remotes/origin/main",
+    ]);
+    git(work, [
+      "config",
+      "--add",
+      "remote.origin.fetch",
+      "refs/heads/feat/x:refs/remotes/origin/feat/x",
+    ]);
+    git(work, ["config", "--add", "remote.origin.fetch", "^refs/heads/feat/draft*"]);
+    const command = pushCommand({ setUpstreamTracking: true });
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/x",
+    );
+  });
+
+  it("leaves tracking unset when a negative fetch mapping excludes an existing tracking ref", async () => {
+    const command = pushCommand({ setUpstreamTracking: true });
+    git(work, ["update-ref", "refs/remotes/origin/feat/x", command.verifiedCommitSha]);
+    git(work, ["config", "--add", "remote.origin.fetch", "^refs/heads/feat/*"]);
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["config", "--default", "", "--get", "branch.feat/x.merge"]).trim()).toBe("");
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+  });
+
+  it("preserves a tracking ref already populated by an independent fetch", async () => {
+    const earlier = git(work, ["rev-parse", "HEAD"]).trim();
+    git(work, ["push", "origin", `${earlier}:refs/heads/feat/x`]);
+    git(work, ["commit", "--allow-empty", "-qm", "next verified commit"]);
+    const command = pushCommand({ setUpstreamTracking: true });
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(earlier);
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/x",
+    );
+  });
+
+  it("keeps a configured upstream when a connected push succeeds", async () => {
+    const command = pushCommand({ setUpstreamTracking: true });
+    git(work, ["push", "origin", `${command.verifiedCommitSha}:refs/heads/feat/existing`]);
+    git(work, ["branch", "--set-upstream-to=origin/feat/existing", "feat/x"]);
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/existing",
+    );
+    expect(git(work, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/feat/x"])).toBe(
+      "",
+    );
+  });
+
+  it("keeps the successful connected push when authority stops local tracking", async () => {
+    let trackingFailures = 0;
+    const adapter = connectedPublishAdapter({
+      trackingCurrent: () => false,
+      onTrackingFailure: (): void => {
+        trackingFailures += 1;
+      },
+    });
+    const command = pushCommand({ setUpstreamTracking: true });
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/feat/x"])).toBe(
+      "",
+    );
+    expect(trackingFailures).toBe(1);
+  });
+
   it("installs only the trusted host-scoped HTTPS credential helper after the reset", async () => {
     const commit = git(work, ["rev-parse", "HEAD"]).trim();
     expect(
-      (await publishAdapter().publish(pushCommand({ verifiedCommitSha: commit }))).outcome,
+      (await publishAdapter(undefined, true).publish(pushCommand({ verifiedCommitSha: commit })))
+        .outcome,
     ).toBe("succeeded");
     const helper = transportArguments.find((arg) =>
       arg.startsWith("credential.https://github.com.helper="),
@@ -395,7 +604,183 @@ function interactivePublishAdapter(
   });
 }
 
+const FIXTURE_ACCOUNT = { username: "fixture-account", password: "fixture-value" };
+
+async function serveProtectedGit(
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const { username, password } = FIXTURE_ACCOUNT;
+  const expected = `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+  if (request.headers.authorization !== expected) {
+    response.writeHead(401, { "WWW-Authenticate": 'Basic realm="Git fixture"' }).end();
+    return;
+  }
+  const location = new URL(request.url ?? "/", "http://127.0.0.1");
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) {
+    if (!Buffer.isBuffer(chunk)) throw new Error("Git fixture expected bytes");
+    chunks.push(chunk);
+  }
+  const body = Buffer.concat(chunks);
+  const result = execFileSync("git", ["http-backend"], {
+    env: {
+      ...process.env,
+      GIT_PROJECT_ROOT: dirname(remote),
+      GIT_HTTP_EXPORT_ALL: "1",
+      REMOTE_USER: username,
+      PATH_INFO: location.pathname,
+      QUERY_STRING: location.search.slice(1),
+      REQUEST_METHOD: request.method ?? "GET",
+      CONTENT_TYPE: request.headers["content-type"] ?? "",
+      CONTENT_LENGTH: String(body.length),
+    },
+    input: body,
+  });
+  const boundary = result.indexOf("\r\n\r\n");
+  if (boundary < 0) throw new Error("Git fixture response has no header boundary");
+  for (const header of result.subarray(0, boundary).toString().split("\r\n")) {
+    const separator = header.indexOf(":");
+    const name = header.slice(0, separator);
+    const value = header.slice(separator + 1).trim();
+    if (name === "Status") response.statusCode = Number.parseInt(value, 10);
+    else response.setHeader(name, value);
+  }
+  response.end(result.subarray(boundary + 4));
+}
+
 describe("governed remote publish (Node) — interactive route, remote-alias pinned dispatch (#3394)", () => {
+  it("refuses a GitHub origin even if no connector preparation is wired", async () => {
+    git(work, ["remote", "set-url", "origin", APPROVED_URL]);
+    let spawned = false;
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+      spawn: () => {
+        spawned = true;
+        throw new Error("Synthetic process boundary");
+      },
+    });
+    expect(await adapter.publish(pushCommand())).toMatchObject({
+      outcome: "failed",
+      rejectionReason: "github-connection-required",
+    });
+    expect(spawned).toBe(false);
+  });
+
+  it("pins the non-GitHub destination when the remote alias changes at dispatch", async () => {
+    const diverted = join(work, "..", "diverted.git");
+    git(join(work, ".."), ["init", "--bare", "-q", diverted]);
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+      spawn: (command, args, options) => {
+        if (args.includes("push")) git(work, ["remote", "set-url", "--push", "origin", diverted]);
+        return nodeSpawnFn(command, [...args], options);
+      },
+    });
+    const command = pushCommand();
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(diverted, ["for-each-ref", "--format=%(refname)"])).toBe("");
+  });
+
+  it("refreshes the mapped local tracking ref without setting the branch upstream", async () => {
+    git(work, ["push", "origin", "HEAD:refs/heads/feat/x"]);
+    git(work, ["commit", "-qm", "Verified publish", "--allow-empty"]);
+    const command = pushCommand();
+    expect((await interactivePublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+    expect(git(work, ["config", "--default", "", "--get", "branch.feat/x.merge"]).trim()).toBe("");
+  });
+
+  it("preserves a newer tracking ref set after a generic push has captured the old ref", async () => {
+    git(work, ["push", "origin", "HEAD:refs/heads/feat/x"]);
+    git(work, ["commit", "-qm", "Verified publish", "--allow-empty"]);
+    const command = pushCommand();
+    git(work, ["commit", "-qm", "Independent advance", "--allow-empty"]);
+    const concurrentSha = git(work, ["rev-parse", "HEAD"]).trim();
+    let trackingFailures = 0;
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+      onUpstreamTrackingFailure: () => {
+        trackingFailures += 1;
+      },
+      spawn: (executable, args, options) => {
+        if (args.includes("push"))
+          git(work, ["update-ref", "refs/remotes/origin/feat/x", concurrentSha]);
+        return nodeSpawnFn(executable, [...args], options);
+      },
+    });
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(concurrentSha);
+    expect(trackingFailures).toBe(1);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "uses a protected account helper for non-GitHub HTTP push",
+    async () => {
+      const server = createServer((request, response) => {
+        void serveProtectedGit(request, response).catch((error: unknown) =>
+          response.destroy(new Error("Git fixture failed", { cause: error })),
+        );
+      });
+      server.listen(0, "127.0.0.1");
+      try {
+        await once(server, "listening");
+        const address = server.address();
+        if (typeof address !== "object" || address === null)
+          throw new Error("Git fixture is not listening");
+        const accountHome = join(work, "..", "account");
+        mkdirSync(accountHome);
+        const { username, password } = FIXTURE_ACCOUNT;
+        const fixtureHelper = join(accountHome, "credential-fixture");
+        writeFileSync(
+          fixtureHelper,
+          `#!/bin/sh\nprintf '%s\\n' 'username=${username}' 'password=${password}'\n`,
+          { mode: 0o755 },
+        );
+        writeFileSync(
+          join(accountHome, ".gitconfig"),
+          `[credential]\n\thelper =\n\thelper = "!'${fixtureHelper}'"\n`,
+        );
+        git(work, [
+          "remote",
+          "set-url",
+          "origin",
+          `http://127.0.0.1:${String(address.port)}/remote.git`,
+        ]);
+        git(work, ["config", "credential.helper", "!exit 1"]);
+        const adapter = createNodeGitPublishAdapter({
+          workspace: info,
+          processEnv: { PATH: process.env.PATH ?? "", HOME: accountHome },
+          policy: {
+            ...GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
+            pinnedEnv: {
+              ...GOVERNED_GIT_REMOTE_SANDBOX_POLICY.pinnedEnv,
+              GIT_CONFIG_NOSYSTEM: "1",
+            },
+          },
+        });
+        const command = pushCommand();
+        const outcome = await adapter.publish(command);
+        expect(outcome.outcome, JSON.stringify(outcome)).toBe("succeeded");
+        expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(
+          command.verifiedCommitSha,
+        );
+      } finally {
+        server.close();
+        await once(server, "close");
+      }
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
   it(
     "pins the refspec to the exact verified commit and publishes through the plain remote alias (no canonical URL)",
     async () => {

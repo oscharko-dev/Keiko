@@ -1,8 +1,8 @@
 import { vi, type Mock } from "vitest";
-import type { CommandResult } from "./types.js";
-import type { GitCiProviderFacts } from "./git-ci-facts.js";
-import type { GitProviderPageResult } from "./git-provider-observation.js";
-import { collectGitCiRequirements } from "./git-ci-requirements.js";
+import type { CommandResult } from "../../../../packages/keiko-tools/src/types.js";
+import type { GitCiProviderFacts } from "../../../../packages/keiko-tools/src/git-ci-facts.js";
+import type { GitProviderPageResult } from "../../../../packages/keiko-tools/src/git-provider-observation.js";
+import { collectGitCiRequirements } from "../../../../packages/keiko-tools/src/git-ci-requirements.js";
 export const HEAD = "a".repeat(40);
 export const BASE = "b".repeat(40);
 export const CHECK = {

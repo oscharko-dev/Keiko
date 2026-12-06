@@ -1,13 +1,16 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 
-import {
-  createGitHubCodeContextApiPort,
-  GitHubCodeContextPortError,
-} from "./githubCodeContextPort.js";
+import { createGitHubCodeContextApiPort } from "./github-cli-regression/_support.js";
+import { GitHubCodeContextPortError } from "./githubCodeContextPort.js";
+import { contentFreeWorkspaceFor } from "./githubIssueReaderAuthorization.js";
 import { createGovernedJiraCodeContextHttpPort } from "./jiraCodeContextPort.js";
 import { GOVERNED_GIT_REMOTE_SANDBOX_POLICY, type SpawnFn } from "@oscharko-dev/keiko-tools";
+import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import type { AtlassianHttpBodyPort } from "@oscharko-dev/keiko-connectors";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
@@ -47,7 +50,38 @@ function githubPortWith(
 
 const READ_ARGV: readonly string[] = ["api", "repos/oscharko-dev/Keiko/issues/1"];
 
+function writeGhStub(root: string, directory: string, source: string): string {
+  const bin = join(root, directory);
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '{"source":"${source}"}'\n`, { mode: 0o700 });
+  return bin;
+}
+
 describe("github code context port", () => {
+  it("runs the historical GitHub CLI fixture with the composed environment", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "coding-context-env-")));
+    try {
+      const injectedBin = writeGhStub(root, "injected-bin", "injected");
+      vi.stubEnv("PATH", writeGhStub(root, "ambient-bin", "ambient"));
+      const repositoryRoot = join(root, "project");
+      const home = join(root, "home");
+      mkdirSync(repositoryRoot);
+      mkdirSync(home);
+      const port = createGitHubCodeContextApiPort({
+        workspace: contentFreeWorkspaceFor(repositoryRoot),
+        processEnv: { GH_TOKEN: "test-injected-token", HOME: home, PATH: injectedBin },
+        spawn: nodeSpawnFn,
+      });
+
+      await expect(port.readJson(["api", "repos/example/project/issues/1"])).resolves.toEqual({
+        source: "injected",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("threads read correlation to termination evidence and cancels before spawning", async () => {
     const events: ServerLogEvent[] = [];
     let spawned = 0;

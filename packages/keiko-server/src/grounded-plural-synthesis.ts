@@ -243,8 +243,7 @@ export function groundedToolTurnGuidance(turn: ChatToolTurnPort): string {
 }
 
 /**
- * The grounded system prompt tells the model it cannot invoke workspace tools. On a folder tool turn
- * that would contradict the one tool it is offered, so that clause is replaced for this call only.
+ * A connected-folder tool turn tells the model which parts of the admitted source it can inspect.
  */
 function withFolderToolClause(
   messages: GatewayCallRequest["messages"],

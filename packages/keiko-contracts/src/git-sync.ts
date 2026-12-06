@@ -32,6 +32,7 @@ export type GitSyncOutcome =
   | "not-fast-forward" // pull --ff-only refused
   | "authority-denied" // admitted authority changed or narrowed before remote dispatch
   | "auth-failed"
+  | "github-connection-required"
   | "untrusted-host-key"
   | "remote-unavailable" // the host could not be reached at all (DNS / refused / network down)
   | "timeout" // Keiko's own wall-clock budget fired
@@ -50,6 +51,7 @@ export const GIT_SYNC_OUTCOMES: readonly GitSyncOutcome[] = Object.freeze([
   "not-fast-forward",
   "authority-denied",
   "auth-failed",
+  "github-connection-required",
   "untrusted-host-key",
   "remote-unavailable",
   "timeout",

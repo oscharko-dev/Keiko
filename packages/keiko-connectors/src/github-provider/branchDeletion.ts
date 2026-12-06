@@ -209,7 +209,7 @@ async function deletionImpact(
 }
 
 export async function previewGitHubBranchDeletion(
-  binding: GitHubReadBinding,
+  binding: Pick<GitHubReadBinding, "scope">,
   args: CatalogJsonObject,
   read: GitHubReviewRead,
 ): Promise<GitHubBranchDeletionPin | Refused> {

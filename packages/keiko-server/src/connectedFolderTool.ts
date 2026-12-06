@@ -83,8 +83,10 @@ export interface ConnectedFolderToolSession {
 }
 
 export interface ConnectedFolderToolContext extends ManagedMcpInvocationContext {
+  readonly actionId?: string | undefined;
   readonly deadlineAt?: string | undefined;
   readonly connectedFolder?: ConnectedFolderToolSession | undefined;
+  readonly gitWrite?: import("./gitDelivery/chatGitWrite.js").ChatGitWriteSession | undefined;
 }
 
 const COUNT_SCHEMA = { type: "integer", minimum: 0 } as const;
@@ -586,8 +588,12 @@ export function createConnectedFolderFilesTool<Context extends ConnectedFolderTo
 /** The provider the connected-folder Chat catalog hosts. */
 export function createConnectedFolderProvider<Context extends ConnectedFolderToolContext>(
   deps: ToolDeps,
+  additionalTools: readonly ManagedMcpTool<Context>[] = [],
 ): ManagedMcpProvider<Context> {
-  const tools: readonly ManagedMcpTool<Context>[] = [createConnectedFolderFilesTool(deps)];
+  const tools: readonly ManagedMcpTool<Context>[] = [
+    createConnectedFolderFilesTool(deps),
+    ...additionalTools,
+  ];
   return Object.freeze({
     id: "connected-folder",
     tools: (): readonly ManagedMcpTool<Context>[] => tools,

@@ -2027,29 +2027,31 @@ export {
 // The Node remote publish executor (Issue #476) carries the same Node spawn effect and a DEDICATED
 // push allowlist; it is exposed on the SAME `./internal/git-mutation` subpath. Its allowlist is
 // structurally separate from both the mutation and the read-only inspection rules.
-export { createNodeGitPublishAdapter, type NodeGitPublishAdapterDeps } from "./git-publish-node.js";
-
-// The Node GitHub pull request executor (Issue #477) shells `gh api` through the same spawn boundary
-// with its OWN dedicated PR allowlist (create / update / draft-toggle GraphQL — no merge, no delete);
-// it is exposed on the SAME `./internal/git-mutation` subpath. The GitHub token is read by gh itself,
-// never by Keiko.
 export {
-  createNodeGitPullRequestAdapter,
-  type NodeGitPullRequestAdapterDeps,
+  createNodeGitPublishAdapter,
+  type GitConnectedPushPreparation,
+  type NodeGitPublishAdapterDeps,
+} from "./git-publish-node.js";
+
+// Provider adapters handle closed GitHub operations through their injected connector.
+export {
+  createGitPullRequestAdapter,
+  type GitPullRequestProvider,
+  type GitPullRequestProviderCall,
+  type GitPullRequestAdapterDependencies,
 } from "./git-pr-node.js";
 
-// The Node governed merge executor (Issue #478) shells `gh api` through the same spawn boundary with its
-// OWN dedicated merge allowlist (the merge PUT, the readiness GETs, and the guarded branch DELETE — no
-// generic exec); it is exposed on the SAME `./internal/git-mutation` subpath. The GitHub token is read by
-// gh itself, never by Keiko.
 export {
-  createNodeGitMergeAdapter,
-  createNodeGitCiReader,
-  createNodeGitJourneyReader,
-  type NodeGitCiReaderDeps,
-  readNodeGitBranchProtection,
+  createGitHubMergeAdapter,
+  createGitHubCiReader,
+  createGitHubJourneyReader,
+  type GitMergeProvider,
+  type GitMergeProviderCall,
+  type GitDeliveryObservationPort,
+  type GitHubObservationReaderDependencies,
+  readGitHubBranchProtection,
   type GitBranchProtectionReadResult,
-  type NodeGitMergeAdapterDeps,
+  type GitHubMergeAdapterDependencies,
 } from "./git-merge-node.js";
 
 export {

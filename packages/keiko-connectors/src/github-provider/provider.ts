@@ -75,7 +75,7 @@ export type GitHubHttpReadResult = (
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
   | { readonly kind: "stale-connection" }
   | GitHubReadResponse
-) & { readonly notDispatched?: true };
+) & { readonly notDispatched?: true; readonly timedOut?: true };
 
 /**
  * A read response. The transport keeps the credential; `exposesCredential` lets the projection ask

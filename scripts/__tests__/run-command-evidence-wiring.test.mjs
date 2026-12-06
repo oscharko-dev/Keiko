@@ -378,11 +378,11 @@ const MAX_IDENTIFIER_HOPS = 4;
 //
 // Deliberately independent of EXPECTED_SOFT_VERDICT_SITES below rather than derived from its length:
 // this number is the ratchet a reviewer edits on purpose when the set legitimately grows, and keeping
-// it hand-maintained means adding an eighth entry to the set without ALSO raising this constant still
+// it hand-maintained means adding a sixth entry to the set without ALSO raising this constant still
 // fails the budget assertion, exactly as it should.
-const SOFT_VERDICT_BUDGET = 7;
+const SOFT_VERDICT_BUDGET = 5;
 
-// The exact seven call sites the budget above ratchets — every one the SAME shape: a Node effect
+// The exact five call sites the budget above ratchets — every one the SAME shape: a Node effect
 // module whose `runCommand` argument is a typed parameter (`ctx`, `deps`) declared in ANOTHER module,
 // which this single-file analyzer cannot follow. Each was separately confirmed wired by reading it.
 // This is the FIX for the gap the budget-only assertion left open (review finding): a length-only
@@ -399,10 +399,8 @@ const SOFT_VERDICT_BUDGET = 7;
 // sorted `toEqual` below rejects against a single expected entry — so a second silent call bolted
 // into an already-listed function is caught too.
 const EXPECTED_SOFT_VERDICT_SITES = [
-  { pkg: "keiko-tools", file: "git-merge-node.ts", fn: "runGh" },
   { pkg: "keiko-tools", file: "git-mutation-node.ts", fn: "runOne" },
-  { pkg: "keiko-tools", file: "git-pr-node.ts", fn: "runGh" },
-  { pkg: "keiko-tools", file: "git-publish-node.ts", fn: "runPush" },
+  { pkg: "keiko-tools", file: "git-publish-node.ts", fn: "runPublishGit" },
   // Reached through `ctx.runDeps` (built by `buildAdapterContext`, which spreads `deps.onTerminated`
   // in), so this single call cannot be resolved within its own file and lands on the soft verdict.
   { pkg: "keiko-tools", file: "git-worktree-adapter.ts", fn: "runGit" },

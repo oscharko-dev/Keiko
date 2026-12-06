@@ -36,6 +36,7 @@ import {
   isGitObjectId,
   isSafeGitRefName,
 } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import { gitDeliveryRefArgumentError } from "./git-delivery-ref.js";
 import {
   evaluateGitDeliveryEffectivePolicy,
   evaluateGitPolicy,
@@ -45,7 +46,7 @@ import {
   GIT_DELIVERY_SCHEMA_VERSION,
   gitDeliveryRiskClassForInputs,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
-import { classifyGitRemoteFailure } from "@oscharko-dev/keiko-git";
+import { classifyGitRemoteFailure, HOST_CREDENTIAL_CONFIG_QUERY } from "@oscharko-dev/keiko-git";
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import { evaluateGitPreflight } from "./git-mutation-preflight.js";
 import type {
@@ -112,6 +113,7 @@ export type GitPublishRejectionReason =
   | "fetch-first"
   | "no-upstream"
   | "auth-failed"
+  | "github-connection-required"
   | "permission-denied"
   | "protected-ref"
   | "remote-unavailable"
@@ -122,6 +124,7 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "fetch-first",
   "no-upstream",
   "auth-failed",
+  "github-connection-required",
   "permission-denied",
   "protected-ref",
   "remote-unavailable",
@@ -221,6 +224,7 @@ const REJECTION_ERROR_CODE: Readonly<
   "fetch-first": "precondition-failed",
   "no-upstream": "precondition-failed",
   "auth-failed": "provider-rejected",
+  "github-connection-required": "precondition-failed",
   "permission-denied": "provider-rejected",
   "protected-ref": "provider-rejected",
   "remote-unavailable": "network-failure",
@@ -240,6 +244,7 @@ const REJECTION_DISPOSITION: Readonly<
   "fetch-first": "user-fixable",
   "no-upstream": "user-fixable",
   "auth-failed": "user-fixable",
+  "github-connection-required": "user-fixable",
   "permission-denied": "user-fixable",
   "protected-ref": "user-fixable",
   "remote-unavailable": "retryable",
@@ -255,6 +260,7 @@ const REJECTION_ACTION_HINT: Readonly<
   "fetch-first": "resolve-conflicts",
   "no-upstream": "configure-upstream",
   "auth-failed": undefined,
+  "github-connection-required": undefined,
   "permission-denied": undefined,
   "protected-ref": "adjust-policy-target",
   "remote-unavailable": "retry",
@@ -334,28 +340,9 @@ export class GitPublishArgvError extends Error {
   }
 }
 
-// NUL and the rest of the C0 control range plus DEL. A git ref never legitimately contains one;
-// rejecting them is defence-in-depth above git's own ref validation. NUL is NOT matched by \s, so
-// the control range is enumerated via a string-built RegExp (no literal control chars in source).
-// eslint-disable-next-line no-control-regex -- intentionally matches control chars to REJECT them
-const REF_CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
-
 function assertRef(value: string, label: string): string {
-  if (value.length === 0) {
-    throw new GitPublishArgvError(`${label} must not be empty`);
-  }
-  if (REF_CONTROL_CHAR.test(value)) {
-    throw new GitPublishArgvError(`${label} must not contain control characters`);
-  }
-  if (/\s/.test(value)) {
-    throw new GitPublishArgvError(`${label} must not contain whitespace`);
-  }
-  if (value.startsWith("-")) {
-    throw new GitPublishArgvError(`${label} must not start with "-" (flag-injection guard)`);
-  }
-  if (value.includes(":")) {
-    throw new GitPublishArgvError(`${label} must not contain ":" (refspec-injection guard)`);
-  }
+  const error = gitDeliveryRefArgumentError(value, label, " (refspec-injection guard)");
+  if (error !== undefined) throw new GitPublishArgvError(error);
   return value;
 }
 
@@ -363,7 +350,9 @@ function assertRef(value: string, label: string): string {
 // so every push now pins an explicit `<sha>:refs/heads/<target>` refspec — the plain branch-name
 // `src:dst` shape is unreachable by construction and no longer built here. AC4: a force push is
 // REFUSED here — there is no branch in this builder that can emit a force flag.
-export function buildPushArgv(command: GitPushCommand): readonly string[] {
+type GitPushArgv = readonly ["push", string, string];
+
+export function buildPushArgv(command: GitPushCommand): GitPushArgv {
   if (command.forcePush) {
     throw new GitPublishArgvError("force push is not permitted (AC4 — blocked by default)");
   }
@@ -378,11 +367,7 @@ export function buildPushArgv(command: GitPushCommand): readonly string[] {
 // local-only `git branch --set-upstream-to=…` follow-up explicitly after a successful pinned push
 // (see `applyUpstreamTrackingIfRequested`, git-publish-node.ts), so the combination is handled rather
 // than refused.
-function verifiedPushArgv(
-  command: GitPushCommand,
-  remote: string,
-  target: string,
-): readonly string[] {
+function verifiedPushArgv(command: GitPushCommand, remote: string, target: string): GitPushArgv {
   if (
     !isGitObjectId(command.verifiedCommitSha) ||
     !isSafeGitRefName(target) ||
@@ -403,11 +388,13 @@ export function buildSetUpstreamToArgv(
   remoteAlias: string,
   remoteBranchName: string,
   sourceBranchName: string,
+  exactTrackingRef = false,
 ): readonly string[] {
   const remote = assertRef(remoteAlias, "remoteAlias");
   const target = assertRef(remoteBranchName, "remoteBranchName");
   const source = assertRef(sourceBranchName, "sourceBranchName");
-  return ["branch", `--set-upstream-to=${remote}/${target}`, source];
+  const qualifier = exactTrackingRef ? "refs/remotes/" : "";
+  return ["branch", `--set-upstream-to=${qualifier}${remote}/${target}`, source];
 }
 
 // The one read below runs under its own rule set, structurally separate from the push allowlist so
@@ -458,6 +445,133 @@ export function buildUpstreamRead(sourceBranchName: string): GitUpstreamRead {
     argv: Object.freeze(["config", "--default", "", "--get", `branch.${source}.merge`]),
     commandRules: GIT_UPSTREAM_READ_COMMAND_RULES,
   };
+}
+
+export function buildReadPublishHostCredentials(): GitUpstreamRead {
+  return { argv: HOST_CREDENTIAL_CONFIG_QUERY, commandRules: GIT_UPSTREAM_READ_COMMAND_RULES };
+}
+
+const TRACKING_REF_UPDATE_RULES: readonly CommandRule[] = Object.freeze([
+  {
+    executable: "git",
+    allowedSubcommands: Object.freeze(["update-ref"]),
+    valueFlags: Object.freeze(["-c"]),
+    denyFlags: Object.freeze(["--stdin", "--delete", "-d"]),
+  },
+]);
+
+const TRACKING_REF_READ_RULES: readonly CommandRule[] = Object.freeze([
+  { executable: "git", allowedSubcommands: ["for-each-ref"], valueFlags: ["-c"] },
+]);
+
+export interface GitTrackingRefPreparation {
+  readonly ref: string;
+  readonly mapping: GitUpstreamRead;
+  readonly read: GitUpstreamRead;
+  readonly update: (previous: string) => GitUpstreamRead;
+}
+
+/** Git does not update the checkout's tracking ref for a push from private Git metadata. */
+export function buildTrackingRefPreparation(
+  request: GitPublishExecRequest,
+): GitTrackingRefPreparation | undefined {
+  const { remoteAlias, remoteBranchName, verifiedCommitSha } = request;
+  const ref = `refs/remotes/${remoteAlias}/${remoteBranchName}`;
+  if (
+    !isSafeGitRefName(remoteAlias) ||
+    !isSafeGitRefName(remoteBranchName) ||
+    !isGitObjectId(verifiedCommitSha)
+  ) {
+    return undefined;
+  }
+  return {
+    ref,
+    mapping: {
+      argv: ["config", "--null", "--get-all", `remote.${remoteAlias}.fetch`],
+      commandRules: GIT_UPSTREAM_READ_COMMAND_RULES,
+    },
+    read: {
+      argv: ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", ref],
+      commandRules: TRACKING_REF_READ_RULES,
+    },
+    update: (previous): GitUpstreamRead => ({
+      argv: ["update-ref", "--no-deref", ref, verifiedCommitSha, previous],
+      commandRules: TRACKING_REF_UPDATE_RULES,
+    }),
+  };
+}
+
+/** An empty value is Git's compare-and-swap value for a reference that does not exist. */
+export function previousTrackingObjectId(listing: string, ref: string): string | undefined {
+  const entry = listing.split("\n").find((line) => line.startsWith(`${ref}\0`));
+  if (entry === undefined) return "";
+  const [, objectId, symref] = entry.split("\0");
+  return symref === "" && isGitObjectId(objectId) ? objectId : undefined;
+}
+
+interface FetchRefspecMapping {
+  readonly source: string;
+  readonly destination: string;
+}
+
+function hasRepeatedWildcard(ref: string): boolean {
+  return ref.indexOf("*") !== ref.lastIndexOf("*");
+}
+
+function parseFetchRefspecMapping(value: string): FetchRefspecMapping | null | undefined {
+  const [source, destination, extra] = value.replace(/^\+/u, "").split(":");
+  if (!source || !destination || extra !== undefined) return undefined;
+  if (
+    hasRepeatedWildcard(source) ||
+    hasRepeatedWildcard(destination) ||
+    source.includes("*") !== destination.includes("*")
+  )
+    return null;
+  return { source, destination };
+}
+
+function matchingRefspecSegment(pattern: string, ref: string): string | undefined {
+  const wildcard = pattern.indexOf("*");
+  if (wildcard < 0) return pattern === ref ? "" : undefined;
+  const prefix = pattern.slice(0, wildcard);
+  const suffix = pattern.slice(wildcard + 1);
+  if (ref.length < prefix.length + suffix.length) return undefined;
+  if (!ref.startsWith(prefix) || !ref.endsWith(suffix)) return undefined;
+  return ref.slice(prefix.length, ref.length - suffix.length);
+}
+
+function mappedFetchRef(pattern: string, destination: string, ref: string): string | undefined {
+  const segment = matchingRefspecSegment(pattern, ref);
+  if (segment === undefined) return undefined;
+  const wildcard = destination.indexOf("*");
+  if (wildcard < 0) return destination;
+  return destination.slice(0, wildcard) + segment + destination.slice(wildcard + 1);
+}
+
+function excludesSource(spec: string, source: string): boolean {
+  if (!spec.startsWith("^")) return false;
+  const pattern = spec.slice(1);
+  return hasRepeatedWildcard(pattern) || matchingRefspecSegment(pattern, source) !== undefined;
+}
+
+/** Git chooses the first forward mapping for the upstream and applies exclusions to the source. */
+export function fetchMapsTrackingRef(listing: string, source: string, tracking: string): boolean {
+  const specs = listing.split("\0");
+  if (specs.pop() !== "") return false;
+  if (specs.some((spec) => excludesSource(spec, source))) return false;
+  const parsed = specs.map(parseFetchRefspecMapping);
+  if (parsed.includes(null)) return false;
+  const mappings = parsed.filter((mapping): mapping is FetchRefspecMapping => mapping != null);
+  const firstDestination = mappings
+    .map((mapping) => mappedFetchRef(mapping.source, mapping.destination, source))
+    .find((destination) => destination !== undefined);
+  return (
+    firstDestination === tracking &&
+    mappings.every((mapping) => {
+      const reverse = mappedFetchRef(mapping.destination, mapping.source, tracking);
+      return reverse === undefined || reverse === source;
+    })
+  );
 }
 
 // ─── Lifecycle orchestration ─────────────────────────────────────────────────────────────────

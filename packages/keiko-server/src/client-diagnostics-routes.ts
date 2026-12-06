@@ -565,6 +565,26 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
         "git-error",
       ],
     },
+    // Only ever alongside a failed repository addition: the closed refusal it met (#4616).
+    gitClientOperationRefusal: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "repository-url-invalid",
+        "repository-host-unverified",
+        "repository-access-refused",
+        "repository-unreachable",
+        "destination-exists",
+        "destination-invalid",
+        "destination-denied",
+        "folder-not-found",
+        "folder-not-a-directory",
+        "folder-invalid",
+        "folder-denied",
+        "other",
+      ],
+    },
     historyScopeReason: {
       type: "string",
       dataClass: "closed-enum",
@@ -2286,6 +2306,9 @@ function projectGitContext(
     extra.gitClientOperationOutcome = request.gitClientOperation.outcome;
     if (request.gitClientOperation.reason !== undefined) {
       extra.gitClientOperationReason = request.gitClientOperation.reason;
+    }
+    if (request.gitClientOperation.refusal !== undefined) {
+      extra.gitClientOperationRefusal = request.gitClientOperation.refusal;
     }
   }
 }

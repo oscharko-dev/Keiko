@@ -15,11 +15,13 @@ import {
   buildMergeReadinessArgv,
   buildPullRequestReviewsArgv,
   buildRepoMergeConfigArgv,
-  classifyGitMergeRejection,
-  evaluateGitMergeEffectivePolicy,
   GIT_MERGE_ALLOWED_SUBCOMMANDS,
   GitMergeArgvError,
   gitMergeArgvIsGoverned,
+} from "../../../tests/support/github-cli-regression/test-support/merge-argv.test-support.js";
+import {
+  classifyGitMergeRejection,
+  evaluateGitMergeEffectivePolicy,
   mapRawMergeReadiness,
   runGitMerge,
   type GitMergeAdapter,

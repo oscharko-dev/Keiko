@@ -9,10 +9,11 @@ import {
 import { canonicalise } from "@oscharko-dev/keiko-security";
 import {
   canonicalGitHubPushUrl,
-  createNodeGitCiReader,
-  createNodeGitJourneyReader,
+  createGitHubCiReader,
+  createGitHubJourneyReader,
+  type GitHubObservationReaderDependencies,
   createNodeGitPublishAdapter,
-  createNodeGitPullRequestAdapter,
+  createGitPullRequestAdapter,
   readGitPushRemoteUrls,
   readGitRemoteAliases,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -50,6 +51,12 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
+import {
+  createGitHubPullProvider,
+  gitHubPullFailureReporter,
+} from "../gitDelivery/githubPullProvider.js";
+import { createGitHubObservationProvider } from "../gitDelivery/githubObservationProvider.js";
+import { createGitHubPushPreparation } from "../gitDelivery/githubPushPreparation.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
@@ -58,9 +65,15 @@ import {
 } from "./productionVerifiedCommitDependencies.js";
 
 export type DraftDeliveryCompositionDeps = VerifiedCommitCompositionDeps &
+  Partial<Pick<UiHandlerDeps, "diagnostics">> &
   Pick<
     UiHandlerDeps,
-    "workspaceLifecycle" | "codingContextGitHubPort" | "codingContextGitHubRemoteResolver"
+    | "workspaceLifecycle"
+    | "codingContextGitHubPort"
+    | "codingContextGitHubRemoteResolver"
+    | "githubConnections"
+    | "githubPods"
+    | "serverPrincipal"
   >;
 
 function snapshotIsDeliverable(state: string): boolean {
@@ -201,10 +214,8 @@ function targetResolutionErrorKind(reason: TargetFailure["reason"]): ActivityLog
 function livePullRequestAdapter(
   factory: DraftDeliveryFactory,
   context: Parameters<DraftDeliveryDependencies["inspectionAdapter"]>[0],
-): ReturnType<typeof createNodeGitPullRequestAdapter> | undefined {
-  return factory.live(context)
-    ? createNodeGitPullRequestAdapter(factory.adapterDeps(context))
-    : undefined;
+): ReturnType<typeof createGitPullRequestAdapter> | undefined {
+  return factory.live(context) ? factory.pullRequestAdapter(context) : undefined;
 }
 
 /** Reuses the accepted run, managed workspace, checkout grant and existing Git delivery adapters. */
@@ -218,7 +229,7 @@ export function createProductionDraftDeliveryDependencies(
   const factory = new DraftDeliveryFactory(deps, snapshots);
   const pullRequestAdapter = (
     context: Parameters<DraftDeliveryDependencies["inspectionAdapter"]>[0],
-  ): ReturnType<typeof createNodeGitPullRequestAdapter> | undefined =>
+  ): ReturnType<typeof createGitPullRequestAdapter> | undefined =>
     livePullRequestAdapter(factory, context);
   return {
     snapshots,
@@ -240,6 +251,7 @@ export function createProductionDraftDeliveryDependencies(
         return createNodeGitPublishAdapter({
           ...factory.adapterDeps(context),
           ...(verifiedRemoteUrl === undefined ? {} : { verifiedRemoteUrl }),
+          prepareConnectedPush: factory.connectedPush(context, verifiedRemoteUrl),
           beforeRemoteDispatch: () => factory.live(context),
           onPreparationFailure: (error: unknown): void => {
             factory.preparationFailure(context, error);
@@ -250,9 +262,9 @@ export function createProductionDraftDeliveryDependencies(
     pullRequestSeams: (context) => ({
       activityLog: factory.log,
       beforeRemoteDispatch: () => factory.live(context),
-      prAdapterFactory: (workspace): ReturnType<typeof createNodeGitPullRequestAdapter> => {
+      prAdapterFactory: (workspace): ReturnType<typeof createGitPullRequestAdapter> => {
         factory.assertWorkspace(context, workspace);
-        return createNodeGitPullRequestAdapter(factory.adapterDeps(context));
+        return factory.pullRequestAdapter(context);
       },
     }),
   };
@@ -266,12 +278,39 @@ export type JourneyReadCompositionDeps = Pick<
   | "workspaceProvisioning"
   | "workspaceLifecycle"
   | "activityLog"
+  | "githubConnections"
+  | "githubPods"
+  | "serverPrincipal"
 >;
 
 export interface ProductionJourneyReadRequest {
   readonly repositoryId: string;
   readonly correlationId: string;
   readonly signal?: AbortSignal;
+}
+
+function productionObservationReaderDeps(
+  deps: JourneyReadCompositionDeps,
+  request: ProductionJourneyReadRequest,
+): GitHubObservationReaderDependencies | undefined {
+  const root = journeyReaderRoot(deps, request.repositoryId);
+  if (root === undefined) return undefined;
+  const stillAuthorized = (): boolean =>
+    journeyReaderRoot(deps, request.repositoryId) === root &&
+    isGitHubIssueReaderAuthorized(deps, root, { correlationId: request.correlationId });
+  if (!stillAuthorized()) return undefined;
+  const workspace = journeyReaderWorkspace(root);
+  const correlationId = request.correlationId;
+  return {
+    signal: request.signal,
+    stillAuthorized,
+    observe: createGitHubObservationProvider(deps, {
+      workspace,
+      correlationId,
+      current: stillAuthorized,
+      onTerminated: gitDeliveryTerminationHandler(deps, correlationId),
+    }),
+  };
 }
 
 function journeyReaderWorkspace(root: string): WorkspaceInfo {
@@ -386,23 +425,9 @@ export function resolveJourneyDescriptionCheckoutRoots(
 export function createProductionJourneyReader(
   deps: JourneyReadCompositionDeps,
   request: ProductionJourneyReadRequest,
-): ReturnType<typeof createNodeGitJourneyReader> | undefined {
-  const root = journeyReaderRoot(deps, request.repositoryId);
-  if (root === undefined) return undefined;
-  const stillAuthorized = (): boolean =>
-    journeyReaderRoot(deps, request.repositoryId) === root &&
-    isGitHubIssueReaderAuthorized(deps, root, { correlationId: request.correlationId });
-  if (!stillAuthorized()) return undefined;
-  return createNodeGitJourneyReader({
-    workspace: journeyReaderWorkspace(root),
-    processEnv: deps.env,
-    signal: request.signal,
-    onTerminated: gitDeliveryTerminationHandler(
-      { activityLog: deps.activityLog ?? processServerLogSink() },
-      request.correlationId,
-    ),
-    stillAuthorized,
-  });
+): ReturnType<typeof createGitHubJourneyReader> | undefined {
+  const options = productionObservationReaderDeps(deps, request);
+  return options === undefined ? undefined : createGitHubJourneyReader(options);
 }
 
 /**
@@ -421,23 +446,9 @@ export function createProductionJourneyReader(
 export function createProductionJourneyCiReader(
   deps: JourneyReadCompositionDeps,
   request: ProductionJourneyReadRequest,
-): ReturnType<typeof createNodeGitCiReader> | undefined {
-  const root = journeyReaderRoot(deps, request.repositoryId);
-  if (root === undefined) return undefined;
-  const stillAuthorized = (): boolean =>
-    journeyReaderRoot(deps, request.repositoryId) === root &&
-    isGitHubIssueReaderAuthorized(deps, root, { correlationId: request.correlationId });
-  if (!stillAuthorized()) return undefined;
-  return createNodeGitCiReader({
-    workspace: journeyReaderWorkspace(root),
-    processEnv: deps.env,
-    signal: request.signal,
-    onTerminated: gitDeliveryTerminationHandler(
-      { activityLog: deps.activityLog ?? processServerLogSink() },
-      request.correlationId,
-    ),
-    stillAuthorized,
-  });
+): ReturnType<typeof createGitHubCiReader> | undefined {
+  const options = productionObservationReaderDeps(deps, request);
+  return options === undefined ? undefined : createGitHubCiReader(options);
 }
 
 function activeMatches(active: ActiveWorkspaceView, context: DraftDeliveryRunContext): boolean {
@@ -525,11 +536,12 @@ class DraftDeliveryFactory {
 
   public ciReader(
     context: DraftDeliveryRunContext,
-  ): ReturnType<typeof createNodeGitCiReader> | undefined {
+  ): ReturnType<typeof createGitHubCiReader> | undefined {
     return this.live(context)
-      ? createNodeGitCiReader({
-          ...this.adapterDeps(context),
+      ? createGitHubCiReader({
+          signal: context.signal,
           stillAuthorized: () => this.live(context),
+          observe: this.observationProvider(context),
           redactText: (text) => redactEvidenceString(this.deps.redactor, text),
         })
       : undefined;
@@ -537,13 +549,25 @@ class DraftDeliveryFactory {
 
   public journeyReader(
     context: DraftDeliveryRunContext,
-  ): ReturnType<typeof createNodeGitJourneyReader> | undefined {
+  ): ReturnType<typeof createGitHubJourneyReader> | undefined {
     return this.live(context)
-      ? createNodeGitJourneyReader({
-          ...this.adapterDeps(context),
+      ? createGitHubJourneyReader({
+          signal: context.signal,
           stillAuthorized: () => this.live(context),
+          observe: this.observationProvider(context),
         })
       : undefined;
+  }
+
+  private observationProvider(
+    context: DraftDeliveryRunContext,
+  ): ReturnType<typeof createGitHubObservationProvider> {
+    return createGitHubObservationProvider(this.deps, {
+      workspace: context.workspace,
+      correlationId: context.correlationId,
+      current: () => this.live(context),
+      onTerminated: gitDeliveryTerminationHandler({ activityLog: this.log }, context.correlationId),
+    });
   }
 
   public live(context: DraftDeliveryRunContext, originalRoot?: string): boolean {
@@ -664,6 +688,35 @@ class DraftDeliveryFactory {
       signal: context.signal,
       onTerminated: gitDeliveryTerminationHandler({ activityLog: this.log }, context.correlationId),
     };
+  }
+
+  public pullRequestAdapter(
+    context: DraftDeliveryRunContext,
+  ): ReturnType<typeof createGitPullRequestAdapter> {
+    const { processEnv, signal, onTerminated } = this.adapterDeps(context);
+    return createGitPullRequestAdapter({
+      processEnv,
+      signal,
+      reportFailure: gitHubPullFailureReporter(this.deps, context.correlationId),
+      provider: createGitHubPullProvider(this.deps, {
+        workspace: context.workspace,
+        correlationId: context.correlationId,
+        current: () => this.live(context),
+        onTerminated,
+      }),
+    });
+  }
+
+  public connectedPush(
+    context: DraftDeliveryRunContext,
+    expectedRemoteUrl: string | undefined,
+  ): ReturnType<typeof createGitHubPushPreparation> {
+    return createGitHubPushPreparation(this.deps, {
+      workspace: context.workspace,
+      correlationId: context.correlationId,
+      expectedRemoteUrl,
+      current: () => this.live(context),
+    });
   }
 
   public preparationFailure(context: DraftDeliveryRunContext, error: unknown): void {

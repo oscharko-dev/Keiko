@@ -954,6 +954,21 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.writeApproval.unavailable": "Action approval is currently unavailable",
   "chat.jira.writeApproval.title": "Review Jira action",
   "chat.jira.writeApproval.pending": "Waiting for your decision",
+  "chat.git.write.git.stage": "Stage changes",
+  "chat.git.write.git.unstage": "Unstage changes",
+  "chat.git.write.git.commit": "Commit staged changes",
+  "chat.git.write.git.branch-create": "Create and switch to a branch",
+  "chat.git.write.git.branch-switch": "Switch branch",
+  "chat.git.write.git.fetch": "Fetch from the remote",
+  "chat.git.write.git.pull": "Pull from the remote",
+  "chat.git.write.git.push": "Push to the remote",
+  "chat.git.write.git.init": "Initialize a Git repository",
+  "chat.git.write.files": "Files ({count})",
+  "chat.git.write.previewLimit": "Only the first {shown} of {total} files are listed.",
+  "chat.git.write.branch": "Branch",
+  "chat.git.write.remote": "Remote",
+  "chat.git.write.revision": "Commit",
+  "chat.git.write.message": "Commit message",
   "chat.jira.writeApproval.approved": "Approved for this action",
   "chat.jira.writeApproval.claimed": "Approval used for this action",
   "chat.jira.writeApproval.rejected": "Action declined",
@@ -3560,6 +3575,25 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.addRepository.cancel": "Cancel",
   "gitClientWindow.addRepository.adding": "Adding…",
   "gitClientWindow.addRepository.failed": "Could not add repository",
+  "gitClientWindow.addRepository.refusal.repository-url-invalid":
+    "Enter an HTTPS or SSH address such as https://host/org/repo.git or git@host:org/repo.git, without a password in it.",
+  "gitClientWindow.addRepository.refusal.repository-host-unverified":
+    "Keiko could not find this repository's server. Check the address.",
+  "gitClientWindow.addRepository.refusal.repository-access-refused":
+    "The repository was not found, or you have no access to it.",
+  "gitClientWindow.addRepository.refusal.repository-unreachable":
+    "The repository's server did not answer. Try again later.",
+  "gitClientWindow.addRepository.refusal.destination-exists":
+    "A folder with this name already exists there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.destination-invalid":
+    "Enter a full path inside a folder that exists.",
+  "gitClientWindow.addRepository.refusal.destination-denied":
+    "Keiko may not create a folder there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.folder-not-found": "This folder does not exist.",
+  "gitClientWindow.addRepository.refusal.folder-not-a-directory":
+    "This path is a file, not a folder.",
+  "gitClientWindow.addRepository.refusal.folder-invalid": "Enter the full path of a folder.",
+  "gitClientWindow.addRepository.refusal.folder-denied": "Keiko may not use this folder.",
   "gitClientWindow.repository.reconnectFailed": "Repository reconnection failed: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
     "This repository is not currently connected to a workspace. Connect it again to continue.",
@@ -6275,6 +6309,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.fetchFirst": "the remote has newer commits",
   "gitClientWindow.sync.rejection.noUpstream": "no upstream branch is configured",
   "gitClientWindow.sync.rejection.authFailed": "the credentials were rejected",
+  "gitClientWindow.sync.rejection.githubConnectionRequired":
+    "Add or verify the GitHub connection in Knowledge Pods.",
   "gitClientWindow.sync.rejection.permissionDenied": "access to the remote was refused",
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
@@ -6406,6 +6442,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.highRiskHint":
     "This merge is policy-gated as high risk. Confirm explicitly before merging; the server still enforces the approval token.",
   "governedDelivery.ui.mergePr": "Merge Pull Request",
+  "governedDelivery.ui.mergeUnconfirmed":
+    "GitHub accepted the merge. Refresh the pull request with Preview to confirm its state.",
+  "governedDelivery.ui.mergeOutcomeUnknown":
+    "Keiko could not confirm whether GitHub merged the pull request. Refresh it with Preview to check its state.",
   "governedDelivery.ui.selectProjectMerge": "Select a project to open a merge.",
   "governedDelivery.ui.draftState": "Draft state",
   "governedDelivery.ui.noChange": "No change",

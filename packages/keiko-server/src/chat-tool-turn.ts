@@ -347,6 +347,9 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
   readonly setGitHubReviewConsent?: NonNullable<
     UiHandlerDeps["chatGitHubSupplement"]
   >["setReviewConsent"];
+  readonly setLocalWriteConsent?: NonNullable<
+    UiHandlerDeps["chatGitHubSupplement"]
+  >["setReviewConsent"];
   readonly bind: ChatCatalogBind<Context>;
   /** Source adapters commit derived write data before approval or dispatch, inside this turn. */
   readonly prepareInvocation?: (
@@ -600,8 +603,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       this.managed.projection.profile,
     );
     this.instruction = chatToolInstructions(options.guidance, github);
-    const setReviewConsent = options.setGitHubReviewConsent ?? github?.setReviewConsent;
-    setReviewConsent?.((approval, signal) => this.waitForWriteConsent(approval, signal));
+    this.installWriteConsent();
     this.context = {
       ...options.context,
       signal: AbortSignal.any([options.context.signal, this.abortController.signal]),
@@ -887,6 +889,14 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     signal: AbortSignal,
   ): Promise<void> {
     return waitForChatToolWriteConsent(this.approvalContext(signal), approval);
+  }
+
+  private installWriteConsent(): void {
+    const { deps, setGitHubReviewConsent, setLocalWriteConsent } = this.options;
+    const wait = (approval: ChatToolWriteApprovalView, signal: AbortSignal): Promise<void> =>
+      this.waitForWriteConsent(approval, signal);
+    (setGitHubReviewConsent ?? deps.chatGitHubSupplement?.setReviewConsent)?.(wait);
+    setLocalWriteConsent?.(wait);
   }
   protected consentPorts(): {
     readonly requestReadConsent: (

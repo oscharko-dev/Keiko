@@ -10,8 +10,8 @@ import { makeFakeChild, makeWorkspace, recordingSpawn } from "./_support.js";
 import {
   createNodeGitMergeAdapter,
   readNodeGitBranchProtection,
-  type GitBranchProtectionReadResult,
-} from "./git-merge-node.js";
+} from "../../../tests/support/github-cli-regression/test-support/merge-transport.test-support.js";
+import type { GitBranchProtectionReadResult } from "./git-merge-node.js";
 import type { HomeProvider, SpawnFn } from "./exec.js";
 import type { GitMergeAdapter, GitMergeExecRequest } from "./git-merge-gateway.js";
 

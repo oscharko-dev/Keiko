@@ -13,10 +13,9 @@ import {
 } from "./chat-tool-turn.js";
 import {
   connectedFolderConfigurationDigest,
-  mintAcceptedConnectedFolderChatAuthority,
-  prepareAcceptedConnectedFolderChatAuthority,
-  reserveCurrentConnectedFolderChatAuthority,
-  resolveCurrentConnectedFolderChatAuthority,
+  connectedFolderChatAuthority,
+  connectedRepositoryChatAuthority,
+  connectedRepositoryConfigurationDigest,
   soleConnectedFolderScope,
   type MintedConnectedFolderChatAuthority,
 } from "./connected-folder-chat-authority.js";
@@ -24,7 +23,15 @@ import {
   CONNECTED_FOLDER_TOOL_TURN_LIMITS,
   type ConnectedFolderToolWindow,
 } from "./connectedFolderTool.js";
-import { CONNECTED_FOLDER_CHAT_TOOLS } from "./connectedFolderToolName.js";
+import {
+  CONNECTED_FOLDER_CHAT_TOOLS,
+  CONNECTED_FOLDER_GIT_READ_TOOL,
+  CONNECTED_FOLDER_GIT_WRITE_TOOL,
+} from "./connectedFolderToolName.js";
+import { chatGitReadAvailable } from "./gitDelivery/chatGitRead.js";
+import type { WaitForChatGitApproval } from "./gitDelivery/chatGitWriteApproval.js";
+import type { ChatGitWriteSession } from "./gitDelivery/chatGitWrite.js";
+import type { ConnectedFolderChatCatalogRuntime } from "./connected-folder-chat-catalog.js";
 import {
   logConnectedFolderTurnSelection,
   type ConnectedFolderTurnSelection,
@@ -58,16 +65,37 @@ export interface ConnectedFolderToolSource {
  */
 export type ConnectedFolderToolSourceAdmission = () => ConnectedFolderToolSource | undefined;
 
+type MintedFolderAuthority = Extract<
+  MintedConnectedFolderChatAuthority | ReturnType<typeof connectedRepositoryChatAuthority.mint>,
+  { readonly ok: true }
+>;
+
 export interface ConnectedFolderChatTurnOptions extends LocalChatSourceTurnOptions {
-  readonly authority: Extract<MintedConnectedFolderChatAuthority, { readonly ok: true }>;
+  readonly authority: {
+    readonly ok: true;
+    readonly envelope: MintedFolderAuthority["envelope"];
+    readonly reference: MintedFolderAuthority["reference"];
+  };
   readonly source: ConnectedFolderToolSource;
+  readonly gitAvailable: boolean;
+  /** The folder is a registered project connected as a whole: Git writes run under its authority. */
+  readonly repository: boolean;
 }
 
 const CONSUMER_PORT = localChatSourceConsumerPort("connected-folder-chat");
+const GIT_WRITE_GUIDANCE =
+  "Change the repository only with the Git write tool. Report a change only when the tool confirmed it, and name the closed outcome it returned otherwise.";
 export const CONNECTED_FOLDER_CHAT_SOURCE_OWNER: LocalChatSourceOwner = {
-  reads: new Set<string>(CONNECTED_FOLDER_CHAT_TOOLS),
-  resolve: resolveCurrentConnectedFolderChatAuthority,
-  reserve: reserveCurrentConnectedFolderChatAuthority,
+  tools: new Set<string>(
+    CONNECTED_FOLDER_CHAT_TOOLS.filter((tool) => tool !== CONNECTED_FOLDER_GIT_WRITE_TOOL),
+  ),
+  resolve: connectedFolderChatAuthority.resolve,
+  reserve: connectedFolderChatAuthority.reserve,
+};
+const CONNECTED_REPOSITORY_CHAT_SOURCE_OWNER: LocalChatSourceOwner = {
+  tools: new Set<string>(CONNECTED_FOLDER_CHAT_TOOLS),
+  resolve: connectedRepositoryChatAuthority.resolve,
+  reserve: connectedRepositoryChatAuthority.reserve,
 };
 
 type FlushOwner = Pick<ConnectedFolderChatTurnOptions, "deps" | "correlationId">;
@@ -124,7 +152,32 @@ function createTurnIndexFlusher(
   };
 }
 
-/** A read-only tool turn on the one folder a person connected to the Chat. */
+interface GitWriteConsent {
+  readonly session: ChatGitWriteSession;
+  readonly setWait: (wait: WaitForChatGitApproval) => void;
+}
+
+function gitWriteConsent(
+  authority: ConnectedFolderChatTurnOptions["authority"],
+): GitWriteConsent | undefined {
+  if (authority.envelope.subject.kind !== "connected-repository") return undefined;
+  let waitForDecision: WaitForChatGitApproval | undefined;
+  return {
+    session: {
+      chatId: authority.envelope.subject.chatId,
+      authority: authority.reference,
+      wait: (view, signal): Promise<void> => {
+        if (waitForDecision === undefined) throw new Error("chat-git-consent-unavailable");
+        return waitForDecision(view, signal);
+      },
+    },
+    setWait: (wait): void => {
+      waitForDecision = wait;
+    },
+  };
+}
+
+/** A tool turn on the one folder a person connected to the Chat. */
 export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
   public readonly connectedFolder: ConnectedFolderTurnReadout;
   constructor(options: ConnectedFolderChatTurnOptions) {
@@ -133,10 +186,15 @@ export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
     const base = options.deps.workspaceIndexForRoot?.(scope.workspace.root);
     const index = base === undefined ? undefined : createTurnScopedWorkspaceIndex(base);
     const flusher = createTurnIndexFlusher(index, options);
+    const gitConsent = gitWriteConsent(options.authority);
     super(options, {
       consumerPort: CONSUMER_PORT,
-      owner: CONNECTED_FOLDER_CHAT_SOURCE_OWNER,
+      owner:
+        gitConsent === undefined
+          ? CONNECTED_FOLDER_CHAT_SOURCE_OWNER
+          : CONNECTED_REPOSITORY_CHAT_SOURCE_OWNER,
       context: {
+        gitWrite: gitConsent?.session,
         connectedFolder: {
           scope,
           fs,
@@ -147,7 +205,11 @@ export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
           },
         },
       },
-      turn: { finalizeTurn: flusher.start },
+      turn: {
+        finalizeTurn: flusher.start,
+        ...(options.repository ? { guidance: GIT_WRITE_GUIDANCE } : {}),
+        ...(gitConsent === undefined ? {} : { setLocalWriteConsent: gitConsent.setWait }),
+      },
     });
     this.connectedFolder = {
       returnedWindows: (): readonly ConnectedFolderToolWindow[] => [...windows],
@@ -165,6 +227,65 @@ function oneShotReason(
   return deps.connectedFolderChatCatalog === undefined
     ? "one-shot-catalog-unavailable"
     : "one-shot-scope-unavailable";
+}
+
+async function connectedFolderCatalogForSource(
+  deps: UiHandlerDeps,
+  catalog: ConnectedFolderChatCatalogRuntime,
+  source: ConnectedFolderToolSource,
+  signal: AbortSignal,
+  correlationId: string,
+  message: ChatMessage,
+): Promise<
+  | {
+      readonly managed: ConnectedFolderChatTurnOptions["managed"];
+      readonly gitAvailable: boolean;
+      readonly repository: boolean;
+    }
+  | undefined
+> {
+  const { scope } = source;
+  const managed = await catalog.get();
+  const hasGit =
+    scope.relativePaths.length === 0 &&
+    (await chatGitReadAvailable(deps, scope.workspace.selectedRoot, correlationId, signal));
+  const chat = deps.store.findChatById(message.chatId);
+  const repository =
+    scope.relativePaths.length === 0 &&
+    chat !== undefined &&
+    connectedRepositoryConfigurationDigest(chat, deps) === source.configurationDigest;
+  const omitted = [
+    ...(hasGit ? [] : [CONNECTED_FOLDER_GIT_READ_TOOL]),
+    ...(repository ? [] : [CONNECTED_FOLDER_GIT_WRITE_TOOL]),
+  ];
+  const offered = omitted.length === 0 ? managed : managed.omitting?.(omitted);
+  return offered === undefined ? undefined : { managed: offered, gitAvailable: hasGit, repository };
+}
+
+function bindConnectedFolderTurn(
+  deps: UiHandlerDeps,
+  modelId: string,
+  message: ChatMessage,
+  correlationId: string,
+  signal: AbortSignal,
+  repository: boolean,
+): ReturnType<typeof mintAndBoundChatTurn<ConnectedFolderChatTurnOptions["authority"]>> {
+  const owner = repository ? connectedRepositoryChatAuthority : connectedFolderChatAuthority;
+  return mintAndBoundChatTurn<ConnectedFolderChatTurnOptions["authority"]>(
+    deps,
+    modelId,
+    message,
+    correlationId,
+    (turn) =>
+      deps.chatGitHubSupplement === undefined
+        ? owner.mint(deps, turn)
+        : mintChatSourceWithGitHub<ConnectedFolderChatTurnOptions["authority"]["envelope"]>(
+            deps,
+            turn,
+            owner.prepare(deps, turn),
+          ),
+    [signal],
+  );
 }
 
 /**
@@ -192,7 +313,18 @@ export async function createConnectedFolderChatToolTurn(
     logConnectedFolderTurnSelection(correlation, oneShotReason(deps, modelId));
     return undefined;
   }
-  const managed = await catalog.get();
+  const selected = await connectedFolderCatalogForSource(
+    deps,
+    catalog,
+    source,
+    signal,
+    correlation,
+    message,
+  );
+  if (selected === undefined) {
+    logConnectedFolderTurnSelection(correlation, "one-shot-catalog-unavailable");
+    return undefined;
+  }
   // The authority is minted from the Chat as it is now, after the await. A folder admitted from an
   // earlier selection would be read under an authority for another one: no tool turn then.
   const current = connectedFolderConfigurationDigest(deps.store.findChatById(message.chatId));
@@ -200,26 +332,15 @@ export async function createConnectedFolderChatToolTurn(
     logConnectedFolderTurnSelection(correlation, "one-shot-scope-unavailable");
     return undefined;
   }
-  const bound = mintAndBoundChatTurn<ConnectedFolderChatTurnOptions["authority"]>(
-    deps,
-    modelId,
-    message,
-    correlation,
-    (turn) =>
-      deps.chatGitHubSupplement === undefined
-        ? mintAcceptedConnectedFolderChatAuthority(deps, turn)
-        : mintChatSourceWithGitHub(
-            deps,
-            turn,
-            prepareAcceptedConnectedFolderChatAuthority(deps, turn),
-          ),
-    [signal],
-  );
+  const { repository } = selected;
+  const bound = bindConnectedFolderTurn(deps, modelId, message, correlation, signal, repository);
   const turn = new ConnectedFolderChatToolTurn({
     deps,
     message,
     ...bound,
-    managed,
+    managed: selected.managed,
+    gitAvailable: selected.gitAvailable,
+    repository,
     source,
     correlationId: correlation,
   });

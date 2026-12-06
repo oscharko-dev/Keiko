@@ -8424,6 +8424,12 @@
               "required": false
             },
             {
+              "name": "gitClientOperationRefusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "healthDiagnosticsInvalidReason",
               "type": "string",
               "dataClass": "closed-enum",
@@ -24442,11 +24448,19 @@
       "lifecycleOperations": {
         "start": [],
         "state": ["folder.files.turn-selected"],
-        "end": ["folder.files.operation"],
+        "end": ["chat.git.read", "chat.git.write", "folder.files.operation"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "chat.git.read",
+          "mode": "correlation"
+        },
+        {
+          "op": "chat.git.write",
+          "mode": "correlation"
+        },
         {
           "op": "folder.files.operation",
           "mode": "correlation"
@@ -24457,9 +24471,128 @@
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["folder.files.operation", "folder.files.turn-selected"],
+      "resourceSignals": [
+        "chat.git.read",
+        "chat.git.write",
+        "folder.files.operation",
+        "folder.files.turn-selected"
+      ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "chat.git.read",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "byteCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "refusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "view",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.git.read.observed"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.git.write",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "kernelReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "operation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "pathCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.git.write.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "folder.files.operation",
           "owner": "keiko-server",
@@ -36459,6 +36592,12 @@
               "required": false
             },
             {
+              "name": "mergeConfirmation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "phaseReached",
               "type": "string",
               "dataClass": "closed-enum",
@@ -40487,22 +40626,42 @@
       "failureClass": "github-connection-custody",
       "requirementContract": "github-connection-custody",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["end"],
+      "lifecycleTransitions": ["end", "failure"],
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["github.connection.activity"],
-        "failure": [],
+        "end": ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
+        "failure": ["github.fetch.stage-failed", "github.observation.refused"],
         "loss": []
       },
       "causalEdges": [
         {
           "op": "github.connection.activity",
           "mode": "correlation"
+        },
+        {
+          "op": "github.fetch.stage-failed",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.observation.refused",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.push.preflight",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.sync.preflight",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["github.connection.activity"],
+      "resourceSignals": [
+        "github.connection.activity",
+        "github.push.preflight",
+        "github.sync.preflight"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -40518,6 +40677,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "channelError",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "outcome",
@@ -40544,6 +40709,114 @@
             "causeChain": false
           },
           "proofIds": ["github.connection.activity.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.fetch.stage-failed",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.fetch.stage-failed.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.observation.refused",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "operation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.observation.refused.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.push.preflight",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "bindingOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.push.preflight.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.sync.preflight",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "bindingOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "negotiation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.sync.preflight.body-free"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -42128,6 +42401,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "timedOut",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],

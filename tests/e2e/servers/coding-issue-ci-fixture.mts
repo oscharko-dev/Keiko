@@ -5,12 +5,10 @@ import {
   type GitCiProviderReader,
   type GitCiFactsResult,
 } from "../../../packages/keiko-tools/src/git-ci-facts.js";
-import {
-  buildGitCiReadArgv,
-  GIT_CI_READ_KINDS,
-  type GitCiReadKind,
-  type GitCiReadTarget,
-} from "../../../packages/keiko-tools/src/git-ci-read-argv.js";
+import type {
+  GitCiReadKind,
+  GitCiReadTarget,
+} from "../../../packages/keiko-tools/src/git-ci-read-operation.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { ciProviderPath, type CiProviderState } from "../support/coding-issue-ci.js";
 import { deliveryProviderState, DELIVERY_REPOSITORY } from "../support/coding-issue-delivery.js";
@@ -122,13 +120,17 @@ export function createCiFixtureReader(stateDir: string): GitCiProviderReader {
       const payloads = values(pr, state);
       return readGitCiFacts({
         target,
-        run: (argv): Promise<CommandResult> => {
-          const kind = GIT_CI_READ_KINDS.find(
-            (candidate) =>
-              JSON.stringify(buildGitCiReadArgv(candidate, target, 1)) === JSON.stringify(argv),
-          );
-          if (kind === undefined)
+        run: (operation): Promise<CommandResult> => {
+          if (
+            operation.kind !== "ci" ||
+            operation.repository !== target.ownerAndRepo ||
+            operation.pull !== target.prExternalId ||
+            operation.branch !== target.baseBranchName ||
+            operation.head !== target.headSha ||
+            operation.page !== 1
+          )
             return Promise.resolve(response(null, 73, "fixture-target-denied"));
+          const kind = operation.view;
           if (kind === "branch-protection" && state.mode === "visibility-unknown")
             return Promise.resolve(response(null, 1, "gh: Not Found (HTTP 404)"));
           return Promise.resolve(response(payloads[kind]));

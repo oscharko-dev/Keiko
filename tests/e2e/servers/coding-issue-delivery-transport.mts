@@ -5,14 +5,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
-import { buildPrBodyReadArgv } from "../../../packages/keiko-tools/src/git-pr-body.js";
-import { GIT_PR_IDENTITY_JQ } from "../../../packages/keiko-tools/src/git-pr-gateway.js";
-import { buildGitJourneyReadArgv } from "../../../packages/keiko-tools/src/git-journey-read-argv.js";
-import {
-  buildGitCiReadArgv,
-  GIT_CI_READ_KINDS,
-  type GitCiReadKind,
-} from "../../../packages/keiko-tools/src/git-ci-read-argv.js";
 import {
   DELIVERY_REPOSITORY,
   DELIVERY_URL,
@@ -64,7 +56,7 @@ export function writeState(stateDir: string, state: DeliveryProviderState): void
     rmSync(temporary, { force: true });
   }
 }
-function deny(stateDir: string, reason: string): never {
+export function denyDeliveryTransport(stateDir: string, reason: string): never {
   const state = readState(stateDir);
   writeState(stateDir, {
     ...state,
@@ -96,7 +88,7 @@ export function installDeliveryTransport(
   mkdirSync(join(stateDir, "provider-home"), { recursive: true });
   const ciFacts = options.ciFacts === true ? { ciFacts: true } : {};
   for (const tool of ["git", "gh"] as const) {
-    const invocation = `import { runDeliveryTransport } from ${JSON.stringify(import.meta.url)};\nrunDeliveryTransport(${JSON.stringify({ stateDir, realGit, tool, ...ciFacts })});\n`;
+    const invocation = `import { runDeliveryTransport } from ${JSON.stringify(import.meta.url)};\nawait runDeliveryTransport(${JSON.stringify({ stateDir, realGit, tool, ...ciFacts })});\n`;
     writeFileSync(join(bin, tool), `#!${process.execPath}\n${invocation}`, { mode: 0o755 });
   }
   process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ""}`;
@@ -121,7 +113,7 @@ export function initializeDeliveryRemote(stateDir: string, realGit: string): voi
   });
 }
 
-interface Invocation {
+export interface DeliveryTransportInvocation {
   readonly stateDir: string;
   readonly realGit: string;
   readonly tool: "git" | "gh";
@@ -189,27 +181,29 @@ function recordLocalGitFailure(stateDir: string, command: string, status: number
   writeState(stateDir, { ...state, lastLocalGitFailure: { command, exitCode: status ?? 74 } });
 }
 
-function gitInvocation(input: Invocation, args: readonly string[]): void {
+function gitInvocation(input: DeliveryTransportInvocation, args: readonly string[]): void {
   const index = gitCommandIndex(args);
   const command = args.includes("--version") ? "version" : (args[index] ?? "");
   if (command === "push") {
     push(input, args, index);
     return;
   }
-  if (!LOCAL_GIT.has(command)) deny(input.stateDir, "git-command");
-  if (isDeniedRemoteInvocation(command, args, index)) deny(input.stateDir, "git-remote-subcommand");
+  if (!LOCAL_GIT.has(command)) denyDeliveryTransport(input.stateDir, "git-command");
+  if (isDeniedRemoteInvocation(command, args, index))
+    denyDeliveryTransport(input.stateDir, "git-remote-subcommand");
   const result = spawnSync(input.realGit, [...args], { stdio: "inherit", timeout: 30_000 });
   if (result.status !== 0) recordLocalGitFailure(input.stateDir, command, result.status);
   process.exit(result.status ?? 74);
 }
 
-function push(input: Invocation, args: readonly string[], index: number): void {
+function push(input: DeliveryTransportInvocation, args: readonly string[], index: number): void {
   const state = readState(input.stateDir);
   const remote = args[index + 1];
   const spec = args[index + 2] ?? "";
   const match = /^([a-f0-9]{40}):refs\/heads\/(.+)$/u.exec(spec);
   if (remote !== DELIVERY_URL || args.length !== index + 3 || match?.[2] !== state.headRef)
-    deny(input.stateDir, "push-target");
+    denyDeliveryTransport(input.stateDir, "push-target");
+  const evidence = pushEvidence(input, args, state.headRef, match[1] ?? "");
   const result = spawnSync(
     input.realGit,
     [...args.slice(0, index + 1), deliveryRemote(input.stateDir), spec],
@@ -222,7 +216,7 @@ function push(input: Invocation, args: readonly string[], index: number): void {
     pullRequests: state.pullRequests.map((pr) =>
       pr.headRef === state.headRef ? { ...pr, headSha: match[1] ?? "" } : pr,
     ),
-    lastPush: pushEvidence(input, args, state.headRef, match[1] ?? ""),
+    lastPush: evidence,
   });
   if (state.mode === "push-response-loss") {
     process.stderr.write("remote connection failed\n");
@@ -231,7 +225,7 @@ function push(input: Invocation, args: readonly string[], index: number): void {
   process.exit(0);
 }
 
-function privateViewMatches(input: Invocation, sha: string): boolean {
+function privateViewMatches(input: DeliveryTransportInvocation, sha: string): boolean {
   const dir = process.env.GIT_DIR;
   if (dir === undefined || process.env.GIT_CONFIG_COUNT !== "0") return false;
   const result = spawnSync(input.realGit, ["rev-parse", "HEAD"], {
@@ -252,8 +246,29 @@ function outside(root: string, child: string): boolean {
   return path === ".." || path.startsWith("../") || isAbsolute(path);
 }
 
+function pinnedCredentialHost(
+  input: DeliveryTransportInvocation,
+  args: readonly string[],
+  ref: string,
+): boolean {
+  const target = new URL(DELIVERY_URL);
+  const index = gitCommandIndex(args);
+  const config = args.slice(0, index);
+  if (!config.includes("credential.useHttpPath=true"))
+    return config.some((arg) => arg.startsWith(`credential.${target.origin}.helper=`));
+  const result = spawnSync(input.realGit, [...config, "credential", "fill"], {
+    input: `protocol=${target.protocol.slice(0, -1)}\nhost=${target.host}\npath=${target.pathname.slice(1)}\n\n`,
+    stdio: ["pipe", "pipe", "pipe", 3],
+    encoding: "utf8",
+    timeout: 1_000,
+  });
+  if (result.status !== 0 || !/^username=x-access-token$/mu.test(result.stdout))
+    denyDeliveryTransport(input.stateDir, "push-credential");
+  return readState(input.stateDir).headRef === ref;
+}
+
 function pushEvidence(
-  input: Invocation,
+  input: DeliveryTransportInvocation,
   args: readonly string[],
   ref: string,
   sha: string,
@@ -262,16 +277,18 @@ function pushEvidence(
     sha,
     ref,
     privateView: privateViewMatches(input, sha),
-    pinnedCredentialHost: args.some((arg) =>
-      arg.startsWith("credential.https://github.com.helper="),
-    ),
+    pinnedCredentialHost: pinnedCredentialHost(input, args, ref),
   };
 }
 
-function remoteSha(input: Invocation, ref: string): string | undefined {
+export function deliveryRemoteSha(
+  stateDir: string,
+  realGit: string,
+  ref: string,
+): string | undefined {
   const result = spawnSync(
-    input.realGit,
-    ["--git-dir", deliveryRemote(input.stateDir), "rev-parse", "--verify", `refs/heads/${ref}`],
+    realGit,
+    ["--git-dir", deliveryRemote(stateDir), "rev-parse", "--verify", `refs/heads/${ref}`],
     {
       encoding: "utf8",
       timeout: 30_000,
@@ -284,59 +301,9 @@ function remoteSha(input: Invocation, ref: string): string | undefined {
   );
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
-const REPOSITORY_DATABASE_ID = 4139;
-function providerOutput(value: unknown): never {
-  process.stdout.write(`${JSON.stringify(value)}\n`);
-  process.exit(0);
-}
-function notFound(): never {
-  process.stderr.write("HTTP 404: Not Found\n");
-  process.exit(1);
-}
-
-function fieldValue(args: readonly string[], key: string): string | undefined {
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] !== "-f" && args[index] !== "-F") continue;
-    const pair = args[index + 1] ?? "";
-    const separator = pair.indexOf("=");
-    if (separator !== -1 && pair.slice(0, separator) === key) return pair.slice(separator + 1);
-  }
-  return undefined;
-}
-
-function sameArgs(actual: readonly string[], expected: readonly string[]): boolean {
-  return (
-    actual.length === expected.length && actual.every((value, index) => value === expected[index])
-  );
-}
-
-function journeyRequest(
-  args: readonly string[],
-  state: DeliveryProviderState,
-): { readonly issueNumber: number; readonly pr: GitPullRequestIdentity } | undefined {
-  const issueNumber = Number(fieldValue(args, "issue"));
-  const prNumber = Number(fieldValue(args, "pr"));
-  const pr = state.pullRequests.find((candidate) => candidate.number === prNumber);
-  if (!Number.isSafeInteger(issueNumber) || pr === undefined) return undefined;
-  const expected = buildGitJourneyReadArgv(
-    {
-      repository: DELIVERY_REPOSITORY,
-      prNumber,
-      prNodeId: pr.externalId,
-      issueNumber,
-      issueIdDigest: digest(`I_fixture_${String(issueNumber)}`),
-    },
-    undefined,
-  );
-  return sameArgs(args, expected) ? { issueNumber, pr } : undefined;
-}
-
-function answerJourneyQuery(request: {
-  readonly issueNumber: number;
-  readonly pr: GitPullRequestIdentity;
-}): never {
-  const { issueNumber, pr } = request;
-  providerOutput({
+export const REPOSITORY_DATABASE_ID = 4139;
+export function deliveryJourneyBody(issueNumber: number, pr: GitPullRequestIdentity): unknown {
+  return {
     data: {
       repository: {
         nameWithOwner: DELIVERY_REPOSITORY,
@@ -372,151 +339,18 @@ function answerJourneyQuery(request: {
         },
       },
     },
-  });
-}
-
-function answerJourneyQueryWhenMatched(
-  args: readonly string[],
-  state: DeliveryProviderState,
-): void {
-  const journey = journeyRequest(args, state);
-  if (journey !== undefined) answerJourneyQuery(journey);
-}
-
-// The bounded, read-only CI-facts reads (`readGitCiFacts`, git-ci-facts.ts) a confirmed draft PR's
-// journey refresh performs (`createProductionJourneyCiReader`), as does the handoff lane's
-// mark-ready route before its mutation. Only the exact argv the production builder produces for the
-// current pull request is recognised, and it is answered as an unprotected base with no required
-// checks and a clean merge state; every other shape still takes the strict path below. Unanswered,
-// each journey refresh was refused here as a `pull-projection` boundary rejection.
-function ciFactsAnswers(pr: GitPullRequestIdentity): Readonly<Record<GitCiReadKind, () => never>> {
-  return {
-    "pull-request": () =>
-      providerOutput({
-        identity: pr,
-        repositoryId: REPOSITORY_DATABASE_ID,
-        mergeable: true,
-        mergeState: "clean",
-        merged: false,
-      }),
-    branch: () => providerOutput({ name: pr.baseRef, protected: false, sha: pr.baseSha }),
-    "branch-protection": notFound,
-    "branch-rules": () => providerOutput([]),
-    "check-runs": () => providerOutput({ total: 0, values: [] }),
-    "commit-statuses": () => providerOutput([]),
-    "workflow-runs": () => providerOutput({ total: 0, values: [] }),
-    reviews: () => providerOutput([]),
   };
 }
 
-function answerCiFactsReadWhenMatched(
-  input: Invocation,
-  args: readonly string[],
-  state: DeliveryProviderState,
-): void {
-  const pr = state.pullRequests.find((candidate) => candidate.headRef === state.headRef);
-  if (input.ciFacts !== true || pr === undefined) return;
-  const target = {
-    ownerAndRepo: DELIVERY_REPOSITORY,
-    prExternalId: String(pr.number),
-    baseBranchName: pr.baseRef,
-    headSha: pr.headSha,
-  };
-  const kind = GIT_CI_READ_KINDS.find((candidate) =>
-    sameArgs(args, buildGitCiReadArgv(candidate, target, 1)),
-  );
-  if (kind !== undefined) ciFactsAnswers(pr)[kind]();
-}
-
-function ghInvocation(input: Invocation, args: readonly string[]): void {
-  const state = readState(input.stateDir);
-  answerJourneyQueryWhenMatched(args, state);
-  answerCiFactsReadWhenMatched(input, args, state);
-  const method = args[args.indexOf("--method") + 1];
-  const host = args[args.indexOf("--hostname") + 1];
-  const endpoint = args.find((arg) => arg.startsWith("/repos/")) ?? "";
-  if (
-    args[0] !== "api" ||
-    host !== "github.com" ||
-    !endpoint.startsWith(`/repos/${DELIVERY_REPOSITORY}/`)
-  )
-    deny(input.stateDir, "gh-target");
-  if (method === "POST" && endpoint === `/repos/${DELIVERY_REPOSITORY}/pulls`) {
-    createPullRequest(input, args, state);
-    return;
-  }
-  if (method !== "GET") deny(input.stateDir, "gh-method");
-  if (state.mode === "read-failure") {
-    process.stderr.write("HTTP 503: Service Unavailable\n");
-    process.exit(1);
-  }
-  readProvider(input, endpoint, state, args.at(-1) ?? "");
-}
-
-function readProvider(
-  input: Invocation,
-  endpoint: string,
-  state: DeliveryProviderState,
-  projection: string,
-): void {
-  const prefix = `/repos/${DELIVERY_REPOSITORY}`;
-  if (endpoint.startsWith(`${prefix}/git/ref/heads/`)) {
-    readBranch(input, endpoint, state, projection);
-    return;
-  }
-  const url = new URL(endpoint, "https://github.com");
-  if (url.pathname === `${prefix}/pulls`) {
-    if (
-      url.searchParams.get("head") !== `fixture:${state.headRef}` ||
-      projection !== `[.[] | ${GIT_PR_IDENTITY_JQ}]`
-    )
-      deny(input.stateDir, "pull-list-query");
-    providerOutput(state.pullRequests.filter((pr) => pr.headRef === state.headRef));
-  }
-  const pr = state.pullRequests.find(
-    (candidate) => endpoint === `${prefix}/pulls/${String(candidate.number)}`,
-  );
-  if (pr === undefined) deny(input.stateDir, "pull-missing");
-  const bodyProjection = buildPrBodyReadArgv({
-    ownerAndRepo: DELIVERY_REPOSITORY,
-    prExternalId: String(pr.number),
-  }).at(-1);
-  if (projection === bodyProjection) {
-    const body = state.pullRequestBodies[String(pr.number)];
-    if (body === undefined) deny(input.stateDir, "pull-body-missing");
-    providerOutput({ identity: pr, ...body });
-  }
-  if (projection !== GIT_PR_IDENTITY_JQ) deny(input.stateDir, "pull-projection");
-  providerOutput(pr);
-}
-
-function readBranch(
-  input: Invocation,
-  endpoint: string,
-  state: DeliveryProviderState,
-  projection: string,
-): never {
-  const prefix = `/repos/${DELIVERY_REPOSITORY}`;
-  const ref = decodeURIComponent(endpoint.slice(`${prefix}/git/ref/heads/`.length));
-  if (
-    (ref !== "main" && ref !== state.headRef) ||
-    projection !== "{ref,sha:.object.sha,type:.object.type}"
-  )
-    deny(input.stateDir, "branch-query");
-  const sha = remoteSha(input, ref);
-  if (sha === undefined) notFound();
-  providerOutput({ ref: `refs/heads/${ref}`, sha, type: "commit" });
-}
-
-function createPullRequest(
-  input: Invocation,
-  args: readonly string[],
-  state: DeliveryProviderState,
-): void {
-  const fields = createFields(input, args, state);
-  const headSha = remoteSha(input, state.headRef);
-  const baseSha = remoteSha(input, "main");
-  if (headSha === undefined || baseSha === undefined) notFound();
+export function recordDraftPullRequest(
+  stateDir: string,
+  realGit: string,
+  fields: { readonly title: string; readonly body: string },
+): GitPullRequestIdentity | undefined {
+  const state = readState(stateDir);
+  const headSha = deliveryRemoteSha(stateDir, realGit, state.headRef);
+  const baseSha = deliveryRemoteSha(stateDir, realGit, "main");
+  if (headSha === undefined || baseSha === undefined) return undefined;
   const number = state.creates + 1;
   const identity: GitPullRequestIdentity = {
     number,
@@ -531,67 +365,32 @@ function createPullRequest(
     state: "open",
     isDraft: true,
   };
-  writeState(input.stateDir, {
+  writeState(stateDir, {
     ...state,
     creates: number,
     pullRequests: [...state.pullRequests, identity],
     pullRequestBodies: {
       ...state.pullRequestBodies,
       [String(number)]: {
-        body: fields.get("body") ?? "",
+        body: fields.body,
         updatedAt: "2026-09-05T00:00:00.000Z",
       },
     },
-    lastTitleDigest: digest(fields.get("title") ?? ""),
-    lastBodyDigest: digest(fields.get("body") ?? ""),
+    lastTitleDigest: digest(fields.title),
+    lastBodyDigest: digest(fields.body),
   });
-  if (state.mode === "create-response-loss") {
-    process.stderr.write("HTTP 503: Service Unavailable\n");
-    process.exit(1);
-  }
-  providerOutput(identity);
+  return identity;
 }
-function createFields(
-  input: Invocation,
-  args: readonly string[],
-  state: DeliveryProviderState,
-): ReadonlyMap<string, string> {
-  const fields = new Map<string, string>();
-  for (let i = 0; i < args.length; i += 1) {
-    if (!new Set(["-f", "-F"]).has(args[i] ?? "")) continue;
-    const value = args[i + 1] ?? "";
-    const key = value.slice(0, value.indexOf("="));
-    if (fields.has(key)) deny(input.stateDir, "duplicate-create-field");
-    fields.set(key, value.slice(key.length + 1));
-  }
-  assertCreateFields(input, args, state, fields);
-  return fields;
-}
-
-function assertCreateFields(
-  input: Invocation,
-  args: readonly string[],
-  state: DeliveryProviderState,
-  fields: ReadonlyMap<string, string>,
-): void {
-  const keys = ["head", "base", "draft", "title", "body"];
-  if (!keys.every((key) => fields.has(key))) deny(input.stateDir, "missing-create-field");
-  if (
-    fields.size !== 5 ||
-    fields.get("head") !== state.headRef ||
-    fields.get("base") !== "main" ||
-    fields.get("draft") !== "true" ||
-    args.at(-1) !== GIT_PR_IDENTITY_JQ
-  )
-    deny(input.stateDir, "create-fields");
-}
-
-function digest(value: string): string {
+export function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-export function runDeliveryTransport(input: Invocation): void {
+export async function runDeliveryTransport(input: DeliveryTransportInvocation): Promise<void> {
   const args = process.argv.slice(2);
-  if (input.tool === "git") gitInvocation(input, args);
-  else ghInvocation(input, args);
+  if (input.tool === "git") {
+    gitInvocation(input, args);
+    return;
+  }
+  const { runLegacyGitHubCli } = await import("./coding-issue-delivery-cli-regression.mjs");
+  runLegacyGitHubCli(input, args);
 }

@@ -1,0 +1,492 @@
+import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
+import {
+  CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS,
+  CHAT_GIT_WRITE_OPERATIONS,
+  isChatGitWriteOperation,
+  type ChatGitWriteOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
+import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
+import type {
+  CatalogJsonObject,
+  ToolDescriptor,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type {
+  ManagedMcpTool,
+  ManagedMcpToolResult,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+  type ActivityLogErrorKind,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
+import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
+import {
+  compileExternalCatalogSchema,
+  createToolDescriptor,
+  createToolRef,
+} from "@oscharko-dev/keiko-tool-catalog";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import type { ConnectedFolderToolContext } from "../connectedFolderTool.js";
+import { CONNECTED_FOLDER_GIT_WRITE_TOOL } from "../connectedFolderToolName.js";
+import { connectedRepositoryChatAuthority } from "../connected-folder-chat-authority.js";
+import type { UiHandlerDeps } from "../deps.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { optionsWithDefaults, resolveConnectedGitRepository } from "../gitRoutes.js";
+import { processServerLogSink } from "../process-log-sink.js";
+import { approveChatGitWrite, type WaitForChatGitApproval } from "./chatGitWriteApproval.js";
+import {
+  isChatGitWriteRefusal,
+  planChatGitWrite,
+  type ChatGitWriteContext,
+  type ChatGitWriteResult,
+} from "./chatGitWritePlans.js";
+import { resolveProjectWorkspace } from "./execution.js";
+
+export interface ChatGitWriteSession {
+  readonly chatId: string;
+  readonly authority: EditorAgentGovernedAuthorityReference;
+  readonly wait: WaitForChatGitApproval;
+}
+
+const LOG = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "chat.git.write",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "gitDelivery/chatGitWrite.result",
+  fields: {
+    operation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "git.stage",
+        "git.unstage",
+        "git.commit",
+        "git.branch-create",
+        "git.branch-switch",
+        "git.fetch",
+        "git.pull",
+        "git.push",
+        "git.init",
+        "invalid",
+      ],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["completed", "refused", "blocked", "approval-refused", "failed"],
+    },
+    pathCount: { type: "integer", dataClass: "count", required: true },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+    // Why a write did not complete, or how a sync completed, from the Chat, plan, sync and
+    // initialization owners' closed vocabularies; anything outside them is recorded as `other`.
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "invalid-arguments",
+        "turn-aborted",
+        "folder-unavailable",
+        "repository-unavailable",
+        "authority-unavailable",
+        "session-unavailable",
+        "internal",
+        "message-policy",
+        "nothing-staged",
+        "unresolved-conflict-markers",
+        "unborn-head",
+        "detached-head",
+        "branch-exists",
+        "no-remote",
+        "already-initialized",
+        "changed-since-review",
+        "succeeded",
+        "up-to-date",
+        "no-upstream",
+        "dirty-worktree",
+        "not-fast-forward",
+        "authority-denied",
+        "auth-failed",
+        "github-connection-required",
+        "untrusted-host-key",
+        "remote-unavailable",
+        "timeout",
+        "output-truncated",
+        "git-missing",
+        "unsafe-repository",
+        "git-error",
+        "unavailable",
+        "invalid-request",
+        "not-authorized",
+        "timed-out",
+        "execution-failed",
+        "other",
+      ],
+    },
+    // The Git Delivery kernel's closed reason: policy block, preflight finding, execution error or
+    // lifecycle category.
+    kernelReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "approval-expired",
+        "approvals-missing",
+        "approver-not-authorized",
+        "branch-protection",
+        "checks-failing",
+        "conflicts",
+        "head-hash-mismatch",
+        "merge-queue-position",
+        "no-applicable-rule",
+        "policy-pack-blocked",
+        "protected-branch",
+        "provider-capability-absent",
+        "provider-policy",
+        "risk-class-ceiling",
+        "branch-already-exists",
+        "base-branch-missing",
+        "switch-target-missing",
+        "no-changes-to-stage",
+        "nothing-staged-to-unstage",
+        "nothing-staged-to-commit",
+        "untracked-files-impacted",
+        "no-upstream-configured",
+        "nothing-to-push",
+        "non-fast-forward",
+        "remote-alias-missing",
+        "remote-unreachable",
+        "operation-in-progress",
+        "no-operation-to-abort",
+        "recovery-target-unset",
+        "dirty-worktree-impacts-recovery",
+        "verified-commit-drifted",
+        "source-branch-not-checked-out",
+        "provider-rejected",
+        "network-failure",
+        "conflict",
+        "precondition-failed",
+        "signature-failed",
+        "internal-error",
+        "approval-required",
+        "preflight-block",
+        "execution-failure",
+        "provider-failure",
+        "recovery-required",
+      ],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  analyzerProjection: "timeline",
+  failureClasses: ["connected-folder-tool"],
+  proofIds: ["chat.git.write.body-free"],
+  releaseImpact: "minor",
+});
+
+type Outcome = (typeof LOG.fields.outcome.values)[number];
+type Reason = (typeof LOG.fields.reason.values)[number];
+type RefusalCause = Extract<
+  Reason,
+  | "invalid-arguments"
+  | "turn-aborted"
+  | "folder-unavailable"
+  | "repository-unavailable"
+  | "authority-unavailable"
+  | "session-unavailable"
+>;
+
+const ERROR_KIND = {
+  refused: "invalid-request",
+  blocked: "conflict",
+  "approval-refused": "authority-denied",
+  failed: "unknown",
+} as const satisfies Readonly<Record<Exclude<Outcome, "completed">, ActivityLogErrorKind>>;
+
+const REFUSAL_ERROR_KIND = {
+  "invalid-arguments": "invalid-request",
+  "turn-aborted": "cancelled",
+  "folder-unavailable": "unavailable",
+  "repository-unavailable": "unavailable",
+  "authority-unavailable": "authority-denied",
+  "session-unavailable": "authority-denied",
+} as const satisfies Readonly<Record<RefusalCause, ActivityLogErrorKind>>;
+
+type KernelReason = (typeof LOG.fields.kernelReason.values)[number];
+const REASONS: ReadonlySet<string> = new Set(LOG.fields.reason.values);
+const KERNEL_REASONS: ReadonlySet<string> = new Set(LOG.fields.kernelReason.values);
+
+interface ClosedReason {
+  readonly reason?: Reason;
+  readonly kernelReason?: KernelReason;
+}
+
+function closedReason(value: string | undefined): ClosedReason {
+  if (value === undefined) return {};
+  if (REASONS.has(value)) return { reason: value as Reason };
+  if (KERNEL_REASONS.has(value)) return { kernelReason: value as KernelReason };
+  return { reason: "other" };
+}
+
+function errorKind(
+  outcome: Exclude<Outcome, "completed">,
+  reason: Reason | undefined,
+): ActivityLogErrorKind {
+  if (outcome === "refused" && reason !== undefined && reason in REFUSAL_ERROR_KIND)
+    return REFUSAL_ERROR_KIND[reason as RefusalCause];
+  if (outcome === "failed" && reason === "internal") return "internal";
+  return ERROR_KIND[outcome];
+}
+
+interface WriteAttempt {
+  readonly deps: UiHandlerDeps;
+  readonly context: ConnectedFolderToolContext;
+  readonly operation: ChatGitWriteOperation | "invalid";
+  readonly startedAt: number;
+}
+
+const MAX_REASON_CHARS = 64;
+
+function result(
+  { deps, context, operation, startedAt }: WriteAttempt,
+  outcome: Outcome,
+  detail: { readonly pathCount?: number; readonly reason?: string | undefined } = {},
+): ManagedMcpToolResult {
+  const pathCount = detail.pathCount ?? 0;
+  const closed = closedReason(detail.reason);
+  const reason = closed.reason ?? closed.kernelReason;
+  const durationMs = Math.round(performance.now() - startedAt);
+  (deps.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      LOG,
+      {
+        correlationId: context.correlationId,
+        ...(outcome === "completed"
+          ? {}
+          : { level: "warn", errorKind: errorKind(outcome, closed.reason) }),
+      },
+      { operation, outcome, pathCount, durationMs, ...closed },
+    ),
+  );
+  const data = { operation, outcome, pathCount, ...(reason === undefined ? {} : { reason }) };
+  return outcome === "completed" ? { data } : { data, isError: true };
+}
+
+/** Every write but initialization needs the connected folder to be its repository's own root. */
+async function connectedRepositoryRoot(
+  deps: UiHandlerDeps,
+  root: string,
+  context: ConnectedFolderToolContext,
+): Promise<boolean> {
+  const options = optionsWithDefaults(
+    { ...deps.gitRouteOptions, abortSignal: context.signal },
+    context.correlationId,
+  );
+  const repository = await resolveConnectedGitRepository(
+    root,
+    context.correlationId,
+    deps,
+    options,
+  );
+  return !("available" in repository);
+}
+
+interface BoundWrite {
+  readonly plan: ChatGitWriteContext;
+  readonly envelope: Extract<
+    ReturnType<typeof connectedRepositoryChatAuthority.resolve>,
+    { readonly ok: true }
+  >["envelope"];
+}
+
+/** The repository and authority the write runs on, re-read now, or why it cannot run. */
+async function writeContext(
+  attempt: WriteAttempt & { readonly operation: ChatGitWriteOperation },
+  session: ChatGitWriteSession,
+): Promise<BoundWrite | RefusalCause> {
+  const { deps, context } = attempt;
+  const { connectedFolder, correlationId, signal } = context;
+  const current = (): boolean => !signal.aborted && context.beforeEffect();
+  if (!current()) return "turn-aborted";
+  if (connectedFolder === undefined || connectedFolder.scope.relativePaths.length > 0)
+    return "folder-unavailable";
+  const root = connectedFolder.scope.workspace.selectedRoot;
+  if (attempt.operation !== "git.init" && !(await connectedRepositoryRoot(deps, root, context)))
+    return "repository-unavailable";
+  const resolved = connectedRepositoryChatAuthority.resolve(
+    deps,
+    session.chatId,
+    session.authority,
+    new Date().toISOString(),
+    correlationId,
+  );
+  const workspace = resolveProjectWorkspace(deps, root);
+  if (!resolved.ok) return "authority-unavailable";
+  if (workspace === undefined) return "repository-unavailable";
+  const { envelope } = resolved;
+  return {
+    envelope,
+    plan: {
+      deps,
+      workspace,
+      fs: connectedFolder.fs ?? nodeWorkspaceFs,
+      signal,
+      correlationId,
+      current,
+      run: { runId: envelope.runId, envelopeDigest: session.authority.envelopeDigest },
+    },
+  };
+}
+
+function finished(
+  attempt: WriteAttempt,
+  outcome: ChatGitWriteResult,
+  pathCount: number,
+): ManagedMcpToolResult {
+  return result(attempt, outcome.outcome, { pathCount, reason: outcome.reason });
+}
+
+async function applyWrite(
+  attempt: WriteAttempt & { readonly operation: ChatGitWriteOperation },
+  session: ChatGitWriteSession,
+  args: CatalogJsonObject,
+): Promise<ManagedMcpToolResult> {
+  const { deps, context, operation } = attempt;
+  if (context.actionId === undefined)
+    return result(attempt, "refused", { reason: "session-unavailable" });
+  const bound = await writeContext(attempt, session);
+  if (typeof bound === "string") return result(attempt, "refused", { reason: bound });
+  const planned = await planChatGitWrite(bound.plan, operation, args);
+  if (isChatGitWriteRefusal(planned))
+    return planned.refused === "invalid"
+      ? result(attempt, "refused", { reason: "invalid-arguments" })
+      : result(attempt, "blocked", { reason: planned.reason });
+  const { pathCount } = planned.preview;
+  const decision = await approveChatGitWrite({
+    deps,
+    envelope: bound.envelope,
+    authority: session.authority,
+    bindings: planned.bindings,
+    preview: planned.preview,
+    argumentsDigest: sha256Hex(canonicalise(args)),
+    invocationId: context.actionId,
+    correlationId: context.correlationId,
+    current: bound.plan.current,
+    signal: context.signal,
+    wait: session.wait,
+  });
+  if (decision?.current() !== true) return result(attempt, "approval-refused", { pathCount });
+  return finished(attempt, await planned.run(decision), pathCount);
+}
+
+async function execute(
+  deps: UiHandlerDeps,
+  args: CatalogJsonObject,
+  context: ConnectedFolderToolContext,
+): Promise<ManagedMcpToolResult> {
+  const startedAt = performance.now();
+  const operation = args.operation;
+  if (!isChatGitWriteOperation(operation))
+    return result({ deps, context, operation: "invalid", startedAt }, "refused", {
+      reason: "invalid-arguments",
+    });
+  const attempt = { deps, context, operation, startedAt };
+  const session = context.gitWrite;
+  if (session === undefined) return result(attempt, "refused", { reason: "session-unavailable" });
+  try {
+    return await applyWrite(attempt, session, args);
+  } catch (error) {
+    if (context.signal.aborted) return result(attempt, "refused", { reason: "turn-aborted" });
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: context.correlationId,
+        operation: "chat.git.write",
+        source: "chat-git-write",
+        error,
+        redact: () => "server-operation-failed",
+      }),
+    );
+    return result(attempt, "failed", { reason: "internal" });
+  }
+}
+
+const DESCRIPTION = [
+  "Change the registered repository connected to this Chat, on any Git remote.",
+  "git.stage and git.unstage take exact relative `paths` or `all`; unstaging keeps worktree changes.",
+  "git.commit commits the staged changes with `message`.",
+  "git.branch-create creates `branch` at the current commit and switches to it; git.branch-switch switches to `branch`.",
+  "git.fetch and git.pull take an optional `remote`; pull only fast-forwards the current branch.",
+  "git.push pushes the current commit of the current branch to an optional `remote` without force and tracks it when it had no upstream.",
+  "git.init initializes the connected folder with branch main.",
+  "The Chat's access mode decides whether the person approves first; commit and push always ask.",
+].join(" ");
+
+let descriptor: ToolDescriptor | undefined;
+function writeDescriptor(): ToolDescriptor {
+  descriptor ??= createToolDescriptor({
+    toolRef: createToolRef("keiko.git.write", 1),
+    description: DESCRIPTION,
+    inputSchema: compileExternalCatalogSchema(
+      object(
+        {
+          operation: { type: "string", enum: [...CHAT_GIT_WRITE_OPERATIONS] },
+          paths: {
+            type: "array",
+            items: text(1024),
+            minItems: 1,
+            maxItems: CODING_RUNTIME_GIT_MAX_STAGE_PATHS,
+          },
+          all: { type: "boolean" },
+          message: text(CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS),
+          branch: text(255),
+          remote: text(100),
+        },
+        ["operation"],
+      ),
+    ),
+    resultSchema: compileExternalCatalogSchema(
+      object(
+        {
+          operation: text(24),
+          outcome: text(32),
+          pathCount: { type: "integer", minimum: 0 },
+          reason: text(MAX_REASON_CHARS),
+        },
+        ["operation", "outcome", "pathCount"],
+      ),
+    ),
+    effects: ["connector-access"],
+    actionMapping: [{ action: CONNECTED_FOLDER_GIT_WRITE_TOOL, effects: ["connector-access"] }],
+    policyReferences: ["adr-0098.d2", "adr-0129.d3", "adr-0138.d2"],
+    handlerRequirement: { id: CONNECTED_FOLDER_GIT_WRITE_TOOL, contractVersion: 1 },
+    bounds: {
+      maxArgumentBytes: 16_384,
+      maxResultBytes: 1_024,
+      maxResultCount: 1,
+      maxDurationMs: GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS,
+    },
+    idempotency: "server-key-required",
+    cancellation: "before-effect",
+  });
+  return descriptor;
+}
+
+export function createChatGitWriteTool<Context extends ConnectedFolderToolContext>(
+  deps: UiHandlerDeps,
+): ManagedMcpTool<Context> {
+  return {
+    name: CONNECTED_FOLDER_GIT_WRITE_TOOL,
+    title: "Change the connected repository",
+    risk: "write",
+    annotations: { openWorldHint: true, idempotentHint: false },
+    descriptor: writeDescriptor(),
+    execute: (args, context): Promise<ManagedMcpToolResult> => execute(deps, args, context),
+  };
+}

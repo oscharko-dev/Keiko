@@ -88,9 +88,10 @@ export interface SpawnOptions {
   // every POSIX spawn and the network:"none" sandbox-wrapper branch — so it never widens what a
   // plain shell:false spawn already does.
   readonly windowsVerbatimArguments?: boolean | undefined;
-  // Set only for a `windows-appcontainer` step (#4496): descriptors 3 and 4 carry the supervisor's
-  // launch frames and its answers. Absent on every other spawn.
-  readonly stdio?: ["pipe", "pipe", "pipe", "pipe", "pipe"] | undefined;
+  // Descriptor 3 carries the private Git credential exchange for a governed HTTPS push.
+  // For a Windows AppContainer step (#4496), descriptors 3 and 4 carry launch frames and answers.
+  readonly stdio?:
+    ["pipe", "pipe", "pipe", "pipe"] | ["pipe", "pipe", "pipe", "pipe", "pipe"] | undefined;
 }
 
 export type SpawnFn = (

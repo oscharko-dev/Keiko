@@ -1367,6 +1367,33 @@ describe("POST /api/diagnostics/client", () => {
     });
   });
 
+  // #4616: the closed refusal of a failed repository addition reaches the failure line, never the
+  // address, the path or the server's sentence.
+  it("preserves the closed refusal of a failed repository addition", async () => {
+    const sink = captureServerLog();
+    const body = JSON.stringify({
+      message: "git-client: add-repository repository-clone failed",
+      clientTs: CLIENT_TS,
+      correlationId: "ui_repo-refusal-0001",
+      errorKind: "conflict",
+      kind: "other",
+      gitClientOperation: {
+        operation: "repository-clone",
+        outcome: "failed",
+        refusal: "destination-exists",
+      },
+    });
+
+    expect(await handleClientDiagnosticIngest(context(body))).toEqual({ status: 204, body: null });
+    expect(clientDiagnosticLine(sink)).toMatchObject({
+      op: "client.diagnostic",
+      correlationId: "ui_repo-refusal-0001",
+      gitClientOperation: "repository-clone",
+      gitClientOperationOutcome: "failed",
+      gitClientOperationRefusal: "destination-exists",
+    });
+  });
+
   // The contracts guard already refuses a reason on any other outcome (diagnostics.test.ts); this
   // pins the same fail-closed behaviour through the real route, never silently dropping the reason.
   it("rejects a reason attached to a recovered retry, fail-closed", async () => {

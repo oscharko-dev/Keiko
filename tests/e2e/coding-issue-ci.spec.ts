@@ -117,7 +117,9 @@ test("#3388 @coding-issue-ci incomplete visibility and wrong PR or head never be
   await startCiDraft(page, 43);
   const unknown = await observe(page, "unknown");
   expect(unknown.complete).toBe(false);
-  await expect(page.getByText("CI readiness unknown", { exact: true })).toBeVisible();
+  const unknownStatus = page.getByText("CI readiness unknown", { exact: true });
+  await expect(page.getByTestId("cwb-ci-state").and(unknownStatus)).toBeVisible();
+  await expect(page.getByTestId("cwb-journey-ci").and(unknownStatus)).toBeVisible();
   for (const rejected of ["wrong-pr", "wrong-head"] as const) {
     mode(rejected);
     const changed = await observe(page, "pending");

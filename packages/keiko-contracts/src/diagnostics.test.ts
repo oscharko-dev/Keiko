@@ -1,8 +1,10 @@
 import { MAX_RECURSIVE_TEXT_FILE_BYTES } from "./workspace-contract-primitives.js";
 import { MAX_SUPPORT_REPORT_BYTES } from "./support-report.js";
 import { describe, expect, it } from "vitest";
+import { ACTIVITY_LOG_OPERATION_REGISTRY } from "./activity-log-operations.generated.js";
 
 import {
+  CLIENT_GIT_CLIENT_ADDITION_REFUSALS,
   ACTIVITY_LOG_READINESS_REASONS,
   isClientDiagnosticFrame,
   isPersistedClientDiagnosticFrame,
@@ -429,6 +431,58 @@ describe("isClientDiagnosticIngestRequest", () => {
         isClientDiagnosticIngestRequest({ ...validRequest(), gitClientOperation: invalid }),
       ).toBe(false);
     }
+  });
+
+  // #4616: a failed repository addition names the closed refusal the person read, and nothing else
+  // may carry one, so a refusal can never decorate a start, a success, a discard or a read.
+  it("accepts a closed refusal only on a failed repository addition", () => {
+    for (const [operation, refusal] of [
+      ["repository-clone", "destination-exists"],
+      ["repository-clone", "repository-url-invalid"],
+      ["repository-register", "folder-denied"],
+      ["repository-clone", "other"],
+      ["repository-register", "other"],
+    ]) {
+      expect(
+        isClientDiagnosticIngestRequest({
+          ...validRequest(),
+          correlationId: "ui_repo-0001",
+          gitClientOperation: { operation, outcome: "failed", refusal },
+        }),
+      ).toBe(true);
+    }
+    for (const invalid of [
+      { operation: "repository-clone", outcome: "started", refusal: "destination-exists" },
+      { operation: "repository-clone", outcome: "succeeded", refusal: "other" },
+      { operation: "repository-clone", outcome: "discarded-failed", refusal: "other" },
+      { operation: "status-read", outcome: "retry-failed", refusal: "other" },
+      { operation: "repository-clone", outcome: "failed", refusal: "not-a-refusal" },
+      { operation: "repository-clone", outcome: "failed", refusal: 7 },
+      { operation: "repository-clone", outcome: "failed", refusal: null },
+      { operation: "repository-clone", outcome: "failed", refusal: "folder-denied" },
+      { operation: "repository-register", outcome: "failed", refusal: "destination-exists" },
+      { operation: "repository-register", outcome: "failed", refusal: "repository-url-invalid" },
+    ]) {
+      expect(
+        isClientDiagnosticIngestRequest({
+          ...validRequest(),
+          correlationId: "ui_repo-0001",
+          gitClientOperation: invalid,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  // The server's literal registration must list exactly the refusals this contract admits, or a
+  // value the browser may send would be refused by the log writer.
+  it("registers exactly the contract's addition refusals on client.diagnostic", () => {
+    const registration = ACTIVITY_LOG_OPERATION_REGISTRY.find(
+      (entry) => entry.op === "client.diagnostic",
+    );
+    const field = (
+      registration?.fields as Readonly<Record<string, { readonly values?: readonly string[] }>>
+    ).gitClientOperationRefusal;
+    expect(field?.values).toEqual([...CLIENT_GIT_CLIENT_ADDITION_REFUSALS]);
   });
 
   // PR #3625 review (KeikoSelect.tsx finding): an open menu consumes Escape wherever focus sits, and

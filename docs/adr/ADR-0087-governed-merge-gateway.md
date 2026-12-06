@@ -82,17 +82,52 @@ We will introduce a new contracts leaf, a dedicated merge gateway and Node execu
 
 - `GitMergeCommand` — `{ kind: "merge", ownerAndRepo, prExternalId, baseBranchName, headBranchName, mergeStrategy: GitDeliveryMergeStrategyHint, deleteBranchAfterMerge, expectedHeadRefHash? }`. The branch names are structured operands the content-free `GitDeliveryMergeInputs` deliberately omits; they are needed for policy targeting (base) and the optional branch deletion (head). The optional `expectedHeadRefHash` is forwarded as the GitHub merge `sha` guard so the merge fails closed if the head advanced after readiness was read.
 - `GitMergeAdapter` — the narrow provider port with exactly two typed methods: `readMergeReadiness(req)` (a read of the provider's neutral merge-readiness facts) and `mergePullRequest(req)` (the merge execution). No generic `run(args)` escape hatch and no delete method on the port surface beyond what `mergePullRequest` performs internally as a guarded follow-up.
-- `GIT_MERGE_ALLOWED_SUBCOMMANDS = ["api"]` + `GIT_MERGE_COMMAND_RULES` — a dedicated `gh api` allowlist (deny `--input` / `--paginate`), structurally separate from the mutation, publish, and PR allowlists.
-- `buildMergeArgv(req)` — pure argv builder for `gh api --method PUT /repos/{owner}/{repo}/pulls/{number}/merge` with `merge_method` derived from the strategy (`squash`→`squash`, `rebase`→`rebase`, `merge-commit`→`merge`, `provider-default`→ omitted) and the optional `sha` guard. `buildMergeReadinessArgv(req)` reads the content-free PR merge facts; `buildDeleteMergedBranchArgv(req)` performs the guarded branch deletion. All builders validate operands (no NUL/control, no whitespace, no leading `-`, owner/repo and PR-number shapes).
-- `classifyGitMergeRejection(output)` — an ordered phrase table over the redacted gh output mapping GitHub merge errors to a neutral `GitMergeRejectionReason`. Ordering is load-bearing (rate-limit before permission-denied; head-modified before not-mergeable).
+- `classifyGitMergeRejection(output)` maps redacted GitHub provider failures to a neutral `GitMergeRejectionReason`. Rate-limit phrases precede permission-denied phrases, and head-modified phrases precede not-mergeable phrases.
 - `evaluateGitMergeEffectivePolicy(decision, base, capabilities)` — preview-predicts-execute, mirroring the PR/publish gateways.
 - `runGitMerge(request, deps)` — the merge lifecycle orchestrator. It reuses `evaluateGitPreflight` (`merge` → `preflightNoLocalPrecondition`, unchanged), `evaluateGitPolicy`, and the `GitMutationLifecycleResult` shape. After preflight and the policy/approval gate pass, it reads readiness through the adapter, evaluates the **readiness gate** (block when a blocking blocker is present), and only then calls `mergePullRequest`. It returns a `GitMergeLifecycleResult` wrapping the lifecycle result with the readiness summary and the live rejection descriptor.
 
 The local kernel, the local adapter, the publish gateway, and the PR gateway are **unchanged**.
 
-### D2 — Transport is `gh api` subprocess with a dedicated merge endpoint allowlist; token never handled by Keiko
+### D2 — Workspace-bound GitHub connector transport (#4614)
 
-`packages/keiko-tools/src/git-merge-node.ts` (Node executor) implements `GitMergeAdapter`. It shells `gh api` through the existing no-shell spawn boundary (`runCommand`, `exec.ts`) with `GIT_MERGE_COMMAND_RULES`. `readMergeReadiness` runs `gh api /repos/{o}/{r}/pulls/{n}` (and, when the PR is not cleanly mergeable, a second bounded read of the head commit's combined status) and maps the GitHub `mergeable_state` / `merged` / `draft` / review and check facts to the neutral `GitDeliveryPullRequestState` + `GitDeliveryChecksState`. `mergePullRequest` runs the merge PUT, classifies a non-OK status via `classifyGitMergeRejection`, and — only on merge success with `deleteBranchAfterMerge` — performs a guarded, non-fatal `DELETE` of the head ref. `gh` reads its own token from its keyring or `GH_TOKEN`/`GITHUB_TOKEN`; Keiko never reads the token. Raw stdout/stderr are secret-redacted and never leave the executor.
+`packages/keiko-tools/src/git-merge-node.ts` implements `GitMergeAdapter`. Git Delivery binds
+each request to the active GitHub connection and immutable repository ID verified from the
+workspace remote. The shared provider builds typed read requests for pull facts, repository merge
+strategies, reviews, head checks and branch protection. The existing gateway maps their bounded
+projections to the provider-neutral readiness and rejection vocabulary. An opaque protection
+404 requires an independent branch metadata read with `protected: false`. Review reads page
+within a fixed count and the original deadline. An incomplete list leaves readiness unknown.
+
+CI observation, failure details and the delivery journey use closed operations on the same
+connection. They retain the existing revision, pagination, deadline and response-size checks.
+When a required workflow cannot be established inside the workspace repository scope, readiness
+remains unknown. Missing connector ports fail closed. Git Delivery uses native Git for local
+checkout facts such as the workspace remote. The former GitHub CLI adapters and argv builders
+are removed from the shipped runtime. Scripted subprocess and argv regression fixtures live
+under `tests/support/github-cli-regression`.
+
+A required workflow may live in another repository in the current GitHub Pod. The connector
+checks its immutable repository ID and slug before reading the workflow revision. A policy which
+names a repository outside that Pod cannot be verified through the workspace binding.
+
+A person confirms the exact merge in every autonomy mode. Immediately before dispatch, the adapter
+reads the pull request again and requires the approved repository, base branch and head on an open,
+ready pull request. The GitHub merge request carries the head SHA as a provider-side guard. GitHub's
+endpoint supplies no atomic compare for the base branch. A separate native pull request read
+confirms the merged result for the approved head and base branch in the exact repository. When the
+write receipt includes a merge commit, the read must also match that commit. An acknowledged merge
+with missing confirmation is recorded as unconfirmed. A potentially dispatched merge with an
+unusable receipt and no confirmation is recorded as unknown. In both cases Preview refreshes the
+pull request before the UI offers another merge. An explicit native refusal or a known
+pre-dispatch stop retains its own outcome.
+
+If the person approved deleting the head branch, the adapter verifies that the observed merge used
+that branch in the workspace repository. The connector's existing branch-deletion preview and its
+fresh read verify that the branch still points to the approved head and has stable impact. The
+optional cleanup refuses default or protected branches and any branch that another open pull
+request uses. A cleanup refusal leaves the confirmed merge successful. The connector holds credential custody under
+ADR-0128 D2 and logs body-free operation outcomes. ADR-0135 continues to govern integration
+into Keiko's protected development branch.
 
 ### D3 — Neutral merge-readiness model and blocker taxonomy in the contracts leaf
 
@@ -120,10 +155,10 @@ and exact-head technical-readiness projection are the further #3388 work on this
 `KEIKO_DEFAULT_MERGE_POLICY_PACK` (server) authorises `merge` as `approval-gated` (`requiredApprovers: []` — at least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action kind is fail-closed. This is the explicit final-approval gate AC1 requires. Base-branch namespace and risk-ceiling enforcement happen in the readiness layer (which is where merge prerequisites live); the policy pack governs *authorization* (may this action proceed, and does it need approval). Governed merge additionally requires a current server-owned runtime Authority Envelope -- or, once the delivering Code task run has settled, that run's durable delivery record for exactly the pull request being merged (ADR-0086 D10, #3390), which binds the merge approval to the same `runId` and `envelopeDigest` the run delivered under; no environment switch grants delivery authority. A deployment may override with a stricter pack (e.g. naming specific `requiredApprovers`).
 
 The Authority Envelope is re-checked immediately before provider dispatch. If continuity is lost
-after admission, no process is spawned, the route returns the correlated 403 contract, and the shared
-mutation ledger retains a `blocked` / `authority-denied` / `policy-forbidden` terminal record. Merge
-success, readiness/policy blocks, provider rejection, and snapshot failures emit through the same
-body-free activity-log lifecycle as local mutations and publish.
+before the write, the route returns the correlated 403 and records the `blocked`, `authority-denied`
+and `policy-forbidden` disposition. Confirmation and branch cleanup still check continuity after
+a potentially dispatched write. A refusal at either step preserves the observed write disposition.
+The terminal activity log carries the body-free outcome for each governed merge.
 
 ### D7 — A new sibling card GovernedMergeCard.tsx, not an extension of GovernedGitFlowCard or GovernedPullRequestCard
 
@@ -131,7 +166,7 @@ body-free activity-log lifecycle as local mutations and publish.
 
 ### D8 — AC5 test strategy: fake-adapter unit/integration tests gate CI; Playwright e2e covers preview and blocked states
 
-Contract tests prove the pure readiness/strategy/rejection derivations. keiko-tools tests inject a deterministic fake `GitMergeAdapter` (no `gh`, no network) and prove: the readiness gate blocks a not-mergeable PR before `mergePullRequest` is called; the policy/approval gate blocks without a token; the argv builders map strategies correctly and reject malformed operands; the classifier's ordering invariant holds; and the gateway never calls anything but the narrow adapter (no-bypass). The Node executor test uses a scripted spawn to prove `mergeable_state` mapping and the guarded non-fatal branch delete. Server integration tests inject the seam and prove policy/approval/readiness blocking, content-free evidence append, and rejection→recovery projection. These run in the required `ci` job with no live GitHub credentials. A non-gating Playwright e2e (`tests/e2e/config/playwright.issue-478-merge-governance.config.ts`) drives the packaged app for the read-only preview and blocked-merge state.
+Contract tests prove the pure readiness/strategy/rejection derivations. keiko-tools tests inject a deterministic fake `GitMergeAdapter` (no `gh`, no network) and prove: the readiness gate blocks a not-mergeable PR before `mergePullRequest` is called; the policy/approval gate blocks without a token; the classifier's ordering invariant holds; and the gateway never calls anything but the narrow adapter (no-bypass). Typed connector tests exercise merge strategy mapping, pinning and branch-deletion rules. The retained scripted spawn fixtures replay historical command envelopes through the typed adapter to preserve the readiness and rejection regressions. Server integration tests inject the seam and prove policy/approval/readiness blocking, content-free evidence append, and rejection→recovery projection. These run in the required `ci` job with no live GitHub credentials. A non-gating Playwright e2e (`tests/e2e/config/playwright.issue-478-merge-governance.config.ts`) drives the packaged app for the read-only preview and blocked-merge state.
 
 ## Consequences
 
@@ -140,12 +175,11 @@ Contract tests prove the pure readiness/strategy/rejection derivations. keiko-to
 - Merge becomes a governed release decision: policy + final approval + readiness gate + provider enforcement + content-free evidence, with no second policy system, no new evidence schema, and no npm dependency.
 - The neutral `GitDeliveryMergeBlockReason` seam left by #471 is finally wired into a readiness model and an execution authority.
 - The content-free invariant holds by construction: merge inputs carry no free content; readiness facts are counts/enums; the classifier operates only on redacted output.
-- The narrow two-method `GitMergeAdapter` port is the seam for a future non-gh transport without touching the orchestrator.
+- The narrow two-method `GitMergeAdapter` port keeps the connector transport independent of the orchestrator.
 
 ### Negative
 
-- A third `gh api`-shelling executor adds subprocess surface. `gh` must be installed and authenticated; absence is classified at execution time (no pre-flight `gh` probe), consistent with ADR-0085/0086.
-- Reading readiness before merge adds one (occasionally two) extra `gh api` reads per merge attempt. This is the cost of making readiness visible and gating on it (AC1) rather than discovering it from a failed merge.
+- A current, authorized GitHub connection and workspace repository binding are required. The readiness and confirmation reads add bounded GitHub requests to each merge attempt.
 - A new `"governedMerge"` window kind adds two registry entries (descriptor meta + renderer), the same overhead as the PR window.
 
 ### Neutral

@@ -92,6 +92,47 @@ it.each(["before", "after"] as const)(
   },
 );
 
+it("distinguishes the connector's deadline from an ordinary failed read", async () => {
+  const endpoints = githubConnectionEndpoints("https://github.com");
+  if (endpoints === undefined) throw new Error("Missing GitHub target");
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const write = vi.fn<ReturnType<GitHubGatewayHttpOptions["gatewayLog"]>["write"]>();
+  const fetchImpl = vi.fn<typeof fetch>(() => {
+    const elapsed = new DOMException("Synthetic GitHub deadline", "TimeoutError");
+    deadline.abort(elapsed);
+    return Promise.reject(elapsed);
+  });
+  try {
+    await expect(
+      requestGatewayGitHubRead(
+        { fetchImpl, gatewayLog: () => ({ write }), resolveToken: () => TOKEN },
+        { endpoints, addressClass: "public" },
+        {
+          kind: "rest",
+          path: "/repositories/8/issues/2",
+          accept: "json",
+          query: new URLSearchParams(),
+        },
+      ),
+    ).resolves.toMatchObject({ kind: "transport-failure", reason: "unreachable", timedOut: true });
+    const event = write.mock.calls.find(([entry]) => entry.op === "github.transport.failed")?.[0];
+    if (event === undefined) throw new Error("Transport failure was not recorded");
+    expect(
+      expectActivityLogProof(
+        "github.transport.failed.body-free",
+        formatActivityLogProofLine(event),
+      ),
+    ).toMatchObject({
+      phase: "read",
+      reason: "unreachable",
+      timedOut: true,
+    });
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
 describe("GitHub connector connection over governed HTTP", () => {
   it.each([403, 429])(
     "preserves code search quota headers without a second HTTP call after %d",

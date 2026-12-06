@@ -6,7 +6,11 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { Buffer } from "node:buffer";
-import { hostCredentialConfigArgs, HOST_CREDENTIAL_CONFIG_QUERY } from "./network-credentials.js";
+import {
+  gitHubCredentialResetArgs,
+  hostCredentialConfigArgs,
+  HOST_CREDENTIAL_CONFIG_QUERY,
+} from "./network-credentials.js";
 import { gitEnv, networkGitEnv } from "./env.js";
 import { LINE_ENDING_CONFIG_QUERY, lineEndingConfigArgs } from "./line-ending-config.js";
 import { resolveGitExecutable } from "./git-executable.js";
@@ -578,9 +582,26 @@ function wireGitProcessEvents(
   });
 }
 
+type GitProcessSpawn = (
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+) => ChildProcess;
+
+const spawnGitProcess: GitProcessSpawn = (command, args, cwd, env) =>
+  spawn(command, args, {
+    cwd,
+    env,
+    shell: false,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
 function createGitProcessRunnerWithFixedArgs(
   buildEnv: () => NodeJS.ProcessEnv,
   fixedArgs: readonly string[],
+  dispatch: GitProcessSpawn = spawnGitProcess,
 ): GitProcessRunner {
   return (args, options) =>
     new Promise((resolveResult) => {
@@ -600,13 +621,12 @@ function createGitProcessRunnerWithFixedArgs(
         resolveResult({ ...base, truncated: false, timedOut: false, aborted: false });
         return;
       }
-      const child = spawn(resolution.path, [...fixedArgs, ...withDiffFamilyNeutralized(args)], {
-        cwd: options.cwd,
+      const child = dispatch(
+        resolution.path,
+        [...fixedArgs, ...withDiffFamilyNeutralized(args)],
+        options.cwd,
         env,
-        shell: false,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      );
       const state = newRunState();
       const onAbort = (): void => {
         state.truncated = true;
@@ -634,6 +654,24 @@ function createGitProcessRunnerWithFixedArgs(
 
 export function createGitProcessRunner(buildEnv: () => NodeJS.ProcessEnv): GitProcessRunner {
   return createGitProcessRunnerWithFixedArgs(buildEnv, []);
+}
+
+/** Connector-owned spawn and fixed credential settings for an isolated HTTPS fetch. */
+export function createGitConnectorFetchRunner(
+  credentialConfig: readonly string[],
+  dispatch: GitProcessSpawn,
+): GitProcessRunner {
+  const run = createGitProcessRunnerWithFixedArgs(
+    () => ({ ...gitEnv(), GIT_ALLOW_PROTOCOL: "https" }),
+    credentialConfig,
+    dispatch,
+  );
+  return async (args, options) => {
+    const command = gitSubcommand(args);
+    return command === "fetch"
+      ? await run(args, options)
+      : refusedOptionResult(command ?? "fetch", "config-override");
+  };
 }
 
 // A filter driver is a program named by repository-local configuration, under a name the repository
@@ -762,25 +800,37 @@ export function createLocalGitProcessRunner(
       return await localGitProcessRunner(args, options);
     const reopening = nestedRepositoryReopeningFlag(args);
     if (reopening !== undefined) return refusedOptionResult(reopening, "config-override");
-    const startedAt = Date.now();
-    const lineEndings = await resolveLineEndingArgs(hostEnv, args, options);
-    // The query spends the read's own deadline: the read never outlives what its caller allowed.
-    const timeoutMs = options.timeoutMs - (Date.now() - startedAt);
-    if (timeoutMs <= 0) return timedOutProcessResult();
-    return await runFilterNeutralized(
+    return await runWithEffectiveLineEndings(
+      hostEnv,
       withNestedRepositoriesIsolated(args),
-      { ...options, timeoutMs },
-      lineEndings,
+      options,
     );
   };
 }
 
 export const defaultGitProcessRunner: GitProcessRunner = createLocalGitProcessRunner();
 
+async function runWithEffectiveLineEndings(
+  hostEnv: () => NodeJS.ProcessEnv,
+  args: readonly string[],
+  options: Parameters<GitProcessRunner>[1],
+  env = gitEnv,
+  extraConfig?: readonly string[],
+): Promise<GitProcessResult> {
+  const startedAt = Date.now();
+  const lineEndings = await resolveLineEndingArgs(hostEnv, args, options);
+  // The configuration lookup and checkout share the caller's deadline.
+  const timeoutMs = options.timeoutMs - (Date.now() - startedAt);
+  if (timeoutMs <= 0) return timedOutProcessResult();
+  return await runFilterNeutralized(args, { ...options, timeoutMs }, lineEndings, env, extraConfig);
+}
+
 async function runFilterNeutralized(
   args: readonly string[],
   options: Parameters<GitProcessRunner>[1],
   lineEndings: readonly string[],
+  buildEnv: () => NodeJS.ProcessEnv = gitEnv,
+  extraConfig: readonly string[] = [],
 ): Promise<GitProcessResult> {
   const startedAt = Date.now();
   // The caller's byte bound is about the read's own answer; the listing has its own. The two share
@@ -800,12 +850,29 @@ async function runFilterNeutralized(
   const names = filterDriverNames(listing.stdout);
   if (!names.every((name) => FILTER_DRIVER_NAME_OVERRIDABLE.test(name)))
     return refusedOptionResult("filter", "config-override");
-  return await createGitProcessRunnerWithFixedArgs(gitEnv, [
+  if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
+  return await createGitProcessRunnerWithFixedArgs(buildEnv, [
     ...LOCAL_READ_CONFIG_ARGS,
     ...lineEndings,
     ...filterNeutralizingArgs(names),
+    ...extraConfig,
   ])(args, read);
 }
+
+/**
+ * Integrate Git data already fetched by the connector. The import reads a local scratch repository
+ * only (`file` protocol) and never any credential helper, but otherwise runs with the person's own
+ * Git configuration, exactly like their ordinary pull: line endings and checkout filters convert the
+ * files the same way.
+ */
+export const gitFileOnlySyncRunner: GitProcessRunner = async (args, options) => {
+  const command = gitSubcommand(args);
+  if (command !== "fetch" && command !== "pull")
+    return refusedOptionResult(command ?? "sync", "config-override");
+  if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
+  const env = { ...networkGitEnv(), GIT_ALLOW_PROTOCOL: "file" };
+  return await createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS)(args, options);
+};
 
 const CREDENTIAL_LISTING_EXIT_CODES: ReadonlySet<number | null> = new Set([0, 1]);
 const NETWORK_CREDENTIAL_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -847,6 +914,19 @@ function credentialDiscoveryFailure(listing: GitProcessResult): GitProcessResult
   return undefined;
 }
 
+function networkDispatchBudget(
+  options: GitProcessOptions,
+  listing: GitProcessResult,
+  startedAt: number,
+): number | GitProcessResult {
+  if (signalIsAborted(options.abortSignal) || options.beforeNetworkDispatch?.() === false)
+    return { ...abortedProcessResult(), credentialHelperSource: "unavailable" };
+  const remainingMs = options.timeoutMs - (performance.now() - startedAt);
+  return remainingMs > 0
+    ? remainingMs
+    : credentialDiscoveryUnavailable({ ...listing, timedOut: true });
+}
+
 // A network operation may use the user's direct system/global helpers, never executable settings
 // owned by the repository. Read only that narrow configuration, then append it after the existing
 // empty helper reset. No includes, ambient GIT_CONFIG_* overrides or other system settings cross
@@ -858,6 +938,21 @@ export const defaultGitNetworkProcessRunner: GitProcessRunner = async (args, opt
   const run = createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS);
   if (!NETWORK_CREDENTIAL_SUBCOMMANDS.has(gitSubcommand(args) ?? ""))
     return await run(args, options);
+  if (options.withoutCredentialHelpers === true) {
+    if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
+    const result = await run(args, options);
+    return { ...result, credentialHelperSource: "none" };
+  }
+  return runWithHostCredentialConfig(args, options, env);
+};
+
+async function runWithHostCredentialConfig(
+  args: readonly string[],
+  options: GitProcessOptions,
+  env: NodeJS.ProcessEnv,
+): Promise<GitProcessResult> {
+  const resets = gitHubCredentialResetArgs(options.githubCredentialWebUrls);
+  if (resets === undefined) return credentialDiscoveryUnavailable();
   const startedAt = performance.now();
   const listing = await createGitProcessRunnerWithFixedArgs(
     () => ({ ...env, GIT_CONFIG_NOSYSTEM: "0" }),
@@ -867,13 +962,12 @@ export const defaultGitNetworkProcessRunner: GitProcessRunner = async (args, opt
   if (failure !== undefined) return failure;
   const helpers = hostCredentialConfigArgs(listing.stdout);
   if (helpers === undefined) return credentialDiscoveryUnavailable();
-  const remainingMs = options.timeoutMs - (performance.now() - startedAt);
-  if (signalIsAborted(options.abortSignal))
-    return { ...abortedProcessResult(), credentialHelperSource: "unavailable" };
-  if (remainingMs <= 0) return credentialDiscoveryUnavailable({ ...listing, timedOut: true });
+  const remainingMs = networkDispatchBudget(options, listing, startedAt);
+  if (typeof remainingMs !== "number") return remainingMs;
   const result = await createGitProcessRunnerWithFixedArgs(
     () => env,
-    [...NETWORK_CONFIG_ARGS, ...helpers],
+    // A final origin-specific empty helper neutralizes earlier matching helper values.
+    [...NETWORK_CONFIG_ARGS, ...helpers, ...resets],
   )(args, { ...options, timeoutMs: remainingMs });
   return { ...result, credentialHelperSource: helpers.length === 0 ? "none" : "host-config" };
-};
+}

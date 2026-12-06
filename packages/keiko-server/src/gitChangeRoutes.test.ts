@@ -381,7 +381,7 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async () => {
   >("@oscharko-dev/keiko-tools/internal/git-mutation");
   return {
     ...actual,
-    createNodeGitPullRequestAdapter: (): {
+    createGitPullRequestAdapter: (): {
       findPullRequestsByHead: () => Promise<{
         readonly ok: true;
         readonly value: PullRequestByHeadSlot["identities"];

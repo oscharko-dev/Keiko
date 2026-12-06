@@ -45,6 +45,11 @@ import { settleCapCutStatus, type BoundedStatusLog } from "../gitStatusBounded.j
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
+import {
+  runGitHubNativeSync,
+  type GitHubNativeSyncDeps,
+  type GitHubSyncTransportResult,
+} from "./githubNativeSync.js";
 
 const DEFAULT_SYNC_MAX_BYTES = 128 * 1024;
 const DEFAULT_SYNC_TIMEOUT_MS = 30_000;
@@ -55,6 +60,10 @@ export interface GitDeliverySyncSeams {
   readonly maxBytes?: number | undefined;
   readonly timeoutMs?: number | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
+  readonly githubCredentialWebUrls?:
+    ((correlationId?: string) => readonly string[] | undefined) | undefined;
+  readonly githubNativeSync?: GitHubNativeSyncDeps | undefined;
+  readonly abortSignal?: AbortSignal | undefined;
   /**
    * The request's correlation id, supplied per request by the route handlers (AGENTS.md §8 Rule 1).
    * Unlike the other members this is not a test seam: a fetch/pull answers a failure with a
@@ -73,34 +82,70 @@ export interface GitDeliverySyncSeams {
   readonly approvalStore?: GitDeliveryApprovalStore | undefined;
 }
 
+type SyncRunner<Result> = (
+  args: Parameters<GitProcessRunner>[0],
+  options: Parameters<GitProcessRunner>[1],
+) => Promise<Result>;
+
 interface NormalizedSyncSeams {
   // Local config-isolated reads (status / remote / post-op re-read): never authenticate.
   readonly readRunner: GitProcessRunner;
   // The actual `git fetch` / `git pull` network command: credential-capable, still fail-closed.
-  readonly networkRunner: GitProcessRunner;
+  readonly networkRunner: SyncRunner<GitHubSyncTransportResult>;
   readonly maxBytes: number;
   readonly timeoutMs: number;
   // Where a byte-cap-cut status read records that it was bounded (never a failed run).
   readonly statusLog: BoundedStatusLog;
 }
 
+function syncGitHubWebUrls(seams: GitDeliverySyncSeams): readonly string[] | null {
+  if (seams.githubCredentialWebUrls === undefined) return [];
+  return seams.githubCredentialWebUrls(seams.correlationId) ?? null;
+}
+
 // An injected `seams.runner` overrides BOTH runners so tests stay deterministic; in production the
 // local reads use the hardened `defaultGitProcessRunner` while the fetch/pull command uses the
 // credential-capable `defaultGitNetworkProcessRunner` (see networkGitEnv in gitRoutes.ts).
-function normalizeSeams(seams: GitDeliverySyncSeams): NormalizedSyncSeams {
+function normalizeSeams(
+  seams: GitDeliverySyncSeams,
+  beforeNetworkDispatch?: () => boolean,
+  preview?: GitSyncPreview,
+): NormalizedSyncSeams {
   // Both runners are observed here, at the one place they are resolved, so every git run this
   // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
   // its own failure without any of the four call sites below opting in. Same helper the read-only
   // git routes use; this is not a second logging mechanism (AGENTS.md §5).
+  const sink = seams.activityLog ?? processServerLogSink();
   const observe = (runner: GitProcessRunner): GitProcessRunner =>
-    observedGitRunner(runner, seams.activityLog ?? processServerLogSink(), seams.correlationId);
+    observedGitRunner(runner, sink, seams.correlationId);
+  const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
+  const fallback = observe(defaultGitNetworkProcessRunner);
+  const networkRunner: NormalizedSyncSeams["networkRunner"] = (args, options) => {
+    const networkOptions = {
+      ...options,
+      abortSignal: seams.abortSignal,
+      githubCredentialWebUrls: syncGitHubWebUrls(seams),
+      beforeNetworkDispatch,
+    };
+    return seams.githubNativeSync === undefined || preview === undefined
+      ? fallback(args, networkOptions)
+      : runGitHubNativeSync(seams.githubNativeSync, {
+          args,
+          options: networkOptions,
+          preview,
+          read: readRunner,
+          fallback,
+          activityLog: sink,
+          correlationId: seams.correlationId,
+        });
+  };
   return {
-    readRunner: observe(seams.runner ?? defaultGitProcessRunner),
-    networkRunner: observe(seams.runner ?? defaultGitNetworkProcessRunner),
+    readRunner,
+    networkRunner: seams.runner === undefined ? networkRunner : observe(seams.runner),
     maxBytes: seams.maxBytes ?? DEFAULT_SYNC_MAX_BYTES,
     timeoutMs: seams.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS,
     statusLog: {
-      sink: seams.activityLog ?? processServerLogSink(),
+      sink,
       correlationId: seams.correlationId,
     },
   };
@@ -131,14 +176,14 @@ function readStatus(
   );
 }
 
-function runWith(
-  runner: GitProcessRunner,
+function runWith<Result>(
+  runner: SyncRunner<Result>,
   repoRoot: string,
   seams: NormalizedSyncSeams,
   args: readonly string[],
   classifyFailure?: (result: GitProcessResult) => string | undefined,
   expectedTruncation = false,
-): Promise<GitProcessResult> {
+): Promise<Result> {
   return runner([...GIT_BASE_ARGS, "-C", repoRoot, ...args], {
     cwd: repoRoot,
     maxBytes: seams.maxBytes,
@@ -170,7 +215,7 @@ function runNetworkGit(
   seams: NormalizedSyncSeams,
   args: readonly string[],
   operation: GitSyncOperation,
-): Promise<GitProcessResult> {
+): Promise<GitHubSyncTransportResult> {
   const classifyFailure =
     operation === "pull"
       ? (result: GitProcessResult): string | undefined => classifyPullStderr(result.stderr)
@@ -425,10 +470,12 @@ async function runSyncNetworkGit(
   repoRoot: string,
   seams: ReturnType<typeof normalizeSeams>,
   remote: string | undefined,
-  report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId">,
-): Promise<Awaited<ReturnType<typeof runNetworkGit>> | "busy"> {
-  const run = (): ReturnType<typeof runNetworkGit> =>
-    runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+  report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId" | "beforeRemoteDispatch">,
+): Promise<GitHubSyncTransportResult | "busy" | "authority-denied"> {
+  const run = async (): Promise<GitHubSyncTransportResult | "authority-denied"> => {
+    if (report.beforeRemoteDispatch?.() === false) return "authority-denied";
+    return await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+  };
   if (operation !== "pull") return run();
   try {
     return await runHumanWorkspaceWrite(repoRoot, run, undefined, {
@@ -454,15 +501,24 @@ export async function runSyncExecute(
   seams: GitDeliverySyncSeams = {},
   preflight?: GitSyncPreview,
 ): Promise<SyncExecuteResult> {
-  const normalized = normalizeSeams(seams);
   const preview = preflight ?? (await buildSyncPreview(operation, repoRoot, remote, seams));
   if (!preview.executable) return blockedResultFor(preview);
-  if (!(seams.beforeRemoteDispatch?.() ?? true)) return authorityStoppedResultFor(preview);
+  const authority = { denied: false };
+  const checkAuthority = (): boolean => {
+    authority.denied ||= seams.beforeRemoteDispatch?.() === false;
+    return !authority.denied;
+  };
+  const normalized = normalizeSeams(seams, checkAuthority, preview);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below
   // stays on the hardened local read runner.
-  const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, seams);
+  const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, {
+    ...seams,
+    beforeRemoteDispatch: checkAuthority,
+  });
+  if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
   // A Coding run is still writing the files: nothing was started, the person retries.
   if (result === "busy") return { outcome: "git-error", truncated: false };
+  if (result === "github-connection-required") return { outcome: result, truncated: false };
   const outcome = classifyOutcome(operation, result);
   if (!isSettledOk(outcome)) {
     return { outcome, truncated: result.truncated };

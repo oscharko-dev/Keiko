@@ -44,7 +44,8 @@ import {
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { isGitHubIssueReaderAuthorized } from "../coding-context/githubIssueReaderAuthorization.js";
 import type { GitPullRequestBodyAdapter } from "@oscharko-dev/keiko-tools";
-import { createNodeGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -423,9 +424,23 @@ function unavailableService(): RouteResult {
 // Git delivery route (pushExecution.ts/prExecution.ts's own `*AdapterFor`), which reads its real
 // adapter/evidence/approval wiring from the request's `deps: UiHandlerDeps` rather than importing a
 // composed value from deps.ts directly (route modules are never composition roots — ADR-0019).
-function defaultAdapterFactory(seams: PrDescriptionRouteExecutionSeams) {
-  return (workspace: WorkspaceInfo): GitPullRequestBodyAdapter =>
-    createNodeGitPullRequestAdapter({ workspace, processEnv: process.env, now: seams.now });
+function defaultAdapterFactory(
+  deps: UiHandlerDeps,
+  contextProvider: () => PrDescriptionContext | undefined,
+): (workspace: WorkspaceInfo) => GitPullRequestBodyAdapter {
+  return (workspace) => {
+    const context = contextProvider();
+    return createGitPullRequestAdapter({
+      processEnv: deps.env,
+      signal: context?.signal,
+      reportFailure: gitHubPullFailureReporter(deps, context?.correlationId),
+      provider: createGitHubPullProvider(deps, {
+        workspace,
+        correlationId: context?.correlationId,
+        current: () => context?.stillAuthorized() === true,
+      }),
+    });
+  };
 }
 
 function buildServiceOptions(
@@ -440,7 +455,7 @@ function buildServiceOptions(
   // unavailable rather than silently degrading to a fabricated or unvalidated description.
   const generation = seams.generation ?? deps.prDescriptionGeneration;
   if (snapshots === undefined || generation === undefined) return undefined;
-  const adapterFactory = seams.adapterFactory ?? defaultAdapterFactory(seams);
+  const adapterFactory = seams.adapterFactory ?? defaultAdapterFactory(deps, contextProvider);
   return {
     context: contextProvider,
     snapshots,
