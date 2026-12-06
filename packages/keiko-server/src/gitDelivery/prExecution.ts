@@ -39,7 +39,7 @@ import {
   type GitPullRequestLifecycleResult,
   type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
-import { createNodeGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { createGitHubPullProvider } from "./githubPullProvider.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -147,19 +147,16 @@ function prAdapterFor(
   workspace: WorkspaceInfo,
   deps: Parameters<typeof createGitHubPullProvider>[0],
   seams: GitDeliveryPullRequestSeams,
-  now: () => number,
   correlationId: string | undefined,
 ): GitPullRequestAdapter {
   if (seams.prAdapterFactory !== undefined) return seams.prAdapterFactory(workspace);
-  return createNodeGitPullRequestAdapter({
-    workspace,
+  return createGitPullRequestAdapter({
     processEnv: process.env,
-    now,
-    onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
     provider: createGitHubPullProvider(deps, {
       workspace,
       correlationId,
       current: seams.beforeRemoteDispatch,
+      onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
     }),
   });
 }
@@ -187,7 +184,7 @@ export function executeGovernedPullRequest(
     KEIKO_DEFAULT_PR_POLICY_PACK,
     ({ snapshot, policy, activityLog }): Promise<GitPullRequestLifecycleResult> => {
       const adapter = authorityGuardedPrAdapter(
-        prAdapterFor(workspace, deps, seams, policy.now, correlationId),
+        prAdapterFor(workspace, deps, seams, correlationId),
         seams.beforeRemoteDispatch,
         activityLog,
         correlationId,

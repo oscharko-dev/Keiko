@@ -8,7 +8,7 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { makeFakeChild, makeWorkspace, recordingSpawn } from "./_support.js";
 import { PR_DESCRIPTION_ATTRIBUTION } from "@oscharko-dev/keiko-contracts/runtime/pr-description-region";
-import { createNodeGitPullRequestAdapter } from "./git-pr-node.js";
+import { createLegacyPrTestAdapter } from "./github-cli-regression/pr/_support.js";
 import type { HomeProvider, SpawnFn } from "./exec.js";
 import type { GitPrCreateExecRequest, GitPrUpdateExecRequest } from "./git-pr-gateway.js";
 
@@ -54,9 +54,9 @@ function scriptedSpawn(steps: readonly SpawnStep[]): ScriptedSpawn {
 function makeAdapter(
   spawn: ScriptedSpawn,
   processEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin" },
-): ReturnType<typeof createNodeGitPullRequestAdapter> {
+): ReturnType<typeof createLegacyPrTestAdapter> {
   const { info } = makeWorkspace();
-  return createNodeGitPullRequestAdapter({
+  return createLegacyPrTestAdapter({
     workspace: info,
     processEnv,
     now: () => 0,
@@ -735,7 +735,7 @@ describe("node PR adapter — markPullRequestReady (#3389)", () => {
       { stdout: JSON.stringify({ ...PR_IDENTITY, externalId: credential }) },
     ]);
     const { info } = makeWorkspace();
-    const adapter = createNodeGitPullRequestAdapter({
+    const adapter = createLegacyPrTestAdapter({
       workspace: info,
       processEnv: { PATH: "/usr/bin", GH_TOKEN: credential },
       spawn: spawn.fn,
@@ -869,7 +869,7 @@ const REMOTE_PARENT_ENV: NodeJS.ProcessEnv = {
 async function prLaneEnv(): Promise<Record<string, string>> {
   const rec = recordingSpawn();
   const { info } = makeWorkspace();
-  const ad = createNodeGitPullRequestAdapter({
+  const ad = createLegacyPrTestAdapter({
     workspace: info,
     processEnv: REMOTE_PARENT_ENV,
     now: () => 0,
@@ -1036,7 +1036,7 @@ describe("node PR adapter — exact body-only reads and writes", () => {
       },
     ]);
     const { info } = makeWorkspace();
-    const adapter = createNodeGitPullRequestAdapter({
+    const adapter = createLegacyPrTestAdapter({
       workspace: info,
       processEnv: { PATH: "/usr/bin", GH_TOKEN: credential },
       spawn: spawn.fn,

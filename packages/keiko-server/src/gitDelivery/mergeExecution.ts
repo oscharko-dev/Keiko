@@ -43,7 +43,7 @@ import {
   type GitMergeLifecycleResult,
   type GitMergeProviderReadiness,
 } from "@oscharko-dev/keiko-tools";
-import { createNodeGitMergeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitHubMergeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { describeError } from "../diagnostics-log.js";
@@ -154,16 +154,11 @@ function authorityGuardedMergeAdapter(
 function mergeAdapterFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryMergeSeams,
-  now: () => number,
   correlationId: string | undefined,
   deps: GitHubDeliveryTransportDeps | undefined,
 ): GitMergeAdapter {
   if (seams.mergeAdapterFactory !== undefined) return seams.mergeAdapterFactory(workspace);
-  return createNodeGitMergeAdapter({
-    workspace,
-    processEnv: process.env,
-    now,
-    onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+  return createGitHubMergeAdapter({
     provider:
       deps === undefined
         ? undefined
@@ -173,6 +168,7 @@ function mergeAdapterFor(
             current: seams.beforeRemoteDispatch,
             beforeMergeFollowUp: seams.beforeMergeFollowUp,
             activityLog: seams.activityLog,
+            onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
           }),
   });
 }
@@ -183,14 +179,13 @@ export async function readMergeProviderReadiness(
   command: GitMergeCommand,
   workspace: WorkspaceInfo,
   seams: GitDeliveryMergeSeams,
-  now: () => number,
   correlationId?: string,
   deps?: GitHubDeliveryTransportDeps,
 ): Promise<GitMergeProviderReadiness> {
   let result: GitMergeProviderReadiness;
   let failure: { readonly error: unknown } | undefined;
   try {
-    const adapter = mergeAdapterFor(workspace, seams, now, correlationId, deps);
+    const adapter = mergeAdapterFor(workspace, seams, correlationId, deps);
     result = await adapter.readMergeReadiness({
       ownerAndRepo: command.ownerAndRepo,
       prExternalId: command.prExternalId,
@@ -277,7 +272,7 @@ export function executeGovernedMerge(
     KEIKO_DEFAULT_MERGE_POLICY_PACK,
     ({ snapshot, policy, activityLog }): Promise<GitMergeLifecycleResult> => {
       const adapter = authorityGuardedMergeAdapter(
-        mergeAdapterFor(workspace, seams, policy.now, correlationId, deps),
+        mergeAdapterFor(workspace, seams, correlationId, deps),
         seams.beforeRemoteDispatch,
         activityLog,
         correlationId,

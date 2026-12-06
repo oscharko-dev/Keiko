@@ -6,21 +6,20 @@
 //       snapshot that justified the proposal, and a digest over the transition payload itself — never
 //       a title/body/base PATCH, which this intent never carries.
 //   * POST /api/git-delivery/pr/mark-ready/execute — Governed. Immediately before the mutation,
-//       re-reads the live PR identity (refuses, no spawn, on any head/base/draft mismatch against the
+//       re-reads the live PR identity (refuses on any head/base/draft mismatch against the
 //       claim) AND independently re-derives the live requirements/conflict facts (the SAME
 //       `assessGitCiFacts` requirements digest the journey read's `ReadinessSnapshot` carries) and
 //       refuses on a digest mismatch, an incomplete read, or a live merge conflict — a readinessDigest
 //       is never merely trusted from the client, mint or otherwise (#3389 repair, correction 2). It
-//       then runs ONLY the existing `buildPrMarkReadyGraphqlArgv` GraphQL mutation (git-pr-node.ts) —
-//       no PATCH; then re-reads the PR identity again and reports success only when the read-back
-//       confirms `isDraft === false` on the same head. Any mismatch at any read revokes the claim's
+//       dispatches the typed mark-ready mutation and re-reads the PR identity. Success requires the
+//       readback to confirm `isDraft === false` on the same head. Any mismatch revokes the claim's
 //       effect and performs nothing further. The transition is reachable ONLY through this route
 //       (correction 1): the generic `pr-update` command rejects `convertFromDraft` unconditionally
 //       (prRoutes.ts).
 //
 // The coding runtime exposes neither merge, auto-merge scheduling, nor issue-close mutations: every
-// spawn this execute path can ever produce is a PR-identity read, a bounded read-only CI-facts read
-// (`createNodeGitCiReader` — the same read-only port the CI observation service and the journey read
+// connector operation here is a PR-identity read, a bounded read-only CI-facts read
+// (`createGitHubCiReader` — the same read-only port the CI observation service and the journey read
 // already use), or the fixed `markPullRequestReadyForReview` GraphQL mutation (git-pr-node.test.ts
 // pins the mutation's own adapter structurally; none of these reads reference a merge or issue-close
 // endpoint).
@@ -48,8 +47,8 @@ import type {
 } from "@oscharko-dev/keiko-tools";
 import {
   assessGitCiFacts,
-  createNodeGitCiReader,
-  createNodeGitPullRequestAdapter,
+  createGitHubCiReader,
+  createGitPullRequestAdapter,
   type GitCiFactsResult,
   type GitCiProviderReader,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -317,7 +316,7 @@ type Validation =
   | { readonly kind: "err"; readonly result: RouteResult };
 
 // The transition performs no title/body/base mutation of its own, so its "payload" is the fixed
-// GraphQL mutation identity (git-pr-node.ts's buildPrMarkReadyGraphqlArgv) scoped to this exact PR —
+// connector mutation identity scoped to this exact PR —
 // a digest, not a client input, so a claim can never be minted against a different transition shape.
 function transitionPayloadDigest(ownerAndRepo: string, prExternalId: string): string {
   return sha256Hex(
@@ -441,7 +440,7 @@ export interface GitDeliveryPrMarkReadyRouteOptions {
   readonly adapterFactory?:
     ((workspace: WorkspaceInfo) => GitPullRequestMarkReadyAdapter) | undefined;
   // Test-only override seam for the live requirements/conflict re-read (mirrors adapterFactory);
-  // production composition never sets this — it defaults to the real `createNodeGitCiReader`.
+  // production composition never sets this — it defaults to the real `createGitHubCiReader`.
   readonly ciReaderFactory?: ((workspace: WorkspaceInfo) => GitCiProviderReader) | undefined;
   readonly approvalStore?: GitDeliveryApprovalStore | undefined;
   readonly activityLog?: ServerLogSink | undefined;
@@ -452,15 +451,13 @@ export interface GitDeliveryPrMarkReadyRouteOptions {
 function markReadyAdapterFor(input: GovernedMarkReadyDispatch): GitPullRequestMarkReadyAdapter {
   const { workspace, options, correlationId, continuityGuard, deps } = input;
   if (options.adapterFactory !== undefined) return options.adapterFactory(workspace);
-  return createNodeGitPullRequestAdapter({
-    workspace,
+  return createGitPullRequestAdapter({
     processEnv: process.env,
-    now: options.now ?? Date.now,
-    onTerminated: gitDeliveryTerminationHandler(options, correlationId),
     provider: createGitHubPullProvider(deps, {
       workspace,
       correlationId,
       current: continuityGuard,
+      onTerminated: gitDeliveryTerminationHandler(options, correlationId),
     }),
   });
 }
@@ -473,16 +470,14 @@ function ciReaderFor(
   stillAuthorized: () => boolean,
 ): GitCiProviderReader {
   if (options.ciReaderFactory !== undefined) return options.ciReaderFactory(workspace);
-  return createNodeGitCiReader({
-    workspace,
-    processEnv: process.env,
+  return createGitHubCiReader({
     now: options.now ?? Date.now,
-    onTerminated: gitDeliveryTerminationHandler(options, correlationId),
     stillAuthorized,
     observe: createGitHubObservationProvider(deps, {
       workspace,
       correlationId,
       current: stillAuthorized,
+      onTerminated: gitDeliveryTerminationHandler(options, correlationId),
     }),
   });
 }

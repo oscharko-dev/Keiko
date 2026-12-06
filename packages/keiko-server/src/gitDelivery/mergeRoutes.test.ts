@@ -31,7 +31,7 @@ import type {
   GitMergeProviderReadiness,
   GitMergeReadinessRequest,
 } from "@oscharko-dev/keiko-tools";
-import type { NodeGitMergeAdapterDeps } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import type { NodeGitWorktreeReaderDeps } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type {
@@ -48,21 +48,19 @@ import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createGitHubConnectionRuntime } from "../github/wiring.js";
 import { createGitHubPodRuntime } from "../github/podRuntime.js";
 
-// Spies on the default merge-adapter factory the F1 fix threads runCommand termination-evidence
-// through (readMergeProviderReadiness / executeGovernedMerge's shared `mergeAdapterFor`, exercised
-// below via a direct call to readMergeProviderReadiness). Delegates to the REAL implementation so
-// the adapter this test file's OTHER suites inject via `mergeAdapterFactory` seams stays entirely
-// unaffected. Mirrors the importOriginal-plus-delegating-wrapper pattern
-// defaultPolicyPacks.test.ts and execution.test.ts already use for this exact module graph.
-const createNodeGitMergeAdapterCalls: NodeGitMergeAdapterDeps[] = [];
+// The connector resolves the workspace remote through the native git reader. Preserve the F1
+// regression at that subprocess boundary and delegate everywhere else.
+const mergeRemoteReadCalls: NodeGitWorktreeReaderDeps[] = [];
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>();
   return {
     ...actual,
-    createNodeGitMergeAdapter: (deps: NodeGitMergeAdapterDeps): GitMergeAdapter => {
-      createNodeGitMergeAdapterCalls.push(deps);
-      return actual.createNodeGitMergeAdapter(deps);
+    readGitRemoteUrl: (deps: NodeGitWorktreeReaderDeps, alias: string): Promise<string> => {
+      if (deps.workspace.root !== "/nonexistent/keiko-gd-merge-wiring")
+        return actual.readGitRemoteUrl(deps, alias);
+      mergeRemoteReadCalls.push(deps);
+      return Promise.resolve("https://github.com/oscharko-dev/Keiko.git");
     },
   };
 });
@@ -1314,7 +1312,7 @@ const WIRING_COMMAND: GitMergeCommand = {
 
 describe("readMergeProviderReadiness — default merge-adapter termination wiring (F1)", () => {
   beforeEach(() => {
-    createNodeGitMergeAdapterCalls.length = 0;
+    mergeRemoteReadCalls.length = 0;
   });
 
   it("records unknown readiness and structured throws without provider bodies", async () => {
@@ -1334,7 +1332,6 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
           mergePullRequest: (): Promise<never> => Promise.reject(new Error("must not merge")),
         }),
       },
-      () => 1,
       "readiness-correlation",
     );
     expect(result.providerError).toBe(true);
@@ -1367,7 +1364,6 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
             Promise.reject(new Error("must not merge")),
         }),
       },
-      () => 1,
       "readiness-returned-provider-error",
     );
 
@@ -1385,7 +1381,7 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
     });
   });
 
-  it("wires the caller's activityLog + correlationId into the default createNodeGitMergeAdapter call", async () => {
+  it("wires the caller's activityLog + correlationId into the native workspace remote lookup", async () => {
     const activity: ServerLogEvent[] = [];
     await readMergeProviderReadiness(
       WIRING_COMMAND,
@@ -1397,11 +1393,11 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
           },
         },
       },
-      () => 1,
       "request-correlation-merge-wiring",
+      { serverPrincipal: () => "local-principal" },
     );
-    expect(createNodeGitMergeAdapterCalls).toHaveLength(1);
-    const onTerminated = createNodeGitMergeAdapterCalls[0]?.onTerminated;
+    expect(mergeRemoteReadCalls).toHaveLength(1);
+    const onTerminated = mergeRemoteReadCalls[0]?.onTerminated;
     expect(onTerminated).toBeTypeOf("function");
     onTerminated?.({
       reason: "spawn-callback-error",

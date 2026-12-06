@@ -2,11 +2,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { gitDeliveryObservationFailure } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { readGitProviderValue } from "./git-provider-value.js";
 import type { GitProviderReadRunner } from "./git-provider-observation.js";
-import {
-  assertJourneyTarget,
-  buildGitJourneyReadArgv,
-  type GitJourneyReadTarget,
-} from "./git-journey-read-argv.js";
+import { assertJourneyTarget, type GitJourneyReadTarget } from "./git-journey-read-target.js";
 import {
   GitJourneyReadError,
   parseGitJourneyPage,
@@ -23,7 +19,7 @@ export type {
   GitJourneyFactsResult,
   GitJourneyReader,
 } from "./git-journey-facts-types.js";
-export type { GitJourneyReadTarget } from "./git-journey-read-argv.js";
+export type { GitJourneyReadTarget } from "./git-journey-read-target.js";
 interface Input {
   readonly target: GitJourneyReadTarget;
   readonly run: GitProviderReadRunner;
@@ -43,7 +39,6 @@ async function page(input: Input, cursor: string | undefined): Promise<GitJourne
   live(input);
   const result = await readGitProviderValue({
     run: input.run,
-    argv: buildGitJourneyReadArgv(input.target, cursor),
     operation: {
       kind: "journey",
       repository: input.target.repository,

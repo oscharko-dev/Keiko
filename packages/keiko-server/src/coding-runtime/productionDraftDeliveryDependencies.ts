@@ -9,11 +9,11 @@ import {
 import { canonicalise } from "@oscharko-dev/keiko-security";
 import {
   canonicalGitHubPushUrl,
-  createNodeGitCiReader,
-  createNodeGitJourneyReader,
-  type NodeGitCiReaderDeps,
+  createGitHubCiReader,
+  createGitHubJourneyReader,
+  type GitHubObservationReaderDependencies,
   createNodeGitPublishAdapter,
-  createNodeGitPullRequestAdapter,
+  createGitPullRequestAdapter,
   readGitPushRemoteUrls,
   readGitRemoteAliases,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -210,7 +210,7 @@ function targetResolutionErrorKind(reason: TargetFailure["reason"]): ActivityLog
 function livePullRequestAdapter(
   factory: DraftDeliveryFactory,
   context: Parameters<DraftDeliveryDependencies["inspectionAdapter"]>[0],
-): ReturnType<typeof createNodeGitPullRequestAdapter> | undefined {
+): ReturnType<typeof createGitPullRequestAdapter> | undefined {
   return factory.live(context) ? factory.pullRequestAdapter(context) : undefined;
 }
 
@@ -225,7 +225,7 @@ export function createProductionDraftDeliveryDependencies(
   const factory = new DraftDeliveryFactory(deps, snapshots);
   const pullRequestAdapter = (
     context: Parameters<DraftDeliveryDependencies["inspectionAdapter"]>[0],
-  ): ReturnType<typeof createNodeGitPullRequestAdapter> | undefined =>
+  ): ReturnType<typeof createGitPullRequestAdapter> | undefined =>
     livePullRequestAdapter(factory, context);
   return {
     snapshots,
@@ -258,7 +258,7 @@ export function createProductionDraftDeliveryDependencies(
     pullRequestSeams: (context) => ({
       activityLog: factory.log,
       beforeRemoteDispatch: () => factory.live(context),
-      prAdapterFactory: (workspace): ReturnType<typeof createNodeGitPullRequestAdapter> => {
+      prAdapterFactory: (workspace): ReturnType<typeof createGitPullRequestAdapter> => {
         factory.assertWorkspace(context, workspace);
         return factory.pullRequestAdapter(context);
       },
@@ -288,7 +288,7 @@ export interface ProductionJourneyReadRequest {
 function productionObservationReaderDeps(
   deps: JourneyReadCompositionDeps,
   request: ProductionJourneyReadRequest,
-): NodeGitCiReaderDeps | undefined {
+): GitHubObservationReaderDependencies | undefined {
   const root = journeyReaderRoot(deps, request.repositoryId);
   if (root === undefined) return undefined;
   const stillAuthorized = (): boolean =>
@@ -298,15 +298,13 @@ function productionObservationReaderDeps(
   const workspace = journeyReaderWorkspace(root);
   const correlationId = request.correlationId;
   return {
-    workspace,
-    processEnv: deps.env,
     signal: request.signal,
-    onTerminated: gitDeliveryTerminationHandler(deps, correlationId),
     stillAuthorized,
     observe: createGitHubObservationProvider(deps, {
       workspace,
       correlationId,
       current: stillAuthorized,
+      onTerminated: gitDeliveryTerminationHandler(deps, correlationId),
     }),
   };
 }
@@ -423,9 +421,9 @@ export function resolveJourneyDescriptionCheckoutRoots(
 export function createProductionJourneyReader(
   deps: JourneyReadCompositionDeps,
   request: ProductionJourneyReadRequest,
-): ReturnType<typeof createNodeGitJourneyReader> | undefined {
+): ReturnType<typeof createGitHubJourneyReader> | undefined {
   const options = productionObservationReaderDeps(deps, request);
-  return options === undefined ? undefined : createNodeGitJourneyReader(options);
+  return options === undefined ? undefined : createGitHubJourneyReader(options);
 }
 
 /**
@@ -444,9 +442,9 @@ export function createProductionJourneyReader(
 export function createProductionJourneyCiReader(
   deps: JourneyReadCompositionDeps,
   request: ProductionJourneyReadRequest,
-): ReturnType<typeof createNodeGitCiReader> | undefined {
+): ReturnType<typeof createGitHubCiReader> | undefined {
   const options = productionObservationReaderDeps(deps, request);
-  return options === undefined ? undefined : createNodeGitCiReader(options);
+  return options === undefined ? undefined : createGitHubCiReader(options);
 }
 
 function activeMatches(active: ActiveWorkspaceView, context: DraftDeliveryRunContext): boolean {
@@ -534,10 +532,10 @@ class DraftDeliveryFactory {
 
   public ciReader(
     context: DraftDeliveryRunContext,
-  ): ReturnType<typeof createNodeGitCiReader> | undefined {
+  ): ReturnType<typeof createGitHubCiReader> | undefined {
     return this.live(context)
-      ? createNodeGitCiReader({
-          ...this.adapterDeps(context),
+      ? createGitHubCiReader({
+          signal: context.signal,
           stillAuthorized: () => this.live(context),
           observe: this.observationProvider(context),
           redactText: (text) => redactEvidenceString(this.deps.redactor, text),
@@ -547,10 +545,10 @@ class DraftDeliveryFactory {
 
   public journeyReader(
     context: DraftDeliveryRunContext,
-  ): ReturnType<typeof createNodeGitJourneyReader> | undefined {
+  ): ReturnType<typeof createGitHubJourneyReader> | undefined {
     return this.live(context)
-      ? createNodeGitJourneyReader({
-          ...this.adapterDeps(context),
+      ? createGitHubJourneyReader({
+          signal: context.signal,
           stillAuthorized: () => this.live(context),
           observe: this.observationProvider(context),
         })
@@ -564,6 +562,7 @@ class DraftDeliveryFactory {
       workspace: context.workspace,
       correlationId: context.correlationId,
       current: () => this.live(context),
+      onTerminated: gitDeliveryTerminationHandler({ activityLog: this.log }, context.correlationId),
     });
   }
 
@@ -689,13 +688,16 @@ class DraftDeliveryFactory {
 
   public pullRequestAdapter(
     context: DraftDeliveryRunContext,
-  ): ReturnType<typeof createNodeGitPullRequestAdapter> {
-    return createNodeGitPullRequestAdapter({
-      ...this.adapterDeps(context),
+  ): ReturnType<typeof createGitPullRequestAdapter> {
+    const { processEnv, signal, onTerminated } = this.adapterDeps(context);
+    return createGitPullRequestAdapter({
+      processEnv,
+      signal,
       provider: createGitHubPullProvider(this.deps, {
         workspace: context.workspace,
         correlationId: context.correlationId,
         current: () => this.live(context),
+        onTerminated,
       }),
     });
   }

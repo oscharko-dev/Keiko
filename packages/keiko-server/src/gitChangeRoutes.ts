@@ -40,7 +40,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
 import type { GitProcessRunner } from "@oscharko-dev/keiko-git";
-import { createNodeGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { createGitHubPullProvider } from "./gitDelivery/githubPullProvider.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import type { UiHandlerDeps } from "./deps.js";
@@ -329,8 +329,7 @@ async function resolvePullRequestByHead(
   });
   if (ownerAndRepo === undefined) return "remote-unresolved";
   const workspace = contentFreeWorkspaceFor(repositoryRoot);
-  const adapter = createNodeGitPullRequestAdapter({
-    workspace,
+  const adapter = createGitPullRequestAdapter({
     processEnv: deps.env,
     provider: createGitHubPullProvider(deps, {
       workspace,

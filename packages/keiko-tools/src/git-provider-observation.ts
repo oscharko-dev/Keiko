@@ -50,16 +50,14 @@ export function classifyGitProviderReadFailure(
   return reason === undefined ? undefined : gitDeliveryObservationFailure(reason);
 }
 
-/** Internal read seam; production supplies the existing governed merge adapter's runGh. */
+/** Bounded observation receives only a closed GitHub connector operation. */
 export type GitProviderReadRunner = (
-  argv: readonly string[],
-  operation?: GitDeliveryObservationRead,
+  operation: GitDeliveryObservationRead,
 ) => Promise<CommandResult | Error>;
 
 export interface GitProviderPageInput {
   readonly run: GitProviderReadRunner;
-  readonly argv: (page: number) => readonly string[];
-  readonly operation?: (page: number) => GitDeliveryObservationRead;
+  readonly operation: (page: number) => GitDeliveryObservationRead;
   readonly pageSize: number;
   readonly maxPages: number;
   readonly maxBytes: number;
@@ -136,7 +134,7 @@ async function fetchPage(
   page: number,
 ): Promise<CommandResult | Error> {
   try {
-    return await input.run(input.argv(page), input.operation?.(page));
+    return await input.run(input.operation(page));
   } catch (error) {
     return error instanceof Error ? error : new Error("Provider read failed");
   }

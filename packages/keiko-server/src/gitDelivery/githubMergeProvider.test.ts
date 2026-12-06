@@ -6,9 +6,8 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
-  createNodeGitMergeAdapter,
+  createGitHubMergeAdapter,
   readGitRemoteUrl,
-  type NodeGitMergeAdapterDeps,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createGitHubMergeProvider } from "./githubMergeProvider.js";
@@ -69,16 +68,16 @@ function fixture(
   current = (): boolean => true,
   signal?: AbortSignal,
 ): {
-  readonly adapter: ReturnType<typeof createNodeGitMergeAdapter>;
+  readonly adapter: ReturnType<typeof createGitHubMergeAdapter>;
   readonly request: ReturnType<typeof vi.fn<Connections["request"]>>;
   readonly write: ReturnType<typeof vi.fn<NonNullable<Connections["write"]>>>;
-  readonly spawn: ReturnType<typeof vi.fn<NonNullable<NodeGitMergeAdapterDeps["spawn"]>>>;
+  readonly spawn: ReturnType<typeof vi.fn<() => never>>;
 } {
   const endpoints = githubConnectionEndpoints(WEB_URL);
   if (endpoints === undefined) throw new Error("Invalid fixture instance");
   const request = vi.fn<Connections["request"]>();
   const write = vi.fn<NonNullable<Connections["write"]>>();
-  const spawn = vi.fn<NonNullable<NodeGitMergeAdapterDeps["spawn"]>>(() => {
+  const spawn = vi.fn<() => never>(() => {
     throw new Error("Unexpected GitHub process");
   });
   const provider = createGitHubMergeProvider(
@@ -100,7 +99,8 @@ function fixture(
     },
     { workspace: WORKSPACE },
   );
-  const adapter = createNodeGitMergeAdapter({ workspace: WORKSPACE, provider, spawn, signal });
+  const options = { provider, spawn, signal };
+  const adapter = createGitHubMergeAdapter(options);
   return { adapter, spawn, request, write };
 }
 

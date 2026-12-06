@@ -2,9 +2,12 @@ import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeFakeChild, makeWorkspace } from "./_support.js";
-import { createNodeGitJourneyReader, type NodeGitCiReaderDeps } from "./git-merge-node.js";
+import {
+  createNodeGitJourneyReader,
+  type NodeGitCiReaderDeps,
+} from "./github-cli-regression/test-support/merge-transport.test-support.js";
 import type { SpawnFn } from "./exec.js";
-import { payload, TARGET } from "./git-journey-test-support.js";
+import { payload, TARGET } from "./github-cli-regression/test-support/git-journey-test-support.js";
 
 const roots: string[] = [];
 afterEach(() => {

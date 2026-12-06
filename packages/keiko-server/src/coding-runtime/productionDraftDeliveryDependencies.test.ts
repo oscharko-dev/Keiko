@@ -1,3 +1,4 @@
+import { createGitHubPullProvider } from "../gitDelivery/githubPullProvider.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import { createNodeEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   createNodeGitWorktreeAdapter,
   createNodeGitPublishAdapter,
-  createNodeGitPullRequestAdapter,
+  createGitPullRequestAdapter,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { resolveGitHubIssue } from "../coding-context/githubIssueResolution.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
@@ -52,7 +53,7 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
   return {
     ...actual,
     createNodeGitPublishAdapter: vi.fn(actual.createNodeGitPublishAdapter),
-    createNodeGitPullRequestAdapter: vi.fn(actual.createNodeGitPullRequestAdapter),
+    createGitPullRequestAdapter: vi.fn(actual.createGitPullRequestAdapter),
   };
 });
 
@@ -688,12 +689,24 @@ describe("production draft delivery dependencies", () => {
     expect(() =>
       pr.prAdapterFactory?.({ ...f.context.workspace, ignoreLines: ["hostile"] }),
     ).toThrow("authority-denied");
-    const publishArgs = vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0];
-    const prArgs = vi.mocked(createNodeGitPullRequestAdapter).mock.calls.at(-1)?.[0];
-    if (publishArgs === undefined || prArgs === undefined)
-      throw new Error("Fixture adapter deps required");
+    const publishArgs = requireFixtureAdapterDeps(
+      vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0],
+    );
+    const prArgs = requireFixtureAdapterDeps(
+      vi.mocked(createGitPullRequestAdapter).mock.calls.at(-1)?.[0],
+    );
+    const providerOptions = requireFixtureAdapterDeps(
+      vi.mocked(createGitHubPullProvider).mock.calls.at(-1)?.[1],
+    );
     expect(publishArgs.verifiedRemoteUrl).toBe("https://github.com/owner/repo.git");
-    for (const args of [publishArgs, prArgs]) {
+    for (const args of [
+      publishArgs,
+      {
+        ...prArgs,
+        workspace: providerOptions.workspace,
+        onTerminated: providerOptions.onTerminated,
+      },
+    ]) {
       expect(args.workspace).toBe(f.context.workspace);
       expect(args.processEnv).toBe(f.deps.env);
       expect(args.signal).toBe(f.abort.signal);
@@ -1053,4 +1066,14 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
       reason: "authority-denied",
     });
   });
+});
+
+function requireFixtureAdapterDeps<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Fixture adapter deps required");
+  return value;
+}
+
+vi.mock("../gitDelivery/githubPullProvider.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../gitDelivery/githubPullProvider.js")>();
+  return { ...actual, createGitHubPullProvider: vi.fn(actual.createGitHubPullProvider) };
 });

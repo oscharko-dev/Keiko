@@ -2033,30 +2033,25 @@ export {
   type NodeGitPublishAdapterDeps,
 } from "./git-publish-node.js";
 
-// The pull request executor keeps the governed PR checks behind the internal subpath. Production
-// injects the workspace-bound provider. The regression harness can inject a scripted spawn.
+// Provider adapters handle closed GitHub operations through their injected connector.
 export {
-  createNodeGitPullRequestAdapter,
+  createGitPullRequestAdapter,
   type GitPullRequestProvider,
   type GitPullRequestProviderCall,
-  type NodeGitPullRequestAdapterDeps,
+  type GitPullRequestAdapterDependencies,
 } from "./git-pr-node.js";
 
-// The Node governed merge executor (Issue #478) shells `gh api` through the same spawn boundary with its
-// OWN dedicated merge allowlist (the merge PUT, the readiness GETs, and the guarded branch DELETE — no
-// generic exec); it is exposed on the SAME `./internal/git-mutation` subpath. The GitHub token is read by
-// gh itself, never by Keiko.
 export {
-  createNodeGitMergeAdapter,
-  createNodeGitCiReader,
-  createNodeGitJourneyReader,
+  createGitHubMergeAdapter,
+  createGitHubCiReader,
+  createGitHubJourneyReader,
   type GitMergeProvider,
   type GitMergeProviderCall,
   type GitDeliveryObservationPort,
-  type NodeGitCiReaderDeps,
-  readNodeGitBranchProtection,
+  type GitHubObservationReaderDependencies,
+  readGitHubBranchProtection,
   type GitBranchProtectionReadResult,
-  type NodeGitMergeAdapterDeps,
+  type GitHubMergeAdapterDependencies,
 } from "./git-merge-node.js";
 
 export {

@@ -3,11 +3,11 @@ import type { GitDeliveryObservationFailure } from "@oscharko-dev/keiko-contract
 import { gitDeliveryObservationFailure } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { canonicalise } from "@oscharko-dev/keiko-security/hashing";
 import {
-  buildGitCiReadArgv,
+  assertGitCiReadTarget,
   gitCiReadOperation,
   type GitCiReadKind,
   type GitCiReadTarget,
-} from "./git-ci-read-argv.js";
+} from "./git-ci-read-operation.js";
 import { confirmUnprotectedBranchOnNotFound } from "./git-merge-node.js";
 import { parseGitPrIdentity } from "./git-pr-identity.js";
 import {
@@ -85,7 +85,6 @@ function object(value: unknown): value is Record<string, unknown> {
 function readValue(input: Input, kind: GitCiReadKind): Promise<GitProviderValueResult> {
   return readGitProviderValue({
     run: input.run,
-    argv: buildGitCiReadArgv(kind, input.target, 1),
     operation: gitCiReadOperation(kind, input.target, 1),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
@@ -174,7 +173,6 @@ async function protection(input: Input, baseSha: string): Promise<GitCiProtectio
 function readList(input: Input, kind: ListKind): Promise<GitProviderPageResult> {
   return readGitProviderPages({
     run: input.run,
-    argv: (page) => buildGitCiReadArgv(kind, input.target, page),
     operation: (page) => gitCiReadOperation(kind, input.target, page),
     pageSize: 100,
     maxPages: 3,
@@ -276,7 +274,7 @@ async function observe(input: Input, first: PrFacts): Promise<GitCiFactsResult> 
 export async function readGitCiFacts(request: Input): Promise<GitCiFactsResult> {
   const input = { ...request, target: Object.freeze({ ...request.target }) };
   try {
-    buildGitCiReadArgv("pull-request", input.target, 1);
+    assertGitCiReadTarget(input.target, 1);
   } catch {
     return unavailable(gitDeliveryObservationFailure("invalid-binding"));
   }

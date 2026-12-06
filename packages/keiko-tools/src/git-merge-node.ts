@@ -1,11 +1,9 @@
 // Governed merge and read-only Git Delivery observations (ADR-0087).
 //
 // The workspace-bound provider owns GitHub transport. This adapter validates readiness, classifies
-// merge rejections, and preserves the observation deadline, page and byte budgets. An injected
-// spawn port preserves the command-boundary regression harness.
+// merge rejections, and preserves the observation deadline, page and byte budgets.
 
-import { gitRemoteReadContext, gitRemoteReadWasRedacted } from "./git-remote-read-context.js";
-import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import { gitRemoteReadWasRedacted } from "./git-remote-read-context.js";
 import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   GitDeliveryBranchProtection,
@@ -14,23 +12,12 @@ import type {
   GitDeliveryMergeStrategyHint,
 } from "@oscharko-dev/keiko-contracts";
 import {
-  gitDeliveryCommandContext,
   gitDeliveryExecutionResult,
   gitDeliveryExitFailure,
   gitDeliveryInvocationFailure,
-  type GitDeliveryCommandContext,
 } from "./git-delivery-command-context.js";
 import {
-  buildBranchProtectionArgv,
-  buildBranchMetadataArgv,
-  buildCheckRunsArgv,
-  buildDeleteMergedBranchArgv,
-  buildMergeArgv,
-  buildMergeReadinessArgv,
-  buildPullRequestReviewsArgv,
-  buildRepoMergeConfigArgv,
   classifyGitMergeRejection,
-  GIT_MERGE_COMMAND_RULES,
   gitMergeRejectionToErrorCode,
   mapRawMergeReadiness,
   type GitMergeAdapter,
@@ -51,35 +38,11 @@ import { readGitCiFacts, type GitCiProviderReader } from "./git-ci-facts.js";
 import { readGitCiFailureContext } from "./git-ci-failure-context.js";
 import { readGitJourneyFacts, type GitJourneyReader } from "./git-journey-facts.js";
 import type { GitProviderReadRunner } from "./git-provider-observation.js";
-import {
-  nodeSpawnFn,
-  runCommand,
-  type ExecutableResolver,
-  type HomeProvider,
-  type SpawnFn,
-  type CommandTerminationEvidence,
-} from "./exec.js";
-import { type CommandResult, type SandboxPolicy } from "./types.js";
+import type { CommandResult } from "./types.js";
 
-export interface NodeGitMergeAdapterDeps {
-  readonly workspace: WorkspaceInfo;
+export interface GitHubMergeAdapterDependencies {
   readonly provider?: GitMergeProvider | undefined;
-  readonly processEnv?: NodeJS.ProcessEnv | undefined;
-  readonly now?: (() => number) | undefined;
-  readonly spawn?: SpawnFn | undefined;
-  // Defaults to the governed REMOTE lane (as for the publish and PR adapters): a merge — and the
-  // readiness read that precedes it — legitimately egresses to GitHub and must be able to
-  // authenticate, which the fully isolated default makes impossible (no GH_TOKEN/GITHUB_TOKEN,
-  // empty HOME, so neither the gh keyring nor `~/.config/gh` is reachable).
-  readonly policy?: SandboxPolicy | undefined;
-  readonly resolveExecutable?: ExecutableResolver | undefined;
-  readonly home?: HomeProvider | undefined;
   readonly signal?: AbortSignal | undefined;
-  readonly timeoutMs?: number | undefined;
-  // The termination-evidence port for every runCommand this lane performs (RunCommandDeps
-  // deps-level seam, exec.ts): production composition boundaries wire it once so no call on the
-  // lane is silently unobservable (PR #3354 review, comment 3887021650).
-  readonly onTerminated?: ((evidence: CommandTerminationEvidence) => void) | undefined;
 }
 
 function executionResult(
@@ -119,16 +82,15 @@ export type GitMergeProvider = (
   signal: AbortSignal,
 ) => Promise<GitMergeProviderResult>;
 
-type RunContext = GitDeliveryCommandContext & {
+interface RunContext {
   readonly provider: GitMergeProvider | undefined;
-  readonly testSpawn: boolean;
-};
+  readonly signal: AbortSignal;
+}
 
-function buildRunContext(deps: NodeGitMergeAdapterDeps): RunContext {
+function buildRunContext(deps: GitHubMergeAdapterDependencies): RunContext {
   return {
-    ...gitDeliveryCommandContext(deps, GIT_MERGE_COMMAND_RULES, nodeSpawnFn),
     provider: deps.provider,
-    testSpawn: deps.spawn !== undefined,
+    signal: deps.signal ?? new AbortController().signal,
   };
 }
 
@@ -145,31 +107,19 @@ function failureFromThrow(error: unknown, durationMs: number): GitMergeExecResul
   return gitDeliveryInvocationFailure(error, durationMs, "provider-unavailable");
 }
 
-async function runGh(ctx: RunContext, argv: readonly string[]): Promise<CommandResult | Error> {
-  try {
-    return await runCommand(
-      { command: "gh", args: argv, cwd: undefined, timeoutMs: ctx.timeoutMs, signal: ctx.signal },
-      ctx.runDeps,
-    );
-  } catch (error) {
-    return error instanceof Error ? error : new Error("gh invocation failed");
-  }
-}
-
-function failureAsError(ctx: RunContext, error: unknown): Error {
-  if (ctx.signal.aborted) return new CommandCancelledError("GitHub merge cancelled");
-  return error instanceof Error ? error : new Error("GitHub merge request failed");
+function providerFailure(signal: AbortSignal, error: unknown): Error {
+  if (signal.aborted) return new CommandCancelledError("GitHub connector request cancelled");
+  return error instanceof Error ? error : new Error("GitHub connector request failed");
 }
 
 async function runMergeProvider(
   ctx: RunContext,
   call: GitMergeProviderCall,
-  argv: readonly string[],
 ): Promise<GitMergeProviderResult | Error> {
-  if (ctx.provider === undefined) {
-    return ctx.testSpawn ? runGh(ctx, argv) : new Error("GitHub merge connector is required");
-  }
-  return ctx.provider(call, ctx.signal).catch((error: unknown) => failureAsError(ctx, error));
+  if (ctx.provider === undefined) return new Error("GitHub merge connector is required");
+  return ctx
+    .provider(call, ctx.signal)
+    .catch((error: unknown) => providerFailure(ctx.signal, error));
 }
 
 // ─── Readiness read (PR facts + repo merge config + optional head check status) ───────────────────────
@@ -405,17 +355,10 @@ async function readHeadChecks(
   requiredChecks: readonly RequiredCheck[],
 ): Promise<GitDeliveryChecksState | undefined> {
   if (headSha === undefined) return undefined;
-  let argv: readonly string[];
-  try {
-    argv = buildCheckRunsArgv(ownerAndRepo, headSha);
-  } catch {
-    return undefined;
-  }
-  const result = await runMergeProvider(
-    gitRemoteReadContext(ctx),
-    { kind: "merge-check-facts", target: { ownerAndRepo, head: headSha } },
-    argv,
-  );
+  const result = await runMergeProvider(ctx, {
+    kind: "merge-check-facts",
+    target: { ownerAndRepo, head: headSha },
+  });
   if (result instanceof Error || gitRemoteReadWasRedacted(result) || result.exitCode !== 0) {
     return undefined;
   }
@@ -459,17 +402,7 @@ async function readReceivedApprovalCount(
   ctx: RunContext,
   req: GitMergeReadinessRequest,
 ): Promise<number | undefined> {
-  let argv: readonly string[];
-  try {
-    argv = buildPullRequestReviewsArgv(req);
-  } catch {
-    return undefined;
-  }
-  const result = await runMergeProvider(
-    gitRemoteReadContext(ctx),
-    { kind: "merge-review-facts", target: req },
-    argv,
-  );
+  const result = await runMergeProvider(ctx, { kind: "merge-review-facts", target: req });
   if (
     result instanceof Error ||
     gitRemoteReadWasRedacted(result) ||
@@ -584,17 +517,7 @@ async function readBranchProtection(
   ctx: RunContext,
   req: GitBranchProtectionRequest,
 ): Promise<BranchProtectionRead> {
-  let argv: readonly string[];
-  try {
-    argv = buildBranchProtectionArgv(req);
-  } catch {
-    return { outcome: "error" };
-  }
-  const result = await runMergeProvider(
-    gitRemoteReadContext(ctx),
-    { kind: "merge-protection", target: req },
-    argv,
-  );
+  const result = await runMergeProvider(ctx, { kind: "merge-protection", target: req });
   if (result instanceof Error) return { outcome: "error" };
   if (gitRemoteReadWasRedacted(result)) return { outcome: "error" };
   if (result.truncated || result.timedOut) return { outcome: "unknown" };
@@ -610,11 +533,7 @@ async function confirmUnprotectedBranch(
 ): Promise<BranchProtectionRead> {
   const outcome = await confirmUnprotectedBranchOnNotFound({
     fetchBranch: async () => {
-      const result = await runMergeProvider(
-        gitRemoteReadContext(ctx),
-        { kind: "merge-branch-facts", target: req },
-        buildBranchMetadataArgv(req),
-      );
+      const result = await runMergeProvider(ctx, { kind: "merge-branch-facts", target: req });
       if (
         result instanceof Error ||
         gitRemoteReadWasRedacted(result) ||
@@ -637,8 +556,8 @@ export type GitBranchProtectionReadResult =
   | { readonly outcome: "unknown" }
   | { readonly outcome: "unavailable" };
 
-export async function readNodeGitBranchProtection(
-  deps: NodeGitMergeAdapterDeps,
+export async function readGitHubBranchProtection(
+  deps: GitHubMergeAdapterDependencies,
   req: GitBranchProtectionRequest,
 ): Promise<GitBranchProtectionReadResult> {
   const result = await readBranchProtection(buildRunContext(deps), req);
@@ -649,22 +568,12 @@ export async function readNodeGitBranchProtection(
 }
 
 // Reads the PR object (facts only, un-enriched with approval counts). Returns undefined on any
-// argv-construction, transport, or parse failure — the caller maps that to a provider-error readiness.
+// transport or parse failure — the caller maps that to a provider-error readiness.
 async function readPrObject(
   ctx: RunContext,
   req: GitMergeReadinessRequest,
 ): Promise<Record<string, unknown> | undefined> {
-  let prArgv: readonly string[];
-  try {
-    prArgv = buildMergeReadinessArgv(req);
-  } catch {
-    return undefined;
-  }
-  const prResult = await runMergeProvider(
-    gitRemoteReadContext(ctx),
-    { kind: "merge-pull-facts", target: req },
-    prArgv,
-  );
+  const prResult = await runMergeProvider(ctx, { kind: "merge-pull-facts", target: req });
   if (prResult instanceof Error || gitRemoteReadWasRedacted(prResult) || prResult.exitCode !== 0)
     return undefined;
   return parseJsonObject(prResult.stdout);
@@ -676,17 +585,7 @@ async function readCapableStrategies(
   ctx: RunContext,
   req: GitMergeReadinessRequest,
 ): Promise<readonly GitDeliveryMergeStrategyHint[]> {
-  let cfgArgv: readonly string[];
-  try {
-    cfgArgv = buildRepoMergeConfigArgv(req);
-  } catch {
-    return [];
-  }
-  const cfgResult = await runMergeProvider(
-    gitRemoteReadContext(ctx),
-    { kind: "merge-settings", target: req },
-    cfgArgv,
-  );
+  const cfgResult = await runMergeProvider(ctx, { kind: "merge-settings", target: req });
   if (cfgResult instanceof Error || gitRemoteReadWasRedacted(cfgResult) || cfgResult.exitCode !== 0)
     return [];
   const cfgObj = parseJsonObject(cfgResult.stdout);
@@ -790,13 +689,7 @@ function parseMerged(stdout: string): boolean {
 // Deletes the merged head branch best-effort. A failed deletion NEVER fails the merge (the merge already
 // succeeded); it only reports branchDeleted=false.
 async function deleteMergedBranch(ctx: RunContext, req: GitMergeExecRequest): Promise<boolean> {
-  let argv: readonly string[];
-  try {
-    argv = buildDeleteMergedBranchArgv(req.ownerAndRepo, req.headBranchName);
-  } catch {
-    return false;
-  }
-  const result = await runMergeProvider(ctx, { kind: "delete-branch", target: req }, argv);
+  const result = await runMergeProvider(ctx, { kind: "delete-branch", target: req });
   return !(result instanceof Error) && result.exitCode === 0;
 }
 
@@ -804,13 +697,7 @@ async function mergePullRequest(
   ctx: RunContext,
   req: GitMergeExecRequest,
 ): Promise<GitMergeExecResult> {
-  let argv: readonly string[];
-  try {
-    argv = buildMergeArgv(req);
-  } catch {
-    return executionResult("failed", 0, { errorCode: "internal-error" });
-  }
-  const result = await runMergeProvider(ctx, { kind: "merge", target: req }, argv);
+  const result = await runMergeProvider(ctx, { kind: "merge", target: req });
   if (result instanceof Error) {
     return failureFromThrow(result, 0);
   }
@@ -835,7 +722,7 @@ async function mergePullRequest(
   return executionResult("succeeded", result.durationMs, { merged, branchDeleted });
 }
 
-export function createNodeGitMergeAdapter(deps: NodeGitMergeAdapterDeps): GitMergeAdapter {
+export function createGitHubMergeAdapter(deps: GitHubMergeAdapterDependencies): GitMergeAdapter {
   const ctx = buildRunContext(deps);
   return {
     readMergeReadiness: (req: GitMergeReadinessRequest): Promise<GitMergeProviderReadiness> =>
@@ -845,7 +732,10 @@ export function createNodeGitMergeAdapter(deps: NodeGitMergeAdapterDeps): GitMer
   };
 }
 
-export interface NodeGitCiReaderDeps extends NodeGitMergeAdapterDeps {
+export interface GitHubObservationReaderDependencies {
+  readonly signal?: AbortSignal | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
   /** Existing run/checkout admission owner, checked before every bounded provider read. */
   readonly stillAuthorized: () => boolean;
   readonly redactText?: (text: string) => string;
@@ -864,12 +754,12 @@ interface CiBudget {
 }
 
 function ciAdmissionFailure(
-  deps: NodeGitCiReaderDeps,
-  ctx: RunContext,
+  deps: GitHubObservationReaderDependencies,
+  signal: AbortSignal,
   budget: CiBudget,
   now: number,
 ): Error | undefined {
-  if (ctx.signal.aborted) return new CommandCancelledError("CI observation cancelled");
+  if (signal.aborted) return new CommandCancelledError("CI observation cancelled");
   if (!deps.stillAuthorized())
     return new CommandDeniedError("CI observation authority denied", "github-connector");
   if (
@@ -885,31 +775,28 @@ function ciAdmissionFailure(
 }
 
 function boundedCiRunner(
-  ctx: RunContext,
-  deps: NodeGitCiReaderDeps,
+  signal: AbortSignal,
+  deps: GitHubObservationReaderDependencies,
 ): (
-  argv: readonly string[],
-  operation?: GitDeliveryObservationRead,
+  operation: GitDeliveryObservationRead,
   typedMetadata?: boolean,
 ) => ReturnType<GitProviderReadRunner> {
   const now = deps.now ?? Date.now;
   const budget: CiBudget = { calls: 0, bytes: 0, startedAt: now() };
-  return async (argv, operation, typedMetadata = true): Promise<CommandResult | Error> => {
+  return async (operation, typedMetadata = true): Promise<CommandResult | Error> => {
     const current = now();
-    const failure = ciAdmissionFailure(deps, ctx, budget, current);
+    const failure = ciAdmissionFailure(deps, signal, budget, current);
     if (failure !== undefined) return failure;
     budget.calls += 1;
     const timeoutMs = Math.max(
       1,
-      Math.min(ctx.timeoutMs ?? 10_000, budget.startedAt + 30_000 - current),
+      Math.min(deps.timeoutMs ?? 10_000, budget.startedAt + 30_000 - current),
     );
-    const requestContext = { ...ctx, timeoutMs };
-    const request = typedMetadata ? gitRemoteReadContext(requestContext) : requestContext;
-    const result = await observeProvider(request, deps.observe, operation, argv, timeoutMs);
+    const result = await observeProvider(signal, deps.observe, operation, timeoutMs);
     if (!(result instanceof Error))
       budget.bytes +=
         Buffer.byteLength(result.stdout, "utf8") + Buffer.byteLength(result.stderr, "utf8");
-    const after = ciAdmissionFailure(deps, ctx, { ...budget, calls: budget.calls - 1 }, now());
+    const after = ciAdmissionFailure(deps, signal, { ...budget, calls: budget.calls - 1 }, now());
     if (after !== undefined) return after;
     return !(result instanceof Error) && typedMetadata && gitRemoteReadWasRedacted(result)
       ? new Error("typed provider metadata was redacted")
@@ -918,44 +805,42 @@ function boundedCiRunner(
 }
 
 async function observeProvider(
-  ctx: RunContext,
+  parentSignal: AbortSignal,
   observe: GitDeliveryObservationPort | undefined,
-  operation: GitDeliveryObservationRead | undefined,
-  argv: readonly string[],
+  operation: GitDeliveryObservationRead,
   timeoutMs: number,
 ): Promise<CommandResult | Error> {
-  if (observe === undefined) {
-    return ctx.testSpawn ? runGh(ctx, argv) : new Error("GitHub observation connector is required");
-  }
-  if (operation === undefined) return new Error("GitHub observation operation is required");
+  if (observe === undefined) return new Error("GitHub observation connector is required");
   const deadline = AbortSignal.timeout(timeoutMs);
-  const signal = AbortSignal.any([ctx.signal, deadline]);
+  const signal = AbortSignal.any([parentSignal, deadline]);
   const result = await observe(operation, signal).catch((error: unknown) =>
-    failureAsError(ctx, error),
+    providerFailure(parentSignal, error),
   );
-  if (deadline.aborted && !ctx.signal.aborted)
+  if (deadline.aborted && !parentSignal.aborted)
     return new CommandTimeoutError("GitHub observation timed out", timeoutMs);
   return result;
 }
 
 /** Read-only port over the workspace connector; it exposes no merge or workflow effect. */
-export function createNodeGitCiReader(deps: NodeGitCiReaderDeps): GitCiProviderReader {
-  const ctx = buildRunContext(deps);
+export function createGitHubCiReader(
+  deps: GitHubObservationReaderDependencies,
+): GitCiProviderReader {
   const captured = { ...deps };
-  const run = boundedCiRunner(ctx, captured);
+  const signal = captured.signal ?? new AbortController().signal;
+  const run = boundedCiRunner(signal, captured);
   return {
     readFacts: (target) =>
       readGitCiFacts({
         target,
         run,
-        signal: ctx.signal,
+        signal,
       }),
     readFailureContext: (facts) =>
       readGitCiFailureContext({
         facts,
         // Failure detail can contain log text; retain the diagnostic scrub and the SAME budget.
-        run: (argv, operation) => run(argv, operation, false),
-        signal: ctx.signal,
+        run: (operation) => run(operation, false),
+        signal,
         stillAuthorized: captured.stillAuthorized,
         ...(captured.redactText === undefined ? {} : { redactText: captured.redactText }),
       }),
@@ -963,16 +848,18 @@ export function createNodeGitCiReader(deps: NodeGitCiReaderDeps): GitCiProviderR
 }
 
 /** Read-only human review and closure facts over the same bounded governed GitHub boundary. */
-export function createNodeGitJourneyReader(deps: NodeGitCiReaderDeps): GitJourneyReader {
+export function createGitHubJourneyReader(
+  deps: GitHubObservationReaderDependencies,
+): GitJourneyReader {
   const captured = { ...deps };
-  const ctx = buildRunContext(captured);
-  const run = boundedCiRunner(ctx, captured);
+  const signal = captured.signal ?? new AbortController().signal;
+  const run = boundedCiRunner(signal, captured);
   return {
     readJourney: (target) =>
       readGitJourneyFacts({
         target,
         run,
-        signal: ctx.signal,
+        signal,
         stillAuthorized: captured.stillAuthorized,
       }),
   };

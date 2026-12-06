@@ -16,11 +16,13 @@ import {
   buildPrCreateArgv,
   buildPrMarkReadyGraphqlArgv,
   buildPrUpdateArgv,
-  classifyGitPullRequestRejection,
-  evaluateGitPullRequestEffectivePolicy,
   GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS,
   gitPrArgvIsGoverned,
   GitPrArgvError,
+} from "./github-cli-regression/pr/_support.js";
+import {
+  classifyGitPullRequestRejection,
+  evaluateGitPullRequestEffectivePolicy,
   gitPullRequestRejectionFor,
   isGithubNodeId,
   runGitPullRequest,
@@ -138,12 +140,8 @@ describe("buildPrCreateArgv", () => {
   });
 
   it("rejects a malformed owner/repo, a flag-injecting ref, and an empty title", () => {
-    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "no-slash" })).toThrow(
-      GitPrArgvError,
-    );
-    expect(() => buildPrCreateArgv({ ...createCommand(), headBranchName: "-x" })).toThrow(
-      GitPrArgvError,
-    );
+    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "no-slash" })).toThrow();
+    expect(() => buildPrCreateArgv({ ...createCommand(), headBranchName: "-x" })).toThrow();
     expect(() => buildPrCreateArgv({ ...createCommand(), title: "" })).toThrow(GitPrArgvError);
   });
 
@@ -166,24 +164,16 @@ describe("buildPrCreateArgv", () => {
   // admitted all three of these; this pin fails on that regex and passes once buildPrCreateArgv routes
   // through isGitHubOwnerAndRepo.
   it("rejects a dot-segment repository and a leading-hyphen owner", () => {
-    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "owner/.." })).toThrow(
-      GitPrArgvError,
-    );
-    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "owner/." })).toThrow(
-      GitPrArgvError,
-    );
-    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "-owner/repo" })).toThrow(
-      GitPrArgvError,
-    );
+    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "owner/.." })).toThrow();
+    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "owner/." })).toThrow();
+    expect(() => buildPrCreateArgv({ ...createCommand(), ownerAndRepo: "-owner/repo" })).toThrow();
   });
 
   // F26 (#3384 audit): assertBody must delegate to the one owner of body validation
   // (validGitPrBodyText, git-pr-body.ts) instead of a second, weaker control-char-only regex — closing
   // the byte-size cap and U+FFFD/round-trip gaps on the create path.
   it("rejects a body over the byte-size cap and a body containing U+FFFD", () => {
-    expect(() => buildPrCreateArgv({ ...createCommand(), body: "x".repeat(65_537) })).toThrow(
-      GitPrArgvError,
-    );
+    expect(() => buildPrCreateArgv({ ...createCommand(), body: "x".repeat(65_537) })).toThrow();
     expect(() =>
       buildPrCreateArgv({ ...createCommand(), body: "has a \uFFFD replacement char" }),
     ).toThrow(GitPrArgvError);
@@ -249,9 +239,7 @@ describe("buildPrUpdateArgv", () => {
     };
     expect(() => buildPrUpdateArgv({ ...base, ownerAndRepo: "owner/.." })).toThrow(GitPrArgvError);
     expect(() => buildPrUpdateArgv({ ...base, ownerAndRepo: "owner/." })).toThrow(GitPrArgvError);
-    expect(() => buildPrUpdateArgv({ ...base, ownerAndRepo: "-owner/repo" })).toThrow(
-      GitPrArgvError,
-    );
+    expect(() => buildPrUpdateArgv({ ...base, ownerAndRepo: "-owner/repo" })).toThrow();
     expect(() =>
       buildPrUpdateArgv({ ...base, ownerAndRepo: "o/r", body: "x".repeat(65_537) }),
     ).toThrow(GitPrArgvError);

@@ -1,3 +1,4 @@
+import { spawn as spawnProcess } from "node:child_process";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createGitHubRepositoryScope,
@@ -6,13 +7,17 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
-  createNodeGitPullRequestAdapter,
+  createGitPullRequestAdapter,
   readGitRemoteUrl,
   type GitPullRequestProviderCall,
-  type NodeGitPullRequestAdapterDeps,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createGitHubPullProvider } from "./githubPullProvider.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>()),
@@ -61,11 +66,11 @@ const createRequest = {
 type Connections = NonNullable<Parameters<typeof createGitHubPullProvider>[0]["githubConnections"]>;
 
 function fixture(): {
-  readonly adapter: ReturnType<typeof createNodeGitPullRequestAdapter>;
+  readonly adapter: ReturnType<typeof createGitPullRequestAdapter>;
   readonly provider: ReturnType<typeof createGitHubPullProvider>;
   readonly request: ReturnType<typeof vi.fn<Connections["request"]>>;
   readonly write: ReturnType<typeof vi.fn<NonNullable<Connections["write"]>>>;
-  readonly spawn: ReturnType<typeof vi.fn<NonNullable<NodeGitPullRequestAdapterDeps["spawn"]>>>;
+  readonly spawn: typeof spawnProcess;
 } {
   const request = vi.fn<Connections["request"]>().mockResolvedValue({
     kind: "response",
@@ -79,9 +84,7 @@ function fixture(): {
     headers: new Headers(),
     body: created,
   });
-  const spawn = vi.fn<NonNullable<NodeGitPullRequestAdapterDeps["spawn"]>>(() => {
-    throw new Error("The pull request adapter attempted to spawn a process");
-  });
+  const spawn = vi.mocked(spawnProcess);
   const provider = createGitHubPullProvider(
     {
       serverPrincipal: () => "local-principal",
@@ -106,11 +109,12 @@ function fixture(): {
     },
     { workspace },
   );
-  const adapter = createNodeGitPullRequestAdapter({ workspace, spawn, provider });
+  const adapter = createGitPullRequestAdapter({ provider });
   return { adapter, provider, request, write, spawn };
 }
 
 beforeEach(() => {
+  vi.mocked(spawnProcess).mockClear();
   vi.mocked(readGitRemoteUrl).mockReset().mockResolvedValue(remote);
 });
 

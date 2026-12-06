@@ -107,8 +107,3 @@ export function parseCreatedGitPrIdentity(
   const diagnosis = explainCreatedGitPrIdentity(stdout, request);
   return diagnosis.ok ? diagnosis.identity : undefined;
 }
-
-export const GIT_PR_IDENTITY_JQ =
-  "{number,externalId:.node_id,url:.html_url,repository:.base.repo.full_name," +
-  "headRepository:.head.repo.full_name,headRef:.head.ref,headSha:.head.sha," +
-  "baseRef:.base.ref,baseSha:.base.sha,state,isDraft:.draft}";

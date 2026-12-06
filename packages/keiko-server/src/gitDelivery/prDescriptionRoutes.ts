@@ -44,7 +44,7 @@ import {
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { isGitHubIssueReaderAuthorized } from "../coding-context/githubIssueReaderAuthorization.js";
 import type { GitPullRequestBodyAdapter } from "@oscharko-dev/keiko-tools";
-import { createNodeGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { createGitHubPullProvider } from "./githubPullProvider.js";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -426,15 +426,12 @@ function unavailableService(): RouteResult {
 // composed value from deps.ts directly (route modules are never composition roots — ADR-0019).
 function defaultAdapterFactory(
   deps: UiHandlerDeps,
-  seams: PrDescriptionRouteExecutionSeams,
   contextProvider: () => PrDescriptionContext | undefined,
 ): (workspace: WorkspaceInfo) => GitPullRequestBodyAdapter {
   return (workspace) => {
     const context = contextProvider();
-    return createNodeGitPullRequestAdapter({
-      workspace,
+    return createGitPullRequestAdapter({
       processEnv: deps.env,
-      now: seams.now,
       signal: context?.signal,
       provider: createGitHubPullProvider(deps, {
         workspace,
@@ -457,8 +454,7 @@ function buildServiceOptions(
   // unavailable rather than silently degrading to a fabricated or unvalidated description.
   const generation = seams.generation ?? deps.prDescriptionGeneration;
   if (snapshots === undefined || generation === undefined) return undefined;
-  const adapterFactory =
-    seams.adapterFactory ?? defaultAdapterFactory(deps, seams, contextProvider);
+  const adapterFactory = seams.adapterFactory ?? defaultAdapterFactory(deps, contextProvider);
   return {
     context: contextProvider,
     snapshots,

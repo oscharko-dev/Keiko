@@ -6,11 +6,10 @@ import {
   type GitDeliveryObservationFailureReason,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { CommandCancelledError, CommandDeniedError, OutputLimitError } from "./errors.js";
-import { buildGitCiReadArgv, gitCiReadOperation } from "./git-ci-read-argv.js";
+import { gitCiReadOperation } from "./git-ci-read-operation.js";
 import { readGitProviderValue } from "./git-provider-value.js";
 import { readGitProviderPages, type GitProviderReadRunner } from "./git-provider-observation.js";
 import { parseGitPrIdentity } from "./git-pr-identity.js";
-import { buildGitCiFailureArgv, type GitCiFailureReadKind } from "./git-ci-failure-argv.js";
 import {
   GIT_CI_FAILURE_MAX_INPUT_BYTES,
   GitCiFailureContextError,
@@ -18,6 +17,8 @@ import {
   type GitCiFailureContextInput,
   type GitCiFailureSource,
 } from "./git-ci-failure-context-types.js";
+
+type GitCiFailureReadKind = Extract<GitDeliveryObservationRead, { kind: "failure" }>["view"];
 
 export function failure(reason: GitDeliveryObservationFailureReason): never {
   throw new GitCiFailureContextError(gitDeliveryObservationFailure(reason));
@@ -27,12 +28,12 @@ export class GitCiFailureReader {
   public bytes = 0;
   private readonly run: GitProviderReadRunner;
   public constructor(private readonly input: GitCiFailureContextInput) {
-    this.run = async (argv, operation): Promise<CommandResult | Error> => {
+    this.run = async (operation): Promise<CommandResult | Error> => {
       this.admit();
       if (this.calls >= 20)
         return new OutputLimitError("CI diagnostic read cap", GIT_CI_FAILURE_MAX_INPUT_BYTES);
       this.calls += 1;
-      const result = await input.run(argv, operation);
+      const result = await input.run(operation);
       this.admit();
       if (!(result instanceof Error))
         this.bytes +=
@@ -46,15 +47,11 @@ export class GitCiFailureReader {
     if (this.input.signal?.aborted === true)
       throw new CommandCancelledError("CI diagnostics cancelled");
     if (!this.input.stillAuthorized())
-      throw new CommandDeniedError("CI diagnostic authority denied", "gh");
+      throw new CommandDeniedError("CI diagnostic authority denied", "github-connector");
   }
-  private async value(
-    argv: readonly string[],
-    operation: GitDeliveryObservationRead,
-  ): Promise<Record<string, unknown>> {
+  private async value(operation: GitDeliveryObservationRead): Promise<Record<string, unknown>> {
     const result = await readGitProviderValue({
       run: this.run,
-      argv,
       operation,
       ...(this.input.signal === undefined ? {} : { signal: this.input.signal }),
     });
@@ -70,10 +67,7 @@ export class GitCiFailureReader {
       baseBranchName: expected.baseRef,
       headSha: expected.headSha,
     };
-    const result = await this.value(
-      buildGitCiReadArgv("pull-request", target, 1),
-      gitCiReadOperation("pull-request", target, 1),
-    );
+    const result = await this.value(gitCiReadOperation("pull-request", target, 1));
     const identity = parseGitPrIdentity(result.identity, expected.repository);
     if (
       identity === undefined ||
@@ -83,10 +77,7 @@ export class GitCiFailureReader {
       failure("revision-changed");
   }
   public async source(source: GitCiFailureSource): Promise<Record<string, unknown>> {
-    const value = await this.value(
-      this.argv(source.kind, source),
-      this.operation(source.kind, source, 1),
-    );
+    const value = await this.value(this.operation(source.kind, source, 1));
     const kind = source.kind === "check-run" ? "check-runs" : "actions/runs";
     const url = `https://api.github.com/repos/${this.input.facts.identity.repository}/${kind}/${String(source.id)}`;
     if (value.url !== url) failure("revision-changed");
@@ -102,7 +93,6 @@ export class GitCiFailureReader {
     const kind = source.kind === "check-run" ? "annotations" : "jobs";
     const result = await readGitProviderPages({
       run: this.run,
-      argv: (page) => this.argv(kind, source, page),
       operation: (page) => this.operation(kind, source, page),
       pageSize: 50,
       maxPages: 2,
@@ -129,17 +119,6 @@ export class GitCiFailureReader {
       attempt: source.attempt,
       page,
     };
-  }
-  private argv(
-    kind: GitCiFailureReadKind,
-    source: GitCiFailureSource,
-    page = 1,
-  ): readonly string[] {
-    return buildGitCiFailureArgv(
-      kind,
-      { repository: this.input.facts.identity.repository, id: source.id, attempt: source.attempt },
-      page,
-    );
   }
 }
 function sourceKeys(kind: GitCiFailureSource["kind"]): readonly string[] {

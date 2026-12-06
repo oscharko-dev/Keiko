@@ -223,7 +223,6 @@ export const createHandleMergePreview = (
   options: GitDeliveryMergeRouteOptions = {},
 ): ((ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult>) => {
   const seams = options.execution ?? {};
-  const now = (): number => (seams.now ?? Date.now)();
   return async (ctx, deps): Promise<RouteResult> => {
     const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
     const prepared = await prepareMergeRequest(ctx, deps);
@@ -238,7 +237,6 @@ export const createHandleMergePreview = (
       command,
       workspace,
       seams,
-      now,
       correlationId,
       deps,
     );

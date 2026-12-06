@@ -2,10 +2,14 @@ import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { makeFakeChild, makeWorkspace } from "./_support.js";
-import { createNodeGitCiReader, type NodeGitCiReaderDeps } from "./git-merge-node.js";
+import {
+  createNodeGitCiReader,
+  type NodeGitCiReaderDeps,
+} from "./github-cli-regression/test-support/merge-transport.test-support.js";
+import { createGitHubCiReader } from "./git-merge-node.js";
 import type { SpawnFn } from "./exec.js";
 
-import { failureFacts } from "./git-ci-failure-context-test-support.js";
+import { failureFacts } from "./github-cli-regression/test-support/git-ci-failure-context-test-support.js";
 
 const TARGET = {
   ownerAndRepo: "owner/repo",
@@ -81,6 +85,16 @@ function fixture(onRespond?: () => void, stderr?: string): Fixture {
   return { deps, calls, onTerminated };
 }
 describe("CI facts through the existing Node governed command boundary", () => {
+  it("fails closed without a typed observation connector even when given a spawn seam", async () => {
+    const test = fixture();
+    const reader = createGitHubCiReader(test.deps);
+    expect(await reader.readFacts(TARGET)).toMatchObject({
+      status: "unavailable",
+      failure: { reason: "provider-unavailable" },
+    });
+    expect(test.calls).toHaveLength(0);
+  });
+
   it("uses the typed connector observation for every exact-head read without launching a process", async () => {
     const test = fixture();
     const observe = vi.fn<NonNullable<NodeGitCiReaderDeps["observe"]>>((operation) => {

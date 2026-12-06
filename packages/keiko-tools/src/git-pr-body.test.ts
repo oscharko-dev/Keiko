@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildPrBodyReadArgv, buildPrBodyUpdateArgv, parseGitPrBody } from "./git-pr-body.js";
+import { parseGitPrBody } from "./git-pr-body.js";
+import { buildPrBodyReadArgv, buildPrBodyUpdateArgv } from "./github-cli-regression/pr/_support.js";
 
 const identity = {
   number: 123,

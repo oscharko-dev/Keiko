@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { isGitCiFailureContextResult } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
-import { readGitCiFailureContext } from "./git-ci-failure-context.js";
-import { failureFacts, failureRunner } from "./git-ci-failure-context-test-support.js";
+import { readLegacyGitCiFailureContext as readGitCiFailureContext } from "./github-cli-regression/test-support/observation-argv.test-support.js";
+import {
+  failureFacts,
+  failureRunner,
+} from "./github-cli-regression/test-support/git-ci-failure-context-test-support.js";
 
 async function produced(): Promise<
   Extract<Awaited<ReturnType<typeof readGitCiFailureContext>>, { status: "observed" }>

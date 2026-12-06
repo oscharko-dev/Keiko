@@ -1,5 +1,5 @@
 import type { GitDeliveryObservationFailure } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
-import type { GitJourneyReadTarget } from "./git-journey-read-argv.js";
+import type { GitJourneyReadTarget } from "./git-journey-read-target.js";
 
 export type GitJourneyFacts =
   import("@oscharko-dev/keiko-contracts/runtime/git-journey-outcome").GitJourneyRemoteFacts;

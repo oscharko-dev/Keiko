@@ -5,7 +5,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import {
   readGitRemoteUrl,
-  readNodeGitBranchProtection,
+  readGitHubBranchProtection,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { githubWorkspaceRepository } from "../github/workspaceRemote.js";
 import { bindGitHubWorkspaceRemote } from "../github/workspaceBinding.js";
@@ -73,8 +73,8 @@ export function createTrustedGitDeliveryBranchProtectionReader(
               ...connector,
               onTerminated,
             });
-      return await readNodeGitBranchProtection(
-        { workspace, processEnv, ...terminationDeps, provider },
+      return await readGitHubBranchProtection(
+        { provider },
         { ownerAndRepo, baseBranchName: branchName },
       );
     } catch {

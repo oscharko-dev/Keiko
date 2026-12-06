@@ -10,10 +10,15 @@ import {
   OutputLimitError,
 } from "./errors.js";
 import { describe, expect, it, vi } from "vitest";
-import { buildGitHubApiGetArgv, readGitProviderValue } from "./git-provider-value.js";
-import { buildPrReadArgv, GIT_PR_IDENTITY_JQ } from "./git-pr-gateway.js";
-import { buildPrBodyReadArgv } from "./git-pr-body.js";
-import { buildGitCiReadArgv } from "./git-ci-read-argv.js";
+import { buildGitHubApiGetArgv } from "./github-cli-regression/test-support/provider-argv.test-support.js";
+import { readGitProviderValue } from "./git-provider-value.js";
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  buildPrBodyReadArgv,
+  buildPrReadArgv,
+  GIT_PR_IDENTITY_JQ,
+} from "./github-cli-regression/pr/_support.js";
+import { buildGitCiReadArgv } from "./github-cli-regression/test-support/ci-argv.test-support.js";
 import type { CommandResult } from "./types.js";
 
 function result(overrides: Partial<CommandResult> = {}): CommandResult {
@@ -30,11 +35,13 @@ function result(overrides: Partial<CommandResult> = {}): CommandResult {
     ...overrides,
   };
 }
+const OPERATION = { kind: "workflow-repository", repository: "fixture/repo", id: 1 } as const;
+
 describe("single provider metadata projections", () => {
   it("retains the original cancellation signal across a caller mutation", async () => {
     const controller = new AbortController();
     const input = {
-      argv: ["read"],
+      operation: OPERATION,
       signal: controller.signal,
       run: (): Promise<CommandResult> => {
         controller.abort();
@@ -47,15 +54,15 @@ describe("single provider metadata projections", () => {
       failure: { reason: "cancelled" },
     });
   });
-  it("passes an immutable argument capture to the existing runner", async () => {
-    const args = ["read"];
-    const run = vi.fn((captured: readonly string[]): Promise<CommandResult> => {
-      args[0] = "changed";
-      expect(captured).toEqual(["read"]);
+  it("passes an immutable operation capture to the connector runner", async () => {
+    const operation = { ...OPERATION, id: 1 };
+    const run = vi.fn((captured: GitDeliveryObservationRead): Promise<CommandResult> => {
+      operation.id = 2;
+      expect(captured).toEqual(OPERATION);
       expect(Object.isFrozen(captured)).toBe(true);
       return Promise.resolve(result());
     });
-    expect(await readGitProviderValue({ argv: args, run })).toEqual({
+    expect(await readGitProviderValue({ operation, run })).toEqual({
       status: "observed",
       value: {},
     });
@@ -69,7 +76,10 @@ describe("single provider metadata projections", () => {
     [{ truncated: true }, "output-truncated"],
   ] as const)("keeps malformed/incomplete response unavailable %#", async (overrides, reason) => {
     expect(
-      await readGitProviderValue({ argv: [], run: () => Promise.resolve(result(overrides)) }),
+      await readGitProviderValue({
+        operation: OPERATION,
+        run: () => Promise.resolve(result(overrides)),
+      }),
     ).toMatchObject({
       status: "unavailable",
       failure: { reason },
@@ -77,7 +87,7 @@ describe("single provider metadata projections", () => {
   });
   it("classifies thrown transport errors without leaking their message", async () => {
     const run = (): Promise<CommandResult> => Promise.reject(new Error("secret transport details"));
-    expect(await readGitProviderValue({ argv: [], run })).toEqual({
+    expect(await readGitProviderValue({ operation: OPERATION, run })).toEqual({
       status: "unavailable",
       failure: { reason: "provider-unavailable", state: "pending" },
     });
@@ -101,7 +111,7 @@ describe("single provider metadata projections", () => {
     async (_label, error, reason) => {
       const run = (): Promise<CommandResult> => Promise.reject(error);
       // The expected envelope comes from the contract's own producer, never a restated state map.
-      expect(await readGitProviderValue({ argv: [], run })).toEqual({
+      expect(await readGitProviderValue({ operation: OPERATION, run })).toEqual({
         status: "unavailable",
         failure: gitDeliveryObservationFailure(reason),
       });

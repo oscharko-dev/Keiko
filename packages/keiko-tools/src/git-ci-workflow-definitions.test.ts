@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { collectGitCiRequirements } from "./git-ci-requirements.js";
-import { readGitCiWorkflowDefinitions } from "./git-ci-workflow-definitions.js";
-import { buildGitHubApiGetArgv } from "./git-provider-value.js";
+import { readLegacyGitCiWorkflowDefinitions as readGitCiWorkflowDefinitions } from "./github-cli-regression/test-support/observation-argv.test-support.js";
+import { buildGitHubApiGetArgv } from "./github-cli-regression/test-support/provider-argv.test-support.js";
 import type { CommandResult } from "./types.js";
 
 const SHA = "a".repeat(40);

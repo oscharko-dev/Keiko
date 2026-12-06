@@ -5,14 +5,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
-import { buildPrBodyReadArgv } from "../../../packages/keiko-tools/src/git-pr-body.js";
-import { GIT_PR_IDENTITY_JQ } from "../../../packages/keiko-tools/src/git-pr-gateway.js";
-import { buildGitJourneyReadArgv } from "../../../packages/keiko-tools/src/git-journey-read-argv.js";
+import {
+  buildPrBodyReadArgv,
+  GIT_PR_IDENTITY_JQ,
+} from "../../../packages/keiko-tools/src/github-cli-regression/pr/_support.js";
+import { buildGitJourneyReadArgv } from "../../../packages/keiko-tools/src/github-cli-regression/test-support/journey-argv.test-support.js";
 import {
   buildGitCiReadArgv,
   GIT_CI_READ_KINDS,
-  type GitCiReadKind,
-} from "../../../packages/keiko-tools/src/git-ci-read-argv.js";
+} from "../../../packages/keiko-tools/src/github-cli-regression/test-support/ci-argv.test-support.js";
+import type { GitCiReadKind } from "../../../packages/keiko-tools/src/git-ci-read-operation.js";
 import {
   DELIVERY_REPOSITORY,
   DELIVERY_URL,
