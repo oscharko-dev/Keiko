@@ -10,6 +10,7 @@ import {
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import { persistCapturedMemory } from "./memory-capture-persistence.js";
+import { supersedeMemoryFact } from "./memory-learned-facts.js";
 
 const roots: string[] = [];
 const vaults: MemoryVaultStore[] = [];
@@ -94,6 +95,46 @@ describe("persistCapturedMemory", () => {
       );
     }
     expect(upgraded.listMemoriesByScope(original.scope)).toEqual([original]);
+  });
+
+  it("replays a canonical capture the person has since pinned, retagged and reclassified", () => {
+    const store = vault();
+    const original = store.insertMemory(record("accepted"));
+    const edited = store.updateMemory(
+      original.id,
+      {
+        pinned: true,
+        tags: ["family"],
+        provenance: { ...original.provenance, sensitivity: "confidential" },
+      },
+      150,
+    );
+
+    expect(persistCapturedMemory(store, record("accepted", 200), true)).toEqual({
+      inserted: false,
+      memory: edited,
+    });
+    expect(store.listMemoriesByScope(original.scope)).toEqual([edited]);
+  });
+
+  it("settles the replay of a canonical capture the person has since corrected", () => {
+    const store = vault();
+    const original = store.insertMemory(record("accepted"));
+    const correction = { ...record("accepted", 150, "corrected"), body: "Use a corrected value." };
+    const { superseded } = supersedeMemoryFact(
+      store,
+      correction,
+      original,
+      { status: original.status, updatedAt: original.updatedAt },
+      "The person corrected this memory.",
+    );
+
+    expect(persistCapturedMemory(store, record("accepted", 200), true)).toEqual({
+      inserted: false,
+      memory: superseded,
+    });
+    expect(store.getMemory(original.id)?.status).toBe("superseded");
+    expect(store.getMemory("corrected" as MemoryId)?.body).toBe("Use a corrected value.");
   });
 
   it("reuses an identical canonical candidate without inserting it twice", () => {

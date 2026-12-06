@@ -41,6 +41,27 @@ function reusableScopedMemory(
     );
 }
 
+// The canonical id names one captured statement. After capture the person may pin, retag,
+// reclassify or correct it in the memory window, so a replay of the same turn compares only what
+// the statement was, never those later decisions. The caller sees a corrected (superseded) record
+// as already settled and offers nothing.
+function canonicalCaptureIdentity(record: MemoryRecord): string {
+  const {
+    sourceSurface: _sourceSurface,
+    sensitivity: _sensitivity,
+    capturedAt: _capturedAt,
+    ...provenance
+  } = record.provenance;
+  return canonicalise({
+    schemaVersion: record.schemaVersion,
+    scope: record.scope,
+    type: record.type,
+    body: record.body,
+    payload: record.payload ?? null,
+    provenance,
+  });
+}
+
 function insertOrReuseCanonicalMemory(
   vault: MemoryVaultStore,
   record: MemoryRecord,
@@ -48,7 +69,7 @@ function insertOrReuseCanonicalMemory(
   const existingById = vault.getMemory(record.id);
   if (
     existingById !== undefined &&
-    memoryCaptureProjection(existingById) !== memoryCaptureProjection(record)
+    canonicalCaptureIdentity(existingById) !== canonicalCaptureIdentity(record)
   ) {
     throw new Error("Canonical memory capture conflicted.");
   }
