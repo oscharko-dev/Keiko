@@ -1,0 +1,212 @@
+import {
+  githubOperationRequest,
+  githubReadOperations,
+  githubRepositorySlug,
+  type GitHubHttpReadResult,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import { parseGitHubIssueNumber } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import type { UiHandlerDeps } from "../deps.js";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import {
+  bindGitHubWorkspaceRemote,
+  type GitHubWorkspaceBinding,
+} from "../github/workspaceBinding.js";
+import { githubWorkspaceRepository } from "../github/workspaceRemote.js";
+import { processServerLogSink } from "../process-log-sink.js";
+import {
+  buildGitHubCodeContextArgv,
+  buildGitHubCodeContextCommentsArgv,
+  type GitHubCodeContextRef,
+} from "./codeContextConnector.js";
+import type { GitHubCodeContextApiPort } from "./githubCodeContextConnector.js";
+import { GitHubCodeContextPortError, recordRead } from "./githubCodeContextPort.js";
+
+type Deps = Pick<UiHandlerDeps, "env" | "activityLog"> &
+  Parameters<typeof bindGitHubWorkspaceRemote>[0] & {
+    readonly githubConnections?:
+      Pick<NonNullable<UiHandlerDeps["githubConnections"]>, "request"> | undefined;
+  };
+type Tool = "github.issue" | "github.pull-request" | "github.issue-comments";
+interface ContextRead {
+  readonly tool: Tool;
+  readonly repository: string;
+  readonly number: number;
+}
+
+const CODE_CONTEXT_OPERATIONS = new Map(
+  githubReadOperations().map((operation) => [operation.tool, operation]),
+);
+const LEGACY_PATH =
+  /^\/repos\/([^/]+\/[^/]+)\/(issues|pulls)\/([1-9]\d*)(\/comments\?per_page=50)?$/u;
+
+function readTool(resource: string | undefined, comments: boolean): Tool {
+  if (comments) return "github.issue-comments";
+  return resource === "pulls" ? "github.pull-request" : "github.issue";
+}
+
+function validateContextArgv(
+  argv: readonly string[],
+  ref: GitHubCodeContextRef,
+  comments: boolean,
+): void {
+  const expected = comments
+    ? buildGitHubCodeContextCommentsArgv(ref)
+    : buildGitHubCodeContextArgv(ref);
+  if (argv.length !== expected.length || !expected.every((part, index) => argv[index] === part)) {
+    throw new GitHubCodeContextPortError("connector-denied");
+  }
+}
+
+function contextRead(argv: readonly string[]): ContextRead {
+  const [, endpoint] = argv;
+  const [, repository = "", resource, objectId, comments] = LEGACY_PATH.exec(endpoint ?? "") ?? [];
+  const number = parseGitHubIssueNumber(objectId ?? "");
+  const slug = githubRepositorySlug(repository);
+  if (slug === undefined || number === undefined) {
+    throw new GitHubCodeContextPortError("connector-denied");
+  }
+  const ref: GitHubCodeContextRef = {
+    source: "github",
+    objectKind: resource === "pulls" ? "pull-request" : "issue",
+    ownerAndRepo: repository,
+    objectId: String(number),
+  };
+  validateContextArgv(argv, ref, comments !== undefined);
+  return {
+    tool: readTool(resource, comments !== undefined),
+    repository: slug,
+    number,
+  };
+}
+
+function responseBody(
+  response: GitHubHttpReadResult,
+): Extract<GitHubHttpReadResult, { kind: "response" }> {
+  if (response.kind === "stale-connection")
+    throw new GitHubCodeContextPortError("connector-denied");
+  if (response.kind !== "response") throw new GitHubCodeContextPortError("connector-unavailable");
+  if (response.truncated) throw new GitHubCodeContextPortError("connector-output-truncated");
+  if (
+    response.status >= 500 ||
+    response.status === 429 ||
+    response.headers.get("retry-after") !== null
+  ) {
+    throw new GitHubCodeContextPortError("connector-transient-failure");
+  }
+  if (response.status !== 200) throw new GitHubCodeContextPortError("connector-unavailable");
+  return response;
+}
+
+function object(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new GitHubCodeContextPortError("connector-invalid-json");
+  }
+  return value as Record<string, unknown>;
+}
+
+function nativeId(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return String(value);
+  return undefined;
+}
+
+function projectRead(
+  read: ContextRead,
+  result: Extract<GitHubHttpReadResult, { kind: "response" }>,
+): unknown {
+  const text = (value: unknown): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    if (result.exposesCredential?.(value) === true)
+      throw new GitHubCodeContextPortError("connector-unavailable");
+    return value;
+  };
+  if (read.tool === "github.issue-comments") {
+    if (!Array.isArray(result.body)) throw new GitHubCodeContextPortError("connector-invalid-json");
+    return result.body.map((value: unknown) => {
+      const row = object(value);
+      return { id: nativeId(row.id), body: text(row.body) };
+    });
+  }
+  const row = object(result.body);
+  return {
+    id: nativeId(row.id),
+    nodeId: text(row.node_id),
+    state: text(row.state),
+    isPullRequest: read.tool === "github.pull-request" || row.pull_request != null,
+    title: text(row.title),
+    body: text(row.body),
+    comments: row.comments,
+    url: text(row.html_url),
+  };
+}
+
+async function bindWorkspace(
+  deps: Deps,
+  workspace: WorkspaceInfo,
+  signal: AbortSignal,
+): Promise<GitHubWorkspaceBinding | undefined> {
+  const remote = await readGitRemoteUrl({ workspace, processEnv: deps.env, signal }, "origin");
+  // The legacy context reference contains only the slug and implies github.com.
+  return githubWorkspaceRepository(remote, "https://github.com") === undefined
+    ? undefined
+    : bindGitHubWorkspaceRemote(deps, remote);
+}
+
+function isBoundRepository(binding: GitHubWorkspaceBinding, read: ContextRead): boolean {
+  const { owner, name } = binding.repository;
+  return githubRepositorySlug(`${owner}/${name}`) === read.repository;
+}
+
+async function dispatch(
+  connections: Deps["githubConnections"],
+  binding: GitHubWorkspaceBinding | undefined,
+  read: ContextRead,
+  context: { readonly signal: AbortSignal; readonly correlationId: string },
+): Promise<unknown> {
+  const operation = CODE_CONTEXT_OPERATIONS.get(read.tool);
+  if (
+    connections === undefined ||
+    binding === undefined ||
+    operation === undefined ||
+    !isBoundRepository(binding, read)
+  ) {
+    throw new GitHubCodeContextPortError("connector-denied");
+  }
+  const request = githubOperationRequest(operation, binding.repository, { number: read.number });
+  if (request?.kind !== "rest") throw new GitHubCodeContextPortError("connector-denied");
+  if (read.tool === "github.issue-comments") request.query.set("per_page", "50");
+  const response = await connections.request(binding.connection, request, {
+    ...context,
+    current: binding.current,
+  });
+  return projectRead(read, responseBody(response));
+}
+
+/** Bridges the existing context projection to closed, ID-addressed connector operations. */
+export function createGitHubConnectorCodeContextPort(
+  deps: Deps,
+  workspace: WorkspaceInfo,
+): GitHubCodeContextApiPort {
+  const log = deps.activityLog ?? processServerLogSink();
+  let binding: Promise<GitHubWorkspaceBinding | undefined> | undefined;
+  return {
+    readJson: async (argv, context = {}): Promise<unknown> => {
+      try {
+        const read = contextRead(argv);
+        const signal = context.signal ?? new AbortController().signal;
+        // The issue and its comments share one credential generation across their concurrent reads.
+        binding ??= bindWorkspace(deps, workspace, signal);
+        const projected = await dispatch(deps.githubConnections, await binding, read, {
+          signal,
+          correlationId: context.correlationId ?? UNKNOWN_CORRELATION_ID,
+        });
+        recordRead(log, context, undefined, Buffer.byteLength(JSON.stringify(projected)));
+        return projected;
+      } catch (error) {
+        recordRead(log, context, error);
+        throw error;
+      }
+    },
+  };
+}

@@ -67,9 +67,17 @@ const GITHUB_READ_GH_OUTCOMES = [
   "gh-output-truncated",
   "gh-invalid-json",
 ] as const;
+const GITHUB_READ_CONNECTOR_OUTCOMES = [
+  "connector-denied",
+  "connector-unavailable",
+  "connector-transient-failure",
+  "connector-output-truncated",
+  "connector-invalid-json",
+] as const;
 const GITHUB_READ_OUTCOME_VALUES = [
   ...GITHUB_READ_SUCCESS_OUTCOMES,
   ...GITHUB_READ_GH_OUTCOMES,
+  ...GITHUB_READ_CONNECTOR_OUTCOMES,
   "failed",
 ] as const;
 
@@ -154,7 +162,7 @@ export const GH_CODE_CONTEXT_COMMAND_RULES: readonly CommandRule[] = Object.free
  * had nothing to do with the issue at all.
  */
 export type GitHubCodeContextPortErrorCode =
-  "gh-denied" | "gh-failed" | "gh-transient-failure" | "gh-output-truncated" | "gh-invalid-json";
+  (typeof GITHUB_READ_GH_OUTCOMES)[number] | (typeof GITHUB_READ_CONNECTOR_OUTCOMES)[number];
 
 export class GitHubCodeContextPortError extends Error {
   readonly code: GitHubCodeContextPortErrorCode;
@@ -310,7 +318,7 @@ export function createGitHubCodeContextApiPort(
   };
 }
 
-function recordRead(
+export function recordRead(
   log: ServerLogSink,
   context: GitHubCodeContextReadContext,
   error: unknown,
@@ -345,6 +353,11 @@ type GitHubContextReadOutcome =
   "succeeded" | "cancelled" | GitHubCodeContextPortErrorCode | "failed";
 
 const GITHUB_READ_ERROR_KINDS = {
+  "connector-denied": "authority-denied",
+  "connector-unavailable": "unavailable",
+  "connector-transient-failure": "unavailable",
+  "connector-output-truncated": "read-failed",
+  "connector-invalid-json": "validation-failed",
   "gh-denied": "authority-denied",
   "gh-failed": "read-failed",
   "gh-transient-failure": "unavailable",

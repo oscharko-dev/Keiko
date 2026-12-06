@@ -16,7 +16,7 @@ import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutatio
 import { githubOwnerAndRepoFromRemoteUrl } from "../gitDelivery/branchProtectionPreflight.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
 import type { GitHubCodeContextApiPort } from "./githubCodeContextConnector.js";
-import { createGitHubCodeContextApiPort } from "./githubCodeContextPort.js";
+import { createGitHubConnectorCodeContextPort } from "./githubConnectorCodeContextPort.js";
 
 const GITHUB_AUTHORIZATION_EVALUATED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -255,25 +255,13 @@ export function isGitHubIssueReaderAuthorized(
   return authorized;
 }
 
-/**
- * Build the read-only `gh api` port for ONE repository root.
- *
- * Both composition sites used to build it from `deps.preferredProjectPath`, the project the process
- * happened to start in. That made the port a launch-time snapshot: opening another repository later
- * left GitHub context unavailable however the grant was set, and where the two roots differed,
- * authorization was evaluated for one repository while `gh` was confined to another. The port is now
- * always built for the repository the caller is actually working in, so the stored grant is the only
- * thing that decides.
- */
+/** Compose the connector reader against the caller's checkout and server-owned credential store. */
 export function gitHubCodeContextPortFor(
   repositoryRoot: string | undefined,
-  processEnv: NodeJS.ProcessEnv,
+  deps: Parameters<typeof createGitHubConnectorCodeContextPort>[0],
 ): GitHubCodeContextApiPort | undefined {
   if (repositoryRoot === undefined || repositoryRoot === "") return undefined;
-  return createGitHubCodeContextApiPort({
-    workspace: contentFreeWorkspaceFor(repositoryRoot),
-    processEnv,
-  });
+  return createGitHubConnectorCodeContextPort(deps, contentFreeWorkspaceFor(repositoryRoot));
 }
 
 /**

@@ -164,7 +164,14 @@ export type GitHubIssueResolution =
 
 export type GitHubIssueResolutionDeps = Pick<
   UiHandlerDeps,
-  "store" | "env" | "codingContextGitHubPort" | "codingContextGitHubRemoteResolver" | "activityLog"
+  | "store"
+  | "env"
+  | "codingContextGitHubPort"
+  | "codingContextGitHubRemoteResolver"
+  | "activityLog"
+  | "githubConnections"
+  | "githubPods"
+  | "serverPrincipal"
 >;
 
 export type GitHubIssueResolver = (
@@ -368,7 +375,7 @@ function resolveReader(ctx: ResolutionContext): Step<GitHubCodeContextApiPort> {
   if (!authorized) return refuse("auth-required", "no-grant");
   const port =
     ctx.deps.codingContextGitHubPort ??
-    gitHubCodeContextPortFor(ctx.input.repositoryRoot, ctx.deps.env);
+    gitHubCodeContextPortFor(ctx.input.repositoryRoot, ctx.deps);
   return port === undefined ? refuse("auth-required", "reader-unavailable") : produce(port);
 }
 
@@ -395,7 +402,10 @@ async function readIssue(
     if (ctx.input.signal?.aborted === true) return refuse("cancelled", "aborted");
     // #3384 B5-13: a rate limit, a GitHub-side 5xx, or a wall-time timeout is a distinct reason
     // from a genuine read failure — see `GitHubIssueResolutionReason`'s doc comment.
-    if (error instanceof GitHubCodeContextPortError && error.code === "gh-transient-failure") {
+    if (
+      error instanceof GitHubCodeContextPortError &&
+      (error.code === "connector-transient-failure" || error.code === "gh-transient-failure")
+    ) {
       return refuse("issue-unavailable", "read-transient-failure", error);
     }
     return refuse("issue-unavailable", "read-failed", error);

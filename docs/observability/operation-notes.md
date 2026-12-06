@@ -660,6 +660,12 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 
 ## Bounded git reads
 
+`coding-context.github.read` records the projected byte count and closed result of a GitHub
+issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
+a refused checkout or Pod binding, unavailable transport, a retryable provider response,
+truncation and invalid JSON. Each read carries its caller's correlation ID. Repository
+identities and returned source content stay out of the log.
+
 `git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
 
 ## Governed commit signing decision

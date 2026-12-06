@@ -2314,37 +2314,12 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
 
     try {
       expect(deps.codingContextGitHubPort).toBeUndefined();
-      expect(gitHubCodeContextPortFor(projectDir, {})).toBeDefined();
+      expect(gitHubCodeContextPortFor(projectDir, deps)).toBeDefined();
       // A repository the caller never names still yields no port.
-      expect(gitHubCodeContextPortFor(undefined, {})).toBeUndefined();
+      expect(gitHubCodeContextPortFor(undefined, deps)).toBeUndefined();
     } finally {
       await deps.dispose?.();
     }
-  });
-
-  it("runs the GitHub connector with the composed environment", async () => {
-    const injectedBin = tmp("coding-context-injected-bin-");
-    const ambientBin = tmp("coding-context-ambient-bin-");
-    const writeGhStub = (directory: string, source: string): void => {
-      const executable = join(directory, "gh");
-      writeFileSync(executable, `#!/bin/sh\nprintf '{"source":"${source}"}'\n`, "utf8");
-      chmodSync(executable, 0o700);
-    };
-    writeGhStub(injectedBin, "injected");
-    writeGhStub(ambientBin, "ambient");
-    vi.stubEnv("PATH", ambientBin);
-    // The port is now built per request rather than at assembly, so the environment invariant is
-    // asserted on the factory both composition sites call: the composed environment wins over the
-    // ambient PATH, which is what keeps a stray `gh` on the operator's machine out of the read path.
-    const port = gitHubCodeContextPortFor(tmp("coding-context-env-project-"), {
-      GH_TOKEN: "test-injected-token",
-      HOME: tmp("coding-context-env-home-"),
-      PATH: injectedBin,
-    });
-
-    await expect(port?.readJson(["api", "repos/example/project/issues/1"])).resolves.toEqual({
-      source: "injected",
-    });
   });
 
   // #3385 relocated this pin rather than dropping it. Its invariant is "an unauthorized deployment

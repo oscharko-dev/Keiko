@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2d0066013fd2d0596a76437e9a0ec872841aba1bc563efe17ff998f65009d07d",
+    "catalogDigest": "562617bdf49d79a0da346b4ebbd4ddd89d73d49daf07a9ef4a61a6c3de040da1",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -10105,7 +10105,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-context/githubIssueReaderAuthorization.ts:49",
         "emitterSites": [
-          "packages/keiko-server/src/coding-context/githubIssueReaderAuthorization.ts:328"
+          "packages/keiko-server/src/coding-context/githubIssueReaderAuthorization.ts:316"
         ]
       },
       {
@@ -10143,6 +10143,11 @@
               "gh-transient-failure",
               "gh-output-truncated",
               "gh-invalid-json",
+              "connector-denied",
+              "connector-unavailable",
+              "connector-transient-failure",
+              "connector-output-truncated",
+              "connector-invalid-json",
               "failed"
             ]
           },
@@ -10173,8 +10178,8 @@
         "failureClasses": ["github-code-context-read"],
         "proofIds": ["coding-context.github.read.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:91",
-        "emitterSites": ["packages/keiko-server/src/coding-context/githubCodeContextPort.ts:321"]
+        "registrationSite": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:99",
+        "emitterSites": ["packages/keiko-server/src/coding-context/githubCodeContextPort.ts:329"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -21547,7 +21552,7 @@
         "proofIds": ["coding-workbench.issue.resolved.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-context/githubIssueResolution.ts:61",
-        "emitterSites": ["packages/keiko-server/src/coding-context/githubIssueResolution.ts:540"]
+        "emitterSites": ["packages/keiko-server/src/coding-context/githubIssueResolution.ts:550"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -135798,7 +135803,7 @@
     {
       "op": "coding-context.github.read",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:93",
+      "site": "packages/keiko-server/src/coding-context/githubCodeContextPort.ts:101",
       "package": "keiko-server"
     },
     {
@@ -135816,7 +135821,7 @@
     {
       "op": "coding-context.pack",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-context/codingContextRoutes.ts:397",
+      "site": "packages/keiko-server/src/coding-context/codingContextRoutes.ts:391",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
