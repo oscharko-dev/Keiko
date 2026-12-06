@@ -74,8 +74,10 @@ effects. The bounded identity projection carries the PR number and node ID, repo
 base and head refs and SHAs, state and draft flag. An open-PR search filters by exact owner and head
 branch and requests at most two matches. It omits the base filter to retain retargeted PRs. A
 separate exact branch-reference read pins the commit. The connector refuses truncated or
-credential-bearing data for exact reads. The gateway retains its typed rejection reason and logs
-only the lifecycle and body-free evidence. Exact-revision success requires the approved readback.
+credential-bearing data for exact reads. It preserves the failure status of a truncated write
+response. An incomplete success response stops subsequent mutations and remains unconfirmed.
+The gateway retains its typed rejection reason and logs only the lifecycle and body-free
+evidence. Exact-revision success requires the approved readback.
 
 ### D3 — Content-free guarantee preserved; metadata synthesis produces a deterministic, user-editable draft from structured facts
 

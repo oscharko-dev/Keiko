@@ -198,7 +198,7 @@ function workbenchGitHubFixture(f: Fixture): {
   const githubConnections = createGitHubConnectionRuntime({
     configPath,
     env: { ...f.service.env, KEIKO_OS_KEYCHAIN: "off" },
-    activityLog: f.deps.activityLog ?? { write: () => undefined },
+    activityLog: f.deps.activityLog ?? { write: (): void => undefined },
     egress: () => undefined,
   });
   return {
