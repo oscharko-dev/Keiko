@@ -196,6 +196,8 @@ function approvalTitleKey(approval: ChatToolWriteApprovalView): WidgetMessageKey
     return approval.githubReview.replyTo === undefined
       ? "githubReview.confirm"
       : "githubReview.confirmReply";
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return "chat.git.write.confirm";
   return approval.kind === "mcp-chat-write"
     ? "chat.mcp.writeApproval.title"
     : "chat.jira.writeApproval.title";

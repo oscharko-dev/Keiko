@@ -1009,6 +1009,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.writeApproval.unavailable": "Aktionsfreigabe derzeit nicht verfügbar",
   "chat.jira.writeApproval.title": "Jira-Aktion prüfen",
   "chat.jira.writeApproval.pending": "Deine Entscheidung steht aus",
+  "chat.git.write.confirm": "Git-Änderung bestätigen",
   "chat.git.write.git.stage": "Änderungen vormerken",
   "chat.git.write.git.unstage": "Vorgemerkte Änderungen zurücknehmen",
   "chat.git.write.git.commit": "Vorgemerkte Änderungen committen",

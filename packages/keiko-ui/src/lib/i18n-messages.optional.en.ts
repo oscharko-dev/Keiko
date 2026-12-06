@@ -954,6 +954,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.writeApproval.unavailable": "Action approval is currently unavailable",
   "chat.jira.writeApproval.title": "Review Jira action",
   "chat.jira.writeApproval.pending": "Waiting for your decision",
+  "chat.git.write.confirm": "Confirm Git change",
   "chat.git.write.git.stage": "Stage changes",
   "chat.git.write.git.unstage": "Unstage changes",
   "chat.git.write.git.commit": "Commit staged changes",

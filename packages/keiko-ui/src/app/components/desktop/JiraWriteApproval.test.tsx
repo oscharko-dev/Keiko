@@ -154,6 +154,9 @@ describe("Jira Chat write approvals", () => {
       />,
     );
     await ready();
+    // A person confirms a Git change here, not an "MCP action" (#4615 lab walk).
+    expect(screen.getByRole("region", { name: "Confirm Git change" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Approve MCP action" })).toBeNull();
     const files = screen.getByRole("group", { name: "Files (1)" });
     expect(files).toHaveTextContent("docs/approved.txt");
     expect(container.textContent).not.toContain(view.gitWrite?.effectDigest);

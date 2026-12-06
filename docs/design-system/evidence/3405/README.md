@@ -1136,3 +1136,7 @@ init process, Node 26.13.1 and the OS keychain off, including real BFF outage re
 three records were kept; they bind the revised catalogs and pass the freshness gate. The 14
 committed screenshots keep their values. The same static export passed the Editor B1, B2 and B3
 budgets with a byte-identical bundle record.
+
+The same day, the Chat Git confirmation card title (#4615) changed both optional catalogs again.
+The nine Chromium cases passed again in 1.7 minutes in the same image, and only the three records
+were renewed. The Editor budgets and bundle record stayed unchanged.
