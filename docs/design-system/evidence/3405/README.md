@@ -1104,3 +1104,12 @@ and removed two unused autonomy-mode messages from the base catalogs. The comple
 producer passed in 1.4 minutes on macOS arm64 with Node 26.13.1 and the OS keychain off, including
 real BFF outage recovery. The three producer records bind the revised catalogs and pass the
 freshness gate; the published captures are kept from the earlier Linux run.
+
+## GitHub merge confirmation — 2026-12-06 (#4614)
+
+The original producer passed all nine Chromium cases in 1.9 minutes, including real BFF outage
+recovery. The isolated Linux arm64 gates image used Node 26.13.1, npm 11.20.0 and Playwright
+1.64.1 with the OS keychain off. The three generated records bind the API change and the English
+and German merge confirmation labels to the existing capture set and pass the updater freshness
+gate. The static export passed the Editor B1, B2 and B3 bundle gates with a byte-identical
+editor evidence record.
