@@ -733,11 +733,6 @@ export const DE_MESSAGES = {
   "chat.grounding.connectGitChangeFailed":
     "Keiko konnte diese Git-Änderung nicht verbinden. Prüfe, ob Repository und Branches noch verfügbar sind, und versuche es erneut.",
 
-  "memoria.settings.mode.hydrateError":
-    "Der Erinnerungsautonomiemodus konnte nicht geladen werden. Wartende Erinnerungen bleiben Vorschläge.",
-  "memoria.settings.mode.persistError":
-    "Der Erinnerungsautonomiemodus konnte nicht gespeichert werden. Der vorherige Modus bleibt aktiv.",
-
   "footer.status": "Arbeitsbereich-Status",
   "footer.version": "Keiko-Version {version}",
   "footer.versionLoading": "Version wird geladen",

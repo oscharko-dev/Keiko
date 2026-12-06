@@ -4,7 +4,13 @@ import { useId, useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
 
-export function MemoryEvidence({ evidence }: { readonly evidence: string | undefined }): ReactNode {
+interface MemoryEvidenceProps {
+  readonly evidence: string | undefined;
+  // In a list of several entries the button names the entry it belongs to.
+  readonly preview?: string | undefined;
+}
+
+export function MemoryEvidence({ evidence, preview }: MemoryEvidenceProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -16,6 +22,13 @@ export function MemoryEvidence({ evidence }: { readonly evidence: string | undef
         className="lk-btn lk-btn-ghost"
         aria-expanded={open}
         aria-controls={id}
+        {...(preview === undefined
+          ? {}
+          : {
+              "aria-label": t(open ? "memoria.evidence.hideEntry" : "memoria.evidence.showEntry", {
+                preview,
+              }),
+            })}
         onClick={() => {
           if (!open) reportMemoryWindowAction("evidence shown");
           setOpen(!open);

@@ -5101,6 +5101,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.learned.unknownDate": "Learned some time ago",
   "memoria.evidence.show": "Show what you said",
   "memoria.evidence.hide": "Hide what you said",
+  "memoria.evidence.showEntry": "Show what you said: {preview}",
+  "memoria.evidence.hideEntry": "Hide what you said: {preview}",
   "memoria.detailTitle": "Memory",
   "memoria.unusedNote": "Keiko does not use this. Delete it, or tell Keiko again to keep it.",
   "memoria.deleteEntry": "Delete: {preview}",

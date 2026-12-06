@@ -5360,6 +5360,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.learned.unknownDate": "Vor einiger Zeit gelernt",
   "memoria.evidence.show": "Zeig, was du gesagt hast",
   "memoria.evidence.hide": "Ausblenden, was du gesagt hast",
+  "memoria.evidence.showEntry": "Zeig, was du gesagt hast: {preview}",
+  "memoria.evidence.hideEntry": "Ausblenden, was du gesagt hast: {preview}",
   "memoria.detailTitle": "Erinnerung",
   "memoria.unusedNote":
     "Keiko nutzt das nicht. Lösche es, oder sag Keiko noch einmal Bescheid, damit es behalten wird.",

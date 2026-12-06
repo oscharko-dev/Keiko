@@ -707,11 +707,6 @@ export const EN_MESSAGES = {
   "chat.grounding.connectGitChangeFailed":
     "Keiko could not connect that Git change. Check that the repository and branches are still available and try again.",
 
-  "memoria.settings.mode.hydrateError":
-    "The memory autonomy mode could not be loaded. Waiting memories stay proposals.",
-  "memoria.settings.mode.persistError":
-    "The memory autonomy mode could not be saved. The previous mode remains active.",
-
   "footer.status": "Workspace status",
   "footer.version": "Keiko version {version}",
   "footer.versionLoading": "version loading",

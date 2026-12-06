@@ -489,8 +489,12 @@ describe("MemoryListContent — old proposed records", () => {
     const row = within(rowElement);
     expect(row.getByText("Project")).toBeInTheDocument();
     expect(row.getByText(/Voice.*Planning/)).toBeInTheDocument();
-    await user.click(row.getByRole("button", { name: /show what you said/i }));
+    // Several unused rows can each offer evidence: the button names the entry it belongs to.
+    await user.click(row.getByRole("button", { name: `Show what you said: ${record.body}` }));
     expect(row.getByText("A spoken fixture.")).toBeVisible();
+    expect(
+      row.getByRole("button", { name: `Hide what you said: ${record.body}` }),
+    ).toBeInTheDocument();
     expect(
       row.queryByRole("button", { name: /approve|accept|keep|reject|correct|pin/i }),
     ).toBeNull();

@@ -155,7 +155,10 @@ function UnusedRow({
           trailing={null}
         />
       </div>
-      <MemoryEvidence evidence={record.provenance.evidenceSpan} />
+      <MemoryEvidence
+        evidence={record.provenance.evidenceSpan}
+        preview={bodyPreview(record.body)}
+      />
       <span ref={(node) => registerRow(record.id, node)}>
         <DeleteButton record={record} busyId={busyId} onDelete={onDelete} t={t} />
       </span>
