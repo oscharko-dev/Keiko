@@ -19,7 +19,10 @@ import { observedGitRunner } from "../gitProcessActivity.js";
 import { makeGitHubFetchScratch } from "../github/nativeFetchScratch.js";
 import type { GitHubPushCredentialChannel } from "../github/pushCredentialChannel.js";
 import { processServerLogSink } from "../process-log-sink.js";
-import { prepareGitHubFetchNegotiation } from "./githubFetchNegotiation.js";
+import {
+  prepareGitHubFetchNegotiation,
+  type GitHubFetchNegotiationOutcome,
+} from "./githubFetchNegotiation.js";
 import {
   privateFetchRefspecs,
   readGitHubFetchRefspecs,
@@ -33,6 +36,7 @@ interface GitHubNativeFetchOptions {
   readonly scratchRoot?: string | undefined;
   readonly fetchIsCurrent: () => boolean;
   readonly importIsCurrent: () => Promise<boolean>;
+  readonly reportNegotiation?: ((outcome: GitHubFetchNegotiationOutcome) => void) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
 }
@@ -155,7 +159,9 @@ async function fetchPrivately(
     directory,
     scope.remoteAlias,
     options,
+    scope.reportNegotiation,
   );
+  scope.reportNegotiation?.(negotiation.outcome);
   const timeoutMs = timeRemaining(options.timeoutMs, started);
   if (timeoutMs === 0) return timedOut();
   if (!scope.fetchIsCurrent()) return cancelled();
@@ -168,7 +174,7 @@ async function fetchPrivately(
       "fetch",
       ...plan.tags,
       "--no-write-fetch-head",
-      ...negotiation,
+      ...negotiation.args,
       "--",
       scope.remoteUrl,
       ...privateFetchRefspecs(plan, privateHead),

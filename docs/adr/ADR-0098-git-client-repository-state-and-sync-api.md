@@ -245,7 +245,9 @@ network sync use different credential environments:
   repository and creates a one-use fetch credential. Native Git acquires it in a temporary bare
   repository with isolated Git configuration, HTTPS only, TLS verification and redirects disabled.
   The private fetch follows the checkout's configured source refspecs and tag behavior. It uses
-  existing tracking tips and the checkout's read-only object store for negotiation when available.
+  existing tracking tips and the checkout's read-only object store to negotiate a smaller transfer
+  for a complete checkout. Shallow checkouts, partial clones and checkouts with their own alternates
+  fetch into the private store independently of the local objects.
   The private object directory lives under the installation's state. Startup reclaims fetch
   directories older than 24 hours, and completion removes the current directory.
   A second native invocation imports the refs from that repository over the local file transport,

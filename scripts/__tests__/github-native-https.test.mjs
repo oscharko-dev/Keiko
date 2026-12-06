@@ -14,7 +14,7 @@ import {
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { URL } from "node:url";
+import { pathToFileURL, URL } from "node:url";
 import { expect, it } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
 import { createGitHubPushCredentialChannel } from "../../packages/keiko-server/dist/github/pushCredentialChannel.js";
@@ -216,6 +216,28 @@ async function push(source, destination, grant, network) {
   ).toBe(0);
 }
 
+function syncThroughConnector(
+  root,
+  checkout,
+  destination,
+  events,
+  args,
+  { importIsCurrent = () => Promise.resolve(true), reportNegotiation } = {},
+) {
+  return createGitHubNativeFetch({
+    remoteAlias: "origin",
+    remoteUrl: destination.href,
+    credential: mint(destination, root, events),
+    fetchIsCurrent: () => true,
+    importIsCurrent,
+    reportNegotiation,
+  })(["--no-pager", "-C", checkout, ...args], {
+    cwd: checkout,
+    timeoutMs: 8000,
+    maxBytes: 16_384,
+  });
+}
+
 async function nativeSync({ root, repository, destination, events, network }) {
   const { checkout, bare, source } = repository;
   nativeGit(root, "clone", "--no-hardlinks", bare, checkout);
@@ -228,18 +250,8 @@ async function nativeSync({ root, repository, destination, events, network }) {
   const expected = nativeGit(bare, "rev-parse", "refs/heads/main");
   nativeGit(bare, "update-ref", "refs/notes/synthetic", expected);
   nativeGit(bare, "tag", "follow-on-pull", expected);
-  const sync = (args, importIsCurrent = () => Promise.resolve(true)) =>
-    createGitHubNativeFetch({
-      remoteAlias: "origin",
-      remoteUrl: destination.href,
-      credential: mint(destination, root, events),
-      fetchIsCurrent: () => true,
-      importIsCurrent,
-    })(["--no-pager", "-C", checkout, ...args], {
-      cwd: checkout,
-      timeoutMs: 8000,
-      maxBytes: 16_384,
-    });
+  const sync = (args, importIsCurrent) =>
+    syncThroughConnector(root, checkout, destination, events, args, { importIsCurrent });
   expect((await sync(["fetch", "--no-tags", "origin"], () => Promise.resolve(false))).aborted).toBe(
     true,
   );
@@ -267,7 +279,7 @@ async function nativeSync({ root, repository, destination, events, network }) {
   expect(nativeGit(checkout, "rev-parse", "refs/tags/follow-on-pull")).toBe(expected);
 }
 
-it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull", async () => {
+async function withNativeHttps(run) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-github-native-"));
   const events = [];
   const network = { challenges: 0, authenticated: 0, fetchBytes: 0 };
@@ -282,6 +294,16 @@ it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull
     if (address === null || typeof address === "string")
       throw new Error("Expected a loopback port");
     const destination = new URL(`https://127.0.0.1:${address.port}/team/project.git`);
+    await run({ root, repository, destination, events, network });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    rmSync(root, { force: true, recursive: true, maxRetries: 3 });
+  }
+}
+
+it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull", async () => {
+  await withNativeHttps(async ({ root, repository, destination, events, network }) => {
     await push(repository.source, destination, mint(destination, root, events), network);
     expect(nativeGit(repository.bare, "rev-parse", "refs/heads/main")).toBe(
       nativeGit(repository.source, "rev-parse", "HEAD"),
@@ -289,9 +311,60 @@ it("keeps the dedicated Git credentials inside native HTTPS push, fetch and pull
     expect(events).toEqual(["redeemed"]);
     await nativeSync({ root, repository, destination, events, network });
     expect(events).toEqual(Array(6).fill("redeemed"));
-  } finally {
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-    rmSync(root, { force: true, recursive: true, maxRetries: 3 });
-  }
+  });
 }, 35_000);
+
+it.each([
+  ["shallow", "--depth=1"],
+  ["partial", "--filter=blob:none"],
+])(
+  "fetches a missing history from a %s checkout",
+  async (kind, cloneOption) => {
+    await withNativeHttps(async ({ root, repository, destination, events }) => {
+      const { source, checkout, bare } = repository;
+      commit(source);
+      commit(source);
+      nativeGit(source, "push", bare, "HEAD:refs/heads/main");
+      nativeGit(bare, "config", "uploadpack.allowFilter", "true");
+      nativeGit(
+        root,
+        "clone",
+        "--no-checkout",
+        "--no-single-branch",
+        cloneOption,
+        pathToFileURL(bare).href,
+        checkout,
+      );
+      if (kind === "shallow")
+        expect(nativeGit(checkout, "rev-parse", "--is-shallow-repository")).toBe("true");
+      else expect(nativeGit(checkout, "config", "--get", "remote.origin.promisor")).toBe("true");
+      nativeGit(checkout, "remote", "set-url", "origin", destination.href);
+      nativeGit(source, "switch", "-c", "older-fork", "HEAD~2");
+      writeFileSync(
+        join(source, "branch-only.txt"),
+        "A change from before the shallow boundary.\n",
+      );
+      nativeGit(source, "add", "--", "branch-only.txt");
+      commit(source);
+      nativeGit(source, "push", bare, "HEAD:refs/heads/older-fork");
+      const expected = nativeGit(bare, "rev-parse", "refs/heads/older-fork");
+      const negotiations = [];
+      const fetched = await syncThroughConnector(
+        root,
+        checkout,
+        destination,
+        events,
+        ["fetch", "--no-tags", "origin"],
+        { reportNegotiation: (outcome) => negotiations.push(outcome) },
+      );
+      expect(fetched.exitCode).toBe(0);
+      expect(nativeGit(checkout, "rev-parse", "refs/remotes/origin/older-fork")).toBe(expected);
+      expect(
+        nativeGit(checkout, "cat-file", "-t", "refs/remotes/origin/older-fork:branch-only.txt"),
+      ).toBe("blob");
+      expect(events).toEqual(["redeemed"]);
+      expect(negotiations).toEqual([kind === "shallow" ? "none-shallow" : "none-promisor"]);
+    });
+  },
+  35_000,
+);

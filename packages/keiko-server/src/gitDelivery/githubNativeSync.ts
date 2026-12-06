@@ -24,6 +24,10 @@ import {
   type WorkspaceRemoteHost,
 } from "../github/workspaceRemote.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
+import {
+  GITHUB_FETCH_NEGOTIATION_OUTCOMES,
+  type GitHubFetchNegotiationOutcome,
+} from "./githubFetchNegotiation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 
 export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] & {
@@ -59,6 +63,12 @@ const GITHUB_SYNC_PREFLIGHT = defineActivityLogOperation({
         "credential-unavailable",
       ],
     },
+    negotiation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: GITHUB_FETCH_NEGOTIATION_OUTCOMES,
+    },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -70,14 +80,29 @@ const GITHUB_SYNC_PREFLIGHT = defineActivityLogOperation({
 
 type BindingOutcome = (typeof GITHUB_SYNC_PREFLIGHT.fields.bindingOutcome.values)[number];
 
-function recordPreflight(invocation: SyncInvocation, bindingOutcome: BindingOutcome): void {
+function recordPreflight(
+  invocation: SyncInvocation,
+  bindingOutcome: BindingOutcome,
+  negotiation?: GitHubFetchNegotiationOutcome,
+): void {
   (invocation.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       GITHUB_SYNC_PREFLIGHT,
       { correlationId: invocation.correlationId ?? UNKNOWN_CORRELATION_ID },
-      { bindingOutcome },
+      { bindingOutcome, ...(negotiation === undefined ? {} : { negotiation }) },
     ),
   );
+}
+
+function connectedPreflightReporter(
+  invocation: SyncInvocation,
+): (negotiation?: GitHubFetchNegotiationOutcome) => void {
+  let recorded = false;
+  return (negotiation): void => {
+    if (recorded) return;
+    recorded = true;
+    recordPreflight(invocation, "connected", negotiation);
+  };
 }
 
 interface SyncInvocation {
@@ -196,26 +221,31 @@ async function scopedFetch(
     correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
   });
   if (credential === undefined) return fetchWithoutConnection(invocation, "credential-unavailable");
-  recordPreflight(invocation, "connected");
   const { owner, name } = binding.repository;
-  return await createGitHubNativeFetch({
-    remoteAlias: target.alias,
-    remoteUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
-    credential,
-    scratchRoot: deps.githubConnections?.nativeFetchScratch,
-    fetchIsCurrent: current,
-    activityLog: invocation.activityLog,
-    correlationId,
-    importIsCurrent: async () => {
-      const live = await fetchTarget(invocation);
-      return (
-        live?.alias === target.alias &&
-        live.url === target.url &&
-        (await samePullBranch(invocation)) &&
-        current()
-      );
-    },
-  })(args, options);
+  const reportNegotiation = connectedPreflightReporter(invocation);
+  try {
+    return await createGitHubNativeFetch({
+      remoteAlias: target.alias,
+      remoteUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
+      credential,
+      scratchRoot: deps.githubConnections?.nativeFetchScratch,
+      fetchIsCurrent: current,
+      activityLog: invocation.activityLog,
+      correlationId,
+      reportNegotiation,
+      importIsCurrent: async () => {
+        const live = await fetchTarget(invocation);
+        return (
+          live?.alias === target.alias &&
+          live.url === target.url &&
+          (await samePullBranch(invocation)) &&
+          current()
+        );
+      },
+    })(args, options);
+  } finally {
+    reportNegotiation();
+  }
 }
 
 async function fetchWithoutConnection(

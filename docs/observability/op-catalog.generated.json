@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f73504b1938d9f61d1875bf6a968acf49a3cb38198a1785db370699a8230755d",
+    "catalogDigest": "07f13e04383f436b441d0c1d62ad60e48fd0c77ef06cd5af4a112fbfc34dad49",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -39375,6 +39375,19 @@
               "authority",
               "credential-unavailable"
             ]
+          },
+          "negotiation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "shared",
+              "none-shallow",
+              "none-promisor",
+              "none-alternates",
+              "none-no-tracking-tips",
+              "none-unavailable"
+            ]
           }
         },
         "causal": "correlation",
@@ -39383,8 +39396,8 @@
         "failureClasses": ["github-connection-custody"],
         "proofIds": ["github.sync.preflight.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:40",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeSync.ts:75"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:44",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeSync.ts:89"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -112963,6 +112976,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "negotiation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 }
               ],
               "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
@@ -138706,7 +138725,7 @@
     {
       "op": "github.sync.preflight",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:43",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:47",
       "package": "keiko-server"
     },
     {

@@ -688,7 +688,9 @@ requires recovery before further delivery. Branch cleanup only runs after a conf
 `github.sync.preflight` records the correlated binding outcome for a GitHub fetch or pull. An
 unbound anonymous fetch can succeed for a public repository. If it is refused for authentication,
 permissions or a missing repository, the operation returns `github-connection-required`. The
-record contains no remote, repository identity or credential data.
+connected outcome also records whether the fetch shared local objects or fell back because of a
+shallow checkout, promisor configuration, nested alternates, missing tracking tips or unavailable
+metadata. The record contains no remote, repository identity or credential data.
 
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 

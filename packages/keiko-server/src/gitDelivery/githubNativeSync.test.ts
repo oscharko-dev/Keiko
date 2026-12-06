@@ -102,6 +102,8 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
         detached: false,
         hasRemote: true,
         hasUpstream: false,
+        ahead: 0,
+        behind: 0,
         dirty: false,
         executable: true,
       } as const;
@@ -145,9 +147,11 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
   it("routes the ordinary sync entry point to a scoped connector fetch and refuses a changed remote before import", async () => {
     const root = repository();
     const deps = connector(() => true);
+    const activity = captureActivityLog();
     vi.mocked(createGitHubNativeFetch).mockImplementation(
       (scope) => async (): Promise<GitProcessResult> => {
         expect(scope.fetchIsCurrent()).toBe(true);
+        scope.reportNegotiation?.("none-shallow");
         expect(await scope.importIsCurrent()).toBe(true);
         nativeGit(root, "remote", "set-url", "origin", `${WEB_URL}/team/other`);
         expect(await scope.importIsCurrent()).toBe(false);
@@ -158,6 +162,7 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
       githubCredentialWebUrls: () => [WEB_URL],
       githubNativeSync: deps,
       correlationId: "synthetic-fetch",
+      activityLog: activity.sink,
     });
     expect(result.outcome).toBe("succeeded");
     expect(deps.githubConnections?.prepareFetchCredential).toHaveBeenCalledExactlyOnceWith(
@@ -170,6 +175,12 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
         remoteUrl: `${WEB_URL}/Team/Project.git`,
       }),
     );
+    expect(activity.events.filter((event) => event.op === "github.sync.preflight")).toMatchObject([
+      {
+        correlationId: "synthetic-fetch",
+        extra: { bindingOutcome: "connected", negotiation: "none-shallow" },
+      },
+    ]);
   });
 
   it("never starts an anonymous fetch after the admitted connection is revoked", async () => {
