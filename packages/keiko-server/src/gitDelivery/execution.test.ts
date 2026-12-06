@@ -74,6 +74,7 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
 
 import {
   executeGovernedMutation,
+  executeRemoteDelivery,
   gitDeliveryActivityCode,
   gitDeliveryActivityErrorKind,
   gitDeliveryActivityFailureKind,
@@ -617,6 +618,36 @@ const exec = {
   errorCode: "internal-error" as const,
 };
 
+it("returns the same continuity refusal as the persisted remote delivery lifecycle", async () => {
+  const cap = captureStore();
+  const activity = captureActivityLog();
+  const lifecycleBeforeProjection = lifecycle({
+    status: "failed",
+    category: "provider-failure",
+    executionResult: { ...exec, outcome: "aborted" },
+  });
+  const result = await executeRemoteDelivery(
+    workspaceInfo(root),
+    { evidenceStore: cap.store, redactor: buildRedactor({}) },
+    {
+      ...REAL_SEAMS,
+      activityLog: activity.sink,
+      authorityDenialCapture: { result: { status: 403 } },
+    },
+    "request-correlation-remote-refused",
+    { kind: "commit" },
+    ALLOW_LOCAL,
+    () => Promise.resolve({ lifecycle: lifecycleBeforeProjection, retained: true }),
+  );
+  expect(result).toMatchObject({
+    retained: true,
+    lifecycle: { outcome: { status: "blocked", blockReason: "authority-denied" } },
+  });
+  expect(cap.count()).toBe(1);
+  const terminal = activity.events.find((event) => event.op === "git.delivery.mutation.completed");
+  expect(terminal?.extra).toMatchObject({ status: "blocked", blockReason: "authority-denied" });
+});
+
 // #3390: a create that reached the provider yet could not be reported as a success used to leave
 // only `internal-error` in the log (rehearsal run-15: the pull request existed, nothing named why).
 // The adapter's closed failure words travel onto the mutation line; free text never does.
@@ -694,6 +725,14 @@ describe("executionFailureDetail — closed provider failure words on the mutati
       }),
     ).toEqual({});
     expect(executionFailureDetail(failed({ ...base }))).toEqual({});
+  });
+
+  it("keeps acknowledged but unconfirmed merge evidence closed", () => {
+    const outcome = failed({ ...base });
+    expect(executionFailureDetail(outcome, { mergeConfirmation: "unconfirmed" })).toEqual({
+      mergeConfirmation: "unconfirmed",
+    });
+    expect(executionFailureDetail(outcome, { mergeConfirmation: "unexpected" })).toEqual({});
   });
 });
 

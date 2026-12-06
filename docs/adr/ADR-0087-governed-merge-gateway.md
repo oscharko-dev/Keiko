@@ -97,7 +97,8 @@ each request to the active GitHub connection and immutable repository ID verifie
 workspace remote. The shared provider builds typed read requests for pull facts, repository merge
 strategies, reviews, head checks and branch protection. The existing gateway maps their bounded
 projections to the provider-neutral readiness and rejection vocabulary. An opaque protection
-404 requires an independent branch metadata read with `protected: false`.
+404 requires an independent branch metadata read with `protected: false`. Review reads page
+within a fixed count and the original deadline. An incomplete list leaves readiness unknown.
 
 CI observation, failure details and the delivery journey use closed operations on the same
 connection. They retain the existing revision, pagination, deadline and response-size checks.
@@ -106,7 +107,9 @@ remains unknown.
 
 A person confirms the exact merge in every autonomy mode. The adapter dispatches the connector's
 typed merge write with the head SHA checked by the gateway. A separate native pull request read
-confirms the merged result at that head. If the person also approved deleting the head branch,
+confirms the merged result at that head. When GitHub acknowledges the write and the read cannot
+confirm it, delivery enters recovery and requires a fresh native observation before another merge.
+If the person also approved deleting the head branch,
 the adapter verifies that the observed merge used that same branch in the workspace repository
 before dispatching the non-fatal deletion. The connector holds credential custody under
 ADR-0128 D2 and logs body-free operation outcomes. ADR-0135 continues to govern integration
@@ -138,10 +141,10 @@ and exact-head technical-readiness projection are the further #3388 work on this
 `KEIKO_DEFAULT_MERGE_POLICY_PACK` (server) authorises `merge` as `approval-gated` (`requiredApprovers: []` — at least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action kind is fail-closed. This is the explicit final-approval gate AC1 requires. Base-branch namespace and risk-ceiling enforcement happen in the readiness layer (which is where merge prerequisites live); the policy pack governs *authorization* (may this action proceed, and does it need approval). Governed merge additionally requires a current server-owned runtime Authority Envelope -- or, once the delivering Code task run has settled, that run's durable delivery record for exactly the pull request being merged (ADR-0086 D10, #3390), which binds the merge approval to the same `runId` and `envelopeDigest` the run delivered under; no environment switch grants delivery authority. A deployment may override with a stricter pack (e.g. naming specific `requiredApprovers`).
 
 The Authority Envelope is re-checked immediately before provider dispatch. If continuity is lost
-after admission, no process is spawned, the route returns the correlated 403 contract, and the shared
-mutation ledger retains a `blocked` / `authority-denied` / `policy-forbidden` terminal record. Merge
-success, readiness/policy blocks, provider rejection, and snapshot failures emit through the same
-body-free activity-log lifecycle as local mutations and publish.
+before the write, the route returns the correlated 403 and records the `blocked`, `authority-denied`
+and `policy-forbidden` disposition. Confirmation and branch cleanup still check continuity after
+GitHub acknowledges a merge. A refusal at either step preserves the observed write disposition.
+The terminal activity log carries the body-free outcome for each governed merge.
 
 ### D7 — A new sibling card GovernedMergeCard.tsx, not an extension of GovernedGitFlowCard or GovernedPullRequestCard
 

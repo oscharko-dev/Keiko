@@ -133,6 +133,7 @@ export interface GitMergeProviderReadiness {
 export interface GitMergeExecResult extends GitDeliveryExecutionResult {
   readonly rejectionReason?: GitMergeRejectionReason | undefined;
   readonly merged?: boolean | undefined;
+  readonly mergeConfirmation?: "unconfirmed" | undefined;
   readonly branchDeleted?: boolean | undefined;
 }
 
@@ -539,6 +540,7 @@ export interface GitMergeLifecycleResult {
   // The merge-readiness summary read from the provider (present whenever the readiness gate was reached).
   readonly readiness?: GitMergeReadinessSummary | undefined;
   readonly rejection?: GitMergeRejection | undefined;
+  readonly failure?: { readonly mergeConfirmation: "unconfirmed" } | undefined;
   readonly merged?: boolean | undefined;
   readonly branchDeleted?: boolean | undefined;
 }
@@ -891,12 +893,23 @@ async function runReadinessAndMerge(
 
   const result = await runMergeAdapter(request.command, deps.adapter);
   const lifecycle = lifecycleFor(prep, request.approval, mergeOutcomeFor(result), "result", result);
+  return settledMergeResult(lifecycle, summary, result);
+}
+
+function settledMergeResult(
+  lifecycle: GitMutationLifecycleResult,
+  summary: GitMergeReadinessSummary,
+  result: GitMergeExecResult,
+): GitMergeLifecycleResult {
   const base: GitMergeLifecycleResult = {
     lifecycle,
     readiness: summary,
     ...(result.merged !== undefined ? { merged: result.merged } : {}),
     ...(result.branchDeleted !== undefined ? { branchDeleted: result.branchDeleted } : {}),
   };
+  if (result.mergeConfirmation === "unconfirmed") {
+    return { ...base, failure: { mergeConfirmation: result.mergeConfirmation } };
+  }
   if (result.outcome !== "succeeded" && result.outcome !== "aborted") {
     return { ...base, rejection: gitMergeRejectionFor(result.rejectionReason ?? "unknown") };
   }

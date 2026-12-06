@@ -111,10 +111,12 @@ export type GitMergeProviderCall =
   | { readonly kind: "merge"; readonly target: GitMergeExecRequest }
   | { readonly kind: "delete-branch"; readonly target: GitMergeExecRequest };
 
+type GitMergeProviderResult = CommandResult & Pick<GitMergeExecResult, "mergeConfirmation">;
+
 export type GitMergeProvider = (
   call: GitMergeProviderCall,
   signal: AbortSignal,
-) => Promise<CommandResult>;
+) => Promise<GitMergeProviderResult>;
 
 type RunContext = GitDeliveryCommandContext & {
   readonly provider: GitMergeProvider | undefined;
@@ -162,7 +164,7 @@ async function runMergeProvider(
   ctx: RunContext,
   call: GitMergeProviderCall,
   argv: readonly string[],
-): Promise<CommandResult | Error> {
+): Promise<GitMergeProviderResult | Error> {
   if (ctx.provider === undefined) {
     return ctx.testSpawn ? runGh(ctx, argv) : new Error("GitHub merge connector is required");
   }
@@ -810,6 +812,13 @@ async function mergePullRequest(
   const result = await runMergeProvider(ctx, { kind: "merge", target: req }, argv);
   if (result instanceof Error) {
     return failureFromThrow(result, 0);
+  }
+  if (result.mergeConfirmation === "unconfirmed") {
+    return executionResult("partial", result.durationMs, {
+      errorCode: "precondition-failed",
+      mergeConfirmation: result.mergeConfirmation,
+      partialDetail: { attemptedUnitCount: 2, succeededUnitCount: 1 },
+    });
   }
   if (result.exitCode !== 0) {
     return rejectionFromExit(result);

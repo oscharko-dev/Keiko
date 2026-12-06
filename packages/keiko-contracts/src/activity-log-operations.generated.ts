@@ -30967,6 +30967,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "state-not-open",
         ],
       },
+      mergeConfirmation: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["unconfirmed"],
+      },
       stdoutBytes: {
         type: "integer",
         dataClass: "count",
@@ -37808,6 +37814,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unreachable",
           "credential-in-body",
         ],
+      },
+      timedOut: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
       },
     },
     causal: "correlation",

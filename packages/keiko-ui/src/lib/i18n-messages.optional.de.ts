@@ -6727,6 +6727,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.highRiskHint":
     "Dieser Merge ist per Richtlinie als hohes Risiko eingestuft. Bestätigen Sie ausdrücklich, bevor Sie mergen; der Server erzwingt weiterhin das Genehmigungstoken.",
   "governedDelivery.ui.mergePr": "Pull Request mergen",
+  "governedDelivery.ui.mergeUnconfirmed":
+    "GitHub hat den Merge angenommen. Aktualisieren Sie den Pull Request mit der Vorschau, um seinen Status zu bestätigen.",
   "governedDelivery.ui.selectProjectMerge": "Wählen Sie ein Projekt, um einen Merge zu öffnen.",
   "governedDelivery.ui.draftState": "Entwurfsstatus",
   "governedDelivery.ui.noChange": "Keine Änderung",

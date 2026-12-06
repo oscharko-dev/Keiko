@@ -4,7 +4,9 @@ import {
   githubRepositorySlug,
   type GitHubHttpReadResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { githubResponseFailure } from "@oscharko-dev/keiko-connectors";
 import { parseGitHubIssueNumber } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { TimeoutError } from "@oscharko-dev/keiko-security";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
@@ -81,18 +83,27 @@ function contextRead(argv: readonly string[]): ContextRead {
   };
 }
 
-function responseBody(
-  response: GitHubHttpReadResult,
-): Extract<GitHubHttpReadResult, { kind: "response" }> {
-  if (response.kind === "stale-connection")
-    throw new GitHubCodeContextPortError("connector-denied");
-  if (response.kind !== "response") throw new GitHubCodeContextPortError("connector-unavailable");
-  if (response.truncated) throw new GitHubCodeContextPortError("connector-output-truncated");
-  if (
+type NativeResponse = Extract<GitHubHttpReadResult, { kind: "response" }>;
+
+function isTransientResponse(response: NativeResponse): boolean {
+  const reason = githubResponseFailure(response)?.reason;
+  return (
+    reason === "primary-rate-limit" ||
+    reason === "secondary-rate-limit" ||
     response.status >= 500 ||
     response.status === 429 ||
     response.headers.get("retry-after") !== null
-  ) {
+  );
+}
+
+function responseBody(response: GitHubHttpReadResult): NativeResponse {
+  if (response.kind === "stale-connection")
+    throw new GitHubCodeContextPortError("connector-denied");
+  if (response.timedOut === true)
+    throw new GitHubCodeContextPortError("connector-transient-failure");
+  if (response.kind !== "response") throw new GitHubCodeContextPortError("connector-unavailable");
+  if (response.truncated) throw new GitHubCodeContextPortError("connector-output-truncated");
+  if (isTransientResponse(response)) {
     throw new GitHubCodeContextPortError("connector-transient-failure");
   }
   if (response.status !== 200) throw new GitHubCodeContextPortError("connector-unavailable");
@@ -111,10 +122,7 @@ function nativeId(value: unknown): string | undefined {
   return undefined;
 }
 
-function projectRead(
-  read: ContextRead,
-  result: Extract<GitHubHttpReadResult, { kind: "response" }>,
-): unknown {
+function projectRead(read: ContextRead, result: NativeResponse): unknown {
   const text = (value: unknown): string | undefined => {
     if (typeof value !== "string") return undefined;
     if (result.exposesCredential?.(value) === true)
@@ -125,7 +133,11 @@ function projectRead(
     if (!Array.isArray(result.body)) throw new GitHubCodeContextPortError("connector-invalid-json");
     return result.body.map((value: unknown) => {
       const row = object(value);
-      return { id: nativeId(row.id), body: text(row.body) };
+      const id = nativeId(row.id);
+      const body = text(row.body);
+      if (id === undefined || body === undefined)
+        throw new GitHubCodeContextPortError("connector-invalid-json");
+      return { id, body };
     });
   }
   const row = object(result.body);
@@ -139,6 +151,19 @@ function projectRead(
     comments: row.comments,
     url: text(row.html_url),
   };
+}
+
+function classifyTimeout(
+  error: unknown,
+  signal: AbortSignal | undefined,
+): GitHubCodeContextPortError | undefined {
+  if (signal?.aborted === true) return undefined;
+  if (
+    error instanceof TimeoutError ||
+    (error instanceof DOMException && error.name === "TimeoutError")
+  )
+    return new GitHubCodeContextPortError("connector-transient-failure", error);
+  return undefined;
 }
 
 async function bindWorkspace(
@@ -204,7 +229,9 @@ export function createGitHubConnectorCodeContextPort(
         recordRead(log, context, undefined, Buffer.byteLength(JSON.stringify(projected)));
         return projected;
       } catch (error) {
-        recordRead(log, context, error);
+        const timeout = classifyTimeout(error, context.signal);
+        recordRead(log, context, timeout ?? error);
+        if (timeout !== undefined) throw timeout;
         throw error;
       }
     },

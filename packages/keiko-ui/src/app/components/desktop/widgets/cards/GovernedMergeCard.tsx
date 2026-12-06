@@ -12,10 +12,9 @@
 // uses inline styles backed by existing CSS custom properties so globals.css is untouched (ADR-0051 gate).
 
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
-  ApiError,
   fetchGitDeliveryMergeApprove,
   fetchGitDeliveryMergeExecute,
   fetchGitDeliveryMergePreview,
@@ -27,15 +26,18 @@ import {
 import { Icons } from "../../Icons";
 import {
   GovernedEmpty,
+  GovernedDeliveryOutcome,
   GovernedField,
   GovernedFieldRow,
   GovernedPolicyFacts,
+  governedDeliveryLiveText,
+  governedDeliveryOutcomeDetails,
+  useGovernedDeliveryPreview,
 } from "./governed-delivery-shared";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const GitIcon = Icons.git;
 const InfoIcon = Icons.info;
-const CheckIcon = Icons.check;
 
 // ─── Injected client (DI seam for tests) ────────────────────────────────────────────────────────
 
@@ -55,12 +57,6 @@ const DEFAULT_CLIENT: GovernedMergeClient = {
   mergeApprove: fetchGitDeliveryMergeApprove,
   mergeExecute: fetchGitDeliveryMergeExecute,
 };
-
-function formatError(err: unknown): string {
-  if (err instanceof ApiError) return `${err.message} (${err.code})`;
-  if (err instanceof Error) return err.message;
-  return "An unexpected error occurred.";
-}
 
 // The human-readable label for a merge strategy. The set is closed (validated server-side), so an
 // unrecognized value falls back to the raw token rather than throwing.
@@ -176,6 +172,13 @@ function targetKeyOf(form: MergeForm): string {
   return [form.ownerAndRepo, form.prExternalId, form.baseBranchName, form.headBranchName].join(" ");
 }
 
+function pullKeyOf({
+  ownerAndRepo,
+  prExternalId,
+}: Pick<MergeForm, "ownerAndRepo" | "prExternalId">): string {
+  return `${ownerAndRepo.toLowerCase()}#${prExternalId}`;
+}
+
 // GitHub PR numbers are decimal digits; anything else can never resolve and only surfaces as an
 // opaque provider error after the round-trip — reject it before the request leaves the card.
 function isValidPrNumber(value: string): boolean {
@@ -204,6 +207,7 @@ interface MergeAsyncState {
   readonly outcome: GitDeliveryMergeExecuteResponse | null;
   readonly error: string | null;
   readonly busy: boolean;
+  readonly pendingConfirmation: ReadonlySet<string>;
 }
 
 interface MergeAsync extends MergeAsyncState {
@@ -218,43 +222,30 @@ interface MergeAsync extends MergeAsyncState {
 }
 
 function useGovernedMergeActions(client: GovernedMergeClient): MergeAsync {
-  const [state, setState] = useState<MergeAsyncState>({
-    preview: null,
-    outcome: null,
-    error: null,
-    busy: false,
-  });
-  const seq = useRef(0);
-
-  const handleError = useCallback((err: unknown, token: number): void => {
-    if (token !== seq.current) return;
-    setState((s) => ({
-      ...s,
+  const requestPreview = useCallback(
+    (input: GitDeliveryMergeInput): Promise<GitDeliveryMergePreviewResponse> =>
+      client.mergePreview(input),
+    [client],
+  );
+  const { state, setState, begin, isCurrent, handleError, runPreview } = useGovernedDeliveryPreview<
+    GitDeliveryMergeInput,
+    GitDeliveryMergePreviewResponse,
+    MergeAsyncState
+  >(
+    {
+      preview: null,
+      outcome: null,
+      error: null,
       busy: false,
-      error: formatError(err),
-    }));
-  }, []);
-
-  const runPreview = useCallback(
-    async (input: GitDeliveryMergeInput): Promise<GitDeliveryMergePreviewResponse | null> => {
-      const token = (seq.current += 1);
-      setState((s) => ({ ...s, busy: true, error: null }));
-      try {
-        const preview = await client.mergePreview(input);
-        if (token !== seq.current) return null;
-        setState((s) => ({ ...s, busy: false, preview }));
-        return preview;
-      } catch (err) {
-        handleError(err, token);
-        return null;
-      }
+      pendingConfirmation: new Set<string>(),
     },
-    [client, handleError],
+    requestPreview,
+    withMergePreview,
   );
 
   const runExecute = useCallback(
     (input: GitDeliveryMergeInput, requiresApproval: boolean): void => {
-      const token = (seq.current += 1);
+      const token = begin();
       setState((s) => ({ ...s, busy: true, error: null, outcome: null }));
       // When the loaded preview requires final approval, mint the claim FIRST and attach it to the
       // identical input before calling execute — the mint route binds to that exact typed command, so
@@ -267,17 +258,47 @@ function useGovernedMergeActions(client: GovernedMergeClient): MergeAsync {
       void readyToExecute
         .then((executeInput) => client.mergeExecute(executeInput))
         .then((outcome) => {
-          if (token !== seq.current) return;
-          setState((s) => ({ ...s, busy: false, outcome }));
+          if (!isCurrent(token)) return;
+          setState((s) => withMergeOutcome(s, input, outcome));
         })
         .catch((err: unknown) => {
           handleError(err, token);
         });
     },
-    [client, handleError],
+    [begin, client, handleError, isCurrent, setState],
   );
 
   return { ...state, runPreview, runExecute };
+}
+
+function withMergePreview(
+  state: MergeAsyncState,
+  input: GitDeliveryMergeInput,
+  preview: GitDeliveryMergePreviewResponse,
+): MergeAsyncState {
+  const pendingConfirmation = new Set(state.pendingConfirmation);
+  if (preview.recommendation === "already-merged") pendingConfirmation.delete(pullKeyOf(input));
+  return {
+    ...state,
+    busy: false,
+    preview,
+    pendingConfirmation,
+    outcome: state.outcome?.mergeConfirmation === "unconfirmed" ? null : state.outcome,
+  };
+}
+
+function withMergeOutcome(
+  state: MergeAsyncState,
+  input: GitDeliveryMergeInput,
+  outcome: GitDeliveryMergeExecuteResponse,
+): MergeAsyncState {
+  const settled = { ...state, busy: false, outcome };
+  if (outcome.mergeConfirmation !== "unconfirmed") return settled;
+  return {
+    ...settled,
+    preview: null,
+    pendingConfirmation: new Set([...state.pendingConfirmation, pullKeyOf(input)]),
+  };
 }
 
 // ─── Merge target editor section ─────────────────────────────────────────────────────────────────
@@ -527,68 +548,41 @@ function outcomeCodes(outcome: GitDeliveryMergeExecuteResponse): readonly string
       const actionHintSuffix = b.actionHint !== undefined ? ` → ${b.actionHint}` : "";
       return `blocker: ${b.code}${actionHintSuffix}`;
     }),
-    ...(outcome.preflightFindingCodes ?? []).map((c) => `preflight: ${c}`),
-    ...(outcome.requiredApprovers ?? []).map((a) => `approver: ${a}`),
-    ...(outcome.mergeRejectionReason !== undefined
-      ? [`rejected: ${outcome.mergeRejectionReason}`]
-      : []),
-    ...(outcome.recoveryDisposition !== undefined
-      ? [`recover: ${outcome.recoveryDisposition}`]
-      : []),
-    ...(outcome.recoveryActionHint !== undefined ? [`hint: ${outcome.recoveryActionHint}`] : []),
-    ...(outcome.executionErrorCode !== undefined ? [`error: ${outcome.executionErrorCode}`] : []),
+    ...governedDeliveryOutcomeDetails(outcome, outcome.mergeRejectionReason),
   ];
 }
 
 function MergeOutcome({
   outcome,
   error,
+  awaitingConfirmation,
 }: {
   readonly outcome: GitDeliveryMergeExecuteResponse | null;
   readonly error: string | null;
+  readonly awaitingConfirmation: boolean;
 }): ReactNode {
-  if (error !== null) {
+  const t = useOptionalWidgetTranslate();
+  if (awaitingConfirmation && error === null) {
     return (
-      <p role="alert" style={{ font: "var(--text-body-sm)", color: "var(--feedback-danger)" }}>
-        <InfoIcon size={12} /> {error}
+      <p
+        data-testid="gm-outcome"
+        style={{ font: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}
+      >
+        <InfoIcon size={12} /> {t("governedDelivery.ui.mergeUnconfirmed")}
       </p>
     );
   }
-  if (outcome === null) return null;
-  const codes = outcomeCodes(outcome);
   return (
-    <div
-      data-testid="gm-outcome"
-      style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}
-    >
-      <p style={{ font: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}>
-        <CheckIcon size={12} /> {outcome.actionKind}: {outcome.status}
-      </p>
-      {codes.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", font: "var(--text-caption)" }}>
-          {codes.map((code) => (
-            <li key={code} style={{ color: "var(--fg-muted)" }}>
-              {code}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
+    <GovernedDeliveryOutcome
+      testId="gm-outcome"
+      result={outcome}
+      error={error}
+      details={outcome === null ? [] : outcomeCodes(outcome)}
+    />
   );
 }
 
 // ─── Card body ─────────────────────────────────────────────────────────────────────────────────────
-
-function liveTextFor(
-  async: Pick<MergeAsyncState, "busy" | "error" | "outcome" | "preview">,
-): string {
-  if (async.busy) return "Merge action running.";
-  if (async.error !== null) return `Merge action failed: ${async.error}`;
-  if (async.outcome !== null) return `Merge ${async.outcome.status}.`;
-  if (async.preview !== null)
-    return `Preview ready. Recommendation: ${async.preview.recommendation}.`;
-  return "";
-}
 
 function GovernedMergeBody({
   client,
@@ -650,6 +644,7 @@ function GovernedMergeBody({
   // The loaded preview must be for the CURRENT target — editing a target field after a preview re-gates
   // the merge until a fresh preview confirms the new target's readiness/approval (AC1).
   const targetKey = targetKeyOf(form);
+  const awaitingConfirmation = async.pendingConfirmation.has(pullKeyOf(form));
   const preview = previewedKey === targetKey ? async.preview : null;
   const requiresApproval = preview?.requiresApproval ?? false;
 
@@ -674,6 +669,7 @@ function GovernedMergeBody({
     previewMatchesTarget &&
     form.mergeStrategy !== "" &&
     mergeable &&
+    !awaitingConfirmation &&
     (!requiresApproval || confirmed);
   return (
     <div
@@ -703,12 +699,11 @@ function GovernedMergeBody({
           clip: "rect(0 0 0 0)",
         }}
       >
-        {liveTextFor({
-          busy: async.busy,
-          error: visibleError,
-          outcome: visibleOutcome,
-          preview,
-        })}
+        {governedDeliveryLiveText(
+          { busy: async.busy, error: visibleError, outcome: visibleOutcome, preview },
+          "Merge",
+          awaitingConfirmation ? t("governedDelivery.ui.mergeUnconfirmed") : "",
+        )}
       </p>
       <MergeTargetFields form={form} busy={async.busy} onChange={onChange} />
       <StrategySelector form={form} preview={preview} busy={async.busy} onChange={onChange} />
@@ -735,7 +730,11 @@ function GovernedMergeBody({
           {t("governedDelivery.ui.mergePr")}
         </button>
       </div>
-      <MergeOutcome outcome={visibleOutcome} error={visibleError} />
+      <MergeOutcome
+        outcome={visibleOutcome}
+        error={visibleError}
+        awaitingConfirmation={awaitingConfirmation}
+      />
     </div>
   );
 }

@@ -6406,6 +6406,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.highRiskHint":
     "This merge is policy-gated as high risk. Confirm explicitly before merging; the server still enforces the approval token.",
   "governedDelivery.ui.mergePr": "Merge Pull Request",
+  "governedDelivery.ui.mergeUnconfirmed":
+    "GitHub accepted the merge. Refresh the pull request with Preview to confirm its state.",
   "governedDelivery.ui.selectProjectMerge": "Select a project to open a merge.",
   "governedDelivery.ui.draftState": "Draft state",
   "governedDelivery.ui.noChange": "No change",

@@ -308,6 +308,12 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "state-not-open",
       ],
     },
+    mergeConfirmation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["unconfirmed"],
+    },
     stdoutBytes: { type: "integer", dataClass: "count", required: false },
     stderrBytes: { type: "integer", dataClass: "count", required: false },
     exitCode: { type: "integer", dataClass: "count", required: false },
@@ -1260,7 +1266,7 @@ function recordRemoteGitDeliveryLifecycle<
   },
   correlationId: string | undefined,
 ): Result {
-  recordGitDeliveryLifecycle({
+  const lifecycle = recordGitDeliveryLifecycle({
     deps,
     result: result.lifecycle,
     snapshot,
@@ -1271,7 +1277,7 @@ function recordRemoteGitDeliveryLifecycle<
     authorityDenied: seams.authorityDenialCapture?.result !== undefined,
     failureDetail: result.failure,
   });
-  return result;
+  return { ...result, lifecycle };
 }
 
 /** Reuse the checked worktree snapshot, policy and terminal evidence across remote gateways. */
@@ -1509,12 +1515,14 @@ export interface GitDeliveryFailureFields {
   readonly rejectionReason?: MutationFailureStringValue<"rejectionReason">;
   readonly failureClass?: MutationFailureStringValue<"failureClass">;
   readonly identityIssue?: MutationFailureStringValue<"identityIssue">;
+  readonly mergeConfirmation?: MutationFailureStringValue<"mergeConfirmation">;
   readonly stdoutBytes?: number;
   readonly stderrBytes?: number;
   readonly exitCode?: number;
 }
 
-type MutationFailureStringField = "rejectionReason" | "failureClass" | "identityIssue";
+type MutationFailureStringField =
+  "rejectionReason" | "failureClass" | "identityIssue" | "mergeConfirmation";
 type MutationFailureStringValue<FieldName extends MutationFailureStringField> =
   (typeof MUTATION_COMPLETED_OPERATION.fields)[FieldName]["values"][number];
 
@@ -1543,6 +1551,17 @@ function failureValue(result: unknown, detail: GitDeliveryFailureDetail, key: st
   return closedFailureDetailValue(explicitValue) ? explicitValue : resultValue;
 }
 
+function mergeConfirmationField(
+  result: unknown,
+  detail: GitDeliveryFailureDetail,
+): Pick<GitDeliveryFailureFields, "mergeConfirmation"> {
+  const mergeConfirmation = admittedString(
+    "mergeConfirmation",
+    failureValue(result, detail, "mergeConfirmation"),
+  );
+  return mergeConfirmation === undefined ? {} : { mergeConfirmation };
+}
+
 export function executionFailureDetail(
   outcome: GitMutationLifecycleResult["outcome"],
   detail: GitDeliveryFailureDetail = {},
@@ -1565,6 +1584,7 @@ export function executionFailureDetail(
     ...(rejectionReason === undefined ? {} : { rejectionReason }),
     ...(failureClass === undefined ? {} : { failureClass }),
     ...(identityIssue === undefined ? {} : { identityIssue }),
+    ...mergeConfirmationField(result, detail),
     ...(stdoutBytes === undefined ? {} : { stdoutBytes }),
     ...(stderrBytes === undefined ? {} : { stderrBytes }),
     ...(exitCode === undefined ? {} : { exitCode }),

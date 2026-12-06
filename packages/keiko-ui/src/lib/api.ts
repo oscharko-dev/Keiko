@@ -3533,6 +3533,7 @@ export interface GitDeliveryMergeExecuteResponse extends GitDeliveryMutationResp
   readonly mergeable?: boolean;
   readonly readinessBlockers?: readonly GitDeliveryMergeBlocker[];
   readonly merged?: boolean;
+  readonly mergeConfirmation?: "unconfirmed";
   readonly branchDeleted?: boolean;
 }
 

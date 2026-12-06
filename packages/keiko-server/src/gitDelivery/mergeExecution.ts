@@ -41,14 +41,12 @@ import {
   type GitMergeExecResult,
   type GitMergeLifecycleResult,
   type GitMergeProviderReadiness,
-  type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
 import { createNodeGitMergeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { describeError } from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
-import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
 
 const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
@@ -99,6 +97,7 @@ import {
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
   executeRemoteDelivery,
+  type GitDeliveryExecutionSeams,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -119,20 +118,14 @@ export const KEIKO_DEFAULT_MERGE_POLICY_PACK: GitDeliveryRepoPolicyPack = {
   defaultRule: { decision: "blocked" },
 };
 
-export interface GitDeliveryMergeSeams {
+export interface GitDeliveryMergeSeams extends Pick<
+  GitDeliveryExecutionSeams,
+  "snapshotReader" | "policyPacks" | "approvalStore" | "activityLog" | "now" | "newActionId"
+> {
   readonly mergeAdapterFactory?: ((workspace: WorkspaceInfo) => GitMergeAdapter) | undefined;
-  readonly snapshotReader?:
-    ((workspace: WorkspaceInfo) => Promise<GitWorktreeSnapshot>) | undefined;
-  readonly policyPacks?: GitDeliveryTrustedPolicyPacks | undefined;
-  readonly approvalStore?: GitDeliveryApprovalStore | undefined;
   readonly strategyPolicy?: GitMergeStrategyPolicy | undefined;
-  // The request's own activity-log sink, so the default merge adapter's runCommand
-  // termination-evidence callback (see mergeAdapterFor) writes through the SAME sink the caller
-  // logs everything else through, instead of an uninjectable `processServerLogSink()`.
-  readonly activityLog?: ServerLogSink | undefined;
-  readonly now?: (() => number) | undefined;
-  readonly newActionId?: (() => string) | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
+  readonly beforeMergeFollowUp?: (() => boolean) | undefined;
   // Set by the route alongside `beforeRemoteDispatch` when that guard is the continuity re-check. A
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied record.
   readonly authorityDenialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
@@ -177,6 +170,8 @@ function mergeAdapterFor(
             workspace,
             correlationId,
             current: seams.beforeRemoteDispatch,
+            beforeMergeFollowUp: seams.beforeMergeFollowUp,
+            activityLog: seams.activityLog,
           }),
   });
 }
@@ -464,6 +459,7 @@ export interface GitDeliveryMergeExecuteResponseBody extends GitDeliveryMutation
   readonly mergeable?: boolean;
   readonly readinessBlockers?: readonly GitDeliveryMergeBlockerView[];
   readonly merged?: boolean;
+  readonly mergeConfirmation?: "unconfirmed";
   readonly branchDeleted?: boolean;
 }
 
@@ -480,6 +476,9 @@ export function gitDeliveryMergeExecuteResponse(
         }
       : {}),
     ...(result.merged !== undefined ? { merged: result.merged } : {}),
+    ...(result.failure === undefined
+      ? {}
+      : { mergeConfirmation: result.failure.mergeConfirmation }),
     ...(result.branchDeleted !== undefined ? { branchDeleted: result.branchDeleted } : {}),
   };
   if (result.rejection === undefined) {

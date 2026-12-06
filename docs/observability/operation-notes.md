@@ -668,6 +668,12 @@ identities and returned source content stay out of the log.
 
 `git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
 
+## Governed merge confirmation
+
+`git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
+acknowledged the merge and Keiko could not verify it with a separate native read. The outcome
+requires recovery before further delivery. Branch cleanup only runs after a confirmed merge.
+
 ## Governed commit signing decision
 
 `git.verified-commit` (its `result` line) and `git.delivery.mutation.completed` carry the optional closed field `signing` for a commit execution, so a "why was this commit unsigned" or "why did signing fail" question is answered from the log without any configuration text. `configured` means Git's effective `commit.gpgsign` (a Git boolean, read through the commit's own identity lane across system, global, repository and included scopes) was true and the commit was signed with `--gpg-sign` or `-S`. `required-by-branch-protection` means `commit.gpgsign` was not true but the trusted branch-protection read for the target branch said signatures are required, so the commit was signed all the same. A signer that then fails is `failed` / `signing-failed`, never an unsigned fallback. `not-configured` means the value was unset or false and signing was not required: the commit was made exactly as Git would make it, unsigned, with neither `--gpg-sign` nor `--no-gpg-sign`. `not-configured-protection-unavailable` is the same unsigned commit when the branch-protection read could not answer (unreachable, unauthenticated or no remote): unknown is never treated as required, and a protected branch that requires signatures still rejects the commit at push. `unknown-fail-closed` means the value could not be read, so the commit attempted to sign and any failure stays visible; the same lines then carry `signingReadFailure` (`timeout`, `cancelled`, `denied`, `spawn`, `truncated`, `exit`, `malformed`), and a `git.delivery.mutation.failed` line with `phaseReached: signing-read` carries the same class with `frames` and `causeChain`. Both fields are absent on lines that are not a finished commit execution, and on a verified commit refused for contradictory operands before any Git process started, where no signing decision was made (ADR-0006, #4491).
@@ -1642,9 +1648,10 @@ The `push-credential` action joins a governed HTTPS push to the inherited Git he
 credential redemption or its closed refusal reason. It records no Git credential input or output.
 
 `github.transport.failed` records the closed `read`, `verify` or `write` phase and reason when the governed
-GitHub transport converts an exception into a connector outcome. Its correlation joins any
-gateway attempt, including when DNS admission or response projection fails outside the request.
-It carries no error message, upstream response, credential or endpoint.
+GitHub transport converts an exception into a connector outcome. A read or write that runs past the
+transport deadline sets `timedOut: true`. Its correlation joins any gateway attempt, including when
+DNS admission or response projection fails outside the request. It carries no error message,
+upstream response, credential or endpoint.
 
 `github.connection.activity` records every refusal of a connection request, also the ones that
 never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,

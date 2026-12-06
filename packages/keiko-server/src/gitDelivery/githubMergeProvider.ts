@@ -1,9 +1,11 @@
 import type { CommandResult, GitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   githubDeliveryHeadRequest,
   githubDeliveryMergeReadRequest,
   githubPullVerificationRequest,
   projectGitHubDeliveryMergeRead,
+  readGitHubDeliveryMergeReviews,
   type GitHubDeliveryMergeRead,
   type GitHubRepository,
   type GitHubReviewWriteRequest,
@@ -13,6 +15,8 @@ import type {
   GitMergeProvider,
   GitMergeProviderCall,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { logGitDeliveryMutationFailure } from "./execution.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import {
   createGitHubDeliveryScope,
   gitHubDeliveryCallResult,
@@ -26,6 +30,7 @@ import {
 type Read = Exclude<GitMergeProviderCall, { kind: "merge" | "delete-branch" }>;
 type Write = Extract<GitMergeProviderCall, { kind: "merge" | "delete-branch" }>;
 type Connections = NonNullable<GitHubDeliveryTransportDeps["githubConnections"]>;
+type ProviderResult = Awaited<ReturnType<GitMergeProvider>>;
 
 function mergeRead(call: Read): GitHubDeliveryMergeRead | undefined {
   switch (call.kind) {
@@ -34,13 +39,14 @@ function mergeRead(call: Read): GitHubDeliveryMergeRead | undefined {
     case "merge-protection":
     case "merge-branch-facts":
       return { kind: call.kind, branch: call.target.baseBranchName };
-    case "merge-pull-facts":
-    case "merge-review-facts": {
+    case "merge-pull-facts": {
       const number = gitHubDeliveryPullNumber(call.target.prExternalId);
       return number === undefined ? undefined : { kind: call.kind, number };
     }
     case "merge-check-facts":
       return { kind: call.kind, head: call.target.head };
+    case "merge-review-facts":
+      return undefined;
   }
 }
 
@@ -50,6 +56,8 @@ async function observe(
   call: Read,
   started: number,
 ): Promise<CommandResult> {
+  if (call.kind === "merge-review-facts")
+    return observeReviews(connections, scope, call.target.prExternalId, started);
   const operation = mergeRead(call);
   if (operation === undefined) return gitHubDeliveryCallResult(400, started);
   const request = githubDeliveryMergeReadRequest(scope.binding.repository, operation);
@@ -58,6 +66,25 @@ async function observe(
   return gitHubDeliveryCallResult(result, started, (body) =>
     projectGitHubDeliveryMergeRead(operation, body),
   );
+}
+
+async function observeReviews(
+  connections: Connections,
+  scope: GitHubDeliveryScope,
+  pullId: string,
+  started: number,
+): Promise<CommandResult> {
+  const number = gitHubDeliveryPullNumber(pullId);
+  if (number === undefined) return gitHubDeliveryCallResult(400, started);
+  const { connection, repository } = scope.binding;
+  const reviews = await readGitHubDeliveryMergeReviews(
+    (request) => connections.request(connection, request, scope.context),
+    repository,
+    number,
+  );
+  return reviews === undefined
+    ? gitHubDeliveryCallResult(503, started)
+    : gitHubDeliveryCallResult(200, started, () => reviews);
 }
 
 const STRATEGIES = {
@@ -88,6 +115,29 @@ interface MergedPull {
   readonly head: string;
   readonly branch: string;
   readonly branchInRepository: boolean;
+}
+
+interface MergeProviderOptions extends GitHubDeliveryProviderOptions {
+  readonly beforeMergeFollowUp?: (() => boolean) | undefined;
+  readonly activityLog?: GitHubDeliveryTransportDeps["activityLog"];
+}
+
+interface MergeFollowUp {
+  readonly scope: GitHubDeliveryScope;
+  readonly log: ServerLogSink;
+}
+
+function guardMergeScope(
+  scope: GitHubDeliveryScope,
+  current: (() => boolean) | undefined,
+): GitHubDeliveryScope {
+  return {
+    ...scope,
+    context: {
+      ...scope.context,
+      current: () => scope.context.current() && current?.() !== false,
+    },
+  };
 }
 
 function readBackMerge(
@@ -130,7 +180,8 @@ async function performMerge(
   scope: GitHubDeliveryScope,
   call: Write,
   started: number,
-): Promise<{ readonly result: CommandResult; readonly merged?: MergedPull }> {
+  followUp: MergeFollowUp,
+): Promise<{ readonly result: ProviderResult; readonly merged?: MergedPull }> {
   const { connection, repository } = scope.binding;
   const operation = mergeOperation(call, repository);
   if (operation === undefined || connections.write === undefined)
@@ -140,15 +191,37 @@ async function performMerge(
     return { result: gitHubDeliveryCallResult(write, started) };
   if (gitHubDeliveryObject(write.body)?.merged !== true)
     return { result: gitHubDeliveryCallResult(405, started) };
-  const read = await connections.request(
-    connection,
-    githubPullVerificationRequest(repository, operation.number),
-    scope.context,
-  );
-  const merged = readBackMerge(read, operation);
+  const merged = await confirmMerge(connections, operation, followUp);
+  const receipt = gitHubDeliveryCallResult(200, started, () => true);
   return merged === undefined
-    ? { result: gitHubDeliveryCallResult(503, started) }
-    : { merged, result: gitHubDeliveryCallResult(200, started, () => true) };
+    ? { result: { ...receipt, mergeConfirmation: "unconfirmed" } }
+    : { merged, result: receipt };
+}
+
+async function confirmMerge(
+  connections: Connections,
+  operation: NonNullable<ReturnType<typeof mergeOperation>>,
+  { scope, log }: MergeFollowUp,
+): Promise<MergedPull | undefined> {
+  try {
+    if (!scope.context.current()) return undefined;
+    const { connection, repository } = scope.binding;
+    const read = await connections.request(
+      connection,
+      githubPullVerificationRequest(repository, operation.number),
+      scope.context,
+    );
+    return readBackMerge(read, operation);
+  } catch (error) {
+    logGitDeliveryMutationFailure(
+      log,
+      "merge",
+      "post-observation",
+      error,
+      scope.context.correlationId,
+    );
+    return undefined;
+  }
 }
 
 async function removeMergedBranch(
@@ -199,24 +272,33 @@ function isMergedBranchHead(result: GitHubReviewWriteResult, merged: MergedPull)
 /** Keep Git Delivery's approval and readiness gate, and dispatch on its verified connector binding. */
 export function createGitHubMergeProvider(
   deps: GitHubDeliveryTransportDeps,
-  options: GitHubDeliveryProviderOptions,
+  options: MergeProviderOptions,
 ): GitMergeProvider {
-  const acquire = createGitHubDeliveryScope(deps, options);
+  const acquire = createGitHubDeliveryScope(deps, { ...options, current: undefined });
+  const followUpGuard = options.beforeMergeFollowUp ?? options.current;
+  const log = options.activityLog ?? deps.activityLog ?? processServerLogSink();
   let merged: MergedPull | undefined;
-  return async (call, signal): Promise<CommandResult> => {
+  return async (call, signal): Promise<ProviderResult> => {
     const started = performance.now();
-    const scope = await acquire(call.target.ownerAndRepo, signal);
+    const proof = merged;
+    if (call.kind === "merge" || call.kind === "delete-branch") merged = undefined;
+    const bound = await acquire(call.target.ownerAndRepo, signal);
     const connections = deps.githubConnections;
-    if (scope === undefined || connections === undefined)
+    if (bound === undefined || connections === undefined)
       return gitHubDeliveryCallResult(403, started);
+    const scope = guardMergeScope(
+      bound,
+      call.kind === "delete-branch" ? followUpGuard : options.current,
+    );
+    if (!scope.context.current()) return gitHubDeliveryCallResult(403, started);
     if (call.kind === "delete-branch") {
-      const proof = merged;
-      merged = undefined;
       return removeMergedBranch(connections, scope, call, proof, started);
     }
     if (call.kind === "merge") {
-      merged = undefined;
-      const outcome = await performMerge(connections, scope, call, started);
+      const outcome = await performMerge(connections, scope, call, started, {
+        scope: guardMergeScope(bound, followUpGuard),
+        log,
+      });
       merged = outcome.merged;
       return outcome.result;
     }

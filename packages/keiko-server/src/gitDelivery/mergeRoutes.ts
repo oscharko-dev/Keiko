@@ -356,53 +356,67 @@ interface GovernedMergeDispatch {
   readonly correlationId: string;
 }
 
-// Runs the continuity-guarded dispatch: builds the guard (capturing a mid-flight denial's 403), calls
-// the merge gateway, and — when the guard denied — returns that SAME 403 instead of projecting the
-// gateway's synthetic no-spawn result as a misleading 200 internal failure. Split out of the handler
-// purely to keep the handler under the repo's max-lines-per-function bar.
-async function dispatchGovernedMerge(input: GovernedMergeDispatch): Promise<RouteResult> {
-  const {
-    ctx,
-    deps,
-    seams,
-    command,
-    verifiedApproval,
-    workspace,
-    projectId,
-    target,
-    authority,
-    correlationId,
-  } = input;
-  const denialCapture: GitDeliveryAuthorityContinuityDenialCapture = {};
-  const beforeRemoteDispatch = gitDeliveryAuthorityContinuityGuard({
+function mergeContinuityGuards({
+  ctx,
+  deps,
+  projectId,
+  workspace,
+  target,
+  authority,
+  seams,
+  command,
+}: GovernedMergeDispatch): Pick<
+  GitDeliveryMergeSeams,
+  "beforeRemoteDispatch" | "beforeMergeFollowUp"
+> & { readonly authorityDenialCapture: GitDeliveryAuthorityContinuityDenialCapture } {
+  const authorityDenialCapture: GitDeliveryAuthorityContinuityDenialCapture = {};
+  const coordination = {
     ctx,
     deps,
     projectId,
     workspace,
-    operation: "merge",
+    operation: "merge" as const,
     target,
     admitted: authority,
     next: seams.beforeRemoteDispatch,
-    denialCapture,
     audit: {
       logSink: seams.activityLog,
       deliveryApprovalDeferred: true,
       deliveredPullRequest: deliveredPullRequestAdmission(deps, command),
     },
-  });
+  };
+  return {
+    authorityDenialCapture,
+    beforeRemoteDispatch: gitDeliveryAuthorityContinuityGuard({
+      ...coordination,
+      denialCapture: authorityDenialCapture,
+    }),
+    // Keep checking and logging authority after GitHub accepted the write.
+    beforeMergeFollowUp: gitDeliveryAuthorityContinuityGuard(coordination),
+  };
+}
+
+// Runs the continuity-guarded dispatch: builds the guard (capturing a mid-flight denial's 403), calls
+// the merge gateway, and — when the guard denied — returns that SAME 403 instead of projecting the
+// gateway's synthetic no-spawn result as a misleading 200 internal failure. Split out of the handler
+// purely to keep the handler under the repo's max-lines-per-function bar.
+async function dispatchGovernedMerge(input: GovernedMergeDispatch): Promise<RouteResult> {
+  const { deps, seams, command, verifiedApproval, workspace, correlationId } = input;
+  const guards = mergeContinuityGuards(input);
   try {
     const result = await executeGovernedMerge(
       command,
       verifiedApproval,
       workspace,
       deps,
-      { ...seams, beforeRemoteDispatch, authorityDenialCapture: denialCapture },
+      { ...seams, ...guards },
       correlationId,
     );
     // The continuity guard denied mid-flight (revoked/replaced authority): nothing was dispatched, and
     // `result` is the gateway's synthetic no-spawn stand-in. Return the SAME 403 the up-front admission
     // gate would have returned, not a 200 that projects the stand-in as a retryable internal failure.
-    if (denialCapture.result !== undefined) return denialCapture.result;
+    if (guards.authorityDenialCapture.result !== undefined)
+      return guards.authorityDenialCapture.result;
     return { status: 200, body: deps.redactor(gitDeliveryMergeExecuteResponse(result)) };
   } catch {
     return errResult(409, "GIT_DELIVERY_MERGE_WORKTREE_UNAVAILABLE");

@@ -160,13 +160,29 @@ describe("workspace GitHub merge connector", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it("reports an unconfirmed outcome and never deletes after mismatched readback", async () => {
+  it.each([
+    ["unavailable", response(null, 503)],
+    ["mismatched", response(pull(true, "cd".repeat(20)))],
+  ])("reports an accepted merge and never deletes after %s readback", async (_reason, readback) => {
     const { adapter, request, write } = fixture();
     write.mockResolvedValueOnce(response({ merged: true }));
-    request.mockResolvedValueOnce(response(pull(true, "cd".repeat(20))));
+    request.mockResolvedValueOnce(readback);
     await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
-      outcome: "failed",
-      rejectionReason: "provider-unavailable",
+      outcome: "partial",
+      mergeConfirmation: "unconfirmed",
+      partialDetail: { attemptedUnitCount: 2, succeededUnitCount: 1 },
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a merge accepted before a readback exception", async () => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValueOnce(response({ merged: true }));
+    request.mockRejectedValueOnce(new Error("Synthetic readback failure"));
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "partial",
+      mergeConfirmation: "unconfirmed",
     });
     expect(write).toHaveBeenCalledTimes(1);
   });
@@ -179,3 +195,73 @@ describe("workspace GitHub merge connector", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 });
+
+describe("workspace GitHub merge review pagination", () => {
+  it.each([
+    { pages: [99], count: 99 },
+    { pages: [100, 0], count: 100 },
+    { pages: [100, 1], count: 101 },
+    { pages: [100, 1, 0], count: 101 },
+    { pages: Array.from({ length: 10 }, () => 100), count: undefined },
+  ])(
+    "uses the complete sequence of review pages $pages or reports it as unknown",
+    async ({ pages, count }) => {
+      const { adapter, request, write, spawn } = fixture();
+      request.mockImplementation((_connection, operation) => {
+        if (operation.kind !== "rest") throw new Error("Unexpected graph request");
+        if (operation.path.endsWith("/reviews"))
+          return Promise.resolve(reviewPage(operation.query, pages));
+        const byPath: Record<string, GitHubHttpReadResult> = {
+          "/repositories/21/pulls/23": response(pull(false)),
+          "/repositories/21": response({ allow_squash_merge: true }),
+          "/repositories/21/branches/work%2Fdev/protection": response({}),
+        };
+        return Promise.resolve(byPath[operation.path] ?? response({}, 500));
+      });
+      const readiness = await adapter.readMergeReadiness(READY);
+      if (count === undefined) {
+        expect(readiness.providerError).toBe(true);
+      } else {
+        expect(readiness.providerError).toBeUndefined();
+        expect(readiness.pullRequest?.mergeReadiness.receivedApprovalCount).toBe(count);
+      }
+      const reviewCalls = request.mock.calls.flatMap(([connection, operation]) =>
+        operation.kind === "rest" && operation.path === "/repositories/21/pulls/23/reviews"
+          ? [
+              {
+                connection,
+                page: operation.query.get("page"),
+                perPage: operation.query.get("per_page"),
+              },
+            ]
+          : [],
+      );
+      expect(reviewCalls).toEqual(
+        pages.map((_size, index) => ({
+          connection: POD.connection,
+          page: String(index + 1),
+          perPage: "100",
+        })),
+      );
+      expect(write).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
+});
+
+function reviewPage(query: URLSearchParams, pages: readonly number[]): GitHubHttpReadResult {
+  const index = Number(query.get("page") ?? "1") - 1;
+  const length = pages[index];
+  if (length === undefined) return response({}, 500);
+  return {
+    kind: "response",
+    status: 200,
+    headers: new Headers(),
+    more: length < 100 && index + 1 < pages.length,
+    body: Array.from({ length }, (_, row) => ({
+      id: index * 100 + row + 1,
+      user: { login: `reviewer-${String(index * 100 + row)}` },
+      state: "APPROVED",
+    })),
+  };
+}

@@ -17,6 +17,12 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import {
+  createGitHubRepositoryScope,
+  type GitHubHttpReadResult,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { GitMergeCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type {
   GitMergeAdapter,
@@ -267,6 +273,101 @@ function issueMergeApproval(
     nowMs: 1_700_000_000_000,
     ttlMs: 60_000,
   }).approval;
+}
+
+const CONNECTED_REPO = { id: 21, owner: "oscharko-dev", name: "Keiko" };
+const CONFIRMED_HEAD = "a".repeat(40);
+const CONNECTED_POD: GitHubPodView = {
+  id: "11111111-1111-4111-8111-111111111111",
+  displayName: "Project",
+  connection: { id: "stored-connection", generation: 1 },
+  connectionCurrent: true,
+  revision: 1,
+  generation: 1,
+  repositories: [],
+  defaultRepositoryId: CONNECTED_REPO.id,
+  templateSource: { kind: "repository" },
+};
+
+function providerResponse(body: unknown, status = 200): GitHubHttpReadResult {
+  return { kind: "response", status, headers: new Headers(), body };
+}
+
+function connectedMergeReads(merged: boolean): Record<string, GitHubHttpReadResult> {
+  return {
+    "/repositories/21": providerResponse({ allow_squash_merge: true }),
+    "/repositories/21/pulls/42/reviews": providerResponse([]),
+    "/repositories/21/branches/main/protection": providerResponse({}, 404),
+    "/repositories/21/branches/main": providerResponse({ name: "main", protected: false }),
+    "/repositories/21/pulls/42": providerResponse({
+      number: 42,
+      state: merged ? "closed" : "open",
+      draft: false,
+      mergeable_state: "clean",
+      merged,
+      base: { ref: "main", repo: { id: CONNECTED_REPO.id } },
+      head: { ref: "feat/x", sha: CONFIRMED_HEAD, repo: { id: CONNECTED_REPO.id } },
+    }),
+  };
+}
+
+type ConnectedRoutes = NonNullable<UiHandlerDeps["githubConnections"]>;
+
+function switchMergeAuthorityAfter(
+  stage: "merge-write" | "readback",
+  baseAuthority: NonNullable<UiHandlerDeps["gitDeliveryAuthority"]>,
+): {
+  readonly ports: Partial<UiHandlerDeps>;
+  readonly request: ReturnType<typeof vi.fn<ConnectedRoutes["request"]>>;
+  readonly write: ReturnType<typeof vi.fn<NonNullable<ConnectedRoutes["write"]>>>;
+} {
+  const endpoints = githubConnectionEndpoints("https://github.com");
+  if (endpoints === undefined) throw new Error("Missing GitHub endpoint fixture");
+  let merged = false;
+  let revoked = false;
+  const request = vi.fn<ConnectedRoutes["request"]>((_identity, operation, context) => {
+    if (!context.current()) return Promise.resolve({ kind: "stale-connection" });
+    if (operation.kind !== "rest") throw new Error("Expected fixed REST path");
+    const response = connectedMergeReads(merged)[operation.path] ?? providerResponse({}, 500);
+    if (merged && stage === "readback") revoked = true;
+    return Promise.resolve(response);
+  });
+  const write = vi.fn<NonNullable<ConnectedRoutes["write"]>>((_identity, operation, context) => {
+    if (!context.current())
+      return Promise.resolve({ kind: "stale-connection", notDispatched: true });
+    if (operation.kind !== "merge-pull") throw new Error("Unexpected branch deletion");
+    merged = true;
+    if (stage === "merge-write") revoked = true;
+    return Promise.resolve(providerResponse({ merged: true }));
+  });
+  return {
+    request,
+    write,
+    ports: {
+      env: process.env,
+      gitDeliveryAuthority: {
+        current: (nowIso) => (revoked ? undefined : baseAuthority.current(nowIso)),
+      },
+      serverPrincipal: () => "local-principal",
+      githubConnections: { request, write } as ConnectedRoutes,
+      githubPods: {
+        list: () => [CONNECTED_POD],
+        resolve: () => ({
+          pod: CONNECTED_POD,
+          binding: {
+            endpoints,
+            scope: createGitHubRepositoryScope(
+              [CONNECTED_REPO],
+              CONNECTED_REPO.id,
+              CONNECTED_POD.generation,
+            ),
+            accountId: 7,
+          },
+        }),
+        isCurrent: () => true,
+      } as NonNullable<UiHandlerDeps["githubPods"]>,
+    },
+  };
 }
 
 async function closeServer(): Promise<void> {
@@ -693,6 +794,66 @@ describe("merge execute (governed)", () => {
     expect(marker?.status).toBe(403);
     expect(marker?.errorKind).toBe("authority-denied");
   });
+
+  it.each([
+    ["merge-write", "recovery-required", { mergeConfirmation: "unconfirmed" }, 1],
+    ["readback", "succeeded", { merged: true, branchDeleted: false }, 2],
+  ] as const)(
+    "preserves the merge outcome when authority is lost after %s",
+    async (stage, status, result, observedPulls) => {
+      const evidence = capturingEvidenceStore();
+      const activity: ServerLogEvent[] = [];
+      const baseline = deps();
+      if (baseline.gitDeliveryAuthority === undefined) throw new Error("Missing authority fixture");
+      const { ports, request, write } = switchMergeAuthorityAfter(
+        stage,
+        baseline.gitDeliveryAuthority,
+      );
+      const approvalStore = createInMemoryGitDeliveryApprovalStore();
+      const target = { expectedHeadRefHash: CONFIRMED_HEAD, deleteBranchAfterMerge: true };
+      const approval = issueMergeApproval(approvalStore, target);
+      const handler = createHandleMergeExecute({
+        execution: seams({
+          approvalStore,
+          activityLog: {
+            write: (event): void => {
+              activity.push(event);
+            },
+          },
+        }),
+      });
+      const res = await handler(
+        {
+          ...ctxFor(EXECUTE, mergeBody({ ...target, approval })),
+          correlationId: "merge-follow-up",
+        },
+        deps({ ...ports, evidenceStore: evidence.store }),
+      );
+      expect(res.status).toBe(200);
+      expect(
+        res.body,
+        JSON.stringify(request.mock.calls.map(([, operation]) => operation)),
+      ).toMatchObject({ status, ...result });
+      expect(res.body).not.toHaveProperty("mergeRejectionReason");
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(
+        request.mock.calls.filter(
+          ([, operation]) =>
+            operation.kind === "rest" && operation.path === "/repositories/21/pulls/42",
+        ),
+      ).toHaveLength(observedPulls);
+      expect(activity.find((entry) => entry.op === "git.delivery.authority.denied")).toMatchObject({
+        correlationId: "merge-follow-up",
+      });
+      expect(
+        activity.find((entry) => entry.op === "git.delivery.mutation.completed"),
+      ).toMatchObject({
+        extra: { status },
+      });
+      expect(evidence.count()).toBe(1);
+      expect(evidence.raw()).toContain(`"outcomeClass":"${status}"`);
+    },
+  );
 
   it("normalizes a provider rejection into a typed reason + recovery disposition (AC3/AC4)", async () => {
     const adapter = recordingMergeAdapter(READY_PROVIDER, {

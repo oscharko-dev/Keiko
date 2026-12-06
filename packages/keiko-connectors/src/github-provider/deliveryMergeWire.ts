@@ -2,10 +2,12 @@ import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github
 import { nativeNumber } from "./everydayWire.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import type { GitHubRestReadRequest } from "./requests.js";
+import { fetchCompleteGitHubReviewPages, type FactRow } from "./reviewFactsReads.js";
+import type { GitHubReviewRead } from "./reviewPull.js";
 
 export type GitHubDeliveryMergeRead =
   | { readonly kind: "merge-settings" }
-  | { readonly kind: "merge-pull-facts" | "merge-review-facts"; readonly number: number }
+  | { readonly kind: "merge-pull-facts"; readonly number: number }
   | { readonly kind: "merge-protection" | "merge-branch-facts"; readonly branch: string }
   | { readonly kind: "merge-check-facts"; readonly head: string };
 
@@ -19,8 +21,7 @@ function pullResource(
   read: Extract<GitHubDeliveryMergeRead, { number: number }>,
 ): Resource | undefined {
   if (!nativeNumber(read.number)) return undefined;
-  const pull = `/pulls/${String(read.number)}`;
-  return read.kind === "merge-pull-facts" ? resource(pull) : resource(pull + "/reviews", "100");
+  return resource(`/pulls/${String(read.number)}`);
 }
 
 function branchResource(
@@ -98,12 +99,37 @@ function enabled(value: unknown): unknown {
   return row(value)?.enabled ?? false;
 }
 
-function reviewFacts(value: unknown): unknown {
-  if (!Array.isArray(value) || value.length >= 100) return undefined;
-  return value.map((review: unknown) => ({
-    user: row(row(review)?.user)?.login,
-    state: row(review)?.state,
-  }));
+interface DeliveryReviewFact {
+  readonly user: string | null;
+  readonly state: string;
+}
+
+function reviewFact(review: FactRow): DeliveryReviewFact | undefined {
+  const user = review.user === null ? null : row(review.user)?.login;
+  const state = review.state;
+  if (user !== null && (typeof user !== "string" || user.length === 0)) return undefined;
+  return typeof state === "string" && state.length > 0 ? { user, state } : undefined;
+}
+
+/** Project only approval inputs from a complete, bounded traversal of the fixed review route. */
+export async function readGitHubDeliveryMergeReviews(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  number: number,
+): Promise<readonly DeliveryReviewFact[] | undefined> {
+  if (!nativeNumber(number) || !nativeNumber(repository.id)) return undefined;
+  const result = await fetchCompleteGitHubReviewPages(read, { repository, number });
+  if ("reason" in result) return undefined;
+  const facts: DeliveryReviewFact[] = [];
+  const seen = new Set<number>();
+  for (const review of result.all) {
+    if (!nativeNumber(review.id) || seen.has(review.id)) return undefined;
+    const fact = reviewFact(review);
+    if (fact === undefined || result.confidential(JSON.stringify(fact))) return undefined;
+    seen.add(review.id);
+    facts.push(fact);
+  }
+  return facts;
 }
 
 function checkFacts(value: Readonly<Record<string, unknown>> | undefined): unknown {
@@ -138,8 +164,6 @@ export function projectGitHubDeliveryMergeRead(
             merge: value.allow_merge_commit,
             rebase: value.allow_rebase_merge,
           };
-    case "merge-review-facts":
-      return reviewFacts(body);
     case "merge-branch-facts":
       return value === undefined ? undefined : { name: value.name, protected: value.protected };
     case "merge-protection":

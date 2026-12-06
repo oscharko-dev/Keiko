@@ -29,6 +29,7 @@ type FactRead = Extract<
 >;
 const OPERATIONS = new Map(githubReadOperations().map((entry) => [entry.tool, entry]));
 const MAX_FILE_PAGES = 30;
+const MAX_FACT_ROWS = 100;
 export const MAX_SOURCE_PAGES = 10;
 
 export type FactReadFailure =
@@ -45,18 +46,19 @@ function factRows(value: unknown): readonly FactRow[] | undefined {
 }
 
 function pageRequest(
-  pull: GitHubReviewPull,
+  pull: Pick<GitHubReviewPull, "repository" | "number">,
   key: FactRead,
   page: number,
+  commit?: string,
 ): GitHubOperationRequest | undefined {
   const operation = OPERATIONS.get(key);
   if (operation === undefined) return undefined;
   const request = githubOperationRequest(operation, pull.repository, {
     number: pull.number,
-    commit: pull.snapshot.head,
+    ...(commit === undefined ? {} : { commit }),
     page,
   });
-  if (request?.kind === "rest") request.query.set("per_page", "100");
+  if (request?.kind === "rest") request.query.set("per_page", String(MAX_FACT_ROWS));
   return request;
 }
 
@@ -65,10 +67,21 @@ export interface NativeRows {
   readonly confidential: (value: string) => boolean;
 }
 
+function factPageEnd(
+  count: number,
+  more: boolean | undefined,
+  requireShortPage: boolean,
+): boolean | undefined {
+  if (requireShortPage && count > MAX_FACT_ROWS) return undefined;
+  const last = more !== true && (!requireShortPage || count < MAX_FACT_ROWS);
+  return count === 0 && !last ? undefined : last;
+}
+
 async function factPage(
   read: GitHubReviewRead,
   request: GitHubOperationRequest | undefined,
   items: string | undefined,
+  requireShortPage = false,
 ): Promise<
   | { readonly reason: GitHubReadRefusal }
   | {
@@ -81,23 +94,43 @@ async function factPage(
   const result = gitHubReviewReadReply(await read(request));
   if ("reason" in result) return result;
   const rows = factRows(items === undefined ? result.body : gitHubJsonObject(result.body)?.[items]);
-  const last = result.more !== true;
-  if (rows === undefined || (rows.length === 0 && !last)) return BAD_RESPONSE;
+  if (rows === undefined) return BAD_RESPONSE;
+  const last = factPageEnd(rows.length, result.more, requireShortPage);
+  if (last === undefined) return BAD_RESPONSE;
   const confidential = result.exposesCredential;
   return { rows, last, ...(confidential === undefined ? {} : { confidential }) };
 }
 
-export async function fetchFactPages(
+export function fetchFactPages(
   read: GitHubReviewRead,
   pull: GitHubReviewPull,
   key: FactRead,
   items?: string,
 ): Promise<NativeRows | FactReadFailure> {
+  const maximum = key === "github.pull-request-files" ? MAX_FILE_PAGES : MAX_SOURCE_PAGES;
+  return collectFactPages(maximum, (page) =>
+    factPage(read, pageRequest(pull, key, page, pull.snapshot.head), items),
+  );
+}
+
+/** Git Delivery requires a terminal short page even when the response has no continuation hint. */
+export function fetchCompleteGitHubReviewPages(
+  read: GitHubReviewRead,
+  pull: Pick<GitHubReviewPull, "repository" | "number">,
+): Promise<NativeRows | FactReadFailure> {
+  return collectFactPages(MAX_SOURCE_PAGES, (page) =>
+    factPage(read, pageRequest(pull, "github.reviews", page), undefined, true),
+  );
+}
+
+async function collectFactPages(
+  maximum: number,
+  getPage: (page: number) => ReturnType<typeof factPage>,
+): Promise<NativeRows | FactReadFailure> {
   const all: FactRow[] = [];
   const floors = new Set<(value: string) => boolean>();
-  const maximum = key === "github.pull-request-files" ? MAX_FILE_PAGES : MAX_SOURCE_PAGES;
   for (let page = 1; page <= maximum; page += 1) {
-    const result = await factPage(read, pageRequest(pull, key, page), items);
+    const result = await getPage(page);
     if ("reason" in result) return result;
     if (result.confidential !== undefined) floors.add(result.confidential);
     all.push(...result.rows);
@@ -121,7 +154,11 @@ export async function* gitHubPublicationPages(
 ): AsyncGenerator<readonly FactRow[] | { readonly reason: GitHubReadRefusal }> {
   const seen = new Set<string>();
   for (let page = 1; ; page += 1) {
-    const result = await factPage(read, pageRequest(pull, key, page), undefined);
+    const result = await factPage(
+      read,
+      pageRequest(pull, key, page, pull.snapshot.head),
+      undefined,
+    );
     if ("reason" in result) {
       yield result;
       return;

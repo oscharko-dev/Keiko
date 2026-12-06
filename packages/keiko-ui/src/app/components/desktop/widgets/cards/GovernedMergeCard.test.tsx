@@ -295,6 +295,51 @@ describe("GovernedMergeCard", () => {
     );
   });
 
+  it("requires a fresh preview after GitHub accepts a merge that could not be confirmed", async () => {
+    const mergePreview = vi.fn<GovernedMergeClient["mergePreview"]>();
+    mergePreview
+      .mockResolvedValueOnce(makePreview())
+      .mockResolvedValueOnce(makePreview())
+      .mockResolvedValueOnce(
+        makePreview({
+          recommendation: "already-merged",
+          readiness: {
+            mergeable: false,
+            blockers: [
+              { code: "pr-already-merged", severity: "blocking", remediation: "internal" },
+            ],
+          },
+        }),
+      );
+    const mergeExecute = vi.fn(() =>
+      Promise.resolve(
+        makeExecute({ status: "recovery-required", mergeConfirmation: "unconfirmed" }),
+      ),
+    );
+    render(
+      <GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview, mergeExecute })} />,
+    );
+    fillTarget();
+    const preview = screen.getByRole("button", { name: "Preview" });
+    const submit = screen.getByTestId("gm-submit");
+    fireEvent.click(preview);
+    expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
+    fireEvent.click(submit);
+    expect(await screen.findByTestId("gm-outcome")).toHaveTextContent(
+      "GitHub accepted the merge. Refresh the pull request with Preview to confirm its state.",
+    );
+    expect(submit).toBeDisabled();
+    fireEvent.click(preview);
+    expect(await screen.findByTestId("gm-readiness")).toHaveTextContent("Mergeable: yes");
+    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("GitHub accepted the merge.");
+    expect(submit).toBeDisabled();
+    fireEvent.click(preview);
+    expect(await screen.findByText(/pr-already-merged/u)).toBeInTheDocument();
+    expect(screen.queryByTestId("gm-outcome")).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(mergeExecute).toHaveBeenCalledTimes(1);
+  });
+
   it("hides a finished outcome and stale readiness once a target field changes", async () => {
     render(<GovernedMergeCard projectId={PROJECT} client={makeClient()} />);
     fillTarget();

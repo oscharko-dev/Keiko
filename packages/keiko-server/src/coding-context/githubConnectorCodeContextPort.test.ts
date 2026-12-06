@@ -3,6 +3,7 @@ import {
   createGitHubRepositoryScope,
   type GitHubHttpReadResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { GITHUB_ISSUE_NUMBER_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -151,6 +152,98 @@ describe("GitHub connector code context", () => {
     const operation = request.mock.calls[0]?.[1];
     expect(operation).toMatchObject({ kind: "rest", path: "/repositories/17/issues/5/comments" });
     expect(operation?.kind === "rest" && operation.query.get("per_page")).toBe("50");
+  });
+
+  it.each([
+    { argv: [] },
+    { argv: [...buildGitHubCodeContextArgv(ref), "--method", "POST"] },
+    ...["0", "01", String(GITHUB_ISSUE_NUMBER_MAX + 1)].map((number) => ({
+      argv: buildGitHubCodeContextArgv(ref).map((part) =>
+        part === "/repos/example/project/issues/5"
+          ? `/repos/example/project/issues/${number}`
+          : part,
+      ),
+    })),
+  ])(
+    "rejects malformed or out-of-range argv before any Git or connector call",
+    async ({ argv }) => {
+      const { deps, request } = fixture();
+      const port = createGitHubConnectorCodeContextPort(deps, workspace);
+      await expect(port.readJson(argv)).rejects.toMatchObject({ code: "connector-denied" });
+      expect(readGitRemoteUrl).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([1, GITHUB_ISSUE_NUMBER_MAX])("accepts the issue number boundary %d", async (number) => {
+    const { deps, request } = fixture();
+    const port = createGitHubConnectorCodeContextPort(deps, workspace);
+    await expect(
+      port.readJson(buildGitHubCodeContextArgv({ ...ref, objectId: String(number) })),
+    ).resolves.toMatchObject({ id: "23" });
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      path: `/repositories/17/issues/${String(number)}`,
+    });
+  });
+
+  it("rejects a native comment with a malformed body", async () => {
+    const { deps, request, events } = fixture();
+    request.mockResolvedValue({
+      kind: "response",
+      status: 200,
+      headers: new Headers(),
+      body: [{ id: 32, body: null }],
+    });
+    const port = createGitHubConnectorCodeContextPort(deps, workspace);
+    await expect(port.readJson(buildGitHubCodeContextCommentsArgv(ref))).rejects.toMatchObject({
+      code: "connector-invalid-json",
+    });
+    expect(request).toHaveBeenCalledOnce();
+    expect(events[0]?.extra).toMatchObject({ outcome: "connector-invalid-json", byteCount: 0 });
+  });
+
+  it.each([new Headers({ "x-ratelimit-remaining": "0" }), new Headers({ "retry-after": "15" })])(
+    "classifies rate-limited 403 responses as transient",
+    async (headers) => {
+      const { deps, events, request } = fixture();
+      request.mockResolvedValue({ kind: "response", status: 403, headers, body: {} });
+      const port = createGitHubConnectorCodeContextPort(deps, workspace);
+      await expect(port.readJson(buildGitHubCodeContextArgv(ref))).rejects.toMatchObject({
+        code: "connector-transient-failure",
+      });
+      expect(events[0]?.extra).toMatchObject({
+        outcome: "connector-transient-failure",
+        byteCount: 0,
+      });
+    },
+  );
+
+  it("keeps a plain GitHub 403 distinguishable from a rate limit", async () => {
+    const { deps, request } = fixture();
+    request.mockResolvedValue({ kind: "response", status: 403, headers: new Headers(), body: {} });
+    const port = createGitHubConnectorCodeContextPort(deps, workspace);
+    await expect(port.readJson(buildGitHubCodeContextArgv(ref))).rejects.toMatchObject({
+      code: "connector-unavailable",
+    });
+  });
+
+  it("classifies a connector deadline result and a timeout rejection as transient", async () => {
+    const { deps, events, request } = fixture();
+    const deadline = { kind: "transport-failure", reason: "unreachable", timedOut: true } as const;
+    request
+      .mockResolvedValueOnce(deadline)
+      .mockRejectedValueOnce(new DOMException("Synthetic connector deadline", "TimeoutError"));
+    const port = createGitHubConnectorCodeContextPort(deps, workspace);
+    const argv = buildGitHubCodeContextArgv(ref);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(port.readJson(argv)).rejects.toMatchObject({
+        code: "connector-transient-failure",
+      });
+    }
+    expect(events.map((event) => event.extra?.outcome)).toEqual([
+      "connector-transient-failure",
+      "connector-transient-failure",
+    ]);
   });
 
   it("uses one workspace binding for concurrent issue and comment reads", async () => {
