@@ -164,6 +164,19 @@ describe("host credentials at the network Git boundary (#4411)", () => {
     expect(existsSync(join(fixture, "non-github-host-helper-used"))).toBe(true);
   });
 
+  it("keeps an unrelated fetch authenticating with an Enterprise underscore host configured", async () => {
+    config("credential.helper", helper("unrelated-helper-with-enterprise-origin"));
+    const result = await defaultGitNetworkProcessRunner(["fetch", remote], {
+      cwd: repository,
+      timeoutMs: 5_000,
+      maxBytes: 8_192,
+      githubCredentialWebUrls: ["https://ghe_internal.example/github"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(authenticated).toBeGreaterThan(0);
+    expect(existsSync(join(fixture, "unrelated-helper-with-enterprise-origin"))).toBe(true);
+  });
+
   it("preserves URL-specific host helper matching", async () => {
     config("credential.https://unused.invalid.helper", helper("wrong-host-used"));
     config(`credential.${remote}.helper`, helper("right-host-used"));

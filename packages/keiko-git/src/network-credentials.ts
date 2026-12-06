@@ -43,7 +43,7 @@ export function hostCredentialConfigArgs(listing: string): readonly string[] | u
 const GITHUB_HOSTED_NAMES = ["github.com", "*.ghe.com"] as const;
 // Clear credentials for both schemes, including old HTTP remotes.
 const GIT_CREDENTIAL_SCHEMES = ["http", "https"] as const;
-const SAFE_URL_AUTHORITY = /^[a-z0-9.:[\]-]+$/u;
+const SAFE_URL_AUTHORITY = /^[a-z0-9_.:[\]-]+$/u;
 
 /** Git matches the actual credential context, including a redirected URL, inside the process. */
 export function gitHubCredentialResetArgs(
@@ -63,13 +63,9 @@ export function gitHubCredentialResetArgs(
 }
 
 function gitHubCredentialHost(webUrl: string): string | undefined {
+  // The URL parser removes some invalid delimiters during normalization. Reject them before
+  // deriving the Git config key, as the connector's connection admission does.
+  if (!/^https:\/\/[^/]/iu.test(webUrl) || /[\s\\@?#]/u.test(webUrl)) return undefined;
   const url = URL.parse(webUrl);
-  return url?.protocol === "https:" &&
-    url.username === "" &&
-    url.password === "" &&
-    url.search === "" &&
-    url.hash === "" &&
-    SAFE_URL_AUTHORITY.test(url.host)
-    ? url.host
-    : undefined;
+  return url !== null && SAFE_URL_AUTHORITY.test(url.host) ? url.host : undefined;
 }

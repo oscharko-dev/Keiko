@@ -117,6 +117,23 @@ describe("node git publish adapter — the push can authenticate", (): void => {
     expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
   });
 
+  it("preserves GitHub connection remediation without starting a push", async () => {
+    const spawn = recordingSpawn();
+    const adapter = createNodeGitPublishAdapter({
+      workspace: makeWorkspace().info,
+      spawn: spawn.fn,
+      resolveExecutable: () => "git",
+      prepareConnectedPush: () =>
+        Promise.resolve({ kind: "refused", rejection: "github-connection-required" }),
+    });
+    await expect(adapter.publish(PUSH)).resolves.toMatchObject({
+      outcome: "failed",
+      errorCode: "precondition-failed",
+      rejectionReason: "github-connection-required",
+    });
+    expect(spawn.calls()).toEqual([]);
+  });
+
   it("refuses an unconnected push if authority changes during remote preparation", async () => {
     let current = true;
     const spawn = vi.fn(() => {

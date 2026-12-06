@@ -4,7 +4,7 @@ import {
   propertySettings,
   type Random,
 } from "../../../../tests/support/property-testing.js";
-import { githubWorkspaceRepository } from "./workspaceRemote.js";
+import { classifyWorkspaceRemoteHost, githubWorkspaceRepository } from "./workspaceRemote.js";
 
 function repository(r: Random): string {
   return `Team-${String(r.integer(1, 2000))}/Project_${String(r.integer(1, 2000))}`;
@@ -63,4 +63,33 @@ it("refuses other GitHub host, port, mount and path identities", async () => {
     },
   });
   expect(refused).toBe(9 * propertySettings({ name }).runs);
+});
+
+it("classifies DNS host aliases without widening verified repository identity", async () => {
+  const name = "GitHub DNS aliases are recognized for refusal before credential binding";
+  await checkProperty({
+    name,
+    generate: (random) => repository(random),
+    property: (slug) => {
+      expect(classifyWorkspaceRemoteHost(`HTTPS://GITHUB.COM/${slug}.git`)).toEqual({
+        kind: "host",
+        hostname: "github.com",
+      });
+      expect(
+        githubWorkspaceRepository(`HTTPS://GITHUB.COM/${slug}.git`, "https://github.com"),
+      ).toBe(slug);
+      for (const remote of [
+        `https://github.com./${slug}.git`,
+        `https://ＧＩＴＨＵＢ．ＣＯＭ/${slug}.git`,
+        `ssh://git@ｇｉｔｈｕｂ。ｃｏｍ/${slug}.git`,
+        `git@github.com.:${slug}.git`,
+      ]) {
+        expect(classifyWorkspaceRemoteHost(remote)).toEqual({
+          kind: "host",
+          hostname: "github.com",
+        });
+        expect(githubWorkspaceRepository(remote, "https://github.com")).toBeUndefined();
+      }
+    },
+  });
 });

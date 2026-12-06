@@ -6579,6 +6579,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.fetchFirst": "das Remote hat neuere Commits",
   "gitClientWindow.sync.rejection.noUpstream": "kein Upstream-Branch konfiguriert",
   "gitClientWindow.sync.rejection.authFailed": "die Anmeldedaten wurden abgelehnt",
+  "gitClientWindow.sync.rejection.githubConnectionRequired":
+    "Fügen Sie die GitHub-Verbindung unter Wissens-Pods hinzu oder überprüfen Sie sie.",
   "gitClientWindow.sync.rejection.permissionDenied": "der Zugriff auf das Remote wurde verweigert",
   "gitClientWindow.sync.rejection.protectedRef": "der Ziel-Branch ist geschützt",
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
@@ -6729,6 +6731,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.mergePr": "Pull Request mergen",
   "governedDelivery.ui.mergeUnconfirmed":
     "GitHub hat den Merge angenommen. Aktualisieren Sie den Pull Request mit der Vorschau, um seinen Status zu bestätigen.",
+  "governedDelivery.ui.mergeOutcomeUnknown":
+    "Keiko konnte nicht feststellen, ob GitHub den Pull Request gemergt hat. Prüfen Sie seinen Status mit der Vorschau.",
   "governedDelivery.ui.selectProjectMerge": "Wählen Sie ein Projekt, um einen Merge zu öffnen.",
   "governedDelivery.ui.draftState": "Entwurfsstatus",
   "governedDelivery.ui.noChange": "Keine Änderung",

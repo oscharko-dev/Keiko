@@ -220,6 +220,43 @@ describe("governed remote publish (Node) — AC5", () => {
     );
   });
 
+  it("creates a tracking ref from the effective multi-valued fetch mapping", async () => {
+    git(work, [
+      "config",
+      "--replace-all",
+      "remote.origin.fetch",
+      "+refs/heads/main:refs/remotes/origin/main",
+    ]);
+    git(work, [
+      "config",
+      "--add",
+      "remote.origin.fetch",
+      "refs/heads/feat/x:refs/remotes/origin/feat/x",
+    ]);
+    git(work, ["config", "--add", "remote.origin.fetch", "^refs/heads/feat/draft*"]);
+    const command = pushCommand({ setUpstreamTracking: true });
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/x",
+    );
+  });
+
+  it("leaves tracking unset when a negative fetch mapping excludes an existing tracking ref", async () => {
+    const command = pushCommand({ setUpstreamTracking: true });
+    git(work, ["update-ref", "refs/remotes/origin/feat/x", command.verifiedCommitSha]);
+    git(work, ["config", "--add", "remote.origin.fetch", "^refs/heads/feat/*"]);
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(git(work, ["config", "--default", "", "--get", "branch.feat/x.merge"]).trim()).toBe("");
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+  });
+
   it("preserves a tracking ref already populated by an independent fetch", async () => {
     const earlier = git(work, ["rev-parse", "HEAD"]).trim();
     git(work, ["push", "origin", `${earlier}:refs/heads/feat/x`]);

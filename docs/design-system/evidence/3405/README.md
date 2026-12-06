@@ -1113,3 +1113,9 @@ recovery. The isolated Linux arm64 gates image used Node 26.13.1, npm 11.20.0 an
 and German merge confirmation labels to the existing capture set and pass the updater freshness
 gate. The static export passed the Editor B1, B2 and B3 bundle gates with a byte-identical
 editor evidence record.
+
+The follow-up review added recovery wording for an unknown GitHub merge result and guidance for a
+missing GitHub connection. The same Linux arm64 toolchain passed all nine Chromium cases in 2.5
+minutes, including real BFF outage recovery. The three refreshed records bind the updated API and
+language sources to the existing capture set and pass the updater freshness gate. The Editor bundle
+record matches the committed measurement.

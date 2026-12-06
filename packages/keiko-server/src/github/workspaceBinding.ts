@@ -10,7 +10,7 @@ import type {
 import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { GitHubPodRuntime } from "./podRuntime.js";
-import { githubRemoteHostname, githubWorkspaceRepository } from "./workspaceRemote.js";
+import { classifyWorkspaceRemoteHost, githubWorkspaceRepository } from "./workspaceRemote.js";
 
 type PodReader = Pick<GitHubPodRuntime, "list" | "resolve" | "isCurrent">;
 
@@ -25,25 +25,29 @@ export interface GitHubWorkspaceBinding {
   readonly current: () => boolean;
 }
 
+interface PodTarget {
+  readonly endpoints: GitHubConnectionEndpoints;
+  readonly repository: GitHubRepository | undefined;
+  readonly slug: string | undefined;
+}
+
 function podBindingOnRemote(
   pods: PodReader,
   owner: string,
   pod: GitHubPodView,
   remote: string,
-):
-  | {
-      readonly endpoints: GitHubConnectionEndpoints;
-      readonly repository: GitHubRepository | undefined;
-    }
-  | undefined {
+  hostname: string,
+): PodTarget | undefined {
   if (!pod.connectionCurrent) return undefined;
   const resolved = pods.resolve(owner, pod.id, pod.generation);
   if (resolved === undefined) return undefined;
   const { endpoints, scope } = resolved.binding;
-  if (githubRemoteHostname(remote) !== new URL(endpoints.webUrl).hostname) return undefined;
+  const endpoint = classifyWorkspaceRemoteHost(endpoints.webUrl);
+  if (endpoint.kind !== "host" || endpoint.hostname !== hostname) return undefined;
   const slug = githubWorkspaceRepository(remote, endpoints.webUrl);
   return {
     endpoints,
+    slug,
     repository: slug === undefined ? undefined : resolveGitHubRepository(scope, slug),
   };
 }
@@ -56,21 +60,42 @@ function sameTarget(left: GitHubWorkspaceBinding, right: GitHubWorkspaceBinding)
   );
 }
 
+type UnboundReason = "no-pod" | "ambiguous" | "not-in-scope" | "url-mismatch";
+
+type WorkspaceRemoteInspection =
+  | { readonly kind: "bound"; readonly binding: GitHubWorkspaceBinding }
+  | { readonly kind: "unbound"; readonly reason: UnboundReason };
+
 /** Find the one verified credential and immutable repository that match a workspace remote. */
 export function inspectGitHubWorkspaceRemote(
   deps: Deps,
   remote: string,
-): { readonly binding?: GitHubWorkspaceBinding; readonly connectedHost: boolean } {
+): WorkspaceRemoteInspection {
   const owner = localConnectorPodOwnerDigest(deps);
   const pods = deps.githubPods;
-  if (owner === undefined || pods === undefined) return { connectedHost: false };
+  const host = classifyWorkspaceRemoteHost(remote);
+  if (owner === undefined || pods === undefined || host.kind !== "host")
+    return { kind: "unbound", reason: "no-pod" };
+  return chooseWorkspaceBinding(deps, pods, owner, remote, host.hostname);
+}
+
+function chooseWorkspaceBinding(
+  deps: Deps,
+  pods: PodReader,
+  owner: string,
+  remote: string,
+  hostname: string,
+): WorkspaceRemoteInspection {
   let binding: GitHubWorkspaceBinding | undefined;
-  let connectedHost = false;
+  let reason: UnboundReason = "no-pod";
   for (const pod of pods.list(owner)) {
-    const target = podBindingOnRemote(pods, owner, pod, remote);
+    const target = podBindingOnRemote(pods, owner, pod, remote, hostname);
     if (target === undefined) continue;
-    connectedHost = true;
-    if (target.repository === undefined) continue;
+    if (target.repository === undefined) {
+      if (target.slug !== undefined) reason = "not-in-scope";
+      else if (reason === "no-pod") reason = "url-mismatch";
+      continue;
+    }
     const candidate = {
       connection: pod.connection,
       repository: target.repository,
@@ -79,15 +104,17 @@ export function inspectGitHubWorkspaceRemote(
         localConnectorPodOwnerDigest(deps) === owner &&
         pods.isCurrent(owner, pod.id, pod.generation),
     };
-    if (binding !== undefined && !sameTarget(binding, candidate)) return { connectedHost };
+    if (binding !== undefined && !sameTarget(binding, candidate))
+      return { kind: "unbound", reason: "ambiguous" };
     binding ??= candidate;
   }
-  return binding === undefined ? { connectedHost } : { connectedHost, binding };
+  return binding === undefined ? { kind: "unbound", reason } : { kind: "bound", binding };
 }
 
 export function bindGitHubWorkspaceRemote(
   deps: Deps,
   remote: string,
 ): GitHubWorkspaceBinding | undefined {
-  return inspectGitHubWorkspaceRemote(deps, remote).binding;
+  const result = inspectGitHubWorkspaceRemote(deps, remote);
+  return result.kind === "bound" ? result.binding : undefined;
 }

@@ -9,6 +9,11 @@ import {
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createGitHubPushPreparation } from "./githubPushPreparation.js";
+import { captureActivityLog } from "../activityLogCapture.test-support.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", () => ({
   readGitPushRemoteUrls: vi.fn(),
@@ -47,7 +52,7 @@ function fixture(webUrl: string): {
     preparePushCredential,
     deps: {
       serverPrincipal: () => "local-principal",
-      githubConnections: { preparePushCredential },
+      githubConnections: { preparePushCredential, listNativeSyncWebUrls: () => [webUrl] },
       githubPods: {
         list: () => [pod],
         resolve: () => ({
@@ -154,6 +159,20 @@ describe("connected GitHub push preparation", () => {
     expect(preparePushCredential).toHaveBeenCalledTimes(1);
   });
 
+  it("routes an underscore Enterprise SSH remote through its verified connection", async () => {
+    const webUrl = "https://ghe_internal.example/github";
+    const { deps, preparePushCredential } = fixture(webUrl);
+    const remote = "git@ghe_internal.example:github/team/project.git";
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(remote);
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([remote]);
+    const prepare = createGitHubPushPreparation(deps, { workspace: WORKSPACE });
+    await expect(prepare("origin", new AbortController().signal)).resolves.toMatchObject({
+      kind: "connected",
+      remoteUrl: `${webUrl}/Team/Project.git`,
+    });
+    expect(preparePushCredential).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["git@github.com:/team/project.git", "refused"],
     ["git@github.com:team/project.git", "connected"],
@@ -177,5 +196,139 @@ describe("connected GitHub push preparation", () => {
       kind: "refused",
     });
     expect(preparePushCredential).not.toHaveBeenCalled();
+  });
+});
+
+describe("push destination classification and evidence", () => {
+  const projectUrl = "https://github.com/team/project.git";
+  const differentUrl = "https://github.com/team/different.git";
+
+  it.each([
+    ["not-in-scope", [differentUrl], projectUrl, undefined, true],
+    ["url-mismatch", [projectUrl], differentUrl, undefined, true],
+    ["multiple-push-urls", [projectUrl, differentUrl], projectUrl, undefined, true],
+    ["expected-mismatch", [projectUrl], projectUrl, differentUrl, true],
+    ["authority", [projectUrl], projectUrl, undefined, false],
+    ["aborted", [projectUrl], projectUrl, undefined, true],
+  ] as const)(
+    "records one body-free %s refusal",
+    async (reason, pushUrls, fetchUrl, expected, current) => {
+      const { deps, preparePushCredential } = fixture("https://github.com");
+      const activity = captureActivityLog();
+      const controller = new AbortController();
+      if (reason === "aborted") controller.abort();
+      vi.mocked(readGitPushRemoteUrls).mockResolvedValue(pushUrls);
+      vi.mocked(readGitRemoteUrl).mockResolvedValue(fetchUrl);
+      const prepare = createGitHubPushPreparation(
+        { ...deps, activityLog: activity.sink },
+        {
+          workspace: WORKSPACE,
+          correlationId: "fixture-push-refusal",
+          expectedRemoteUrl: expected,
+          current: () => current,
+        },
+      );
+      await expect(prepare("origin", controller.signal)).resolves.toEqual({ kind: "refused" });
+      expect(preparePushCredential).not.toHaveBeenCalled();
+      const events = activity.events.filter(({ op }) => op === "github.push.preflight");
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        correlationId: "fixture-push-refusal",
+        extra: { bindingOutcome: reason },
+      });
+      expect(JSON.stringify(events)).not.toContain("github.com/team");
+    },
+  );
+
+  it.each([
+    ["https://github.com./team/project.git", "refused"],
+    ["HTTPS://GITHUB.COM/team/project.git", "connected"],
+    ["https://ＧＩＴＨＵＢ．ＣＯＭ/team/project.git", "refused"],
+    ["git@ｇｉｔｈｕｂ。ｃｏｍ:team/project.git", "refused"],
+    ["ssh://git@ssh.github.com:443/team/project.git", "refused"],
+    ["https://github.com.invalid/team/project.git", "unconnected"],
+    ["https://github.com:invalid/team/project.git", "refused"],
+  ])("routes a GitHub host alias or a distinct remote %s", async (remote, kind) => {
+    const { deps, preparePushCredential } = fixture("https://github.com");
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(remote);
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([remote]);
+    await expect(
+      createGitHubPushPreparation(deps, { workspace: WORKSPACE })(
+        "origin",
+        new AbortController().signal,
+      ),
+    ).resolves.toMatchObject({ kind });
+    expect(preparePushCredential).toHaveBeenCalledTimes(kind === "connected" ? 1 : 0);
+  });
+
+  it("keeps a configured Enterprise host protected after its Pod expires", async () => {
+    const webUrl = "https://stale-enterprise.invalid/github";
+    const { deps, preparePushCredential } = fixture(webUrl);
+    const stale = {
+      ...deps,
+      githubPods: {
+        list: (): readonly GitHubPodView[] => [{ ...pod, connectionCurrent: false }],
+        resolve: vi.fn(() => undefined),
+        isCurrent: (): boolean => false,
+      },
+    };
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([`${webUrl}/team/project`]);
+    const activity = captureActivityLog();
+    const prepare = createGitHubPushPreparation(
+      { ...stale, activityLog: activity.sink },
+      { workspace: WORKSPACE, correlationId: "fixture-expired-pod" },
+    );
+    await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
+      kind: "refused",
+      rejection: "github-connection-required",
+    });
+    expect(preparePushCredential).not.toHaveBeenCalled();
+    expect(stale.githubPods.resolve).not.toHaveBeenCalled();
+    const preflights = activity.events.filter(({ op }) => op === "github.push.preflight");
+    expect(preflights).toHaveLength(1);
+    const [event] = preflights;
+    if (event === undefined) throw new Error("fixture expected push preparation evidence");
+    expect(event.correlationId).toBe("fixture-expired-pod");
+    expect(
+      expectActivityLogProof("github.push.preflight.body-free", formatActivityLogProofLine(event)),
+    ).toMatchObject({ bindingOutcome: "no-pod" });
+    expect(JSON.stringify(preflights)).not.toContain(webUrl);
+    expect(JSON.stringify(preflights)).not.toContain("team/project");
+  });
+
+  it("refuses an ambiguous GitHub binding before either connection can mint a credential", async () => {
+    const { deps, preparePushCredential } = fixture("https://github.com");
+    const first = deps.githubPods?.resolve("fixture-owner", pod.id, pod.generation);
+    if (first === undefined) throw new Error("fixture expected a resolved Pod");
+    const second = {
+      ...pod,
+      id: "22222222-2222-4222-8222-222222222222",
+      connection: { ...pod.connection, id: "another-connection" },
+    };
+    const activity = captureActivityLog();
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([projectUrl]);
+    const prepare = createGitHubPushPreparation(
+      {
+        ...deps,
+        activityLog: activity.sink,
+        githubPods: {
+          list: () => [pod, second],
+          resolve: (_owner, id) => ({ ...first, pod: id === pod.id ? pod : second }),
+          isCurrent: () => true,
+        },
+      },
+      { workspace: WORKSPACE, correlationId: "fixture-ambiguous-push" },
+    );
+    await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
+      kind: "refused",
+    });
+    expect(preparePushCredential).not.toHaveBeenCalled();
+    expect(readGitRemoteUrl).not.toHaveBeenCalled();
+    const events = activity.events.filter(({ op }) => op === "github.push.preflight");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      correlationId: "fixture-ambiguous-push",
+      extra: { bindingOutcome: "ambiguous" },
+    });
   });
 });

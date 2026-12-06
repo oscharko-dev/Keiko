@@ -70,6 +70,7 @@ const PUBLISH_REJECTION_LABEL: Readonly<Record<string, MessageKey>> = {
   "fetch-first": "gitClientWindow.sync.rejection.fetchFirst",
   "no-upstream": "gitClientWindow.sync.rejection.noUpstream",
   "auth-failed": "gitClientWindow.sync.rejection.authFailed",
+  "github-connection-required": "gitClientWindow.sync.rejection.githubConnectionRequired",
   "permission-denied": "gitClientWindow.sync.rejection.permissionDenied",
   "protected-ref": "gitClientWindow.sync.rejection.protectedRef",
   "remote-unavailable": "gitClientWindow.sync.rejection.remoteUnavailable",

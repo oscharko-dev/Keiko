@@ -85,6 +85,19 @@ describe("repository delivery of an issue-free branch push", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("shows Knowledge Pods remediation for a refused GitHub branch push", () => {
+    render(
+      <CodingWorkbenchDraftDelivery
+        snapshot={branchPushSnapshot("recovery-required", "github-connection-required")}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Add or verify the GitHub connection in Knowledge Pods before pushing again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("names the remote in both locales", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.draftDelivery.remoteName")).toBe(
       "Remote",

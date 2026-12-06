@@ -65,6 +65,7 @@ const DRAFT_DELIVERY_OPERATION = defineActivityLogOperation({
         "remote-drift",
         "issue-drift",
         "provider-failed",
+        "github-connection-required",
         "ambiguous-remote",
         "approval-invalid",
         "payload-changed",

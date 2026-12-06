@@ -42,6 +42,7 @@ import {
   buildUpstreamRead,
   type GitUpstreamRead,
   classifyGitPublishRejection,
+  fetchMapsTrackingRef,
   GIT_PUBLISH_COMMAND_RULES,
   gitPublishRejectionToErrorCode,
   type GitPublishExecRequest,
@@ -104,7 +105,11 @@ interface GitConnectedPushTarget {
 export type GitConnectedPushPreparation = (
   remoteAlias: string,
   signal: AbortSignal,
-) => Promise<GitConnectedPushTarget | { readonly kind: "unconnected" | "refused" }>;
+) => Promise<
+  | GitConnectedPushTarget
+  | { readonly kind: "unconnected" }
+  | { readonly kind: "refused"; readonly rejection?: "github-connection-required" }
+>;
 
 function executionResult(
   outcome: GitDeliveryExecutionResult["outcome"],
@@ -257,11 +262,14 @@ async function runConnectedOrPinnedPush(
   const { onPreparationFailure: reportPreparationFailure } = deps;
   try {
     const prepared = await prepare(request.remoteAlias, ctx.signal);
-    if (prepared.kind === "refused")
+    if (ctx.signal.aborted) return executionResult("aborted", 0);
+    if (prepared.kind === "refused") {
+      const rejectionReason = prepared.rejection ?? "auth-failed";
       return executionResult("failed", 0, {
-        errorCode: gitPublishRejectionToErrorCode("auth-failed"),
-        rejectionReason: "auth-failed",
+        errorCode: gitPublishRejectionToErrorCode(rejectionReason),
+        rejectionReason,
       });
+    }
     if (prepared.kind !== "connected") return await runPinnedPush(ctx, argv, request, deps);
     return await publishConnectedTarget(ctx, request, deps, prepared);
   } catch (error) {
@@ -402,7 +410,10 @@ async function applyUpstreamTrackingIfRequested(
     return;
   }
   if (current.stdout.trim().length > 0) return;
-  if (privatePush) await prepareLocalTrackingRef(ctx, req);
+  if (privatePush && !(await prepareLocalTrackingRef(ctx, req))) {
+    reportFailure();
+    return;
+  }
   // Reuses `runPush`, this file's ONE governed git invocation (the run-command evidence-wiring pin
   // counts it as the file's single soft-verdict call site): the same sandboxed executor, command
   // rules and termination evidence, and no second call site to justify. Every non-succeeded
@@ -422,21 +433,19 @@ function runTrackingCommand(ctx: RunContext, command: GitUpstreamRead): ReturnTy
 async function prepareLocalTrackingRef(
   ctx: RunContext,
   request: GitPublishExecRequest,
-): Promise<void> {
+): Promise<boolean> {
   const preparation = buildTrackingRefPreparation(request);
-  if (preparation === undefined) return;
+  if (preparation === undefined) return false;
   const mapping = await runTrackingCommand(ctx, preparation.mapping);
-  const refspec = mapping.stdout.trim().replace(/^\+/u, "");
   if (
     mapping.exec.outcome !== "succeeded" ||
-    (refspec !== `refs/heads/*:refs/remotes/${request.remoteAlias}/*` &&
-      refspec !== `refs/heads/${request.remoteBranchName}:${preparation.ref}`)
-  ) {
-    return;
-  }
+    !fetchMapsTrackingRef(mapping.stdout, `refs/heads/${request.remoteBranchName}`, preparation.ref)
+  )
+    return false;
   // An existing ref belongs to the checkout's own fetch activity. An empty old value makes
   // creation atomic, and branch --set-upstream-to independently requires a live tracking ref.
   await runTrackingCommand(ctx, preparation.create);
+  return true;
 }
 
 async function runVerifiedPush(

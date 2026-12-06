@@ -1070,6 +1070,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die akzeptierte Issue-Bindung hat sich geändert. Die Übermittlung muss geprüft werden.",
   "codingWorkbench.draftDelivery.reason.provider-failed":
     "Der Anbieter hat den Vorgang nicht bestätigt. Vor einem erneuten Versuch muss der Zustand auf dem Server geprüft werden.",
+  "codingWorkbench.draftDelivery.reason.github-connection-required":
+    "Fügen Sie vor einem erneuten Push die GitHub-Verbindung unter Wissens-Pods hinzu oder überprüfen Sie sie.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":
     "Das Ergebnis auf dem Server konnte dieser Aufgabe nicht eindeutig zugeordnet werden.",
   "codingWorkbench.draftDelivery.reason.approval-invalid":

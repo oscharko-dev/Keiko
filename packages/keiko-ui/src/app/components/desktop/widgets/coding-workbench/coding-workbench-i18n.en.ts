@@ -1033,6 +1033,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The accepted issue binding changed. Delivery needs review.",
   "codingWorkbench.draftDelivery.reason.provider-failed":
     "The provider did not confirm the operation. Check remote state before retrying.",
+  "codingWorkbench.draftDelivery.reason.github-connection-required":
+    "Add or verify the GitHub connection in Knowledge Pods before pushing again.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":
     "The remote result could not be matched unambiguously to this task.",
   "codingWorkbench.draftDelivery.reason.approval-invalid":

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { githubWorkspaceRepository } from "./workspaceRemote.js";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import { classifyWorkspaceRemoteHost, githubWorkspaceRepository } from "./workspaceRemote.js";
 
 describe("githubWorkspaceRepository", () => {
   it.each([
@@ -36,5 +37,41 @@ describe("githubWorkspaceRepository", () => {
         "https://forge.example/github",
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("classification before generic Git fallback", () => {
+  it.each([
+    "https://ghe_internal.example/github/Team/Project.git",
+    "git@ghe_internal.example:github/Team/Project.git",
+  ])("matches Enterprise underscore hosts accepted by the connection owner over %s", (remote) => {
+    const connection = githubConnectionEndpoints("https://ghe_internal.example/github");
+    if (connection === undefined) throw new Error("fixture expected a canonical Enterprise host");
+    expect(classifyWorkspaceRemoteHost(remote)).toEqual({
+      kind: "host",
+      hostname: "ghe_internal.example",
+    });
+    expect(githubWorkspaceRepository(remote, connection.webUrl)).toBe("Team/Project");
+  });
+  it.each(["/local/repo", "../local-repo", "C:\\path\\repo", "file:///local/repo"])(
+    "keeps local Git transport for %s",
+    (remote) => {
+      expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "local" });
+    },
+  );
+
+  it("keeps IPv6 SCP remotes on the established SSH transport", () => {
+    expect(classifyWorkspaceRemoteHost("git@[::1]:team/project.git")).toEqual({
+      kind: "host",
+      hostname: "[::1]",
+    });
+  });
+
+  it.each([
+    "https://github.com:invalid/team/project",
+    "https://[broken]/team/project",
+    "unknown::https://github.com/team/project",
+  ])("refuses to infer a non-GitHub host for %s", (remote) => {
+    expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "unrecognized" });
   });
 });

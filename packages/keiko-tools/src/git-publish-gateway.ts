@@ -112,6 +112,7 @@ export type GitPublishRejectionReason =
   | "fetch-first"
   | "no-upstream"
   | "auth-failed"
+  | "github-connection-required"
   | "permission-denied"
   | "protected-ref"
   | "remote-unavailable"
@@ -122,6 +123,7 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "fetch-first",
   "no-upstream",
   "auth-failed",
+  "github-connection-required",
   "permission-denied",
   "protected-ref",
   "remote-unavailable",
@@ -221,6 +223,7 @@ const REJECTION_ERROR_CODE: Readonly<
   "fetch-first": "precondition-failed",
   "no-upstream": "precondition-failed",
   "auth-failed": "provider-rejected",
+  "github-connection-required": "precondition-failed",
   "permission-denied": "provider-rejected",
   "protected-ref": "provider-rejected",
   "remote-unavailable": "network-failure",
@@ -240,6 +243,7 @@ const REJECTION_DISPOSITION: Readonly<
   "fetch-first": "user-fixable",
   "no-upstream": "user-fixable",
   "auth-failed": "user-fixable",
+  "github-connection-required": "user-fixable",
   "permission-denied": "user-fixable",
   "protected-ref": "user-fixable",
   "remote-unavailable": "retryable",
@@ -255,6 +259,7 @@ const REJECTION_ACTION_HINT: Readonly<
   "fetch-first": "resolve-conflicts",
   "no-upstream": "configure-upstream",
   "auth-failed": undefined,
+  "github-connection-required": undefined,
   "permission-denied": undefined,
   "protected-ref": "adjust-policy-target",
   "remote-unavailable": "retry",
@@ -491,7 +496,7 @@ export function buildTrackingRefPreparation(request: GitPublishExecRequest):
   return {
     ref,
     mapping: {
-      argv: ["config", "--get-all", `remote.${remoteAlias}.fetch`],
+      argv: ["config", "--null", "--get-all", `remote.${remoteAlias}.fetch`],
       commandRules: GIT_UPSTREAM_READ_COMMAND_RULES,
     },
     create: {
@@ -499,6 +504,57 @@ export function buildTrackingRefPreparation(request: GitPublishExecRequest):
       commandRules: TRACKING_REF_CREATE_RULES,
     },
   };
+}
+
+interface FetchRefspecMapping {
+  readonly source: string;
+  readonly destination: string;
+}
+
+function parseFetchRefspecMapping(value: string): FetchRefspecMapping | undefined {
+  const [source, destination, extra] = value.replace(/^\+/u, "").split(":");
+  if (!source || !destination || extra !== undefined) return undefined;
+  if (source.includes("*") !== destination.includes("*")) return undefined;
+  return { source, destination };
+}
+
+function matchingRefspecSegment(pattern: string, ref: string): string | undefined {
+  const wildcard = pattern.indexOf("*");
+  if (wildcard < 0) return pattern === ref ? "" : undefined;
+  if (pattern.lastIndexOf("*") !== wildcard) return undefined;
+  const prefix = pattern.slice(0, wildcard);
+  const suffix = pattern.slice(wildcard + 1);
+  if (ref.length < prefix.length + suffix.length) return undefined;
+  if (!ref.startsWith(prefix) || !ref.endsWith(suffix)) return undefined;
+  return ref.slice(prefix.length, ref.length - suffix.length);
+}
+
+function mappedFetchRef(pattern: string, destination: string, ref: string): string | undefined {
+  const segment = matchingRefspecSegment(pattern, ref);
+  return segment === undefined ? undefined : destination.replace("*", () => segment);
+}
+
+/** Git chooses the first forward mapping for the upstream and applies exclusions to the source. */
+export function fetchMapsTrackingRef(listing: string, source: string, tracking: string): boolean {
+  const specs = listing.split("\0");
+  if (specs.pop() !== "") return false;
+  if (
+    specs.some(
+      (spec) => spec.startsWith("^") && matchingRefspecSegment(spec.slice(1), source) !== undefined,
+    )
+  )
+    return false;
+  const mappings = specs.flatMap((spec) => parseFetchRefspecMapping(spec) ?? []);
+  const firstDestination = mappings
+    .map((mapping) => mappedFetchRef(mapping.source, mapping.destination, source))
+    .find((destination) => destination !== undefined);
+  return (
+    firstDestination === tracking &&
+    mappings.every((mapping) => {
+      const reverse = mappedFetchRef(mapping.destination, mapping.source, tracking);
+      return reverse === undefined || reverse === source;
+    })
+  );
 }
 
 // ─── Lifecycle orchestration ─────────────────────────────────────────────────────────────────
