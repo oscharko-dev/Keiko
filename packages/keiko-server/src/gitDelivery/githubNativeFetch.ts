@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -85,13 +85,31 @@ const CONFIGURATION_UNAVAILABLE: GitProcessResult = {
   truncated: false,
 };
 
-function importArgs(privateRemote: string, directory: string, plan: FetchRefspecs): string[] {
+async function pullBranchConfig(
+  branch: string | undefined,
+  privateRemote: string,
+  directory: string,
+): Promise<readonly string[]> {
+  if (branch === undefined) return [];
+  // The admitted branch name can contain "=". Git's -c parser would split the key at that sign.
+  const path = join(directory, "keiko-import.config");
+  await writeFile(path, `[branch "${branch}"]\n\tremote = ${privateRemote}\n`, {
+    flag: "wx",
+    mode: 0o600,
+  });
+  return ["-c", `include.path=${path}`];
+}
+
+async function importArgs(
+  privateRemote: string,
+  directory: string,
+  plan: FetchRefspecs,
+): Promise<readonly string[]> {
   // Git 2.39 keeps the first URL of a named remote even with a later command-line override.
   // A fresh name has just the isolated local URL, and the original tracking refspecs still apply.
   const privateUrl = pathToFileURL(directory).href.replaceAll("=", "%3D");
   const remoteKey = `remote.${privateRemote}`;
-  const branchConfig =
-    plan.branch === undefined ? [] : ["-c", `branch.${plan.branch}.remote=${privateRemote}`];
+  const branchConfig = await pullBranchConfig(plan.branch, privateRemote, directory);
   const command = plan.branch === undefined ? ["fetch"] : ["pull", "--ff-only", "--no-edit"];
   return [
     ...GIT_BASE_ARGS,
@@ -187,10 +205,11 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
       if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
       const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
       if (JSON.stringify(current) !== JSON.stringify(plan)) return cancelled();
+      const localArgs = await importArgs(privateRemote, directory, plan);
       if (!(await options.importIsCurrent())) return cancelled();
       const timeoutMs = timeRemaining(invocation.timeoutMs, started);
       if (timeoutMs === 0) return timedOut();
-      return await importFetched(importArgs(privateRemote, directory, plan), {
+      return await importFetched(localArgs, {
         ...invocation,
         timeoutMs,
         beforeNetworkDispatch: options.fetchIsCurrent,

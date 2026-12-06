@@ -219,6 +219,7 @@ async function push(source, destination, grant, network) {
 async function nativeSync({ root, repository, destination, events, network }) {
   const { checkout, bare, source } = repository;
   nativeGit(root, "clone", "--no-hardlinks", bare, checkout);
+  nativeGit(checkout, "branch", "--move", "feature/client=work");
   const before = nativeGit(checkout, "rev-parse", "HEAD");
   nativeGit(checkout, "remote", "set-url", "origin", destination.href);
   nativeGit(checkout, "config", "--add", "remote.origin.fetch", "+refs/notes/*:refs/notes/*");
@@ -252,6 +253,8 @@ async function nativeSync({ root, repository, destination, events, network }) {
   expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(before);
   expect((await sync(["pull", "--ff-only", "--no-edit"])).exitCode).toBe(0);
   expect(nativeGit(checkout, "rev-parse", "HEAD")).toBe(expected);
+  expect(nativeGit(checkout, "symbolic-ref", "--short", "HEAD")).toBe("feature/client=work");
+  expect(nativeGit(checkout, "rev-parse", "--abbrev-ref", "@{upstream}")).toBe("origin/main");
   expect(nativeGit(checkout, "rev-parse", "refs/tags/follow-on-pull")).toBe(expected);
   nativeGit(checkout, "config", "remote.origin.prune", "true");
   nativeGit(checkout, "config", "remote.origin.pruneTags", "true");
