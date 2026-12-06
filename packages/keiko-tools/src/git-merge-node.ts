@@ -79,6 +79,7 @@ import { type CommandResult, type SandboxPolicy } from "./types.js";
 
 export interface NodeGitMergeAdapterDeps {
   readonly workspace: WorkspaceInfo;
+  readonly provider?: GitMergeProvider | undefined;
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   readonly now?: (() => number) | undefined;
   readonly spawn?: SpawnFn | undefined;
@@ -105,10 +106,43 @@ function executionResult(
   return { ...gitDeliveryExecutionResult(outcome, durationMs), ...extra };
 }
 
-type RunContext = GitDeliveryCommandContext;
+interface RepositoryTarget {
+  readonly ownerAndRepo: string;
+}
+
+export type GitMergeProviderCall =
+  | { readonly kind: "merge-settings"; readonly target: RepositoryTarget }
+  | {
+      readonly kind: "merge-pull-facts" | "merge-review-facts";
+      readonly target: GitMergeReadinessRequest;
+    }
+  | {
+      readonly kind: "merge-protection" | "merge-branch-facts";
+      readonly target: GitBranchProtectionRequest;
+    }
+  | {
+      readonly kind: "merge-check-facts";
+      readonly target: RepositoryTarget & { readonly head: string };
+    }
+  | { readonly kind: "merge"; readonly target: GitMergeExecRequest }
+  | { readonly kind: "delete-branch"; readonly target: GitMergeExecRequest };
+
+export type GitMergeProvider = (
+  call: GitMergeProviderCall,
+  signal: AbortSignal,
+) => Promise<CommandResult>;
+
+type RunContext = GitDeliveryCommandContext & {
+  readonly provider: GitMergeProvider | undefined;
+  readonly testSpawn: boolean;
+};
 
 function buildRunContext(deps: NodeGitMergeAdapterDeps): RunContext {
-  return gitDeliveryCommandContext(deps, GIT_MERGE_COMMAND_RULES, nodeSpawnFn);
+  return {
+    ...gitDeliveryCommandContext(deps, GIT_MERGE_COMMAND_RULES, nodeSpawnFn),
+    provider: deps.provider,
+    testSpawn: deps.spawn !== undefined,
+  };
 }
 
 function rejectionFromExit(result: CommandResult): GitMergeExecResult {
@@ -133,6 +167,22 @@ async function runGh(ctx: RunContext, argv: readonly string[]): Promise<CommandR
   } catch (error) {
     return error instanceof Error ? error : new Error("gh invocation failed");
   }
+}
+
+function failureAsError(ctx: RunContext, error: unknown): Error {
+  if (ctx.signal.aborted) return new CommandCancelledError("GitHub merge cancelled");
+  return error instanceof Error ? error : new Error("GitHub merge request failed");
+}
+
+async function runMergeProvider(
+  ctx: RunContext,
+  call: GitMergeProviderCall,
+  argv: readonly string[],
+): Promise<CommandResult | Error> {
+  if (ctx.provider === undefined) {
+    return ctx.testSpawn ? runGh(ctx, argv) : new Error("GitHub merge connector is required");
+  }
+  return ctx.provider(call, ctx.signal).catch((error: unknown) => failureAsError(ctx, error));
 }
 
 // ─── Readiness read (PR facts + repo merge config + optional head check status) ───────────────────────
@@ -374,7 +424,11 @@ async function readHeadChecks(
   } catch {
     return undefined;
   }
-  const result = await runGh(gitRemoteReadContext(ctx), argv);
+  const result = await runMergeProvider(
+    gitRemoteReadContext(ctx),
+    { kind: "merge-check-facts", target: { ownerAndRepo, head: headSha } },
+    argv,
+  );
   if (result instanceof Error || gitRemoteReadWasRedacted(result) || result.exitCode !== 0) {
     return undefined;
   }
@@ -424,7 +478,11 @@ async function readReceivedApprovalCount(
   } catch {
     return undefined;
   }
-  const result = await runGh(gitRemoteReadContext(ctx), argv);
+  const result = await runMergeProvider(
+    gitRemoteReadContext(ctx),
+    { kind: "merge-review-facts", target: req },
+    argv,
+  );
   if (
     result instanceof Error ||
     gitRemoteReadWasRedacted(result) ||
@@ -545,7 +603,11 @@ async function readBranchProtection(
   } catch {
     return { outcome: "error" };
   }
-  const result = await runGh(gitRemoteReadContext(ctx), argv);
+  const result = await runMergeProvider(
+    gitRemoteReadContext(ctx),
+    { kind: "merge-protection", target: req },
+    argv,
+  );
   if (result instanceof Error) return { outcome: "error" };
   if (gitRemoteReadWasRedacted(result)) return { outcome: "error" };
   if (result.truncated || result.timedOut) return { outcome: "unknown" };
@@ -561,7 +623,11 @@ async function confirmUnprotectedBranch(
 ): Promise<BranchProtectionRead> {
   const outcome = await confirmUnprotectedBranchOnNotFound({
     fetchBranch: async () => {
-      const result = await runGh(gitRemoteReadContext(ctx), buildBranchMetadataArgv(req));
+      const result = await runMergeProvider(
+        gitRemoteReadContext(ctx),
+        { kind: "merge-branch-facts", target: req },
+        buildBranchMetadataArgv(req),
+      );
       if (
         result instanceof Error ||
         gitRemoteReadWasRedacted(result) ||
@@ -607,7 +673,11 @@ async function readPrObject(
   } catch {
     return undefined;
   }
-  const prResult = await runGh(gitRemoteReadContext(ctx), prArgv);
+  const prResult = await runMergeProvider(
+    gitRemoteReadContext(ctx),
+    { kind: "merge-pull-facts", target: req },
+    prArgv,
+  );
   if (prResult instanceof Error || gitRemoteReadWasRedacted(prResult) || prResult.exitCode !== 0)
     return undefined;
   return parseJsonObject(prResult.stdout);
@@ -625,7 +695,11 @@ async function readCapableStrategies(
   } catch {
     return [];
   }
-  const cfgResult = await runGh(gitRemoteReadContext(ctx), cfgArgv);
+  const cfgResult = await runMergeProvider(
+    gitRemoteReadContext(ctx),
+    { kind: "merge-settings", target: req },
+    cfgArgv,
+  );
   if (cfgResult instanceof Error || gitRemoteReadWasRedacted(cfgResult) || cfgResult.exitCode !== 0)
     return [];
   const cfgObj = parseJsonObject(cfgResult.stdout);
@@ -735,7 +809,7 @@ async function deleteMergedBranch(ctx: RunContext, req: GitMergeExecRequest): Pr
   } catch {
     return false;
   }
-  const result = await runGh(ctx, argv);
+  const result = await runMergeProvider(ctx, { kind: "delete-branch", target: req }, argv);
   return !(result instanceof Error) && result.exitCode === 0;
 }
 
@@ -749,7 +823,7 @@ async function mergePullRequest(
   } catch {
     return executionResult("failed", 0, { errorCode: "internal-error" });
   }
-  const result = await runGh(ctx, argv);
+  const result = await runMergeProvider(ctx, { kind: "merge", target: req }, argv);
   if (result instanceof Error) {
     return failureFromThrow(result, 0);
   }

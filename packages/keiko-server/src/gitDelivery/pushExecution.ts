@@ -42,16 +42,13 @@ import type {
   GitDeliverySignatureRequirement,
 } from "./branchProtectionPreflight.js";
 import {
-  gitDeliveryKernelPolicy,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
   logGitDeliveryUpstreamTrackingFailed,
-  recordRemoteGitDeliveryLifecycle,
-  readRemoteWorktreeSnapshot,
+  executeRemoteDelivery,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
-import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
 
@@ -187,7 +184,7 @@ function pushInputsOf(command: GitPushCommand): GitDeliveryPushInputs {
  * HTTP body. Evidence is appended best-effort BEFORE the caller responds, for allowed AND blocked
  * attempts.
  */
-export async function executeGovernedPublish(
+export function executeGovernedPublish(
   command: GitPushCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
@@ -196,31 +193,22 @@ export async function executeGovernedPublish(
   seams: GitDeliveryPublishSeams,
   correlationId: string | undefined,
 ): Promise<GitPublishLifecycleResult> {
-  const now = seams.now ?? Date.now;
-  const activityLog = seams.activityLog ?? processServerLogSink();
-  const snapshot = await readRemoteWorktreeSnapshot(workspace, seams, now, correlationId, "push");
-  const adapter = authorityGuardedPublishAdapter(
-    publishAdapterFor(workspace, deps, seams, now, correlationId),
-    seams.beforeRemoteDispatch,
-    activityLog,
-    correlationId,
-  );
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
-  const result = await runGitPublish(
-    { command, approval },
-    {
-      adapter,
-      snapshot,
-      ...gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
-    },
-  );
-  return recordRemoteGitDeliveryLifecycle(
+  return executeRemoteDelivery(
+    workspace,
     deps,
-    result,
-    snapshot,
-    workspace.root,
     seams,
     correlationId,
+    command,
+    KEIKO_DEFAULT_PUBLISH_POLICY_PACK,
+    ({ snapshot, policy, activityLog }): Promise<GitPublishLifecycleResult> => {
+      const adapter = authorityGuardedPublishAdapter(
+        publishAdapterFor(workspace, deps, seams, policy.now, correlationId),
+        seams.beforeRemoteDispatch,
+        activityLog,
+        correlationId,
+      );
+      return runGitPublish({ command, approval }, { adapter, snapshot, ...policy });
+    },
   );
 }
 

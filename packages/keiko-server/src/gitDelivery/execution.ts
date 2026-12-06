@@ -71,6 +71,7 @@ import {
   type GitDeliveryBranchProtectionReader,
   type GitDeliverySignatureRequirement,
 } from "./branchProtectionPreflight.js";
+import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 import { recordGitDeliveryMutationEvidence } from "./mutationEvidenceLedger.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import {
@@ -450,7 +451,8 @@ export function resolveProjectWorkspace(
 export type GitDeliveryMutationDeps = Pick<
   UiHandlerDeps,
   "evidenceStore" | "redactor" | "managedTaskWorkspaceRoot" | "workspaceProvisioning"
->;
+> &
+  GitHubDeliveryTransportDeps;
 
 /** A Git delivery request refused because the admitted workspace root no longer re-proves. */
 export class GitDeliveryRootAuthorityRevokedError extends Error {
@@ -854,22 +856,29 @@ export function readWorktreeSnapshotFor(
   });
 }
 
-export async function readRemoteWorktreeSnapshot(
+async function prepareRemoteDelivery(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
-  now: () => number,
   correlationId: string | undefined,
-  actionKind: GitDeliveryActionKind,
-): Promise<GitWorktreeSnapshot> {
+  command: { readonly kind: GitDeliveryActionKind },
+  defaultPack: GitDeliveryRepoPolicyPack,
+): Promise<{
+  readonly snapshot: GitWorktreeSnapshot;
+  readonly activityLog: ServerLogSink;
+  readonly policy: ReturnType<typeof gitDeliveryKernelPolicy>;
+}> {
+  const now = seams.now ?? Date.now;
+  const activityLog = seams.activityLog ?? processServerLogSink();
+  const packs = seams.policyPacks ?? defaultMintableRepoPack(defaultPack);
   try {
-    return await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
+    const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
+    return {
+      snapshot,
+      activityLog,
+      policy: gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
+    };
   } catch (error) {
-    logGitDeliveryPreconditionFailure(
-      seams.activityLog ?? processServerLogSink(),
-      actionKind,
-      error,
-      correlationId,
-    );
+    logGitDeliveryPreconditionFailure(activityLog, command.kind, error, correlationId);
     throw error;
   }
 }
@@ -930,6 +939,22 @@ export function readStagedConflictMarkerFileCountFor(
 
 function preferredRemoteAlias(remoteAliases: readonly string[]): string | undefined {
   return remoteAliases.includes("origin") ? "origin" : remoteAliases[0];
+}
+
+export function withGitHubBranchProtection(
+  deps: GitHubDeliveryTransportDeps,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+  current?: () => boolean,
+): GitDeliveryExecutionSeams {
+  if (seams.branchProtectionReader !== undefined) return seams;
+  return {
+    ...seams,
+    branchProtectionReader: createTrustedGitDeliveryBranchProtectionReader(
+      gitDeliveryTerminationHandler(seams, correlationId),
+      { deps, correlationId, current },
+    ),
+  };
 }
 
 /**
@@ -1086,7 +1111,7 @@ export function defaultGitDeliveryActionId(command: unknown, nowMs: number): str
   return `gde-action-${sha256Hex(fingerprintInput).slice(0, 24)}`;
 }
 
-export function gitDeliveryKernelPolicy(
+function gitDeliveryKernelPolicy(
   packs: GitDeliveryTrustedPolicyPacks,
   command: unknown,
   now: () => number,
@@ -1218,7 +1243,7 @@ export function recordGitDeliveryLifecycle(
 }
 
 /** Record the exact governed outcome even when a continuity check stopped remote dispatch. */
-export function recordRemoteGitDeliveryLifecycle<
+function recordRemoteGitDeliveryLifecycle<
   Result extends {
     readonly lifecycle: GitMutationLifecycleResult;
     readonly failure?: GitDeliveryFailureDetail | undefined;
@@ -1247,6 +1272,39 @@ export function recordRemoteGitDeliveryLifecycle<
     failureDetail: result.failure,
   });
   return result;
+}
+
+/** Reuse the checked worktree snapshot, policy and terminal evidence across remote gateways. */
+export async function executeRemoteDelivery<
+  Result extends {
+    readonly lifecycle: GitMutationLifecycleResult;
+    readonly failure?: GitDeliveryFailureDetail | undefined;
+  },
+>(
+  workspace: WorkspaceInfo,
+  deps: GitDeliveryLifecycleRecordInput["deps"],
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+  command: { readonly kind: GitDeliveryActionKind },
+  defaultPack: GitDeliveryRepoPolicyPack,
+  run: (prepared: Awaited<ReturnType<typeof prepareRemoteDelivery>>) => Promise<Result>,
+): Promise<Result> {
+  const prepared = await prepareRemoteDelivery(
+    workspace,
+    seams,
+    correlationId,
+    command,
+    defaultPack,
+  );
+  const result = await run(prepared);
+  return recordRemoteGitDeliveryLifecycle(
+    deps,
+    result,
+    prepared.snapshot,
+    workspace.root,
+    seams,
+    correlationId,
+  );
 }
 
 interface GovernedMutationKernelInput {
@@ -1399,10 +1457,14 @@ async function executeScopedMutation(
     command.kind,
     correlationId,
   );
+  const adapterSeams =
+    command.kind === "commit"
+      ? withGitHubBranchProtection(deps, seams, correlationId, root.stillAuthorized)
+      : seams;
   const result = await runGovernedMutationKernel({
     command,
     approval,
-    adapter: guardedAdapterFor(workspace, seams, now, correlationId, snapshot, root),
+    adapter: guardedAdapterFor(workspace, adapterSeams, now, correlationId, snapshot, root),
     snapshot,
     seams,
     now,

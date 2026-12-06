@@ -8,6 +8,9 @@ import {
   readNodeGitBranchProtection,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { githubWorkspaceRepository } from "../github/workspaceRemote.js";
+import { bindGitHubWorkspaceRemote } from "../github/workspaceBinding.js";
+import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
+import { createGitHubMergeProvider } from "./githubMergeProvider.js";
 
 export type GitDeliverySignatureRequirement = "required" | "not-required" | "unavailable";
 
@@ -29,34 +32,49 @@ export function githubOwnerAndRepoFromRemoteUrl(remoteUrl: string): string | und
   return githubWorkspaceRepository(remoteIdentity, "https://github.com");
 }
 
-// Builds the branch-protection reader with the caller's own runCommand termination-evidence
-// callback wired into BOTH git subprocesses it may run (`git remote get-url` via readGitRemoteUrl,
-// then `gh api` via readNodeGitBranchProtection) — the same evidence port every other default git
-// reader/adapter across gitDelivery composes through (see execution.ts's
-// gitDeliveryTerminationHandler). Without an onTerminated, a timed-out or output-capped read here
-// is a git/gh subprocess whose termination never reaches the activity log at all: this was the
-// ONLY default reader in the area that dropped the callback entirely rather than merely
-// downgrading its correlationId. Every caller is request-scoped and passes
-// `gitDeliveryTerminationHandler(seams, correlationId)`; the factory's parameter stays optional only
-// so a test can assert the no-callback shape, which is what the `terminationDeps` spread below
-// encodes (PR #3355 review, P3: a zero-arg `readTrustedGitDeliveryBranchProtection` const used to
-// sit here as a "backward compatible" default, but the only usage it was compatible WITH was
-// created by this same PR — §6 prefers deletion, so it is gone and its test folded onto the
-// factory).
+interface BranchProtectionConnector {
+  readonly deps: GitHubDeliveryTransportDeps;
+  readonly correlationId?: string | undefined;
+  readonly current?: (() => boolean) | undefined;
+}
+
+function providerRepository(
+  remoteUrl: string,
+  connector: BranchProtectionConnector | undefined,
+): string | undefined {
+  if (connector === undefined) return githubOwnerAndRepoFromRemoteUrl(remoteUrl);
+  const binding = bindGitHubWorkspaceRemote(connector.deps, remoteUrl);
+  return binding === undefined
+    ? undefined
+    : `${binding.repository.owner}/${binding.repository.name}`;
+}
+
+/** Reuse the trusted protection classifier with the selected workspace remote and log port. */
 export function createTrustedGitDeliveryBranchProtectionReader(
   onTerminated?: (evidence: CommandTerminationEvidence) => void,
+  connector?: BranchProtectionConnector,
 ): GitDeliveryBranchProtectionReader {
   const terminationDeps = onTerminated !== undefined ? { onTerminated } : {};
   return async (workspace, remoteAlias, branchName) => {
     try {
+      const processEnv = connector?.deps.env ?? process.env;
       const remoteUrl = await readGitRemoteUrl(
-        { workspace, processEnv: process.env, ...terminationDeps },
+        { workspace, processEnv, ...terminationDeps },
         remoteAlias,
       );
-      const ownerAndRepo = githubOwnerAndRepoFromRemoteUrl(remoteUrl);
+      const ownerAndRepo = providerRepository(remoteUrl, connector);
       if (ownerAndRepo === undefined) return { outcome: "unavailable" };
+      const provider =
+        connector === undefined
+          ? undefined
+          : createGitHubMergeProvider(connector.deps, {
+              workspace,
+              remoteAlias,
+              ...connector,
+              onTerminated,
+            });
       return await readNodeGitBranchProtection(
-        { workspace, processEnv: process.env, ...terminationDeps },
+        { workspace, processEnv, ...terminationDeps, provider },
         { ownerAndRepo, baseBranchName: branchName },
       );
     } catch {

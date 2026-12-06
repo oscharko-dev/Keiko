@@ -19,7 +19,7 @@
 //       end user to attribute the mint to beyond the one human at the keyboard.
 //   * POST /api/git-delivery/merge/execute  — Governed. Drives the #478 merge gateway end-to-end through
 //       executeGovernedMerge (preflight + policy + final-approval + the readiness gate + the dedicated
-//       `gh api` merge adapter) and appends content-free evidence for the allowed AND blocked outcome
+//       GitHub connector) and appends content-free evidence for the allowed AND blocked outcome
 //       alike. Returns the typed provider-rejection reason + reused recovery hint and the merged /
 //       branch-deleted flags.
 //
@@ -240,6 +240,7 @@ export const createHandleMergePreview = (
       seams,
       now,
       correlationId,
+      deps,
     );
     return {
       status: 200,

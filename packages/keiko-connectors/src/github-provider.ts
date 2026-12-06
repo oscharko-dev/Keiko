@@ -27,6 +27,11 @@ export {
   type GitHubReviewWriteRequest,
 } from "./github-provider/requests.js";
 export {
+  githubDeliveryMergeReadRequest,
+  projectGitHubDeliveryMergeRead,
+  type GitHubDeliveryMergeRead,
+} from "./github-provider/deliveryMergeWire.js";
+export {
   GITHUB_REVIEW_TEMPLATES,
   type GitHubTemplateSourceOptions,
 } from "./github-provider/reviewTemplateTool.js";

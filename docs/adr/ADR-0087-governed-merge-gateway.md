@@ -90,9 +90,22 @@ We will introduce a new contracts leaf, a dedicated merge gateway and Node execu
 
 The local kernel, the local adapter, the publish gateway, and the PR gateway are **unchanged**.
 
-### D2 — Transport is `gh api` subprocess with a dedicated merge endpoint allowlist; token never handled by Keiko
+### D2 — Workspace-bound GitHub connector transport (#4614)
 
-`packages/keiko-tools/src/git-merge-node.ts` (Node executor) implements `GitMergeAdapter`. It shells `gh api` through the existing no-shell spawn boundary (`runCommand`, `exec.ts`) with `GIT_MERGE_COMMAND_RULES`. `readMergeReadiness` runs `gh api /repos/{o}/{r}/pulls/{n}` (and, when the PR is not cleanly mergeable, a second bounded read of the head commit's combined status) and maps the GitHub `mergeable_state` / `merged` / `draft` / review and check facts to the neutral `GitDeliveryPullRequestState` + `GitDeliveryChecksState`. `mergePullRequest` runs the merge PUT, classifies a non-OK status via `classifyGitMergeRejection`, and — only on merge success with `deleteBranchAfterMerge` — performs a guarded, non-fatal `DELETE` of the head ref. `gh` reads its own token from its keyring or `GH_TOKEN`/`GITHUB_TOKEN`; Keiko never reads the token. Raw stdout/stderr are secret-redacted and never leave the executor.
+`packages/keiko-tools/src/git-merge-node.ts` implements `GitMergeAdapter`. Git Delivery binds
+each request to the active GitHub connection and immutable repository ID verified from the
+workspace remote. The shared provider builds typed read requests for pull facts, repository merge
+strategies, reviews, head checks and branch protection. The existing gateway maps their bounded
+projections to the provider-neutral readiness and rejection vocabulary. An opaque protection
+404 requires an independent branch metadata read with `protected: false`.
+
+A person confirms the exact merge in every autonomy mode. The adapter dispatches the connector's
+typed merge write with the head SHA checked by the gateway. A separate native pull request read
+confirms the merged result at that head. If the person also approved deleting the head branch,
+the adapter verifies that the observed merge used that same branch in the workspace repository
+before dispatching the non-fatal deletion. The connector holds credential custody under
+ADR-0128 D2 and logs body-free operation outcomes. ADR-0135 continues to govern integration
+into Keiko's protected development branch.
 
 ### D3 — Neutral merge-readiness model and blocker taxonomy in the contracts leaf
 

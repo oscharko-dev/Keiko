@@ -45,17 +45,13 @@ import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
-import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import {
-  gitDeliveryKernelPolicy,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
-  recordRemoteGitDeliveryLifecycle,
-  readRemoteWorktreeSnapshot,
+  executeRemoteDelivery,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
-import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
 
 // Default trusted PR policy: PERMIT `pr-create` / `pr-update` whose BASE is a legitimate integration
@@ -173,7 +169,7 @@ function prAdapterFor(
  * execute) → evidence. Returns the gateway lifecycle result; the caller projects it into a content-free
  * HTTP body. Evidence is appended best-effort BEFORE the caller responds, for allowed AND blocked alike.
  */
-export async function executeGovernedPullRequest(
+export function executeGovernedPullRequest(
   command: GitPullRequestCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
@@ -182,37 +178,22 @@ export async function executeGovernedPullRequest(
   seams: GitDeliveryPullRequestSeams,
   correlationId?: string,
 ): Promise<GitPullRequestLifecycleResult> {
-  const now = seams.now ?? Date.now;
-  const activityLog = seams.activityLog ?? processServerLogSink();
-  const snapshot = await readRemoteWorktreeSnapshot(
+  return executeRemoteDelivery(
     workspace,
-    seams,
-    now,
-    correlationId,
-    command.kind,
-  );
-  const adapter = authorityGuardedPrAdapter(
-    prAdapterFor(workspace, deps, seams, now, correlationId),
-    seams.beforeRemoteDispatch,
-    activityLog,
-    correlationId,
-  );
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PR_POLICY_PACK);
-  const result = await runGitPullRequest(
-    { command, approval },
-    {
-      adapter,
-      snapshot,
-      ...gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
-    },
-  );
-  return recordRemoteGitDeliveryLifecycle(
     deps,
-    result,
-    snapshot,
-    workspace.root,
     seams,
     correlationId,
+    command,
+    KEIKO_DEFAULT_PR_POLICY_PACK,
+    ({ snapshot, policy, activityLog }): Promise<GitPullRequestLifecycleResult> => {
+      const adapter = authorityGuardedPrAdapter(
+        prAdapterFor(workspace, deps, seams, policy.now, correlationId),
+        seams.beforeRemoteDispatch,
+        activityLog,
+        correlationId,
+      );
+      return runGitPullRequest({ command, approval }, { adapter, snapshot, ...policy });
+    },
   );
 }
 

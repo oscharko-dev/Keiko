@@ -2050,6 +2050,8 @@ export {
   createNodeGitMergeAdapter,
   createNodeGitCiReader,
   createNodeGitJourneyReader,
+  type GitMergeProvider,
+  type GitMergeProviderCall,
   type NodeGitCiReaderDeps,
   readNodeGitBranchProtection,
   type GitBranchProtectionReadResult,

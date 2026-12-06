@@ -3,11 +3,10 @@
 // The merge preview + execute routes share ONE path: resolve and authorize the project workspace, read
 // the provider's content-free merge-readiness facts, and (for execute) drive the #478 merge gateway
 // `runGitMerge` (the SEPARATE merge-orchestration authority — preflight + policy + final-approval gates +
-// the readiness gate, executing through a narrow `gh api` adapter with a dedicated merge-only allowlist)
+// the readiness gate and the workspace-bound GitHub connector)
 // and append a content-free evidence record through the #474 ledger for EVERY terminal outcome (allowed
 // and blocked alike — AC4). No second orchestrator, no generic shell, no widening of the local mutation,
-// publish, or PR allowlists. The Node `gh api` effect is injected via seams so route tests run
-// deterministically against a fake.
+// publish, or PR permissions. The provider seam supports deterministic regression tests.
 
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
@@ -51,7 +50,6 @@ import { describeError } from "../diagnostics-log.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
-import { defaultMintableRepoPack } from "./policyPackMintability.js";
 
 const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -97,16 +95,16 @@ const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 import {
-  gitDeliveryKernelPolicy,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
-  recordRemoteGitDeliveryLifecycle,
-  readRemoteWorktreeSnapshot,
+  executeRemoteDelivery,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
+import { createGitHubMergeProvider } from "./githubMergeProvider.js";
+import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 
 // Default trusted merge policy: merge is APPROVAL-GATED — the explicit final, high-risk confirmation a
 // merge requires (AC1). No approval token ⇒ approval-required; every other action kind is fail-closed via
@@ -164,6 +162,7 @@ function mergeAdapterFor(
   seams: GitDeliveryMergeSeams,
   now: () => number,
   correlationId: string | undefined,
+  deps: GitHubDeliveryTransportDeps | undefined,
 ): GitMergeAdapter {
   if (seams.mergeAdapterFactory !== undefined) return seams.mergeAdapterFactory(workspace);
   return createNodeGitMergeAdapter({
@@ -171,6 +170,14 @@ function mergeAdapterFor(
     processEnv: process.env,
     now,
     onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+    provider:
+      deps === undefined
+        ? undefined
+        : createGitHubMergeProvider(deps, {
+            workspace,
+            correlationId,
+            current: seams.beforeRemoteDispatch,
+          }),
   });
 }
 
@@ -182,11 +189,12 @@ export async function readMergeProviderReadiness(
   seams: GitDeliveryMergeSeams,
   now: () => number,
   correlationId?: string,
+  deps?: GitHubDeliveryTransportDeps,
 ): Promise<GitMergeProviderReadiness> {
   let result: GitMergeProviderReadiness;
   let failure: { readonly error: unknown } | undefined;
   try {
-    const adapter = mergeAdapterFor(workspace, seams, now, correlationId);
+    const adapter = mergeAdapterFor(workspace, seams, now, correlationId, deps);
     result = await adapter.readMergeReadiness({
       ownerAndRepo: command.ownerAndRepo,
       prExternalId: command.prExternalId,
@@ -236,16 +244,18 @@ function logReadinessObservation(
 }
 
 function readinessFailureFields(error: unknown): Record<string, unknown> {
-  const detail = describeError(error);
-  return {
-    errorClass: detail.errorClass,
-    ...(detail.code === undefined ? {} : { code: detail.code }),
-    ...(detail.gatewayRequestId === undefined ? {} : { gatewayRequestId: detail.gatewayRequestId }),
-    ...(detail.httpStatus === undefined ? {} : { httpStatus: detail.httpStatus }),
-    ...(detail.retryAfterMs === undefined ? {} : { retryAfterMs: detail.retryAfterMs }),
-    ...(detail.frames === undefined ? {} : { frames: detail.frames }),
-    ...(detail.causeChain === undefined ? {} : { causeChain: detail.causeChain }),
+  const { errorClass, code, gatewayRequestId, httpStatus, retryAfterMs, frames, causeChain } =
+    describeError(error);
+  const fields = {
+    errorClass,
+    code,
+    gatewayRequestId,
+    httpStatus,
+    retryAfterMs,
+    frames,
+    causeChain,
   };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 
 /**
@@ -254,40 +264,38 @@ function readinessFailureFields(error: unknown): Record<string, unknown> {
  * a content-free HTTP body. Evidence is appended best-effort BEFORE the caller responds, for allowed AND
  * blocked alike.
  */
-export async function executeGovernedMerge(
+export function executeGovernedMerge(
   command: GitMergeCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor">,
+  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> & GitHubDeliveryTransportDeps,
   seams: GitDeliveryMergeSeams,
   correlationId?: string,
 ): Promise<GitMergeLifecycleResult> {
-  const now = seams.now ?? Date.now;
-  const activityLog = seams.activityLog ?? processServerLogSink();
-  const snapshot = await readRemoteWorktreeSnapshot(workspace, seams, now, correlationId, "merge");
-  const adapter = authorityGuardedMergeAdapter(
-    mergeAdapterFor(workspace, seams, now, correlationId),
-    seams.beforeRemoteDispatch,
-    activityLog,
-    correlationId,
-  );
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_MERGE_POLICY_PACK);
-  const result = await runGitMerge(
-    { command, approval },
-    {
-      adapter,
-      snapshot,
-      ...gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
-      ...(seams.strategyPolicy !== undefined ? { strategyPolicy: seams.strategyPolicy } : {}),
-    },
-  );
-  return recordRemoteGitDeliveryLifecycle(
+  return executeRemoteDelivery(
+    workspace,
     deps,
-    result,
-    snapshot,
-    workspace.root,
     seams,
     correlationId,
+    command,
+    KEIKO_DEFAULT_MERGE_POLICY_PACK,
+    ({ snapshot, policy, activityLog }): Promise<GitMergeLifecycleResult> => {
+      const adapter = authorityGuardedMergeAdapter(
+        mergeAdapterFor(workspace, seams, policy.now, correlationId, deps),
+        seams.beforeRemoteDispatch,
+        activityLog,
+        correlationId,
+      );
+      return runGitMerge(
+        { command, approval },
+        {
+          adapter,
+          snapshot,
+          ...policy,
+          ...(seams.strategyPolicy !== undefined ? { strategyPolicy: seams.strategyPolicy } : {}),
+        },
+      );
+    },
   );
 }
 

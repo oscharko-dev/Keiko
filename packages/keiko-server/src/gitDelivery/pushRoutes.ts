@@ -272,6 +272,7 @@ function resolvePreviewPushCommand(
 async function pushSignatureRequirement(
   workspace: WorkspaceInfo,
   command: GitPushCommand,
+  deps: UiHandlerDeps,
   seams: GitDeliveryPublishSeams,
   correlationId: string,
 ): Promise<GitDeliverySignatureRequirement> {
@@ -279,6 +280,7 @@ async function pushSignatureRequirement(
     seams.branchProtectionReader ??
     createTrustedGitDeliveryBranchProtectionReader(
       gitDeliveryTerminationHandler(seams, correlationId),
+      { deps, correlationId },
     );
   try {
     return signatureRequirementOf(
@@ -314,6 +316,7 @@ export const createHandlePushPreview = (
       const signatureRequirement = await pushSignatureRequirement(
         workspace,
         command,
+        deps,
         seams,
         correlationId,
       );

@@ -2,7 +2,6 @@ import type { CommandResult } from "@oscharko-dev/keiko-contracts";
 import {
   githubDeliveryHeadRequest,
   githubPullVerificationRequest,
-  githubRepositorySlug,
   type GitHubOperationRequest,
   type GitHubRepository,
   type GitHubReviewWriteRequest,
@@ -10,48 +9,23 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import {
-  readGitRemoteUrl,
   type GitPullRequestProvider,
   type GitPullRequestProviderCall,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
-import type { UiHandlerDeps } from "../deps.js";
 import {
-  bindGitHubWorkspaceRemote,
-  type GitHubWorkspaceBinding,
-} from "../github/workspaceBinding.js";
-import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
-
-type Deps = Parameters<typeof bindGitHubWorkspaceRemote>[0] & {
-  readonly env?: UiHandlerDeps["env"];
-  readonly activityLog?: UiHandlerDeps["activityLog"];
-  readonly githubConnections?:
-    Pick<NonNullable<UiHandlerDeps["githubConnections"]>, "request" | "write"> | undefined;
-};
-
-interface ProviderOptions {
-  readonly workspace: WorkspaceInfo;
-  readonly correlationId?: string | undefined;
-  readonly current?: (() => boolean) | undefined;
-}
+  createGitHubDeliveryScope,
+  gitHubDeliveryObject as row,
+  gitHubDeliveryPullNumber as pullNumber,
+  type GitHubDeliveryProviderOptions,
+  type GitHubDeliveryScope,
+  type GitHubDeliveryTransportDeps,
+} from "./githubDeliveryTransport.js";
 
 type Plan =
   | { readonly kind: "read"; readonly operation: GitHubOperationRequest }
   | { readonly kind: "write"; readonly operation: GitHubReviewWriteRequest };
 
 const EMPTY: Readonly<Record<string, unknown>> = Object.freeze({});
-
-function row(value: unknown): Readonly<Record<string, unknown>> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Readonly<Record<string, unknown>>)
-    : undefined;
-}
-
-function pullNumber(value: string): number | undefined {
-  const parsed = Number(value);
-  return /^[1-9]\d{0,9}$/u.test(value) && Number.isSafeInteger(parsed) ? parsed : undefined;
-}
 
 function pullPlan(
   call: Exclude<GitPullRequestProviderCall, { kind: "head" | "create" }>,
@@ -227,52 +201,11 @@ function completeResponse(
   return result(success ? 0 : 1, raw, error, started);
 }
 
-function sameRepository(
-  binding: GitHubWorkspaceBinding,
-  call: GitPullRequestProviderCall,
-): boolean {
-  const { owner, name } = binding.repository;
-  return (
-    githubRepositorySlug(`${owner}/${name}`) === githubRepositorySlug(call.request.ownerAndRepo)
-  );
-}
-
-function sameBinding(left: GitHubWorkspaceBinding, right: GitHubWorkspaceBinding): boolean {
-  return (
-    left.connection.id === right.connection.id &&
-    left.connection.generation === right.connection.generation &&
-    left.repository.id === right.repository.id
-  );
-}
-
-async function bindWorkspaceForPull(
-  deps: Deps,
-  options: ProviderOptions,
-  signal: AbortSignal,
-): Promise<GitHubWorkspaceBinding | undefined> {
-  const remote = await readGitRemoteUrl(
-    {
-      workspace: options.workspace,
-      processEnv: deps.env,
-      signal,
-      onTerminated: (evidence): void => {
-        logCommandTermination(
-          deps.activityLog ?? processServerLogSink(),
-          options.correlationId ?? UNKNOWN_CORRELATION_ID,
-          evidence,
-        );
-      },
-    },
-    "origin",
-  );
-  return bindGitHubWorkspaceRemote(deps, remote);
-}
-
-type Connections = NonNullable<Deps["githubConnections"]>;
+type Connections = NonNullable<GitHubDeliveryTransportDeps["githubConnections"]>;
 
 async function dispatchPlan(
   connections: Connections,
-  binding: GitHubWorkspaceBinding,
+  binding: GitHubDeliveryScope["binding"],
   plan: Plan,
   context: Parameters<Connections["request"]>[2],
 ): Promise<GitHubReviewWriteResult> {
@@ -285,31 +218,18 @@ async function dispatchPlan(
 
 /** Reuse the existing approval and live-head orchestration with a workspace-bound connector. */
 export function createGitHubPullProvider(
-  deps: Deps,
-  options: ProviderOptions,
+  deps: GitHubDeliveryTransportDeps,
+  options: GitHubDeliveryProviderOptions,
 ): GitPullRequestProvider {
-  let bound: GitHubWorkspaceBinding | undefined;
+  const acquire = createGitHubDeliveryScope(deps, options);
   return async (call, signal): Promise<CommandResult> => {
     const started = performance.now();
-    const fresh = await bindWorkspaceForPull(deps, options, signal);
+    const scope = await acquire(call.request.ownerAndRepo, signal);
     const connections = deps.githubConnections;
-    if (fresh === undefined || connections === undefined || !sameRepository(fresh, call))
-      return result(1, "", "HTTP 403", started);
-    bound ??= fresh;
-    const binding = bound;
+    if (scope === undefined || connections === undefined) return result(1, "", "HTTP 403", started);
+    const { binding, context } = scope;
     const plan = makePlan(call, binding.repository);
-    const current = (): boolean =>
-      !signal.aborted &&
-      binding.current() &&
-      fresh.current() &&
-      sameBinding(fresh, binding) &&
-      options.current?.() !== false;
-    if (plan === undefined || !current()) return result(1, "", "HTTP 403", started);
-    const context = {
-      signal,
-      current,
-      correlationId: options.correlationId ?? UNKNOWN_CORRELATION_ID,
-    };
+    if (plan === undefined) return result(1, "", "HTTP 403", started);
     const response = await dispatchPlan(connections, binding, plan, context);
     return responseResult(call, response, started);
   };
