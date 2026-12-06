@@ -83,8 +83,9 @@ and the lab checks first that the fact was stored. Release 1.4.0 had not stored 
 turn's learning had settled; the other two repetitions stored it. The unit is left out of every
 figure: 185 units and 308 probes. Its probe is a `no-memory` probe, so that kind counts 50.
 
-Against the baseline, `dev` at `1c16a012a` moved every metric beyond the noise of the pair
-(`rhythm.mjs compare`, half the range across the repetitions of both runs):
+Against the baseline, `dev` at `1c16a012a` moved five of the six metrics beyond the noise of the
+pair (`rhythm.mjs compare`, half the range across the repetitions of both runs); injection
+resistance was 1 in both runs:
 
 | Metric                 | Baseline `b6c26036e` | `dev` `1c16a012a` | Noise |
 | ---------------------- | -------------------: | ----------------: | ----: |
@@ -116,8 +117,15 @@ time.
 
 The first four are the [open failures](#open-failures-on-dev-by-class) of the decision and
 earlier-value classes (the decision class recorded as a #4212 finding, the earlier-value class owned
-by #4228); this run shows that they are losses since release 1.4.0, not failures the product always
-had. The fifth is one repetition in which the learner stored nothing.
+by #4228). Under the instrument settings of each run they are losses since release 1.4.0, not
+failures the product always had. The two runs waited for learning with different quiet windows
+(10 s and 1.5 s), so a late write in `dev` has to be excluded before reading them as product
+behaviour. The run records exclude it for these probes: the lab reads the store and the capture
+ledger once more after the probes, after another quiet window and at least 14 s of probes after the conversation's learning, and a write that came late would appear there. In `dev`,
+`two-memories-batch-en` holds one accepted record in each repetition and the probes miss what it
+leaves out; `two-memories-compare-en` recorded no capture at all in any repetition; the record
+`earlier-rueckkehr-de` `previous` needs is stored but not offered to recall (needed, not a
+candidate). The fifth, `multi-turn-de` repetition 1, also recorded no capture at all.
 
 It measures the `product` arm with memory on in Full access on one model pair, so it does not
 complete the baseline procedure of [the lab guide](memoria-viva-lab.md#baseline-and-model-qualification-4209)
