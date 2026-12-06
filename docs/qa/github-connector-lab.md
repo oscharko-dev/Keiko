@@ -1082,3 +1082,22 @@ The host was shared with other work during these runs. The lab resource guard st
 at admission or mid-run when the host crossed its CPU ceiling; those runs were repeated unchanged.
 A mid-run stop had been recorded as `unexpected-lab-failure`; the guard now reports it as
 `host-cpu-limit-exceeded`.
+
+## Release 2 qualification plan for #4614, #4615 and #4616
+
+Run the cases below in order on the candidate build. Use the ordinary product UI and a verified
+model against the marked synthetic GitHub repository. Run one model at a time under the lab
+resource guard. For a write, select and verify the effective access mode and record the
+decisions presented before the write. Read back the effect independently of Keiko.
+
+| Issue | Walk or check                                                                                                                                | Required observation                                                                                                                                                                                                                |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #4614 | Open, update and explicitly merge a disposable pull request from Coding Workbench in Ask for approval, Supervised workspace and Full access. | Record the decisions in each mode. Native reads match the created PR, the approved update and the merged head. A declined merge leaves the PR open.                                                                                 |
+| #4614 | Push from Keiko with the GitHub CLI absent.                                                                                                  | A separate GitHub ref read matches the intended commit. Credential checks for process arguments, the run environment, configuration and logs report only pass or fail. Grant reuse and redemption for a different host are refused. |
+| #4614 | Run the existing Git Delivery regressions and audit Git Delivery and Coding Workbench dispatch.                                              | Existing assertions pass at their original or relocated owning layer. GitHub operations use the connector without spawning the GitHub CLI.                                                                                          |
+| #4615 | Walk each row of the parity table in a repository-bound Chat. Repeat each write in all three modes.                                          | Compare the affected state with separate Git reads and, for GitHub effects, with native GitHub reads. Run pull and push against a non-GitHub remote without a GitHub Pod and verify both resulting refs independently.              |
+| #4616 | After parity is green, restore a layout saved before retirement with the Git window open, and run the retirement gates.                      | The ordinary desktop restores the other windows without error. The retired window is absent, and the dead-code and end-to-end suite-wiring gates pass.                                                                              |
+
+For each completed walk, record the tested build, effective mode where applicable, closed outcome,
+and body-free receipt digest here. Keep lab identifiers and credential material in the private
+session. Record interrupted walks as incomplete.
