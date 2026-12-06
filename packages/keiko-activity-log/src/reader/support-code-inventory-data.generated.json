@@ -2222,6 +2222,7 @@
     "keiko-server/gitDelivery/approvalStore",
     "keiko-server/gitDelivery/basePinnedPrPolicy",
     "keiko-server/gitDelivery/branchProtectionPreflight",
+    "keiko-server/gitDelivery/chatGitRead",
     "keiko-server/gitDelivery/ciObservationService",
     "keiko-server/gitDelivery/ciObservationTest/_providerFacts",
     "keiko-server/gitDelivery/ciObservationTest/_support",

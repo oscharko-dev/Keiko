@@ -24,7 +24,12 @@ import {
   CONNECTED_FOLDER_TOOL_TURN_LIMITS,
   type ConnectedFolderToolWindow,
 } from "./connectedFolderTool.js";
-import { CONNECTED_FOLDER_CHAT_TOOLS } from "./connectedFolderToolName.js";
+import {
+  CONNECTED_FOLDER_CHAT_TOOLS,
+  CONNECTED_FOLDER_GIT_READ_TOOL,
+} from "./connectedFolderToolName.js";
+import { chatGitReadAvailable } from "./gitDelivery/chatGitRead.js";
+import type { ConnectedFolderChatCatalogRuntime } from "./connected-folder-chat-catalog.js";
 import {
   logConnectedFolderTurnSelection,
   type ConnectedFolderTurnSelection,
@@ -167,6 +172,21 @@ function oneShotReason(
     : "one-shot-scope-unavailable";
 }
 
+async function connectedFolderCatalogForSource(
+  deps: UiHandlerDeps,
+  catalog: ConnectedFolderChatCatalogRuntime,
+  source: ConnectedFolderToolSource,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<ConnectedFolderChatTurnOptions["managed"]> {
+  const { scope } = source;
+  const managed = await catalog.get();
+  const hasGit =
+    scope.relativePaths.length === 0 &&
+    (await chatGitReadAvailable(deps, scope.workspace.selectedRoot, correlationId, signal));
+  return hasGit ? managed : (managed.omitting?.([CONNECTED_FOLDER_GIT_READ_TOOL]) ?? managed);
+}
+
 /**
  * The tool turn of a Chat that is connected to exactly one folder and to nothing else. Every other
  * Chat, and a request that supplies no folder admission, gets none and leaves no record. A model
@@ -192,7 +212,7 @@ export async function createConnectedFolderChatToolTurn(
     logConnectedFolderTurnSelection(correlation, oneShotReason(deps, modelId));
     return undefined;
   }
-  const managed = await catalog.get();
+  const managed = await connectedFolderCatalogForSource(deps, catalog, source, signal, correlation);
   // The authority is minted from the Chat as it is now, after the await. A folder admitted from an
   // earlier selection would be read under an authority for another one: no tool turn then.
   const current = connectedFolderConfigurationDigest(deps.store.findChatById(message.chatId));

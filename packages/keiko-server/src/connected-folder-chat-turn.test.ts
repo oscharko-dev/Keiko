@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { gitEnv } from "@oscharko-dev/keiko-git";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import {
   createDefaultChatCapability,
@@ -272,6 +274,32 @@ function toolMessages(request: GatewayCallRequest | undefined): string {
     .join("\n");
 }
 
+function gitReadModel(calls: GatewayCallRequest[]): ModelPort {
+  return {
+    call: (request): Promise<NormalizedResponse> => {
+      calls.push(request);
+      const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+      const answer = response(calls.length);
+      admission?.settle(answer.usage, true, "observed");
+      if (calls.length > 1) return Promise.resolve(answer);
+      if (request.toolCatalog?.kind !== "bound") throw new Error("Expected a bound tool catalog");
+      expect(request.toolCatalog.projection.tools.map((tool) => tool.alias).sort()).toEqual([
+        "folder_files",
+        "git_read",
+      ]);
+      const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
+      return Promise.resolve({
+        ...answer,
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [
+          bridge.bind({ id: "git-status", name: "git_read", arguments: { view: "status" } }),
+        ],
+      });
+    },
+  };
+}
+
 function selections(): readonly Record<string, unknown>[] {
   return sink.events
     .filter((event) => event.op === SELECTED)
@@ -281,6 +309,31 @@ function selections(): readonly Record<string, unknown>[] {
 }
 
 describe("turn selection for a Chat with a connected folder", () => {
+  it("offers Git status through the ordinary turn for a connected repository", async () => {
+    const f = fixture();
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], {
+      cwd: f.root,
+      env: gitEnv(),
+    });
+    const turn = await f.createTurn("connected-repository-git");
+    if (turn === undefined) throw new Error("Expected a turn for the connected repository");
+    const calls: GatewayCallRequest[] = [];
+    await turn.call(
+      turn.meter(gitReadModel(calls)),
+      { modelId: MODEL, messages: [{ role: "user", content: "What is the working tree status?" }] },
+      new AbortController().signal,
+    );
+    const native = execFileSync("git", ["status", "--porcelain", "--", "docs/budget.txt"], {
+      cwd: f.root,
+      encoding: "utf8",
+      env: gitEnv(),
+    });
+    expect(native).toContain("?? docs/budget.txt");
+    expect(toolMessages(calls[1])).toContain("docs/budget.txt");
+    expect(toolMessages(calls[1])).toContain("untrusted-document-text");
+    expect(turn.hasUsableObservation()).toBe(true);
+  });
+
   it("runs the folder tool turn when the model is ready for tools", async () => {
     const f = fixture();
     expect(f.deps.connectedFolderChatCatalog).toBeDefined();

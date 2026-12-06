@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c669df71a32c3518bf69b9787323d0aa9a43df561ef2c5c24eb4448f93519b73"
+    "catalogDigest": "cf0366203798b0a32d88c0d22aa6cd139a59de83542f745234479cff7496a742"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 781,
-    "proofCount": 807,
-    "resolvedProofCount": 807,
+    "operationCount": 782,
+    "proofCount": 808,
+    "resolvedProofCount": 808,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -729,6 +729,7 @@
       "owners": ["keiko-model-gateway", "keiko-server"],
       "ports": ["ModelGatewayLogSink", "ServerLogSink"],
       "operations": [
+        "chat.git.read",
         "chat.tool-authority.operation",
         "dap.debug-runtime.selected",
         "dap.debug-session.start-refused",
@@ -1273,7 +1274,10 @@
     "knowledge-citation-reconciliation": ["memory-knowledge.dependency-failure"],
     "grounded-entailment-verdict": ["memory-knowledge.dependency-failure"],
     "requirement-inventory": ["memory-knowledge.dependency-failure"],
-    "connected-folder-tool": ["memory-knowledge.dependency-failure"],
+    "connected-folder-tool": [
+      "editor-delivery.dependency-failure",
+      "memory-knowledge.dependency-failure"
+    ],
     "knowledge-store-corruption": ["memory-knowledge.dependency-failure"],
     "knowledge-store-encryption": ["memory-knowledge.rejection"],
     "knowledge-store-reopen": ["memory-knowledge.dependency-failure"],
@@ -1542,6 +1546,7 @@
     "chat.creation.opened.line": ["packages/keiko-server/src/chat-handlers.test.ts"],
     "chat.creation.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
     "chat.draft.operation.lifecycle": ["packages/keiko-server/src/chat-draft-routes.test.ts"],
+    "chat.git.read.observed": ["packages/keiko-server/src/gitDelivery/chatGitRead.test.ts"],
     "chat.grounded-tool-round.completed.schedule": [
       "packages/keiko-server/src/chat-activity.test.ts"
     ],

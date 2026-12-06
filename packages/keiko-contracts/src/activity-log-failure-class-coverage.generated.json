@@ -24442,11 +24442,15 @@
       "lifecycleOperations": {
         "start": [],
         "state": ["folder.files.turn-selected"],
-        "end": ["folder.files.operation"],
+        "end": ["chat.git.read", "folder.files.operation"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "chat.git.read",
+          "mode": "correlation"
+        },
         {
           "op": "folder.files.operation",
           "mode": "correlation"
@@ -24457,9 +24461,45 @@
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["folder.files.operation", "folder.files.turn-selected"],
+      "resourceSignals": ["chat.git.read", "folder.files.operation", "folder.files.turn-selected"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "chat.git.read",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "byteCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "view",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.git.read.observed"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "folder.files.operation",
           "owner": "keiko-server",

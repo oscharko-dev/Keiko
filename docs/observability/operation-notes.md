@@ -660,6 +660,9 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 
 ## Bounded git reads
 
+`chat.git.read` records the selected repository view, its outcome and the returned byte count
+under the accepted Chat invocation correlation. It carries no path, ref name, diff or commit text.
+
 `coding-context.github.read` records the projected byte count and closed result of a GitHub
 issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
 a refused checkout or Pod binding, unavailable transport, a retryable provider response,

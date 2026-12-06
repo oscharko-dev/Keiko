@@ -38,6 +38,7 @@
   "chat.creation.opened": "bff",
   "chat.creation.rejected": "bff",
   "chat.draft.operation": "bff",
+  "chat.git.read": "editor-delivery",
   "chat.grounded-tool-round.completed": "bff",
   "chat.messages.projected": "bff",
   "chat.regeneration.rejected": "bff",

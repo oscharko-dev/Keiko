@@ -16,7 +16,7 @@ export const GROUNDED_SYSTEM_PROMPT_VERSION = "connected-evidence-v3";
 /** The clause a folder tool turn replaces: there the model is offered one read-only folder tool. */
 export const GROUNDED_NO_WORKSPACE_TOOLS_CLAUSE = "you cannot invoke workspace tools.";
 export const GROUNDED_FOLDER_TOOL_CLAUSE =
-  "the one offered folder tool lets you list, search and read more of the same folder.";
+  "the folder tool lets you list, search and read more of the connected folder. When a Git tool is offered, use it for the connected repository's live state.";
 
 export const GROUNDED_SYSTEM_PROMPT =
   "You are Keiko answering from supplied evidence in read-only Files scopes: Git repositories or ordinary folders without Git. " +
