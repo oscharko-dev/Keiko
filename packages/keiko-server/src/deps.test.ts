@@ -39,6 +39,8 @@ import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/c
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { composeCodingContextConnectors } from "./coding-context/codingContextRoutes.js";
 import { gitHubCodeContextPortFor } from "./coding-context/githubIssueReaderAuthorization.js";
+import * as draftDeliveryComposition from "./coding-runtime/productionDraftDeliveryDependencies.js";
+import * as codingIssueIntake from "./coding-context/codingRuntimeIssueIntake.js";
 import {
   resolveMemoryCaptureAutonomyMode,
   resolvePersistedMemoryAutonomyMode,
@@ -1876,6 +1878,49 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     expect(deps.codingRuntimeHostQualified).toBe(true);
     expect(deps.runtimeMutationLease).toBeDefined();
     void deps.dispose?.();
+  });
+
+  it("shares the mounted GitHub connection and Pod owners with Workbench issue intake and delivery", async () => {
+    const delivery = vi.spyOn(
+      draftDeliveryComposition,
+      "createProductionDraftDeliveryDependencies",
+    );
+    const intake = vi.spyOn(codingIssueIntake, "createProductionCodingRuntimeIssueIntake");
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-runtime-github-connector-"),
+      env: { KEIKO_OS_KEYCHAIN: "off" },
+      uiDbPath: join(tmp("ui-runtime-github-connector-"), "keiko-ui.db"),
+      codingRuntimeServerPrincipal: () => "synthetic-workbench-principal",
+      codingRuntimeStartConfirmationConsumer: { consume: () => undefined },
+      codingRuntimeProductionPorts: {
+        backend: {
+          createRun: (): never => {
+            throw new Error("backend must not be reached");
+          },
+        },
+        secureWorkspaceTextRead: {
+          readText: () => Promise.resolve({ ok: false, reason: "denied" }),
+        },
+        editorAgentClient: {
+          action: () => Promise.reject(new Error("editor must not be reached")),
+        },
+      },
+    });
+    try {
+      expect(deps.codingRuntimeHostQualified).toBe(true);
+      expect(deps.githubConnections).toBeDefined();
+      expect(deps.githubPods).toBeDefined();
+      for (const owner of [delivery.mock.lastCall?.[0], intake.mock.lastCall?.[0]]) {
+        expect(owner?.githubConnections).toBe(deps.githubConnections);
+        expect(owner?.githubPods).toBe(deps.githubPods);
+        expect(owner?.serverPrincipal).toBe(deps.serverPrincipal);
+      }
+    } finally {
+      delivery.mockRestore();
+      intake.mockRestore();
+      await deps.dispose?.();
+    }
   });
 
   // Review repair (#3399/#3400 production-wiring, description-production-wiring item): the

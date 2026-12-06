@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-contracts";
+import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { createNodeEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   createNodeGitWorktreeAdapter,
@@ -22,6 +24,8 @@ import type {
 } from "../gitDelivery/draftDeliveryTypes.js";
 import { foreignOriginDigest } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import { resolveProjectWorkspace } from "../gitDelivery/execution.js";
+import { createGitHubConnectionRuntime } from "../github/wiring.js";
+import { createGitHubPodRuntime } from "../github/podRuntime.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
@@ -171,6 +175,60 @@ interface FixtureOptions {
   /** Stores the run with no accepted issue, as an issue-free run is (ADR-0085 D1b). */
   readonly issueFree?: boolean;
 }
+
+const WORKBENCH_REPOSITORY = { id: 21, owner: "owner", name: "repo" };
+const WORKBENCH_POD: GitHubPodView = {
+  id: "11111111-1111-4111-8111-111111111111",
+  displayName: "Workbench fixture",
+  connection: { id: "workbench-fixture", generation: 1 },
+  connectionCurrent: true,
+  revision: 1,
+  generation: 1,
+  repositories: [],
+  defaultRepositoryId: WORKBENCH_REPOSITORY.id,
+  templateSource: { kind: "repository" },
+};
+
+function workbenchGitHubFixture(f: Fixture): {
+  readonly githubConnections: ReturnType<typeof createGitHubConnectionRuntime>;
+  readonly githubPods: ReturnType<typeof createGitHubPodRuntime>;
+  readonly serverPrincipal: () => string;
+} {
+  const configPath = join(f.scratch, "github-config.json");
+  const githubConnections = createGitHubConnectionRuntime({
+    configPath,
+    env: { ...f.service.env, KEIKO_OS_KEYCHAIN: "off" },
+    activityLog: f.deps.activityLog ?? { write: () => undefined },
+    egress: () => undefined,
+  });
+  return {
+    githubConnections,
+    serverPrincipal: () => "workbench-principal",
+    githubPods: {
+      ...createGitHubPodRuntime({ configPath, connections: githubConnections }),
+      list: () => [WORKBENCH_POD],
+      isCurrent: () => true,
+      resolve: () => ({
+        pod: WORKBENCH_POD,
+        binding: {
+          endpoints: {
+            deployment: "github-com",
+            webUrl: "https://github.com",
+            restUrl: "https://api.github.com",
+            graphqlUrl: "https://api.github.com/graphql",
+          },
+          scope: createGitHubRepositoryScope(
+            [WORKBENCH_REPOSITORY],
+            WORKBENCH_REPOSITORY.id,
+            WORKBENCH_POD.generation,
+          ),
+          accountId: 7,
+        },
+      }),
+    },
+  };
+}
+
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const { scratch, root } = repository();
   const service = services(scratch);
@@ -310,6 +368,36 @@ describe("production draft delivery dependencies", () => {
         f.snapshots,
       ),
     ).toBeUndefined();
+  });
+
+  it("routes an accepted Workbench checkout PR read through its scoped connection", async () => {
+    const f = await fixture();
+    const github = workbenchGitHubFixture(f);
+    const factory = createProductionDraftDeliveryDependencies(
+      { ...f.deps, ...github },
+      f.snapshots,
+    );
+    const adapter = factory?.inspectionAdapter(f.context);
+    const sha = git(f.root, "rev-parse", "HEAD");
+    const request = vi.spyOn(github.githubConnections, "request").mockResolvedValue({
+      kind: "response",
+      status: 200,
+      headers: new Headers(),
+      body: { ref: `refs/heads/${f.context.headRef}`, object: { sha, type: "commit" } },
+    });
+    try {
+      expect(adapter).toBeDefined();
+      await expect(
+        adapter?.readBranchHead({ ownerAndRepo: "owner/repo", headBranchName: f.context.headRef }),
+      ).resolves.toEqual({ ok: true, value: sha });
+      expect(request.mock.calls[0]?.[0]).toEqual(WORKBENCH_POD.connection);
+      expect(request.mock.calls[0]?.[1]).toMatchObject({
+        path: `/repositories/21/git/ref/heads/${f.context.headRef}`,
+      });
+      expect(f.readJson).not.toHaveBeenCalled();
+    } finally {
+      request.mockRestore();
+    }
   });
   it("resolves the original checkout's accepted issue and records body-free target evidence", async () => {
     const f = await fixture();

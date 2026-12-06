@@ -150,6 +150,18 @@ function rejectionFromExit(result: CommandResult): GitPrExecResult {
   );
 }
 
+function pullWriteFailure(result: CommandResult): GitPrExecResult | undefined {
+  if (result.timedOut) return rejectionFromExit(result);
+  if (result.truncated && (result.exitCode === 0 || result.stderr.length === 0)) {
+    return executionResult("failed", result.durationMs, {
+      errorCode: "internal-error",
+      failureClass: "output-truncated",
+      ...outputFacts(result),
+    });
+  }
+  return result.exitCode === 0 ? undefined : rejectionFromExit(result);
+}
+
 function failureFromThrow(error: unknown, durationMs: number): GitPrExecResult {
   const result = gitDeliveryInvocationFailure(error, durationMs, "provider-unavailable");
   return result.errorCode === "internal-error"
@@ -270,18 +282,9 @@ async function dispatchCreatePullRequest(
   // parsed pull request fact (ADR-0006), so an ordinary parent env value that legitimately overlaps
   // it -- a repository slug, a branch, a SHA -- cannot corrupt the identity (#3390, run-19).
   const result = await runGh(gitRemoteReadContext(ctx), argv, { kind: "create", request: req });
-  if (result instanceof Error) {
-    return failureFromThrow(result, 0);
-  }
-  if (result.exitCode !== 0 || result.timedOut) {
-    return rejectionFromExit(result);
-  }
-  if (result.truncated)
-    return executionResult("failed", result.durationMs, {
-      errorCode: "internal-error",
-      failureClass: "output-truncated",
-      ...outputFacts(result),
-    });
+  if (result instanceof Error) return failureFromThrow(result, 0);
+  const failure = pullWriteFailure(result);
+  if (failure !== undefined) return failure;
   if (req.canonicalGitHubIdentity === true) return canonicalCreateResult(req, result);
   const createdPrExternalId = parsePrNumber(result.stdout);
   if (createdPrExternalId === undefined) {
@@ -397,10 +400,9 @@ async function runDraftTransition(
     nodeId: node.nodeId,
     draft: req.convertToDraft,
   });
-  if (mutationResult instanceof Error) {
-    return failureFromThrow(mutationResult, totalDuration);
-  }
-  return mutationResult.exitCode === 0 ? undefined : rejectionFromExit(mutationResult);
+  return mutationResult instanceof Error
+    ? failureFromThrow(mutationResult, totalDuration)
+    : pullWriteFailure(mutationResult);
 }
 
 // #3389: reads the live PR identity (head/base SHA, draft state) through the SAME governed read used
@@ -484,10 +486,10 @@ async function runMarkReadyMutation(
   if (mutationResult instanceof Error) {
     return { ok: false, failure: asMarkReadyFailure(failureFromThrow(mutationResult, 0)) };
   }
-  if (mutationResult.exitCode !== 0) {
-    return { ok: false, failure: asMarkReadyFailure(rejectionFromExit(mutationResult)) };
-  }
-  return { ok: true, durationMs: mutationResult.durationMs };
+  const failure = pullWriteFailure(mutationResult);
+  return failure === undefined
+    ? { ok: true, durationMs: mutationResult.durationMs }
+    : { ok: false, failure: asMarkReadyFailure(failure) };
 }
 
 async function markPullRequestReady(
@@ -562,9 +564,8 @@ async function dispatchUpdatePullRequest(
   if (patch instanceof Error) {
     return failureFromThrow(patch, 0);
   }
-  if (patch.exitCode !== 0) {
-    return rejectionFromExit(patch);
-  }
+  const failure = pullWriteFailure(patch);
+  if (failure !== undefined) return failure;
   const transition = await runDraftTransition(ctx, req, patch.durationMs);
   if (transition !== undefined) {
     return transition;
@@ -702,8 +703,7 @@ function bodyAdapter(ctx: RunContext): GitPullRequestBodyAdapter {
           request,
         });
         if (result instanceof Error) return failureFromThrow(result, 0);
-        if (result.exitCode !== 0 || result.timedOut) return rejectionFromExit(result);
-        return executionResult("succeeded", result.durationMs);
+        return pullWriteFailure(result) ?? executionResult("succeeded", result.durationMs);
       } catch (error) {
         return failureFromThrow(error, 0);
       }

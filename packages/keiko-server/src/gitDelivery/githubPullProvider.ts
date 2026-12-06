@@ -176,8 +176,15 @@ function responseResult(
   started: number,
 ): CommandResult {
   if (response.kind !== "response") return result(1, "", "HTTP 503", started);
-  if (response.truncated === true) return result(0, "", "", started, true);
+  if (response.truncated === true) {
+    const error = statusSucceeded(response.status) ? "" : `HTTP ${String(response.status)}`;
+    return result(1, "", error, started, true);
+  }
   return completeResponse(call, response, started);
+}
+
+function statusSucceeded(status: number): boolean {
+  return status >= 200 && status < 300;
 }
 
 function serialized(value: unknown): string {
@@ -191,7 +198,7 @@ function completeResponse(
   started: number,
 ): CommandResult {
   const body = response.body;
-  const success = response.status >= 200 && response.status < 300 && !graphRejected(call, body);
+  const success = statusSucceeded(response.status) && !graphRejected(call, body);
   const raw = serialized(success ? project(call, body) : body);
   const scrubbed = redactCredentialShapes(raw);
   if (response.exposesCredential?.(raw) === true || scrubbed !== raw) {

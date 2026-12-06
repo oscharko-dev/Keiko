@@ -193,4 +193,49 @@ describe("workspace GitHub pull request adapter", () => {
     });
     expect(write).toHaveBeenCalledTimes(1);
   });
+
+  it.each([200, 502])(
+    "stops a draft transition after a truncated PATCH with HTTP %s",
+    async (status) => {
+      const { adapter, request, write, spawn } = fixture();
+      write.mockResolvedValue({
+        kind: "response",
+        status,
+        headers: new Headers(),
+        body: undefined,
+        truncated: true,
+      });
+      const result = await adapter.updatePullRequest({
+        ...createRequest,
+        prExternalId: "23",
+        convertToDraft: false,
+        convertFromDraft: true,
+      });
+      expect(result).toMatchObject(
+        status === 200
+          ? { outcome: "failed", failureClass: "output-truncated" }
+          : { outcome: "failed", rejectionReason: "provider-unavailable" },
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports a truncated accepted create as unconfirmed", async () => {
+    const { adapter, request, write } = fixture();
+    write.mockResolvedValue({
+      kind: "response",
+      status: 201,
+      headers: new Headers(),
+      body: undefined,
+      truncated: true,
+    });
+    await expect(adapter.createPullRequest(createRequest)).resolves.toMatchObject({
+      outcome: "failed",
+      failureClass: "output-truncated",
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
 });
