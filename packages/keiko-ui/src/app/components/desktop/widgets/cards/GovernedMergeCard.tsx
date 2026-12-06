@@ -716,7 +716,7 @@ function GovernedMergeBody({
       >
         {governedDeliveryLiveText(
           { busy: async.busy, error: visibleError, outcome: visibleOutcome, preview },
-          "Merge",
+          tUi("governedDelivery.ui.merge"),
           pendingMessage,
         )}
       </p>
