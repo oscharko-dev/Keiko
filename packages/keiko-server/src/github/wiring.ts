@@ -221,7 +221,7 @@ function nativeGitCredentialChannel(
     destination: new URL(`${binding.endpoints.webUrl}/${owner}/${name}.git`),
     current: () => context.current() && binding.current() && !context.signal.aborted,
     resolve: () => execution.resolveForExecution(binding.connection, context.correlationId),
-    record: (outcome): void => {
+    record: (outcome, channelError): void => {
       if (outcome === "redeemed") {
         recordGitHubConnectionActivity(
           options.activityLog,
@@ -236,7 +236,10 @@ function nativeGitCredentialChannel(
           action,
           "refused",
           outcome,
-          outcome === "storage-unavailable" ? "unavailable" : "authority-denied",
+          outcome === "storage-unavailable" || outcome === "channel-unavailable"
+            ? "unavailable"
+            : "authority-denied",
+          { channelError },
         );
       }
     },
@@ -321,7 +324,7 @@ export function createGitHubConnectionRuntime(
         "completed",
         undefined,
         undefined,
-        recoveredCount,
+        { recoveredCount },
       );
     },
   });
@@ -358,7 +361,7 @@ function openNativeFetchScratch(options: GitHubRuntimeOptions): string {
         "completed",
         undefined,
         undefined,
-        removed,
+        { recoveredCount: removed },
       );
   } catch (error) {
     reportCleanupFailure(options.activityLog, correlationId, error);

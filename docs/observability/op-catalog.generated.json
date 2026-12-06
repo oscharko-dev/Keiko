@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "972d117649f1b49b28ec4afd5421a937a40374153242e9aa10a2ada1d91d00c0",
+    "catalogDigest": "7c691cf8354c2036cf8c0a94fed03d80743e523d0e434abe8da68a971fd0cf4d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36877,7 +36877,21 @@
               "storage-unavailable",
               "metadata-missing",
               "request-cancelled",
+              "channel-refused",
+              "channel-unavailable",
               "internal"
+            ]
+          },
+          "channelError": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "address-in-use",
+              "access-denied",
+              "name-too-long",
+              "invalid-endpoint",
+              "other"
             ]
           }
         },
@@ -36893,8 +36907,8 @@
         "failureClasses": ["github-connection-custody"],
         "proofIds": ["github.connection.activity.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/github/connectionActivity.ts:32",
-        "emitterSites": ["packages/keiko-server/src/github/connectionActivity.ts:116"]
+        "registrationSite": "packages/keiko-server/src/github/connectionActivity.ts:36",
+        "emitterSites": ["packages/keiko-server/src/github/connectionActivity.ts:132"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -113137,6 +113151,12 @@
                   "required": true
                 },
                 {
+                  "name": "channelError",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "outcome",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -138981,7 +139001,7 @@
     {
       "op": "github.connection.activity",
       "category": "setup",
-      "site": "packages/keiko-server/src/github/connectionActivity.ts:35",
+      "site": "packages/keiko-server/src/github/connectionActivity.ts:39",
       "package": "keiko-server"
     },
     {

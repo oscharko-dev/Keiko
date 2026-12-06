@@ -158,16 +158,25 @@ metadata, vault paths, authentication schemes and live-Pod intents keep their ex
 same verified GitHub host and repository. It uses the installation's canonical HTTPS push URL,
 including for SSH clones, and prepares a single-use credential channel for the repository ID and
 credential generation. The channel is a local socket that the server opens for this one Git
-process: a named pipe with a random name on Windows, a Unix socket in the temporary directory
-elsewhere. Git for Windows starts `!` helpers through MSYS `sh.exe`, which does not hand an
-inherited descriptor to the helper, so a descriptor channel cannot work there. The dedicated Git
-helper receives the endpoint and a random nonce in its arguments, never the token. The server
-accepts exactly one connection and stops listening as soon as it arrives; a connection without
-the nonce gets nothing. At redemption the server checks the nonce, the HTTPS host and repository
-path, current authority and generation. The token exists in custody and in the private exchange
-with Git. Git's environment, arguments, configuration files and logs carry no token. The channel
-closes at its first connection or at process exit. The Coding run's own shell has no access to
-the channel.
+process: a named pipe with a random name on Windows, and elsewhere a Unix socket inside a new
+directory under the temporary directory that only the server's account may enter (mode `0700`,
+created before Git starts and removed when Git ends; an existing directory is refused). Git for
+Windows starts `!` helpers through MSYS `sh.exe`, which does not hand an inherited descriptor to
+the helper, so a descriptor channel cannot work there. The dedicated Git helper receives the
+endpoint in its arguments and a random nonce in its environment, never the token. Arguments are
+visible to other local accounts; the environment is not, and Git's hooks are disabled for these
+commands. The server accepts exactly one connection and stops listening as soon as it arrives.
+The nonce proves that the connection comes from the helper of this Git process: a connection
+with a wrong nonce gets nothing and is recorded as `channel-refused`. It does not protect against
+a process of the same account, which could read Git's environment; the owner-only directory and
+the single connection bound that exposure to the account that already holds the custody. Any
+connection, even a refused one, consumes the single slot, so a competing process can only make
+the push fail closed. At redemption the server checks the nonce, the HTTPS host and repository
+path, current authority and generation. An endpoint that cannot be created or cannot listen is
+recorded as `channel-unavailable` with a closed `channelError` class, and the server ends Git at
+once. The token exists in custody and in the private exchange with Git. Git's environment,
+arguments, configuration files and logs carry no token. The channel closes at its first
+connection or at process exit. The Coding run's own shell has no access to the channel.
 
 **Git Delivery HTTPS fetch custody (#4614).** Connected native Fetch and Pull use a separate
 one-use fetch channel. The channel resolves the connection's existing token, which can have write

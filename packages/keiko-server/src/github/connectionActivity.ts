@@ -27,7 +27,11 @@ type Failure =
   | "storage-unavailable"
   | "metadata-missing"
   | "request-cancelled"
+  | "channel-refused"
+  | "channel-unavailable"
   | "internal";
+type ChannelError =
+  "address-in-use" | "access-denied" | "name-too-long" | "invalid-endpoint" | "other";
 
 const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -88,8 +92,16 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
         "storage-unavailable",
         "metadata-missing",
         "request-cancelled",
+        "channel-refused",
+        "channel-unavailable",
         "internal",
       ],
+    },
+    channelError: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["address-in-use", "access-denied", "name-too-long", "invalid-endpoint", "other"],
     },
   },
   causal: "correlation",
@@ -108,8 +120,12 @@ export function recordGitHubConnectionActivity(
   outcome: Outcome,
   reason?: Failure,
   errorKind?: ActivityLogErrorKind,
-  recoveredCount?: number,
+  details: {
+    readonly recoveredCount?: number | undefined;
+    readonly channelError?: ChannelError | undefined;
+  } = {},
 ): void {
+  const { recoveredCount, channelError } = details;
   const closedReason: (typeof GITHUB_CONNECTION_ACTIVITY.fields.reason.values)[number] | undefined =
     reason;
   log.write(
@@ -127,6 +143,7 @@ export function recordGitHubConnectionActivity(
         loss: "none",
         ...(closedReason === undefined ? {} : { reason: closedReason }),
         ...(recoveredCount === undefined ? {} : { recoveredCount }),
+        ...(channelError === undefined ? {} : { channelError }),
       },
     ),
   );

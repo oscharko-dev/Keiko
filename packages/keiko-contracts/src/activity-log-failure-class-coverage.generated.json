@@ -40661,6 +40661,12 @@
               "required": true
             },
             {
+              "name": "channelError",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
