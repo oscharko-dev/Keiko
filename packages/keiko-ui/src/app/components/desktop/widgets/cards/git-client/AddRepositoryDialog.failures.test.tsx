@@ -281,6 +281,40 @@ describe("AddRepositoryDialog clone destination", () => {
     expect(destination).toHaveValue("/Users/me/Work/books");
   });
 
+  it("shows the end of a long destination, the repository's own folder, and the whole path on hover", async () => {
+    const scrolled = new WeakMap<HTMLInputElement, number>();
+    Object.defineProperty(HTMLInputElement.prototype, "scrollWidth", {
+      configurable: true,
+      get: () => 900,
+    });
+    Object.defineProperty(HTMLInputElement.prototype, "scrollLeft", {
+      configurable: true,
+      get(this: HTMLInputElement): number {
+        return scrolled.get(this) ?? 0;
+      },
+      set(this: HTMLInputElement, left: number) {
+        scrolled.set(this, left);
+      },
+    });
+    try {
+      const user = userEvent.setup();
+      native.pick.mockResolvedValue({ kind: "picked", paths: ["/Users/me/Work/clients/2026"] });
+      openClone(vi.fn());
+      await user.type(
+        screen.getByLabelText("Repository URL"),
+        "https://github.com/acme/report.git",
+      );
+      await user.click(screen.getByRole("button", { name: "Select folder" }));
+      const destination = screen.getByLabelText("Clone to folder");
+      await waitFor(() => expect(destination).toHaveValue("/Users/me/Work/clients/2026/report"));
+      expect(destination.scrollLeft).toBe(900);
+      expect(destination).toHaveAttribute("title", "/Users/me/Work/clients/2026/report");
+    } finally {
+      Reflect.deleteProperty(HTMLInputElement.prototype, "scrollWidth");
+      Reflect.deleteProperty(HTMLInputElement.prototype, "scrollLeft");
+    }
+  });
+
   it("keeps a Windows folder's separator and changes nothing when the chooser is cancelled", async () => {
     const user = userEvent.setup();
     openClone(vi.fn());

@@ -234,11 +234,26 @@ interface CloneFieldsProps {
   readonly t: OptionalWidgetTranslate;
 }
 
+/**
+ * A destination longer than its field shows its end, the repository's own folder, rather than the
+ * start of the chosen folder; never while the person is editing it. The whole path is its tooltip.
+ */
+function useShowPathEnd(path: string): RefObject<HTMLInputElement | null> {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const element = input.current;
+    if (element === null || element.ownerDocument.activeElement === element) return;
+    element.scrollLeft = element.scrollWidth;
+  }, [path]);
+  return input;
+}
+
 // The destination is chosen in the system folder chooser; the repository's own folder name is
 // added to it, as `git clone` would, and the field stays editable for a different name.
 function CloneFields(props: CloneFieldsProps): ReactNode {
   const { t, firstFieldRef } = props;
   const translate = useTranslate();
+  const destinationRef = useShowPathEnd(props.destinationPath);
   return (
     <>
       <label style={FIELD_LABEL_STYLE}>
@@ -256,8 +271,10 @@ function CloneFields(props: CloneFieldsProps): ReactNode {
         {t("gitClientWindow.addRepository.cloneDestination")}
         <span style={{ display: "flex", gap: "var(--space-3)" }}>
           <input
+            ref={destinationRef}
             style={{ ...INPUT_STYLE, flex: 1 }}
             value={props.destinationPath}
+            title={props.destinationPath === "" ? undefined : props.destinationPath}
             onChange={(event) => props.onDestinationPath(event.target.value)}
             aria-label={t("gitClientWindow.addRepository.cloneDestination")}
             placeholder={examplePath(repositoryFolderName(props.repositoryUrl))}
