@@ -454,7 +454,8 @@ envelope; since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID
 `REPOSITORY_HOST_UNVERIFIED` 403, `DESTINATION_EXISTS` 409, `DESTINATION_INVALID` 400,
 `DESTINATION_DENIED` 403) instead of a shared invalid-request or denied code; a well-formed address
 refused for its host, a loopback or private literal included, answers `REPOSITORY_HOST_UNVERIFIED`,
-never the malformed-address code. The native folder
+never the malformed-address code. An ssh address may name the user `git`, as the `git@host:path`
+form does; any other user name and any password stay `REPOSITORY_URL_INVALID`. The native folder
 dialog answers a folder Keiko may not use with `NATIVE_DIALOG_SELECTION_DENIED` (422) without
 echoing the path.
 `GitSyncOutcome` gains the additive `authority-denied` member so the sibling sync ledger can record

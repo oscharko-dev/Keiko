@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import { useRef, type ReactNode } from "react";
 import { JiraWriteApproval } from "./JiraWriteApproval";
+import { useFollowNewest } from "@/lib/useFollowNewest";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import { ApiError } from "@/lib/api";
 import * as diagnostics from "@/lib/client-diagnostics";
@@ -33,6 +35,15 @@ function approval(id = "approval-1"): ChatToolWriteApprovalView {
 afterEach(() => {
   vi.useRealTimers();
 });
+// The chat log around a card: the live region a waiting decision asks to be shown in.
+function LiveLog({ children }: { readonly children: ReactNode }): ReactNode {
+  const follow = useFollowNewest(useRef<HTMLElement | null>(null), "log");
+  return (
+    <div ref={follow.regionRef} role="log" data-following={String(!follow.paused)}>
+      {children}
+    </div>
+  );
+}
 async function ready(): Promise<void> {
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled(),
@@ -542,6 +553,35 @@ describe("Jira Chat write approvals", () => {
       );
       expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: "start" });
       await ready();
+    } finally {
+      reveal.mockRestore();
+    }
+  });
+
+  it("holds the chat log at a waiting decision until the human decided, then follows again", async () => {
+    const reveal = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    try {
+      const view = approval();
+      render(
+        <LiveLog>
+          <JiraWriteApproval
+            approval={view}
+            call={call}
+            turnState="pending"
+            observe={vi.fn().mockResolvedValue(view)}
+            decide={vi.fn().mockResolvedValue({ ...view, state: "approved" })}
+          />
+        </LiveLog>,
+      );
+      const log = screen.getByRole("log");
+      // The log shows the card from its title and stops following growth below it.
+      expect(reveal).not.toHaveBeenCalled();
+      expect(log).toHaveAttribute("data-following", "false");
+      await ready();
+      await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+      await waitFor(() => {
+        expect(log).toHaveAttribute("data-following", "true");
+      });
     } finally {
       reveal.mockRestore();
     }

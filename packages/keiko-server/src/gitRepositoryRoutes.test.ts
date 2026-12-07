@@ -32,6 +32,13 @@ function createCloneRepositoryHandler(
   );
 }
 
+// Built at run time so no credential-shaped literal sits in the source.
+const SSH_GIT_USER_WITH_PASSWORD = ((): string => {
+  const url = new URL("ssh://git@203.0.113.4/team/repo.git");
+  url.password = "x";
+  return url.href;
+})();
+
 let tmp: string;
 let store: UiStore;
 let sessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
@@ -353,6 +360,23 @@ describe("git repository routes", () => {
     }
   });
 
+  it("clones an ssh address that names the git user, as Bitbucket Data Center hands it out", async () => {
+    const destination = join(tmp, "app");
+    const repositoryUrl = "ssh://git@bitbucket.example.test:7999/team/repo.git";
+    const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
+      mkdirSync(destinationPath);
+      return Promise.resolve(null);
+    });
+
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl, destinationPath: destination }),
+      deps(),
+    );
+
+    expect(result.status).toBe(201);
+    expect(cloneRunner).toHaveBeenCalledWith(repositoryUrl, destination, expect.any(Function));
+  });
+
   it("rejects repository URLs that embed credentials", async () => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -387,19 +411,22 @@ describe("git repository routes", () => {
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
-  it.each(["ftp://10.1.2.3/team/repo.git", "https://token@10.1.2.3/team/repo.git"])(
-    "names %s an invalid address before judging its host",
-    async (repositoryUrl) => {
-      const cloneRunner = vi.fn(() => Promise.resolve(null));
-      const result = await createCloneRepositoryHandler(cloneRunner)(
-        ctx({ repositoryUrl, destinationPath: join(tmp, "app") }),
-        deps(),
-      );
-      expect(result.status).toBe(400);
-      expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
-      expect(cloneRunner).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    "ftp://10.1.2.3/team/repo.git",
+    "https://token@10.1.2.3/team/repo.git",
+    "ssh://other@203.0.113.4/team/repo.git",
+    SSH_GIT_USER_WITH_PASSWORD,
+    "https://git@203.0.113.4/team/repo.git",
+  ])("names %s an invalid address before judging its host", async (repositoryUrl) => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
 
   it.each([
     "https://169.254.169.254/acme/app.git",

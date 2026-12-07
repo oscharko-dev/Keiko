@@ -245,13 +245,22 @@ function classifyRepositoryHost(hostname: string): RepositoryHostClass | undefin
   return undefined;
 }
 
+/**
+ * No password ever; the only user name is `git` on an ssh address, the login the `git@host:path`
+ * form names too (Bitbucket Data Center hands out `ssh://git@host:7999/team/repo.git`).
+ */
+function repositoryUserInfoAllowed(url: URL): boolean {
+  if (url.password !== "") return false;
+  return url.username === "" || (url.protocol === "ssh:" && url.username === "git");
+}
+
 function repositoryHost(input: string): string | undefined {
   if (containsControlCharacter(input)) return undefined;
   const scpLike = /^git@([^:\s]+):[^\s]+$/u.exec(input);
   if (scpLike !== null) return scpLike[1];
   try {
     const url = new URL(input);
-    if (url.username !== "" || url.password !== "") return undefined;
+    if (!repositoryUserInfoAllowed(url)) return undefined;
     if (url.protocol !== "https:" && url.protocol !== "ssh:") return undefined;
     return url.hostname;
   } catch {

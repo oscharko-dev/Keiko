@@ -292,7 +292,9 @@ a run no earlier cause explains.
   envelope, and since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID`,
   `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS` (409), `DESTINATION_INVALID`,
   `DESTINATION_DENIED`); a well-formed address refused for its host, a loopback or private literal
-  included, answers `REPOSITORY_HOST_UNVERIFIED`. The `authority-denied` sync outcome is additive
+  included, answers `REPOSITORY_HOST_UNVERIFIED`. An ssh address may name the user `git`, as
+  `git@host:path` does; any other user name and any password stay `REPOSITORY_URL_INVALID`. The
+  `authority-denied` sync outcome is additive
   and no schema version is
   bumped.
 

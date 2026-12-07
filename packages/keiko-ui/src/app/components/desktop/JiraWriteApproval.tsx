@@ -24,6 +24,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
+import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
 import { JiraAttachmentReview } from "./JiraAttachmentReview";
@@ -242,13 +243,24 @@ function approvalOperationLabel(
     : t(jiraCallLabel(approval.operation, call.arguments));
 }
 
-/** A decision waits on the human, who may have scrolled away while the turn worked. */
+/**
+ * A decision waits on the human, who may have scrolled away while the turn worked: the card is shown
+ * from its title, and the chat stays there until the human decided, then follows the turn again.
+ */
 function useRevealWhileDecidable(decidable: boolean): RefObject<HTMLElement | null> {
   const card = useRef<HTMLElement>(null);
+  const revealed = useRef(false);
   useEffect(() => {
     const element = card.current;
-    if (decidable && typeof element?.scrollIntoView === "function")
-      element.scrollIntoView({ block: "start" });
+    if (element === null) return;
+    if (decidable) {
+      revealed.current = true;
+      if (!revealRowInLiveRegion(element) && typeof element.scrollIntoView === "function")
+        element.scrollIntoView({ block: "start" });
+    } else if (revealed.current) {
+      revealed.current = false;
+      followAfterRowInLiveRegion(element);
+    }
   }, [decidable]);
   return card;
 }
