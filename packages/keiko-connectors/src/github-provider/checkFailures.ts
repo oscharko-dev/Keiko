@@ -177,14 +177,15 @@ function annotationRow(raw: unknown): Record<string, unknown> {
   };
 }
 
-async function readAnnotations(
+function readAnnotations(
   session: Session,
   run: FailedRun,
 ): Promise<{ readonly reason: GitHubReadRefusal } | undefined> {
   const output = gitHubJsonObject(run.row.output);
   const count = output?.annotations_count;
-  if (typeof count !== "number" || count < 1) return undefined;
-  return annotationPages(session, run, 1);
+  return typeof count !== "number" || count < 1
+    ? Promise.resolve(undefined)
+    : annotationPages(session, run, 1);
 }
 
 /** Pages are read one after another: whether the next is read depends on this one. */

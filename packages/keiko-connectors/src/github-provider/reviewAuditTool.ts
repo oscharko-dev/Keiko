@@ -233,7 +233,7 @@ function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview 
       };
 }
 
-async function readPull(
+function readPull(
   read: GitHubReviewRead,
   repository: GitHubRepository,
   number: number,
