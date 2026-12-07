@@ -92,7 +92,7 @@ async function walkAndClean(ctx, group) {
   if (walked !== undefined) throw walked.error;
 }
 
-async function main([directory, configPath, group = "all", ...rest]) {
+function main([directory, configPath, group = "all", ...rest]) {
   requireLab(directory && configPath && !rest.length && GROUPS.has(group), "release3-arguments");
   const model = process.env.LAB_MODEL ?? DEFAULT_MODEL;
   requireLab(model !== BROWSER_MODEL_ID, "verified-local-model-required");

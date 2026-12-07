@@ -66,7 +66,7 @@ export async function checkFailureWalk(ctx) {
       { number },
       `Why did the checks of pull request #${String(number)} fail?`,
     ),
-    async (result) => explains(result, facts),
+    (result) => explains(result, facts),
   );
 }
 
@@ -106,7 +106,7 @@ export async function reviewAuditWalk(ctx) {
       { page: 1 },
       "Audit the reviews on the first page of this repository's pull requests: which template does each pull request follow, and what is missing?",
     ),
-    async (result) => agreesWithGitHub(ctx, result),
+    (result) => agreesWithGitHub(ctx, result),
   );
   const templated = ctx.lab.generation.pulls.templates.number;
   const page = await pageHoldingPull(ctx, templated, AUDIT_PAGE_MAX);
@@ -117,6 +117,6 @@ export async function reviewAuditWalk(ctx) {
       { page },
       `Audit the reviews on page ${String(page)} of this repository's pull requests: which template does each pull request follow, and what is missing?`,
     ),
-    async (result) => agreesWithGitHub(ctx, result, { page, templated: true }),
+    (result) => agreesWithGitHub(ctx, result, { page, templated: true }),
   );
 }

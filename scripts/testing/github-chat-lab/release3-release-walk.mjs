@@ -75,7 +75,7 @@ export async function releaseReadWalk(ctx) {
   );
 }
 
-async function declinedFirst(ctx, tag) {
+function declinedFirst(ctx, tag) {
   return async () => {
     const rows = await ctx.native(RELEASE_PAGE);
     requireLab(!rows.some((x) => x.tag_name === tag), "effect-before-decision");
@@ -89,7 +89,7 @@ async function draftStep(ctx, mode, index) {
   const fields = { tag, title, body };
   const options = {
     expectNoApproval: mode === "autonomous-delivery",
-    beforeDecision: await declinedFirst(ctx, tag),
+    beforeDecision: declinedFirst(ctx, tag),
   };
   // The person's own exact sentence: in Full access it runs without a card, as a person would say it.
   const scenario = {
