@@ -136,12 +136,21 @@ function withoutTrailingSeparators(value: string): string {
   return value.slice(0, end);
 }
 
-/** The folder name `git clone` itself chooses: the address's last segment without `.git`. */
+/**
+ * The folder name `git clone` itself chooses: the address's last segment without `.git`, always one
+ * folder inside the chosen one. A segment of dots only (`.` or `..`) would name the chosen folder or
+ * its parent, so it falls back like an empty one.
+ */
 export function repositoryFolderName(repositoryUrl: string): string {
   const address = withoutTrailingSeparators(repositoryUrl.trim());
-  const last = address.slice(Math.max(address.lastIndexOf("/"), address.lastIndexOf(":")) + 1);
+  const start = Math.max(
+    address.lastIndexOf("/"),
+    address.lastIndexOf("\\"),
+    address.lastIndexOf(":"),
+  );
+  const last = address.slice(start + 1);
   const name = last.endsWith(".git") ? last.slice(0, -".git".length) : last;
-  return name.length > 0 ? name : "repository";
+  return name.length > 0 && !/^\.+$/u.test(name) ? name : "repository";
 }
 
 /** Where a clone lands: the chosen folder plus the repository's name, in that folder's separator. */
@@ -374,9 +383,13 @@ export function AddRepositoryDialog({
     return () => cancelAnimationFrame(raf);
   }, [mode]);
 
+  const shownDestination =
+    cloneParent !== null && destinationFollowsUrl
+      ? cloneDestinationIn(cloneParent, repositoryUrl)
+      : destinationPath;
   const canSubmit =
     mode === "clone"
-      ? repositoryUrl.trim() !== "" && destinationPath.trim() !== ""
+      ? repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
       : localPath.trim() !== "";
 
   const addRepository = (correlationId: string): ReturnType<GitClientSeam["registerRepository"]> =>
@@ -384,7 +397,7 @@ export function AddRepositoryDialog({
       ? client.cloneRepository(
           {
             repositoryUrl: repositoryUrl.trim(),
-            destinationPath: destinationPath.trim(),
+            destinationPath: shownDestination.trim(),
           },
           correlationId,
         )
@@ -457,11 +470,12 @@ export function AddRepositoryDialog({
     });
   };
 
+  // The chooser is a separate system window: the address may change while it is open, so the
+  // handler stores only the chosen folder and the destination is derived from the current address.
   const chooseCloneFolder = (): void => {
     chooser.choose(translate("nativeDialog.selectFolder"), cloneParent ?? "", (parent) => {
       setCloneParent(parent);
       setDestinationFollowsUrl(true);
-      setDestinationPath(cloneDestinationIn(parent, repositoryUrl));
       setError(null);
     });
   };
@@ -469,8 +483,6 @@ export function AddRepositoryDialog({
   const changeRepositoryUrl = (value: string): void => {
     setRepositoryUrl(value);
     setError(null);
-    if (cloneParent !== null && destinationFollowsUrl)
-      setDestinationPath(cloneDestinationIn(cloneParent, value));
   };
 
   const changeDestinationPath = (value: string): void => {
@@ -565,7 +577,7 @@ export function AddRepositoryDialog({
           {mode === "clone" ? (
             <CloneFields
               repositoryUrl={repositoryUrl}
-              destinationPath={destinationPath}
+              destinationPath={shownDestination}
               onRepositoryUrl={changeRepositoryUrl}
               onDestinationPath={changeDestinationPath}
               onChooseFolder={chooseCloneFolder}

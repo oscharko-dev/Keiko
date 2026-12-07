@@ -12,7 +12,11 @@ import { OPTIONAL_WIDGET_EN_MESSAGES as en } from "@/lib/i18n-messages.optional.
 import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
 import type { NativeDialogPickOutcome } from "@/lib/native-file-dialog";
 import type { ProjectWithAvailability } from "@/lib/types";
-import { AddRepositoryDialog } from "./AddRepositoryDialog";
+import {
+  AddRepositoryDialog,
+  cloneDestinationIn,
+  repositoryFolderName,
+} from "./AddRepositoryDialog";
 import { DEFAULT_GIT_CLIENT, type GitClientSeam } from "./git-client-seam";
 
 const native = vi.hoisted(() => ({
@@ -291,5 +295,47 @@ describe("AddRepositoryDialog clone destination", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("Clone to folder")).toHaveValue("C:\\Users\\me\\Work\\app"),
     );
+  });
+
+  it("names the folder after the address typed while the system chooser was still open", async () => {
+    const user = userEvent.setup();
+    let pickFolder: (outcome: NativeDialogPickOutcome) => void = () => undefined;
+    native.pick.mockReturnValue(
+      new Promise<NativeDialogPickOutcome>((resolve) => {
+        pickFolder = resolve;
+      }),
+    );
+    openClone(vi.fn());
+    await user.click(screen.getByRole("button", { name: "Select folder" }));
+    // The chooser is a separate system window; the person types the address meanwhile.
+    await user.type(screen.getByLabelText("Repository URL"), "https://github.com/acme/report.git");
+    pickFolder({ kind: "picked", paths: ["/Users/me/Work"] });
+    await waitFor(() =>
+      expect(screen.getByLabelText("Clone to folder")).toHaveValue("/Users/me/Work/report"),
+    );
+  });
+});
+
+describe("clone destination name", () => {
+  it.each([
+    ["https://github.com/acme/report.git", "report"],
+    ["git@github.com:acme/ledger.git", "ledger"],
+    ["https://git.example.invalid/team/app/", "app"],
+    ["https://host/team/..", "repository"],
+    ["https://host/team/.", "repository"],
+    ["https://host/team/.git", "repository"],
+    ["https://host/org/..\\..\\AppData\\evil", "evil"],
+    ["", "repository"],
+  ])("names %j one folder: %s", (address, name) => {
+    expect(repositoryFolderName(address)).toBe(name);
+  });
+
+  it("keeps a clone inside the chosen folder whatever the address ends with", () => {
+    expect(cloneDestinationIn("/Users/me/Work", "https://host/team/..")).toBe(
+      "/Users/me/Work/repository",
+    );
+    expect(
+      cloneDestinationIn("C:\\Users\\me\\Work", "https://host/org/..\\..\\AppData\\evil"),
+    ).toBe("C:\\Users\\me\\Work\\evil");
   });
 });
