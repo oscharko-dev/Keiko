@@ -207,7 +207,8 @@ export function AddRepositoryDialog({
   useModalInteractionLock({ initialFocusRef: dialogRef });
 
   // #3646: Cancel/Escape/backdrop close this dialog while a clone/register request is still in
-  // flight (the submit button is the only control `busy` disables). The dialog then unmounts, but
+  // flight (`busy` disables the submit button, the mode tabs and the folder chooser, never Cancel).
+  // The dialog then unmounts, but
   // nothing previously cancelled the pending request, so its eventual resolution still called
   // `onAdded`/`onClose` and silently activated the result the user had already dismissed. Once
   // this instance is gone, its own settle handlers below become no-ops instead.
@@ -307,7 +308,7 @@ export function AddRepositoryDialog({
   // path field, which takes the focus, so the person reads it and opens it with Enter. Where Keiko
   // has no chooser, the button says so instead of doing nothing.
   const chooseLocalRepository = useCallback((): void => {
-    if (pickingFolder) return;
+    if (pickingFolder || busy) return;
     setPickingFolder(true);
     // The capability may still be unknown (the hook starts at false): ask before saying "unavailable".
     void (nativeDialogSupported ? Promise.resolve(true) : nativeFileDialogSupported())
@@ -331,7 +332,7 @@ export function AddRepositoryDialog({
         if (problem !== null) setError(problem);
       })
       .finally(() => setPickingFolder(false));
-  }, [localPath, nativeDialogSupported, pickingFolder, t]);
+  }, [busy, localPath, nativeDialogSupported, pickingFolder, t]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
@@ -424,7 +425,10 @@ export function AddRepositoryDialog({
                   ref={firstFieldRef}
                   style={INPUT_STYLE}
                   value={repositoryUrl}
-                  onChange={(event) => setRepositoryUrl(event.target.value)}
+                  onChange={(event) => {
+                    setRepositoryUrl(event.target.value);
+                    setError(null);
+                  }}
                   aria-label={t("gitClientWindow.addRepository.repositoryUrl")}
                   placeholder="https://github.com/org/repo.git"
                 />
@@ -436,7 +440,10 @@ export function AddRepositoryDialog({
                 <input
                   style={INPUT_STYLE}
                   value={destinationPath}
-                  onChange={(event) => setDestinationPath(event.target.value)}
+                  onChange={(event) => {
+                    setDestinationPath(event.target.value);
+                    setError(null);
+                  }}
                   aria-label={t("gitClientWindow.addRepository.cloneDestination")}
                   placeholder={examplePath("repo")}
                 />
@@ -450,7 +457,10 @@ export function AddRepositoryDialog({
                   ref={firstFieldRef}
                   style={{ ...INPUT_STYLE, flex: 1 }}
                   value={localPath}
-                  onChange={(event) => setLocalPath(event.target.value)}
+                  onChange={(event) => {
+                    setLocalPath(event.target.value);
+                    setError(null);
+                  }}
                   aria-label={t("gitClientWindow.addRepository.localPath")}
                   placeholder={examplePath("existing-repo")}
                 />
@@ -459,11 +469,12 @@ export function AddRepositoryDialog({
                   style={{
                     ...SECONDARY_BTN,
                     padding: "0 var(--space-3)",
-                    ...disabledStyle(pickingFolder || !nativeDialogSupported),
+                    ...disabledStyle(busy || pickingFolder || !nativeDialogSupported),
                   }}
                   onClick={chooseLocalRepository}
-                  // Stays focusable while the chooser is open, so the focus is not lost to the page.
-                  aria-disabled={pickingFolder || !nativeDialogSupported || undefined}
+                  // Stays focusable while the chooser is open or a request is pending, so the focus is
+                  // not lost to the page; a folder picked then would land beside a running request.
+                  aria-disabled={busy || pickingFolder || !nativeDialogSupported || undefined}
                   aria-label={t("gitClientWindow.addRepository.chooseLocal")}
                   title={t("gitClientWindow.addRepository.chooseLocal")}
                 >

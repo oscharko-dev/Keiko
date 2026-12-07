@@ -52,7 +52,7 @@ const WRITE_REFUSALS = hintTable({
   "githubChange.unknown": "outcome-unknown",
   "githubChange.mergeBlocked": "merge-blocked",
   "githubChange.requireConfirmation": "confirmation-required",
-  "githubChange.declined": "confirmation-declined",
+  "githubChange.declined": "confirmation-declined confirmation-declined-earlier",
   "githubChange.removalSensitive": "removal-preview-sensitive",
   "githubChange.incompletePreflight": "page-limit",
   "githubChange.branchDefault": "branch-default",
@@ -430,7 +430,7 @@ const REVIEW_WORKFLOW = new Set([
 
 const REVIEW_REFUSAL_GROUPS = [
   ["githubReview.confirmBeforePublishing", ["confirmation-required"]],
-  ["githubReview.publicationDeclined", ["confirmation-declined"]],
+  ["githubReview.publicationDeclined", ["confirmation-declined", "confirmation-declined-earlier"]],
   ["githubReview.approvalExpired", ["approval-expired"]],
   [
     "githubReview.confirmAgain",

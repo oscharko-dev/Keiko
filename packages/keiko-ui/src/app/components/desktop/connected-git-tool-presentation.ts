@@ -164,9 +164,10 @@ const REASON_GROUPS = {
     "untracked-files-impacted",
     "dirty-worktree-impacts-recovery",
   ],
-  "chat.git.reason.diverged": ["not-fast-forward"],
+  // Changes on both sides that do not apply cleanly: a diverged remote or conflicting branches.
+  "chat.git.reason.diverged": ["not-fast-forward", "conflicts"],
   // A local race (a branch ref moved while Git worked, a held ref lock), not a diverged remote.
-  "chat.git.reason.branchChanged": ["conflict", "conflicts"],
+  "chat.git.reason.branchChanged": ["conflict"],
   "chat.git.reason.pullFirst": ["non-fast-forward", "fetch-first"],
   "chat.git.reason.permissionDenied": ["permission-denied"],
   "chat.git.reason.operationInProgress": ["operation-in-progress"],
@@ -213,8 +214,8 @@ const REASON_GROUPS = {
     "no-operation-to-abort",
     "recovery-target-unset",
   ],
-  // After an approval these may follow a change that already ran, so none claims the repository is
-  // unchanged: the sentence says Keiko cannot tell and where to look.
+  // A failed run may have changed the repository, so these say Keiko cannot tell and where to look;
+  // before Git ran (blocked, refused) they read as `chat.git.reason.notRun` instead.
   "chat.git.reason.other": [
     "internal",
     "internal-error",
@@ -234,6 +235,7 @@ const REASON_GROUPS = {
     "approval-expired",
   ],
   "chat.git.reason.policy": [
+    "policy-block",
     "risk-class-ceiling",
     "policy-pack-blocked",
     "no-applicable-rule",
@@ -266,9 +268,29 @@ function sentencesByReason<K extends WidgetMessageKey>(
 const REASON_SENTENCES = sentencesByReason(REASON_GROUPS);
 const READ_SENTENCES = sentencesByReason(READ_GROUPS);
 
-/** The sentence a change's reason has in the table, undefined when only the fallback would read. */
-export function gitWriteReasonSentence(reason: string): WidgetMessageKey | undefined {
-  return REASON_SENTENCES.get(reason);
+// A run that failed while Git worked may have changed the repository: its cut-off output or a
+// stopped answer no longer reads as the refusal before the card that the same reason names.
+const FAILED_RUN_SENTENCES: ReadonlyMap<string, WidgetMessageKey> = new Map([
+  ["output-truncated", "chat.git.reason.answerCutOff"],
+  ["turn-aborted", "chat.git.reason.other"],
+]);
+
+/**
+ * The sentence a change's reason has for its outcome, undefined when only the fallback would read.
+ * Only a failed run may have changed the repository; a blocked or refused change never ran, so it
+ * never reads as "Keiko cannot tell".
+ */
+export function gitWriteReasonSentence(
+  reason: string,
+  outcome: string,
+): WidgetMessageKey | undefined {
+  if (outcome === "failed") return FAILED_RUN_SENTENCES.get(reason) ?? REASON_SENTENCES.get(reason);
+  const sentence = REASON_SENTENCES.get(reason);
+  return sentence === "chat.git.reason.other" ? "chat.git.reason.notRun" : sentence;
+}
+
+function fallbackSentence(outcome: string): WidgetMessageKey {
+  return outcome === "failed" ? "chat.git.reason.other" : "chat.git.reason.notRun";
 }
 
 const WRITE_STATES: ReadonlyMap<string, WidgetMessageKey> = new Map([
@@ -344,8 +366,9 @@ function writeView(
   if (outcome === "completed") return completedView(data, filesListed);
   // The decision card above already says the person declined or the approval lapsed.
   if (outcome === "approval-refused" && !unusableApproval(data, outcome)) return NO_OUTCOME;
-  const reason = typeof data.reason === "string" ? gitWriteReasonSentence(data.reason) : undefined;
-  return { ...NO_OUTCOME, failure: reason ?? "chat.git.reason.other" };
+  const reason =
+    typeof data.reason === "string" ? gitWriteReasonSentence(data.reason, outcome) : undefined;
+  return { ...NO_OUTCOME, failure: reason ?? fallbackSentence(outcome) };
 }
 
 function readOutcomeView(data: UnknownRecord): JiraToolOutcomeView {

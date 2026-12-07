@@ -14,7 +14,14 @@ import { CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS } from "@oscharko-dev/keiko-
 import { isRootRelativeFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import { validateGitCommitMessage } from "@oscharko-dev/keiko-contracts/runtime/git-commit-policy";
 import type {
+  GitDeliveryBlockReason,
+  GitDeliveryExecutionErrorCode,
+} from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
+import type { GitPreflightFindingCode } from "@oscharko-dev/keiko-contracts/runtime/git-preflight";
+import type {
+  GitSyncBlockReason,
   GitSyncOperation,
+  GitSyncOutcome,
   GitSyncPreview,
 } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { dirname, join } from "node:path";
@@ -31,8 +38,10 @@ import {
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type {
   GitMutationCommand,
+  GitMutationFailureCategory,
   GitMutationLifecycleResult,
   GitPublishLifecycleResult,
+  GitPublishRejectionReason,
   GitPushCommand,
   GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
@@ -61,14 +70,60 @@ import { executeGovernedPublish, governedPublishRefusal } from "./pushExecution.
 import {
   gitRepositoryInitializationBlocker,
   initializeGitRepository,
+  type InitializationOutcome,
 } from "./repositoryInitializationRoutes.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import { buildSyncPreview, runSyncExecute, type GitDeliverySyncSeams } from "./syncExecution.js";
 
 /** The closed result of one Chat Git write; `reason` is the owning layer's closed vocabulary. */
+/**
+ * The reasons the planner names itself. Every other reason keeps its owner's closed type, so a
+ * reason the `chat.git.write` line does not declare fails to compile here or its vocabulary test.
+ */
+export const CHAT_GIT_PLAN_REASONS = [
+  "approval-required",
+  "authority-denied",
+  "branch-created-switch-failed",
+  "branch-exists",
+  "changed-since-review",
+  "destination-ambiguous",
+  "destination-not-allowed",
+  "destination-too-long",
+  "detached-head",
+  "intent-to-add-staged",
+  "message-policy",
+  "no-changes-to-stage",
+  "no-remote",
+  "nothing-staged",
+  "nothing-staged-to-unstage",
+  "operation-in-progress",
+  "output-truncated",
+  "path-not-found",
+  "protected-paths-staged",
+  "some-paths-not-staged",
+  "some-paths-unchanged",
+  "unavailable",
+  "unborn-head",
+  "unresolved-conflict-markers",
+  "unresolved-conflicts",
+] as const;
+type ChatGitPlanReason = (typeof CHAT_GIT_PLAN_REASONS)[number];
+
+/** Every reason a planned Chat Git write can settle with, each from its owner's closed type. */
+export type ChatGitWriteReason =
+  | ChatGitPlanReason
+  | GitPreflightFindingCode
+  | GitDeliveryBlockReason
+  | GitDeliveryExecutionErrorCode
+  | GitMutationFailureCategory
+  | GitSyncOutcome
+  | GitSyncBlockReason
+  | GitPublishRejectionReason
+  | InitializationOutcome;
+
 export interface ChatGitWriteResult {
   readonly outcome: "completed" | "blocked" | "failed";
-  readonly reason?: string;
+  readonly reason?: ChatGitWriteReason;
 }
 
 /** A write ready for the person's decision: the governed steps it runs and what it shows. */
@@ -81,7 +136,7 @@ export interface ChatGitWritePlan {
 /** Refused before anyone is asked: invalid arguments, or a state the write cannot run from. */
 export interface ChatGitWriteRefusal {
   readonly refused: "invalid" | "blocked";
-  readonly reason?: string;
+  readonly reason?: ChatGitWriteReason;
 }
 
 export interface ChatGitWriteContext {
@@ -126,7 +181,9 @@ function snapshot(context: ChatGitWriteContext): Promise<GitWorktreeSnapshot> {
  * leaves no change a card can bind, so the write is refused before anyone is asked. An unreadable
  * sequencer state throws, as the kernel refuses it too.
  */
-async function indexStateRefusal(context: ChatGitWriteContext): Promise<string | undefined> {
+async function indexStateRefusal(
+  context: ChatGitWriteContext,
+): Promise<ChatGitWriteReason | undefined> {
   if (await gitSequencerOperationInProgress(context.workspace.root)) return "operation-in-progress";
   const state = await planningSnapshot(context);
   if (isRefusal(state)) return state.reason;
@@ -227,7 +284,7 @@ interface MutationSteps {
   readonly commands: readonly [GitMutationCommand, ...GitMutationCommand[]];
   readonly preview: Omit<ChatGitWriteApprovalPreview, "effectDigest" | "operation">;
   /** What a later step that does not complete leaves behind, as the result's reason. */
-  readonly laterStepReason?: string;
+  readonly laterStepReason?: ChatGitPlanReason;
 }
 
 // A write the kernel's preflight or policy gate would refuse is refused before the person is asked,
@@ -387,7 +444,7 @@ async function planBranch(
 async function commitGuard(
   context: ChatGitWriteContext,
   message: string,
-): Promise<string | undefined> {
+): Promise<ChatGitPlanReason | undefined> {
   const { deps, workspace } = context;
   const { policy } = await resolveGovernedCommitMessagePolicyDecision(
     deps,
@@ -413,7 +470,7 @@ async function commitGuard(
  */
 async function reviewableCommitIndex(
   context: ChatGitWriteContext,
-): Promise<ChatGitCommitIndex | string> {
+): Promise<ChatGitCommitIndex | ChatGitWriteReason> {
   const state = await indexStateRefusal(context);
   if (state !== undefined) return state;
   const { workspace, signal, correlationId, deps } = context;
@@ -559,16 +616,27 @@ async function planSync(
   };
 }
 
+/**
+ * The publish rejections a Chat result does not carry as they are: `unknown` keeps the kernel's own
+ * result, and `destination-changed` (the read that decides where Git pushes found other addresses
+ * than the card showed, so nothing was sent) settles as the refusal a branch re-pointed while the
+ * card was open gives.
+ */
+export const CHAT_GIT_SETTLED_PUBLISH_REJECTIONS: ReadonlyMap<
+  string,
+  ChatGitWriteResult | undefined
+> = new Map([
+  ["unknown", undefined],
+  ["destination-changed", { outcome: "blocked", reason: "changed-since-review" }],
+]);
+
 /** A push the remote rejected names the remote's own reason, not the kernel's generic category. */
 function publishResult(published: GitPublishLifecycleResult): ChatGitWriteResult {
   const result = mutationResult(published.lifecycle);
   const rejected = published.rejection?.reason;
-  if (result.outcome === "completed" || rejected === undefined || rejected === "unknown")
-    return result;
-  // The read that decides where Git pushes found other addresses than the card showed, so nothing
-  // was sent: the same refusal a branch re-pointed while the card was open gives.
-  if (rejected === "destination-changed")
-    return { outcome: "blocked", reason: "changed-since-review" };
+  if (result.outcome === "completed" || rejected === undefined) return result;
+  if (CHAT_GIT_SETTLED_PUBLISH_REJECTIONS.has(rejected))
+    return CHAT_GIT_SETTLED_PUBLISH_REJECTIONS.get(rejected) ?? result;
   return { ...result, reason: rejected };
 }
 
@@ -583,16 +651,19 @@ function pushRemote(current: GitWorktreeSnapshot, requested: unknown): string | 
 
 /**
  * Where a push to this remote goes, as Git resolves it now: every push URL, read without a
- * credential. More addresses than one bounded read holds are too long to show.
+ * credential. More addresses than one bounded read holds are too long to show; an answer that does
+ * not read as addresses (an empty one, a carriage return) cannot be shown unambiguously.
  */
 async function readPushDestinations(
   context: ChatGitWriteContext,
   remoteAlias: string,
-): Promise<readonly string[] | "too-long"> {
+): Promise<readonly string[] | "too-long" | "ambiguous"> {
   try {
     return await readPushDestinationUrls(context, remoteAlias);
   } catch (error) {
-    if (error instanceof GitWorktreeReadError && error.reason === "truncated") return "too-long";
+    if (!(error instanceof GitWorktreeReadError)) throw error;
+    if (error.reason === "truncated") return "too-long";
+    if (error.reason === undefined) return "ambiguous";
     throw error;
   }
 }
@@ -616,9 +687,10 @@ function readPushDestinationUrls(
 }
 
 // Git's own reading of a remote address: a URL has "scheme://"; otherwise a colon before the first
-// slash makes it the scp form "[user@]host:path", unless it is a Windows drive; anything else is a
-// local path. In the scp form the login ends at the first colon, unless it is bracketed
-// ("[::1]:path", "user@[::1]:path"), and ssh connects to the host after the login's last "@".
+// slash makes it the scp form "[user@]host:path", unless it is a drive on Windows ("c:/x" is the
+// ssh host "c" elsewhere); anything else is a local path. In the scp form the login ends at the
+// first colon, unless it is bracketed ("[::1]:path", "user@[::1]:path"), and ssh connects to the
+// host after the login's last "@".
 const URL_FORM = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
 const CURL_URL = /^(?:https?|ftps?):\/\//iu;
 const SCP_FORM = /^((?:[^/[]*@)?\[[^\]/]*\]|[^:/]+):(.*)$/u;
@@ -633,8 +705,11 @@ const PRINTABLE_ASCII = /^[\u0020-\u007E]*$/u;
  * destination cannot hide or reorder its host. Undefined when Git's host cannot be shown
  * unambiguously.
  */
-export function pushDestinationText(url: string): string | undefined {
-  return destinationOf(url);
+export function pushDestinationText(
+  url: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  return destinationOf(url, platform);
 }
 
 /** Every character outside printable ASCII shown as its mark, in one pass. */
@@ -650,9 +725,9 @@ function rewrittenByUrlParser(url: string): boolean {
   return url.includes("\\") || withHiddenCharactersMarked(url) !== url;
 }
 
-function destinationOf(url: string): string | undefined {
+function destinationOf(url: string, platform: NodeJS.Platform): string | undefined {
   if (URL_FORM.test(url)) return urlDestination(url);
-  const scp = DRIVE_PATH.test(url) ? null : SCP_FORM.exec(url);
+  const scp = platform === "win32" && DRIVE_PATH.test(url) ? null : SCP_FORM.exec(url);
   if (scp === null) return withHiddenCharactersMarked(url);
   const [, login = "", path = ""] = scp;
   // "evil:x@github.com:team/r.git" goes to the host "evil": a path with an "@" of its own reads as
@@ -706,7 +781,8 @@ function asciiHost(host: string): string {
 }
 
 type DestinationReview =
-  { readonly urls: readonly string[]; readonly preview: string } | { readonly reason: string };
+  | { readonly urls: readonly string[]; readonly preview: string }
+  | { readonly reason: ChatGitPlanReason };
 
 /**
  * Every destination, in full: a push to a destination the card cannot show whole and unambiguously
@@ -718,6 +794,7 @@ async function reviewDestinations(
 ): Promise<DestinationReview> {
   const urls = await readPushDestinations(context, remoteAlias);
   if (urls === "too-long") return { reason: "destination-too-long" };
+  if (urls === "ambiguous") return { reason: "destination-ambiguous" };
   const shown = urls.map((url) => pushDestinationText(url));
   if (shown.includes(undefined)) return { reason: "destination-ambiguous" };
   // The executor's own admission rule: an address it would refuse is refused before the card.

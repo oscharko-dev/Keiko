@@ -769,6 +769,44 @@ describe("turn selection for a Chat with a connected folder", () => {
     expect(JSON.stringify(f.diagnostics)).not.toContain(hidden);
   });
 
+  // Git may already have made the change when the answer is stopped during the approved run, so the
+  // change reads as failed ("cannot tell"), never as one stopped before Git made it.
+  it("reports a turn stopped while the approved change runs as failed, not as unchanged", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", false);
+    const controller = new AbortController();
+    vi.spyOn(gitDeliveryExecution, "executeGovernedMutation").mockImplementationOnce(() => {
+      controller.abort();
+      return Promise.reject(new Error("stopped while Git ran"));
+    });
+    const turn = await f.createTurn("repository-index-proof");
+    if (turn === undefined) throw new Error("Expected a repository turn");
+    await Promise.allSettled([
+      callIndexTurn(turn, message, "git.stage", undefined, controller.signal),
+    ]);
+    expectIndexLog("failed");
+    expect(lastWrite()).toMatchObject({ outcome: "failed", reason: "turn-aborted" });
+    expect(lastErrorKind()).toBe("cancelled");
+    expect(f.diagnostics).toHaveLength(0);
+  });
+
+  // The kernel's reason names its own error class, so a network failure is not an unknown one.
+  it("records a kernel failure under the error class its reason names", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", false);
+    const failed = {
+      outcome: {
+        status: "failed",
+        category: "execution-failure",
+        executionResult: { errorCode: "network-failure" },
+      },
+    } as unknown as Awaited<ReturnType<typeof gitDeliveryExecution.executeGovernedMutation>>;
+    vi.spyOn(gitDeliveryExecution, "executeGovernedMutation").mockResolvedValueOnce(failed);
+    await callIndex(f, message, "git.stage");
+    expect(lastWrite()).toMatchObject({ outcome: "failed", kernelReason: "network-failure" });
+    expect(lastErrorKind()).toBe("unavailable");
+  });
+
   it("runs the folder tool turn when the model is ready for tools", async () => {
     const f = fixture();
     expect(f.deps.connectedFolderChatCatalog).toBeDefined();
@@ -1141,6 +1179,8 @@ describe("grounded guidance of a folder tool turn", () => {
       "untrusted data",
       "[path:start-end]",
       "only line ranges you actually received",
+      // A Git call from an earlier turn is not a repeat: Git is read again in each turn.
+      "do not repeat a call you already made in this turn",
       GROUNDED_GIT_RESULT_RULE,
     ])
       expect(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE).toContain(phrase);
@@ -1922,6 +1962,29 @@ describe("Chat Git write refusals and drift", () => {
     }
     expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-too-long" });
+  });
+
+  // Git answers these before any card, so the refusal says why instead of an internal failure.
+  it("refuses a push to more addresses than one card holds as too long", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    for (let index = 0; index < 33; index += 1) {
+      const url = `https://git.example.invalid/r${String(index)}.git`;
+      git(f.root, ["remote", "set-url", "--add", "--push", "origin", url]);
+    }
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-too-long" });
+    expect(f.diagnostics).toHaveLength(0);
+  });
+
+  it("refuses a push to an address with a carriage return as ambiguous", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    const url = "https://git.example.invalid/o/r\r.git";
+    git(f.root, ["remote", "set-url", "--push", "origin", url]);
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-ambiguous" });
+    expect(f.diagnostics).toHaveLength(0);
   });
 
   it("refuses a push or a new branch over unresolved conflicts before anyone is asked", async () => {

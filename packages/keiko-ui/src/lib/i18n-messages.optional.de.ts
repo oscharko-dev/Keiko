@@ -1121,6 +1121,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Auslieferungsregeln dieses Repositorys erlauben diese Änderung nicht.",
   "chat.git.reason.newApproval":
     "Diese Änderung braucht eine neue Freigabe. Erneut fragen, um sie freizugeben.",
+  "chat.git.reason.notRun": "Git hat diese Änderung nicht vorgenommen.",
+  "chat.git.reason.answerCutOff":
+    "Die Antwort von Git wurde abgeschnitten. Nach dem Git-Status fragen.",
   "chat.git.reason.other":
     "Keiko kann nicht sagen, ob Git diese Änderung vorgenommen hat. Nach dem Git-Status fragen.",
   "chat.git.reason.destinationNotAllowed":
@@ -6755,7 +6758,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
   "gitClientWindow.sync.hint.retry": "Versuchen Sie es erneut.",
-  "gitClientWindow.sync.hint.stageChanges": "Die Änderungen zuerst vormerken.",
+  "gitClientWindow.sync.hint.stageChanges": "Merken Sie die Änderungen zuerst vor.",
   "gitClientWindow.sync.hint.configureUpstream": "Konfigurieren Sie zuerst einen Upstream-Branch.",
   "gitClientWindow.sync.hint.configureSigning": "Konfigurieren Sie zuerst die Commit-Signierung.",
   "gitClientWindow.sync.hint.resolveConflicts":

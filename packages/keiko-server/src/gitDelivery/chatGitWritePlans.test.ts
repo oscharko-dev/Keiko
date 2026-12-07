@@ -23,8 +23,6 @@ describe("pushDestinationText", () => {
     ["file:///srv/git/report.git", "/srv/git/report.git"],
     ["/srv/git/report.git", "/srv/git/report.git"],
     ["../report.git", "../report.git"],
-    ["C:\\repos\\report.git", "C:\\repos\\report.git"],
-    ["C:/repos/report.git", "C:/repos/report.git"],
     ["https://alice:pw@exa mple.invalid/r.git?x=1", "exa mple.invalid/r.git"],
     ["https://alice@exa mple.invalid", "exa mple.invalid"],
     ["https://alice@exa mple.invalid?x=1#f", "exa mple.invalid"],
@@ -56,6 +54,19 @@ describe("pushDestinationText", () => {
     expect(pushDestinationText(url)).toBe(shown);
   });
 
+  // Git reads a drive letter as a folder only on Windows; elsewhere "C:/x" is the ssh host "C".
+  it.each([
+    ["win32", "C:\\repos\\report.git", "C:\\repos\\report.git"],
+    ["win32", "C:/repos/report.git", "C:/repos/report.git"],
+    ["darwin", "C:/repos/report.git", "C:/repos/report.git"],
+    ["linux", "C:\\repos\\report.git", "C:\\repos\\report.git"],
+    ["win32", "c:/x@[github.com]:o/r", "c:/x@[github.com]:o/r"],
+    ["darwin", "c:/x@[github.com]:o/r", undefined],
+    ["linux", "c:/x@[github.com]:o/r", undefined],
+  ] as const)("on %s shows %s as %s", (platform, url, shown) => {
+    expect(pushDestinationText(url, platform)).toBe(shown);
+  });
+
   // Git's scp login ends at the first colon: "evil:x@github.com:team/r.git" goes to the host "evil",
   // and its path would read as a login at github.com.
   it.each([
@@ -70,6 +81,10 @@ describe("pushDestinationText", () => {
     // ssh contacts the host after the last "@" of everything before the first "/".
     "ssh://gitlab.example.invalid?x@evil.example.invalid/r.git",
     "ssh://git@github.com%2Fx@evil.example.invalid/o/r",
+    // Git ends the host at the "]" after the first "@[", even past the first "/".
+    "ssh://x@evil.example.invalid/y@[github.com]/z",
+    "ssh://x@evil.example.invalid/y%40%5Bgithub.com%5D/z",
+    "git@evil.example.invalid:o/x@[github.com]:r",
   ])("names no host for %s, which could be misread", (url) => {
     expect(pushDestinationText(url)).toBeUndefined();
   });

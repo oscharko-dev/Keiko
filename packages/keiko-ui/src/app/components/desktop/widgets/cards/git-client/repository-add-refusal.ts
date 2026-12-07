@@ -13,8 +13,9 @@ export function repositoryAddRefusal(
   mode: RepositoryAddMode,
 ): ClientGitClientAdditionRefusal {
   if (!(error instanceof ApiError)) return "other";
-  // Each server refusal code maps to the closed class the person reads and the log records; a code
-  // outside the contract's tables is "other", and the dialog keeps the server's own sentence for it.
+  // Each server refusal code maps to the closed class the log records; a code outside the
+  // contract's tables is "other". The person reads `repositoryAddFailureKey`'s localized sentence,
+  // never the server's own message.
   const table =
     mode === "clone" ? GIT_CLIENT_CLONE_REFUSAL_BY_CODE : GIT_CLIENT_OPEN_REFUSAL_BY_CODE;
   return Object.hasOwn(table, error.code) ? (table[error.code] ?? "other") : "other";

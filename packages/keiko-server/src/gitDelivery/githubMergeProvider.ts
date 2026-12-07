@@ -311,15 +311,16 @@ const DISPATCH_REFUSED = defineActivityLogOperation({
 });
 
 // Each refusal reads as the merge rejection it is: a moved head or base as `head-modified`, a merged
-// pull as `already-merged`, a closed or draft pull as `not-mergeable`. A verification read that
-// failed keeps its HTTP status, so a revoked token reads as a permission problem, not an outage.
+// pull as `already-merged`, a closed or draft pull, or one that is no longer the approved pull, as
+// `not-mergeable`. A verification read that failed keeps its HTTP status, so a revoked token reads
+// as a permission problem, not an outage.
 const DISPATCH_REFUSAL_TEXT: Readonly<Partial<Record<DispatchRefusalReason, string>>> = {
   "already-merged": "HTTP 409 Pull request is already merged",
   closed: "HTTP 409 Pull request is closed and not mergeable",
   draft: "HTTP 409 Pull request is a draft and not mergeable",
   "head-moved": "HTTP 409 Head branch was modified after the approval",
   "base-moved": "HTTP 409 Base branch was modified after the approval",
-  "destination-changed": "HTTP 409 Pull request destination was modified after the approval",
+  "destination-changed": "HTTP 409 Pull request is no longer the approved pull and not mergeable",
 };
 
 function moved(

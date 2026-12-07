@@ -687,9 +687,15 @@ unstage during a merge, cherry-pick or revert records `operation-in-progress` in
 and one beside unresolved conflicts `unresolved-conflicts`; a commit whose index holds a staged path
 Keiko may not show is `protected-paths-staged`, and one beside a path only marked with
 `git add -N` is `intent-to-add-staged`. A push whose
-destinations do not fit its card is refused as `destination-too-long`, and one whose address
-could read as another login as `destination-ambiguous`. A value outside these
-vocabularies is recorded as `other`. The line carries the elapsed milliseconds and the path count
+destinations do not fit its card, or that has more push addresses than one bounded read holds, is
+refused as `destination-too-long`; one whose address could read as another login or host, or that
+Git answers with a carriage return in it, as `destination-ambiguous`; and one whose address carries
+a password, a login outside ssh, or a host Keiko cannot check as `destination-not-allowed`, each
+before anyone is asked. A turn stopped while an approved change runs records `failed` with
+`turn-aborted`, since Git may already have made the change; stopped before, it records `refused`. A
+reason that names its own error class (`remote-unreachable`, `network-failure`,
+`head-hash-mismatch` and the others) sets `errorKind` in `kernelReason` as it does in `reason`. A value outside
+these vocabularies is recorded as `other`. The line carries the elapsed milliseconds and the path count
 under the Chat invocation correlation, which the kernel, sync and process lines of the same write
 share. Paths, branch names, remote names, commit messages and contents stay out of the log; only
 the tool result a completed stage, unstage or commit returns to the model names the files it took,
@@ -771,6 +777,14 @@ is the `git.delivery.dispatch.no-spawn` line. The line carries the Git Delivery 
 closed `errorKind` that follows the cause: `cancelled`, `timeout`, `authority-denied` (HTTP 401 or
 403), `rate-limited` (429), `target-mutated` (a moved or closed pull request) or `unavailable`. It
 never carries a repository, branch or commit.
+
+An everyday Chat GitHub write (`github.create-issue`, `github.comment-issue`, `github.update-issue`
+and the other write operations) and the review workflow line `github.review.workflow` record a
+declined confirmation as `confirmation-declined`. When the person declined the same change earlier in
+the turn, a repeated call is refused without a card and records `confirmation-declined-earlier`. The
+same change means the same operation on the same repository and issue, pull request or branch, the
+same review thread, and for a new item the same title. Neither carries an `errorKind`: an everyday
+write records both at `info` level, and `github.review.workflow` keeps `warn` for every refusal.
 
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 

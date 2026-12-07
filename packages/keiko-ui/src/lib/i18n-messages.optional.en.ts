@@ -1052,6 +1052,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The result was too large. Ask for a narrower view, such as one file.",
   "chat.git.reason.policy": "This repository's delivery rules do not allow this change.",
   "chat.git.reason.newApproval": "This change needs a new approval. Ask again to approve it.",
+  "chat.git.reason.notRun": "Git did not make this change.",
+  "chat.git.reason.answerCutOff": "Git's answer was cut off. Ask for the Git status.",
   "chat.git.reason.other":
     "Keiko cannot tell whether Git made this change. Ask for the Git status.",
   "chat.git.reason.destinationNotAllowed":

@@ -182,4 +182,61 @@ describe("the folder chooser and the mode tabs", () => {
     expect(screen.getByRole("button", { name: "Open local repository" })).toBeDisabled();
     settle({ project: PROJECT });
   });
+
+  it("keeps the chooser closed while a request is pending", async () => {
+    let settle: (value: { project: ProjectWithAvailability }) => void = () => undefined;
+    const registerRepository = vi.fn(
+      () =>
+        new Promise<{ project: ProjectWithAvailability }>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    open({ registerRepository });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Local repository path"), "/repos/alpha{Enter}");
+    const chooser = screen.getByRole("button", { name: "Choose local repository" });
+    expect(chooser).toHaveAttribute("aria-disabled", "true");
+    await user.click(chooser);
+    expect(native.pick).not.toHaveBeenCalled();
+    settle({ project: PROJECT });
+  });
+
+  it("clears a refusal once the person edits the field it was about", async () => {
+    open({
+      registerRepository: vi.fn(() =>
+        Promise.reject(new ApiError("PATH_NOT_FOUND", "English server text", 400)),
+      ),
+    });
+    const user = userEvent.setup();
+    const field = screen.getByLabelText("Local repository path");
+    await user.type(field, "/repos/missing{Enter}");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.type(field, "x");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears a refusal once the person edits a clone field", async () => {
+    render(
+      <AddRepositoryDialog
+        client={client({
+          cloneRepository: vi.fn(() =>
+            Promise.reject(new ApiError("GIT_CLONE_TIMEOUT", "English server text", 504)),
+          ),
+        })}
+        onAdded={vi.fn()}
+        onClose={vi.fn()}
+        initialMode="clone"
+      />,
+    );
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Repository URL"), "https://host.test/o/r.git");
+    await user.type(screen.getByLabelText("Clone to folder"), "/work/target{Enter}");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Repository URL"), "x");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.type(screen.getByLabelText("Clone to folder"), "{Enter}");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Clone to folder"), "y");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

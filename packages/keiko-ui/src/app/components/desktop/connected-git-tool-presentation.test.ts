@@ -101,7 +101,6 @@ describe("a Git refusal in plain words", () => {
     ["provider-rejected", "chat.git.reason.remoteRejected"],
     ["git-missing", "chat.git.reason.gitMissing"],
     ["unsafe-repository", "chat.git.reason.unsafeRepository"],
-    ["turn-aborted", "chat.git.reason.turnStopped"],
     ["precondition-failed", "chat.git.reason.gitRefused"],
   ])("names a change Git refused as %s in its own sentence", (reason, sentence) => {
     const data = { operation: "git.commit", outcome: "failed", pathCount: 0, reason };
@@ -188,8 +187,38 @@ describe("which sentence a producer reason reaches, in the rendered catalogs", (
     expect(sentence(failure, "de")).toBe(german);
   });
 
+  // Before Git ran nothing changed; a run that failed while Git worked may have changed something.
+  it.each([
+    ["refused", "turn-aborted", "chat.git.reason.turnStopped"],
+    ["failed", "turn-aborted", "chat.git.reason.other"],
+    ["blocked", "output-truncated", "chat.git.reason.tooManyFiles"],
+    ["refused", "output-truncated", "chat.git.reason.tooManyFiles"],
+    ["failed", "output-truncated", "chat.git.reason.answerCutOff"],
+    ["blocked", "unavailable", "chat.git.reason.notRun"],
+    ["blocked", "preflight-block", "chat.git.reason.notRun"],
+    ["refused", "internal", "chat.git.reason.notRun"],
+    ["failed", "internal", "chat.git.reason.other"],
+    ["blocked", "not-a-closed-reason", "chat.git.reason.notRun"],
+    ["failed", "not-a-closed-reason", "chat.git.reason.other"],
+  ])("reads a %s change with %s as %s", (outcome, reason, key) => {
+    expect(failureOf(outcome, reason)?.failure).toBe(key);
+  });
+
+  it.each([
+    ["notRun", "Git did not make this change.", "Git hat diese Änderung nicht vorgenommen."],
+    [
+      "answerCutOff",
+      "Git's answer was cut off. Ask for the Git status.",
+      "Die Antwort von Git wurde abgeschnitten. Nach dem Git-Status fragen.",
+    ],
+  ])("renders chat.git.reason.%s in both catalogs", (key, english, german) => {
+    expect(sentence(`chat.git.reason.${key}`, "en")).toBe(english);
+    expect(sentence(`chat.git.reason.${key}`, "de")).toBe(german);
+  });
+
   it("never claims a local race is a diverged remote or an unknown outcome is unchanged", () => {
-    expect(failureOf("failed", "conflicts")?.failure).not.toBe("chat.git.reason.diverged");
+    expect(failureOf("failed", "conflict")?.failure).toBe("chat.git.reason.branchChanged");
+    expect(failureOf("blocked", "conflicts")?.failure).toBe("chat.git.reason.diverged");
     expect(failureOf("failed", "precondition-failed")?.failure).not.toBe(
       "chat.git.reason.changedSinceReview",
     );
@@ -214,17 +243,21 @@ describe("every reason the chat.git.write operation can carry has a sentence", (
     expect(reasons.length).toBeGreaterThan(40);
   });
 
-  it.each(reasons.filter((reason) => !CARRIED_ELSEWHERE.has(reason)))(
-    "resolves %s to an explicit group, not the fallback",
-    (reason) => {
-      const key = gitWriteReasonSentence(reason);
-      expect(key).toBeDefined();
-      if (key === undefined) return;
-      expect(en[key as keyof typeof en].length).toBeGreaterThan(10);
-      expect(de[key as keyof typeof de].length).toBeGreaterThan(10);
-      expect(failureOf("failed", reason)?.failure).toBe(key);
-    },
-  );
+  // Only a failed run may have changed the repository: "cannot tell" never follows a change that
+  // never ran, and "did not make this change" never follows one that did.
+  const pairs = reasons
+    .filter((reason) => !CARRIED_ELSEWHERE.has(reason))
+    .flatMap((reason) => ["failed", "blocked", "refused"].map((outcome) => [outcome, reason]));
+  it.each(pairs)("resolves a %s change with %s to a sentence true for it", (outcome, reason) => {
+    const key = gitWriteReasonSentence(reason, outcome);
+    expect(key).toBeDefined();
+    if (key === undefined) return;
+    expect(en[key as keyof typeof en].length).toBeGreaterThan(10);
+    expect(de[key as keyof typeof de].length).toBeGreaterThan(10);
+    expect(failureOf(outcome, reason)?.failure).toBe(key);
+    if (outcome === "failed") expect(key).not.toBe("chat.git.reason.notRun");
+    else expect(key).not.toMatch(/^chat\.git\.reason\.(?:other|answerCutOff)$/u);
+  });
 
   it("lets a decision card carry a declined, expired or revoked approval", () => {
     for (const reason of ["declined", "expired", "revoked"])

@@ -204,9 +204,14 @@ such as a bidirectional override, a zero-width mark or a space other than the AS
 replacement mark. The listed paths follow the same rule, and so does the commit message, whose line
 breaks, tabs and the spaces of its language stay text; the commit itself takes the message exactly
 as written. A push whose destinations do not fit
-the card is refused as `destination-too-long`, and one whose scp path carries an "@" of its own,
-which would read as another login, as `destination-ambiguous`, so nobody approves an address they
-could not read. The push compares the reviewed addresses in the same read that decides where Git
+the card, or that has more push addresses than one bounded read holds, is refused as
+`destination-too-long`; one whose scp path carries an "@" of its own, which would read as another
+login, or whose address Git ends at a bracketed host after an "@" past the login (Git ends the
+host at the "]" after the first "@[" anywhere in the address, even past the first "/"), as
+`destination-ambiguous`; and one the executor would not push to (a password, a login outside ssh,
+`git+ssh` and `ssh+git`, or a host Keiko cannot check) as `destination-not-allowed`, so nobody
+approves an address they could not read or a push that could not run. A drive letter is a folder
+only on Windows; elsewhere Git reads `c:/x` as the ssh host `c`, and so does the card. The push compares the reviewed addresses in the same read that decides where Git
 pushes (the push preparation's read of the remote's push URLs, whose result is pinned for the
 transport), so a remote re-pointed while the card is open, or before dispatch, is never pushed to;
 the publish gateway records it as the closed rejection `destination-changed`, and Chat reports it

@@ -1661,7 +1661,11 @@ export async function readGitPushRemoteUrls(
   if (!output.endsWith("\n"))
     throw new GitWorktreeReadError("push destination metadata incomplete");
   const urls = output.slice(0, -1).split("\n");
-  if (urls.length > 32 || urls.some((url) => url.length === 0 || url.includes("\r")))
+  // More addresses than one bounded read holds read as a truncated answer; an empty address or one
+  // with a carriage return cannot be read as one address at all.
+  if (urls.length > 32)
+    throw new GitWorktreeReadError("push destination metadata too long", "truncated");
+  if (urls.some((url) => url.length === 0 || url.includes("\r")))
     throw new GitWorktreeReadError("push destination metadata invalid");
   return urls;
 }

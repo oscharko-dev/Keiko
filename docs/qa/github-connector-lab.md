@@ -889,8 +889,9 @@ node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config"
 ```
 
 The merge walk declines once, checks that the PR remains open, approves the same explicit request in
-a new turn, and verifies the merged commit in GitHub. A declined turn shows exactly one card: a
-repeated write on the declined target returns `confirmation-declined` without a second card. The
+a new turn, and verifies the merged commit in GitHub. A declined turn shows exactly one card: the
+same write repeated on the declined item returns `confirmation-declined-earlier` without a second
+card, while a different change still asks. The
 dual-Pod walk checks both the Jira remote link and the GitHub PR comment. The scope test counts
 outbound GitHub requests during the refused turn and checks the observer against a permitted read.
 Each case records its result only after independent readback succeeds.

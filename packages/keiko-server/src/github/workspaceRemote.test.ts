@@ -53,12 +53,23 @@ describe("classification before generic Git fallback", () => {
     });
     expect(githubWorkspaceRepository(remote, connection.webUrl)).toBe("Team/Project");
   });
-  it.each(["/local/repo", "../local-repo", "C:\\path\\repo", "file:///local/repo"])(
+  it.each(["/local/repo", "../local-repo", "file:///local/repo"])(
     "keeps local Git transport for %s",
     (remote) => {
       expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "local" });
     },
   );
+
+  it("keeps local Git transport for a drive path on Windows, the only place Git reads it so", () => {
+    const remote = "C:\\path\\repo";
+    expect(classifyWorkspaceRemoteHost(remote, "win32")).toEqual({ kind: "local" });
+    // Elsewhere Git hands the host "c" to ssh: no GitHub host, so no GitHub credential.
+    for (const platform of ["darwin", "linux"] as const)
+      expect(classifyWorkspaceRemoteHost(remote, platform)).toEqual({
+        kind: "host",
+        hostname: "c",
+      });
+  });
 
   it("keeps IPv6 SCP remotes on the established SSH transport", () => {
     expect(classifyWorkspaceRemoteHost("git@[::1]:team/project.git")).toEqual({

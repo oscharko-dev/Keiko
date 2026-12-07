@@ -198,6 +198,7 @@ const LOG = defineActivityLogOperation({
         "signature-failed",
         "internal-error",
         "approval-required",
+        "policy-block",
         "preflight-block",
         "execution-failure",
         "provider-failure",
@@ -278,11 +279,26 @@ function closedReason(value: string | undefined): ClosedReason {
   return { reason: "other" };
 }
 
+// The Git Delivery kernel's reasons that name their own error class, read the same way.
+const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLogErrorKind>>> = {
+  "remote-unreachable": "unavailable",
+  "network-failure": "unavailable",
+  "approver-not-authorized": "authority-denied",
+  "head-hash-mismatch": "target-mutated",
+  "verified-commit-drifted": "target-mutated",
+  "branch-already-exists": "target-exists",
+};
+
+function ownErrorKind({ reason, kernelReason }: ClosedReason): ActivityLogErrorKind | undefined {
+  if (reason !== undefined) return REASON_ERROR_KIND[reason];
+  return kernelReason === undefined ? undefined : KERNEL_REASON_ERROR_KIND[kernelReason];
+}
+
 function errorKind(
   outcome: Exclude<Outcome, "completed">,
-  reason: Reason | undefined,
+  closed: ClosedReason,
 ): ActivityLogErrorKind {
-  return (reason === undefined ? undefined : REASON_ERROR_KIND[reason]) ?? ERROR_KIND[outcome];
+  return ownErrorKind(closed) ?? ERROR_KIND[outcome];
 }
 
 interface WriteAttempt {
@@ -314,7 +330,7 @@ function result(
         correlationId: context.correlationId,
         ...(outcome === "completed"
           ? {}
-          : { level: "warn", errorKind: errorKind(outcome, closed.reason) }),
+          : { level: "warn", errorKind: errorKind(outcome, closed) }),
       },
       { operation, outcome, pathCount, durationMs, ...closed },
     ),
@@ -402,10 +418,16 @@ function finished(
   return result(attempt, outcome.outcome, { pathCount, reason: outcome.reason, paths });
 }
 
+/** Whether the approved change has started: from then on, Git may have changed the repository. */
+interface WriteProgress {
+  started: boolean;
+}
+
 async function applyWrite(
   attempt: WriteAttempt & { readonly operation: ChatGitWriteOperation },
   session: ChatGitWriteSession,
   args: CatalogJsonObject,
+  progress: WriteProgress,
 ): Promise<ManagedMcpToolResult> {
   const { deps, context, operation } = attempt;
   if (context.actionId === undefined)
@@ -435,6 +457,7 @@ async function applyWrite(
     return result(attempt, "approval-refused", { pathCount, reason: decision.refused });
   if (!decision.current())
     return result(attempt, "approval-refused", { pathCount, reason: "authority-denied" });
+  progress.started = true;
   return finished(attempt, await planned.run(decision), planned.preview);
 }
 
@@ -452,10 +475,13 @@ async function execute(
   const attempt = { deps, context, operation, startedAt };
   const session = context.gitWrite;
   if (session === undefined) return result(attempt, "refused", { reason: "session-unavailable" });
+  const progress: WriteProgress = { started: false };
   try {
-    return await applyWrite(attempt, session, args);
+    return await applyWrite(attempt, session, args, progress);
   } catch (error) {
-    if (context.signal.aborted) return result(attempt, "refused", { reason: "turn-aborted" });
+    // Stopped before the approved run, nothing changed; stopped during it, Git may have.
+    if (context.signal.aborted)
+      return result(attempt, progress.started ? "failed" : "refused", { reason: "turn-aborted" });
     emitServerDiagnostic(
       deps.diagnostics,
       serverDiagnosticFromError({

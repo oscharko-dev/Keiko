@@ -13,6 +13,7 @@ import type {
   GitDeliveryActionKind,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
+  GitPreflightFindingCode,
   GitCommitSigningDecision,
   GitCommitSigningReadFailure,
   GitDeliveryExecutionErrorCode,
@@ -1369,7 +1370,7 @@ export function governedMutationRefusal(
   command: GitMutationCommand,
   snapshot: GitWorktreeSnapshot,
   seams: Pick<GitDeliveryExecutionSeams, "policyPacks">,
-): string | undefined {
+): GitPreflightFindingCode | GitDeliveryBlockReason | undefined {
   return previewGitMutationRefusal(command, { snapshot, ...localMutationPolicyPacks(seams) });
 }
 

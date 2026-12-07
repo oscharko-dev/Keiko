@@ -11,6 +11,8 @@
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   GitDeliveryApprovalRequirement,
+  GitDeliveryBlockReason,
+  GitPreflightFindingCode,
   GitDeliveryProtectedBranchConstraint,
   GitDeliveryPushInputs,
   GitDeliveryRepoPolicyPack,
@@ -246,10 +248,10 @@ export interface GitDeliveryPushPreviewBody {
   // the user even submits.
   readonly forceBlocked: boolean;
   readonly signatureRequirement: GitDeliverySignatureRequirement;
-  readonly preflightBlockingCodes: readonly string[];
+  readonly preflightBlockingCodes: readonly GitPreflightFindingCode[];
   readonly preflightAdvisoryCodes: readonly string[];
   readonly policyOutcome: string;
-  readonly policyBlockReason?: string;
+  readonly policyBlockReason?: GitDeliveryBlockReason;
 }
 
 function signatureAdvisoryCodes(requirement: GitDeliverySignatureRequirement): readonly string[] {
@@ -310,7 +312,7 @@ export function governedPublishRefusal(
   command: GitPushCommand,
   snapshot: GitWorktreeSnapshot,
   seams: Pick<GitDeliveryPublishSeams, "policyPacks">,
-): string | undefined {
+): GitPreflightFindingCode | GitDeliveryBlockReason | undefined {
   const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
   const preview = buildGitDeliveryPushPreview(command, snapshot, packs);
   return preview.preflightBlockingCodes[0] ?? preview.policyBlockReason;

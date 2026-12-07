@@ -1,7 +1,13 @@
 import { hasHiddenNameCharacter } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
-import { ambiguousRemoteAuthority, classifyWorkspaceRemoteHost } from "@oscharko-dev/keiko-git";
-import { expect, it } from "vitest";
 import {
+  ambiguousRemoteAuthority,
+  classifyWorkspaceRemoteHost,
+  isAdmittedPushDestination,
+} from "@oscharko-dev/keiko-git";
+import { expect, it } from "vitest";
+import { hostGitHandsToSsh } from "../../../../tests/support/git-ssh-host.js";
+import {
+  assertFrequencyFloor,
   checkProperty,
   propertySettings,
   type Random,
@@ -76,3 +82,75 @@ it("never shows two names that differ in one hidden character alike", async () =
   });
   expect(compared).toBe(propertySettings({ name }).runs);
 });
+
+// Remotes Git hands to ssh, in the scp form and as ssh URLs, with the logins and bracketed hosts
+// whose reading differs between a regular expression and Git's own parser.
+const SSH_PREFIXES = ["", "ssh://", "git+ssh://", "https:", "file:"] as const;
+const SSH_LOGINS = ["", "git@", "x@y:", "a:b@", "u@v@", "alice:pw@"] as const;
+const SSH_HOSTS = ["github.com", "[github.com]", "[::1]", "git.example.invalid", "GitHub.COM."];
+const SSH_TAILS = ["", "x@[github.com]/", "x%40%5Bgithub.com%5D/", "x@evil.example.invalid:"];
+
+function sshRemote(random: Random): string {
+  const prefix = random.pick(SSH_PREFIXES);
+  const separator = prefix.endsWith("//") ? "/" : ":";
+  const tail = random.chance(0.5) ? "" : random.pick(SSH_TAILS);
+  const host = `${random.pick(SSH_LOGINS)}${random.pick(SSH_HOSTS)}`;
+  return `${prefix}${host}${separator}o/${tail}r.git`;
+}
+
+// One Git run per distinct remote: the generator repeats remotes, and a shrink re-reads them.
+const contactedHosts = new Map<string, string | undefined>();
+function contactedHost(remote: string): string | undefined {
+  if (!contactedHosts.has(remote)) contactedHosts.set(remote, hostGitHandsToSsh(remote));
+  return contactedHosts.get(remote);
+}
+
+/** The host a push card names: before the scp colon, the port or the path, without brackets. */
+function shownHost(shown: string): string {
+  const host = shown.startsWith("[") ? shown.slice(1, shown.indexOf("]")) : shown.split(/[:/]/u)[0];
+  return (host ?? "").replace(/\.+$/u, "").toLowerCase();
+}
+
+it.skipIf(process.platform === "win32")(
+  "names the host Git hands to ssh, on the card and for the connection, or refuses the push",
+  async () => {
+    const name = "a push card and the classifier name the host ssh contacts";
+    let classified = 0;
+    let shown = 0;
+    await checkProperty({
+      name,
+      runs: 60,
+      generate: sshRemote,
+      property: (remote) => {
+        const contacted = contactedHost(remote);
+        const host = classifyWorkspaceRemoteHost(remote);
+        if (host.kind === "local") expect(contacted).toBeUndefined();
+        if (host.kind === "host" && contacted !== undefined) {
+          expect(host.hostname.replace(/^\[(.*)\]$/u, "$1")).toBe(contacted);
+          classified++;
+        }
+        const text = pushDestinationText(remote);
+        if (!isAdmittedPushDestination(remote) || text === undefined) return;
+        expect(contacted).toBeDefined();
+        expect(shownHost(text)).toBe(contacted);
+        shown++;
+      },
+    });
+    const { runs } = propertySettings({ name, runs: 60 });
+    assertFrequencyFloor({
+      what: "a classified host",
+      count: classified,
+      runs,
+      share: 0.2,
+      validatedRuns: 60,
+    });
+    assertFrequencyFloor({
+      what: "an admitted card",
+      count: shown,
+      runs,
+      share: 0.1,
+      validatedRuns: 60,
+    });
+  },
+  30_000,
+);

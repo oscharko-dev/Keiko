@@ -30,6 +30,7 @@ export type GitHubReviewSubmitFailure =
   | GitHubReadRefusal
   | "confirmation-required"
   | "confirmation-declined"
+  | "confirmation-declined-earlier"
   | "confirmation-unavailable"
   | "confirmation-conflict"
   | "approval-expired"

@@ -1084,6 +1084,12 @@ push credential, is covered in
 
 ---
 
+A push requested in Chat that is refused before its card because of its address
+(`destination-not-allowed`, `destination-ambiguous`, `destination-too-long`) is covered in
+[A Chat push is refused because of its address](./chat-git-push-destination-refused.md).
+
+---
+
 A repository that cannot be opened because it holds a large untracked tree (an un-ignored `node_modules`) — "The selected checkout could not be opened." or "Could not load the repository status." — is covered in [Open a repository with many untracked files](git-status-many-untracked-files.md), including the `.gitignore` advice.
 
 ---
