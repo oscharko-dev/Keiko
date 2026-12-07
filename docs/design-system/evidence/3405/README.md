@@ -1155,3 +1155,11 @@ Add repository dialog sentences, changed both optional catalogs. The nine Chromi
 outage recovery. Only the three records were renewed; they bind the revised catalogs and pass the
 freshness gate. The Editor B1, B2 and B3 budgets passed with the committed, byte-identical bundle
 record.
+
+## Chat Git and GitHub decline review round — 2026-12-07, second pass (#4614, #4615, #4616)
+
+The sentences for a Git change that did not run and for Git output that was cut off, and the formal
+German Git client hint, changed both optional catalogs. The nine Chromium cases passed in 1.6 minutes
+in the Linux gates image with Node 26.13.1, including real BFF outage recovery. Only the three
+records were renewed; they bind the revised catalogs and pass the freshness gate. The Editor B1, B2
+and B3 budgets passed with the committed, byte-identical bundle record.
