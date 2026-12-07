@@ -512,12 +512,15 @@ export const CHAT_GIT_DESTINATION_MAX_CHARS = 512;
 // name also hides behind every separator but the space; a commit message is prose, so its line
 // breaks, tabs and the spaces of its language are text.
 const HIDDEN = String.raw`\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800`;
-const HIDDEN_NAME_CHARACTER = new RegExp(`(?! )[${HIDDEN}\\p{Z}]`, "u");
-const HIDDEN_MESSAGE_CHARACTER = new RegExp(`(?![\\n\\t])[${HIDDEN}\\p{Zl}\\p{Zp}]`, "u");
+const HIDDEN_NAME_CHARACTER = new RegExp(String.raw`(?! )[${HIDDEN}\p{Z}]`, "u");
+const HIDDEN_MESSAGE_CHARACTER = new RegExp(String.raw`(?![\n\t])[${HIDDEN}\p{Zl}\p{Zp}]`, "u");
 // A literal replacement character is marked as well, so every mark names the one character it
 // stands for and two different texts never read alike.
-const MARKED_NAME_CHARACTERS = new RegExp(`(?! )[${HIDDEN}\\p{Z}\\uFFFD]`, "gu");
-const MARKED_MESSAGE_CHARACTERS = new RegExp(`(?![\\n\\t])[${HIDDEN}\\p{Zl}\\p{Zp}\\uFFFD]`, "gu");
+const MARKED_NAME_CHARACTERS = new RegExp(String.raw`(?! )[${HIDDEN}\p{Z}\uFFFD]`, "gu");
+const MARKED_MESSAGE_CHARACTERS = new RegExp(
+  String.raw`(?![\n\t])[${HIDDEN}\p{Zl}\p{Zp}\uFFFD]`,
+  "gu",
+);
 /** The longest mark of one character: a replacement mark and "[U+10FFFF]". */
 export const CHAT_GIT_MARK_MAX_CHARS = 11;
 
