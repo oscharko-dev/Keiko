@@ -1179,3 +1179,12 @@ scrollable file list changed both optional catalogs. The nine Chromium cases pas
 gates image with Node 26.13.1, including real BFF outage recovery. Only the three records were
 renewed; they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3
 budgets passed with the committed, byte-identical bundle record.
+
+## GitHub Release 3 review round — 2026-12-08 (#4617)
+
+The release publication card's fact labels and values (attached files, whether the release becomes
+the latest one, yes and no in place of true and false, the release ID) and the failed-checks and
+audit result texts changed both optional catalogs. The nine Chromium cases passed in the Linux gates
+image with Node 26.13.1, including real BFF outage recovery. Only the three records were renewed;
+they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3 budgets passed
+with the committed, byte-identical bundle record.

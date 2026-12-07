@@ -1303,3 +1303,32 @@ The receipt is one body-free JSON line, also written as `release3-evidence.json`
 private state directory. It carries the model label, a digest of the walked cases, one row per
 step with its access mode, decision count and counts (`itemCount`, `failureEntryCount`,
 `auditPullCount`, `auditFollowCount`, `auditLackCount`, `auditNoneCount`) and no text from GitHub.
+
+### Release 3 receipts on `ee3de9cd7`
+
+Walked on 2026-12-08 on macOS (Node 26.13.1) through ordinary Chromium Chat with
+`keiko-gemma4-31b-8bit`, after `npm run build` and `npm run build:ui`. Every group passed, and
+each step matched one new persisted typed terminal.
+
+| Group          | Cases: access mode and decisions                                                                                                                                 | Counts                                                                                                            | Body-free receipt SHA-256                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `releases`     | List and one release, Ask for approval, no card                                                                                                                  | `itemCount` 1; ID, tag, draft flag and base equal GitHub's                                                        | `baa682fa1430d6866af446b8b328f8793abc2a20f5621649ac5b1e90764835c3` |
+| `publish`      | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card); in Full access publishing declined, then confirmed (one card each) | The release stayed a draft after the decline; after the confirm the tag names the commit the card showed          | `0c3659976fc9323810ca46c67a4609669b45ca8023614f31111ee5ff6331490e` |
+| `checks`       | Failure analysis of the failing fixture pull request, Ask for approval, no card                                                                                  | `failureEntryCount` 2, equal to GitHub's failed check runs and failing statuses                                   | `91eca74d7a9dcc87c9771abe1df3cdc2b7bbfa1ca3408c13e8d2edca6b6a3c23` |
+| `audit`        | First page, then the page holding the templated pull request, Ask for approval, no card                                                                          | 30 pull requests per page; first page 30 without a template; templated page 1 lacking sections, 29 without        | `e66861a8bce79bd98c668ad129783cea3899b8e71cf3bff3dbacccd8ebffdefa` |
+| Fetch and pull | A fetch and a pull walked in Chat; the remote re-pointed while the card was open                                                                                 | 7 of 7 checks: each card names its destination and reads back; the re-pointed run was refused and fetched nothing | `64adb3bcb5e15484fb6e41e6d01fa4c2f721fd05362f5311cd81f22cb9448230` |
+
+A second `publish` run on `7d3fe7f9b` with `LAB_CAPTURE_DIR` set kept a picture of the card for the
+visual check: repository, release ID, tag, target, commit, "Tag exists already: No", title,
+"Pre-release: No", text, "Becomes the latest release: Yes" and "Attached files: None", with no
+`true` or `false` and no shortening note.
+
+The walk on the head before, `4109c24ba`, found one product defect and three gaps in the lab
+procedure, all repaired before this run. The release reads failed in Chat as `handler-failed`,
+because the read result carried a field its declared item schema closes; the ref is now reported as
+`base`, and a test serves both reads through the managed host's result schema. The publish card's
+event was refused because the walk served a UI built before the change; the procedure above now
+builds the UI. The first audit step left its page open and the model rightly read the second page
+as well; each step now names its page. The browser's client diagnostics went to the working
+directory's `.keiko` instead of the run's own log; the lab now binds the process-wide logger to the
+run's log.
