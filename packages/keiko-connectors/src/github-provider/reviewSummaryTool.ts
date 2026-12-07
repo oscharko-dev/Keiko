@@ -21,7 +21,11 @@ import {
   readGitHubReviewRisks,
   verifiedGitHubReviewRisks,
 } from "./reviewBody.js";
-import { resolveGitHubReviewAccess, type GitHubReviewAccess } from "./reviewPull.js";
+import {
+  resolveGitHubReviewAccess,
+  type GitHubReviewAccess,
+  type GitHubReviewPull,
+} from "./reviewPull.js";
 import type { GitHubReadProviderOptions } from "./provider.js";
 import {
   GITHUB_READ_INCOMPLETE_RULE,
@@ -39,7 +43,7 @@ export const GITHUB_REVIEW_LANGUAGE_INPUT = { type: "string", enum: ["en", "de"]
 const NUMBER = { type: "integer", minimum: 0 } as const;
 const TEXT = { type: "string" } as const;
 const DESCRIPTION =
-  "Read a pull request's review facts and evidence links for a plain-language summary, without its title or description";
+  "Read a pull request's title, review facts and evidence links for a plain-language summary, without its description";
 const MAX_TEXT_BYTES = 56_000;
 export const GITHUB_REVIEW_PAGE_REFUSAL = {
   reason: "page-out-of-range",
@@ -74,6 +78,9 @@ const COUNTS = object(
 );
 
 export const GITHUB_REVIEW_SUMMARY_FIELDS = {
+  title: TEXT,
+  authorAssociation: TEXT,
+  untrusted: { type: "boolean" },
   factBlock: TEXT,
   factCounts: COUNTS,
   number: NUMBER,
@@ -236,10 +243,17 @@ function fittingSummaryPage(
   return undefined;
 }
 
+/** The title is the author's own text: it travels marked as untrusted, beside Keiko's facts. */
+function summaryTitle(pull: GitHubReviewPull): CatalogJsonObject {
+  return pull.title === undefined
+    ? {}
+    : { title: pull.title.text, authorAssociation: pull.title.authorAssociation, untrusted: true };
+}
+
 function summaryData(
   facts: GitHubReviewFacts,
   args: CatalogJsonObject,
-  repository: string,
+  pull: GitHubReviewPull,
   language: GitHubReviewLanguage,
 ):
   | { readonly data: CatalogJsonObject; readonly pagination: SummaryPagination }
@@ -252,7 +266,8 @@ function summaryData(
     common: {
       outcome: "succeeded",
       operation: GITHUB_REVIEW_SUMMARY,
-      repository,
+      repository: `${pull.repository.owner}/${pull.repository.name}`,
+      ...summaryTitle(pull),
       revision: facts.head,
       number: args.number ?? 0,
       summaryUrl: facts.url,
@@ -368,9 +383,8 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const prior = token === undefined ? state?.facts : undefined;
   const facts = await pinnedFacts(access, state, turn, token);
   if ("reason" in facts) return githubReadRefusal(facts.reason);
-  const { owner, name } = access.pull.repository;
   const language = effectiveReviewLanguage(options, context, access.args.language);
-  const result = summaryData(facts, access.args, `${owner}/${name}`, language);
+  const result = summaryData(facts, access.args, access.pull, language);
   if ("reason" in result) return refusedPage(result.reason);
   const annotation = annotateSummary(result.data, access.args.risks, prior);
   const unavailable = sourceGaps(facts);

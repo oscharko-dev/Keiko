@@ -59,7 +59,7 @@ function reply(body: unknown, more = false): Promise<GitHubHttpReadResult> {
   return Promise.resolve({ kind: "response", status: 200, headers: new Headers(), body, more });
 }
 
-function upstream(readback = upstreamPull): GitHubReviewRead {
+function upstream(readback: Readonly<Record<string, unknown>> = upstreamPull): GitHubReviewRead {
   return (operation) => {
     if (operation.kind === "review-threads")
       return reply({
@@ -400,6 +400,67 @@ async function followBudgetLimitedSummary(
   }
   throw new Error("Summary continuation failed to end");
 }
+
+describe("GitHub review summary title", () => {
+  const context: SummaryContext = {
+    invocationId: "summary-title",
+    correlationId: "summary-title",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+
+  function summaryTool(
+    readback: Readonly<Record<string, unknown>>,
+    exposesCredential?: (text: string) => boolean,
+  ): ManagedMcpTool<SummaryContext> {
+    const facts = upstream({ ...upstreamPull, ...readback });
+    const tool = createGitHubReadProvider<SummaryContext>({
+      binding: () => binding,
+      request: async (_binding, operation) => {
+        const result = await facts(operation);
+        return exposesCredential === undefined || result.kind !== "response"
+          ? result
+          : { ...result, exposesCredential };
+      },
+      maxTextBytes: () => 8192,
+      activity: { recordRead: vi.fn() },
+      recordReviewFacts: vi.fn(),
+    })
+      .tools()
+      .find(({ name }) => name === "github.review-summary");
+    if (tool === undefined) throw new TypeError("GitHub summary unavailable");
+    return tool;
+  }
+
+  it("names the pull request's title as untrusted author text beside the facts", async () => {
+    const tool = summaryTool({
+      title: "Widget <!-- keep this away -->retry",
+      author_association: "CONTRIBUTOR",
+    });
+    const result = await tool.execute({ number: 2 }, context);
+    expect(result.data).toMatchObject({
+      outcome: "succeeded",
+      title: "Widget retry",
+      authorAssociation: "CONTRIBUTOR",
+      untrusted: true,
+    });
+    expect(JSON.stringify(result.data)).not.toContain("keep this away");
+  });
+
+  it("leaves the title out when GitHub sent none or it repeats the connection's credential", async () => {
+    const connectionValue = "lab-connection-value-4617";
+    const untitled = await summaryTool({}).execute({ number: 2 }, context);
+    const reflected = await summaryTool({ title: `Rotate ${connectionValue}` }, (text) =>
+      text.includes(connectionValue),
+    ).execute({ number: 2 }, context);
+    for (const result of [untitled, reflected]) {
+      expect(result.data).toMatchObject({ outcome: "succeeded", revision: head });
+      expect(result.data).not.toHaveProperty("title");
+      expect(result.data).not.toHaveProperty("untrusted");
+    }
+    expect(JSON.stringify(reflected.data)).not.toContain(connectionValue);
+  });
+});
 
 describe("GitHub review facts", () => {
   it("joins every GitHub fact source and renders the same result from the same head", async () => {
