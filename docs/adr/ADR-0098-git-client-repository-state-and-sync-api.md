@@ -227,7 +227,9 @@ cherry-pick or revert (`operation-in-progress`) and beside unresolved conflicts
 whose index holds a staged path Keiko may not show, such as `.env` added with `git add -f`
 outside Keiko, is refused as `protected-paths-staged` instead of being reviewed with a partial
 list, and one beside a path only marked with `git add -N`, which `write-tree` leaves out, as
-`intent-to-add-staged`. A commit reads HEAD against the index only, so the number of tracked
+`intent-to-add-staged`. The commit card marks each listed path as added, modified or deleted and
+counts every deletion, listed or not, so a commit that removes a file is never approved unseen.
+A commit reads HEAD against the index only, so the number of tracked
 files, or a tracked and unchanged file whose name the status scan cannot represent (`a\b.txt`),
 never refuses one; such a name staged is `unrepresentable-path`. A stage or unstage still needs
 that scan, which cannot tell whether such a file changed, so beside one it is
@@ -450,7 +452,9 @@ No route is added or re-shaped. `/api/projects`, `/api/git/status|diff|branches`
 `gitDelivery/*` endpoint envelopes remain unchanged. `/api/repositories/clone` keeps its success
 envelope; since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID` 400,
 `REPOSITORY_HOST_UNVERIFIED` 403, `DESTINATION_EXISTS` 409, `DESTINATION_INVALID` 400,
-`DESTINATION_DENIED` 403) instead of a shared invalid-request or denied code, and the native folder
+`DESTINATION_DENIED` 403) instead of a shared invalid-request or denied code; a well-formed address
+refused for its host, a loopback or private literal included, answers `REPOSITORY_HOST_UNVERIFIED`,
+never the malformed-address code. The native folder
 dialog answers a folder Keiko may not use with `NATIVE_DIALOG_SELECTION_DENIED` (422) without
 echoing the path.
 `GitSyncOutcome` gains the additive `authority-denied` member so the sibling sync ledger can record

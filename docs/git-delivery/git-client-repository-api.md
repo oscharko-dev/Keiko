@@ -291,7 +291,9 @@ a run no earlier cause explains.
   `gitDelivery/*` endpoint envelope remain unchanged. `/api/repositories/clone` keeps its success
   envelope, and since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID`,
   `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS` (409), `DESTINATION_INVALID`,
-  `DESTINATION_DENIED`). The `authority-denied` sync outcome is additive and no schema version is
+  `DESTINATION_DENIED`); a well-formed address refused for its host, a loopback or private literal
+  included, answers `REPOSITORY_HOST_UNVERIFIED`. The `authority-denied` sync outcome is additive
+  and no schema version is
   bumped.
 
 ## 5. Named limitations

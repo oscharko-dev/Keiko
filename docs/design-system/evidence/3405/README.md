@@ -1171,3 +1171,11 @@ Keiko cannot show changed both optional catalogs. The nine Chromium cases passed
 image with Node 26.13.1, including real BFF outage recovery. Only the three records were renewed;
 they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3 budgets passed
 with the committed, byte-identical bundle record.
+
+## Chat Git review round — 2026-12-07, fourth pass (#4615)
+
+The commit card's change marks (new, changed, deleted), its total line and the label of its
+scrollable file list changed both optional catalogs. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1, including real BFF outage recovery. Only the three records were
+renewed; they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3
+budgets passed with the committed, byte-identical bundle record.
