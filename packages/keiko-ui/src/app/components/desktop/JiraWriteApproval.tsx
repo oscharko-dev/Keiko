@@ -10,7 +10,10 @@ import {
   type RefObject,
 } from "react";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
-import type { ChatGitWriteApprovalPreview } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
+import type {
+  ChatGitChangeKind,
+  ChatGitWriteApprovalPreview,
+} from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   decideJiraChatWriteApproval,
@@ -346,18 +349,46 @@ function githubApprovalContent(
   return undefined;
 }
 
+function GitWriteFile({
+  path,
+  kind,
+}: {
+  readonly path: string;
+  readonly kind: ChatGitChangeKind | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <li className={kind === "deleted" ? styles.cmpGitDeleted : undefined}>
+      <code>{path}</code>
+      {kind !== undefined && (
+        <span className={styles.cmpGitChange}>{t(`chat.git.write.change.${kind}`)}</span>
+      )}
+    </li>
+  );
+}
+
 function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
   const t = useTranslate();
   return (
     <fieldset className={`${styles.cmpFactsGroup} ${styles.cmpGitFiles}`}>
       <legend>{t("chat.git.write.files", { count: preview.pathCount })}</legend>
-      <ul>
-        {preview.paths.map((path) => (
-          <li key={path}>
-            <code>{path}</code>
-          </li>
-        ))}
-      </ul>
+      {preview.deletedCount !== undefined && (
+        <p>
+          {t("chat.git.write.changeTotals", {
+            kept: preview.pathCount - preview.deletedCount,
+            deleted: preview.deletedCount,
+          })}
+        </p>
+      )}
+      {/* Bounded so the message, branch and buttons stay in view. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable file list must be keyboard-focusable (axe scrollable-region-focusable) */}
+      <section aria-label={t("chat.git.write.fileList")} tabIndex={0}>
+        <ul>
+          {preview.paths.map((path, index) => (
+            <GitWriteFile key={path} path={path} kind={preview.changeKinds?.[index]} />
+          ))}
+        </ul>
+      </section>
       {preview.paths.length < preview.pathCount && (
         <p>
           {t("chat.git.write.previewLimit", {

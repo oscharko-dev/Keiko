@@ -1,4 +1,5 @@
 import type {
+  ChatGitChangeKind,
   ChatGitWriteApprovalPreview,
   ChatGitWriteOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
@@ -403,6 +404,26 @@ function shownPaths(paths: readonly string[]): readonly string[] {
     .map((path) => withHiddenCharactersMarked(path));
 }
 
+// The commit card marks each listed file and counts every deletion, listed or not, so a person sees
+// that the commit removes a file before approving it.
+function commitChanges(
+  index: ChatGitCommitIndex,
+): Pick<ChatGitWriteApprovalPreview, "paths" | "pathCount" | "changeKinds" | "deletedCount"> {
+  const listed = index.staged.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS);
+  const added = new Set(index.added);
+  const deleted = new Set(index.deleted);
+  const kind = (path: string): ChatGitChangeKind => {
+    if (deleted.has(path)) return "deleted";
+    return added.has(path) ? "added" : "modified";
+  };
+  return {
+    paths: shownPaths(listed),
+    pathCount: index.staged.length,
+    changeKinds: listed.map(kind),
+    deletedCount: deleted.size,
+  };
+}
+
 async function planBranch(
   context: ChatGitWriteContext,
   operation: "git.branch-create" | "git.branch-switch",
@@ -508,8 +529,7 @@ async function planCommit(context: ChatGitWriteContext, args: Args): Promise<Pla
     operation: "git.commit",
     commands: [command],
     preview: {
-      paths: shownPaths(index.staged),
-      pathCount: index.staged.length,
+      ...commitChanges(index),
       branch: verified.branchName,
       message: messageWithHiddenCharactersMarked(message),
     },

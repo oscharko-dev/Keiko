@@ -490,10 +490,17 @@ export const CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS = 4_096;
  * list their paths; a commit shows its exact message; a branch, sync or push names its branch,
  * remote and the exact commit. Display only: `effectDigest` binds the executed command.
  */
+/** How a commit changes one staged file. */
+export type ChatGitChangeKind = "added" | "modified" | "deleted";
+
 export interface ChatGitWriteApprovalPreview {
   readonly operation: ChatGitWriteOperation;
   readonly paths: readonly string[];
   readonly pathCount: number;
+  /** A commit's change to each listed path, in the order of `paths`. */
+  readonly changeKinds?: readonly ChatGitChangeKind[];
+  /** How many of all the paths a commit takes it deletes, listed or not. */
+  readonly deletedCount?: number;
   readonly branch?: string;
   readonly remote?: string;
   /** Where a push goes: each push URL's host and path, never a user name or password. */
@@ -717,15 +724,15 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
   validateGitHubWriteApprovalPreview(value, mutation, errors);
 }
 
+type GitWritePreviewDetailKey =
+  "branch" | "remote" | "destination" | "revision" | "message" | "changeKinds" | "deletedCount";
+
 const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
-  Record<
-    ChatGitWriteOperation,
-    readonly ("branch" | "remote" | "destination" | "revision" | "message")[]
-  >
+  Record<ChatGitWriteOperation, readonly GitWritePreviewDetailKey[]>
 > = {
   "git.stage": [],
   "git.unstage": [],
-  "git.commit": ["branch", "message"],
+  "git.commit": ["branch", "message", "changeKinds", "deletedCount"],
   "git.branch-create": ["branch", "revision"],
   "git.branch-switch": ["branch"],
   "git.fetch": ["remote"],
@@ -768,9 +775,26 @@ function isGitWritePreviewPaths(
 
 // A commit card always shows its message, and a push card always names where the push goes.
 const GIT_WRITE_PREVIEW_REQUIRED_KEYS: Partial<Record<ChatGitWriteOperation, readonly string[]>> = {
-  "git.commit": ["message"],
+  "git.commit": ["message", "changeKinds", "deletedCount"],
   "git.push": ["destination"],
 };
+
+const CHAT_GIT_CHANGE_KINDS: ReadonlySet<unknown> = new Set(["added", "modified", "deleted"]);
+
+// A commit card marks every listed path and counts every deletion, so a person sees that a commit
+// removes a file even when it is past the listed bound.
+function isCommitPreviewChanges(value: Readonly<Record<string, unknown>>): boolean {
+  const { paths, pathCount, changeKinds, deletedCount } = value;
+  if (!Array.isArray(paths) || !Array.isArray(changeKinds)) return false;
+  if (typeof pathCount !== "number" || !Number.isSafeInteger(deletedCount)) return false;
+  const listedDeleted = changeKinds.filter((kind) => kind === "deleted").length;
+  return (
+    changeKinds.length === paths.length &&
+    changeKinds.every((kind) => CHAT_GIT_CHANGE_KINDS.has(kind)) &&
+    (deletedCount as number) >= listedDeleted &&
+    (deletedCount as number) <= pathCount - (paths.length - listedDeleted)
+  );
+}
 
 /** One line of visible text within the bound, so the card names the destination as it is. */
 function isPushDestination(value: unknown): boolean {
@@ -782,11 +806,7 @@ function isPushDestination(value: unknown): boolean {
   );
 }
 
-function isGitWritePreviewDetail(key: string, value: unknown): boolean {
-  if (key === "branch") return isChatGitBranchName(value);
-  if (key === "remote") return isChatGitRemoteName(value);
-  if (key === "destination") return isPushDestination(value);
-  if (key === "revision") return typeof value === "string" && /^[a-f0-9]{40,64}$/u.test(value);
+function isPreviewCommitMessage(value: unknown): boolean {
   return (
     typeof value === "string" &&
     value.trim().length > 0 &&
@@ -795,18 +815,43 @@ function isGitWritePreviewDetail(key: string, value: unknown): boolean {
   );
 }
 
-function isGitWriteApprovalPreview(value: unknown): value is ChatGitWriteApprovalPreview {
-  if (!isRecord(value) || !isChatGitWriteOperation(value.operation)) return false;
-  const details = GIT_WRITE_PREVIEW_DETAIL_KEYS[value.operation];
+const GIT_WRITE_PREVIEW_DETAIL_CHECKS: Readonly<
+  Record<GitWritePreviewDetailKey, (value: unknown) => boolean>
+> = {
+  branch: isChatGitBranchName,
+  remote: isChatGitRemoteName,
+  destination: isPushDestination,
+  revision: (value) => typeof value === "string" && /^[a-f0-9]{40,64}$/u.test(value),
+  message: isPreviewCommitMessage,
+  // Checked together with the paths they describe by `isCommitPreviewChanges`.
+  changeKinds: () => true,
+  deletedCount: () => true,
+};
+
+// Exactly the keys the operation's card shows, and every one its card must show.
+function hasGitWritePreviewKeys(
+  value: Readonly<Record<string, unknown>>,
+  operation: ChatGitWriteOperation,
+): boolean {
+  const details = GIT_WRITE_PREVIEW_DETAIL_KEYS[operation];
   const allowed = new Set<string>(["operation", "paths", "pathCount", "effectDigest", ...details]);
   if (Object.keys(value).some((key) => !allowed.has(key))) return false;
-  const required = GIT_WRITE_PREVIEW_REQUIRED_KEYS[value.operation] ?? [];
-  if (required.some((key) => !Object.hasOwn(value, key))) return false;
+  const required = GIT_WRITE_PREVIEW_REQUIRED_KEYS[operation] ?? [];
+  return required.every((key) => Object.hasOwn(value, key));
+}
+
+function isGitWriteApprovalPreview(value: unknown): value is ChatGitWriteApprovalPreview {
+  if (!isRecord(value) || !isChatGitWriteOperation(value.operation)) return false;
+  const { operation } = value;
+  if (!hasGitWritePreviewKeys(value, operation)) return false;
   return (
     typeof value.effectDigest === "string" &&
     /^[a-f0-9]{64}$/u.test(value.effectDigest) &&
-    isGitWritePreviewPaths(value.operation, value.paths, value.pathCount) &&
-    details.every((key) => !Object.hasOwn(value, key) || isGitWritePreviewDetail(key, value[key]))
+    isGitWritePreviewPaths(operation, value.paths, value.pathCount) &&
+    (operation !== "git.commit" || isCommitPreviewChanges(value)) &&
+    GIT_WRITE_PREVIEW_DETAIL_KEYS[operation].every(
+      (key) => !Object.hasOwn(value, key) || GIT_WRITE_PREVIEW_DETAIL_CHECKS[key](value[key]),
+    )
   );
 }
 

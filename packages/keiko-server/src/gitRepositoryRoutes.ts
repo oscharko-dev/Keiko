@@ -259,14 +259,19 @@ function repositoryHost(input: string): string | undefined {
   }
 }
 
-function repositoryUrlAllowed(input: string): boolean {
+/** An HTTPS, SSH or scp address without embedded secrets, whatever class its host is. */
+function repositoryUrlWellFormed(input: string): boolean {
   // Reject option-like URLs (leading `-`) before anything else: a value git could re-read as an
   // option (e.g. `--upload-pack=<cmd>`) must never reach the clone argv, independent of the `--`
   // separator. Well-formed https/ssh/scp URLs never begin with `-`, so this rejects only abuse.
   if (!isSafeGitPositional(input)) return false;
   const host = repositoryHost(input);
-  if (typeof host !== "string" || host.length === 0) return false;
-  const hostClass = classifyRepositoryHost(host);
+  return typeof host === "string" && host.length > 0;
+}
+
+function repositoryUrlAllowed(input: string): boolean {
+  if (!repositoryUrlWellFormed(input)) return false;
+  const hostClass = classifyRepositoryHost(repositoryHost(input) ?? "");
   return hostClass === undefined || hostClass === "public";
 }
 
@@ -542,12 +547,14 @@ export function createCloneRepositoryHandler(
       const repositoryUrl = requireString(body, "repositoryUrl");
       const destinationInput = requireString(body, "destinationPath");
       const name = optionalString(body, "name");
-      if (!repositoryUrlAllowed(repositoryUrl)) {
+      if (!repositoryUrlWellFormed(repositoryUrl)) {
         return refusedClone(
           "REPOSITORY_URL_INVALID",
           "Repository URL must be HTTPS, SSH, or git@host:path without embedded secrets.",
         );
       }
+      // A well-formed address refused for its host (a loopback or private literal, or a name that
+      // resolves to one) is named as such, never as a malformed address.
       if (!(await repositoryDnsAllowed(repositoryUrl, lookup)))
         return refusedClone("REPOSITORY_HOST_UNVERIFIED", UNVERIFIED_HOST_MESSAGE);
       const destination = await assertDestination(destinationInput, ctx.correlationId);

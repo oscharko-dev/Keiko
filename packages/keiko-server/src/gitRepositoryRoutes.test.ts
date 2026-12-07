@@ -387,13 +387,29 @@ describe("git repository routes", () => {
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
+  it.each(["ftp://10.1.2.3/team/repo.git", "https://token@10.1.2.3/team/repo.git"])(
+    "names %s an invalid address before judging its host",
+    async (repositoryUrl) => {
+      const cloneRunner = vi.fn(() => Promise.resolve(null));
+      const result = await createCloneRepositoryHandler(cloneRunner)(
+        ctx({ repositoryUrl, destinationPath: join(tmp, "app") }),
+        deps(),
+      );
+      expect(result.status).toBe(400);
+      expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
+      expect(cloneRunner).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     "https://169.254.169.254/acme/app.git",
     "https://10.0.0.5/acme/app.git",
     "ssh://git@192.168.1.10/acme/app.git",
     "git@172.16.0.9:acme/app.git",
     "https://localhost/acme/app.git",
-  ])("rejects private or local repository clone target %s", async (repositoryUrl) => {
+    "https://127.0.0.1:1/team/project.git",
+    "https://10.1.2.3/team/repo.git",
+  ])("refuses private or local repository clone target %s for its host", async (repositoryUrl) => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const handler = createCloneRepositoryHandler(cloneRunner);
 
@@ -405,9 +421,10 @@ describe("git repository routes", () => {
       deps(),
     );
 
-    expect(result.status).toBe(400);
+    // A well-formed address refused for its host says so; it is not a malformed address.
+    expect(result.status).toBe(403);
     expect(result.body).toMatchObject({
-      error: { code: "REPOSITORY_URL_INVALID" },
+      error: { code: "REPOSITORY_HOST_UNVERIFIED" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });

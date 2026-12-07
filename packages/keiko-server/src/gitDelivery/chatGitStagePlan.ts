@@ -56,6 +56,9 @@ async function candidateDigest(
 export interface ChatGitCommitIndex {
   readonly verified: NonNullable<GitStageCommand["verified"]>;
   readonly staged: readonly string[];
+  /** The staged paths the commit adds and the ones it deletes; every other staged path changes. */
+  readonly added: readonly string[];
+  readonly deleted: readonly string[];
   /** Staged paths Keiko may not show (`git add -f .env` outside Keiko); the commit takes them too. */
   readonly hiddenStagedCount: number;
   /** Staged paths whose name Keiko cannot represent (`a\\b.txt`); the commit takes them too. */
@@ -91,9 +94,14 @@ export async function readChatGitCommitIndex(
   logDeniedPathExclusion(execution, context.correlationId, read.deniedStagedPathCount);
   if (!isSafeGitRefName(read.branch)) return undefined;
   const added = read.staged.filter((change) => change.indexStatus === "A").map(({ path }) => path);
+  const deleted = read.staged
+    .filter((change) => change.indexStatus === "D")
+    .map(({ path }) => path);
   return {
     verified: verifiedIndexPrecondition(read),
     staged: read.staged.map(({ path }) => path),
+    added,
+    deleted,
     hiddenStagedCount: read.deniedStagedPathCount,
     unrepresentableStagedCount: read.unrepresentableStagedPathCount,
     intentToAddCount: await intentToAddCount(options, added),

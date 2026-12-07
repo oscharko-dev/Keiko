@@ -5,6 +5,8 @@ import {
   validateChatToolWriteApprovalDecision,
   validateChatToolWriteApprovalView,
   type ChatToolWriteApprovalView,
+  CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS,
+  CHAT_GIT_MARK_MAX_CHARS,
 } from "./chat-tool-authority.js";
 
 function approval(): ChatToolWriteApprovalView {
@@ -335,6 +337,8 @@ describe("repository-bound Chat Git write approval", () => {
       operation: "git.commit",
       paths: ["docs/plan.md"],
       pathCount: 3,
+      changeKinds: ["deleted"],
+      deletedCount: 2,
       branch: "topic/plan",
       message: "Move the start\n\nWhy.",
     },
@@ -361,6 +365,8 @@ describe("repository-bound Chat Git write approval", () => {
       operation: "git.commit",
       paths: ["docs/a\uFFFDb.md"],
       pathCount: 1,
+      changeKinds: ["added"],
+      deletedCount: 0,
       branch: "topic/plan",
       message: "Plan\tz.\u00A0B. 会議\u3000Juni\n\nWhy.",
     },
@@ -371,16 +377,123 @@ describe("repository-bound Chat Git write approval", () => {
 
   it.each([
     ["a commit without its message", { operation: "git.commit" }],
-    ["an empty commit message", { operation: "git.commit", message: "  " }],
-    ["an oversized commit message", { operation: "git.commit", message: "x".repeat(4_097) }],
+    [
+      "a commit without its change kinds",
+      { operation: "git.commit", message: "m", paths: ["a"], pathCount: 2, deletedCount: 0 },
+    ],
+    [
+      "a commit without its deleted count",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["modified"],
+      },
+    ],
+    [
+      "a change kind for every path but one",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: [],
+        deletedCount: 0,
+      },
+    ],
+    [
+      "an unknown change kind",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["renamed"],
+        deletedCount: 0,
+      },
+    ],
+    [
+      "fewer deletions than the listed ones",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["deleted"],
+        deletedCount: 0,
+      },
+    ],
+    [
+      "more deletions than the unlisted paths allow",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["modified"],
+        deletedCount: 2,
+      },
+    ],
+    [
+      "a fractional deleted count",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["modified"],
+        deletedCount: 0.5,
+      },
+    ],
+    [
+      "change kinds on a stage",
+      { operation: "git.stage", paths: ["a"], pathCount: 1, changeKinds: ["added"] },
+    ],
+    [
+      "an empty commit message",
+      {
+        operation: "git.commit",
+        paths: ["a"],
+        pathCount: 1,
+        changeKinds: ["modified"],
+        deletedCount: 0,
+        message: "  ",
+      },
+    ],
+    [
+      "an oversized commit message",
+      {
+        operation: "git.commit",
+        paths: ["a"],
+        pathCount: 1,
+        changeKinds: ["modified"],
+        deletedCount: 0,
+        message: "x".repeat(CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS * CHAT_GIT_MARK_MAX_CHARS + 1),
+      },
+    ],
     ["a commit without staged paths", { operation: "git.commit", message: "m" }],
     [
       "more commit paths than staged",
-      { operation: "git.commit", message: "m", paths: ["a", "b"], pathCount: 1 },
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a", "b"],
+        pathCount: 1,
+        changeKinds: ["modified", "modified"],
+        deletedCount: 0,
+      },
     ],
     [
       "an escaping commit path",
-      { operation: "git.commit", message: "m", paths: ["../a"], pathCount: 1 },
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["../a"],
+        pathCount: 1,
+        changeKinds: ["modified"],
+        deletedCount: 0,
+      },
     ],
     ["a stage without paths", { operation: "git.stage" }],
     [

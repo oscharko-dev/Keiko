@@ -234,9 +234,22 @@
   padding: 0;
   color: var(--text-secondary);
 }
-.cmpGitFiles > ul {
-  margin: 2px 0 0;
+/* A long list scrolls inside its own bound, so the commit message, branch and buttons stay in view. */
+.cmpGitFiles > section {
+  max-block-size: 12em;
+  overflow: auto;
+  margin-block-start: 2px;
+}
+.cmpGitFiles ul {
+  margin: 0;
   padding-inline-start: 1.25em;
+}
+.cmpGitChange {
+  margin-inline-start: 0.5em;
+  color: var(--text-secondary);
+}
+.cmpGitDeleted > code {
+  text-decoration: line-through;
 }
 .cmpGitFiles > p {
   margin: 2px 0 0;

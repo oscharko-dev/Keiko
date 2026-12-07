@@ -228,6 +228,8 @@ describe("Jira Chat write approvals", () => {
         operation: "git.commit",
         paths: ["docs/report.md", "src/totals.ts"],
         pathCount: 3,
+        changeKinds: ["deleted", "added"],
+        deletedCount: 2,
         branch: "main",
         message,
         effectDigest: "d".repeat(64),
@@ -249,6 +251,14 @@ describe("Jira Chat write approvals", () => {
     expect(screen.getByText("src/totals.ts")).toBeInTheDocument();
     expect(screen.getByText("main")).toBeInTheDocument();
     expect(screen.getByRole("group").textContent).toContain("2");
+    // A deletion reads as one, on its row and in the total that counts the unlisted files too.
+    expect(screen.getByText("docs/report.md").closest("li")).toHaveTextContent("deleted");
+    expect(screen.getByText("src/totals.ts").closest("li")).toHaveTextContent("new");
+    expect(screen.getByText("1 added or changed, 2 deleted")).toBeInTheDocument();
+    // The list scrolls in its own bound, reachable by keyboard, so the message stays in view.
+    const list = screen.getByRole("region", { name: "Files of this change" });
+    expect(list).toHaveAttribute("tabindex", "0");
+    expect(list).toContainElement(screen.getByText("docs/report.md"));
     expect(await axe(container)).toHaveNoViolations();
   });
   it("shows how deleting the pinned branch affects open pull requests before a decision", async () => {
