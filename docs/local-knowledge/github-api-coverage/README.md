@@ -65,6 +65,22 @@ byte for byte. After a registry or rule change, regenerate with
 
 <!-- accounting:end -->
 
+### Qualification by deployment
+
+A grade says what Keiko can run against a deployment's description; qualification says where that
+was proven against a live GitHub.
+
+- **GitHub.com** is qualified: every Release 1 to 3 function is walked in the ordinary UI against
+  the lab repository, with an independent read of GitHub's own state after each step.
+- **Enterprise Cloud with data residency and Enterprise Server 3.20 to 3.23** are not live-qualified,
+  because no native Enterprise lab exists. Connection verification accepts these hosts, and every
+  registered write renders against each description above, but no walk has run against them. This
+  is a recorded limitation, not a qualification.
+- **Pull request delivery from a Code task** is qualified on GitHub.com only. Its delivery identity
+  accepts github.com pull request addresses only, so on a configured Enterprise Server it does not
+  complete. It can be graded executable there once the identity is bound to the configured
+  connection and proven in a native Enterprise lab (#4648).
+
 ## GraphQL review threads
 
 The fixed `github.review-threads` document looks the repository up by the REST `node_id` the live
