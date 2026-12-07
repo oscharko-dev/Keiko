@@ -234,8 +234,25 @@ describe("CI diagnostic pagination and content bounds", () => {
 });
 
 describe("malformed annotation data", () => {
+  it("reads GitHub's documented null message as an annotation without text", async () => {
+    const facts = failureFacts();
+    const base = failureRunner();
+    const run = (argv: readonly string[]): Promise<CommandResult> =>
+      argv[5]?.includes("/annotations?") === true
+        ? Promise.resolve(response([{ ...ANNOTATION, message: null }]))
+        : base(argv);
+    expect(
+      await readGitCiFailureContext({ facts, run, stillAuthorized: (): boolean => true }),
+    ).toMatchObject({
+      status: "observed",
+      context: {
+        entries: [{ kind: "check-summary" }, { kind: "annotation", path: ANNOTATION.path }],
+      },
+    });
+  });
   it.each([
-    { message: null },
+    { message: 1 },
+    { message: {} },
     { path: 1 },
     { startLine: 0 },
     { endLine: 1 },

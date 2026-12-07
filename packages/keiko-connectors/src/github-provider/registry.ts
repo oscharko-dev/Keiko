@@ -289,7 +289,7 @@ const READS = {
     ["releaseId"],
   ],
   "github.check-failures": [
-    "Explain why the checks of a pull request failed: failed check summaries, failure annotations and failed workflow job steps at its current head",
+    "Explain why a pull request's checks failed: failed check summaries, annotations and failed job steps at its current head",
     PULL,
     "checks:read",
     ["number"],
