@@ -55,7 +55,8 @@ const JOB = {
   ],
 };
 
-type Routes = Readonly<Record<string, GitHubHttpReadResult | (() => GitHubHttpReadResult)>>;
+type Route = GitHubHttpReadResult | ((request: GitHubRestReadRequest) => GitHubHttpReadResult);
+type Routes = Readonly<Record<string, Route>>;
 function reader(routes: Routes): {
   read: (request: unknown) => Promise<GitHubHttpReadResult>;
   paths: string[];
@@ -69,7 +70,9 @@ function reader(routes: Routes): {
       const key = Object.keys(routes).find((route) => path.endsWith(route));
       const route = key === undefined ? undefined : routes[key];
       if (route === undefined) throw new Error("Unexpected read " + path);
-      return Promise.resolve(typeof route === "function" ? route() : route);
+      return Promise.resolve(
+        typeof route === "function" ? route(request as GitHubRestReadRequest) : route,
+      );
     },
   };
 }
@@ -80,7 +83,75 @@ const BASE_ROUTES: Routes = {
   "/actions/jobs/301": ok(JOB),
 };
 
+/** Answers page n of a paginated route with pages[n - 1]; GitHub announces a further page. */
+function paged(pages: readonly unknown[], moreAfterLast = false): Route {
+  return (request) => {
+    const page = Number(request.query.get("page"));
+    return ok(pages[page - 1], page < pages.length || moreAfterLast);
+  };
+}
+function pagesRead(paths: readonly string[], route: string): number {
+  return paths.filter((path) => path.endsWith(route)).length;
+}
+
 describe("check failure analysis", () => {
+  it("reads failed check runs from a following page and keeps them in id order", async () => {
+    const other = { ...FAILED, id: 305, app: { slug: "other" }, output: { summary: "lint" } };
+    const { read, paths } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: paged([{ check_runs: [other] }, { check_runs: [FAILED] }]),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(pagesRead(paths, `/commits/${HEAD}/check-runs`)).toBe(2);
+    expect(result.failedCheckCount).toBe(2);
+    expect(
+      result.context.entries.flatMap((entry) =>
+        entry.kind === "check-summary" ? [entry.sourceId] : [],
+      ),
+    ).toEqual([301, 305]);
+    expect(result.context.completeness.complete).toBe(true);
+  });
+
+  it("stops after three pages of check runs and marks the context incomplete", async () => {
+    const { read, paths } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: paged(
+        [{ check_runs: [FAILED] }, { check_runs: [PASSED] }, { check_runs: [PASSED] }],
+        true,
+      ),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(pagesRead(paths, `/commits/${HEAD}/check-runs`)).toBe(3);
+    expect(result.failedCheckCount).toBe(1);
+    expect(result.context.completeness.complete).toBe(false);
+  });
+
+  it("reads annotations across two pages, then marks the context incomplete", async () => {
+    const second = { ...ANNOTATION, message: "Second error" };
+    const { read, paths } = reader({
+      ...BASE_ROUTES,
+      "/check-runs/301/annotations": paged([[ANNOTATION], [second]], true),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(pagesRead(paths, "/check-runs/301/annotations")).toBe(2);
+    expect(
+      result.context.entries.flatMap((entry) => (entry.kind === "annotation" ? [entry.text] : [])),
+    ).toEqual(["Type error", "Second error"]);
+    expect(result.context.completeness.complete).toBe(false);
+  });
+
+  it("refuses a malformed check-run page that follows a readable one", async () => {
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: paged([{ check_runs: [FAILED] }, { check_runs: "x" }]),
+    });
+    expect(await readGitHubCheckFailures(read, repository, 7)).toEqual({
+      reason: "github-response-unavailable",
+    });
+  });
   it("reads failed checks, annotations and failed steps as one valid bounded context", async () => {
     const { read, paths } = reader(BASE_ROUTES);
     const result = await readGitHubCheckFailures(read, repository, 7);

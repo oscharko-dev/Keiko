@@ -131,25 +131,36 @@ async function failedRuns(
   session: Session,
   head: string,
 ): Promise<readonly FailedRun[] | { readonly reason: GitHubReadRefusal }> {
-  const runs: FailedRun[] = [];
-  for (let page = 1; page <= CHECK_PAGES; page += 1) {
-    const result = await fetchPage(session, `commits/${head}/check-runs`, {
-      filter: "latest",
-      per_page: "100",
-      page: String(page),
-    });
-    if (result === undefined) {
-      session.collection.truncated = true;
-      break;
-    }
-    if ("reason" in result) return result;
-    const rows = rowsOf(gitHubJsonObject(result.body)?.check_runs);
-    if (rows === undefined) return BAD;
-    runs.push(...rows.flatMap((row) => failedRun(row, head) ?? []));
-    if (!result.more) return runs.sort((left, right) => left.id - right.id);
-    if (page === CHECK_PAGES) session.collection.truncated = true;
+  const runs = await failedRunPages(session, head, 1, []);
+  return "reason" in runs ? runs : [...runs].sort((left, right) => left.id - right.id);
+}
+
+/** Pages are read one after another: whether the next is read depends on this one. */
+async function failedRunPages(
+  session: Session,
+  head: string,
+  page: number,
+  runs: readonly FailedRun[],
+): Promise<readonly FailedRun[] | { readonly reason: GitHubReadRefusal }> {
+  const result = await fetchPage(session, `commits/${head}/check-runs`, {
+    filter: "latest",
+    per_page: "100",
+    page: String(page),
+  });
+  if (result === undefined) {
+    session.collection.truncated = true;
+    return runs;
   }
-  return runs.sort((left, right) => left.id - right.id);
+  if ("reason" in result) return result;
+  const rows = rowsOf(gitHubJsonObject(result.body)?.check_runs);
+  if (rows === undefined) return BAD;
+  const found = [...runs, ...rows.flatMap((row) => failedRun(row, head) ?? [])];
+  if (!result.more) return found;
+  if (page === CHECK_PAGES) {
+    session.collection.truncated = true;
+    return found;
+  }
+  return failedRunPages(session, head, page + 1, found);
 }
 
 function annotationRow(raw: unknown): Record<string, unknown> {
@@ -173,26 +184,39 @@ async function readAnnotations(
   const output = gitHubJsonObject(run.row.output);
   const count = output?.annotations_count;
   if (typeof count !== "number" || count < 1) return undefined;
-  for (let page = 1; page <= ANNOTATION_PAGES; page += 1) {
-    const result = await fetchPage(session, `check-runs/${String(run.id)}/annotations`, {
-      per_page: "50",
-      page: String(page),
-    });
-    if (result === undefined) break;
-    if ("reason" in result) return result;
-    const rows = rowsOf(result.body);
-    if (rows === undefined) return BAD;
-    for (const row of rows)
-      appendGitCiAnnotation(
-        annotationRow(row),
-        { kind: "check-run", id: run.id },
-        TEXT_POLICY,
-        session.collection,
-      );
-    if (!result.more) return undefined;
+  return annotationPages(session, run, 1);
+}
+
+/** Pages are read one after another: whether the next is read depends on this one. */
+async function annotationPages(
+  session: Session,
+  run: FailedRun,
+  page: number,
+): Promise<{ readonly reason: GitHubReadRefusal } | undefined> {
+  const result = await fetchPage(session, `check-runs/${String(run.id)}/annotations`, {
+    per_page: "50",
+    page: String(page),
+  });
+  if (result === undefined) {
+    session.collection.truncated = true;
+    return undefined;
   }
-  session.collection.truncated = true;
-  return undefined;
+  if ("reason" in result) return result;
+  const rows = rowsOf(result.body);
+  if (rows === undefined) return BAD;
+  for (const row of rows)
+    appendGitCiAnnotation(
+      annotationRow(row),
+      { kind: "check-run", id: run.id },
+      TEXT_POLICY,
+      session.collection,
+    );
+  if (!result.more) return undefined;
+  if (page === ANNOTATION_PAGES) {
+    session.collection.truncated = true;
+    return undefined;
+  }
+  return annotationPages(session, run, page + 1);
 }
 
 function jobOf(body: unknown, run: FailedRun, head: string): Record<string, unknown> | undefined {
@@ -274,12 +298,23 @@ async function collectRuns(
 ): Promise<{ readonly runs: number } | { readonly reason: GitHubReadRefusal }> {
   const runs = await failedRuns(session, head);
   if ("reason" in runs) return runs;
-  for (const run of runs) {
-    const outcome = await readRun(session, run, head);
-    if (outcome === "full") break;
-    if (outcome !== undefined) return outcome;
-  }
-  return { runs: runs.length };
+  const refused = await readRunsFrom(session, runs, 0, head);
+  return refused ?? { runs: runs.length };
+}
+
+/** Runs are read one after another: the session's call, source and byte bounds are shared. */
+async function readRunsFrom(
+  session: Session,
+  runs: readonly FailedRun[],
+  index: number,
+  head: string,
+): Promise<{ readonly reason: GitHubReadRefusal } | undefined> {
+  const run = runs[index];
+  if (run === undefined) return undefined;
+  const outcome = await readRun(session, run, head);
+  if (outcome === "full") return undefined;
+  if (outcome !== undefined) return outcome;
+  return readRunsFrom(session, runs, index + 1, head);
 }
 
 type Snapshot = NonNullable<ReturnType<typeof githubPullSnapshot>>;

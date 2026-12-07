@@ -238,25 +238,37 @@ async function readPull(
   repository: GitHubRepository,
   number: number,
 ): Promise<GitHubAuditPull | Refused> {
-  const reviews: GitHubAuditReview[] = [];
-  let unreadable = false;
-  for (let page = 1; page <= REVIEWS_PAGES_MAX; page += 1) {
-    const request = operationRequest(
-      "github.reviews",
-      repository,
-      { number, page },
-      REVIEWS_PAGE_SIZE,
-    );
-    const list = await rows(read, request);
-    if ("refused" in list) return list;
-    for (const row of list.rows) {
-      const review = auditReview(row);
-      if (review === undefined) unreadable = true;
-      else reviews.push(review);
-    }
-    if (!list.more) return { number, reviews, reviewsTruncated: unreadable };
-  }
-  return { number, reviews, reviewsTruncated: true };
+  return reviewPages(read, repository, { number, reviews: [], reviewsTruncated: false }, 1);
+}
+
+/** Pages are read one after another: whether the next is read depends on this one. */
+async function reviewPages(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  pull: GitHubAuditPull,
+  page: number,
+): Promise<GitHubAuditPull | Refused> {
+  const request = operationRequest(
+    "github.reviews",
+    repository,
+    { number: pull.number, page },
+    REVIEWS_PAGE_SIZE,
+  );
+  const list = await rows(read, request);
+  if ("refused" in list) return list;
+  const audited = list.rows.map((row) => auditReview(row));
+  const pageRead = {
+    number: pull.number,
+    reviews: [
+      ...pull.reviews,
+      ...audited.filter((review): review is GitHubAuditReview => review !== undefined),
+    ],
+    // An unreadable row marks the pull request truncated, as a page GitHub still holds does.
+    reviewsTruncated: pull.reviewsTruncated || audited.includes(undefined),
+  };
+  if (!list.more) return pageRead;
+  if (page === REVIEWS_PAGES_MAX) return { ...pageRead, reviewsTruncated: true };
+  return reviewPages(read, repository, pageRead, page + 1);
 }
 
 async function readPulls(
@@ -274,15 +286,30 @@ async function readPulls(
     ),
   );
   if ("refused" in list) return list;
-  const pulls: GitHubAuditPull[] = [];
-  for (const row of list.rows.slice(0, GITHUB_REVIEW_AUDIT_PULLS_MAX)) {
-    const number = positive(row.number);
-    if (number === undefined) return { refused: "github-response-unavailable" };
-    const pull = await readPull(read, repository, number);
-    if ("refused" in pull) return pull;
-    pulls.push(pull);
-  }
+  const pulls = await auditPulls(
+    read,
+    repository,
+    list.rows.slice(0, GITHUB_REVIEW_AUDIT_PULLS_MAX),
+    [],
+  );
+  if ("refused" in pulls) return pulls;
   return { pulls, full: list.more || list.rows.length >= GITHUB_REVIEW_AUDIT_PULLS_MAX };
+}
+
+/** Pull requests are read one after another, so one page never fans out into parallel reads. */
+async function auditPulls(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  rest: Rows["rows"],
+  pulls: readonly GitHubAuditPull[],
+): Promise<readonly GitHubAuditPull[] | Refused> {
+  const [row, ...after] = rest;
+  if (row === undefined) return pulls;
+  const number = positive(row.number);
+  if (number === undefined) return { refused: "github-response-unavailable" };
+  const pull = await readPull(read, repository, number);
+  if ("refused" in pull) return pull;
+  return auditPulls(read, repository, after, [...pulls, pull]);
 }
 
 async function readTemplates(
