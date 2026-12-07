@@ -126,6 +126,16 @@ export function createGitHubDeliveryScope(
   };
 }
 
+// A deadline or a cancelled request also ends the scope's authority. It is named for what it is, so
+// `authority-changed` stays reserved for a real revocation.
+export function stoppedBy(signal: AbortSignal): "timed-out" | "cancelled" | undefined {
+  if (!signal.aborted) return undefined;
+  const reason: unknown = signal.reason;
+  return reason instanceof DOMException && reason.name === "TimeoutError"
+    ? "timed-out"
+    : "cancelled";
+}
+
 export function gitHubDeliveryObject(
   value: unknown,
 ): Readonly<Record<string, unknown>> | undefined {

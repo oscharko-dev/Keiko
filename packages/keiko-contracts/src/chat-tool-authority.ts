@@ -506,31 +506,46 @@ export interface ChatGitWriteApprovalPreview {
 /** The longest push destination a Git write preview shows. */
 export const CHAT_GIT_DESTINATION_MAX_CHARS = 512;
 
-/**
- * Characters that change how a name reads: control characters and line breaks, bidirectional
- * overrides, zero-width marks, lone surrogates, and every space but the ASCII one, which it passes
- * for in a path or an address.
- */
-const HIDDEN_CHARACTERS = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Z}]/gu;
-/** A commit message is prose: its line breaks, tabs and the spaces of its language are text. */
-const HIDDEN_MESSAGE_CHARACTERS = /(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+// Characters that would hide, reorder or imitate part of a text: controls, format characters, lone
+// surrogates, the default-ignorable characters (variation selectors, the combining grapheme joiner
+// and the Hangul fillers among them) and the blank Braille pattern, which renders as nothing. A
+// name also hides behind every separator but the space; a commit message is prose, so its line
+// breaks, tabs and the spaces of its language are text.
+const HIDDEN = String.raw`\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800`;
+const HIDDEN_NAME_CHARACTER = new RegExp(`(?! )[${HIDDEN}\\p{Z}]`, "u");
+const HIDDEN_MESSAGE_CHARACTER = new RegExp(`(?![\\n\\t])[${HIDDEN}\\p{Zl}\\p{Zp}]`, "u");
+// A literal replacement character is marked as well, so every mark names the one character it
+// stands for and two different texts never read alike.
+const MARKED_NAME_CHARACTERS = new RegExp(`(?! )[${HIDDEN}\\p{Z}\\uFFFD]`, "gu");
+const MARKED_MESSAGE_CHARACTERS = new RegExp(`(?![\\n\\t])[${HIDDEN}\\p{Zl}\\p{Zp}\\uFFFD]`, "gu");
+/** The longest mark of one character: a replacement mark and "[U+10FFFF]". */
+export const CHAT_GIT_MARK_MAX_CHARS = 11;
 
-/** A name with every character that would hide, reorder or imitate it shown as a replacement mark. */
-export function withHiddenCharactersMarked(text: string): string {
-  return text.replace(HIDDEN_CHARACTERS, "\uFFFD");
+/** How a card shows one character it must not render: a replacement mark and its code point. */
+export function markedCharacter(character: string): string {
+  const codePoint = (character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0");
+  return `\uFFFD[U+${codePoint}]`;
 }
 
-/** A commit message with every character that would hide or reorder it shown as a replacement mark. */
+/** A name with every character that would hide, reorder or imitate it shown as its mark. */
+export function withHiddenCharactersMarked(text: string): string {
+  return text.replace(MARKED_NAME_CHARACTERS, (character) => markedCharacter(character));
+}
+
+/** A commit message with every character that would hide or reorder it shown as its mark. */
 export function messageWithHiddenCharactersMarked(text: string): string {
-  return text.replace(HIDDEN_MESSAGE_CHARACTERS, "\uFFFD");
+  return text.replace(MARKED_MESSAGE_CHARACTERS, (character) => markedCharacter(character));
+}
+
+/** Whether a name still holds a character a card must not render. */
+export function hasHiddenNameCharacter(text: string): boolean {
+  return HIDDEN_NAME_CHARACTER.test(text);
 }
 
 /** A path a card shows as it is: contained in the folder and free of hidden characters. */
 function isShownPath(path: unknown): boolean {
   return (
-    typeof path === "string" &&
-    isRootRelativeFileIdentifier(path) &&
-    withHiddenCharactersMarked(path) === path
+    typeof path === "string" && isRootRelativeFileIdentifier(path) && !hasHiddenNameCharacter(path)
   );
 }
 
@@ -760,7 +775,7 @@ function isPushDestination(value: unknown): boolean {
     typeof value === "string" &&
     value.length > 0 &&
     value.length <= CHAT_GIT_DESTINATION_MAX_CHARS &&
-    withHiddenCharactersMarked(value) === value
+    !hasHiddenNameCharacter(value)
   );
 }
 
@@ -772,8 +787,8 @@ function isGitWritePreviewDetail(key: string, value: unknown): boolean {
   return (
     typeof value === "string" &&
     value.trim().length > 0 &&
-    value.length <= CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS &&
-    messageWithHiddenCharactersMarked(value) === value
+    value.length <= CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS * CHAT_GIT_MARK_MAX_CHARS &&
+    !HIDDEN_MESSAGE_CHARACTER.test(value)
   );
 }
 

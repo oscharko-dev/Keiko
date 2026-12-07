@@ -168,6 +168,20 @@ export async function readGitHubDeliveryMergeChecks(
   return result.confidential(JSON.stringify(facts)) ? undefined : facts;
 }
 
+// A repository answer without any `allow_*` field says nothing about the allowed strategies (a token
+// that cannot read them gets none), so it is unknown rather than "no strategy allowed".
+function mergeSettings(value: Readonly<Record<string, unknown>> | undefined): unknown {
+  if (value === undefined) return undefined;
+  const {
+    allow_squash_merge: squash,
+    allow_merge_commit: merge,
+    allow_rebase_merge: rebase,
+  } = value;
+  return [squash, merge, rebase].some((allowed) => typeof allowed === "boolean")
+    ? { squash, merge, rebase }
+    : undefined;
+}
+
 /** Only the fields consumed by Git Delivery's provider-neutral readiness gate cross this port. */
 export function projectGitHubDeliveryMergeRead(
   read: GitHubDeliveryMergeRead,
@@ -178,13 +192,7 @@ export function projectGitHubDeliveryMergeRead(
     case "merge-pull-facts":
       return readiness(value);
     case "merge-settings":
-      return value === undefined
-        ? undefined
-        : {
-            squash: value.allow_squash_merge,
-            merge: value.allow_merge_commit,
-            rebase: value.allow_rebase_merge,
-          };
+      return mergeSettings(value);
     case "merge-branch-facts":
       return value === undefined ? undefined : { name: value.name, protected: value.protected };
     case "merge-protection":

@@ -124,7 +124,9 @@ describe.each<AddMode>(["open", "clone"])("AddRepositoryDialog lifecycle: %s", (
     });
     submitRepository(mode);
     await act(async () => pending.reject(new ApiError("INTERNAL", "Registration failed", 500)));
-    expect(screen.getByRole("alert")).toHaveTextContent("Registration failed");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Keiko could not add this repository. Try again.",
+    );
     expect(screen.queryByRole("button", { name: "Adding…" })).not.toBeInTheDocument();
     expect(view.onAdded).not.toHaveBeenCalled();
     expect(view.onClose).not.toHaveBeenCalled();

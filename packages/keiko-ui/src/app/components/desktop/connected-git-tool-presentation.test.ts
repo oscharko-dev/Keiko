@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ACTIVITY_LOG_OPERATION_REGISTRY } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { OPTIONAL_WIDGET_EN_MESSAGES as en } from "@/lib/i18n-messages.optional.en";
+import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
@@ -12,6 +15,7 @@ import {
   CONNECTED_GIT_WRITE_TOOL_ID,
   connectedGitTool,
   connectedGitToolOutcomeView,
+  gitWriteReasonSentence,
 } from "./connected-git-tool-presentation";
 import { receiptToolLabel } from "./turnEndText";
 
@@ -98,7 +102,7 @@ describe("a Git refusal in plain words", () => {
     ["git-missing", "chat.git.reason.gitMissing"],
     ["unsafe-repository", "chat.git.reason.unsafeRepository"],
     ["turn-aborted", "chat.git.reason.turnStopped"],
-    ["precondition-failed", "chat.git.reason.changedSinceReview"],
+    ["precondition-failed", "chat.git.reason.gitRefused"],
   ])("names a change Git refused as %s in its own sentence", (reason, sentence) => {
     const data = { operation: "git.commit", outcome: "failed", pathCount: 0, reason };
     const view = connectedGitToolOutcomeView({
@@ -134,5 +138,96 @@ describe("a Git refusal in plain words", () => {
       result: result(CONNECTED_GIT_WRITE_TOOL_ID, 1, data),
     });
     expect(view?.failure).toBe(sentence);
+  });
+});
+
+function failureOf(
+  outcome: string,
+  reason: string,
+): ReturnType<typeof connectedGitToolOutcomeView> {
+  const data = { operation: "git.commit", outcome, pathCount: 0, reason };
+  return connectedGitToolOutcomeView({
+    call,
+    result: result(CONNECTED_GIT_WRITE_TOOL_ID, 1, data),
+  });
+}
+
+describe("which sentence a producer reason reaches, in the rendered catalogs", () => {
+  const sentence = (key: string | undefined, locale: "en" | "de"): string | undefined =>
+    key === undefined ? undefined : (locale === "en" ? en : de)[key as keyof typeof en];
+
+  it.each([
+    [
+      "conflict",
+      "The branch changed while Keiko was working. Ask again.",
+      "Der Branch hat sich geändert, während Keiko gearbeitet hat. Erneut fragen.",
+    ],
+    [
+      "precondition-failed",
+      "Git could not complete this change. Check the repository status.",
+      "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
+    ],
+    [
+      "changed-since-review",
+      "The repository changed after the card was shown. Ask again to see the current state.",
+      "Das Repository hat sich geändert, nachdem die Karte angezeigt wurde. Erneut fragen, um den aktuellen Stand zu sehen.",
+    ],
+    [
+      "internal",
+      "Keiko cannot tell whether Git made this change. Ask for the Git status.",
+      "Keiko kann nicht sagen, ob Git diese Änderung vorgenommen hat. Nach dem Git-Status fragen.",
+    ],
+    [
+      "destination-not-allowed",
+      "Keiko does not push to this address. Remove the login or password from the remote address, or use an address whose host Keiko can check.",
+      "Keiko pusht nicht an diese Adresse. Login oder Passwort aus der Remote-Adresse entfernen oder eine Adresse verwenden, deren Host Keiko prüfen kann.",
+    ],
+  ])("reads %s as its own sentence", (reason, english, german) => {
+    const failure = failureOf("failed", reason)?.failure;
+    expect(sentence(failure, "en")).toBe(english);
+    expect(sentence(failure, "de")).toBe(german);
+  });
+
+  it("never claims a local race is a diverged remote or an unknown outcome is unchanged", () => {
+    expect(failureOf("failed", "conflicts")?.failure).not.toBe("chat.git.reason.diverged");
+    expect(failureOf("failed", "precondition-failed")?.failure).not.toBe(
+      "chat.git.reason.changedSinceReview",
+    );
+    expect(sentence("chat.git.reason.other", "en")).not.toMatch(/did not make/u);
+    expect(sentence("chat.git.reason.other", "de")).not.toMatch(/nicht vorgenommen\./u);
+  });
+});
+
+describe("every reason the chat.git.write operation can carry has a sentence", () => {
+  const operation = ACTIVITY_LOG_OPERATION_REGISTRY.find((entry) => entry.op === "chat.git.write");
+  const valuesOf = (field: "reason" | "kernelReason"): readonly string[] => {
+    const spec = (
+      operation?.fields as Record<string, { values?: readonly string[] }> | undefined
+    )?.[field];
+    return spec?.values ?? [];
+  };
+  // The decision card says a declined, expired or revoked approval; a completed change has no failure.
+  const CARRIED_ELSEWHERE = new Set(["declined", "expired", "revoked", "succeeded", "up-to-date"]);
+  const reasons = [...new Set([...valuesOf("reason"), ...valuesOf("kernelReason")])];
+
+  it("reads the producer's closed vocabularies", () => {
+    expect(reasons.length).toBeGreaterThan(40);
+  });
+
+  it.each(reasons.filter((reason) => !CARRIED_ELSEWHERE.has(reason)))(
+    "resolves %s to an explicit group, not the fallback",
+    (reason) => {
+      const key = gitWriteReasonSentence(reason);
+      expect(key).toBeDefined();
+      if (key === undefined) return;
+      expect(en[key as keyof typeof en].length).toBeGreaterThan(10);
+      expect(de[key as keyof typeof de].length).toBeGreaterThan(10);
+      expect(failureOf("failed", reason)?.failure).toBe(key);
+    },
+  );
+
+  it("lets a decision card carry a declined, expired or revoked approval", () => {
+    for (const reason of ["declined", "expired", "revoked"])
+      expect(failureOf("approval-refused", reason)?.failure).toBeUndefined();
   });
 });

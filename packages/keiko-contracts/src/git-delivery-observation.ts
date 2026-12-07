@@ -26,7 +26,9 @@ export interface GitDeliveryObservationFailure {
   readonly retryAfterMs?: number;
 }
 
-export const GIT_DELIVERY_MAX_RETRY_AFTER_MS = 30_000;
+// A primary rate limit resets up to an hour after it is hit; a shorter cap would send the poller back
+// every few seconds for the whole window. The person's explicit refresh still bypasses the wait.
+export const GIT_DELIVERY_MAX_RETRY_AFTER_MS = 3_600_000;
 
 interface GitDeliveryReadCounts {
   readonly pages: number;

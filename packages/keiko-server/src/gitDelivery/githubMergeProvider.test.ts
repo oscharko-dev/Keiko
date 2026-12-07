@@ -251,47 +251,223 @@ describe("workspace GitHub merge connector", () => {
   });
 
   const openPull = pull(false) as Record<string, unknown>;
+  const transport = { kind: "transport-failure", reason: "unreachable" } as const;
   it.each([
     [
       "moved head",
-      { ...openPull, head: { ref: BRANCH, sha: "cd".repeat(20) } },
-      200,
+      response({ ...openPull, head: { ref: BRANCH, sha: "cd".repeat(20) } }),
       "head-moved",
       "head-modified",
+      "target-mutated",
+      undefined,
     ],
     [
       "moved base",
-      { ...openPull, base: { ref: "another", repo: { id: REPO.id } } },
-      200,
+      response({ ...openPull, base: { ref: "another", repo: { id: REPO.id } } }),
       "base-moved",
       "head-modified",
+      "target-mutated",
+      undefined,
     ],
-    ["merged pull", pull(true), 200, "already-merged", "already-merged"],
-    ["closed pull", { ...openPull, state: "closed" }, 200, "closed", "not-mergeable"],
-    ["draft pull", { ...openPull, draft: true }, 200, "draft", "not-mergeable"],
-    ["revoked token", {}, 401, "verification-unavailable", "permission-denied"],
-    ["missing pull", {}, 404, "verification-unavailable", "not-found"],
-    ["rate limit", {}, 429, "verification-unavailable", "rate-limited"],
-    ["provider outage", {}, 502, "verification-unavailable", "provider-unavailable"],
+    [
+      "another pull number",
+      response({ ...openPull, number: 24 }),
+      "destination-changed",
+      "head-modified",
+      "target-mutated",
+      undefined,
+    ],
+    [
+      "another base repository",
+      response({ ...openPull, base: { ref: READY.baseBranchName, repo: { id: 99 } } }),
+      "destination-changed",
+      "head-modified",
+      "target-mutated",
+      undefined,
+    ],
+    [
+      "merged pull",
+      response(pull(true)),
+      "already-merged",
+      "already-merged",
+      "target-mutated",
+      undefined,
+    ],
+    [
+      "closed pull",
+      response({ ...openPull, state: "closed" }),
+      "closed",
+      "not-mergeable",
+      "target-mutated",
+      undefined,
+    ],
+    [
+      "draft pull",
+      response({ ...openPull, draft: true }),
+      "draft",
+      "not-mergeable",
+      "target-mutated",
+      undefined,
+    ],
+    [
+      "revoked token",
+      response({}, 401),
+      "verification-unavailable",
+      "permission-denied",
+      "authority-denied",
+      "4xx",
+    ],
+    [
+      "forbidden token",
+      response({}, 403),
+      "verification-unavailable",
+      "permission-denied",
+      "authority-denied",
+      "4xx",
+    ],
+    [
+      "missing pull",
+      response({}, 404),
+      "verification-unavailable",
+      "not-found",
+      "unavailable",
+      "4xx",
+    ],
+    [
+      "rate limit",
+      response({}, 429),
+      "verification-unavailable",
+      "rate-limited",
+      "rate-limited",
+      "4xx",
+    ],
+    [
+      "provider outage",
+      response({}, 502),
+      "verification-unavailable",
+      "provider-unavailable",
+      "unavailable",
+      "5xx",
+    ],
+    [
+      "an unreadable success status",
+      response({}, 204),
+      "verification-unavailable",
+      "provider-unavailable",
+      "unavailable",
+      "2xx",
+    ],
+    [
+      "a redirect",
+      response({}, 301),
+      "verification-unavailable",
+      "provider-unavailable",
+      "unavailable",
+      "3xx",
+    ],
+    [
+      "a 200 without an object body",
+      response("not a pull"),
+      "verification-unavailable",
+      "provider-unavailable",
+      "unavailable",
+      "malformed",
+    ],
+    [
+      "a truncated body",
+      { ...response(openPull), truncated: true },
+      "verification-unavailable",
+      "provider-unavailable",
+      "unavailable",
+      "truncated",
+    ],
+    [
+      "a transport failure",
+      transport,
+      "verification-unavailable",
+      "provider-unavailable",
+      "unavailable",
+      "transport",
+    ],
   ] as const)(
-    "refuses to dispatch after a %s and names why",
-    async (_, current, status, reason, rejectionReason) => {
+    "refuses to dispatch after %s and names why",
+    async (_, current, reason, rejectionReason, errorKind, statusClass) => {
       const { adapter, request, write, log } = fixture();
-      request.mockResolvedValueOnce(response(current, status));
+      request.mockResolvedValueOnce(current);
       await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
         outcome: "failed",
         rejectionReason,
       });
       expect(write).not.toHaveBeenCalled();
       const [event] = log.withOp("github.merge.dispatch-refused");
+      expect(event).toMatchObject({ level: "warn", errorKind });
       const fields = expectActivityLogProof(
         "github.merge.dispatch-refused.body-free",
         formatActivityLogProofLine(event ?? {}),
       );
-      expect(fields).toMatchObject({ reason });
+      expect(fields).toMatchObject({
+        reason,
+        ...(statusClass === undefined ? {} : { statusClass }),
+      });
       expect(JSON.stringify(event)).not.toContain(BRANCH);
     },
   );
+
+  it.each([
+    ["its deadline", new DOMException("deadline", "TimeoutError"), "timed-out", "timeout"],
+    ["a cancelled request", undefined, "cancelled", "cancelled"],
+  ] as const)(
+    "names a merge stopped by %s while it verifies, not as an authority change",
+    async (_, abortReason, reason, errorKind) => {
+      const controller = new AbortController();
+      const { adapter, request, write, log } = fixture(() => true, controller.signal);
+      request.mockImplementationOnce(() => {
+        controller.abort(abortReason);
+        return Promise.resolve(response(openPull));
+      });
+      await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+        outcome: "aborted",
+      });
+      expect(write).not.toHaveBeenCalled();
+      const [event] = log.withOp("github.merge.dispatch-refused");
+      expect(event).toMatchObject({ level: "warn", errorKind });
+      expect(
+        expectActivityLogProof(
+          "github.merge.dispatch-refused.body-free",
+          formatActivityLogProofLine(event ?? {}),
+        ),
+      ).toMatchObject({ reason });
+      expect(log.withOp("git.delivery.dispatch.no-spawn")).toHaveLength(0);
+    },
+  );
+
+  it("names a merge stopped before its scope was bound, not as an authority change", async () => {
+    const controller = new AbortController();
+    const { adapter, request, write, log } = fixture(() => true, controller.signal);
+    controller.abort();
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({ outcome: "aborted" });
+    expect(request).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    const [event] = log.withOp("github.merge.dispatch-refused");
+    expect(event).toMatchObject({ level: "warn", errorKind: "cancelled" });
+  });
+
+  it("reads repository settings without any merge-method field as unknown, not as no strategy", async () => {
+    const { adapter, request } = fixture();
+    request.mockImplementation((_connection, operation) => {
+      if (operation.kind !== "rest") throw new Error("Unexpected graph request");
+      const byPath: Record<string, GitHubHttpReadResult> = {
+        "/repositories/21/pulls/23": response(pull(false)),
+        "/repositories/21": response({ name: "project" }),
+        "/repositories/21/pulls/23/reviews": response([]),
+        "/repositories/21/branches/work%2Fdev/protection": response({}),
+      };
+      return Promise.resolve(byPath[operation.path] ?? response({}, 500));
+    });
+    await expect(adapter.readMergeReadiness(READY)).resolves.toMatchObject({
+      providerError: true,
+    });
+  });
 
   it("writes the exact head, reads back the merge and verifies the branch before deleting it", async () => {
     const { adapter, request, write, spawn } = fixture();

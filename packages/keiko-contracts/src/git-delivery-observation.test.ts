@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  GIT_DELIVERY_MAX_RETRY_AFTER_MS,
   GIT_DELIVERY_OBSERVATION_FAILURE_STATES,
   gitDeliveryObservationFailure,
   isGitDeliveryObservationFailure,
@@ -31,6 +32,21 @@ describe("shared bounded provider observation contract", () => {
     }
     expect(isGitDeliveryObservationFailure(null)).toBe(false);
     expect(isGitDeliveryObservationFailure({ reason: "invented", state: "unknown" })).toBe(false);
+  });
+  it("keeps a rate limit that resets within the hour and caps one that resets later", () => {
+    const fortyFiveMinutes = 45 * 60_000;
+    const kept = gitDeliveryObservationFailure("rate-limited", fortyFiveMinutes);
+    expect(kept.retryAfterMs).toBe(fortyFiveMinutes);
+    expect(isGitDeliveryObservationFailure(kept)).toBe(true);
+    const capped = gitDeliveryObservationFailure("rate-limited", 3 * 60 * 60_000);
+    expect(capped.retryAfterMs).toBe(GIT_DELIVERY_MAX_RETRY_AFTER_MS);
+    expect(isGitDeliveryObservationFailure(capped)).toBe(true);
+    expect(
+      isGitDeliveryObservationFailure({
+        ...capped,
+        retryAfterMs: GIT_DELIVERY_MAX_RETRY_AFTER_MS + 1,
+      }),
+    ).toBe(false);
   });
   it("distinguishes local authority, provider visibility and retryable observations", () => {
     expect(gitDeliveryObservationFailure("authority-denied").state).toBe("blocked");

@@ -4,6 +4,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CommandCancelledError } from "@oscharko-dev/keiko-security/errors/tools";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 
 const MAX_CONTEXT_BYTES = 16_384;
@@ -280,7 +281,16 @@ export function createGitHubPushCredentialChannel(
     wrapSpawn:
       (spawn: SpawnFn): SpawnFn =>
       (command, args, settings) => {
-        if (attached || !options.current()) {
+        // Refused before Git starts: record why, so the refusal is not an anonymous failure. A
+        // revoked authority is `authorization-changed`; a second attachment is a channel fault.
+        // A revoked authority cancels the push the way the check just before dispatch does, so the
+        // push settles as stopped, never as an anonymous internal failure.
+        if (!options.current()) {
+          options.record("authorization-changed");
+          throw new CommandCancelledError("GitHub push authority changed before Git started");
+        }
+        if (attached) {
+          options.record("channel-unavailable");
           throw new Error("GitHub push credential channel unavailable");
         }
         attached = true;

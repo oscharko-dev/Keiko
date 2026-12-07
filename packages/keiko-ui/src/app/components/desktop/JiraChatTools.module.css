@@ -225,6 +225,9 @@
 /* The files a Git change takes, labelled like the facts above them (#4615). */
 .cmpGitFiles {
   margin-block-start: 4px;
+  /* A fieldset never shrinks below its content; a long unbroken path must wrap, not overflow. */
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-body-sm);
 }
 .cmpGitFiles > legend {

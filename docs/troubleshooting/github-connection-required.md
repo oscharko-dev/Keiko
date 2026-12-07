@@ -32,9 +32,25 @@ keiko support export   # prints the path of the private report it writes
 keiko support analyze <report.json> --json
 ```
 
-In the timeline, `github.push.preflight` names the closed reason the push could not use a
-connection: `unconnected`, `no-pod`, `not-in-scope`, `url-mismatch`, `multiple-push-urls` or
-`credential-unavailable`. A refused `github.connection.activity` line for `push-credential` or
+In the timeline, `github.push.preflight` carries a closed `bindingOutcome` that names why the push
+could or could not use a connection. `connected` and `unconnected` (a local or non-GitHub
+destination) are not refusals. The refusals are:
+
+- `no-pod`, `ambiguous`, `not-in-scope` and `url-mismatch`: no Pod binds the remote, more than one
+  Pod binds it to different connections or repositories, the Pod does not admit the repository, or
+  the fetch address names another repository than the push address;
+- `credential-unavailable` and `storage-unavailable`: the connection holds no usable credential, or
+  Keiko could not read its connection storage;
+- `multiple-push-urls` and `missing-push-url`: the remote has several push addresses or none;
+- `expected-mismatch` and `destination-changed`: the remote no longer names the repository the
+  person approved, or its push addresses differ from the ones reviewed on the card;
+- `invalid-remote`: the address is not one Keiko can classify;
+- `authority` and `aborted`: the approval no longer holds, or the request was cancelled;
+- `preparation-unavailable`: the preparation threw before it could decide.
+
+`github.sync.preflight` uses the subset `connected`, `no-pod`, `ambiguous`, `not-in-scope`,
+`url-mismatch`, `authority` and `credential-unavailable`.
+A refused `github.connection.activity` line for `push-credential` or
 `fetch-credential` names why the credential was not handed over: `channel-refused` means a
 connection reached the one-use channel without its token, `channel-unavailable` with its
 `channelError` that the channel could not be opened, and `invalid-or-expired-token` or
@@ -50,5 +66,11 @@ entries instead.
    addresses, or one that differs from its fetch address, is refused rather than guessed.
 3. Retry the operation. A `channel-unavailable` with `access-denied` or `name-too-long` points to
    the temporary directory: free space or permissions there must allow a private socket.
-4. Behind a proxy or a private certificate authority, the native transport is not supported in
+4. For `ambiguous`, make exactly one Pod bind the remote: remove the repository from the other Pod or
+   remove the extra connection, so the same address no longer resolves to two connections, then
+   retry.
+5. For `destination-changed`, the remote's push addresses changed after the card was shown. Read the
+   addresses again in the repository settings, then start the push again so a new card shows the
+   current destination. Never approve a card whose destination you did not read.
+6. Behind a proxy or a private certificate authority, the native transport is not supported in
    this release. Do not disable TLS verification to work around it.

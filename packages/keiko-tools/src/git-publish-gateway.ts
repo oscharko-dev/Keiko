@@ -118,6 +118,10 @@ export type GitPublishRejectionReason =
   | "destination-changed"
   | "permission-denied"
   | "protected-ref"
+  // The SSH host key is unknown or changed: the person must verify it, retrying cannot help.
+  | "untrusted-host-key"
+  // The address names no repository (or one the account cannot see): a wrong address, not an outage.
+  | "repository-not-found"
   | "remote-unavailable"
   | "unknown";
 
@@ -130,6 +134,8 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "destination-changed",
   "permission-denied",
   "protected-ref",
+  "untrusted-host-key",
+  "repository-not-found",
   "remote-unavailable",
   "unknown",
 ] as const;
@@ -179,10 +185,10 @@ const REMOTE_TO_PUBLISH_REASON: Readonly<
   "output-truncated": undefined,
   "credential-discovery-unavailable": undefined,
   "unsafe-repository": undefined,
-  "untrusted-host-key": "auth-failed",
+  "untrusted-host-key": "untrusted-host-key",
   "auth-failed": "auth-failed",
   "permission-denied": "permission-denied",
-  "repository-not-found": "remote-unavailable",
+  "repository-not-found": "repository-not-found",
   "remote-unavailable": "remote-unavailable",
   "not-a-repository": undefined,
   "git-error": undefined,
@@ -231,6 +237,8 @@ const REJECTION_ERROR_CODE: Readonly<
   "destination-changed": "precondition-failed",
   "permission-denied": "provider-rejected",
   "protected-ref": "provider-rejected",
+  "untrusted-host-key": "provider-rejected",
+  "repository-not-found": "provider-rejected",
   "remote-unavailable": "network-failure",
   unknown: "provider-rejected",
 } as const;
@@ -252,6 +260,8 @@ const REJECTION_DISPOSITION: Readonly<
   "destination-changed": "user-fixable",
   "permission-denied": "user-fixable",
   "protected-ref": "user-fixable",
+  "untrusted-host-key": "user-fixable",
+  "repository-not-found": "user-fixable",
   "remote-unavailable": "retryable",
   unknown: "user-fixable",
 } as const;
@@ -269,6 +279,8 @@ const REJECTION_ACTION_HINT: Readonly<
   "destination-changed": undefined,
   "permission-denied": undefined,
   "protected-ref": "adjust-policy-target",
+  "untrusted-host-key": undefined,
+  "repository-not-found": undefined,
   "remote-unavailable": "retry",
   unknown: undefined,
 } as const;

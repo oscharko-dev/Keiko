@@ -10,7 +10,9 @@ export { gitEnv, networkGitEnv } from "./env.js";
 export { resolveGitExecutable } from "./git-executable.js";
 export { HOST_CREDENTIAL_CONFIG_QUERY, hostCredentialConfigArgs } from "./network-credentials.js";
 export {
+  ambiguousRemoteAuthority,
   classifyWorkspaceRemoteHost,
+  isAdmittedPushDestination,
   isHostedGitHubHostname,
   type WorkspaceRemoteHost,
 } from "./workspace-remote-host.js";

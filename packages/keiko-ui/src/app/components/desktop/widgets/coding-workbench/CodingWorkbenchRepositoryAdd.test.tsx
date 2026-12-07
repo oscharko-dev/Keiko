@@ -157,7 +157,10 @@ describe("Coding Workbench composer adds a repository (#4616)", () => {
     const { user } = await openMenu();
     await user.click(screen.getByRole("option", { name: "Open folder…" }));
     expect(await screen.findByLabelText("Local repository path")).toHaveValue("");
-    expect(screen.getByRole("alert")).toHaveTextContent("The chooser failed.");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The folder chooser could not be opened. Enter the folder path instead.",
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("The chooser failed.");
     expect(registerRepository).not.toHaveBeenCalled();
   });
 

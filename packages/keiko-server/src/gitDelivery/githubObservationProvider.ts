@@ -22,6 +22,7 @@ import {
   createGitHubDeliveryScope,
   gitHubDeliveryCallResult,
   gitHubDeliveryObject,
+  stoppedBy,
   type GitHubDeliveryProviderOptions,
   type GitHubDeliveryScope,
   type GitHubDeliveryScopeRefusal,
@@ -189,16 +190,6 @@ function retryAfterMilliseconds(failure: {
     : Math.max(0, failure.resetAt * 1000 - Date.now());
 }
 
-// A deadline or a cancelled request also ends the scope's authority. It is named for what it is, so
-// `authority-changed` stays reserved for a real revocation.
-function stoppedBy(signal: AbortSignal): "timed-out" | "cancelled" | undefined {
-  if (!signal.aborted) return undefined;
-  const reason: unknown = signal.reason;
-  return reason instanceof DOMException && reason.name === "TimeoutError"
-    ? "timed-out"
-    : "cancelled";
-}
-
 /** CI, diagnostics and the delivery journey share the checked workspace repository. */
 export function createGitHubObservationProvider(
   deps: GitHubDeliveryTransportDeps,
@@ -216,7 +207,7 @@ export function createGitHubObservationProvider(
     const scope = await acquire(workspaceRepository, signal, (reason) => {
       scopeFailure = reason;
     });
-    if (scope === undefined) return refuse(scopeFailure);
+    if (scope === undefined) return refuse(stoppedBy(signal) ?? scopeFailure);
     const repository = observationRepository(operation, scope);
     if (repository === undefined) return refuse("workflow-outside-scope");
     const request = githubDeliveryObservationRequest(repository, operation);

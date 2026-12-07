@@ -272,6 +272,8 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "github-connection-required",
         "destination-changed",
         "protected-ref",
+        "untrusted-host-key",
+        "repository-not-found",
         "remote-unavailable",
         "not-mergeable",
         "checks-failing",

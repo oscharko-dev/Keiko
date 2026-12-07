@@ -104,22 +104,35 @@ it("recognizes no host where Git and a URL parser would read different ones", as
       login: `user${String(random.integer(1, 99))}`,
     }),
     property: ({ slug, login }) => {
-      // Positive control: one plain login before the host is read as Git reads it.
-      expect(classifyWorkspaceRemoteHost(`https://${login}@github.com/${slug}.git`)).toEqual({
-        kind: "host",
-        hostname: "github.com",
-      });
+      // Positive control: one plain or escaped login before the host is read as Git reads it.
+      for (const remote of [
+        `https://${login}@github.com/${slug}.git`,
+        `https://${login}%40example.invalid@github.com/${slug}.git`,
+        `ssh://${login}@github.com/${slug}.git`,
+      ]) {
+        expect(classifyWorkspaceRemoteHost(remote)).toEqual({
+          kind: "host",
+          hostname: "github.com",
+        });
+      }
       for (const remote of [
         `https://evil.example\\@github.com/${slug}.git`,
         `https://${login}@b\\@github.com/${slug}.git`,
         `https://${login}@evil.example@github.com/${slug}.git`,
-        `https://github.com%2f@evil.example/${slug}.git`,
+        `https://git%68ub.com/${slug}.git`,
         `https://github.com\\.evil.example/${slug}.git`,
+        // ssh reads everything before the first "/" as written and contacts the host after the
+        // last "@"; a URL parser ends the host at "?" or "#" and keeps "%40" as text.
+        `ssh://gitlab.example?${login}@github.com/${slug}.git`,
+        `ssh://gitlab.example#${login}@github.com/${slug}.git`,
+        `ssh://${login}#@github.com/${slug}.git`,
+        `ssh://github.com%40evil.example/${slug}.git`,
+        `git+ssh://${login}@a@github.com/${slug}.git`,
       ]) {
         expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "unrecognized" });
         checked++;
       }
     },
   });
-  expect(checked).toBe(5 * propertySettings({ name }).runs);
+  expect(checked).toBe(10 * propertySettings({ name }).runs);
 });

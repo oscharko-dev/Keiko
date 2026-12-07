@@ -38,3 +38,52 @@ retry available, and records the attempt and settlement through the existing Act
 
 All clone/register lifecycle reports, including discarded settlements, reject missing or malformed correlation ids at ingest; they never
 fallback to independently generated ingest ids that cannot join an attempt to its settlement.
+
+## The dialog refuses an address, a folder or a clone
+
+| Field             | Value                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------- |
+| Severity          | Low                                                                                      |
+| Surface           | Local UI                                                                                 |
+| Stable identifier | `client.diagnostic` with `gitClientOperationRefusal`, outcome `failed` (`folder-denied`) |
+
+**Symptom**
+
+The Add repository dialog stays open and shows one sentence in the person's language, for example
+that the address is not an HTTPS or SSH address, that a folder already exists, that the repository
+was not found or the sign-in was not accepted, that the clone took too long, or that Keiko may not
+use a folder. The dialog never shows the server's English message or an internal code. A folder
+chosen in the system folder chooser that Keiko may not use is refused the same way, although no
+request was sent.
+
+**Root Cause**
+
+The server answers each refusal with its own code. The contract maps the codes a person can act on
+to a closed class (`repository-url-invalid`, `repository-host-unverified`,
+`repository-host-key-untrusted`, `repository-access-refused`, `repository-unreachable`,
+`repository-clone-failed`, `destination-exists`, `destination-invalid`, `destination-denied`,
+`folder-not-found`, `folder-not-a-directory`, `folder-invalid`, `folder-denied`,
+`git-unavailable`); every other code is recorded as `other`. Some causes read alike:
+`repository-host-unverified` covers a host that does not resolve and an address class Keiko does not
+clone from, and `repository-access-refused` covers a missing repository, a refused sign-in and a
+refused permission. `folder-denied` means Keiko's path rules refuse the folder, not that the folder is damaged.
+
+**Diagnostic Steps**
+
+Use `keiko support analyze <activity-log-file> --correlation-id <request-id> --json` and read the
+`client.git-operation.attempted` and `client.git-operation.settled` pair for the closed refusal. For
+`repository-access-refused` and `repository-unreachable`, join the server's clone line by the same
+correlation id to see its closed failure reason (`auth-failed`, `permission-denied`,
+`repository-not-found`, `remote-unavailable`, `timeout`). A `folder-denied` pair without a server
+register request comes from the system folder chooser. The log carries no address, path or server
+sentence.
+
+**Resolution**
+
+Follow the sentence shown. For a refused sign-in, check the GitHub connection in Knowledge Pods or
+the sign-in for that server. For a clone that took too long, try again or clone a smaller
+repository. For a destination that belongs to another user, choose another destination. For
+`folder-denied`, choose a folder outside the denied locations or enter its path by hand. If the
+folder button reports that the chooser is not available, enter the folder path instead; the button
+asks the server before it says so. The mode tabs are disabled while a request is pending, so a
+result always lands in the tab that sent it.

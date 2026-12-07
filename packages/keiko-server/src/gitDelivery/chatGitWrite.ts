@@ -24,7 +24,6 @@ import { GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS } from "@oscharko-dev/keiko-cont
 import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
-  catalogJsonBytes,
   compileExternalCatalogSchema,
   createToolDescriptor,
   createToolRef,
@@ -38,6 +37,11 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-
 import { optionsWithDefaults, resolveConnectedGitRepository } from "../gitRoutes.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { approveChatGitWrite, type WaitForChatGitApproval } from "./chatGitWriteApproval.js";
+import {
+  MAX_RESULT_BYTES,
+  MAX_RESULT_PATH_CHARS,
+  resultPathsWithin,
+} from "./chatGitWriteResultPaths.js";
 import {
   isChatGitWriteRefusal,
   planChatGitWrite,
@@ -125,10 +129,12 @@ const LOG = defineActivityLogOperation({
         "protected-ref",
         "untrusted-host-key",
         "remote-unavailable",
+        "repository-not-found",
         "timeout",
         "output-truncated",
         "destination-too-long",
         "destination-ambiguous",
+        "destination-not-allowed",
         "protected-paths-staged",
         "unresolved-conflicts",
         "intent-to-add-staged",
@@ -226,14 +232,35 @@ const ERROR_KIND = {
   failed: "unknown",
 } as const satisfies Readonly<Record<Exclude<Outcome, "completed">, ActivityLogErrorKind>>;
 
-const REFUSAL_ERROR_KIND = {
+// A reason that names its own error class keeps it whatever the outcome, so a timeout, a refused
+// login or an unreachable remote reads as what it is instead of the outcome's generic class.
+const REASON_ERROR_KIND: Partial<Readonly<Record<Reason, ActivityLogErrorKind>>> = {
   "invalid-arguments": "invalid-request",
+  "invalid-request": "invalid-request",
   "turn-aborted": "cancelled",
   "folder-unavailable": "unavailable",
   "repository-unavailable": "unavailable",
   "authority-unavailable": "authority-denied",
   "session-unavailable": "authority-denied",
-} as const satisfies Readonly<Record<RefusalCause, ActivityLogErrorKind>>;
+  internal: "internal",
+  "authority-denied": "authority-denied",
+  "auth-failed": "authority-denied",
+  "not-authorized": "authority-denied",
+  "permission-denied": "permission-denied",
+  "github-connection-required": "authority-denied",
+  "remote-unavailable": "unavailable",
+  "repository-not-found": "unavailable",
+  unavailable: "unavailable",
+  "git-missing": "unavailable",
+  timeout: "timeout",
+  "timed-out": "timeout",
+  "changed-since-review": "target-mutated",
+  "branch-exists": "target-exists",
+  "destination-ambiguous": "unsafe-target",
+  "destination-not-allowed": "unsafe-target",
+  "unsafe-repository": "unsafe-target",
+  "untrusted-host-key": "unsafe-target",
+};
 
 type KernelReason = (typeof LOG.fields.kernelReason.values)[number];
 const REASONS: ReadonlySet<string> = new Set(LOG.fields.reason.values);
@@ -255,10 +282,7 @@ function errorKind(
   outcome: Exclude<Outcome, "completed">,
   reason: Reason | undefined,
 ): ActivityLogErrorKind {
-  if (outcome === "refused" && reason !== undefined && reason in REFUSAL_ERROR_KIND)
-    return REFUSAL_ERROR_KIND[reason as RefusalCause];
-  if (outcome === "failed" && reason === "internal") return "internal";
-  return ERROR_KIND[outcome];
+  return (reason === undefined ? undefined : REASON_ERROR_KIND[reason]) ?? ERROR_KIND[outcome];
 }
 
 interface WriteAttempt {
@@ -269,9 +293,6 @@ interface WriteAttempt {
 }
 
 const MAX_REASON_CHARS = 64;
-const MAX_RESULT_BYTES = 8_192;
-// The bound holds the whole settled envelope; its identity, digests and metrics take about 500 bytes.
-const MAX_DATA_BYTES = MAX_RESULT_BYTES - 1_024;
 
 function result(
   { deps, context, operation, startedAt }: WriteAttempt,
@@ -302,26 +323,8 @@ function result(
   if (outcome !== "completed") return { data, isError: true };
   // Which files a change took, so the model's next step rests on what Git did, not on a count; the
   // Activity Log line above stays path-free.
-  const paths = pathsWithin(data, detail.paths ?? []);
+  const paths = resultPathsWithin(data, detail.paths ?? []);
   return { data: paths.length === 0 ? data : { ...data, paths } };
-}
-
-/**
- * As many of the change's files as one result holds; `pathCount` still counts them all. A longer
- * list would fail the result after Git already made the change, so the change would read as failed.
- */
-function pathsWithin(
-  data: Readonly<Record<string, string | number>>,
-  paths: readonly string[],
-): string[] {
-  const kept: string[] = [];
-  let bytes = catalogJsonBytes({ ...data, paths: [] });
-  for (const path of paths) {
-    bytes += catalogJsonBytes(path) + (kept.length === 0 ? 0 : 1);
-    if (bytes > MAX_DATA_BYTES) break;
-    kept.push(path);
-  }
-  return kept;
 }
 
 /** Every write but initialization needs the connected folder to be its repository's own root. */
@@ -511,7 +514,7 @@ function writeDescriptor(): ToolDescriptor {
           pathCount: { type: "integer", minimum: 0 },
           paths: {
             type: "array",
-            items: text(1024),
+            items: text(MAX_RESULT_PATH_CHARS),
             maxItems: CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS,
           },
           reason: text(MAX_REASON_CHARS),

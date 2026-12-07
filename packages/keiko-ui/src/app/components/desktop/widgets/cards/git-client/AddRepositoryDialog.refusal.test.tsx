@@ -80,7 +80,7 @@ describe("AddRepositoryDialog after the system chooser answered (#4616)", () => 
     expect(operations[1]?.correlationId).toBe(operations[0]?.correlationId);
   });
 
-  it("keeps the chooser's own sentence for a failure that is not a refusal, and records nothing", () => {
+  it("shows a localized sentence, not the chooser's English text, for a failure that is not a refusal, and records nothing", () => {
     const operations = captureOperations();
     render(
       <AddRepositoryDialog
@@ -91,7 +91,10 @@ describe("AddRepositoryDialog after the system chooser answered (#4616)", () => 
         initialPickerOutcome={{ kind: "error", message: "The chooser failed." }}
       />,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("The chooser failed.");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The folder chooser could not be opened. Enter the folder path instead.",
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("The chooser failed.");
     expect(operations).toHaveLength(0);
   });
 });
@@ -119,12 +122,13 @@ describe("AddRepositoryDialog refusals (#4616)", () => {
     expect(recorded).not.toContain("private-target");
   });
 
-  it("keeps the server's sentence and code for a failure it cannot name", async () => {
+  it("shows a localized generic sentence, never the server's text or code, for a failure it cannot name", async () => {
     const operations = captureOperations();
     await clone(vi.fn(() => Promise.reject(new ApiError("INTERNAL", "boom", 500))));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not add repository: boom (INTERNAL)",
-    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Keiko could not add this repository. Try again.");
+    expect(alert).not.toHaveTextContent("boom");
+    expect(alert).not.toHaveTextContent("INTERNAL");
     expect(operations.at(-1)?.gitClientOperation).toEqual({
       operation: "repository-clone",
       outcome: "failed",

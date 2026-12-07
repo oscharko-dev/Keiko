@@ -2229,6 +2229,7 @@
     "keiko-server/gitDelivery/chatGitWriteApproval",
     "keiko-server/gitDelivery/chatGitWriteApprovalDigest",
     "keiko-server/gitDelivery/chatGitWritePlans",
+    "keiko-server/gitDelivery/chatGitWriteResultPaths",
     "keiko-server/gitDelivery/ciObservationService",
     "keiko-server/gitDelivery/ciObservationTest/_providerFacts",
     "keiko-server/gitDelivery/ciObservationTest/_support",

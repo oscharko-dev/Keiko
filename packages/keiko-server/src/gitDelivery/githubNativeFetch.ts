@@ -275,6 +275,22 @@ async function importArgs(
   ];
 }
 
+// The import configuration is written into the scratch directory; a failure there stops the fetch
+// as a classified failure that keeps its cause, like the scratch directory itself.
+async function preparedImportArgs(
+  scope: GitHubNativeFetchOptions,
+  privateRemote: string,
+  directory: string,
+  plan: FetchRefspecs,
+): Promise<readonly string[] | undefined> {
+  try {
+    return await importArgs(privateRemote, directory, plan);
+  } catch (error) {
+    recordFetchFailure(scope, "scratch-unavailable", error);
+    return undefined;
+  }
+}
+
 async function fetchPrivately(
   directory: string,
   options: GitProcessOptions,
@@ -374,8 +390,9 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
       const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
       if (JSON.stringify(current) !== JSON.stringify(plan))
         return stoppedFetch(options, "plan-drift");
-      const localArgs = await importArgs(privateRemote, directory, plan).catch(() => undefined);
-      if (localArgs === undefined) return stoppedFetch(options, "scratch-unavailable");
+      const localArgs = await preparedImportArgs(options, privateRemote, directory, plan);
+      // `preparedImportArgs` has recorded why it could not prepare the import.
+      if (localArgs === undefined) return NOT_STARTED;
       if (!(await options.importIsCurrent())) return stoppedFetch(options, "authority-changed");
       const timeoutMs = timeRemaining(invocation.timeoutMs, started);
       if (timeoutMs === 0) return stoppedFetch(options, "deadline");

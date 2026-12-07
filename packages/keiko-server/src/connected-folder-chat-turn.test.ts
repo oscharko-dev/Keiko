@@ -1285,6 +1285,10 @@ function lastReason(): unknown {
 
 const CONFLICTED = "<<<<<<< ours\nApril\n=======\nMay\n>>>>>>> theirs\n";
 
+function lastErrorKind(): unknown {
+  return sink.events.filter((entry) => entry.op === "chat.git.write").at(-1)?.errorKind;
+}
+
 function lastWrite(): Record<string, unknown> | undefined {
   const event = sink.events.filter((entry) => entry.op === "chat.git.write").at(-1);
   expectActivityLogProof("chat.git.write.body-free", formatActivityLogProofLine(event ?? {}));
@@ -1414,8 +1418,8 @@ describe("Git writes in a repository-bound Chat", () => {
     const message = "Move the start\u200B to April\n\n\tz.\u00A0B. im April";
     const pending = await writeTurn(f, { operation: "git.commit", message });
     expect(pending?.gitWrite).toMatchObject({
-      paths: ["docs/plan\uFFFDdm.txt"],
-      message: "Move the start\uFFFD to April\n\n\tz.\u00A0B. im April",
+      paths: ["docs/plan\uFFFD[U+202E]dm.txt"],
+      message: "Move the start\uFFFD[U+200B] to April\n\n\tz.\u00A0B. im April",
     });
     expect(git(f.root, ["log", "-1", "--format=%B"])).toBe(message);
     expect(lastWrite()).toMatchObject({ operation: "git.commit", outcome: "completed" });
@@ -1763,6 +1767,7 @@ describe("Chat Git write refusals and drift", () => {
     ["an option as remote", { operation: "git.fetch", remote: "--upload-pack=x" }],
     ["an option as push remote", { operation: "git.push", remote: "-x" }],
     ["an empty commit message", { operation: "git.commit", message: " " }],
+    ["a NUL in the commit message", { operation: "git.commit", message: "Plan\u0000April" }],
     ["a path outside the folder", { operation: "git.stage", paths: ["../outside.md"] }],
   ])("refuses %s as invalid arguments in every mode", async (_label, args) => {
     for (const mode of MODES) {
@@ -1778,6 +1783,7 @@ describe("Chat Git write refusals and drift", () => {
     const f = repositoryFixture("autonomous-delivery");
     await writeTurn(f, { operation: "git.branch-create", branch: "main" });
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "branch-exists" });
+    expect(lastErrorKind()).toBe("target-exists");
     git(f.root, ["switch", "--quiet", "--detach", "HEAD"]);
     await writeTurn(f, { operation: "git.branch-create", branch: "feature/a" });
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "detached-head" });
@@ -1842,6 +1848,18 @@ describe("Chat Git write refusals and drift", () => {
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "changed-since-review" });
   });
 
+  it("refuses an approved push when the protected default branch was checked out while the card was open", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const bare = await withHttpRemote(f);
+    const pending = await writeTurn(f, { operation: "git.push" }, "approve", () => {
+      git(f.root, ["switch", "--quiet", "main"]);
+    });
+    expect(pending?.gitWrite).toMatchObject({ branch: "topic/plan" });
+    expect(() => git(bare, ["rev-parse", "--verify", "refs/heads/main"])).toThrow();
+    expect(() => git(bare, ["rev-parse", "--verify", "refs/heads/topic/plan"])).toThrow();
+    expect(lastWrite()?.outcome).not.toBe("completed");
+  });
+
   it("refuses a push whose destination the card cannot show whole", async () => {
     const f = repositoryFixture("autonomous-delivery");
     await withHttpRemote(f);
@@ -1858,6 +1876,68 @@ describe("Chat Git write refusals and drift", () => {
     git(f.root, ["remote", "set-url", "--push", "origin", "evil.example.invalid:x@github.com:r"]);
     expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-ambiguous" });
+  });
+
+  it.each([
+    // ssh contacts the host after the last "@" of everything before the first "/".
+    ["an ssh query", "ssh://gitlab.example.invalid?x@evil.example.invalid/r.git"],
+    ["an ssh fragment", "ssh://x#@github.com/o/r.git"],
+    ["an escaped ssh login", "ssh://git@github.com%2Fx@evil.example.invalid/o/r"],
+  ])("refuses a push through %s that ssh reads as another host", async (_case, url) => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    git(f.root, ["remote", "set-url", "--push", "origin", url]);
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-ambiguous" });
+    expect(lastErrorKind()).toBe("unsafe-target");
+  });
+
+  it.each([
+    ["a login on https", "https://user@bitbucket.example.invalid/o/r.git"],
+    ["a password", "https://user:pw@git.example.invalid/o/r.git"],
+    ["an unrecognized host", "https://-bad.example.invalid/o/r.git"],
+  ])("refuses a push to %s before anyone is asked", async (_case, url) => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    git(f.root, ["remote", "set-url", "--push", "origin", url]);
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-not-allowed" });
+  });
+
+  it("names an ssh destination with the path Git sends, query included", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    git(f.root, ["remote", "set-url", "--push", "origin", "ssh://git@git.example.invalid/o/r?x=1"]);
+    const pending = await writeTurn(f, { operation: "git.push" }, "reject");
+    expect(pending?.gitWrite?.destination).toBe("git.example.invalid/o/r?x=1");
+    expect(lastWrite()).toMatchObject({ outcome: "approval-refused" });
+  });
+
+  it("refuses a push whose addresses are longer than one bounded read holds", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    for (const name of ["a", "b", "c"]) {
+      const url = `https://git.example.invalid/${name.repeat(3000)}.git`;
+      git(f.root, ["remote", "set-url", "--add", "--push", "origin", url]);
+    }
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-too-long" });
+  });
+
+  it("refuses a push or a new branch over unresolved conflicts before anyone is asked", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    git(f.root, ["switch", "--quiet", "-c", "side"]);
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nMay\n");
+    git(f.root, ["commit", "--quiet", "-am", "Side"]);
+    git(f.root, ["switch", "--quiet", "topic/plan"]);
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nApril\n");
+    git(f.root, ["commit", "--quiet", "-am", "Topic"]);
+    expect(() => git(f.root, ["merge", "--quiet", "side"])).toThrow();
+    expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "unresolved-conflicts" });
+    await writeTurn(f, { operation: "git.branch-create", branch: "feature/a" }, "approve");
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "unresolved-conflicts" });
   });
 
   it("names every destination a push goes to", async () => {

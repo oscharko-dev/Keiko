@@ -71,6 +71,8 @@ vi.mock("@/lib/api", async () => {
 
 const nativeFileDialogMock = vi.hoisted(() => ({
   pickWithNativeDialog: vi.fn(),
+  // The folder button asks when the hook has not answered yet; a platform without a chooser says no.
+  nativeFileDialogSupported: vi.fn(() => Promise.resolve(false)),
 }));
 
 vi.mock("@/lib/native-file-dialog", () => nativeFileDialogMock);
@@ -2370,7 +2372,10 @@ describe("GitClientWindow — add-repository dialog", () => {
   it.each([
     [{ kind: "busy" } as const, "Another folder chooser is already open."],
     [{ kind: "unsupported" } as const, "Folder selection is not available in this Keiko session."],
-    [{ kind: "error", message: "Picker failed" } as const, "Picker failed"],
+    [
+      { kind: "error", message: "Picker failed" } as const,
+      "The folder chooser could not be opened. Enter the folder path instead.",
+    ],
   ])("surfaces native picker outcome %#", async (outcome, expectedMessage) => {
     const user = userEvent.setup();
     nativeFileDialogMock.pickWithNativeDialog.mockResolvedValue(outcome);

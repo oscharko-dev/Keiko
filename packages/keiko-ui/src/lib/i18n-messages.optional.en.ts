@@ -1013,8 +1013,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.permissionDenied": "The remote does not allow this account to push here.",
   "chat.git.reason.diverged":
     "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
+  "chat.git.reason.branchChanged": "The branch changed while Keiko was working. Ask again.",
+  "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
   "chat.git.reason.operationInProgress":
-    "A merge or rebase is still in progress in this repository.",
+    "A merge, cherry-pick or revert is still in progress in this repository.",
+  "chat.git.reason.repositoryNotFound":
+    "The remote has no repository at this address, or the account cannot see it. Check the address.",
   "chat.git.reason.signIn": "The remote did not accept the sign-in.",
   "chat.git.reason.githubConnection":
     "This remote needs a GitHub connection. Connect GitHub in Knowledge Pods.",
@@ -1048,7 +1052,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The result was too large. Ask for a narrower view, such as one file.",
   "chat.git.reason.policy": "This repository's delivery rules do not allow this change.",
   "chat.git.reason.newApproval": "This change needs a new approval. Ask again to approve it.",
-  "chat.git.reason.other": "Git did not make this change.",
+  "chat.git.reason.other":
+    "Keiko cannot tell whether Git made this change. Ask for the Git status.",
+  "chat.git.reason.destinationNotAllowed":
+    "Keiko does not push to this address. Remove the login or password from the remote address, or use an address whose host Keiko can check.",
   "chat.git.reason.readFailed": "The repository could not be read just now.",
   "chat.processing.gitStatus": "Check Git status",
   "chat.processing.gitSummary": "Read branch overview",
@@ -3662,11 +3669,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Folder selection is not available in this Keiko session.",
   "gitClientWindow.addRepository.cancel": "Cancel",
   "gitClientWindow.addRepository.adding": "Adding…",
-  "gitClientWindow.addRepository.failed": "Could not add repository",
   "gitClientWindow.addRepository.refusal.repository-url-invalid":
     "Enter an HTTPS or SSH address such as https://host/org/repo.git or git@host:org/repo.git, without a password in it.",
   "gitClientWindow.addRepository.refusal.repository-host-unverified":
-    "Keiko could not find this repository's server. Check the address.",
+    "Keiko could not verify this repository's server: it could not be found, or Keiko does not clone from addresses of this kind. Check the address.",
   "gitClientWindow.addRepository.refusal.repository-host-key-untrusted":
     "This computer does not trust the server's SSH key yet. Connect to it once with ssh to confirm the key.",
   "gitClientWindow.addRepository.refusal.repository-clone-failed":
@@ -3675,7 +3681,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.addRepository.refusal.repository-access-refused":
     "The repository was not found, or you have no access to it.",
   "gitClientWindow.addRepository.refusal.repository-unreachable":
-    "The repository's server did not answer. Try again later.",
+    "The repository's server could not be reached. Try again later.",
   "gitClientWindow.addRepository.refusal.destination-exists":
     "A folder with this name already exists there. Choose another destination.",
   "gitClientWindow.addRepository.refusal.destination-invalid":
@@ -3687,6 +3693,23 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This path is a file, not a folder.",
   "gitClientWindow.addRepository.refusal.folder-invalid": "Enter the full path of a folder.",
   "gitClientWindow.addRepository.refusal.folder-denied": "Keiko may not use this folder.",
+  "gitClientWindow.addRepository.code.authFailed":
+    "The server did not accept the sign-in for this repository. Check the GitHub connection in Knowledge Pods, or the sign-in for this server.",
+  "gitClientWindow.addRepository.code.timeout":
+    "The clone took too long, so Keiko stopped it. Try again.",
+  "gitClientWindow.addRepository.code.unsafeRepository":
+    "Git refused to work in the destination folder because it belongs to another user. Choose another destination.",
+  "gitClientWindow.addRepository.code.cancelled": "The clone was cancelled before it finished.",
+  "gitClientWindow.addRepository.code.badRequest":
+    "Keiko could not read this request. Check the address and the folder, then try again.",
+  "gitClientWindow.addRepository.code.tooLarge":
+    "The request was too large. Use a shorter address or folder path.",
+  "gitClientWindow.addRepository.code.alreadyAdded": "This repository has already been added.",
+  "gitClientWindow.addRepository.code.identityChanged":
+    "The folder at this path is no longer the repository Keiko added before. Check the path.",
+  "gitClientWindow.addRepository.code.generic": "Keiko could not add this repository. Try again.",
+  "gitClientWindow.addRepository.pickerFailed":
+    "The folder chooser could not be opened. Enter the folder path instead.",
   "gitClientWindow.repository.reconnectFailed": "Repository reconnection failed: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
     "This repository is not currently connected to a workspace. Connect it again to continue.",

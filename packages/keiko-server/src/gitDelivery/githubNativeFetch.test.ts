@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { gitEnv } from "@oscharko-dev/keiko-git";
+import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 
 it("keeps an unusable pull plan observable and leaves the credential channel untouched", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "keiko-native-fetch-proof-"));
@@ -108,6 +110,10 @@ it.each([
         errorKind,
         extra: { stage, failureKind: expect.any(String) as unknown },
       });
+      expectActivityLogProof(
+        "github.fetch.stage-failed.body-free",
+        formatActivityLogProofLine(event ?? {}),
+      );
       expect(
         activityLog.events.filter((line) => line.op === "github.fetch.stage-failed"),
       ).toHaveLength(1);
@@ -118,3 +124,56 @@ it.each([
     }
   },
 );
+
+// The transfer succeeds (a stand-in process that exits cleanly), then the import configuration
+// cannot be written because its file already exists: the cause must reach the log, not vanish.
+it("records the cause when the import arguments cannot be prepared", async () => {
+  const cwd = await fetchableRepository();
+  const activityLog = captureActivityLog();
+  const git = (args: readonly string[]): void => {
+    execFileSync("git", args, { cwd, env: gitEnv(), stdio: "ignore" });
+  };
+  git(["config", "branch.main.remote", "origin"]);
+  git(["config", "branch.main.merge", "refs/heads/main"]);
+  const importFetched = vi.fn();
+  try {
+    const fetch = createGitHubNativeFetch({
+      remoteAlias: "origin",
+      remoteUrl: "https://example.invalid/team/project.git",
+      credential: {
+        configArgs: [],
+        wrapSpawn: (spawn): SpawnFn => {
+          return (_command, _args, options) => {
+            writeFileSync(join(options.cwd, "keiko-import.config"), "");
+            importFetched();
+            return spawn(process.execPath, ["-e", ""], options);
+          };
+        },
+      },
+      fetchIsCurrent: () => true,
+      importIsCurrent: () => Promise.resolve(true),
+      activityLog: activityLog.sink,
+      correlationId: "github-native-fetch-import",
+    });
+    await expect(
+      fetch(["pull", "--ff-only"], { cwd, timeoutMs: 15_000, maxBytes: 16_384 }),
+    ).resolves.toMatchObject({ exitCode: 128, stdout: "", stderr: "" });
+    expect(importFetched).toHaveBeenCalledTimes(1);
+    const events = activityLog.events.filter((line) => line.op === "github.fetch.stage-failed");
+    expect(events).toHaveLength(1);
+    const [event] = events;
+    expect(event).toMatchObject({
+      correlationId: "github-native-fetch-import",
+      level: "warn",
+      errorKind: "write-failed",
+      extra: { stage: "scratch-unavailable", failureKind: expect.any(String) as unknown },
+    });
+    expectActivityLogProof(
+      "github.fetch.stage-failed.body-free",
+      formatActivityLogProofLine(event ?? {}),
+    );
+    expect(JSON.stringify(event)).not.toContain(cwd);
+  } finally {
+    await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

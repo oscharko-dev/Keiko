@@ -1031,7 +1031,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.approval.revokedHint":
     "Die Freigabe wurde widerrufen. Im Repository wurde nichts geändert. Erneut fragen und freigeben, wenn die Änderung weiter gewünscht ist.",
   "chat.git.approval.outcomeUnknownHint":
-    "Diese Karte kann nicht zeigen, ob die Änderung ausgeführt wurde. Ihr Ergebnis zeigt den Ausgang; fehlt es, nach dem Git-Status fragen.",
+    "Diese Karte kann nicht zeigen, ob die Änderung ausgeführt wurde. Das Ergebnis der Änderung zeigt den Ausgang; fehlt es, nach dem Git-Status fragen.",
   "chat.git.write.tool": "Git-Änderung",
   "chat.git.read.tool": "Git-Abfrage",
   "chat.git.details": "Git-Ergebnis ansehen",
@@ -1069,7 +1069,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.permissionDenied": "Das Remote erlaubt diesem Konto nicht, hierhin zu pushen.",
   "chat.git.reason.diverged":
     "Dieser Branch und der Remote-Branch haben sich beide geändert. Keiko übernimmt nur Änderungen, die sich sauber anwenden lassen.",
-  "chat.git.reason.operationInProgress": "In diesem Repository läuft noch ein Merge oder Rebase.",
+  "chat.git.reason.branchChanged":
+    "Der Branch hat sich geändert, während Keiko gearbeitet hat. Erneut fragen.",
+  "chat.git.reason.gitRefused":
+    "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
+  "chat.git.reason.operationInProgress":
+    "In diesem Repository läuft noch ein Merge, Cherry-Pick oder Revert.",
+  "chat.git.reason.repositoryNotFound":
+    "Unter dieser Adresse gibt es kein Repository, oder das Konto sieht es nicht. Die Adresse prüfen.",
   "chat.git.reason.signIn": "Das Remote hat die Anmeldung nicht angenommen.",
   "chat.git.reason.githubConnection":
     "Dieses Remote braucht eine GitHub-Verbindung. GitHub in den Knowledge Pods verbinden.",
@@ -1114,7 +1121,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Auslieferungsregeln dieses Repositorys erlauben diese Änderung nicht.",
   "chat.git.reason.newApproval":
     "Diese Änderung braucht eine neue Freigabe. Erneut fragen, um sie freizugeben.",
-  "chat.git.reason.other": "Git hat diese Änderung nicht vorgenommen.",
+  "chat.git.reason.other":
+    "Keiko kann nicht sagen, ob Git diese Änderung vorgenommen hat. Nach dem Git-Status fragen.",
+  "chat.git.reason.destinationNotAllowed":
+    "Keiko pusht nicht an diese Adresse. Login oder Passwort aus der Remote-Adresse entfernen oder eine Adresse verwenden, deren Host Keiko prüfen kann.",
   "chat.git.reason.readFailed": "Das Repository konnte gerade nicht gelesen werden.",
   "chat.processing.gitStatus": "Git-Status prüfen",
   "chat.processing.gitSummary": "Branch-Überblick lesen",
@@ -3864,11 +3874,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Ordnerauswahl ist in dieser Keiko-Sitzung nicht verfügbar.",
   "gitClientWindow.addRepository.cancel": "Abbrechen",
   "gitClientWindow.addRepository.adding": "Wird hinzugefügt…",
-  "gitClientWindow.addRepository.failed": "Repository konnte nicht hinzugefügt werden",
   "gitClientWindow.addRepository.refusal.repository-url-invalid":
     "Eine HTTPS- oder SSH-Adresse eingeben, etwa https://host/org/repo.git oder git@host:org/repo.git, ohne Passwort darin.",
   "gitClientWindow.addRepository.refusal.repository-host-unverified":
-    "Keiko findet den Server dieses Repositorys nicht. Die Adresse prüfen.",
+    "Keiko konnte den Server dieses Repositorys nicht prüfen: Er wurde nicht gefunden, oder Keiko klont nicht von Adressen dieser Art. Die Adresse prüfen.",
   "gitClientWindow.addRepository.refusal.repository-host-key-untrusted":
     "Dieser Computer vertraut dem SSH-Schlüssel des Servers noch nicht. Einmal per ssh verbinden, um den Schlüssel zu bestätigen.",
   "gitClientWindow.addRepository.refusal.repository-clone-failed":
@@ -3878,7 +3887,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.refusal.repository-access-refused":
     "Das Repository wurde nicht gefunden, oder es besteht kein Zugriff darauf.",
   "gitClientWindow.addRepository.refusal.repository-unreachable":
-    "Der Server des Repositorys hat nicht geantwortet. Später noch einmal versuchen.",
+    "Der Server des Repositorys war nicht erreichbar. Später noch einmal versuchen.",
   "gitClientWindow.addRepository.refusal.destination-exists":
     "Dort gibt es schon einen Ordner mit diesem Namen. Ein anderes Ziel wählen.",
   "gitClientWindow.addRepository.refusal.destination-invalid":
@@ -3892,6 +3901,25 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Den vollständigen Pfad eines Ordners angeben.",
   "gitClientWindow.addRepository.refusal.folder-denied":
     "Keiko darf diesen Ordner nicht verwenden.",
+  "gitClientWindow.addRepository.code.authFailed":
+    "Der Server hat die Anmeldung für dieses Repository nicht angenommen. Die GitHub-Verbindung in den Knowledge Pods oder die Anmeldung bei diesem Server prüfen.",
+  "gitClientWindow.addRepository.code.timeout":
+    "Das Klonen hat zu lange gedauert, deshalb hat Keiko es abgebrochen. Noch einmal versuchen.",
+  "gitClientWindow.addRepository.code.unsafeRepository":
+    "Git hat sich geweigert, im Zielordner zu arbeiten, weil er einem anderen Benutzer gehört. Ein anderes Ziel wählen.",
+  "gitClientWindow.addRepository.code.cancelled":
+    "Das Klonen wurde abgebrochen, bevor es fertig war.",
+  "gitClientWindow.addRepository.code.badRequest":
+    "Keiko konnte diese Anfrage nicht lesen. Adresse und Ordner prüfen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.code.tooLarge":
+    "Die Anfrage war zu groß. Eine kürzere Adresse oder einen kürzeren Ordnerpfad verwenden.",
+  "gitClientWindow.addRepository.code.alreadyAdded": "Dieses Repository wurde bereits hinzugefügt.",
+  "gitClientWindow.addRepository.code.identityChanged":
+    "Der Ordner an diesem Pfad ist nicht mehr das Repository, das Keiko zuvor hinzugefügt hat. Den Pfad prüfen.",
+  "gitClientWindow.addRepository.code.generic":
+    "Keiko konnte dieses Repository nicht hinzufügen. Noch einmal versuchen.",
+  "gitClientWindow.addRepository.pickerFailed":
+    "Die Ordnerauswahl konnte nicht geöffnet werden. Stattdessen den Ordnerpfad eingeben.",
   "gitClientWindow.repository.reconnectFailed":
     "Die Repository-Verbindung ist fehlgeschlagen: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
@@ -6727,7 +6755,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
   "gitClientWindow.sync.hint.retry": "Versuchen Sie es erneut.",
-  "gitClientWindow.sync.hint.stageChanges": "Merken Sie die Änderungen zuerst vor.",
+  "gitClientWindow.sync.hint.stageChanges": "Die Änderungen zuerst vormerken.",
   "gitClientWindow.sync.hint.configureUpstream": "Konfigurieren Sie zuerst einen Upstream-Branch.",
   "gitClientWindow.sync.hint.configureSigning": "Konfigurieren Sie zuerst die Commit-Signierung.",
   "gitClientWindow.sync.hint.resolveConflicts":

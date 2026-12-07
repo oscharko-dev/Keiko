@@ -704,9 +704,12 @@ line carries the closed `gitClientOperationRefusal` the person read: `repository
 `destination-denied`, `folder-not-found`, `folder-not-a-directory`, `folder-invalid`,
 `folder-denied`, `git-unavailable` or `other`. The server answers the clone refusals with their own
 codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS`,
-`DESTINATION_INVALID`, `DESTINATION_DENIED`); the contract's code tables map every code the clone
-and open routes answer to one of these classes, and only a cancelled clone, which no person reads,
-stays `other`. When the system folder chooser
+`DESTINATION_INVALID`, `DESTINATION_DENIED`); the contract's code tables map the codes a person can
+act on to these classes, and every other code the clone and open routes answer (`BAD_REQUEST`,
+`PAYLOAD_TOO_LARGE`, `PROJECT_EXISTS`, `PROJECT_IDENTITY_CHANGED`, `GIT_CLONE_CANCELLED` and any
+code the dialog does not know) is recorded as `other`. The dialog itself gives each known code, and
+the generic sentence for any unknown one, a localized sentence, so neither the server's English text
+nor a raw code is shown. When the system folder chooser
 hands over a folder Keiko may not use, the native dialog route answers `NATIVE_DIALOG_SELECTION_DENIED`
 and the composer records the same attempted and failed `repository-register` pair with
 `folder-denied`, although no registration request was sent. The address, the paths and the
@@ -723,8 +726,10 @@ identities and returned source content stay out of the log.
 ## Governed merge confirmation
 
 `git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
-acknowledged the merge and Keiko could not verify it with a separate native read. The outcome
-requires recovery before further delivery. Branch cleanup only runs after a confirmed merge.
+acknowledged the merge and Keiko could not verify it with a separate native read, and
+`mergeConfirmation: unknown` when no acknowledgement arrived either (the write ended without a
+readable answer, so the merge may or may not have happened). Both outcomes require recovery before
+further delivery. Branch cleanup only runs after a confirmed merge.
 
 ## Governed commit signing decision
 
@@ -752,15 +757,20 @@ names, filesystem paths, remote identifiers or credential data.
 missing connection or binding, a changed authority or repository identity, an invalid request,
 a required workflow outside the current Pod, a GraphQL error, a provider rate limit, or a read
 that ran out of time (`timed-out`) or was stopped (`cancelled`), which never reads as a changed
-authority. A rate-limited readiness snapshot can carry a bounded retry duration, taken from GitHub's
+authority. A rate-limited readiness snapshot can carry a bounded retry duration (at most one hour), taken from GitHub's
 `Retry-After` or, for a primary limit, its reset time. Raw response data and provider headers stay
 out of the Activity Log and snapshot.
 
 `github.merge.dispatch-refused` records why a merge was not sent after the pre-dispatch pull request
-read: `head-moved`, `base-moved`, `already-merged`, `closed`, `draft`, `authority-changed` or
-`verification-unavailable` with the read's closed status class (`4xx`, `5xx`, `transport`,
-`truncated`). It carries the Git Delivery correlation id and `errorKind`, never a repository,
-branch or commit.
+read: `head-moved`, `base-moved` (the pull request now targets another base branch),
+`destination-changed` (another pull request number or base repository), `already-merged`, `closed`,
+`draft`, `cancelled`, `timed-out` or `verification-unavailable` with the read's closed status class
+(`2xx`, `3xx`, `4xx`, `5xx`, `other`, `transport`, `truncated`, `malformed`). `cancelled` and
+`timed-out` name a stopped call, not a revoked authority. A revoked authority is not written here: it
+is the `git.delivery.dispatch.no-spawn` line. The line carries the Git Delivery correlation id and a
+closed `errorKind` that follows the cause: `cancelled`, `timeout`, `authority-denied` (HTTP 401 or
+403), `rate-limited` (429), `target-mutated` (a moved or closed pull request) or `unavailable`. It
+never carries a repository, branch or commit.
 
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 

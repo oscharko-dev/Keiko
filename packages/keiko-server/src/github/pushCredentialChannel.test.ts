@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { CommandCancelledError } from "@oscharko-dev/keiko-security/errors/tools";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { createGitHubPushCredentialChannel } from "./pushCredentialChannel.js";
 
@@ -178,6 +179,29 @@ describe("private GitHub push credential channel", () => {
       }
     },
   );
+
+  it("records a spawn refused for a revoked authority as an authorization change", () => {
+    const { channel, outcome } = fixture(() => false);
+    const spawn = vi.fn<SpawnFn>();
+    // Cancelled like the check before dispatch, so the push settles as stopped, not as internal.
+    expect(() => channel.wrapSpawn(spawn)(process.execPath, ["-e", ""], childSettings)).toThrow(
+      CommandCancelledError,
+    );
+    expect(spawn).not.toHaveBeenCalled();
+    expect(outcome).toHaveBeenCalledExactlyOnceWith("authorization-changed");
+  });
+
+  it("records a second attachment as a channel fault and never spawns again", async () => {
+    const { channel, outcome } = fixture();
+    const first = channel.wrapSpawn(controlledGit)(process.execPath, ["-e", ""], childSettings);
+    await once(first, "close");
+    const spawn = vi.fn<SpawnFn>();
+    expect(() => channel.wrapSpawn(spawn)(process.execPath, ["-e", ""], childSettings)).toThrow(
+      "GitHub push credential channel unavailable",
+    );
+    expect(spawn).not.toHaveBeenCalled();
+    expect(outcome).toHaveBeenCalledExactlyOnceWith("channel-unavailable");
+  });
 
   it("serves one connection with the nonce and nothing to a second or a wrong one", async () => {
     const { channel, outcome, resolve } = fixture();

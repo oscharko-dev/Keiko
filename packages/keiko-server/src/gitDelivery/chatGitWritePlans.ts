@@ -6,6 +6,7 @@ import {
   CHAT_GIT_DESTINATION_MAX_CHARS,
   isChatGitBranchName,
   isChatGitRemoteName,
+  markedCharacter,
   messageWithHiddenCharactersMarked,
   withHiddenCharactersMarked,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
@@ -18,9 +19,14 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { dirname, join } from "node:path";
 import { domainToASCII } from "node:url";
-import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
+import {
+  ambiguousRemoteAuthority,
+  defaultGitProcessRunner,
+  isAdmittedPushDestination,
+} from "@oscharko-dev/keiko-git";
 import {
   GIT_INDEX_UNMERGED,
+  GitWorktreeReadError,
   readGitPushRemoteUrls,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type {
@@ -122,13 +128,33 @@ function snapshot(context: ChatGitWriteContext): Promise<GitWorktreeSnapshot> {
  */
 async function indexStateRefusal(context: ChatGitWriteContext): Promise<string | undefined> {
   if (await gitSequencerOperationInProgress(context.workspace.root)) return "operation-in-progress";
+  const state = await planningSnapshot(context);
+  if (isRefusal(state)) return state.reason;
+  return state.headDetached ? "detached-head" : undefined;
+}
+
+const UNRESOLVED_CONFLICTS: ChatGitWriteRefusal = {
+  refused: "blocked",
+  reason: "unresolved-conflicts",
+};
+
+/**
+ * The repository as every planner reads it: an index with unresolved conflicts is refused before
+ * anyone is asked, never reported as a failure after the approval.
+ */
+async function planningSnapshot(
+  context: ChatGitWriteContext,
+): Promise<GitWorktreeSnapshot | ChatGitWriteRefusal> {
   try {
-    return (await snapshot(context)).headDetached ? "detached-head" : undefined;
+    return await snapshot(context);
   } catch (error) {
-    if (error instanceof Error && error.message === GIT_INDEX_UNMERGED)
-      return "unresolved-conflicts";
+    if (error instanceof Error && error.message === GIT_INDEX_UNMERGED) return UNRESOLVED_CONFLICTS;
     throw error;
   }
+}
+
+function isRefusal(value: GitWorktreeSnapshot | ChatGitWriteRefusal): value is ChatGitWriteRefusal {
+  return "refused" in value;
 }
 
 function mutationResult(lifecycle: GitMutationLifecycleResult): ChatGitWriteResult {
@@ -214,7 +240,8 @@ async function mutationPlan(
   current?: GitWorktreeSnapshot,
 ): Promise<Planned> {
   const { operation, commands, preview } = steps;
-  const state = current ?? (await snapshot(context));
+  const state = current ?? (await planningSnapshot(context));
+  if (isRefusal(state)) return state;
   const reason = governedMutationRefusal(commands[0], state, execution(context));
   if (reason !== undefined) return { refused: "blocked", reason };
   const kind = operation === "git.commit" ? "commit" : "local-mutation";
@@ -308,7 +335,8 @@ const NO_PATHS = { paths: [], pathCount: 0 } as const;
 
 /**
  * The paths a card lists, up to its bound: a character that would hide, reorder or imitate part of
- * a name shows as a replacement mark, so two files never read as the same one.
+ * a name shows as a mark naming its code point, so two files never read as the same one. The card
+ * says how many files the change takes when it lists fewer.
  */
 function shownPaths(paths: readonly string[]): readonly string[] {
   return paths
@@ -329,7 +357,8 @@ async function planBranch(
       commands: [{ kind: "branch-switch", branchName }],
       preview: { ...NO_PATHS, branch: branchName },
     });
-  const current = await snapshot(context);
+  const current = await planningSnapshot(context);
+  if (isRefusal(current)) return current;
   const head = current.headSha;
   const base = current.currentBranchName;
   if (head === undefined || base === undefined)
@@ -377,9 +406,10 @@ async function commitGuard(
 }
 
 /**
- * What the commit would take, every file of it shown on its card: a staged file the card cannot show
- * (one Keiko may not read, or a name the credential floor would alter) would still go into the
- * commit, so the commit is refused instead of reviewed with a partial list.
+ * What the commit would take, every file of it one the card may name: a staged file the card cannot
+ * show (one Keiko may not read, or a name the credential floor would alter) would still go into the
+ * commit, so the commit is refused instead of reviewed with a partial list. A card lists up to its
+ * bound of files and says how many the commit takes.
  */
 async function reviewableCommitIndex(
   context: ChatGitWriteContext,
@@ -403,7 +433,9 @@ async function reviewableCommitIndex(
 // moved while the card was open makes the kernel refuse it. The rules run again after the decision.
 async function planCommit(context: ChatGitWriteContext, args: Args): Promise<Planned> {
   const { message } = args;
-  if (typeof message !== "string" || message.trim().length === 0) return INVALID;
+  // Git cannot record a NUL in a commit message, and the kernel refuses one after the approval.
+  if (typeof message !== "string" || message.trim().length === 0 || message.includes("\0"))
+    return INVALID;
   const index = await reviewableCommitIndex(context);
   if (typeof index === "string") return { refused: "blocked", reason: index };
   const guard = await commitGuard(context, message);
@@ -549,8 +581,23 @@ function pushRemote(current: GitWorktreeSnapshot, requested: unknown): string | 
   return current.remoteAliases.length === 1 ? current.remoteAliases[0] : undefined;
 }
 
-/** Where a push to this remote goes, as Git resolves it now: every push URL, read without a credential. */
-function readPushDestinations(
+/**
+ * Where a push to this remote goes, as Git resolves it now: every push URL, read without a
+ * credential. More addresses than one bounded read holds are too long to show.
+ */
+async function readPushDestinations(
+  context: ChatGitWriteContext,
+  remoteAlias: string,
+): Promise<readonly string[] | "too-long"> {
+  try {
+    return await readPushDestinationUrls(context, remoteAlias);
+  } catch (error) {
+    if (error instanceof GitWorktreeReadError && error.reason === "truncated") return "too-long";
+    throw error;
+  }
+}
+
+function readPushDestinationUrls(
   context: ChatGitWriteContext,
   remoteAlias: string,
 ): Promise<readonly string[]> {
@@ -573,6 +620,7 @@ function readPushDestinations(
 // local path. In the scp form the login ends at the first colon, unless it is bracketed
 // ("[::1]:path", "user@[::1]:path"), and ssh connects to the host after the login's last "@".
 const URL_FORM = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
+const CURL_URL = /^(?:https?|ftps?):\/\//iu;
 const SCP_FORM = /^((?:[^/[]*@)?\[[^\]/]*\]|[^:/]+):(.*)$/u;
 const DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
 
@@ -581,12 +629,17 @@ const PRINTABLE_ASCII = /^[\u0020-\u007E]*$/u;
 
 /**
  * A push URL as a person reads it: host and path, never a user name, password, query or fragment.
- * A character that would hide or reorder the text shows as a replacement mark, so a destination
- * cannot hide or reorder its host. Undefined when Git's host cannot be shown unambiguously.
+ * A character that would hide or reorder the text shows as a mark naming its code point, so a
+ * destination cannot hide or reorder its host. Undefined when Git's host cannot be shown
+ * unambiguously.
  */
 export function pushDestinationText(url: string): string | undefined {
-  const shown = destinationOf(url);
-  return shown === undefined ? undefined : withHiddenCharactersMarked(shown);
+  return destinationOf(url);
+}
+
+/** Every character outside printable ASCII shown as its mark, in one pass. */
+function withNonAsciiMarked(text: string): string {
+  return text.replace(NON_ASCII, (character) => markedCharacter(character));
 }
 
 /**
@@ -598,19 +651,38 @@ function rewrittenByUrlParser(url: string): boolean {
 }
 
 function destinationOf(url: string): string | undefined {
-  if (URL_FORM.test(url)) {
-    const parsed = rewrittenByUrlParser(url) ? null : URL.parse(url);
-    if (parsed !== null)
-      return parsed.host === "" ? parsed.pathname : parsed.host + parsed.pathname;
-    return hostAndPath(url).replace(NON_ASCII, "\uFFFD");
-  }
+  if (URL_FORM.test(url)) return urlDestination(url);
   const scp = DRIVE_PATH.test(url) ? null : SCP_FORM.exec(url);
-  if (scp === null) return url;
+  if (scp === null) return withHiddenCharactersMarked(url);
   const [, login = "", path = ""] = scp;
   // "evil:x@github.com:team/r.git" goes to the host "evil": a path with an "@" of its own reads as
   // another login, so the card could not name Git's host unambiguously.
   if (path.includes("@")) return undefined;
-  return `${asciiHost(login.slice(login.lastIndexOf("@") + 1))}:${path}`;
+  return `${asciiHost(login.slice(login.lastIndexOf("@") + 1))}:${withHiddenCharactersMarked(path)}`;
+}
+
+/** A "scheme://" address as the transport Git hands it to reads it. */
+function urlDestination(url: string): string | undefined {
+  if (ambiguousRemoteAuthority(url)) return undefined;
+  if (!CURL_URL.test(url)) return sshHostAndPath(url);
+  const parsed = rewrittenByUrlParser(url) ? null : URL.parse(url);
+  if (parsed === null) return withNonAsciiMarked(hostAndPath(url));
+  return parsed.host === "" ? parsed.pathname : parsed.host + parsed.pathname;
+}
+
+/**
+ * A URL Git hands to ssh or its own transport, as they read it: the host is everything before the
+ * first "/" after the login (the authority is unambiguous here), and the path is sent as written,
+ * query and fragment included.
+ */
+function sshHostAndPath(url: string): string {
+  const address = url.slice(url.indexOf("://") + 3);
+  const slash = address.indexOf("/");
+  const authority = slash === -1 ? address : address.slice(0, slash);
+  const path = slash === -1 ? "" : address.slice(slash);
+  return (
+    asciiHost(authority.slice(authority.lastIndexOf("@") + 1)) + withHiddenCharactersMarked(path)
+  );
 }
 
 /** A URL read as Git and curl read it: the login ends at the authority's last "@". */
@@ -628,10 +700,9 @@ function hostAndPath(url: string): string {
  * letter (a Cyrillic "і" in "gіthub.com") never reads as the host it imitates.
  */
 function asciiHost(host: string): string {
-  const visible = withHiddenCharactersMarked(host);
-  if (PRINTABLE_ASCII.test(visible)) return visible;
-  const ascii = domainToASCII(visible);
-  return ascii === "" ? visible.replace(NON_ASCII, "\uFFFD") : ascii;
+  if (PRINTABLE_ASCII.test(host)) return host;
+  const ascii = withHiddenCharactersMarked(host) === host ? domainToASCII(host) : "";
+  return ascii === "" ? withNonAsciiMarked(host) : ascii;
 }
 
 type DestinationReview =
@@ -646,8 +717,12 @@ async function reviewDestinations(
   remoteAlias: string,
 ): Promise<DestinationReview> {
   const urls = await readPushDestinations(context, remoteAlias);
+  if (urls === "too-long") return { reason: "destination-too-long" };
   const shown = urls.map((url) => pushDestinationText(url));
   if (shown.includes(undefined)) return { reason: "destination-ambiguous" };
+  // The executor's own admission rule: an address it would refuse is refused before the card.
+  if (!urls.every((url) => isAdmittedPushDestination(url)))
+    return { reason: "destination-not-allowed" };
   const redacted = context.deps.redactor(shown.join(", "));
   const preview = typeof redacted === "string" ? redacted : "";
   if (preview === "") return { reason: "no-remote" };
@@ -657,7 +732,8 @@ async function reviewDestinations(
 
 async function planPush(context: ChatGitWriteContext, args: Args): Promise<Planned> {
   if (args.remote !== undefined && !isChatGitRemoteName(args.remote)) return INVALID;
-  const current = await snapshot(context);
+  const current = await planningSnapshot(context);
+  if (isRefusal(current)) return current;
   const head = current.headSha;
   const branch = current.currentBranchName;
   if (head === undefined || branch === undefined)

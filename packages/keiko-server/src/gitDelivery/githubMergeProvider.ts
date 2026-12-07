@@ -21,6 +21,7 @@ import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { reportServerLogFailure } from "@oscharko-dev/keiko-activity-log";
 import type {
@@ -35,6 +36,7 @@ import {
   gitHubDeliveryCallResult,
   gitHubDeliveryObject,
   gitHubDeliveryPullNumber,
+  stoppedBy,
   type GitHubDeliveryProviderOptions,
   type GitHubDeliveryScope,
   type GitHubDeliveryTransportDeps,
@@ -217,14 +219,21 @@ function sourceRepositoryId(value: unknown): unknown {
   return gitHubDeliveryObject(gitHubDeliveryObject(value)?.repo)?.id;
 }
 
-function matchesPullDestination(
+function matchesPullIdentity(
   pull: Readonly<Record<string, unknown>>,
-  { operation, baseBranch }: MergeTarget,
+  { operation }: MergeTarget,
 ): boolean {
   return (
-    pull.number === operation.number &&
-    sourceRepositoryId(pull.base) === operation.repositoryId &&
-    gitHubDeliveryObject(pull.base)?.ref === baseBranch
+    pull.number === operation.number && sourceRepositoryId(pull.base) === operation.repositoryId
+  );
+}
+
+function matchesPullDestination(
+  pull: Readonly<Record<string, unknown>>,
+  target: MergeTarget,
+): boolean {
+  return (
+    matchesPullIdentity(pull, target) && gitHubDeliveryObject(pull.base)?.ref === target.baseBranch
   );
 }
 
@@ -243,21 +252,39 @@ function mergedPullHead(
 }
 
 const DISPATCH_REFUSALS = [
-  "authority-changed",
   "already-merged",
   "closed",
   "draft",
   "head-moved",
   "base-moved",
+  "destination-changed",
   "verification-unavailable",
+  "cancelled",
+  "timed-out",
 ] as const;
 type DispatchRefusalReason = (typeof DISPATCH_REFUSALS)[number];
-type DispatchStatusClass = "4xx" | "5xx" | "transport" | "truncated";
-interface DispatchRefusal {
+const DISPATCH_STATUS_CLASSES = [
+  "2xx",
+  "3xx",
+  "4xx",
+  "5xx",
+  "other",
+  "transport",
+  "truncated",
+  "malformed",
+] as const;
+type DispatchStatusClass = (typeof DISPATCH_STATUS_CLASSES)[number];
+interface LoggedRefusal {
   readonly reason: DispatchRefusalReason;
   readonly status: number;
   readonly statusClass?: DispatchStatusClass;
 }
+// A revoked authority is logged by `logGitDeliveryNoSpawnRefusal`, never as a dispatch refusal.
+interface RevokedRefusal {
+  readonly reason: "authority-changed";
+  readonly status: 403;
+}
+type DispatchRefusal = LoggedRefusal | RevokedRefusal;
 
 const DISPATCH_REFUSED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -272,7 +299,7 @@ const DISPATCH_REFUSED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["4xx", "5xx", "transport", "truncated"],
+      values: DISPATCH_STATUS_CLASSES,
     },
   },
   causal: "correlation",
@@ -292,29 +319,57 @@ const DISPATCH_REFUSAL_TEXT: Readonly<Partial<Record<DispatchRefusalReason, stri
   draft: "HTTP 409 Pull request is a draft and not mergeable",
   "head-moved": "HTTP 409 Head branch was modified after the approval",
   "base-moved": "HTTP 409 Base branch was modified after the approval",
+  "destination-changed": "HTTP 409 Pull request destination was modified after the approval",
 };
 
 function moved(
-  pull: Readonly<Record<string, unknown>> | undefined,
+  pull: Readonly<Record<string, unknown>>,
   target: MergeTarget,
 ): DispatchRefusalReason | undefined {
-  if (pull?.merged === true) return "already-merged";
-  if (pull?.state !== "open") return "closed";
+  if (pull.merged === true) return "already-merged";
+  if (pull.state !== "open") return "closed";
   if (pull.draft !== false) return "draft";
-  if (!matchesPullDestination(pull, target)) return "base-moved";
+  if (!matchesPullIdentity(pull, target)) return "destination-changed";
+  if (gitHubDeliveryObject(pull.base)?.ref !== target.baseBranch) return "base-moved";
   const head = gitHubDeliveryObject(pull.head);
   if (head?.ref !== target.headBranch || nativeCommit(head.sha) !== target.operation.head)
     return "head-moved";
   return undefined;
 }
 
-function unverifiable(response: GitHubHttpReadResult | undefined): DispatchRefusal {
-  if (response?.kind !== "response")
-    return { reason: "verification-unavailable", status: 503, statusClass: "transport" };
+function statusClassOf(status: number): DispatchStatusClass {
+  if (status >= 500 && status < 600) return "5xx";
+  if (status >= 400 && status < 500) return "4xx";
+  if (status >= 300 && status < 400) return "3xx";
+  return status >= 200 && status < 300 ? "2xx" : "other";
+}
+
+// Only a 4xx or 5xx answer keeps its own status: a 2xx or 3xx the verification cannot read is an
+// unknown, and passing it through would read as a dispatched success.
+function unverifiable(response: GitHubHttpReadResult | undefined): LoggedRefusal {
+  const reason = "verification-unavailable";
+  if (response?.kind !== "response") return { reason, status: 503, statusClass: "transport" };
   if (response.status === 200)
-    return { reason: "verification-unavailable", status: 503, statusClass: "truncated" };
-  const statusClass = response.status >= 500 ? "5xx" : "4xx";
-  return { reason: "verification-unavailable", status: response.status, statusClass };
+    return {
+      reason,
+      status: 503,
+      statusClass: response.truncated === true ? "truncated" : "malformed",
+    };
+  const statusClass = statusClassOf(response.status);
+  const keepsStatus = statusClass === "4xx" || statusClass === "5xx";
+  return { reason, status: keepsStatus ? response.status : 503, statusClass };
+}
+
+// A deadline or a cancelled request also ends the scope's authority; it is named for what it is.
+function stoppedRefusal(signal: AbortSignal): LoggedRefusal | undefined {
+  const stopped = stoppedBy(signal);
+  return stopped === undefined ? undefined : { reason: stopped, status: 503 };
+}
+
+function revokedOrStopped(scope: GitHubDeliveryScope): DispatchRefusal | undefined {
+  const stopped = stoppedRefusal(scope.context.signal);
+  if (stopped !== undefined) return stopped;
+  return scope.context.current() ? undefined : { reason: "authority-changed", status: 403 };
 }
 
 async function verifyMergeDispatchTarget(
@@ -323,8 +378,8 @@ async function verifyMergeDispatchTarget(
   target: MergeTarget,
   log: ServerLogSink,
 ): Promise<DispatchRefusal | undefined> {
-  const revoked = { reason: "authority-changed", status: 403 } as const;
-  if (!scope.context.current()) return revoked;
+  const before = revokedOrStopped(scope);
+  if (before !== undefined) return before;
   const { connection, repository } = scope.binding;
   try {
     const response = await connections.request(
@@ -332,24 +387,48 @@ async function verifyMergeDispatchTarget(
       githubPullVerificationRequest(repository, target.operation.number),
       scope.context,
     );
-    if (!scope.context.current()) return revoked;
+    const after = revokedOrStopped(scope);
+    if (after !== undefined) return after;
     if (response.kind !== "response" || response.status !== 200 || response.truncated === true)
       return unverifiable(response);
-    const reason = moved(gitHubDeliveryObject(response.body), target);
+    const pull = gitHubDeliveryObject(response.body);
+    if (pull === undefined) return unverifiable(response);
+    const reason = moved(pull, target);
     return reason === undefined ? undefined : { reason, status: 409 };
   } catch (error) {
+    const stopped = stoppedRefusal(scope.context.signal);
+    if (stopped !== undefined) return stopped;
     logGitDeliveryMutationFailure(log, "merge", "readiness", error, scope.context.correlationId);
     return unverifiable(undefined);
   }
 }
 
+// The closed error kind follows what the refusal says: a stopped call is `cancelled` or `timeout`,
+// a rejected credential `authority-denied`, a throttled one `rate-limited`, a moved target
+// `target-mutated`; everything else the verification could not read is `unavailable`.
+function refusalErrorKind(refusal: LoggedRefusal): ActivityLogErrorKind {
+  if (refusal.reason === "cancelled") return "cancelled";
+  if (refusal.reason === "timed-out") return "timeout";
+  switch (refusal.status) {
+    case 401:
+    case 403:
+      return "authority-denied";
+    case 429:
+      return "rate-limited";
+    case 409:
+      return "target-mutated";
+    default:
+      return "unavailable";
+  }
+}
+
 function recordDispatchRefusal(
   log: ServerLogSink,
-  refusal: DispatchRefusal,
+  refusal: LoggedRefusal,
   correlationId: string | undefined,
 ): void {
   const id = correlationIdOrUnknown(correlationId);
-  const errorKind = refusal.status === 409 ? "target-mutated" : "unavailable";
+  const errorKind = refusalErrorKind(refusal);
   try {
     log.write(
       activityLogEvent(
@@ -373,14 +452,15 @@ function recordDispatchRefusal(
 function mergeDispatchRefusal(
   refusal: DispatchRefusal,
   started: number,
-  scope: GitHubDeliveryScope,
+  correlationId: string | undefined,
   log: ServerLogSink,
 ): ProviderResult {
-  const correlationId = scope.context.correlationId;
-  if (refusal.reason === "authority-changed")
-    logGitDeliveryNoSpawnRefusal(log, "merge", correlationId);
-  else recordDispatchRefusal(log, refusal, correlationId);
   const result = gitHubDeliveryCallResult(refusal.status, started);
+  if (refusal.reason === "authority-changed") {
+    logGitDeliveryNoSpawnRefusal(log, "merge", correlationId);
+    return { ...result, notDispatched: true };
+  }
+  recordDispatchRefusal(log, refusal, correlationId);
   return {
     ...result,
     notDispatched: true,
@@ -400,7 +480,9 @@ async function performMerge(
     return { result: gitHubDeliveryCallResult(403, started) };
   const refusal = await verifyMergeDispatchTarget(connections, scope, target, followUp.log);
   if (refusal !== undefined) {
-    return { result: mergeDispatchRefusal(refusal, started, scope, followUp.log) };
+    return {
+      result: mergeDispatchRefusal(refusal, started, scope.context.correlationId, followUp.log),
+    };
   }
   const write = await requestMergeWrite(connections.write, scope, target.operation, followUp.log);
   if (
@@ -546,6 +628,21 @@ function isMergedBranchHead(result: GitHubReviewWriteResult, merged: MergedPull)
   );
 }
 
+// A merge stopped before its scope was bound is a deadline or a cancellation, not a refusal of the
+// authority; every other unbound call keeps the plain refusal.
+function unboundResult(
+  call: GitMergeProviderCall,
+  signal: AbortSignal,
+  started: number,
+  correlationId: string | undefined,
+  log: ServerLogSink,
+): ProviderResult {
+  const stopped = call.kind === "merge" ? stoppedRefusal(signal) : undefined;
+  return stopped === undefined
+    ? gitHubDeliveryCallResult(403, started)
+    : mergeDispatchRefusal(stopped, started, correlationId, log);
+}
+
 /** Keep Git Delivery's approval and readiness gate, and dispatch on its verified connector binding. */
 export function createGitHubMergeProvider(
   deps: GitHubDeliveryTransportDeps,
@@ -562,7 +659,7 @@ export function createGitHubMergeProvider(
     const bound = await acquire(call.target.ownerAndRepo, signal);
     const connections = deps.githubConnections;
     if (bound === undefined || connections === undefined)
-      return gitHubDeliveryCallResult(403, started);
+      return unboundResult(call, signal, started, options.correlationId, log);
     const scope = guardMergeScope(
       bound,
       call.kind === "delete-branch" ? followUpGuard : options.current,

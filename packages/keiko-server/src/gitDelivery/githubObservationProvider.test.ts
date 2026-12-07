@@ -159,6 +159,33 @@ it.each([
   },
 );
 
+it.each([
+  ["its deadline", new DOMException("deadline", "TimeoutError"), "timed-out", "timeout"],
+  ["a cancelled request", undefined, "cancelled", "cancelled"],
+] as const)(
+  "names a read stopped by %s while the scope is acquired, not as an authority change",
+  async (_, abortReason, reason, errorKind) => {
+    const { observe, request, log } = fixture();
+    const controller = new AbortController();
+    vi.mocked(readGitRemoteUrl).mockImplementation(() => {
+      controller.abort(abortReason);
+      return Promise.resolve(`${WEB_URL}/${WORKSPACE_SLUG}.git`);
+    });
+    expect(await observe(ANNOTATIONS, controller.signal)).toMatchObject({
+      exitCode: 1,
+      observationFailure: { reason: errorKind },
+    });
+    expect(request).not.toHaveBeenCalled();
+    const [event] = log.withOp("github.observation.refused");
+    expect(event).toMatchObject({ level: "warn", errorKind });
+    const fields = expectActivityLogProof(
+      "github.observation.refused.body-free",
+      formatActivityLogProofLine(event ?? {}),
+    );
+    expect(fields).toMatchObject({ operation: "failure", reason });
+  },
+);
+
 it.each([200, 429])("retains a bounded provider rate limit from HTTP %i", async (status) => {
   const { observe, request } = fixture();
   request.mockResolvedValue({
@@ -201,6 +228,26 @@ it("waits for the end a primary rate limit names", async () => {
     });
     expect(await observe(ANNOTATIONS, new AbortController().signal)).toMatchObject({
       observationFailure: { reason: "rate-limited", state: "pending", retryAfterMs: 12_000 },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the wait of a primary rate limit that resets in 45 minutes", async () => {
+  vi.useFakeTimers({ now: 1_700_000_000_000 });
+  try {
+    const { observe, request } = fixture();
+    request.mockResolvedValue({
+      ...response({ message: "API rate limit exceeded" }),
+      status: 403,
+      headers: new Headers({
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": String(1_700_000_000 + 45 * 60),
+      }),
+    });
+    expect(await observe(ANNOTATIONS, new AbortController().signal)).toMatchObject({
+      observationFailure: { reason: "rate-limited", state: "pending", retryAfterMs: 2_700_000 },
     });
   } finally {
     vi.useRealTimers();

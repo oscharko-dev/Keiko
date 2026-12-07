@@ -1,0 +1,185 @@
+// A failed addition reads as a localized sentence of the person's own language: never the server's
+// English message or an internal code. The folder chooser and the mode tabs behave under the same
+// rules while a request or the capability check is still pending.
+
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { OPTIONAL_WIDGET_EN_MESSAGES as en } from "@/lib/i18n-messages.optional.en";
+import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
+import type { NativeDialogPickOutcome } from "@/lib/native-file-dialog";
+import type { ProjectWithAvailability } from "@/lib/types";
+import { AddRepositoryDialog } from "./AddRepositoryDialog";
+import { DEFAULT_GIT_CLIENT, type GitClientSeam } from "./git-client-seam";
+
+const native = vi.hoisted(() => ({
+  supported: vi.fn<() => Promise<boolean>>(),
+  pick: vi.fn<() => Promise<NativeDialogPickOutcome>>(),
+}));
+
+vi.mock("@/lib/native-file-dialog", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/native-file-dialog")>()),
+  nativeFileDialogSupported: native.supported,
+  pickWithNativeDialog: native.pick,
+}));
+
+const PROJECT: ProjectWithAvailability = {
+  path: "/repos/alpha",
+  name: "alpha",
+  favorite: false,
+  createdAt: 0,
+  lastOpenedAt: 0,
+  available: true,
+  workspaceAvailable: true,
+};
+
+function client(overrides: Partial<GitClientSeam>): GitClientSeam {
+  return { ...DEFAULT_GIT_CLIENT, ...overrides };
+}
+
+beforeEach(() => {
+  native.supported.mockResolvedValue(true);
+  native.pick.mockResolvedValue({ kind: "cancelled" });
+});
+
+afterEach(() => {
+  localStorage.removeItem(I18N_STORAGE_KEY);
+  vi.clearAllMocks();
+});
+
+async function cloneWith(
+  cloneRepository: GitClientSeam["cloneRepository"],
+  labels: { readonly url: string; readonly folder: string },
+): Promise<void> {
+  const user = userEvent.setup();
+  render(
+    <I18nProvider>
+      <AddRepositoryDialog
+        client={client({ cloneRepository })}
+        onAdded={vi.fn()}
+        onClose={vi.fn()}
+        initialMode="clone"
+      />
+    </I18nProvider>,
+  );
+  await user.type(screen.getByLabelText(labels.url), "https://host.test/o/r.git");
+  await user.type(screen.getByLabelText(labels.folder), "/work/target{Enter}");
+}
+
+const CODES: readonly (readonly [string, number, string])[] = [
+  ["GIT_CLONE_CANCELLED", 499, "gitClientWindow.addRepository.code.cancelled"],
+  ["BAD_REQUEST", 400, "gitClientWindow.addRepository.code.badRequest"],
+  ["PAYLOAD_TOO_LARGE", 413, "gitClientWindow.addRepository.code.tooLarge"],
+  ["PROJECT_EXISTS", 409, "gitClientWindow.addRepository.code.alreadyAdded"],
+  ["PROJECT_IDENTITY_CHANGED", 409, "gitClientWindow.addRepository.code.identityChanged"],
+  ["INVALID_PATH", 400, "gitClientWindow.addRepository.refusal.folder-invalid"],
+  ["PATH_NOT_FOUND", 400, "gitClientWindow.addRepository.refusal.folder-not-found"],
+  ["GIT_CLONE_AUTH_FAILED", 409, "gitClientWindow.addRepository.code.authFailed"],
+  ["GIT_CLONE_TIMEOUT", 504, "gitClientWindow.addRepository.code.timeout"],
+  ["GIT_CLONE_UNSAFE_REPOSITORY", 409, "gitClientWindow.addRepository.code.unsafeRepository"],
+  ["SOMETHING_NEW", 500, "gitClientWindow.addRepository.code.generic"],
+];
+
+describe.each([
+  ["en", en, { url: "Repository URL", folder: "Clone to folder" }],
+  ["de", de, { url: "Repository-URL", folder: "In Ordner klonen" }],
+] as const)("a failed clone in %s", (locale, catalog, labels) => {
+  beforeEach(async () => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+  });
+
+  it.each(CODES)("shows %s as its own localized sentence", async (code, status, key) => {
+    await cloneWith(
+      vi.fn(() => Promise.reject(new ApiError(code, "English server text", status))),
+      labels,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(catalog[key as keyof typeof catalog]);
+    expect(alert).not.toHaveTextContent("English server text");
+    expect(alert).not.toHaveTextContent(code);
+  });
+});
+
+describe("the sentences of the refusals that were worded wrongly", () => {
+  it("sends a refused sign-in to the connection, not to a missing repository", () => {
+    expect(en["gitClientWindow.addRepository.code.authFailed"]).toMatch(/GitHub connection/u);
+    expect(en["gitClientWindow.addRepository.code.timeout"]).not.toMatch(/did not answer/u);
+    expect(en["gitClientWindow.addRepository.code.unsafeRepository"]).not.toMatch(
+      /check the address/iu,
+    );
+    expect(en["gitClientWindow.addRepository.refusal.repository-host-unverified"]).toMatch(
+      /does not clone from addresses of this kind/u,
+    );
+  });
+});
+
+describe("the folder chooser and the mode tabs", () => {
+  function open(extra: Partial<GitClientSeam> = {}): void {
+    render(
+      <AddRepositoryDialog
+        client={client(extra)}
+        onAdded={vi.fn()}
+        onClose={vi.fn()}
+        initialMode="open"
+      />,
+    );
+  }
+
+  it("shows a localized sentence for a chooser error that is not a refusal", async () => {
+    native.pick.mockResolvedValue({ kind: "error", message: "The native dialog request failed." });
+    open();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Choose local repository" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(en["gitClientWindow.addRepository.pickerFailed"]);
+    expect(alert).not.toHaveTextContent("native dialog request failed");
+  });
+
+  it("asks the capability when it is still unknown instead of saying it is unavailable", async () => {
+    let answer: (supported: boolean) => void = () => undefined;
+    native.supported.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    native.pick.mockResolvedValue({ kind: "picked", paths: ["/repos/alpha"] });
+    open();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Choose local repository" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    answer(true);
+    await waitFor(() => expect(native.pick).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Local repository path")).toHaveValue("/repos/alpha"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says the chooser is unavailable only once the capability answered no", async () => {
+    native.supported.mockResolvedValue(false);
+    open();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Choose local repository" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en["gitClientWindow.addRepository.pickerUnsupported"],
+    );
+    expect(native.pick).not.toHaveBeenCalled();
+  });
+
+  it("disables the mode tabs while a request is pending, so its answer lands in its own tab", async () => {
+    let settle: (value: { project: ProjectWithAvailability }) => void = () => undefined;
+    const registerRepository = vi.fn(
+      () =>
+        new Promise<{ project: ProjectWithAvailability }>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    open({ registerRepository });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Local repository path"), "/repos/alpha{Enter}");
+    expect(screen.getByRole("button", { name: "Clone repository" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Open local repository" })).toBeDisabled();
+    settle({ project: PROJECT });
+  });
+});

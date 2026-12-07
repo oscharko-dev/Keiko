@@ -1075,7 +1075,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.draftDelivery.reason.provider-failed":
     "Der Anbieter hat den Vorgang nicht bestätigt. Vor einem erneuten Versuch muss der Zustand auf dem Server geprüft werden.",
   "codingWorkbench.draftDelivery.reason.github-connection-required":
-    "Füge vor einem erneuten Push die GitHub-Verbindung in den Knowledge Pods hinzu oder prüfe sie.",
+    "Vor einem erneuten Push die GitHub-Verbindung in den Knowledge Pods hinzufügen oder prüfen.",
   "codingWorkbench.draftDelivery.reason.github-access-required":
     "Für einen Pull Request braucht Keiko den GitHub-Issue-Zugriff. Schalte ihn in den Einstellungen für dieses Repository ein, bevor du es erneut versuchst.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":

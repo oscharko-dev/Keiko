@@ -24,8 +24,8 @@ import {
   classifyWorkspaceRemoteHost,
   gitEnv,
   hostCredentialConfigArgs,
+  isAdmittedPushDestination,
   isHostedGitHubHostname,
-  isSafeGitPositional,
 } from "@oscharko-dev/keiko-git";
 import { CommandCancelledError } from "./errors.js";
 import { readGitPushRemoteUrls } from "./git-worktree-snapshot-node.js";
@@ -393,13 +393,6 @@ function readPinnedPushDestinations(ctx: RunContext, alias: string): Promise<rea
   );
 }
 
-function genericDestinationAllowed(remote: string): boolean {
-  if (!isSafeGitPositional(remote) || /[\r\n\0]/u.test(remote)) return false;
-  const parsed = URL.parse(remote);
-  if (parsed?.password) return false;
-  return !parsed?.username || parsed.protocol === "ssh:";
-}
-
 async function readForeignPushHelpers(
   ctx: RunContext,
   remotes: readonly string[],
@@ -496,11 +489,7 @@ function classifyPinnedDestinations(remotes: readonly string[]): GitPublishExecR
   const hosts = remotes.map((remote) => classifyWorkspaceRemoteHost(remote));
   if (hosts.some((host) => host.kind === "host" && isHostedGitHubHostname(host.hostname)))
     return connectionRequired();
-  if (
-    remotes.length === 0 ||
-    !remotes.every(genericDestinationAllowed) ||
-    hosts.some((host) => host.kind === "unrecognized")
-  )
+  if (remotes.length === 0 || !remotes.every((remote) => isAdmittedPushDestination(remote)))
     return executionResult("failed", 0, { errorCode: "precondition-failed" });
   return undefined;
 }

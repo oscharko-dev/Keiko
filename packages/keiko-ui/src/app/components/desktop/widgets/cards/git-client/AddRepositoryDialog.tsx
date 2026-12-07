@@ -10,7 +10,11 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
-import { pickWithNativeDialog, type NativeDialogPickOutcome } from "@/lib/native-file-dialog";
+import {
+  nativeFileDialogSupported,
+  pickWithNativeDialog,
+  type NativeDialogPickOutcome,
+} from "@/lib/native-file-dialog";
 import type { ProjectWithAvailability } from "@/lib/types";
 import type { ClientGitClientOperationKind } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { Icons } from "../../../Icons";
@@ -19,10 +23,9 @@ import { useDialogTabTrap } from "../../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../../hooks/useModalInteractionLock";
 import { reportGitClientOperationDiagnostic } from "./git-client-operation-diagnostics";
 import type { GitClientSeam } from "./git-client-seam";
-import { formatGitError } from "./git-client-seam";
 import {
+  repositoryAddFailureKey,
   repositoryAddRefusal,
-  repositoryAddRefusalKey,
   type RepositoryAddMode,
 } from "./repository-add-refusal";
 import {
@@ -125,13 +128,10 @@ function gitClientAddOperation(mode: AddMode): ClientGitClientOperationKind {
   return mode === "clone" ? "repository-clone" : "repository-register";
 }
 
-// A refusal the person can act on reads as its own plain sentence; anything else keeps the
-// server's message and code after the generic title (#4616).
+// Every failure reads as a localized sentence: its own, its class's, or a generic one. The server's
+// English message and its internal code never reach the person (#4616).
 function addFailureMessage(err: unknown, mode: AddMode, t: OptionalWidgetTranslate): string {
-  const key = repositoryAddRefusalKey(repositoryAddRefusal(err, mode));
-  return key === undefined
-    ? `${t("gitClientWindow.addRepository.failed")}: ${formatGitError(err)}`
-    : t(key);
+  return t(repositoryAddFailureKey(err, mode));
 }
 
 function pickerProblem(
@@ -143,7 +143,7 @@ function pickerProblem(
   if (outcome.kind !== "error") return null;
   return outcome.denied === true
     ? t("gitClientWindow.addRepository.refusal.folder-denied")
-    : outcome.message;
+    : t("gitClientWindow.addRepository.pickerFailed");
 }
 
 // A folder the system chooser handed over and Keiko refused is a refused addition, so the Activity
@@ -308,16 +308,18 @@ export function AddRepositoryDialog({
   // has no chooser, the button says so instead of doing nothing.
   const chooseLocalRepository = useCallback((): void => {
     if (pickingFolder) return;
-    if (!nativeDialogSupported) {
-      setError(t("gitClientWindow.addRepository.pickerUnsupported"));
-      return;
-    }
     setPickingFolder(true);
-    void pickWithNativeDialog({
-      mode: "open-directory",
-      title: t("gitClientWindow.addRepository.chooseLocal"),
-      ...(localPath.trim().length > 0 ? { defaultPath: localPath.trim() } : {}),
-    })
+    // The capability may still be unknown (the hook starts at false): ask before saying "unavailable".
+    void (nativeDialogSupported ? Promise.resolve(true) : nativeFileDialogSupported())
+      .then((supported): Promise<NativeDialogPickOutcome> =>
+        supported
+          ? pickWithNativeDialog({
+              mode: "open-directory",
+              title: t("gitClientWindow.addRepository.chooseLocal"),
+              ...(localPath.trim().length > 0 ? { defaultPath: localPath.trim() } : {}),
+            })
+          : Promise.resolve({ kind: "unsupported" }),
+      )
       .then((outcome): void => {
         if (outcome.kind === "picked") {
           setLocalPath(outcome.paths[0] ?? "");
@@ -381,7 +383,12 @@ export function AddRepositoryDialog({
             <button
               type="button"
               aria-pressed={mode === "clone"}
-              style={{ ...MODE_TAB_STYLE, ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}) }}
+              disabled={busy}
+              style={{
+                ...MODE_TAB_STYLE,
+                ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}),
+                ...disabledStyle(busy),
+              }}
               onClick={() => {
                 setMode("clone");
                 setError(null);
@@ -392,7 +399,12 @@ export function AddRepositoryDialog({
             <button
               type="button"
               aria-pressed={mode === "open"}
-              style={{ ...MODE_TAB_STYLE, ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}) }}
+              disabled={busy}
+              style={{
+                ...MODE_TAB_STYLE,
+                ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}),
+                ...disabledStyle(busy),
+              }}
               onClick={() => {
                 setMode("open");
                 setError(null);

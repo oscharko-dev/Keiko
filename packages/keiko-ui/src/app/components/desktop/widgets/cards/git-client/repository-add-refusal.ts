@@ -31,3 +31,48 @@ export function repositoryAddRefusalKey(
 ): RefusalMessageKey | undefined {
   return refusal === "other" ? undefined : `gitClientWindow.addRepository.refusal.${refusal}`;
 }
+
+type CodeMessageKey =
+  | `gitClientWindow.addRepository.code.${
+      | "authFailed"
+      | "timeout"
+      | "unsafeRepository"
+      | "cancelled"
+      | "badRequest"
+      | "tooLarge"
+      | "alreadyAdded"
+      | "identityChanged"
+      | "generic"}`
+  | RefusalMessageKey;
+
+// A server code the contract's closed classes do not (or not precisely) name still gets its own
+// localized sentence here: the person never reads a raw code or the server's English message. The
+// recorded class stays the contract's; only the sentence is finer.
+const CODE_MESSAGE_KEYS: Readonly<Record<string, CodeMessageKey>> = {
+  GIT_CLONE_AUTH_FAILED: "gitClientWindow.addRepository.code.authFailed",
+  GIT_CLONE_TIMEOUT: "gitClientWindow.addRepository.code.timeout",
+  GIT_CLONE_UNSAFE_REPOSITORY: "gitClientWindow.addRepository.code.unsafeRepository",
+  GIT_CLONE_CANCELLED: "gitClientWindow.addRepository.code.cancelled",
+  BAD_REQUEST: "gitClientWindow.addRepository.code.badRequest",
+  PAYLOAD_TOO_LARGE: "gitClientWindow.addRepository.code.tooLarge",
+  PROJECT_EXISTS: "gitClientWindow.addRepository.code.alreadyAdded",
+  PROJECT_IDENTITY_CHANGED: "gitClientWindow.addRepository.code.identityChanged",
+  INVALID_PATH: "gitClientWindow.addRepository.refusal.folder-invalid",
+  PATH_NOT_FOUND: "gitClientWindow.addRepository.refusal.folder-not-found",
+  PATH_NOT_DIRECTORY: "gitClientWindow.addRepository.refusal.folder-not-a-directory",
+};
+
+/**
+ * The sentence for a failed addition: the code's own sentence, else its closed class's, else a
+ * generic one. Never the server's message or a raw code.
+ */
+export function repositoryAddFailureKey(error: unknown, mode: RepositoryAddMode): CodeMessageKey {
+  if (error instanceof ApiError && Object.hasOwn(CODE_MESSAGE_KEYS, error.code)) {
+    const key = CODE_MESSAGE_KEYS[error.code];
+    if (key !== undefined) return key;
+  }
+  return (
+    repositoryAddRefusalKey(repositoryAddRefusal(error, mode)) ??
+    "gitClientWindow.addRepository.code.generic"
+  );
+}

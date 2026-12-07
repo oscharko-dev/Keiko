@@ -215,7 +215,7 @@ const COPY = {
     pull: "Pull from the remote",
     upToDate: "Already up to date.",
     push: "Push to the remote",
-    other: "Git did not make this change.",
+    other: "Keiko cannot tell whether Git made this change. Ask for the Git status.",
     pullFirst: "The remote branch has commits this branch does not have yet. Pull them first.",
     tooLong: "The push address is too long to show for review.",
     ambiguous: "The push address cannot be shown unambiguously for review.",
@@ -243,7 +243,8 @@ const COPY = {
     pull: "Vom Remote übernehmen",
     upToDate: "Bereits auf dem neuesten Stand.",
     push: "Zum Remote pushen",
-    other: "Git hat diese Änderung nicht vorgenommen.",
+    other:
+      "Keiko kann nicht sagen, ob Git diese Änderung vorgenommen hat. Nach dem Git-Status fragen.",
     pullFirst:
       "Der Remote-Branch hat Commits, die dieser Branch noch nicht hat. Diese zuerst übernehmen.",
     tooLong: "Die Push-Adresse ist zu lang, um sie zur Prüfung anzuzeigen.",

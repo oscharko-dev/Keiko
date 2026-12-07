@@ -28,22 +28,24 @@ describe("pushDestinationText", () => {
     ["https://alice:pw@exa mple.invalid/r.git?x=1", "exa mple.invalid/r.git"],
     ["https://alice@exa mple.invalid", "exa mple.invalid"],
     ["https://alice@exa mple.invalid?x=1#f", "exa mple.invalid"],
-    ["https://alice:pw@2@git.example.invalid:99999/r.git", "git.example.invalid:99999/r.git"],
-    ["https://github.com\\@evil.example.invalid/r.git", "evil.example.invalid/r.git"],
     ["https://git\thub.com@evil.example.invalid/r.git", "evil.example.invalid/r.git"],
-    ["https://git\u202Eexample.invalid/r.git", "git\uFFFDexample.invalid/r.git"],
-    ["git@exa\u200Bmple.invalid:r.git", "exa\uFFFDmple.invalid:r.git"],
-    ["/srv/git/a\u2028b.git", "/srv/git/a\uFFFDb.git"],
+    ["https://git\u202Eexample.invalid/r.git", "git\uFFFD[U+202E]example.invalid/r.git"],
+    ["git@exa\u200Bmple.invalid:r.git", "exa\uFFFD[U+200B]mple.invalid:r.git"],
+    ["/srv/git/a\u2028b.git", "/srv/git/a\uFFFD[U+2028]b.git"],
     // A space other than the ASCII one passes for it, so it is marked as well.
-    ["/srv/git/a\u00A0b.git", "/srv/git/a\uFFFDb.git"],
-    ["https://git\u3000hub.com/r.git", "git\uFFFDhub.com/r.git"],
+    ["/srv/git/a\u00A0b.git", "/srv/git/a\uFFFD[U+00A0]b.git"],
+    ["https://git\u3000hub.com/r.git", "git\uFFFD[U+3000]hub.com/r.git"],
     // A browser URL parser drops a tab or a zero-width mark inside the host; Git does not.
-    ["https://good.example\t.evil.example/r.git", "good.example\uFFFD.evil.example/r.git"],
-    ["https://git\u200Bhub.com/r.git", "git\uFFFDhub.com/r.git"],
+    ["https://good.example\t.evil.example/r.git", "good.example\uFFFD[U+0009].evil.example/r.git"],
+    ["https://git\u200Bhub.com/r.git", "git\uFFFD[U+200B]hub.com/r.git"],
+    // Characters that render as nothing, and a literal replacement mark, name their code point.
+    ["/srv/git/a\u3164b.git", "/srv/git/a\uFFFD[U+3164]b.git"],
+    ["/srv/git/a\u2800b.git", "/srv/git/a\uFFFD[U+2800]b.git"],
+    ["/srv/git/a\uFFFDb.git", "/srv/git/a\uFFFD[U+FFFD]b.git"],
+    ["ssh://git@git.example.invalid/o/r?x=1#f", "git.example.invalid/o/r?x=1#f"],
     // An international host shows in its ASCII form, so a look-alike letter cannot imitate a host.
     ["git@g\u0456thub.com:team/r.git", "xn--gthub-n2e.com:team/r.git"],
     ["https://g\u0456thub.com/team/r.git", "xn--gthub-n2e.com/team/r.git"],
-    ["https://%67ithub.com/r.git", "github.com/r.git"],
     ["git@[::1]:team/r.git", "[::1]:team/r.git"],
     // ssh connects to the host after the login's last "@", as Git hands it on.
     ["x@github.com@evil.example.invalid:team/r.git", "evil.example.invalid:team/r.git"],
@@ -60,8 +62,23 @@ describe("pushDestinationText", () => {
     "evil:x@github.com:team/r.git",
     "evil.example.invalid:team/x@github.com:r.git",
     "git@evil.example.invalid:x@github.com",
+    // Git's credential lookup, curl and a URL parser read a second login, a backslash or an escaped
+    // host differently, and the executor refuses them, so the card names no host either.
+    "https://alice:pw@2@git.example.invalid:99999/r.git",
+    "https://github.com\\@evil.example.invalid/r.git",
+    "https://%67ithub.com/r.git",
+    // ssh contacts the host after the last "@" of everything before the first "/".
+    "ssh://gitlab.example.invalid?x@evil.example.invalid/r.git",
+    "ssh://git@github.com%2Fx@evil.example.invalid/o/r",
   ])("names no host for %s, which could be misread", (url) => {
     expect(pushDestinationText(url)).toBeUndefined();
+  });
+
+  it("never shows two different names alike", () => {
+    const shown = ["a\u200Bb", "a\u200Cb", "a\uFFFDb", "a\u034Fb", "a\uFE0Fb", "a\uFFA0b"].map(
+      (name) => pushDestinationText(`/srv/git/${name}.git`),
+    );
+    expect(new Set(shown).size).toBe(shown.length);
   });
 
   it("never shows a user name or password", () => {
@@ -71,7 +88,7 @@ describe("pushDestinationText", () => {
       "alice@git.example.invalid:r.git",
       "https://alice:hunter2@x@git.example.invalid:99999/r.git",
     ]) {
-      expect(pushDestinationText(url)).not.toMatch(/alice|hunter2|@/u);
+      expect(pushDestinationText(url) ?? "").not.toMatch(/alice|hunter2|@/u);
     }
   });
 });
