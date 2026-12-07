@@ -269,6 +269,8 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "fetch-first",
         "no-upstream",
         "auth-failed",
+        "github-connection-required",
+        "destination-changed",
         "protected-ref",
         "remote-unavailable",
         "not-mergeable",

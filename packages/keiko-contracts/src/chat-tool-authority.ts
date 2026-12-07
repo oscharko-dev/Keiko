@@ -507,14 +507,31 @@ export interface ChatGitWriteApprovalPreview {
 export const CHAT_GIT_DESTINATION_MAX_CHARS = 512;
 
 /**
- * Characters that change how the text around them reads: control characters and line breaks,
- * bidirectional overrides, zero-width marks and lone surrogates.
+ * Characters that change how a name reads: control characters and line breaks, bidirectional
+ * overrides, zero-width marks, lone surrogates, and every space but the ASCII one, which it passes
+ * for in a path or an address.
  */
-const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+const HIDDEN_CHARACTERS = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Z}]/gu;
+/** A commit message is prose: its line breaks, tabs and the spaces of its language are text. */
+const HIDDEN_MESSAGE_CHARACTERS = /(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 
-/** Text with every character that would hide or reorder it shown as a replacement mark. */
+/** A name with every character that would hide, reorder or imitate it shown as a replacement mark. */
 export function withHiddenCharactersMarked(text: string): string {
   return text.replace(HIDDEN_CHARACTERS, "\uFFFD");
+}
+
+/** A commit message with every character that would hide or reorder it shown as a replacement mark. */
+export function messageWithHiddenCharactersMarked(text: string): string {
+  return text.replace(HIDDEN_MESSAGE_CHARACTERS, "\uFFFD");
+}
+
+/** A path a card shows as it is: contained in the folder and free of hidden characters. */
+function isShownPath(path: unknown): boolean {
+  return (
+    typeof path === "string" &&
+    isRootRelativeFileIdentifier(path) &&
+    withHiddenCharactersMarked(path) === path
+  );
 }
 
 const CHAT_GIT_WRITE_OPERATION_SET: ReadonlySet<unknown> = new Set(CHAT_GIT_WRITE_OPERATIONS);
@@ -706,7 +723,7 @@ function isCommitPreviewPaths(paths: unknown, pathCount: unknown): boolean {
     positiveCount(pathCount) &&
     Array.isArray(paths) &&
     paths.length <= Math.min(pathCount, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS) &&
-    paths.every(isRootRelativeFileIdentifier)
+    paths.every(isShownPath)
   );
 }
 
@@ -716,7 +733,7 @@ function isIndexPreviewPaths(paths: unknown, pathCount: unknown): boolean {
     pathCount <= CODING_RUNTIME_GIT_MAX_STAGE_PATHS &&
     Array.isArray(paths) &&
     paths.length === Math.min(pathCount, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS) &&
-    paths.every(isRootRelativeFileIdentifier)
+    paths.every(isShownPath)
   );
 }
 
@@ -755,7 +772,8 @@ function isGitWritePreviewDetail(key: string, value: unknown): boolean {
   return (
     typeof value === "string" &&
     value.trim().length > 0 &&
-    value.length <= CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS
+    value.length <= CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS &&
+    messageWithHiddenCharactersMarked(value) === value
   );
 }
 

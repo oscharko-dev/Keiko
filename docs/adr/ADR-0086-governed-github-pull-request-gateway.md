@@ -27,6 +27,11 @@ Seven forces constrain the design:
 
 **Force 4 — No new npm dependency.** `gh` (the GitHub CLI) is installed and authenticated in the deployment environment. Its keyring or environment-variable auth (GH_TOKEN / GITHUB_TOKEN) is used by gh itself; Keiko never reads or handles the token value. An additional npm package (`@octokit/rest`, `octokit`) would add a supply-chain surface, require token management within Keiko's own process, and duplicate capability the authenticated gh binary already provides. The transport boundary must shell `gh api` with a closed REST-endpoint allowlist, exactly as the publish gateway shells `git push` with its closed subcommand allowlist.
 
+*Amended by #4614 (Release 2):* the transport is now the GitHub connection configured in the
+Knowledge Pods hub (D2). The connection keeps its token in Keiko's credential custody, Git receives
+it only over a one-use local channel, and no product path spawns `gh`. Force 4 and the rejected
+alternatives below record the reasoning of the original decision.
+
 **Force 5 — Readiness is not merge-readiness.** The #477 slice produces and updates a pull request; the #478 slice performs the merge. Issue #477 distinguishes two axes the existing preflight and provider types do not express together: whether the PR remote object exists (`objectExists`) and whether the PR is ready for human review (`reviewReady`). These two axes compose into a four-quadrant readiness space that feeds the draft-vs-ready recommendation. Merge-readiness (checks passing, approvals satisfied, no blocking reviews) belongs to the #478 merge-governance slice, not to PR creation or update.
 
 **Force 6 — Provider failure must map to provider-neutral typed tokens.** GitHub's REST API surfaces errors via HTTP status codes (422 Unprocessable Entity, 403 Forbidden, 404 Not Found, 409 Conflict, 503 Service Unavailable) combined with a JSON body envelope (`{message, errors:[{field,code}]}`). These must not be returned raw to the UI or stored raw in evidence. A typed `GitPullRequestRejectionReason` taxonomy plus an exhaustive disposition table gives users a precise recovery path without exposing GitHub vocabulary in the domain layer.

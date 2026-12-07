@@ -46,22 +46,26 @@ describe("connected Git tool identity", () => {
   );
 });
 
-describe("what counts as a Git call", () => {
-  const call = { id: "x", name: CONNECTED_GIT_WRITE_TOOL_ALIAS, arguments: {} };
-  const result = (canonicalId: string, version: number): ChatToolExchange["result"] =>
-    ({
-      schemaVersion: 1,
-      invocationId: "r",
-      projectionDigest: null,
-      effectStarted: false,
-      metrics: { inputBytes: 1, outputBytes: 1, resultCount: 1, durationMs: 1 },
-      toolRef: createToolRef(canonicalId, version),
-      status: "completed",
-      reason: "none",
-      page: { truncated: false, reason: "none", cursor: null },
-      data: { operation: "git.push", outcome: "completed", pathCount: 0 },
-    }) as NonNullable<ChatToolExchange["result"]>;
+const call = { id: "x", name: CONNECTED_GIT_WRITE_TOOL_ALIAS, arguments: {} };
+const result = (
+  canonicalId: string,
+  version: number,
+  data: Record<string, unknown> = { operation: "git.push", outcome: "completed", pathCount: 0 },
+): ChatToolExchange["result"] =>
+  ({
+    schemaVersion: 1,
+    invocationId: "r",
+    projectionDigest: null,
+    effectStarted: false,
+    metrics: { inputBytes: 1, outputBytes: 1, resultCount: 1, durationMs: 1 },
+    toolRef: createToolRef(canonicalId, version),
+    status: "completed",
+    reason: "none",
+    page: { truncated: false, reason: "none", cursor: null },
+    data,
+  }) as NonNullable<ChatToolExchange["result"]>;
 
+describe("what counts as a Git call", () => {
   it("reads the alias alone while a call has no result", () => {
     expect(connectedGitTool({ call })).toBe("write");
     expect(connectedGitTool({ call: { ...call, name: CONNECTED_GIT_READ_TOOL_ALIAS } })).toBe(
@@ -83,5 +87,52 @@ describe("what counts as a Git call", () => {
   it("names an early-ended turn's Git receipt as a Git change, never a Jira action", () => {
     const label = receiptToolLabel(CONNECTED_GIT_WRITE_TOOL_ALIAS, (key) => key);
     expect(label).toBe("chat.git.write.tool");
+  });
+});
+
+describe("a Git refusal in plain words", () => {
+  it.each([
+    ["base-branch-missing", "chat.git.reason.baseBranchMissing"],
+    ["signature-failed", "chat.git.reason.signatureFailed"],
+    ["provider-rejected", "chat.git.reason.remoteRejected"],
+    ["git-missing", "chat.git.reason.gitMissing"],
+    ["unsafe-repository", "chat.git.reason.unsafeRepository"],
+    ["turn-aborted", "chat.git.reason.turnStopped"],
+    ["precondition-failed", "chat.git.reason.changedSinceReview"],
+  ])("names a change Git refused as %s in its own sentence", (reason, sentence) => {
+    const data = { operation: "git.commit", outcome: "failed", pathCount: 0, reason };
+    const view = connectedGitToolOutcomeView({
+      call,
+      result: result(CONNECTED_GIT_WRITE_TOOL_ID, 1, data),
+    });
+    expect(view?.failure).toBe(sentence);
+  });
+
+  it("says a refused look-up may not read, not that it may not change", () => {
+    const view = connectedGitToolOutcomeView({
+      call: { ...call, name: CONNECTED_GIT_READ_TOOL_ALIAS },
+      result: result(CONNECTED_GIT_READ_TOOL_ID, 1, {
+        outcome: "refused",
+        reason: "authority-denied",
+      }),
+    });
+    expect(view?.failure).toBe("chat.git.reason.readNotAllowed");
+  });
+
+  // The kernel answers these after the card was approved (chatGitWritePlans `mutationResult`), so
+  // the person learns what to do instead of a bare "Git did not make this change".
+  it.each([
+    ["approval-required", "chat.git.reason.newApproval"],
+    ["approval-expired", "chat.git.reason.newApproval"],
+    ["approver-not-authorized", "chat.git.reason.newApproval"],
+    ["provider-policy", "chat.git.reason.policy"],
+    ["untracked-files-impacted", "chat.git.reason.uncommittedChanges"],
+  ])("says what to do when Git Delivery blocks an approved change as %s", (reason, sentence) => {
+    const data = { operation: "git.pull", outcome: "blocked", pathCount: 0, reason };
+    const view = connectedGitToolOutcomeView({
+      call,
+      result: result(CONNECTED_GIT_WRITE_TOOL_ID, 1, data),
+    });
+    expect(view?.failure).toBe(sentence);
   });
 });

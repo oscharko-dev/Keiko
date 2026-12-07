@@ -56,6 +56,8 @@ const REFUSAL = defineActivityLogOperation({
         "repository-identity-mismatch",
         "graphql-errors",
         "rate-limited",
+        "timed-out",
+        "cancelled",
       ],
     },
   },
@@ -80,6 +82,8 @@ const REFUSAL_MAPPING = {
   "repository-identity-mismatch": [409, "revision-changed", "conflict"],
   "graphql-errors": [409, "malformed-response", "unavailable"],
   "rate-limited": [429, "rate-limited", "rate-limited"],
+  "timed-out": [504, "timeout", "timeout"],
+  cancelled: [499, "cancelled", "cancelled"],
 } as const satisfies Record<ObservationRefusal, RefusalMapping>;
 
 type RefuseObservation = (reason: ObservationRefusal, retryAfterMs?: number) => ObservationResult;
@@ -168,14 +172,31 @@ function providerRefusal(
   switch (failure?.reason) {
     case "primary-rate-limit":
     case "secondary-rate-limit":
-      return refuse("rate-limited", retryAfterMilliseconds(failure.retryAfterSeconds));
+      return refuse("rate-limited", retryAfterMilliseconds(failure));
     default:
       return errors === undefined ? undefined : refuse("graphql-errors");
   }
 }
 
-function retryAfterMilliseconds(seconds: number | undefined): number | undefined {
-  return seconds === undefined ? undefined : seconds * 1000;
+// A primary rate limit names its end as `x-ratelimit-reset` rather than `retry-after`.
+function retryAfterMilliseconds(failure: {
+  readonly retryAfterSeconds?: number | undefined;
+  readonly resetAt?: number | undefined;
+}): number | undefined {
+  if (failure.retryAfterSeconds !== undefined) return failure.retryAfterSeconds * 1000;
+  return failure.resetAt === undefined
+    ? undefined
+    : Math.max(0, failure.resetAt * 1000 - Date.now());
+}
+
+// A deadline or a cancelled request also ends the scope's authority. It is named for what it is, so
+// `authority-changed` stays reserved for a real revocation.
+function stoppedBy(signal: AbortSignal): "timed-out" | "cancelled" | undefined {
+  if (!signal.aborted) return undefined;
+  const reason: unknown = signal.reason;
+  return reason instanceof DOMException && reason.name === "TimeoutError"
+    ? "timed-out"
+    : "cancelled";
 }
 
 /** CI, diagnostics and the delivery journey share the checked workspace repository. */
@@ -201,6 +222,8 @@ export function createGitHubObservationProvider(
     const request = githubDeliveryObservationRequest(repository, operation);
     if (request === undefined) return refuse("invalid-request");
     const response = await connections.request(scope.binding.connection, request, scope.context);
+    const stopped = stoppedBy(signal);
+    if (stopped !== undefined) return refuse(stopped);
     if (!scope.context.current()) return refuse("authority-changed");
     return observationResult(operation, response, started, repository.id, refuse);
   };

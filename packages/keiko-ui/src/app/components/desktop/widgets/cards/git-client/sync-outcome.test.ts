@@ -104,7 +104,7 @@ describe("pushOutcomePresentation", () => {
       outcome("failed", { publishRejectionReason: "github-connection-required" }),
       t,
     );
-    expect(view.message).toContain("Add or verify the GitHub connection in Knowledge Pods");
+    expect(view.message).toBe("Push: failed — a GitHub connection in Knowledge Pods is required");
   });
 
   it("degrades an unknown rejection reason to the generic sentence instead of printing it", () => {

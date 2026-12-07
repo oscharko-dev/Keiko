@@ -52,6 +52,7 @@ import {
   previousTrackingObjectId,
   type GitPublishExecRequest,
   type GitPublishExecResult,
+  type GitPublishRejectionReason,
   type GitRemotePublishAdapter,
 } from "./git-publish-gateway.js";
 import {
@@ -117,7 +118,13 @@ export type GitConnectedPushPreparation = (
 ) => Promise<
   | GitConnectedPushTarget
   | { readonly kind: "unconnected"; readonly remoteUrls: readonly string[] }
-  | { readonly kind: "refused"; readonly rejection?: "github-connection-required" }
+  | {
+      readonly kind: "refused";
+      readonly rejection?: Extract<
+        GitPublishRejectionReason,
+        "github-connection-required" | "destination-changed"
+      >;
+    }
 >;
 
 function executionResult(
@@ -486,7 +493,7 @@ async function runPinnedPush(
 }
 
 function classifyPinnedDestinations(remotes: readonly string[]): GitPublishExecResult | undefined {
-  const hosts = remotes.map(classifyWorkspaceRemoteHost);
+  const hosts = remotes.map((remote) => classifyWorkspaceRemoteHost(remote));
   if (hosts.some((host) => host.kind === "host" && isHostedGitHubHostname(host.hostname)))
     return connectionRequired();
   if (

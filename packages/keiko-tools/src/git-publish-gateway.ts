@@ -114,6 +114,8 @@ export type GitPublishRejectionReason =
   | "no-upstream"
   | "auth-failed"
   | "github-connection-required"
+  // The push addresses Git read at dispatch differ from the ones the person reviewed (#4615).
+  | "destination-changed"
   | "permission-denied"
   | "protected-ref"
   | "remote-unavailable"
@@ -125,6 +127,7 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "no-upstream",
   "auth-failed",
   "github-connection-required",
+  "destination-changed",
   "permission-denied",
   "protected-ref",
   "remote-unavailable",
@@ -225,6 +228,7 @@ const REJECTION_ERROR_CODE: Readonly<
   "no-upstream": "precondition-failed",
   "auth-failed": "provider-rejected",
   "github-connection-required": "precondition-failed",
+  "destination-changed": "precondition-failed",
   "permission-denied": "provider-rejected",
   "protected-ref": "provider-rejected",
   "remote-unavailable": "network-failure",
@@ -245,6 +249,7 @@ const REJECTION_DISPOSITION: Readonly<
   "no-upstream": "user-fixable",
   "auth-failed": "user-fixable",
   "github-connection-required": "user-fixable",
+  "destination-changed": "user-fixable",
   "permission-denied": "user-fixable",
   "protected-ref": "user-fixable",
   "remote-unavailable": "retryable",
@@ -261,6 +266,7 @@ const REJECTION_ACTION_HINT: Readonly<
   "no-upstream": "configure-upstream",
   "auth-failed": undefined,
   "github-connection-required": undefined,
+  "destination-changed": undefined,
   "permission-denied": undefined,
   "protected-ref": "adjust-policy-target",
   "remote-unavailable": "retry",

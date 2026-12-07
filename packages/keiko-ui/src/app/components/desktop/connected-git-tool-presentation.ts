@@ -133,81 +133,104 @@ function gitData(exchange: ChatToolExchange): UnknownRecord | undefined {
   return record(result.data);
 }
 
+/** A sentence and the closed reasons it answers. */
+type ReasonGroup = readonly [WidgetMessageKey, readonly string[]];
+
 /**
  * One sentence per refusal a person can act on, each with the closed reasons it answers (the
  * Chat's, the plan's, the sync owner's and the Git Delivery kernel's). Any other reason reads as
  * the general sentence; the model's answer may say more.
  */
-const REASON_GROUPS: readonly (readonly [WidgetMessageKey, ...string[]])[] = [
-  ["chat.git.reason.protectedBranch", "protected-branch", "branch-protection", "protected-ref"],
-  ["chat.git.reason.nothingStaged", "nothing-staged", "nothing-staged-to-commit"],
-  ["chat.git.reason.noChangesToStage", "no-changes-to-stage"],
-  ["chat.git.reason.nothingToUnstage", "nothing-staged-to-unstage"],
-  ["chat.git.reason.someUnchanged", "some-paths-unchanged"],
-  ["chat.git.reason.someNotStaged", "some-paths-not-staged"],
-  ["chat.git.reason.pathNotFound", "path-not-found"],
-  ["chat.git.reason.messagePolicy", "message-policy"],
-  ["chat.git.reason.conflictMarkers", "unresolved-conflict-markers"],
-  ["chat.git.reason.branchExists", "branch-exists", "branch-already-exists"],
-  ["chat.git.reason.branchMissing", "switch-target-missing"],
-  ["chat.git.reason.noCommitYet", "unborn-head"],
-  ["chat.git.reason.noBranch", "detached-head", "source-branch-not-checked-out"],
-  ["chat.git.reason.noRemote", "no-remote", "remote-alias-missing"],
-  ["chat.git.reason.noUpstream", "no-upstream", "no-upstream-configured"],
-  ["chat.git.reason.nothingToPush", "nothing-to-push"],
-  ["chat.git.reason.uncommittedChanges", "dirty-worktree"],
-  ["chat.git.reason.diverged", "not-fast-forward", "conflict", "conflicts"],
-  ["chat.git.reason.pullFirst", "non-fast-forward", "fetch-first"],
-  ["chat.git.reason.permissionDenied", "permission-denied"],
-  ["chat.git.reason.operationInProgress", "operation-in-progress"],
-  ["chat.git.reason.signIn", "auth-failed", "not-authorized"],
-  ["chat.git.reason.githubConnection", "github-connection-required"],
-  ["chat.git.reason.hostKey", "untrusted-host-key"],
+const REASON_GROUPS: readonly ReasonGroup[] = [
+  ["chat.git.reason.protectedBranch", ["protected-branch", "branch-protection", "protected-ref"]],
+  ["chat.git.reason.nothingStaged", ["nothing-staged", "nothing-staged-to-commit"]],
+  ["chat.git.reason.noChangesToStage", ["no-changes-to-stage"]],
+  ["chat.git.reason.nothingToUnstage", ["nothing-staged-to-unstage"]],
+  ["chat.git.reason.someUnchanged", ["some-paths-unchanged"]],
+  ["chat.git.reason.someNotStaged", ["some-paths-not-staged"]],
+  ["chat.git.reason.pathNotFound", ["path-not-found"]],
+  ["chat.git.reason.messagePolicy", ["message-policy"]],
+  ["chat.git.reason.conflictMarkers", ["unresolved-conflict-markers"]],
+  ["chat.git.reason.branchExists", ["branch-exists", "branch-already-exists"]],
+  ["chat.git.reason.branchMissing", ["switch-target-missing"]],
+  ["chat.git.reason.branchCreatedNotSwitched", ["branch-created-switch-failed"]],
+  ["chat.git.reason.noCommitYet", ["unborn-head"]],
+  ["chat.git.reason.noBranch", ["detached-head", "source-branch-not-checked-out"]],
+  ["chat.git.reason.noRemote", ["no-remote", "remote-alias-missing"]],
+  ["chat.git.reason.noUpstream", ["no-upstream", "no-upstream-configured"]],
+  ["chat.git.reason.nothingToPush", ["nothing-to-push"]],
+  ["chat.git.reason.uncommittedChanges", ["dirty-worktree", "untracked-files-impacted"]],
+  ["chat.git.reason.diverged", ["not-fast-forward", "conflict", "conflicts"]],
+  ["chat.git.reason.pullFirst", ["non-fast-forward", "fetch-first"]],
+  ["chat.git.reason.permissionDenied", ["permission-denied"]],
+  ["chat.git.reason.operationInProgress", ["operation-in-progress"]],
+  ["chat.git.reason.signIn", ["auth-failed", "not-authorized"]],
+  ["chat.git.reason.githubConnection", ["github-connection-required"]],
+  ["chat.git.reason.hostKey", ["untrusted-host-key"]],
   [
     "chat.git.reason.remoteUnreachable",
-    "remote-unavailable",
-    "remote-unreachable",
-    "network-failure",
+    ["remote-unavailable", "remote-unreachable", "network-failure"],
   ],
-  ["chat.git.reason.timedOut", "timeout", "timed-out"],
+  ["chat.git.reason.timedOut", ["timeout", "timed-out"]],
   [
     "chat.git.reason.changedSinceReview",
-    "changed-since-review",
-    "head-hash-mismatch",
-    "verified-commit-drifted",
+    [
+      "changed-since-review",
+      "head-hash-mismatch",
+      "verified-commit-drifted",
+      "precondition-failed",
+    ],
   ],
-  ["chat.git.reason.alreadyInitialized", "already-initialized"],
-  ["chat.git.reason.tooManyFiles", "output-truncated"],
-  ["chat.git.reason.destinationTooLong", "destination-too-long"],
-  ["chat.git.reason.destinationAmbiguous", "destination-ambiguous"],
-  ["chat.git.reason.repositoryUnavailable", "repository-unavailable", "folder-unavailable"],
+  ["chat.git.reason.alreadyInitialized", ["already-initialized"]],
+  ["chat.git.reason.tooManyFiles", ["output-truncated"]],
+  ["chat.git.reason.destinationTooLong", ["destination-too-long"]],
+  ["chat.git.reason.destinationAmbiguous", ["destination-ambiguous"]],
+  ["chat.git.reason.protectedPathsStaged", ["protected-paths-staged"]],
+  ["chat.git.reason.unresolvedConflicts", ["unresolved-conflicts"]],
+  ["chat.git.reason.intentToAdd", ["intent-to-add-staged"]],
+  ["chat.git.reason.baseBranchMissing", ["base-branch-missing"]],
+  ["chat.git.reason.signatureFailed", ["signature-failed"]],
+  ["chat.git.reason.remoteRejected", ["provider-rejected"]],
+  ["chat.git.reason.gitMissing", ["git-missing"]],
+  ["chat.git.reason.unsafeRepository", ["unsafe-repository"]],
+  ["chat.git.reason.turnStopped", ["turn-aborted"]],
+  ["chat.git.reason.repositoryUnavailable", ["repository-unavailable", "folder-unavailable"]],
   [
     "chat.git.reason.notAllowed",
-    "authority-denied",
-    "authority-unavailable",
-    "session-unavailable",
+    ["authority-denied", "authority-unavailable", "session-unavailable"],
   ],
-  ["chat.git.reason.invalidRequest", "invalid-arguments"],
-  ["chat.git.reason.policy", "risk-class-ceiling", "policy-pack-blocked", "no-applicable-rule"],
+  ["chat.git.reason.invalidRequest", ["invalid-arguments"]],
+  [
+    "chat.git.reason.newApproval",
+    ["approval-required", "approvals-missing", "approver-not-authorized", "approval-expired"],
+  ],
+  [
+    "chat.git.reason.policy",
+    [
+      "risk-class-ceiling",
+      "policy-pack-blocked",
+      "no-applicable-rule",
+      "provider-policy",
+      "provider-capability-absent",
+      "checks-failing",
+      "merge-queue-position",
+    ],
+  ],
 ];
 
 /** The look-up refusals, grouped the same way. */
-const READ_GROUPS: readonly (readonly [WidgetMessageKey, ...string[]])[] = [
-  ["chat.git.reason.notAllowed", "authority-denied"],
-  ["chat.git.reason.invalidView", "invalid-request"],
-  ["chat.git.reason.pathDenied", "path-denied"],
-  ["chat.git.reason.repositoryUnavailable", "unavailable"],
-  ["chat.git.reason.tooLarge", "result-too-large"],
-  ["chat.git.reason.timedOut", "timed-out"],
+const READ_GROUPS: readonly ReasonGroup[] = [
+  ["chat.git.reason.readNotAllowed", ["authority-denied"]],
+  ["chat.git.reason.invalidView", ["invalid-request"]],
+  ["chat.git.reason.pathDenied", ["path-denied"]],
+  ["chat.git.reason.repositoryUnavailable", ["unavailable"]],
+  ["chat.git.reason.tooLarge", ["result-too-large"]],
+  ["chat.git.reason.timedOut", ["timed-out"]],
 ];
 
-function sentencesByReason(
-  groups: readonly (readonly [WidgetMessageKey, ...string[]])[],
-): ReadonlyMap<string, WidgetMessageKey> {
+function sentencesByReason(groups: readonly ReasonGroup[]): ReadonlyMap<string, WidgetMessageKey> {
   return new Map(
-    groups.flatMap(([sentence, ...reasons]) =>
-      reasons.map((reason) => [reason, sentence] as const),
-    ),
+    groups.flatMap(([sentence, reasons]) => reasons.map((reason) => [reason, sentence] as const)),
   );
 }
 

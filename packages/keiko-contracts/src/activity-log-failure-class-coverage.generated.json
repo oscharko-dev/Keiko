@@ -40631,7 +40631,11 @@
         "start": [],
         "state": [],
         "end": ["github.connection.activity", "github.push.preflight", "github.sync.preflight"],
-        "failure": ["github.fetch.stage-failed", "github.observation.refused"],
+        "failure": [
+          "github.fetch.stage-failed",
+          "github.merge.dispatch-refused",
+          "github.observation.refused"
+        ],
         "loss": []
       },
       "causalEdges": [
@@ -40641,6 +40645,10 @@
         },
         {
           "op": "github.fetch.stage-failed",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.merge.dispatch-refused",
           "mode": "correlation"
         },
         {
@@ -40721,10 +40729,64 @@
           "analyzerProjection": "failure-cluster",
           "safeContextFields": [
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "safe-platform-class",
+              "required": false
+            },
+            {
               "name": "stage",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "safe-platform-class"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["github.fetch.stage-failed.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.merge.dispatch-refused",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "statusClass",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
@@ -40732,7 +40794,7 @@
             "frames": false,
             "causeChain": false
           },
-          "proofIds": ["github.fetch.stage-failed.body-free"],
+          "proofIds": ["github.merge.dispatch-refused.body-free"],
           "replayReferences": [],
           "missingObligations": []
         },

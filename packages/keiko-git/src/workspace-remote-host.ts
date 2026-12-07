@@ -21,9 +21,22 @@ function classifyHostname(value: string): WorkspaceRemoteHost {
   return valid ? { kind: "host", hostname } : { kind: "unrecognized" };
 }
 
+// Git hands a URL's authority to curl as written: a backslash separates nothing there, while a URL
+// parser ends the host at it, and a second "@" or an escaped character reads differently in Git's
+// credential lookup, curl and a URL parser. Such an authority names no host Keiko can vouch for.
+function ambiguousAuthority(remote: string): boolean {
+  const start = remote.indexOf("://");
+  if (start === -1) return false;
+  const address = remote.slice(start + 3);
+  const end = address.search(/[/?#]/u);
+  const authority = end === -1 ? address : address.slice(0, end);
+  return /[\\%]/u.test(authority) || authority.indexOf("@") !== authority.lastIndexOf("@");
+}
+
 /** Resolve DNS aliases for fallback classification. Repository admission uses the raw remote. */
 export function classifyWorkspaceRemoteHost(remote: string): WorkspaceRemoteHost {
   if (WINDOWS_PATH.test(remote)) return { kind: "local" };
+  if (ambiguousAuthority(remote)) return { kind: "unrecognized" };
   const parsed = URL.parse(remote);
   if (parsed?.protocol === "file:") return { kind: "local" };
   if (parsed?.hostname) return classifyHostname(parsed.hostname);

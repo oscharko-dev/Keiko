@@ -184,7 +184,7 @@ export function buildGitHubCodeContextArgv(ref: GitHubCodeContextRef): readonly 
 }
 
 /**
- * Map the two `gh api` answers (`buildGitHubCodeContextArgv` and `buildGitHubCodeContextCommentsArgv`)
+ * Map the two GitHub API answers (`buildGitHubCodeContextArgv` and `buildGitHubCodeContextCommentsArgv`)
  * onto one raw object. Lives beside the projection it reads so the two cannot drift: a field added
  * to the jq above is mapped here, in the same file, or it is not read at all. Content fields
  * default to an empty string; identity fields are absent rather than defaulted, because a resolver
@@ -277,7 +277,7 @@ export async function buildCodeContextPack(
       blocked.push(blockedRef(ref, decision.reason, decision.requiredScope));
       continue;
     }
-    const raw = await deps.connectors[ref.source].read(ref);
+    const raw = await deps.connectors[ref.source].read(ref); // NOSONAR typescript:S9382 -- one provider read at a time: GitHub and Jira limit each person's requests, and a fan-out would send a run's reads at once
     const packed = packItem(raw, request.maxBodyBytes);
     items.push(packed.item);
     if (packed.sanitization !== undefined) sanitizationTallies.push(packed.sanitization);

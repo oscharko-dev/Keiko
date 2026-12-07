@@ -456,8 +456,16 @@ describe("paths the workspace deny list protects", () => {
     const raw = await readGitRawChanges(deps);
     expect(raw.truncated).toBe(false);
     expect(raw.deniedPathCount).toBe(2);
+    expect(raw.deniedStagedPathCount).toBe(0);
     expect(raw.changes.map((change) => change.path)).toEqual(["code.txt"]);
     expect(JSON.stringify(raw)).not.toContain(".idea");
+    // Staged outside Keiko, the protected path rides in the index a commit would take: counted, so
+    // a commit card can refuse instead of listing only the paths it may show.
+    git(["add", "-f", ".idea/misc.xml"]);
+    const staged = await readGitRawChanges(deps);
+    expect(staged.deniedPathCount).toBe(2);
+    expect(staged.deniedStagedPathCount).toBe(1);
+    expect(JSON.stringify(staged)).not.toContain(".idea");
 
     const snapshot = await readGitRawWorktreeSnapshot(deps);
     expect(snapshot.deniedPathCount).toBe(2);

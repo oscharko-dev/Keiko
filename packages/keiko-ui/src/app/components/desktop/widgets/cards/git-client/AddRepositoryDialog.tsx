@@ -303,18 +303,30 @@ export function AddRepositoryDialog({
     submitOnMount.current();
   }, [initialMode, submitOnOpen]);
 
+  // A cancelled chooser changes nothing, a standing refusal included. A picked folder lands in the
+  // path field, which takes the focus, so the person reads it and opens it with Enter. Where Keiko
+  // has no chooser, the button says so instead of doing nothing.
   const chooseLocalRepository = useCallback((): void => {
-    if (!nativeDialogSupported || pickingFolder) return;
+    if (pickingFolder) return;
+    if (!nativeDialogSupported) {
+      setError(t("gitClientWindow.addRepository.pickerUnsupported"));
+      return;
+    }
     setPickingFolder(true);
-    setError(null);
     void pickWithNativeDialog({
       mode: "open-directory",
       title: t("gitClientWindow.addRepository.chooseLocal"),
       ...(localPath.trim().length > 0 ? { defaultPath: localPath.trim() } : {}),
     })
       .then((outcome): void => {
-        if (outcome.kind === "picked") setLocalPath(outcome.paths[0] ?? "");
-        else setError(pickerProblem(outcome, t));
+        if (outcome.kind === "picked") {
+          setLocalPath(outcome.paths[0] ?? "");
+          setError(null);
+          firstFieldRef.current?.focus();
+          return;
+        }
+        const problem = pickerProblem(outcome, t);
+        if (problem !== null) setError(problem);
       })
       .finally(() => setPickingFolder(false));
   }, [localPath, nativeDialogSupported, pickingFolder, t]);
@@ -370,7 +382,10 @@ export function AddRepositoryDialog({
               type="button"
               aria-pressed={mode === "clone"}
               style={{ ...MODE_TAB_STYLE, ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}) }}
-              onClick={() => setMode("clone")}
+              onClick={() => {
+                setMode("clone");
+                setError(null);
+              }}
             >
               {t("gitClientWindow.addRepository.clone")}
             </button>
@@ -378,7 +393,10 @@ export function AddRepositoryDialog({
               type="button"
               aria-pressed={mode === "open"}
               style={{ ...MODE_TAB_STYLE, ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}) }}
-              onClick={() => setMode("open")}
+              onClick={() => {
+                setMode("open");
+                setError(null);
+              }}
             >
               {t("gitClientWindow.addRepository.openLocal")}
             </button>
@@ -426,9 +444,14 @@ export function AddRepositoryDialog({
                 />
                 <button
                   type="button"
-                  style={{ ...SECONDARY_BTN, padding: "0 var(--space-3)" }}
+                  style={{
+                    ...SECONDARY_BTN,
+                    padding: "0 var(--space-3)",
+                    ...disabledStyle(pickingFolder || !nativeDialogSupported),
+                  }}
                   onClick={chooseLocalRepository}
-                  disabled={!nativeDialogSupported || pickingFolder}
+                  // Stays focusable while the chooser is open, so the focus is not lost to the page.
+                  aria-disabled={pickingFolder || !nativeDialogSupported || undefined}
                   aria-label={t("gitClientWindow.addRepository.chooseLocal")}
                   title={t("gitClientWindow.addRepository.chooseLocal")}
                 >

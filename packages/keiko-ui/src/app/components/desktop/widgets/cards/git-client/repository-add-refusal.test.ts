@@ -17,6 +17,12 @@ describe("repositoryAddRefusal (#4616)", () => {
     ["DESTINATION_EXISTS", "destination-exists"],
     ["DESTINATION_INVALID", "destination-invalid"],
     ["DESTINATION_DENIED", "destination-denied"],
+    ["GIT_CLONE_HOST_KEY_UNTRUSTED", "repository-host-key-untrusted"],
+    ["GIT_CLONE_FAILED", "repository-clone-failed"],
+    ["GIT_CLONE_OUTPUT_TRUNCATED", "repository-clone-failed"],
+    ["GIT_CLONE_UNSAFE_REPOSITORY", "repository-clone-failed"],
+    ["GIT_UNAVAILABLE", "git-unavailable"],
+    ["GIT_CLONE_CANCELLED", "other"],
   ] as const)("names the clone refusal %s as %s", (code, refusal) => {
     expect(repositoryAddRefusal(new ApiError(code, "server sentence", 400), "clone")).toBe(refusal);
   });

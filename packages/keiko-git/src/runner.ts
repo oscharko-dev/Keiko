@@ -814,23 +814,19 @@ async function runWithEffectiveLineEndings(
   hostEnv: () => NodeJS.ProcessEnv,
   args: readonly string[],
   options: Parameters<GitProcessRunner>[1],
-  env = gitEnv,
-  extraConfig?: readonly string[],
 ): Promise<GitProcessResult> {
   const startedAt = Date.now();
   const lineEndings = await resolveLineEndingArgs(hostEnv, args, options);
   // The configuration lookup and checkout share the caller's deadline.
   const timeoutMs = options.timeoutMs - (Date.now() - startedAt);
   if (timeoutMs <= 0) return timedOutProcessResult();
-  return await runFilterNeutralized(args, { ...options, timeoutMs }, lineEndings, env, extraConfig);
+  return await runFilterNeutralized(args, { ...options, timeoutMs }, lineEndings);
 }
 
 async function runFilterNeutralized(
   args: readonly string[],
   options: Parameters<GitProcessRunner>[1],
   lineEndings: readonly string[],
-  buildEnv: () => NodeJS.ProcessEnv = gitEnv,
-  extraConfig: readonly string[] = [],
 ): Promise<GitProcessResult> {
   const startedAt = Date.now();
   // The caller's byte bound is about the read's own answer; the listing has its own. The two share
@@ -851,11 +847,10 @@ async function runFilterNeutralized(
   if (!names.every((name) => FILTER_DRIVER_NAME_OVERRIDABLE.test(name)))
     return refusedOptionResult("filter", "config-override");
   if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
-  return await createGitProcessRunnerWithFixedArgs(buildEnv, [
+  return await createGitProcessRunnerWithFixedArgs(gitEnv, [
     ...LOCAL_READ_CONFIG_ARGS,
     ...lineEndings,
     ...filterNeutralizingArgs(names),
-    ...extraConfig,
   ])(args, read);
 }
 

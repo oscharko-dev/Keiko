@@ -200,6 +200,15 @@ describe("connected GitHub push preparation", () => {
   });
 });
 
+const REFUSAL_ERROR_KIND = {
+  "not-in-scope": "authority-denied",
+  "url-mismatch": "authority-denied",
+  "multiple-push-urls": "invalid-request",
+  "expected-mismatch": "authority-denied",
+  authority: "authority-denied",
+  aborted: "cancelled",
+} as const;
+
 describe("push destination classification and evidence", () => {
   const projectUrl = "https://github.com/team/project.git";
   const differentUrl = "https://github.com/team/different.git";
@@ -235,11 +244,55 @@ describe("push destination classification and evidence", () => {
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({
         correlationId: "fixture-push-refusal",
+        level: "warn",
+        errorKind: REFUSAL_ERROR_KIND[reason],
         extra: { bindingOutcome: reason },
       });
       expect(JSON.stringify(events)).not.toContain("github.com/team");
     },
   );
+
+  it.each([
+    ["a re-pointed remote", [differentUrl], "refused", "destination-changed"],
+    ["a second address", [projectUrl, differentUrl], "refused", "destination-changed"],
+    ["the reviewed address", [projectUrl], "connected", "connected"],
+  ] as const)(
+    "decides the push destination from the read it compares with the card: %s",
+    async (_case, pushUrls, kind, outcome) => {
+      const { deps, preparePushCredential } = fixture("https://github.com");
+      const activity = captureActivityLog();
+      vi.mocked(readGitPushRemoteUrls).mockResolvedValue(pushUrls);
+      vi.mocked(readGitRemoteUrl).mockResolvedValue(projectUrl);
+      const prepared = await createGitHubPushPreparation(
+        { ...deps, activityLog: activity.sink },
+        { workspace: WORKSPACE, correlationId: "fixture-reviewed", reviewedPushUrls: [projectUrl] },
+      )("origin", new AbortController().signal);
+      expect(prepared.kind).toBe(kind);
+      if (prepared.kind === "refused") expect(prepared.rejection).toBe("destination-changed");
+      expect(preparePushCredential).toHaveBeenCalledTimes(kind === "connected" ? 1 : 0);
+      expect(readGitPushRemoteUrls).toHaveBeenCalledTimes(1);
+      const events = activity.events.filter(({ op }) => op === "github.push.preflight");
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        correlationId: "fixture-reviewed",
+        ...(kind === "refused"
+          ? { level: "warn", errorKind: "target-mutated" }
+          : { level: "info" }),
+        extra: { bindingOutcome: outcome },
+      });
+    },
+  );
+
+  it("refuses a re-pointed generic remote before its addresses reach the push", async () => {
+    const { deps } = fixture("https://github.com");
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue(["https://git.example/team/other.git"]);
+    await expect(
+      createGitHubPushPreparation(deps, {
+        workspace: WORKSPACE,
+        reviewedPushUrls: ["https://git.example/team/project.git"],
+      })("origin", new AbortController().signal),
+    ).resolves.toEqual({ kind: "refused", rejection: "destination-changed" });
+  });
 
   it.each([
     ["https://github.com./team/project.git", "refused"],

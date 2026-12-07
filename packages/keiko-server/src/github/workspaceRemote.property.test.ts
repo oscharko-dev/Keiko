@@ -93,3 +93,33 @@ it("classifies DNS host aliases without widening verified repository identity", 
     },
   });
 });
+
+it("recognizes no host where Git and a URL parser would read different ones", async () => {
+  const name = "an ambiguous URL authority names no host";
+  let checked = 0;
+  await checkProperty({
+    name,
+    generate: (random) => ({
+      slug: repository(random),
+      login: `user${String(random.integer(1, 99))}`,
+    }),
+    property: ({ slug, login }) => {
+      // Positive control: one plain login before the host is read as Git reads it.
+      expect(classifyWorkspaceRemoteHost(`https://${login}@github.com/${slug}.git`)).toEqual({
+        kind: "host",
+        hostname: "github.com",
+      });
+      for (const remote of [
+        `https://evil.example\\@github.com/${slug}.git`,
+        `https://${login}@b\\@github.com/${slug}.git`,
+        `https://${login}@evil.example@github.com/${slug}.git`,
+        `https://github.com%2f@evil.example/${slug}.git`,
+        `https://github.com\\.evil.example/${slug}.git`,
+      ]) {
+        expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "unrecognized" });
+        checked++;
+      }
+    },
+  });
+  expect(checked).toBe(5 * propertySettings({ name }).runs);
+});

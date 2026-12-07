@@ -674,13 +674,19 @@ creation or switch, fetch, pull, push or initialization. The outcome is `complet
 `session-unavailable`. An `approval-refused` write says why: `declined`, `expired`, `revoked` or
 `authority-denied`. Every other closed cause is recorded too: plan, sync and initialization
 reasons such as `nothing-staged`, `changed-since-review` (also a push whose remote address changed
-while its card was open) or `dirty-worktree`, and a remote's push rejection (`fetch-first`,
+while its card was open, which the publish line records as `destination-changed`),
+`branch-created-switch-failed` (a branch was created but the switch to it did not complete) or
+`dirty-worktree`, and a remote's push rejection (`fetch-first`,
 `permission-denied`, `protected-ref`) in `reason`, and the Git Delivery kernel's policy block,
 preflight finding, execution error or lifecycle category, such as `protected-branch`,
 `no-changes-to-stage` or `precondition-failed`, in `kernelReason`. A protected branch, or a stage
 or unstage that selects nothing, is refused before anyone is asked: a named path that does not
 exist is `path-not-found`, and a selection only some of whose paths have something to stage or
-unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. A push whose
+unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. A commit, stage or
+unstage during a merge, cherry-pick or revert records `operation-in-progress` in `kernelReason`,
+and one beside unresolved conflicts `unresolved-conflicts`; a commit whose index holds a staged path
+Keiko may not show is `protected-paths-staged`, and one beside a path only marked with
+`git add -N` is `intent-to-add-staged`. A push whose
 destinations do not fit its card is refused as `destination-too-long`, and one whose address
 could read as another login as `destination-ambiguous`. A value outside these
 vocabularies is recorded as `other`. The line carries the elapsed milliseconds and the path count
@@ -693,11 +699,14 @@ Adding a repository from the Git window or from the Coding Workbench composer's
 Clone repository… and Open folder… entries reports `client.git-operation.attempted` and the
 settlement through the shared Add-repository dialog. A failed addition's `client.diagnostic`
 line carries the closed `gitClientOperationRefusal` the person read: `repository-url-invalid`,
-`repository-host-unverified`, `repository-access-refused`, `repository-unreachable`,
-`destination-exists`, `destination-invalid`, `destination-denied`, `folder-not-found`,
-`folder-not-a-directory`, `folder-invalid`, `folder-denied` or `other`. The server answers the
-clone refusals with their own codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`,
-`DESTINATION_EXISTS`, `DESTINATION_INVALID`, `DESTINATION_DENIED`). When the system folder chooser
+`repository-host-unverified`, `repository-host-key-untrusted`, `repository-access-refused`,
+`repository-unreachable`, `repository-clone-failed`, `destination-exists`, `destination-invalid`,
+`destination-denied`, `folder-not-found`, `folder-not-a-directory`, `folder-invalid`,
+`folder-denied`, `git-unavailable` or `other`. The server answers the clone refusals with their own
+codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS`,
+`DESTINATION_INVALID`, `DESTINATION_DENIED`); the contract's code tables map every code the clone
+and open routes answer to one of these classes, and only a cancelled clone, which no person reads,
+stays `other`. When the system folder chooser
 hands over a folder Keiko may not use, the native dialog route answers `NATIVE_DIALOG_SELECTION_DENIED`
 and the composer records the same attempted and failed `repository-register` pair with
 `folder-denied`, although no registration request was sent. The address, the paths and the
@@ -723,7 +732,7 @@ requires recovery before further delivery. Branch cleanup only runs after a conf
 
 ## Delivery from an existing branch
 
-`github.push.preflight` records a closed binding outcome under the Git Delivery correlation id before any credential can be redeemed. The outcome distinguishes ordinary remotes, a verified connection, missing or ambiguous Pods, a repository outside the Pod, mismatched push and fetch URLs, multiple destinations, unavailable metadata, and revoked or cancelled authority. The line contains no URLs, repository identifiers, or credential data.
+`github.push.preflight` records a closed binding outcome under the Git Delivery correlation id before any credential can be redeemed. The outcome distinguishes ordinary remotes, a verified connection, missing or ambiguous Pods, a repository outside the Pod, mismatched push and fetch URLs, multiple destinations, push addresses that differ from the ones a Chat push card showed (`destination-changed`), unavailable metadata, and revoked or cancelled authority. The line contains no URLs, repository identifiers, or credential data.
 
 `github.sync.preflight` records the correlated binding outcome for a GitHub fetch or pull. An
 unbound anonymous fetch can succeed for a public repository. If it is refused for authentication,
@@ -733,14 +742,25 @@ shallow checkout, promisor configuration, nested alternates, missing tracking ti
 metadata. The record contains no remote, repository identity or credential data.
 
 `github.fetch.stage-failed` records a closed refusal or failure stage for a connected fetch or
-pull. A cleanup failure after import retains the native operation's result. The record contains
-no ref names, filesystem paths, remote identifiers or credential data.
+pull. A scratch directory that cannot be made (`scratch-unavailable`) or a credential channel that
+cannot attach (`transport-unavailable`) ends the fetch as a classified failure, and a stage a throw
+ended also carries the error's `failureKind`, `frames` and `causeChain`, never its message. A
+cleanup failure after import retains the native operation's result. The record contains no ref
+names, filesystem paths, remote identifiers or credential data.
 
 `github.observation.refused` records the closed observation kind and the refusal reason for a
 missing connection or binding, a changed authority or repository identity, an invalid request,
-a required workflow outside the current Pod, a GraphQL error, or a provider rate limit. A
-rate-limited readiness snapshot can carry a bounded retry duration. Raw response data and
-provider headers stay out of the Activity Log and snapshot.
+a required workflow outside the current Pod, a GraphQL error, a provider rate limit, or a read
+that ran out of time (`timed-out`) or was stopped (`cancelled`), which never reads as a changed
+authority. A rate-limited readiness snapshot can carry a bounded retry duration, taken from GitHub's
+`Retry-After` or, for a primary limit, its reset time. Raw response data and provider headers stay
+out of the Activity Log and snapshot.
+
+`github.merge.dispatch-refused` records why a merge was not sent after the pre-dispatch pull request
+read: `head-moved`, `base-moved`, `already-merged`, `closed`, `draft`, `authority-changed` or
+`verification-unavailable` with the read's closed status class (`4xx`, `5xx`, `transport`,
+`truncated`). It carries the Git Delivery correlation id and `errorKind`, never a repository,
+branch or commit.
 
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
 

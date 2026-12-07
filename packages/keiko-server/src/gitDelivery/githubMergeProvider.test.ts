@@ -9,6 +9,11 @@ import {
   createGitHubMergeAdapter,
   readGitRemoteUrl,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createGitHubMergeProvider } from "./githubMergeProvider.js";
 import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
@@ -72,6 +77,7 @@ function fixture(
   readonly request: ReturnType<typeof vi.fn<Connections["request"]>>;
   readonly write: ReturnType<typeof vi.fn<NonNullable<Connections["write"]>>>;
   readonly spawn: ReturnType<typeof vi.fn<() => never>>;
+  readonly log: ReturnType<typeof captureActivityLog>;
 } {
   const endpoints = githubConnectionEndpoints(WEB_URL);
   if (endpoints === undefined) throw new Error("Invalid fixture instance");
@@ -80,9 +86,11 @@ function fixture(
   const spawn = vi.fn<() => never>(() => {
     throw new Error("Unexpected GitHub process");
   });
+  const log = captureActivityLog();
   const provider = createGitHubMergeProvider(
     {
       serverPrincipal: () => "local-principal",
+      activityLog: log.sink,
       githubConnections: { request, write },
       githubPods: {
         list: () => [POD],
@@ -101,7 +109,7 @@ function fixture(
   );
   const options = { provider, spawn, signal };
   const adapter = createGitHubMergeAdapter(options);
-  return { adapter, spawn, request, write };
+  return { adapter, spawn, request, write, log };
 }
 
 function mergeAck(): GitHubHttpReadResult {
@@ -235,9 +243,55 @@ describe("workspace GitHub merge connector", () => {
     write.mockResolvedValue(mergeAck());
     await expect(adapter.readMergeReadiness(READY)).resolves.toMatchObject({ headRefHash: HEAD });
     changed = true;
-    await adapter.mergePullRequest(COMMAND);
+    await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+      outcome: "failed",
+      rejectionReason: "head-modified",
+    });
     expect(write).not.toHaveBeenCalled();
   });
+
+  const openPull = pull(false) as Record<string, unknown>;
+  it.each([
+    [
+      "moved head",
+      { ...openPull, head: { ref: BRANCH, sha: "cd".repeat(20) } },
+      200,
+      "head-moved",
+      "head-modified",
+    ],
+    [
+      "moved base",
+      { ...openPull, base: { ref: "another", repo: { id: REPO.id } } },
+      200,
+      "base-moved",
+      "head-modified",
+    ],
+    ["merged pull", pull(true), 200, "already-merged", "already-merged"],
+    ["closed pull", { ...openPull, state: "closed" }, 200, "closed", "not-mergeable"],
+    ["draft pull", { ...openPull, draft: true }, 200, "draft", "not-mergeable"],
+    ["revoked token", {}, 401, "verification-unavailable", "permission-denied"],
+    ["missing pull", {}, 404, "verification-unavailable", "not-found"],
+    ["rate limit", {}, 429, "verification-unavailable", "rate-limited"],
+    ["provider outage", {}, 502, "verification-unavailable", "provider-unavailable"],
+  ] as const)(
+    "refuses to dispatch after a %s and names why",
+    async (_, current, status, reason, rejectionReason) => {
+      const { adapter, request, write, log } = fixture();
+      request.mockResolvedValueOnce(response(current, status));
+      await expect(adapter.mergePullRequest(COMMAND)).resolves.toMatchObject({
+        outcome: "failed",
+        rejectionReason,
+      });
+      expect(write).not.toHaveBeenCalled();
+      const [event] = log.withOp("github.merge.dispatch-refused");
+      const fields = expectActivityLogProof(
+        "github.merge.dispatch-refused.body-free",
+        formatActivityLogProofLine(event ?? {}),
+      );
+      expect(fields).toMatchObject({ reason });
+      expect(JSON.stringify(event)).not.toContain(BRANCH);
+    },
+  );
 
   it("writes the exact head, reads back the merge and verifies the branch before deleting it", async () => {
     const { adapter, request, write, spawn } = fixture();

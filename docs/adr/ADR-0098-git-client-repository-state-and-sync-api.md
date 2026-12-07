@@ -200,15 +200,28 @@ then, shown as host and path without user name, password, query or fragment, and
 host in its ASCII form. It reads an address as Git does (a backslash is not a slash, and a tab or a
 zero-width mark is not dropped, and in the scp form `user@host:path` the host ends at the first
 colon and follows the last "@", as ssh reads it), and a character that would hide or reorder text,
-such as a bidirectional override, shows as a replacement mark. A push whose destinations do not fit
+such as a bidirectional override, a zero-width mark or a space other than the ASCII one, shows as a
+replacement mark. The listed paths follow the same rule, and so does the commit message, whose line
+breaks, tabs and the spaces of its language stay text; the commit itself takes the message exactly
+as written. A push whose destinations do not fit
 the card is refused as `destination-too-long`, and one whose scp path carries an "@" of its own,
 which would read as another login, as `destination-ambiguous`, so nobody approves an address they
-could not read; a remote re-pointed while the card is open refuses the push as
-`changed-since-review`. A write that
+could not read. The push compares the reviewed addresses in the same read that decides where Git
+pushes (the push preparation's read of the remote's push URLs, whose result is pinned for the
+transport), so a remote re-pointed while the card is open, or before dispatch, is never pushed to;
+the publish gateway records it as the closed rejection `destination-changed`, and Chat reports it
+as `changed-since-review`. A branch creation whose switch then fails reports
+`branch-created-switch-failed`, so the model and the person know the branch exists. A write that
 cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a
 stage or unstage whose paths have nothing to change or do not exist (a selection only partly
 stageable is refused whole, with its own reason), a detached or unborn HEAD, an existing branch
-name or an already initialized folder. A completed stage, unstage or commit tells the model which
+name or an already initialized folder. A commit, stage or unstage is also refused during a merge,
+cherry-pick or revert (`operation-in-progress`) and beside unresolved conflicts
+(`unresolved-conflicts`), because such an index has no single tree a card could bind. A commit
+whose index holds a staged path Keiko may not show, such as `.env` added with `git add -f`
+outside Keiko, is refused as `protected-paths-staged` instead of being reviewed with a partial
+list, and one beside a path only marked with `git add -N`, which `write-tree` leaves out, as
+`intent-to-add-staged`. A completed stage, unstage or commit tells the model which
 files it took, as many as one tool result holds next to the full count, so the next step rests
 on what Git did rather than on a count. A separate native read can verify every result without trusting Chat's account of it.
 A connected-folder turn scopes the grounded rule "cite every repository claim with a file
@@ -320,13 +333,23 @@ network sync use different credential environments:
   The private fetch follows the checkout's configured source refspecs and tag behavior. It uses
   existing tracking tips and the checkout's read-only object store to negotiate a smaller transfer
   for a complete checkout. Shallow checkouts, partial clones and checkouts with their own alternates
-  fetch into the private store independently of the local objects.
+  fetch into the private store independently of the local objects, so they transfer the full
+  history within the sync's time limit. The native fetch and push run with Keiko's isolated Git
+  configuration: the person's proxy and certificate settings (`http.proxy`, `http.sslCAInfo`) do
+  not apply to them, like the connection's own requests.
   The private object directory lives under the installation's state. Startup reclaims fetch
   directories older than 24 hours, and completion removes the current directory.
   A second native invocation imports the refs from that repository over the local file transport,
   with account helpers disabled, and performs the existing fast-forward-only pull when requested.
-  The pull uses the same validated effective line-ending settings as local Git reads. It keeps
-  executable checkout filters isolated from the import.
+  The import runs with the person's own Git configuration, without the system file and without
+  any credential helper, like their ordinary pull, so line endings and checkout filters convert
+  the files the same way (ADR-0128). Configuration that runs a command therefore still runs in the
+  import: global and repository-local filter drivers (`clean`, `smudge`, `process`) and a global
+  `uploadpack.packObjectsHook` for the local transfer. Hooks, `core.fsmonitor`, `core.sshCommand`,
+  `credential.helper` and aliases stay inert, and the fast-forward-only pull opens no editor and
+  runs no external diff. The connection transfers Git objects only: Git LFS objects are not
+  downloaded over it, so checking out LFS-tracked changes depends on objects already in the local
+  LFS store.
   The import rechecks authority, remote continuity, refspec and tag settings and, for pull, the
   branch and upstream. Git validates native branch refs before they enter the isolated fetch
   configuration. If removing the temporary object directory fails after the operation settles,
@@ -412,8 +435,13 @@ other git-delivery groups, with a comment citing #1573.
 
 ### D7 — Routes remain unchanged; the sync outcome extension is additive
 
-No route is added or re-shaped. `/api/projects`, `/api/repositories/clone`,
-`/api/git/status|diff|branches`, and the `gitDelivery/*` endpoint envelopes remain unchanged.
+No route is added or re-shaped. `/api/projects`, `/api/git/status|diff|branches`, and the
+`gitDelivery/*` endpoint envelopes remain unchanged. `/api/repositories/clone` keeps its success
+envelope; since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID` 400,
+`REPOSITORY_HOST_UNVERIFIED` 403, `DESTINATION_EXISTS` 409, `DESTINATION_INVALID` 400,
+`DESTINATION_DENIED` 403) instead of a shared invalid-request or denied code, and the native folder
+dialog answers a folder Keiko may not use with `NATIVE_DIALOG_SELECTION_DENIED` (422) without
+echoing the path.
 `GitSyncOutcome` gains the additive `authority-denied` member so the sibling sync ledger can record
 a mid-flight continuity refusal without misclassifying it as `git-error`. `GitDeliveryActionKind`,
 the governed policy packs, the mutation kernel, and `mutationEvidenceLedger.ts` remain untouched;

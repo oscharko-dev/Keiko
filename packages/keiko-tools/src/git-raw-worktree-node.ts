@@ -83,12 +83,17 @@ interface GitRawChangesBody {
   /**
    * Paths the workspace deny list keeps outside Keiko's governed content surface (`.idea/**`,
    * `.env`, `.keiko/**`, ...): never read, never listed in `changes`, counted here. Keiko's edit and
-   * staging lanes refuse the same paths, so nothing Keiko commits can hide behind this count, and
-   * the staged tree digest still binds the exact index they may sit in. Before 2026-09-10 one such
+   * staging lanes refuse the same paths, and the staged tree digest still binds the exact index they
+   * may sit in; one staged outside Keiko is also counted in `deniedStagedPathCount`. Before 2026-09-10 one such
    * path marked the whole snapshot truncated: a repository that tracked its IDE metadata
    * (`.idea/.gitignore`, run 6 of the Workbench engagement) could never be verified or committed.
    */
   readonly deniedPathCount: number;
+  /**
+   * Of those, the paths whose index entry differs from HEAD (`git add -f .env` outside Keiko): a
+   * commit takes them although no list of changes names them.
+   */
+  readonly deniedStagedPathCount: number;
   /**
    * Regular files above the inline bound that were never read whole, and the bytes of those that
    * were streamed to be compared (body-free evidence for the Activity Log; no size fails a read).
@@ -317,8 +322,15 @@ interface ScanInputs {
 interface PathTally {
   total: number;
   deniedPathCount: number;
+  deniedStagedPathCount: number;
   truncated: boolean;
   stopped: boolean;
+}
+// A denied path is counted, never listed; one whose index entry differs from HEAD is also staged.
+function countDenied(scan: ScanInputs, path: string, tally: PathTally): void {
+  tally.deniedPathCount += 1;
+  if (indexStatus(scan.head.get(path), scan.index.get(path)) !== " ")
+    tally.deniedStagedPathCount += 1;
 }
 async function scanOnePath(
   scan: ScanInputs,
@@ -335,7 +347,7 @@ async function scanOnePath(
     return;
   }
   if (isDenied(path)) {
-    tally.deniedPathCount += 1;
+    countDenied(scan, path, tally);
     return;
   }
   if (tally.total >= MAX_CONTENT_BYTES) {
@@ -356,7 +368,12 @@ async function scanPaths(
 ): Promise<
   Pick<
     GitRawChanges,
-    "changes" | "truncated" | "deniedPathCount" | "largeFileCount" | "streamedBytes"
+    | "changes"
+    | "truncated"
+    | "deniedPathCount"
+    | "deniedStagedPathCount"
+    | "largeFileCount"
+    | "streamedBytes"
   >
 > {
   const changes: GitChangedFile[] = [];
@@ -364,6 +381,7 @@ async function scanPaths(
   const tally: PathTally = {
     total: 0,
     deniedPathCount: 0,
+    deniedStagedPathCount: 0,
     truncated: paths.length > MAX_INSPECTED_PATHS,
     stopped: false,
   };
@@ -375,6 +393,7 @@ async function scanPaths(
     changes: await settleConvertedFiles(scan, changes, pending),
     truncated: tally.truncated,
     deniedPathCount: tally.deniedPathCount,
+    deniedStagedPathCount: tally.deniedStagedPathCount,
     largeFileCount: scan.large.count,
     streamedBytes: scan.large.bytes,
   };

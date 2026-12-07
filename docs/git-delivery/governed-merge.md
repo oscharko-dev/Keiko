@@ -57,6 +57,20 @@ to the observed head commit. A separate pull request read confirms that GitHub m
 approved head into the approved base. Optional branch cleanup reuses the connector's branch
 deletion guards and requires a fresh read of branch identity and impact.
 
+Right before the merge write, a pull request read verifies that the pull is still open, not a draft,
+not merged, on the approved base and at the approved head. A failed check dispatches nothing and
+names its reason in `github.merge.dispatch-refused`: `head-moved` or `base-moved` (classified as
+`head-modified`), `already-merged`, `closed` or `draft` (`not-mergeable`), or
+`verification-unavailable` with the read's status class, so a revoked token reads as
+`permission-denied`, a missing pull as `not-found` and a rate limit as `rate-limited` rather than as
+an outage.
+
+A merge GitHub may have performed without Keiko being able to confirm it is reported as `partial`
+with `mergeConfirmation`: `unconfirmed` when GitHub acknowledged the merge but the separate read
+could not confirm the approved head in the approved base, and `unknown` when the write's answer was
+lost, for example to a timeout. Neither case deletes the branch, and neither is retried
+automatically: the person checks the pull request before acting again.
+
 The GitHub connector owns credential custody and emits body-free operation outcomes. Missing
 connector authority makes the operation unavailable. Native Git still reads local checkout facts.
 
@@ -100,7 +114,7 @@ preview; it never defaults to a hard-coded strategy.
 `GitMergeRejectionReason` is a closed union: `not-mergeable`, `checks-failing`, `approvals-missing`,
 `conflict`, `head-modified`, `strategy-unavailable`, `branch-protection`, `already-merged`, `not-found`,
 `permission-denied`, `rate-limited`, `provider-unavailable`, `unknown`. The Node executor classifies a
-non-OK merge status via `classifyGitMergeRejection`, an ordered phrase table over the redacted gh output;
+non-OK merge status via `classifyGitMergeRejection`, an ordered phrase table over the redacted provider output;
 the ordering is load-bearing (rate-limit before permission-denied; head-modified before not-mergeable).
 Exhaustive `GIT_MERGE_REJECTION_ERROR_CODE` and `GIT_MERGE_REJECTION_DISPOSITION` tables map each reason
 to a reused `GitDeliveryExecutionErrorCode` (recorded in evidence) and a reused
@@ -164,7 +178,7 @@ not modified (ADR-0051 gate); all styling uses inline CSS custom properties.
   dispatch, independent readback and the branch-deletion guards.
 - server: `gitDelivery/mergeRoutes.test.ts` (route / CSRF guards, policy / approval / readiness
   blocking, content-free evidence append, rejection → recovery projection — all with a fake adapter, no
-  `gh`, no network).
+  network).
 - ui: `GovernedMergeCard.test.tsx` + `.a11y.test.tsx` (eligible-strategy seeding, dispatch payloads,
   blocker panel, outcome banner, readable API failure alert, WCAG 2.2 AA).
 - browser evidence (non-gating, coordinator): `tests/e2e/config/playwright.issue-478-merge-governance.config.ts` +

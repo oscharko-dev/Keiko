@@ -489,6 +489,7 @@
   "github.issue": "bff",
   "github.mark-ready": "bff",
   "github.merge-pull-request": "bff",
+  "github.merge.dispatch-refused": "editor-delivery",
   "github.observation.refused": "editor-delivery",
   "github.operation.read": "bff",
   "github.pod.activity": "bff",

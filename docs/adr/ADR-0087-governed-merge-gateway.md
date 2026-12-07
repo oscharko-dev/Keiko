@@ -22,6 +22,11 @@ Seven forces constrain the design:
 
 **Force 1 — Separate merge authority, not a PR-gateway or publish-gateway extension.** The ADR-0086 PR gateway shells `gh api` against the PR create / update / draft-toggle endpoints; its allowlist explicitly excludes merge and delete. The ADR-0085 publish gateway shells `git push`. A merge operation shells a different `gh api` REST call (`PUT /repos/{owner}/{repo}/pulls/{number}/merge`) with a different failure taxonomy (405 not-mergeable, 409 head-modified, 422 required-status-checks). Merging this into either gateway would erode their narrow-port and one-purpose-allowlist invariants. The merge gateway is a third parallel execution authority with its own narrow port, its own dedicated allowlist, and its own GitHub-error classifier.
 
+*Amended by #4614 (Release 2):* the merge and its readiness reads use the configured GitHub
+connection instead of `gh api` (see D2 below); the separate merge authority, its narrow port and
+its classifier are unchanged. The rejected alternatives below record the reasoning of the original
+decision.
+
 **Force 2 — Readiness must be evaluated and visible before execution, not discovered by attempting the merge.** AC1 requires that merge cannot execute until required policy, approval, and readiness conditions are satisfied *and visible to the user*. The authoritative source of readiness (which checks are required, which are passing, how many approvals are present, whether the base advanced, whether a merge queue is active) is the provider, not the local worktree. The gateway therefore reads a content-free merge-readiness snapshot from the provider *before* the merge call, derives a structured blocker list the user can see, and refuses to call the merge endpoint when a blocking blocker is present — in addition to the provider's own server-side enforcement, which remains the ultimate authority.
 
 **Force 3 — Allowed merge strategy is data, not a UI default.** AC2 requires the permitted merge strategy to be derived from repo policy and provider capability, never an implicit UI default. The contract layer derives the eligible strategy set as the intersection of the strategies the deployment policy permits and the strategies the provider repository allows, and a requested strategy outside that set is a structured block (`strategy-unavailable`), never a silent substitution.

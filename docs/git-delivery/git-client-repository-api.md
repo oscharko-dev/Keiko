@@ -287,9 +287,12 @@ a run no earlier cause explains.
 - **Project authorization.** Sync routes resolve `projectId` (the workspace root path) through
   `resolveProjectWorkspace`; an unregistered path is rejected with 404, so a fetch or pull runs only
   inside a known project's worktree.
-- **No route surface changed.** `/api/git/status|diff|branches`, `/api/projects`,
-  `/api/repositories/clone`, and every `gitDelivery/*` endpoint envelope remain unchanged. The
-  `authority-denied` sync outcome is additive and no schema version is bumped.
+- **No route surface changed.** `/api/git/status|diff|branches`, `/api/projects` and every
+  `gitDelivery/*` endpoint envelope remain unchanged. `/api/repositories/clone` keeps its success
+  envelope, and since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID`,
+  `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS` (409), `DESTINATION_INVALID`,
+  `DESTINATION_DENIED`). The `authority-denied` sync outcome is additive and no schema version is
+  bumped.
 
 ## 5. Named limitations
 

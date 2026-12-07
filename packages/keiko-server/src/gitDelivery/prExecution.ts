@@ -3,10 +3,10 @@
 // The PR preview + execute routes share ONE path: resolve and authorize the project workspace, build a
 // TRUSTWORTHY snapshot from the live worktree, drive the #477 PR gateway `runGitPullRequest` (the
 // SEPARATE PR-orchestration authority — preflight + policy + approval gates, executing through a narrow
-// `gh api` adapter with a dedicated PR-only allowlist), and append a content-free evidence record
+// adapter over the typed GitHub pull-request provider), and append a content-free evidence record
 // through the #474 ledger for EVERY terminal outcome (allowed and blocked alike — AC5). No second
 // orchestrator, no generic shell, no widening of the local mutation or read-only inspection allowlists.
-// The Node `gh api` effect is injected via seams so route tests run deterministically against a fake.
+// The GitHub provider effect is injected via seams so route tests run deterministically against a fake.
 
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {

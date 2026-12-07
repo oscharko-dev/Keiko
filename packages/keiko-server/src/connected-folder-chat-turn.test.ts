@@ -1201,6 +1201,26 @@ describe("grounded guidance of a folder tool turn", () => {
 const MODES = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
 const execFileAsync = promisify(execFile);
 
+/** A merge that stopped on a conflict in docs/plan.md, leaving an unmerged index. */
+function conflictedMerge(root: string): void {
+  git(root, ["checkout", "--quiet", "-b", "side"]);
+  writeFileSync(join(root, "docs/plan.md"), "# Plan\n\nSide\n");
+  git(root, ["commit", "--quiet", "-am", "Side"]);
+  git(root, ["checkout", "--quiet", "-"]);
+  writeFileSync(join(root, "docs/plan.md"), "# Plan\n\nMain\n");
+  git(root, ["commit", "--quiet", "-am", "Main"]);
+  expect(() => git(root, ["merge", "--quiet", "side"])).toThrow();
+}
+
+/** Unresolved conflicts without a merge in progress, as a conflicting `git stash apply` leaves them. */
+function conflictedStash(root: string): void {
+  writeFileSync(join(root, "docs/plan.md"), "# Plan\n\nStash\n");
+  git(root, ["stash", "push", "--quiet"]);
+  writeFileSync(join(root, "docs/plan.md"), "# Plan\n\nMain\n");
+  git(root, ["commit", "--quiet", "-am", "Main"]);
+  expect(() => git(root, ["stash", "apply", "--quiet"])).toThrow();
+}
+
 function git(root: string, args: readonly string[]): string {
   return execFileSync("git", args, { cwd: root, env: gitEnv(), encoding: "utf8" }).trim();
 }
@@ -1385,6 +1405,21 @@ describe("Git writes in a repository-bound Chat", () => {
       expect(JSON.stringify(lastWrite())).not.toContain(message);
     },
   );
+
+  it("marks what would hide or reorder a staged name or the message on its card", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const hidden = "docs/plan\u202Edm.txt";
+    writeFileSync(join(f.root, hidden), "Start ist im April.\n");
+    git(f.root, ["add", "--", hidden]);
+    const message = "Move the start\u200B to April\n\n\tz.\u00A0B. im April";
+    const pending = await writeTurn(f, { operation: "git.commit", message });
+    expect(pending?.gitWrite).toMatchObject({
+      paths: ["docs/plan\uFFFDdm.txt"],
+      message: "Move the start\uFFFD to April\n\n\tz.\u00A0B. im April",
+    });
+    expect(git(f.root, ["log", "-1", "--format=%B"])).toBe(message);
+    expect(lastWrite()).toMatchObject({ operation: "git.commit", outcome: "completed" });
+  });
 
   it("leaves HEAD and the index unchanged when the person rejects a commit", async () => {
     const f = repositoryFixture("autonomous-delivery");
@@ -1593,6 +1628,95 @@ describe("Chat Git write refusals and drift", () => {
     expect(await writeTurn(f, { operation: "git.commit", message })).toBeUndefined();
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason });
+  });
+
+  // A file Keiko may not show, staged outside Keiko (`git add -f .env`), would ride along in a commit
+  // whose card never listed it: the commit is refused instead of reviewed with a partial list.
+  it("refuses a commit that would take a staged file its card cannot show", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nApril\n");
+    writeFileSync(join(f.root, ".env"), "TOKEN=fixture\n");
+    git(f.root, ["add", "-f", "--", "docs/plan.md", ".env"]);
+    const before = git(f.root, ["rev-parse", "HEAD"]);
+    expect(
+      await writeTurn(f, { operation: "git.commit", message: "Plan" }, "approve"),
+    ).toBeUndefined();
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "protected-paths-staged" });
+  });
+
+  it("commits beside a tracked file it may not show that nobody staged", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    writeFileSync(join(f.root, ".env"), "TOKEN=fixture\n");
+    git(f.root, ["add", "-f", "--", ".env"]);
+    git(f.root, ["commit", "--quiet", "-m", "Track env"]);
+    writeFileSync(join(f.root, ".env"), "TOKEN=changed\n");
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nApril\n");
+    git(f.root, ["add", "--", "docs/plan.md"]);
+    const commit = await writeTurn(f, { operation: "git.commit", message: "Plan" }, "reject");
+    expect(commit?.gitWrite).toMatchObject({ paths: ["docs/plan.md"], pathCount: 1 });
+  });
+
+  const commitPlan = { operation: "git.commit", message: "Plan" } as const;
+  const stageAll = { operation: "git.stage", all: true } as const;
+  const indexStates = {
+    detached: (root: string): void => {
+      git(root, ["checkout", "--quiet", "--detach"]);
+    },
+    merge: conflictedMerge,
+    stash: conflictedStash,
+  } as const;
+  // `git add -N` records a path without content: `write-tree` leaves it out, so a card that listed
+  // it would describe a commit Git does not make.
+  it.each([
+    ["beside a staged file", true, { reason: "intent-to-add-staged" }],
+    ["alone", false, { reason: "nothing-staged" }],
+  ] as const)(
+    "refuses a commit with a file only marked to be added %s",
+    async (_, other, refusal) => {
+      const f = repositoryFixture("autonomous-delivery");
+      writeFileSync(join(f.root, "docs/new.md"), "# New\n");
+      git(f.root, ["add", "-N", "--", "docs/new.md"]);
+      if (other) {
+        writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nApril\n");
+        git(f.root, ["add", "--", "docs/plan.md"]);
+      }
+      const before = git(f.root, ["rev-parse", "HEAD"]);
+      expect(await writeTurn(f, commitPlan, "approve")).toBeUndefined();
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
+      expect(lastWrite()).toMatchObject({ outcome: "blocked", ...refusal });
+    },
+  );
+
+  it.each([
+    ["commit on a detached HEAD", commitPlan, "detached", { reason: "detached-head" }],
+    ["stage on a detached HEAD", stageAll, "detached", { reason: "detached-head" }],
+    [
+      "commit during a conflicted merge",
+      commitPlan,
+      "merge",
+      { kernelReason: "operation-in-progress" },
+    ],
+    [
+      "stage during a conflicted merge",
+      stageAll,
+      "merge",
+      { kernelReason: "operation-in-progress" },
+    ],
+    [
+      "commit beside conflicts a stash left",
+      commitPlan,
+      "stash",
+      { reason: "unresolved-conflicts" },
+    ],
+    ["stage beside conflicts a stash left", stageAll, "stash", { reason: "unresolved-conflicts" }],
+  ] as const)("refuses to %s before anyone is asked", async (_label, args, state, refusal) => {
+    const f = repositoryFixture("autonomous-delivery");
+    indexStates[state](f.root);
+    const before = git(f.root, ["rev-parse", "HEAD"]);
+    expect(await writeTurn(f, args, "approve")).toBeUndefined();
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", ...refusal });
   });
 
   // Replacement pin for the retired stage-instruction gate: the turn below never asks for Git, yet
@@ -1807,6 +1931,6 @@ describe("Chat Git write refusals and drift", () => {
     expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("topic/plan");
     expect(git(f.root, ["rev-parse", "feature/locked"])).toBe(head);
     expect(lastWrite()?.outcome).not.toBe("completed");
-    expect(lastReason()).toBe("precondition-failed");
+    expect(lastReason()).toBe("branch-created-switch-failed");
   });
 });

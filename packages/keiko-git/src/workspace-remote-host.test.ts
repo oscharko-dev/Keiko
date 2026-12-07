@@ -14,6 +14,8 @@ describe("classifyWorkspaceRemoteHost", () => {
     ["git@github.com:team/report.git", "github.com"],
     ["github.com:team/report.git", "github.com"],
     ["git@[::1]:team/report.git", "[::1]"],
+    ["https://git@github.com/team/report.git", "github.com"],
+    ["https://github.com/team/report\\x.git", "github.com"],
   ])("reads %s as the host %s", (remote, hostname) => {
     expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "host", hostname });
   });
@@ -42,6 +44,13 @@ describe("classifyWorkspaceRemoteHost", () => {
     ],
     ["a bracketed host that is not an IPv6 address", "git@[git.example.invalid]:report.git"],
     ["a path with a colon after its first slash", "/srv/git:report.git"],
+    // A URL parser reads a backslash as a slash and stops the host before it; Git and curl do not,
+    // and a second "@" or an escaped character reads differently in Git's credential lookup.
+    ["a backslash before the login's end", "https://evil.example\\@github.com/o/r"],
+    ["a backslash and a second login", "https://a@b\\@github.com/o/r"],
+    ["a second login", "https://a@b@github.com/o/r"],
+    ["an escaped slash in the login", "https://github.com%2f@evil.example/o/r"],
+    ["a backslash inside the host", "https://github.com\\.evil.example/o/r"],
   ])("does not recognize %s", (_case, remote) => {
     expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "unrecognized" });
   });

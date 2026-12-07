@@ -3,6 +3,7 @@ import {
   readGitRawChangesAtHead,
   readGitStageCandidate,
   readGitStageSupport,
+  readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { GitStageCommand, GitUnstageCommand } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
@@ -54,6 +55,24 @@ async function candidateDigest(
 export interface ChatGitCommitIndex {
   readonly verified: NonNullable<GitStageCommand["verified"]>;
   readonly staged: readonly string[];
+  /** Staged paths Keiko may not show (`git add -f .env` outside Keiko); the commit takes them too. */
+  readonly hiddenStagedCount: number;
+  /** Paths only marked with `git add -N`: listed in the index, but no commit takes them. */
+  readonly intentToAddCount: number;
+}
+
+// `git add -N` leaves an index entry without content that `write-tree` omits, and Git's own staged
+// diff omits it too: an added path that diff does not name is no change a commit takes. The extra
+// read runs only when something was added.
+async function intentToAddCount(
+  options: Pick<ChatGitStageOptions, "context" | "execution">,
+  added: readonly string[],
+): Promise<number> {
+  if (added.length === 0) return 0;
+  const staged = new Set(
+    await readStagedPaths(runtimeGitReadDeps(options.context, options.execution)),
+  );
+  return added.filter((path) => !staged.has(path)).length;
 }
 
 /** What a commit would take from the index now, bound to the exact HEAD, branch and index. */
@@ -65,8 +84,14 @@ export async function readChatGitCommitIndex(
   logDeniedPathExclusion(execution, context.correlationId, raw.deniedPathCount);
   logLargeFilesStreamed(execution, context.correlationId, "status", raw);
   if (raw.truncated || !isSafeGitRefName(raw.branch)) return undefined;
-  const staged = raw.changes.filter((change) => change.staged).map(({ path }) => path);
-  return { verified: verifiedIndexPrecondition(raw), staged };
+  const changes = raw.changes.filter((change) => change.staged);
+  const added = changes.filter((change) => change.indexStatus === "A").map(({ path }) => path);
+  return {
+    verified: verifiedIndexPrecondition(raw),
+    staged: changes.map(({ path }) => path),
+    hiddenStagedCount: raw.deniedStagedPathCount,
+    intentToAddCount: await intentToAddCount(options, added),
+  };
 }
 
 /**

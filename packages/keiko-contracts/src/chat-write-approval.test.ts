@@ -357,6 +357,13 @@ describe("repository-bound Chat Git write approval", () => {
       revision: "b".repeat(40),
     },
     { operation: "git.init", branch: "main" },
+    {
+      operation: "git.commit",
+      paths: ["docs/a\uFFFDb.md"],
+      pathCount: 1,
+      branch: "topic/plan",
+      message: "Plan\tz.\u00A0B. 会議\u3000Juni\n\nWhy.",
+    },
   ])("accepts the exact preview of $operation", (gitWrite) => {
     const value = gitWriteApproval(gitWrite);
     expect(validateChatToolWriteApprovalView(value)).toEqual({ ok: true, value });
@@ -407,6 +414,30 @@ describe("repository-bound Chat Git write approval", () => {
     ["a destination with a line separator", { operation: "git.push", destination: "a\u2028b" }],
     ["a destination with a lone surrogate", { operation: "git.push", destination: "a\uD800" }],
     ["an oversized destination", { operation: "git.push", destination: "x".repeat(513) }],
+    [
+      "a destination with a space that imitates another",
+      { operation: "git.push", destination: "github.com\u00A0/r.git" },
+    ],
+    [
+      "a commit path with a bidirectional override",
+      { operation: "git.commit", message: "m", paths: ["a\u202Eb.md"], pathCount: 1 },
+    ],
+    [
+      "a staged path with a space that imitates another",
+      { operation: "git.stage", paths: ["a\u2007b.md"], pathCount: 1 },
+    ],
+    [
+      "a commit message with a bidirectional override",
+      { operation: "git.commit", message: "Fix \u202Etxt.exe", paths: ["a"], pathCount: 1 },
+    ],
+    [
+      "a commit message with a zero-width space",
+      { operation: "git.commit", message: "Fix\u200B", paths: ["a"], pathCount: 1 },
+    ],
+    [
+      "a commit message with a carriage return",
+      { operation: "git.commit", message: "Fix\rDone", paths: ["a"], pathCount: 1 },
+    ],
     ["an unknown key", { operation: "git.init", force: true }],
   ])("refuses %s", (_label, gitWrite) => {
     expect(validateChatToolWriteApprovalView(gitWriteApproval(gitWrite)).ok).toBe(false);

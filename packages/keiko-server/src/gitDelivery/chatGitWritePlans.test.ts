@@ -34,6 +34,9 @@ describe("pushDestinationText", () => {
     ["https://git\u202Eexample.invalid/r.git", "git\uFFFDexample.invalid/r.git"],
     ["git@exa\u200Bmple.invalid:r.git", "exa\uFFFDmple.invalid:r.git"],
     ["/srv/git/a\u2028b.git", "/srv/git/a\uFFFDb.git"],
+    // A space other than the ASCII one passes for it, so it is marked as well.
+    ["/srv/git/a\u00A0b.git", "/srv/git/a\uFFFDb.git"],
+    ["https://git\u3000hub.com/r.git", "git\uFFFDhub.com/r.git"],
     // A browser URL parser drops a tab or a zero-width mark inside the host; Git does not.
     ["https://good.example\t.evil.example/r.git", "good.example\uFFFD.evil.example/r.git"],
     ["https://git\u200Bhub.com/r.git", "git\uFFFDhub.com/r.git"],

@@ -573,8 +573,10 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
       values: [
         "repository-url-invalid",
         "repository-host-unverified",
+        "repository-host-key-untrusted",
         "repository-access-refused",
         "repository-unreachable",
+        "repository-clone-failed",
         "destination-exists",
         "destination-invalid",
         "destination-denied",
@@ -582,6 +584,7 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
         "folder-not-a-directory",
         "folder-invalid",
         "folder-denied",
+        "git-unavailable",
         "other",
       ],
     },

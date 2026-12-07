@@ -10,12 +10,14 @@ It assumes the implementation from Epic #470 is present and verified by the
    worktree. The surface is part of the deployment; routes are not hidden behind a deployment enable
    flag. There is no deployment enable flag.
 
-2. Confirm `gh` is installed and authenticated for PR and merge operations. Keiko does not read or store
-   GitHub tokens; the `gh` process owns credential lookup through its keyring or `GH_TOKEN` /
-   `GITHUB_TOKEN`.
+2. Confirm a GitHub connection in the Knowledge Pods hub admits the repository. Pull requests,
+   merges, CI reads and pushes to GitHub use that connection; no product path spawns `gh`, and the
+   credential stays in the connection's custody. Without such a connection, GitHub fetch, pull and
+   push fail closed with `github-connection-required`.
 
-3. Confirm the account Keiko runs as can push to the remote the same way its own shell can: an SSH
-   agent or `~/.ssh` key, or a git credential helper. Governed push runs the user's own credential
+3. For a remote that is not hosted GitHub, confirm the account Keiko runs as can push to it the same
+   way its own shell can: an SSH agent or `~/.ssh` key, or a git credential helper. Such a push runs
+   the user's own credential
    configuration and never prompts — a missing credential fails the publish rather than hanging.
 
 4. Confirm `user.name` / `user.email` are configured for the account Keiko runs as, and that any
@@ -57,17 +59,17 @@ Use [policy-pack guidance](policy-pack-guidance.md) to choose a mode:
 
 ## Troubleshooting
 
-| Symptom                                      | Likely cause                                                                                                                                | Operator action                                                                                                                                                   |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Governed Git route reports unavailable       | The project is unknown, the worktree cannot be read, provider tooling is missing, credentials are absent, or policy has no applicable rule. | Register the workspace, fix Git/provider prerequisites, authenticate `gh`, or configure the policy pack; do not use an enable flag.                               |
-| Commit preview blocks on message policy      | Conventional Commit or issue-link policy failed.                                                                                            | Fix the message. The failed draft is not persisted in evidence.                                                                                                   |
-| Local mutation blocks before execution       | Preflight found detached HEAD, missing branch, no changes, or unsafe worktree state.                                                        | Follow the typed finding and rerun preview.                                                                                                                       |
-| Publish blocks a protected/shared target     | Default publish policy allows only safe branch namespaces.                                                                                  | Publish to a safe namespace or author an explicit approval-gated override.                                                                                        |
-| Publish rejects after execution              | Provider rejected the push, commonly non-fast-forward, no upstream, auth, permission, or protected ref.                                     | Use the typed rejection reason; do not retry unchanged when disposition is user-fixable.                                                                          |
-| PR create/update blocks                      | Base branch policy or provider readiness failed.                                                                                            | Select an allowed base or fix provider state.                                                                                                                     |
-| Merge button is disabled                     | Readiness gate found blocking checks, approvals, conflicts, branch protection, draft state, or merge queue position.                        | Resolve provider readiness first. Keiko must not attempt the merge while blockers remain.                                                                         |
-| Merge rejects after readiness passed         | Provider state changed, rate limit occurred, permission changed, or head SHA changed.                                                       | Re-read readiness, refresh approval if needed, and retry only when typed disposition permits.                                                                     |
-| Evidence is missing for a terminal operation | Evidence persistence failed after response or the block occurred before the kernel evidence path.                                           | Inspect server evidence storage. For commit message-policy blocks, use route response and issue evidence; kernel evidence starts after message-policy acceptance. |
+| Symptom                                      | Likely cause                                                                                                                                | Operator action                                                                                                                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Governed Git route reports unavailable       | The project is unknown, the worktree cannot be read, provider tooling is missing, credentials are absent, or policy has no applicable rule. | Register the workspace, fix Git/provider prerequisites, add or repair the GitHub connection in the Knowledge Pods hub, or configure the policy pack; do not use an enable flag. |
+| Commit preview blocks on message policy      | Conventional Commit or issue-link policy failed.                                                                                            | Fix the message. The failed draft is not persisted in evidence.                                                                                                                 |
+| Local mutation blocks before execution       | Preflight found detached HEAD, missing branch, no changes, or unsafe worktree state.                                                        | Follow the typed finding and rerun preview.                                                                                                                                     |
+| Publish blocks a protected/shared target     | Default publish policy allows only safe branch namespaces.                                                                                  | Publish to a safe namespace or author an explicit approval-gated override.                                                                                                      |
+| Publish rejects after execution              | Provider rejected the push, commonly non-fast-forward, no upstream, auth, permission, or protected ref.                                     | Use the typed rejection reason; do not retry unchanged when disposition is user-fixable.                                                                                        |
+| PR create/update blocks                      | Base branch policy or provider readiness failed.                                                                                            | Select an allowed base or fix provider state.                                                                                                                                   |
+| Merge button is disabled                     | Readiness gate found blocking checks, approvals, conflicts, branch protection, draft state, or merge queue position.                        | Resolve provider readiness first. Keiko must not attempt the merge while blockers remain.                                                                                       |
+| Merge rejects after readiness passed         | Provider state changed, rate limit occurred, permission changed, or head SHA changed.                                                       | Re-read readiness, refresh approval if needed, and retry only when typed disposition permits.                                                                                   |
+| Evidence is missing for a terminal operation | Evidence persistence failed after response or the block occurred before the kernel evidence path.                                           | Inspect server evidence storage. For commit message-policy blocks, use route response and issue evidence; kernel evidence starts after message-policy acceptance.               |
 
 ## Evidence interpretation
 
@@ -87,7 +89,8 @@ outcomes for audit purposes. A terminal outcome is not necessarily a successful 
   no-bypass behavior, not live provider availability.
 - GitHub is the only implemented remote provider in this epic. Contracts preserve provider neutrality,
   but GitLab, Gitea, Bitbucket, and on-prem SCM adapters are future work.
-- `gh` availability and authentication are deployment prerequisites for PR and merge provider operations.
+- A GitHub connection in the Knowledge Pods hub that admits the repository is the prerequisite for PR,
+  merge, CI and GitHub push operations; `gh` is not used.
 - Force push is blocked by default and no governed force-push feature ships in this epic.
 - Commit message-policy rejection is shown to the user with typed codes before the kernel runs; it does
   not append a kernel evidence record because no mutation was attempted.

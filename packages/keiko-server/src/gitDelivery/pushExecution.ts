@@ -124,6 +124,9 @@ export interface GitDeliveryPublishSeams {
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied ledger/log
   // outcome; it never suppresses the terminal audit record.
   readonly authorityDenialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
+  // The push addresses the person approved; the push is refused as `destination-changed` when the
+  // read that decides where Git pushes finds others (#4615).
+  readonly reviewedPushUrls?: readonly string[] | undefined;
 }
 
 function authorityGuardedPublishAdapter(
@@ -165,6 +168,7 @@ function publishAdapterFor(
       workspace,
       correlationId,
       current: seams.beforeRemoteDispatch,
+      reviewedPushUrls: seams.reviewedPushUrls,
     }),
     onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
     onPreparationFailure: (error): void => {

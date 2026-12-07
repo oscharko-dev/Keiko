@@ -1131,7 +1131,40 @@ the actual UI result and the independent Git observation. A write needs a receip
 | Review or deliver a change on GitHub          | Use the connected GitHub Pod's compare, PR and merge actions in Chat                                    | The existing #4613 and #4614 native checks match the chosen comparison, PR and head                                |
 | Clone a repository or open a new local folder | Add the folder using the available repository dialog, connect it in Chat and ask for the branch         | The registered folder and Git branch match Chat. Repeat folder admission through the Workbench composer in #4616   |
 
-Receipts are pending. The Git client window stays in Release 2; its retirement is #4646, gated on this table being green and no open Chat Git defect.
+The Chat walk below holds the receipts for each access mode. The Git client window stays in Release 2; its retirement is #4646, gated on this table being green and no open Chat Git defect.
+
+### Chat Git parity walk (#4615)
+
+On 2026-12-07, Chromium walked the parity table in an ordinary repository-bound Chat on
+`22287a15e` with the verified local model `keiko-qwen36-35b-8bit`. The repository's remote was a
+bare non-GitHub repository, and no GitHub Pod was connected. Nine reads ran once: current branch,
+status, a file diff, history and its older page, commit detail, blame, remotes and branches. Each
+answer agreed with separate Git reads, and no read wrote or asked.
+
+Fourteen write rows ran in each access mode: fetch, pull, branch creation, staging named files and
+all changes, unstaging named files and everything, staging again, staging an unchanged file,
+commit, push with upstream tracking, branch switch, a divergent pull, and initialization of an
+empty folder. Separate Git reads confirmed each effect: the index, HEAD, the commit's parent, tree
+and message, the remote ref and the upstream. Staging an unchanged file was refused before any
+card as `no-changes-to-stage`, and each divergent pull left HEAD unchanged.
+
+The decisions matched the mode matrix. Ask for approval asked before every write that could run.
+Supervised workspace asked before fetch, pull, commit and push only. Full access asked before
+commit and push only. Each confirmation card read "Confirm Git change", each commit card named its
+files, message and branch, and each push card its branch and destination.
+
+| Access mode          | Rows                       | Result                        | Receipt SHA-256                                                    |
+| -------------------- | -------------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| Ask for approval     | 23 (9 reads and 14 writes) | Passed                        | `b2e001b69266656ae58abb69215b2ee849f9c238d23892dc50351ee97eb6f699` |
+| Supervised workspace | 14                         | 13 passed, divergent pull red | `43c9e65b29eaa7801b0d1b0feace6fea2b639cccf4d18010606225e3e419a35a` |
+| Full access          | 14                         | Passed                        | `22ffb2f77869d9a10e44ca83bf3ea9695981b1ea6ceae50388e68243a952d2e6` |
+
+In Supervised workspace, Git refused the divergent pull as not-fast-forward and HEAD stayed
+unchanged, but the model then fetched and pulled again: three decisions where the row expects
+one. Each of those writes was governed and read back, so the red is the model's next step, not a
+wrong effect. The tool description now says that a pull refused as not-fast-forward means the
+branches diverged and that fetching or pulling again does not change that. The walk is repeated on
+the final head before the #4615 criterion is checked.
 
 ### Local repository-bound Chat read smoke
 

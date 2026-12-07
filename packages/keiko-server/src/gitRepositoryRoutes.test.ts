@@ -6,6 +6,7 @@ import { delimiter, join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitProcessResult } from "@oscharko-dev/keiko-git";
+import { GIT_CLIENT_CLONE_REFUSAL_BY_CODE } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
   classifyCloneOutcome,
   createCloneRepositoryHandler as createCloneHandler,
@@ -573,6 +574,25 @@ function cloneCode(result: GitProcessResult): string | undefined {
 }
 
 describe("classifyCloneOutcome", () => {
+  // The Add-repository dialog reads each clone refusal through the contract's table (#4616): a code
+  // missing there would show the server's English sentence in every language.
+  it.each([
+    ["a missing Git", { exitCode: 127 }],
+    ["refused credentials", { stderr: "fatal: Authentication failed for 'https://x/'" }],
+    ["refused access", { stderr: "remote: Permission to acme/app.git denied to user." }],
+    ["a missing repository", { stderr: "ERROR: Repository not found." }],
+    ["an unreachable host", { stderr: "fatal: unable to access 'x': Could not resolve host: x" }],
+    ["an untrusted host key", { stderr: "Host key verification failed." }],
+    ["a timeout", { truncated: true, timedOut: true }],
+    ["an output cap", { truncated: true }],
+    ["an unsafe destination", { stderr: "fatal: detected dubious ownership in repository" }],
+    ["any other failure", { stderr: "fatal: something else", exitCode: 1 }],
+  ] as const)("answers %s with a code the dialog names in plain words", (_case, result) => {
+    const code = cloneCode(cloneResult(result));
+    expect(code).toBeDefined();
+    expect(Object.hasOwn(GIT_CLIENT_CLONE_REFUSAL_BY_CODE, code ?? "")).toBe(true);
+  });
+
   it("returns no failure for a clean clone", () => {
     expect(classifyCloneOutcome(cloneResult({ exitCode: 0 }))).toBeNull();
   });

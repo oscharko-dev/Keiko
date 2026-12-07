@@ -998,6 +998,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The commit message does not meet this repository's commit rules.",
   "chat.git.reason.conflictMarkers": "Staged files still contain conflict markers.",
   "chat.git.reason.branchExists": "A branch with this name already exists.",
+  "chat.git.reason.branchCreatedNotSwitched":
+    "The branch was created, but Keiko could not switch to it.",
   "chat.git.reason.branchMissing": "There is no branch with this name.",
   "chat.git.reason.noCommitYet": "The repository has no commit yet.",
   "chat.git.reason.noBranch": "No branch is checked out.",
@@ -1026,14 +1028,26 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.destinationTooLong": "The push address is too long to show for review.",
   "chat.git.reason.destinationAmbiguous":
     "The push address cannot be shown unambiguously for review.",
+  "chat.git.reason.protectedPathsStaged": "Some staged files cannot be shown for review.",
+  "chat.git.reason.unresolvedConflicts": "Some files still have unresolved conflicts.",
+  "chat.git.reason.intentToAdd": "Some files are only marked to be added. Stage them first.",
   "chat.git.reason.repositoryUnavailable": "The connected folder is not available as a repository.",
   "chat.git.reason.notAllowed": "This Chat may not make this change right now.",
+  "chat.git.reason.readNotAllowed": "This Chat may not read this repository right now.",
+  "chat.git.reason.baseBranchMissing": "The branch to start from does not exist.",
+  "chat.git.reason.signatureFailed": "Git could not sign the commit. Check the signing setup.",
+  "chat.git.reason.remoteRejected": "The remote refused this change.",
+  "chat.git.reason.gitMissing": "Git is not available on this computer.",
+  "chat.git.reason.unsafeRepository":
+    "Git does not work in this folder because it belongs to another user.",
+  "chat.git.reason.turnStopped": "The answer was stopped before Git made this change.",
   "chat.git.reason.invalidRequest": "The requested change was incomplete. Nothing was changed.",
   "chat.git.reason.invalidView": "The requested Git view was incomplete. Nothing was read.",
   "chat.git.reason.pathDenied": "Keiko may not read this file.",
   "chat.git.reason.tooLarge":
     "The result was too large. Ask for a narrower view, such as one file.",
   "chat.git.reason.policy": "This repository's delivery rules do not allow this change.",
+  "chat.git.reason.newApproval": "This change needs a new approval. Ask again to approve it.",
   "chat.git.reason.other": "Git did not make this change.",
   "chat.git.reason.readFailed": "The repository could not be read just now.",
   "chat.processing.gitStatus": "Check Git status",
@@ -3653,6 +3667,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Enter an HTTPS or SSH address such as https://host/org/repo.git or git@host:org/repo.git, without a password in it.",
   "gitClientWindow.addRepository.refusal.repository-host-unverified":
     "Keiko could not find this repository's server. Check the address.",
+  "gitClientWindow.addRepository.refusal.repository-host-key-untrusted":
+    "This computer does not trust the server's SSH key yet. Connect to it once with ssh to confirm the key.",
+  "gitClientWindow.addRepository.refusal.repository-clone-failed":
+    "Git could not clone this repository. Check the address and the destination.",
+  "gitClientWindow.addRepository.refusal.git-unavailable": "Git is not available on this computer.",
   "gitClientWindow.addRepository.refusal.repository-access-refused":
     "The repository was not found, or you have no access to it.",
   "gitClientWindow.addRepository.refusal.repository-unreachable":
@@ -6384,7 +6403,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.noUpstream": "no upstream branch is configured",
   "gitClientWindow.sync.rejection.authFailed": "the credentials were rejected",
   "gitClientWindow.sync.rejection.githubConnectionRequired":
-    "Add or verify the GitHub connection in Knowledge Pods.",
+    "a GitHub connection in Knowledge Pods is required",
   "gitClientWindow.sync.rejection.permissionDenied": "access to the remote was refused",
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",

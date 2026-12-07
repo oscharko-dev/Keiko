@@ -383,11 +383,19 @@ interface RawReview {
 // reduces to "latest state per reviewer" (in submission order, which is what the reviews endpoint
 // returns) before counting APPROVED — counting every APPROVED row unconditionally would overcount a
 // reviewer who approved, was asked to re-review, and had not yet done so.
+// As on GitHub, a reviewer's state is their latest approval, change request or dismissal: a later
+// comment or a pending review leaves an approval standing.
+const DECIDING_REVIEW_STATES: ReadonlySet<string> = new Set([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "DISMISSED",
+]);
+
 function approvedReviewCountFrom(reviews: readonly RawReview[]): number {
   const latestByUser = new Map<string, string>();
   for (const review of reviews) {
     if (typeof review.user !== "string" || typeof review.state !== "string") continue;
-    latestByUser.set(review.user, review.state);
+    if (DECIDING_REVIEW_STATES.has(review.state)) latestByUser.set(review.user, review.state);
   }
   let approved = 0;
   for (const state of latestByUser.values()) {
@@ -579,17 +587,18 @@ async function readPrObject(
   return parseJsonObject(prResult.stdout);
 }
 
-// Best-effort read of the repository's allowed merge strategies. A read failure yields an empty set,
-// the same "no capable strategies known" default the caller has always used for this read.
+// Reads the repository's allowed merge strategies. A failed or unreadable read is `undefined`, an
+// unknown the caller reports as a provider error: an empty set would claim the repository allows
+// no strategy and block the merge as `strategy-unavailable`, which the person cannot fix.
 async function readCapableStrategies(
   ctx: RunContext,
   req: GitMergeReadinessRequest,
-): Promise<readonly GitDeliveryMergeStrategyHint[]> {
+): Promise<readonly GitDeliveryMergeStrategyHint[] | undefined> {
   const cfgResult = await runMergeProvider(ctx, { kind: "merge-settings", target: req });
   if (cfgResult instanceof Error || gitRemoteReadWasRedacted(cfgResult) || cfgResult.exitCode !== 0)
-    return [];
+    return undefined;
   const cfgObj = parseJsonObject(cfgResult.stdout);
-  return cfgObj !== undefined ? capableStrategiesFrom(cfgObj) : [];
+  return cfgObj === undefined ? undefined : capableStrategiesFrom(cfgObj);
 }
 
 function successfulProviderReadiness(
@@ -646,11 +655,12 @@ async function readMergeReadiness(
     readBranchProtection(ctx, req),
   ]);
   if (
+    providerCapableStrategies === undefined ||
     branchProtection.outcome === "error" ||
     branchProtection.outcome === "unknown" ||
     receivedApprovalCount === undefined
   ) {
-    return unknownProviderReadiness(factsOnly, providerCapableStrategies);
+    return unknownProviderReadiness(factsOnly, providerCapableStrategies ?? []);
   }
   const projection =
     branchProtection.outcome === "protected" ? branchProtection.projection : undefined;

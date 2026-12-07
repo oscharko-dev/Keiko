@@ -395,9 +395,9 @@ const REJECTION_PHRASES: readonly (readonly [GitPullRequestRejectionReason, read
     ],
   ];
 
-// A GitHub GraphQL failure reaches `gh api graphql` as an HTTP 200 whose body carries `errors[]`;
-// gh then exits 1 with that JSON on stdout and a one-line summary on stderr whose wording need not
-// match any REST phrase above. Each error's `type` is GitHub's closed vocabulary, so it is the
+// A GitHub GraphQL failure arrives as an HTTP 200 whose body carries `errors[]`; the provider reports
+// it as a failed call with that JSON in its output and a summary whose wording need not match any
+// REST phrase above. Each error's `type` is GitHub's closed vocabulary, so it is the
 // reliable signal: read it from any JSON line of the output and map it, after the phrase rows (whose
 // order stays load-bearing). #3390 flow 3 (run-53) ended as "unknown" for exactly this gap.
 const GRAPHQL_ERROR_TYPE_REASONS: Readonly<Record<string, GitPullRequestRejectionReason>> = {

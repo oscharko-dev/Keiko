@@ -1932,8 +1932,10 @@ export const CLIENT_GIT_CLIENT_OPERATION_FAILURE_OUTCOMES: ReadonlySet<ClientGit
 export const CLIENT_GIT_CLIENT_ADDITION_REFUSALS = [
   "repository-url-invalid",
   "repository-host-unverified",
+  "repository-host-key-untrusted",
   "repository-access-refused",
   "repository-unreachable",
+  "repository-clone-failed",
   "destination-exists",
   "destination-invalid",
   "destination-denied",
@@ -1941,9 +1943,44 @@ export const CLIENT_GIT_CLIENT_ADDITION_REFUSALS = [
   "folder-not-a-directory",
   "folder-invalid",
   "folder-denied",
+  "git-unavailable",
   "other",
 ] as const;
 export type ClientGitClientAdditionRefusal = (typeof CLIENT_GIT_CLIENT_ADDITION_REFUSALS)[number];
+
+/**
+ * The closed class each refusal code of the clone route answers, so the person reads it in their
+ * language (#4616). A code outside the table is `other`: a cancelled clone never reaches a person.
+ */
+export const GIT_CLIENT_CLONE_REFUSAL_BY_CODE: Readonly<
+  Record<string, ClientGitClientAdditionRefusal>
+> = {
+  REPOSITORY_URL_INVALID: "repository-url-invalid",
+  REPOSITORY_HOST_UNVERIFIED: "repository-host-unverified",
+  GIT_CLONE_HOST_KEY_UNTRUSTED: "repository-host-key-untrusted",
+  GIT_CLONE_AUTH_FAILED: "repository-access-refused",
+  GIT_CLONE_PERMISSION_DENIED: "repository-access-refused",
+  GIT_CLONE_NOT_FOUND: "repository-access-refused",
+  GIT_CLONE_REMOTE_UNAVAILABLE: "repository-unreachable",
+  GIT_CLONE_TIMEOUT: "repository-unreachable",
+  GIT_CLONE_FAILED: "repository-clone-failed",
+  GIT_CLONE_OUTPUT_TRUNCATED: "repository-clone-failed",
+  GIT_CLONE_UNSAFE_REPOSITORY: "repository-clone-failed",
+  DESTINATION_EXISTS: "destination-exists",
+  DESTINATION_INVALID: "destination-invalid",
+  DESTINATION_DENIED: "destination-denied",
+  GIT_UNAVAILABLE: "git-unavailable",
+};
+
+/** The closed class each refusal code of opening a local folder answers (#4616). */
+export const GIT_CLIENT_OPEN_REFUSAL_BY_CODE: Readonly<
+  Record<string, ClientGitClientAdditionRefusal>
+> = {
+  PATH_NOT_FOUND: "folder-not-found",
+  PATH_NOT_DIRECTORY: "folder-not-a-directory",
+  INVALID_PATH: "folder-invalid",
+  DENIED: "folder-denied",
+};
 
 export interface ClientDiagnosticGitClientOperation {
   readonly operation: ClientGitClientOperationKind;
@@ -1962,9 +1999,9 @@ function isRepositoryAdditionOperation(operation: string): boolean {
 }
 
 // A refusal belongs to the addition that can meet it: a clone refuses an address or destination,
-// opening a folder refuses the folder; `other` fits both.
+// opening a folder refuses the folder; a missing Git and `other` fit both.
 function refusalOperation(refusal: ClientGitClientAdditionRefusal): string | undefined {
-  if (refusal === "other") return undefined;
+  if (refusal === "other" || refusal === "git-unavailable") return undefined;
   return refusal.startsWith("folder-") ? "repository-register" : "repository-clone";
 }
 

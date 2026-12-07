@@ -57,8 +57,8 @@ The Git client keeps mutating operations behind BFF/tooling authority:
   command output.
 - Remote URLs and credentials are not rendered in browser evidence. Summary responses expose remote
   aliases only; owner/repo inference uses the dedicated remotes seam without displaying URLs.
-- GitHub provider credentials remain owned by the provider tooling, for example `gh` or the configured
-  runtime environment. They are not copied into browser state, screenshots, manifests, issue comments,
+- GitHub provider credentials remain owned by the provider: since #4614 the GitHub connection in the
+  Knowledge Pods hub, which no longer hands them to `gh`. They are not copied into browser state, screenshots, manifests, issue comments,
   or documentation.
 
 The #1578 Playwright evidence uses a local bare repository fixture and deterministic route stubs only.

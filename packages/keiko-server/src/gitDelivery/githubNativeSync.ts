@@ -3,6 +3,7 @@ import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repo
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   classifyGitRemoteFailure,
@@ -80,17 +81,37 @@ const GITHUB_SYNC_PREFLIGHT = defineActivityLogOperation({
 
 type BindingOutcome = (typeof GITHUB_SYNC_PREFLIGHT.fields.bindingOutcome.values)[number];
 
+// Each refusal's closed error kind, so a log-first investigation reads why a sync stopped.
+const PREFLIGHT_ERROR_KIND: Readonly<
+  Record<Exclude<BindingOutcome, "connected">, ActivityLogErrorKind>
+> = {
+  "no-pod": "authority-denied",
+  ambiguous: "authority-denied",
+  "not-in-scope": "authority-denied",
+  "url-mismatch": "authority-denied",
+  authority: "authority-denied",
+  "credential-unavailable": "unavailable",
+};
+
 function recordPreflight(
   invocation: SyncInvocation,
   bindingOutcome: BindingOutcome,
   negotiation?: GitHubFetchNegotiationOutcome,
 ): void {
+  const correlationId = invocation.correlationId ?? UNKNOWN_CORRELATION_ID;
+  const context =
+    bindingOutcome === "connected"
+      ? { correlationId }
+      : {
+          correlationId,
+          level: "warn" as const,
+          errorKind: PREFLIGHT_ERROR_KIND[bindingOutcome],
+        };
   (invocation.activityLog ?? processServerLogSink()).write(
-    activityLogEvent(
-      GITHUB_SYNC_PREFLIGHT,
-      { correlationId: invocation.correlationId ?? UNKNOWN_CORRELATION_ID },
-      { bindingOutcome, ...(negotiation === undefined ? {} : { negotiation }) },
-    ),
+    activityLogEvent(GITHUB_SYNC_PREFLIGHT, context, {
+      bindingOutcome,
+      ...(negotiation === undefined ? {} : { negotiation }),
+    }),
   );
 }
 

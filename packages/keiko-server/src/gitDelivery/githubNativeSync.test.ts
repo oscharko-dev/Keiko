@@ -135,6 +135,8 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
       expect(event).toMatchObject({
         op: "github.sync.preflight",
         correlationId: "synthetic-missing-sync-connection",
+        level: "warn",
+        errorKind: "authority-denied",
         extra: { bindingOutcome: "no-pod" },
       });
       const line = formatActivityLogProofLine(event ?? {});

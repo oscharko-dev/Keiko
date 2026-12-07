@@ -6,6 +6,7 @@ import {
   CHAT_GIT_DESTINATION_MAX_CHARS,
   isChatGitBranchName,
   isChatGitRemoteName,
+  messageWithHiddenCharactersMarked,
   withHiddenCharactersMarked,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
@@ -18,7 +19,10 @@ import type {
 import { dirname, join } from "node:path";
 import { domainToASCII } from "node:url";
 import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
-import { readGitPushRemoteUrls } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  GIT_INDEX_UNMERGED,
+  readGitPushRemoteUrls,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type {
   GitMutationCommand,
   GitMutationLifecycleResult,
@@ -27,12 +31,17 @@ import type {
   GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
 import { isDenied, isWithinWorkspace } from "@oscharko-dev/keiko-workspace";
+import { gitSequencerOperationInProgress } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { UiHandlerDeps } from "../deps.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalBinding } from "./approvalStore.js";
-import { planChatGitStage, readChatGitCommitIndex } from "./chatGitStagePlan.js";
+import {
+  planChatGitStage,
+  readChatGitCommitIndex,
+  type ChatGitCommitIndex,
+} from "./chatGitStagePlan.js";
 import type { GitWriteApproval } from "./chatGitWriteApproval.js";
 import { resolveGovernedCommitMessagePolicyDecision } from "./commitPolicySettings.js";
 import {
@@ -106,6 +115,22 @@ function snapshot(context: ChatGitWriteContext): Promise<GitWorktreeSnapshot> {
   );
 }
 
+/**
+ * A merge, cherry-pick or revert in progress, a detached HEAD or an index with unresolved conflicts
+ * leaves no change a card can bind, so the write is refused before anyone is asked. An unreadable
+ * sequencer state throws, as the kernel refuses it too.
+ */
+async function indexStateRefusal(context: ChatGitWriteContext): Promise<string | undefined> {
+  if (await gitSequencerOperationInProgress(context.workspace.root)) return "operation-in-progress";
+  try {
+    return (await snapshot(context)).headDetached ? "detached-head" : undefined;
+  } catch (error) {
+    if (error instanceof Error && error.message === GIT_INDEX_UNMERGED)
+      return "unresolved-conflicts";
+    throw error;
+  }
+}
+
 function mutationResult(lifecycle: GitMutationLifecycleResult): ChatGitWriteResult {
   const { outcome } = lifecycle;
   switch (outcome.status) {
@@ -129,31 +154,44 @@ function mutationResult(lifecycle: GitMutationLifecycleResult): ChatGitWriteResu
   }
 }
 
-async function mutateSteps(
+async function mutateStep(
   context: ChatGitWriteContext,
-  commands: readonly GitMutationCommand[],
+  command: GitMutationCommand,
+  claim: GitWriteApproval["approvals"][number] | undefined,
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
+  if (claim === undefined || !approval.current())
+    return { outcome: "blocked", reason: "authority-denied" };
   const seams = {
     ...execution(context),
     beforeIndexUpdate: approval.current,
     beforeCommitRefUpdate: approval.current,
   };
+  return mutationResult(
+    await executeGovernedMutation(
+      command,
+      claim,
+      context.workspace,
+      context.deps,
+      seams,
+      context.correlationId,
+    ),
+  );
+}
+
+// Every step runs through the kernel's gates in turn. A later step that does not complete leaves
+// the earlier ones done, so the result says so when the plan names that state.
+async function mutateSteps(
+  context: ChatGitWriteContext,
+  { commands, laterStepReason }: Pick<MutationSteps, "commands" | "laterStepReason">,
+  approval: GitWriteApproval,
+): Promise<ChatGitWriteResult> {
   for (const [index, command] of commands.entries()) {
-    const claim = approval.approvals[index];
-    if (claim === undefined || !approval.current())
-      return { outcome: "blocked", reason: "authority-denied" };
-    const result = mutationResult(
-      await executeGovernedMutation(
-        command,
-        claim,
-        context.workspace,
-        context.deps,
-        seams,
-        context.correlationId,
-      ),
-    );
-    if (result.outcome !== "completed") return result;
+    const result = await mutateStep(context, command, approval.approvals[index], approval);
+    if (result.outcome === "completed") continue;
+    return index > 0 && laterStepReason !== undefined
+      ? { outcome: result.outcome, reason: laterStepReason }
+      : result;
   }
   return { outcome: "completed" };
 }
@@ -162,6 +200,8 @@ interface MutationSteps {
   readonly operation: ChatGitWriteOperation;
   readonly commands: readonly [GitMutationCommand, ...GitMutationCommand[]];
   readonly preview: Omit<ChatGitWriteApprovalPreview, "effectDigest" | "operation">;
+  /** What a later step that does not complete leaves behind, as the result's reason. */
+  readonly laterStepReason?: string;
 }
 
 // A write the kernel's preflight or policy gate would refuse is refused before the person is asked,
@@ -170,9 +210,10 @@ interface MutationSteps {
 // the earlier one leaves behind, and the kernel's gates still run for every step.
 async function mutationPlan(
   context: ChatGitWriteContext,
-  { operation, commands, preview }: MutationSteps,
+  steps: MutationSteps,
   current?: GitWorktreeSnapshot,
 ): Promise<Planned> {
+  const { operation, commands, preview } = steps;
   const state = current ?? (await snapshot(context));
   const reason = governedMutationRefusal(commands[0], state, execution(context));
   if (reason !== undefined) return { refused: "blocked", reason };
@@ -180,7 +221,7 @@ async function mutationPlan(
   return {
     bindings: commands.map((command) => binding(context, kind, command)),
     preview: { operation, ...preview },
-    run: (approval) => mutateSteps(context, commands, approval),
+    run: (approval) => mutateSteps(context, steps, approval),
   };
 }
 
@@ -237,6 +278,8 @@ async function planIndex(
 ): Promise<Planned> {
   const requested = requestedPaths(args);
   if (requested === undefined) return INVALID;
+  const state = await indexStateRefusal(context);
+  if (state !== undefined) return { refused: "blocked", reason: state };
   const { workspace, signal, correlationId, deps } = context;
   const command = await planChatGitStage(
     {
@@ -257,14 +300,19 @@ async function planIndex(
   return mutationPlan(context, {
     operation,
     commands: [command],
-    preview: {
-      paths: paths.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS),
-      pathCount: paths.length,
-    },
+    preview: { paths: shownPaths(paths), pathCount: paths.length },
   });
 }
 
 const NO_PATHS = { paths: [], pathCount: 0 } as const;
+
+/**
+ * The paths a card lists, up to its bound: a character that would hide, reorder or imitate part of
+ * a name shows as a replacement mark, so two files never read as the same one.
+ */
+function shownPaths(paths: readonly string[]): readonly string[] {
+  return paths.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS).map(withHiddenCharactersMarked);
+}
 
 async function planBranch(
   context: ChatGitWriteContext,
@@ -298,6 +346,7 @@ async function planBranch(
       operation,
       commands: [create, { kind: "branch-switch", branchName }],
       preview: { ...NO_PATHS, branch: branchName, revision: head },
+      laterStepReason: "branch-created-switch-failed",
     },
     current,
   );
@@ -325,31 +374,48 @@ async function commitGuard(
   return markers > 0 ? "unresolved-conflict-markers" : undefined;
 }
 
-// The commit is bound to the exact HEAD, branch and index the person reviewed: anything staged or
-// moved while the card was open makes the kernel refuse it. The rules run again after the decision.
-async function planCommit(context: ChatGitWriteContext, args: Args): Promise<Planned> {
-  const { message } = args;
-  if (typeof message !== "string" || message.trim().length === 0) return INVALID;
+/**
+ * What the commit would take, every file of it shown on its card: a staged file the card cannot show
+ * (one Keiko may not read, or a name the credential floor would alter) would still go into the
+ * commit, so the commit is refused instead of reviewed with a partial list.
+ */
+async function reviewableCommitIndex(
+  context: ChatGitWriteContext,
+): Promise<ChatGitCommitIndex | string> {
+  const state = await indexStateRefusal(context);
+  if (state !== undefined) return state;
   const { workspace, signal, correlationId, deps } = context;
   const index = await readChatGitCommitIndex({
     context: { workspace, signal, correlationId },
     execution: execution(context),
   });
-  if (index === undefined) return { refused: "blocked", reason: "output-truncated" };
-  if (index.staged.length === 0) return { refused: "blocked", reason: "nothing-staged" };
+  if (index === undefined) return "output-truncated";
+  if (index.staged.length === index.intentToAddCount) return "nothing-staged";
+  if (index.intentToAddCount > 0) return "intent-to-add-staged";
+  const hidden =
+    index.hiddenStagedCount > 0 || index.staged.some((path) => deps.redactor(path) !== path);
+  return hidden ? "protected-paths-staged" : index;
+}
+
+// The commit is bound to the exact HEAD, branch and index the person reviewed: anything staged or
+// moved while the card was open makes the kernel refuse it. The rules run again after the decision.
+async function planCommit(context: ChatGitWriteContext, args: Args): Promise<Planned> {
+  const { message } = args;
+  if (typeof message !== "string" || message.trim().length === 0) return INVALID;
+  const index = await reviewableCommitIndex(context);
+  if (typeof index === "string") return { refused: "blocked", reason: index };
   const guard = await commitGuard(context, message);
   if (guard !== undefined) return { refused: "blocked", reason: guard };
   const { verified } = index;
   const command: GitMutationCommand = { kind: "commit", message, allowEmpty: false, verified };
-  const shown = index.staged.filter((path) => deps.redactor(path) === path);
   const plan = await mutationPlan(context, {
     operation: "git.commit",
     commands: [command],
     preview: {
-      paths: shown.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS),
+      paths: shownPaths(index.staged),
       pathCount: index.staged.length,
       branch: verified.branchName,
-      message,
+      message: messageWithHiddenCharactersMarked(message),
     },
   });
   if (isChatGitWriteRefusal(plan)) return plan;
@@ -463,9 +529,13 @@ async function planSync(
 function publishResult(published: GitPublishLifecycleResult): ChatGitWriteResult {
   const result = mutationResult(published.lifecycle);
   const rejected = published.rejection?.reason;
-  return result.outcome === "completed" || rejected === undefined || rejected === "unknown"
-    ? result
-    : { ...result, reason: rejected };
+  if (result.outcome === "completed" || rejected === undefined || rejected === "unknown")
+    return result;
+  // The read that decides where Git pushes found other addresses than the card showed, so nothing
+  // was sent: the same refusal a branch re-pointed while the card was open gives.
+  if (rejected === "destination-changed")
+    return { outcome: "blocked", reason: "changed-since-review" };
+  return { ...result, reason: rejected };
 }
 
 function pushRemote(current: GitWorktreeSnapshot, requested: unknown): string | undefined {
@@ -574,17 +644,13 @@ async function reviewDestinations(
   remoteAlias: string,
 ): Promise<DestinationReview> {
   const urls = await readPushDestinations(context, remoteAlias);
-  const shown = urls.map(pushDestinationText);
+  const shown = urls.map((url) => pushDestinationText(url));
   if (shown.includes(undefined)) return { reason: "destination-ambiguous" };
   const redacted = context.deps.redactor(shown.join(", "));
   const preview = typeof redacted === "string" ? redacted : "";
   if (preview === "") return { reason: "no-remote" };
   if (preview.length > CHAT_GIT_DESTINATION_MAX_CHARS) return { reason: "destination-too-long" };
   return { urls, preview };
-}
-
-function sameDestinations(reviewed: readonly string[], now: readonly string[]): boolean {
-  return reviewed.length === now.length && reviewed.every((url, index) => url === now[index]);
 }
 
 async function planPush(context: ChatGitWriteContext, args: Args): Promise<Planned> {
@@ -624,8 +690,8 @@ async function planPush(context: ChatGitWriteContext, args: Args): Promise<Plann
   };
 }
 
-// The approved push, to the destinations the person reviewed: a remote re-pointed while the card
-// was open is refused, never pushed to.
+// The approved push, to the destinations the person reviewed: the one read that decides where Git
+// pushes compares them, so a remote re-pointed while the card was open is refused, never pushed to.
 function runPush(
   context: ChatGitWriteContext,
   command: GitPushCommand,
@@ -634,8 +700,6 @@ function runPush(
   return async (approval): Promise<ChatGitWriteResult> => {
     const claim = approval.approvals[0];
     if (claim === undefined) return { outcome: "blocked", reason: "authority-denied" };
-    if (!sameDestinations(destinations, await readPushDestinations(context, command.remoteAlias)))
-      return { outcome: "blocked", reason: "changed-since-review" };
     const published = await executeGovernedPublish(
       command,
       claim,
@@ -645,6 +709,7 @@ function runPush(
         activityLog: context.deps.activityLog,
         beforeRemoteDispatch: approval.current,
         beforeUpstreamTracking: approval.current,
+        reviewedPushUrls: destinations,
       },
       context.correlationId,
     );

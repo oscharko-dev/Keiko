@@ -1987,6 +1987,7 @@ export {
   type GitReadSession,
   type GitStagedObjectIdPort,
   type GitStagedConversionEvidence,
+  GIT_INDEX_UNMERGED,
 } from "./git-worktree-snapshot-node.js";
 export { readGitStageCandidate } from "./git-stage-node.js";
 export { gitCommitMessageDigest } from "./git-index-identity.js";

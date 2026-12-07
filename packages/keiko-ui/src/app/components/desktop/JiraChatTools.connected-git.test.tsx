@@ -116,6 +116,39 @@ const AMBIGUOUS = exchange(
   { operation: "git.push", outcome: "blocked", pathCount: 0, reason: "destination-ambiguous" },
 );
 
+const PROTECTED_STAGED = exchange(
+  "commit-protected",
+  "write",
+  { operation: "git.commit" },
+  { operation: "git.commit", outcome: "blocked", pathCount: 0, reason: "protected-paths-staged" },
+);
+
+const CONFLICTED = exchange(
+  "commit-conflicted",
+  "write",
+  { operation: "git.commit" },
+  { operation: "git.commit", outcome: "blocked", pathCount: 0, reason: "unresolved-conflicts" },
+);
+
+const INTENT_ONLY = exchange(
+  "commit-intent-only",
+  "write",
+  { operation: "git.commit" },
+  { operation: "git.commit", outcome: "blocked", pathCount: 0, reason: "intent-to-add-staged" },
+);
+
+const BRANCH_NOT_SWITCHED = exchange(
+  "branch-not-switched",
+  "write",
+  { operation: "git.branch-create" },
+  {
+    operation: "git.branch-create",
+    outcome: "failed",
+    pathCount: 0,
+    reason: "branch-created-switch-failed",
+  },
+);
+
 const DECLINED: ChatToolExchange = {
   ...exchange(
     "push-declined",
@@ -186,6 +219,11 @@ const COPY = {
     pullFirst: "The remote branch has commits this branch does not have yet. Pull them first.",
     tooLong: "The push address is too long to show for review.",
     ambiguous: "The push address cannot be shown unambiguously for review.",
+    protectedStaged: "Some staged files cannot be shown for review.",
+    conflicts: "Some files still have unresolved conflicts.",
+    intentToAdd: "Some files are only marked to be added. Stage them first.",
+    branchCreate: "Create and switch to a branch",
+    branchNotSwitched: "The branch was created, but Keiko could not switch to it.",
     confirm: "Confirm Git change",
     declined: "Action declined",
     notApproved: "Not approved, nothing changed",
@@ -210,6 +248,11 @@ const COPY = {
       "Der Remote-Branch hat Commits, die dieser Branch noch nicht hat. Diese zuerst übernehmen.",
     tooLong: "Die Push-Adresse ist zu lang, um sie zur Prüfung anzuzeigen.",
     ambiguous: "Die Push-Adresse lässt sich nicht eindeutig zur Prüfung anzeigen.",
+    protectedStaged: "Einige vorgemerkte Dateien lassen sich nicht zur Prüfung anzeigen.",
+    conflicts: "Einige Dateien haben noch ungelöste Konflikte.",
+    intentToAdd: "Einige Dateien sind nur zum Hinzufügen markiert. Diese zuerst vormerken.",
+    branchCreate: "Branch anlegen und wechseln",
+    branchNotSwitched: "Der Branch wurde angelegt, aber Keiko konnte nicht zu ihm wechseln.",
     confirm: "Git-Änderung bestätigen",
     declined: "Aktion abgelehnt",
     notApproved: "Nicht freigegeben, nichts geändert",
@@ -336,6 +379,27 @@ describe.each(["en", "de"] as const)("Git look-ups and changes in a Chat, in %s"
     const push = within(screen.getByRole("region", { name: copy.push }));
     expect(push.getByText(copy.notChanged)).toBeTruthy();
     expect(push.getByText(copy[sentence])).toBeTruthy();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it.each([
+    ["staged files it may not show", PROTECTED_STAGED, "protectedStaged"],
+    ["unresolved conflicts", CONFLICTED, "conflicts"],
+    ["files only marked to be added", INTENT_ONLY, "intentToAdd"],
+  ] as const)("says why a commit with %s was not offered", async (_, write, sentence) => {
+    const { container } = show(restored(write));
+    const commit = within(screen.getByRole("region", { name: copy.commit }));
+    expect(commit.getByText(copy.notChanged)).toBeTruthy();
+    expect(commit.getByText(copy[sentence])).toBeTruthy();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("says that a branch exists when Keiko could not switch to it", async () => {
+    const { container } = show(restored(BRANCH_NOT_SWITCHED));
+    const branch = within(screen.getByRole("region", { name: copy.branchCreate }));
+    expect(branch.getByText(copy.failed)).toBeTruthy();
+    expect(branch.getByText(copy.branchNotSwitched)).toBeTruthy();
+    expect(container.textContent).not.toMatch(LEAKS);
     expect(await axe(container)).toHaveNoViolations();
   });
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ describe("file-only sync runner checkout conversion", () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "keiko-file-only-sync-"));
     home = join(root, "home");
-    execFileSync("mkdir", ["-p", home]);
+    mkdirSync(home, { recursive: true });
     writeFileSync(
       join(home, ".gitconfig"),
       [
@@ -44,8 +44,11 @@ describe("file-only sync runner checkout conversion", () => {
   });
 
   afterEach(() => {
-    process.env.HOME = saved.HOME;
-    process.env.USERPROFILE = saved.USERPROFILE;
+    // Assigning `undefined` would leave the string "undefined" behind where the name was unset.
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
     rmSync(root, { recursive: true, force: true });
   });
 

@@ -33,6 +33,7 @@ import type {
   GitDeliveryPrPreviewResponse,
   GitDeliveryPushPreviewResponse,
 } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import type { GitRepositoryStatusResponse } from "@/lib/types";
 import type { GitEditorDiffResponse } from "@oscharko-dev/keiko-contracts";
 import {
@@ -73,8 +74,9 @@ const nativeFileDialogMock = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/native-file-dialog", () => nativeFileDialogMock);
+const nativeFileDialogCapability = vi.hoisted(() => ({ supported: true }));
 vi.mock("../../../hooks/useNativeFileDialogCapability", () => ({
-  useNativeFileDialogCapability: (): boolean => true,
+  useNativeFileDialogCapability: (): boolean => nativeFileDialogCapability.supported,
 }));
 
 // ─── ResizeObserver stub (no global shim in vitest.setup.ts) ──────────────────
@@ -2254,6 +2256,80 @@ describe("GitClientWindow — add-repository dialog", () => {
     );
     await waitFor(() => expect(client.reconnectRepository).toHaveBeenCalledWith(REPO_A.path));
     expect(client.registerRepository).not.toHaveBeenCalled();
+  });
+
+  it("keeps a standing refusal when the chooser is cancelled and focuses a picked path", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      registerRepository: vi.fn(async () => {
+        throw new ApiError("PATH_NOT_FOUND", "The path does not exist.", 400);
+      }),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Connect repository" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
+    const field = within(dialog).getByLabelText("Local repository path");
+    await user.type(field, "/home/me/missing");
+    await user.click(within(dialog).getByRole("button", { name: "Open repository" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This folder does not exist.",
+    );
+    const choose = within(dialog).getByRole("button", { name: "Choose local repository" });
+    nativeFileDialogMock.pickWithNativeDialog.mockResolvedValueOnce({ kind: "cancelled" });
+    await user.click(choose);
+    await waitFor(() => expect(choose).not.toHaveAttribute("aria-disabled"));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("This folder does not exist.");
+    nativeFileDialogMock.pickWithNativeDialog.mockResolvedValueOnce({
+      kind: "picked",
+      paths: ["/home/me/existing-repo"],
+    });
+    await user.click(choose);
+    await waitFor(() => expect(field).toHaveValue("/home/me/existing-repo"));
+    expect(field).toHaveFocus();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("clears a refusal when the person switches to the other way of adding", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      registerRepository: vi.fn(async () => {
+        throw new ApiError("PATH_NOT_FOUND", "The path does not exist.", 400);
+      }),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Connect repository" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
+    await user.type(within(dialog).getByLabelText("Local repository path"), "/home/me/missing");
+    await user.click(within(dialog).getByRole("button", { name: "Open repository" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This folder does not exist.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Clone repository" }));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("says why the folder button does nothing where Keiko has no folder chooser", async () => {
+    const user = userEvent.setup();
+    nativeFileDialogCapability.supported = false;
+    try {
+      render(<GitClientWindow client={makeClient()} />);
+      await user.click(await screen.findByRole("button", { name: "Connect repository" }));
+      const dialog = screen.getByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
+      const choose = within(dialog).getByRole("button", { name: "Choose local repository" });
+      expect(choose).toHaveAttribute("aria-disabled", "true");
+      await user.click(choose);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "Folder selection is not available in this Keiko session.",
+      );
+      expect(nativeFileDialogMock.pickWithNativeDialog).not.toHaveBeenCalled();
+    } finally {
+      nativeFileDialogCapability.supported = true;
+    }
   });
 
   it("Open local mode picks a folder and calls registerRepository with {path}", async () => {

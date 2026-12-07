@@ -2,10 +2,10 @@
 //
 // This is the merge-orchestration authority the #472 kernel and the #477 PR gateway both deferred: a
 // THIRD parallel execution authority, never an extension of the publish gateway or the PR gateway. A
-// merge shells a distinct `gh api` REST call (`PUT /repos/{owner}/{repo}/pulls/{number}/merge`) with a
+// merge is a distinct GitHub request (`PUT /repos/{owner}/{repo}/pulls/{number}/merge`) with a
 // distinct failure taxonomy (405 not-mergeable, 409 head-modified, 422 required-status-checks), so this
-// gateway has its OWN narrow two-method adapter port (read readiness + execute merge), its OWN dedicated
-// `gh api` allowlist, and its OWN GitHub merge-error classifier. It NEVER touches the local mutation
+// gateway has its OWN narrow two-method adapter port (read readiness + execute merge), its OWN typed
+// provider call, and its OWN GitHub merge-error classifier. It NEVER touches the local mutation
 // adapter, the publish gateway, or the PR gateway.
 //
 // Like the kernel and the other gateways, it is deterministic given its injected dependencies. It
@@ -151,7 +151,10 @@ export interface GitMergeAdapter {
 // surface as HTTP 405/409). Reordering rows silently flips the classification. The ambiguous-token test
 // pins this invariant — do not reorder or insert a row without re-checking it.
 const REJECTION_PHRASES: readonly (readonly [GitMergeRejectionReason, readonly string[]])[] = [
-  ["rate-limited", ["rate limit exceeded", "secondary rate limit", "exceeded a secondary rate"]],
+  [
+    "rate-limited",
+    ["http 429", "rate limit exceeded", "secondary rate limit", "exceeded a secondary rate"],
+  ],
   ["already-merged", ["pull request is already merged", "already merged"]],
   ["head-modified", ["head branch was modified", "base branch was modified", "was modified"]],
   ["conflict", ["merge conflict", "has conflicts", "is in conflict"]],

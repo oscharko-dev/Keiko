@@ -2,6 +2,7 @@ import { githubRepositorySlug } from "@oscharko-dev/keiko-connectors/github-prov
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   readGitPushRemoteUrls,
@@ -37,6 +38,10 @@ interface Options {
   readonly workspace: WorkspaceInfo;
   readonly correlationId?: string | undefined;
   readonly expectedRemoteUrl?: string | undefined;
+  // The push addresses a person approved on a Chat push card (#4615). The one read below decides
+  // the destination Git pushes to, so a remote re-pointed after the card is refused here, not by a
+  // second read before it.
+  readonly reviewedPushUrls?: readonly string[] | undefined;
   readonly current?: (() => boolean) | undefined;
 }
 
@@ -65,6 +70,7 @@ const GITHUB_PUSH_PREFLIGHT = defineActivityLogOperation({
         "multiple-push-urls",
         "missing-push-url",
         "expected-mismatch",
+        "destination-changed",
         "authority",
         "aborted",
         "invalid-remote",
@@ -89,25 +95,51 @@ interface PushDecision {
   readonly outcome: BindingOutcome;
 }
 
+// Each refusal's closed error kind, so a log-first investigation reads why a push stopped.
+const PREFLIGHT_ERROR_KIND: Readonly<Record<PreflightRefusal, ActivityLogErrorKind>> = {
+  "no-pod": "authority-denied",
+  ambiguous: "authority-denied",
+  "not-in-scope": "authority-denied",
+  "url-mismatch": "authority-denied",
+  "expected-mismatch": "authority-denied",
+  authority: "authority-denied",
+  "destination-changed": "target-mutated",
+  "multiple-push-urls": "invalid-request",
+  "missing-push-url": "invalid-request",
+  "invalid-remote": "invalid-request",
+  aborted: "cancelled",
+  "storage-unavailable": "unavailable",
+  "credential-unavailable": "unavailable",
+  "preparation-unavailable": "unavailable",
+};
+
 function logGitHubPushPreflight(deps: Deps, correlationId: string, outcome: BindingOutcome): void {
-  const admitted = outcome === "connected" || outcome === "unconnected";
+  const context =
+    outcome === "connected" || outcome === "unconnected"
+      ? { correlationId, level: "info" as const }
+      : { correlationId, level: "warn" as const, errorKind: PREFLIGHT_ERROR_KIND[outcome] };
   (deps.activityLog ?? processServerLogSink()).write(
-    activityLogEvent(
-      GITHUB_PUSH_PREFLIGHT,
-      { correlationId, level: admitted ? "info" : "warn" },
-      { bindingOutcome: outcome },
-    ),
+    activityLogEvent(GITHUB_PUSH_PREFLIGHT, context, { bindingOutcome: outcome }),
   );
 }
 
+function refusalPreparation(outcome: PreflightRefusal): Preparation {
+  if (outcome === "no-pod" || outcome === "credential-unavailable")
+    return { kind: "refused", rejection: "github-connection-required" };
+  return outcome === "destination-changed"
+    ? { kind: "refused", rejection: "destination-changed" }
+    : { kind: "refused" };
+}
+
 function refused(outcome: PreflightRefusal): PushDecision {
-  return {
-    outcome,
-    preparation:
-      outcome === "no-pod" || outcome === "credential-unavailable"
-        ? { kind: "refused", rejection: "github-connection-required" }
-        : { kind: "refused" },
-  };
+  return { outcome, preparation: refusalPreparation(outcome) };
+}
+
+function sameUrls(reviewed: readonly string[] | undefined, read: readonly string[]): boolean {
+  return (
+    reviewed === undefined ||
+    (reviewed.length === read.length && reviewed.every((url, index) => url === read[index]))
+  );
 }
 
 function configuredHostNames(deps: Deps, correlationId: string): ReadonlySet<string> | undefined {
@@ -209,13 +241,23 @@ async function decidePushPreparation(attempt: PushAttempt): Promise<PushDecision
   const remotes = await readGitPushRemoteUrls(read, remoteAlias);
   if (read.signal?.aborted === true) return refused("aborted");
   if (remotes.length === 0) return refused("missing-push-url");
+  if (!sameUrls(options.reviewedPushUrls, remotes)) return refused("destination-changed");
   const knownHosts = configuredHostNames(deps, correlationId);
   if (knownHosts === undefined) return refused("storage-unavailable");
+  return decideDestination(attempt, remotes, knownHosts);
+}
+
+// The push addresses decide the destination: one connected GitHub address, or none at all.
+async function decideDestination(
+  attempt: PushAttempt,
+  remotes: readonly string[],
+  knownHosts: ReadonlySet<string>,
+): Promise<PushDecision> {
   const target = remotes
-    .map((url) => inspectDestination(deps, url, knownHosts))
+    .map((url) => inspectDestination(attempt.deps, url, knownHosts))
     .find((destination) => destination.kind !== "unconnected");
   if (target === undefined)
-    return options.expectedRemoteUrl === undefined
+    return attempt.options.expectedRemoteUrl === undefined
       ? { outcome: "unconnected", preparation: { kind: "unconnected", remoteUrls: remotes } }
       : refused("expected-mismatch");
   if (remotes.length !== 1) return refused("multiple-push-urls");
