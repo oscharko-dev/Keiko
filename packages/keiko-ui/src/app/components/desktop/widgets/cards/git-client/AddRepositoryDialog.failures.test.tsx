@@ -240,3 +240,56 @@ describe("the folder chooser and the mode tabs", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+describe("AddRepositoryDialog clone destination", () => {
+  function openClone(cloneRepository: GitClientSeam["cloneRepository"]): void {
+    render(
+      <I18nProvider>
+        <AddRepositoryDialog
+          client={client({ cloneRepository })}
+          onAdded={vi.fn()}
+          onClose={vi.fn()}
+          initialMode="clone"
+        />
+      </I18nProvider>,
+    );
+  }
+
+  it("takes the destination from the system folder chooser and adds the repository's name", async () => {
+    const user = userEvent.setup();
+    const cloneRepository = vi.fn<GitClientSeam["cloneRepository"]>().mockResolvedValue({
+      project: PROJECT,
+    });
+    native.pick.mockResolvedValue({ kind: "picked", paths: ["/Users/me/Work"] });
+    openClone(cloneRepository);
+    await user.type(screen.getByLabelText("Repository URL"), "https://github.com/acme/report.git");
+    await user.click(screen.getByRole("button", { name: "Select folder" }));
+    const destination = screen.getByLabelText("Clone to folder");
+    await waitFor(() => expect(destination).toHaveValue("/Users/me/Work/report"));
+    expect(native.pick).toHaveBeenCalledWith(expect.objectContaining({ mode: "open-directory" }));
+    // The destination follows the address until the person edits it by hand.
+    await user.clear(screen.getByLabelText("Repository URL"));
+    await user.type(screen.getByLabelText("Repository URL"), "git@github.com:acme/ledger.git");
+    expect(destination).toHaveValue("/Users/me/Work/ledger");
+    await user.clear(destination);
+    await user.type(destination, "/Users/me/Work/books");
+    await user.type(screen.getByLabelText("Repository URL"), "x");
+    expect(destination).toHaveValue("/Users/me/Work/books");
+  });
+
+  it("keeps a Windows folder's separator and changes nothing when the chooser is cancelled", async () => {
+    const user = userEvent.setup();
+    openClone(vi.fn());
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://git.example.invalid/team/app/",
+    );
+    await user.click(screen.getByRole("button", { name: "Select folder" }));
+    expect(screen.getByLabelText("Clone to folder")).toHaveValue("");
+    native.pick.mockResolvedValue({ kind: "picked", paths: ["C:\\Users\\me\\Work\\"] });
+    await user.click(screen.getByRole("button", { name: "Select folder" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Clone to folder")).toHaveValue("C:\\Users\\me\\Work\\app"),
+    );
+  });
+});
