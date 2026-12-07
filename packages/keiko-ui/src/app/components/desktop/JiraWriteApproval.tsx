@@ -321,6 +321,20 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   id: "githubChange.field.releaseId",
 };
 
+/**
+ * A yes-or-no fact reads as a word in the person's language, never as `true` or `false`, and a
+ * release text that was not shortened says nothing about shortening.
+ */
+function readableGitHubFact(
+  field: string,
+  value: unknown,
+  t: ReturnType<typeof useTranslate>,
+): readonly [string, unknown][] {
+  if (field === "bodyTruncated" && value !== true) return [];
+  if (typeof value !== "boolean") return [[field, value]];
+  return [[field, t(value ? "githubChange.value.yes" : "githubChange.value.no")]];
+}
+
 function GitHubChangeDetails({
   approval,
   args,
@@ -344,12 +358,14 @@ function GitHubChangeDetails({
     ...approval.release,
   };
   const named = Object.fromEntries(
-    Object.entries(proposed).map(([field, value]) => {
-      const label = Object.hasOwn(GITHUB_ARGUMENT_LABELS, field)
-        ? GITHUB_ARGUMENT_LABELS[field]
-        : undefined;
-      return [label === undefined ? field : t(label), value];
-    }),
+    Object.entries(proposed)
+      .flatMap(([field, value]) => readableGitHubFact(field, value, t))
+      .map(([field, value]) => {
+        const label = Object.hasOwn(GITHUB_ARGUMENT_LABELS, field)
+          ? GITHUB_ARGUMENT_LABELS[field]
+          : undefined;
+        return [label === undefined ? field : t(label), value];
+      }),
   );
   return <ActionDetails args={named} managed={false} />;
 }

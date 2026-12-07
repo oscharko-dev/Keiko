@@ -3013,6 +3013,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.field.prerelease": "Vorabversion",
   "githubChange.field.tagExists": "Tag existiert bereits",
   "githubChange.field.bodyTruncated": "Text hier gekürzt",
+  "githubChange.value.yes": "Ja",
+  "githubChange.value.no": "Nein",
   "githubChange.field.releaseId": "Release-ID",
   "githubChange.create-release": "Release-Entwurf erstellen",
   "githubChange.publish-release": "Release veröffentlichen (öffentlich)",
@@ -3146,7 +3148,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffRefused":
     "GitHub hat den kombinierten Diff abgelehnt. Frage nach der Dateiliste und dem Patch einer einzelnen Datei.",
   "githubResults.tokenExpired":
-    "GitHub hat den Token abgelehnt. Prüfe die Verbindung in den Einstellungen.",
+    "GitHub hat den Token abgelehnt. Prüfe die Verbindung des GitHub-Pods in den Knowledge Pods.",
   "githubResults.permissionMissing":
     "Dem GitHub-Token fehlt die Berechtigung für diesen Lesezugriff.",
   "githubResults.rateLimit":
@@ -3182,7 +3184,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der GitHub-Pod wurde geändert. Wähle erneut Hinzufügen, um seine aktuellen Einstellungen zu verwenden.",
   "githubResults.scopeAddMissing": "Dieser GitHub-Pod wurde gelöscht.",
   "githubResults.scopeAddDisconnected":
-    "Bestätige die Verbindung dieses GitHub-Pods in den Einstellungen, bevor du das Repository erneut anforderst.",
+    "Bestätige die Verbindung dieses GitHub-Pods in den Knowledge Pods, bevor du das Repository erneut anforderst.",
   "githubResults.scopeAddFailed":
     "Das Repository konnte nicht hinzugefügt werden. Prüfe den GitHub-Pod und seine Verbindung und wiederhole die Anfrage.",
   "chat.connectors.jiraAdministration": "Jira-Instanz administrieren",

@@ -2840,6 +2840,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.field.prerelease": "Pre-release",
   "githubChange.field.tagExists": "Tag exists already",
   "githubChange.field.bodyTruncated": "Text shortened on this card",
+  "githubChange.value.yes": "Yes",
+  "githubChange.value.no": "No",
   "githubChange.field.releaseId": "Release ID",
   "githubChange.create-release": "Create draft release",
   "githubChange.publish-release": "Publish release (public)",
@@ -2973,7 +2975,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
   "githubResults.diffRefused":
     "GitHub refused the combined diff. Ask for the file list and an individual file's patch.",
-  "githubResults.tokenExpired": "GitHub refused the token. Check the connection in Settings.",
+  "githubResults.tokenExpired":
+    "GitHub refused the token. Check the GitHub Pod's connection in Knowledge Pods.",
   "githubResults.permissionMissing": "The GitHub token lacks permission for this read.",
   "githubResults.rateLimit": "GitHub has limited requests. Try again after the rate limit resets.",
   "githubResults.repositoryUnavailable": "The GitHub token cannot reach this repository.",
@@ -3003,7 +3006,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The GitHub Pod changed. Select Add again to use its current settings.",
   "githubResults.scopeAddMissing": "This GitHub Pod no longer exists.",
   "githubResults.scopeAddDisconnected":
-    "Verify this GitHub Pod's connection in Settings before requesting the repository again.",
+    "Verify this GitHub Pod's connection in Knowledge Pods before requesting the repository again.",
   "githubResults.scopeAddFailed":
     "The repository could not be added. Check the GitHub Pod and its connection, then try the request again.",
   "chat.connectors.jiraAdministration": "Administer the Jira instance",

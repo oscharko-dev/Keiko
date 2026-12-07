@@ -49,6 +49,40 @@ async function ready(): Promise<void> {
     expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled(),
   );
 }
+function publishReleaseApproval(
+  release: Partial<{ readonly bodyTruncated: boolean }> = {},
+): ChatToolWriteApprovalView {
+  return {
+    kind: "mcp-chat-write",
+    configurationDigest: "c".repeat(64),
+    chatId: "chat",
+    invocationId: "call-1",
+    approvalId: "approval-1",
+    operation: "github.publish-release",
+    actionDigest: "a".repeat(64),
+    state: "pending",
+    requestedAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+    githubMutation: {
+      operation: "github.publish-release",
+      repository: "fixture/project",
+      repositoryId: 9,
+      release: {
+        id: 501,
+        tag: "v1.2.0",
+        target: "main",
+        commit: "e".repeat(40),
+        tagExists: false,
+        title: "Spring release",
+        prerelease: true,
+        body: "Notes that become public.",
+        bodyTruncated: false,
+        ...release,
+      },
+    },
+  };
+}
+
 describe("Jira Chat write approvals", () => {
   it("checks current actionability, shows the exact action and requires explicit keyboard approval", async () => {
     const view = approval();
@@ -136,34 +170,7 @@ describe("Jira Chat write approvals", () => {
     expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
   });
   it("presents the draft release a person is asked to publish before they decide", async () => {
-    const view: ChatToolWriteApprovalView = {
-      kind: "mcp-chat-write",
-      configurationDigest: "c".repeat(64),
-      chatId: "chat",
-      invocationId: "call-1",
-      approvalId: "approval-1",
-      operation: "github.publish-release",
-      actionDigest: "a".repeat(64),
-      state: "pending",
-      requestedAt: Date.now(),
-      expiresAt: Date.now() + 60_000,
-      githubMutation: {
-        operation: "github.publish-release",
-        repository: "fixture/project",
-        repositoryId: 9,
-        release: {
-          id: 501,
-          tag: "v1.2.0",
-          target: "main",
-          commit: "e".repeat(40),
-          tagExists: false,
-          title: "Spring release",
-          prerelease: true,
-          body: "Notes that become public.",
-          bodyTruncated: false,
-        },
-      },
-    };
+    const view = publishReleaseApproval();
     const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
     render(
       <JiraWriteApproval
@@ -190,8 +197,29 @@ describe("Jira Chat write approvals", () => {
       "Tag exists already",
     ])
       expect(details).toHaveTextContent(value);
+    // Yes-or-no facts read as words, and a text that was not shortened says nothing about it.
+    expect(within(details).getByText("Yes")).toBeVisible();
+    expect(within(details).getByText("No")).toBeVisible();
+    expect(details).not.toHaveTextContent(/\b(?:true|false)\b/u);
+    expect(details).not.toHaveTextContent("Text shortened on this card");
     expect(screen.getByText("Publish release (public)")).toBeVisible();
     expect(decide).not.toHaveBeenCalled();
+  });
+  it("says on the publish card when the release text was shortened for it", async () => {
+    const view = publishReleaseApproval({ bodyTruncated: true });
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { releaseId: 501 } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    expect(details).toHaveTextContent("Text shortened on this card");
+    expect(within(details).getAllByText("Yes")).toHaveLength(2);
   });
   it("shows the files bound by the Git write preview before accepting a decision", async () => {
     const view: ChatToolWriteApprovalView = {

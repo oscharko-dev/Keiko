@@ -1,9 +1,13 @@
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { change, read } from "./everyday-issue-walk.mjs";
-import { requireLab } from "./lab-session.mjs";
+import { LabError, requireLab } from "./lab-session.mjs";
 
 export const MODES = Object.freeze(["governed-assist", "supervised-coding", "autonomous-delivery"]);
 const RELEASE_PAGE = "/releases?per_page=20&page=1";
 const CLEANUP_PAGES = 5;
+/** GitHub lists a release it just created after a short delay; the walk waits this long at most. */
+const LISTING_ATTEMPTS = 20;
 
 function tagOf(ctx, label) {
   return `${ctx.prefix}-${label}`;
@@ -25,12 +29,21 @@ async function seedDraft(ctx, label) {
   return row;
 }
 
-export async function releaseReadWalk(ctx) {
-  let rows = await ctx.native(RELEASE_PAGE);
-  if (rows.length === 0) {
-    await seedDraft(ctx, "seed");
-    rows = await ctx.native(RELEASE_PAGE);
+/** The first release page, with a seeded draft when the repository has none, once GitHub lists it. */
+async function releasePage(ctx) {
+  const rows = await ctx.native(RELEASE_PAGE);
+  if (rows.length > 0) return rows;
+  const seeded = await seedDraft(ctx, "seed");
+  for (let attempt = 0; attempt < LISTING_ATTEMPTS; attempt += 1) {
+    const listed = await ctx.native(RELEASE_PAGE);
+    if (listed.some((x) => x.id === seeded.id)) return listed;
+    await delay(500);
   }
+  throw new LabError("seed-draft-not-listed");
+}
+
+export async function releaseReadWalk(ctx) {
+  const rows = await releasePage(ctx);
   await ctx.step(
     "releases-list",
     read("github.releases", {}, "Show me the releases of this repository."),
@@ -114,6 +127,23 @@ async function stillDraft(ctx, row) {
   return now.draft === true && now.published_at === null;
 }
 
+/**
+ * The card names what becomes public and the commit the new tag will name, in words a person
+ * reads. `LAB_CAPTURE_DIR`, a private directory, keeps a picture of it for the visual check.
+ */
+async function publishCardShows(ctx, row, preview) {
+  const head = await ctx.native("/git/ref/heads/" + row.target_commitish);
+  const text = await preview.innerText();
+  const named = ["Title", "Pre-release", "Commit", "Tag exists already", head.object?.sha];
+  requireLab(
+    named.every((x) => typeof x === "string" && text.includes(x)) &&
+      !/\b(?:true|false)\b/u.test(text),
+    "publish-card-incomplete",
+  );
+  const directory = process.env.LAB_CAPTURE_DIR;
+  if (directory) await preview.screenshot({ path: join(directory, "publish-card.png") });
+}
+
 /** Publishing always asks, in every mode: a decline leaves the draft, a confirm publishes it. */
 export async function publishWalk(ctx, drafts) {
   await ctx.setMode("autonomous-delivery");
@@ -122,7 +152,10 @@ export async function publishWalk(ctx, drafts) {
     "release-publish-decline",
     publishScenario(row, {
       decline: true,
-      beforeDecision: async () => requireLab(await stillDraft(ctx, row), "effect-before-decision"),
+      beforeDecision: async ({ preview }) => {
+        requireLab(await stillDraft(ctx, row), "effect-before-decision");
+        await publishCardShows(ctx, row, preview);
+      },
     }),
     async (result) => result.reason === "confirmation-declined" && (await stillDraft(ctx, row)),
   );
