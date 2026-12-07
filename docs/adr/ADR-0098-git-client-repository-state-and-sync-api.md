@@ -207,8 +207,9 @@ as written. A push whose destinations do not fit
 the card, or that has more push addresses than one bounded read holds, is refused as
 `destination-too-long`; one whose scp path carries an "@" of its own, which would read as another
 login, or whose address Git ends at a bracketed host after an "@" past the login (Git ends the
-host at the "]" after the first "@[" anywhere in the address, even past the first "/"), as
-`destination-ambiguous`; and one the executor would not push to (a password, a login outside ssh,
+host at the "]" after the first "@[" anywhere in the address, even past the first "/"), or whose
+login holds a bracket (Git ends a host that starts with "[" at the first "]", so
+`[evil.example]@github.com:o/r` goes to `evil.example`), as `destination-ambiguous`; and one the executor would not push to (a password, a login outside ssh,
 `git+ssh` and `ssh+git`, or a host Keiko cannot check) as `destination-not-allowed`, so nobody
 approves an address they could not read or a push that could not run. A drive letter is a folder
 only on Windows; elsewhere Git reads `c:/x` as the ssh host `c`, and so does the card. The push compares the reviewed addresses in the same read that decides where Git

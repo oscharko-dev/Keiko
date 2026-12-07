@@ -10,6 +10,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
 import { recordEverydayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   createGitHubChatProvider,
   createGitHubReadProvider,
@@ -322,11 +323,21 @@ function refusedChange(operation: string, reason: string): object {
   return { isError: true, data: { operation, outcome: "refused", reason } };
 }
 
+/** A change with its own arguments digest, so two inputs are one change only when equal. */
+function change(
+  operation: GitHubEverydayWriteInput["operation"],
+  args: GitHubEverydayWriteInput["arguments"],
+): GitHubEverydayWriteInput {
+  const argumentsDigest = sha256Hex(canonicalise({ operation, ...args }));
+  return { ...ordinaryInput(), operation, arguments: args, argumentsDigest };
+}
+
 function issueClose(number: number, title?: string): GitHubEverydayWriteInput {
-  return {
-    ...ordinaryInput(),
-    arguments: { number, state: "closed", ...(title === undefined ? {} : { title }) },
-  };
+  return change("github.update-issue", {
+    number,
+    state: "closed",
+    ...(title === undefined ? {} : { title }),
+  });
 }
 
 it("does not ask again for a review publication the person declined in this turn", async () => {
@@ -343,6 +354,12 @@ it("does not ask again for a review publication the person declined in this turn
     earlier,
   );
   expect(consent).toHaveBeenCalledOnce();
+  // Another verdict on the same draft is another change, with its own card.
+  const approve = "d".repeat(64);
+  await expect(retry.submit(draft.id, draft.digest, "APPROVE", approve)).resolves.toMatchObject(
+    declined,
+  );
+  expect(consent).toHaveBeenCalledTimes(2);
   const reply = {
     access: {
       binding: POD.binding,
@@ -356,7 +373,7 @@ it("does not ask again for a review publication the person declined in this turn
   // A reply on the same pull request is another change: the decline does not answer for it.
   const notAsked = { outcome: "refused", reason: "confirmation-required" };
   await expect(retry.reply(reply, DIGEST)).resolves.toMatchObject(notAsked);
-  expect(consent).toHaveBeenCalledOnce();
+  expect(consent).toHaveBeenCalledTimes(2);
   expect(f.write).not.toHaveBeenCalled();
   const refusals = f.events
     .filter((event) => event.op === "github.review.workflow")
@@ -367,6 +384,7 @@ it("does not ask again for a review publication the person declined in this turn
   expect(refusals).toEqual([
     expect.objectContaining({ phase: "confirm", count: 0, ...declined }),
     expect.objectContaining({ phase: "confirm", count: 0, ...earlier }),
+    expect.objectContaining({ phase: "confirm", count: 0, ...declined }),
     expect.objectContaining({ phase: "reply", count: 0, ...notAsked }),
   ]);
 });
@@ -740,46 +758,50 @@ it.each(["governed-assist", "autonomous-delivery"] as const)(
     const first = await write(issueClose(7, "Declined"), "first", f.signal, () => true);
     expect(first).toMatchObject(declined);
     expect(first.data.message).toContain("Do not ask for it again in this turn");
-    const again = await write(issueClose(7), "retry", f.signal, () => true);
+    const again = await write(issueClose(7, "Declined"), "retry", f.signal, () => true);
     expect(again).toMatchObject(
       refusedChange("github.update-issue", "confirmation-declined-earlier"),
     );
     expect(again.data.message).toContain("declined this same change earlier in this turn");
     expect(consent).toHaveBeenCalledOnce();
     await expect(
-      write(issueClose(8, "Declined"), "other", f.signal, () => true),
+      write(issueClose(7), "other-details", f.signal, () => true),
     ).resolves.toMatchObject(declined);
     expect(consent).toHaveBeenCalledTimes(2);
+    await expect(
+      write(issueClose(8, "Declined"), "other-issue", f.signal, () => true),
+    ).resolves.toMatchObject(declined);
+    expect(consent).toHaveBeenCalledTimes(3);
     expect(f.write).not.toHaveBeenCalled();
   },
 );
 
-it("asks again for a different change on the item or a new item with another title", async () => {
+it("asks again for every change whose details differ from the declined one", async () => {
   const consent = declineEveryCard(() => f);
   const f = fixture(
     "governed-assist",
-    'Comment on issue #7, close issue #7 and create issues titled "A" and "B"',
+    'Comment on issue #7, rename and close issue #7 and create issues titled "A" and "B"',
     consent,
   );
   const write = f.reviews.write;
   if (write === undefined) throw new Error("Missing GitHub change session");
-  const comment = { ...ordinaryInput(), operation: "github.comment-issue" as const };
-  const created = (title: string): GitHubEverydayWriteInput => ({
-    ...ordinaryInput(),
-    operation: "github.create-issue",
-    arguments: { title },
-  });
   const refusal = async (input: GitHubEverydayWriteInput, id: string): Promise<unknown> =>
     (await write(input, id, f.signal, () => true)).data.reason;
-  const commentOn7 = { ...comment, arguments: { number: 7, body: "Synthetic comment" } };
-  await expect(refusal(commentOn7, "comment")).resolves.toBe("confirmation-declined");
+  const comment = (body: string): GitHubEverydayWriteInput =>
+    change("github.comment-issue", { number: 7, body });
+  const created = (title: string): GitHubEverydayWriteInput =>
+    change("github.create-issue", { title });
+  const renamed = change("github.update-issue", { number: 7, title: "Renamed" });
+  await expect(refusal(comment("first"), "comment-first")).resolves.toBe("confirmation-declined");
+  await expect(refusal(comment("second"), "comment-second")).resolves.toBe("confirmation-declined");
+  await expect(refusal(renamed, "rename")).resolves.toBe("confirmation-declined");
   await expect(refusal(issueClose(7), "close")).resolves.toBe("confirmation-declined");
   await expect(refusal(created("A"), "create-a")).resolves.toBe("confirmation-declined");
   await expect(refusal(created("B"), "create-b")).resolves.toBe("confirmation-declined");
   await expect(refusal(created("A"), "create-a-again")).resolves.toBe(
     "confirmation-declined-earlier",
   );
-  expect(consent).toHaveBeenCalledTimes(4);
+  expect(consent).toHaveBeenCalledTimes(6);
   expect(f.write).not.toHaveBeenCalled();
 });
 
@@ -817,13 +839,14 @@ it("records a change refused for an earlier decline under its own closed reason"
   await tool.execute(close, invocation("first"));
   await tool.execute(close, invocation("again"));
   expect(consent).toHaveBeenCalledOnce();
+  // The dispatcher's digest tells the same change from one with other details.
+  await tool.execute({ ...close, title: "Renamed" }, invocation("other-details"));
+  expect(consent).toHaveBeenCalledTimes(2);
+  const declined = { level: "info", outcome: "refused", reason: "confirmation-declined" };
   expect(lines.map((event) => JSON.parse(formatActivityLogProofLine(event)) as object)).toEqual([
-    expect.objectContaining({ level: "info", outcome: "refused", reason: "confirmation-declined" }),
-    expect.objectContaining({
-      level: "info",
-      outcome: "refused",
-      reason: "confirmation-declined-earlier",
-    }),
+    expect.objectContaining(declined),
+    expect.objectContaining({ ...declined, reason: "confirmation-declined-earlier" }),
+    expect.objectContaining(declined),
   ]);
   for (const event of lines) expect(event).toMatchObject({ correlationId: "fixture-decline" });
 });

@@ -85,6 +85,11 @@ describe("pushDestinationText", () => {
     "ssh://x@evil.example.invalid/y@[github.com]/z",
     "ssh://x@evil.example.invalid/y%40%5Bgithub.com%5D/z",
     "git@evil.example.invalid:o/x@[github.com]:r",
+    // Git ends a host that starts with "[" at the first "]": a bracketed login names that host.
+    "[evil.example.invalid]@git.example.invalid:o/r",
+    "[evil.example.invalid]git@github.com:o/r",
+    "x[evil.example.invalid]@github.com:o/r",
+    "ssh://[evil.example.invalid]@git.example.invalid/o/r",
   ])("names no host for %s, which could be misread", (url) => {
     expect(pushDestinationText(url)).toBeUndefined();
   });

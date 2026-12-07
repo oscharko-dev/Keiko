@@ -782,8 +782,8 @@ An everyday Chat GitHub write (`github.create-issue`, `github.comment-issue`, `g
 and the other write operations) and the review workflow line `github.review.workflow` record a
 declined confirmation as `confirmation-declined`. When the person declined the same change earlier in
 the turn, a repeated call is refused without a card and records `confirmation-declined-earlier`. The
-same change means the same operation on the same repository and issue, pull request or branch, the
-same review thread, and for a new item the same title. Neither carries an `errorKind`: an everyday
+same change means the same operation on the same repository with the same arguments (their canonical
+digest); a change with any other detail gets its own card. Neither carries an `errorKind`: an everyday
 write records both at `info` level, and `github.review.workflow` keeps `warn` for every refusal.
 
 `git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.

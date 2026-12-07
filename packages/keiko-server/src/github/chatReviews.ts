@@ -503,13 +503,13 @@ const DECLINED_CHANGE_MESSAGE =
 const DECLINED_EARLIER_MESSAGE =
   "Not shown: the person declined this same change earlier in this turn, so nothing was changed. Do not ask for it again in this turn; tell the person it was not done and that they can ask for it in a new message.";
 
-/** One change: its kind, repository and item, the thread it answers, and a new item's title. */
-type WriteTarget = readonly unknown[];
+/** One exact change: its kind, repository and the digest of every argument it carries. */
+type WriteTarget = readonly [operation: string, repositoryId: number, argumentsDigest: string];
 
 /**
- * A person's decline stands for the rest of the turn: the same change on the same item is refused
- * without a second card, whichever tool invocation asks. Any other change, on that item or another,
- * still gets its own card.
+ * A person's decline stands for the rest of the turn: the exact same change is refused without a
+ * second card, whichever tool invocation asks. Any other change, on that item or another, and the
+ * same kind of change with other details, still gets its own card.
  */
 type TurnDeclines = <T>(
   target: WriteTarget | undefined,
@@ -529,17 +529,8 @@ function turnDeclines(): TurnDeclines {
   };
 }
 
-/** A new item has no number or branch yet, so its title names it. */
 function changeTarget(input: GitHubEverydayWriteInput): WriteTarget {
-  const { number, branch, head, threadId, title } = input.arguments;
-  const item = number ?? branch ?? head;
-  return [
-    input.operation,
-    input.repository.id,
-    item ?? null,
-    threadId ?? null,
-    item === undefined ? (title ?? null) : null,
-  ];
+  return [input.operation, input.repository.id, input.argumentsDigest];
 }
 
 function declinedChange(
@@ -649,16 +640,17 @@ function reviewToolSession(
     submit: (id, digest, _event, argumentsDigest): Promise<GitHubReviewSubmitResult> => {
       const draft = drafts.read(id, digest);
       return declines(
-        draft === undefined ? undefined : ["submit-review", draft.repository.id, draft.number],
+        draft === undefined
+          ? undefined
+          : [GITHUB_SUBMIT_REVIEW, draft.repository.id, argumentsDigest],
         () => submitReview(invocation, drafts, actionId, signal, id, digest, argumentsDigest),
         reviewDeclined,
         () => reportWorkflow(invocation, "confirm", DECLINED_EARLIER_REVIEW),
       );
     },
     reply: (reply, argumentsDigest): Promise<GitHubReviewSubmitResult> => {
-      const { pull } = reply.access;
       return declines(
-        ["reply-to-review-comment", pull.repository.id, pull.number, reply.comment],
+        [GITHUB_REPLY_TO_REVIEW_COMMENT, reply.access.pull.repository.id, argumentsDigest],
         () => replyReview(invocation, actionId, signal, reply, argumentsDigest),
         reviewDeclined,
         () => reportWorkflow(invocation, "reply", DECLINED_EARLIER_REVIEW),

@@ -27,7 +27,9 @@ what Git would do, or when the push could not run afterwards:
 - `destination-ambiguous`: Git and a reader of the address would name different hosts, for example
   an scp path with an "@" of its own (`evil.example:x@github.com:r`), a bracketed host after an
   "@" past the login (Git ends the host at the "]" after the first "@[" anywhere in the address),
-  a "?", "#" or escaped character in an ssh login, or an address with a carriage return in it.
+  a login with a bracket in it (`[evil.example]@github.com:o/r` makes Git contact
+  `evil.example`), a "?", "#" or escaped character in an ssh login, or an address with a carriage
+  return in it.
 - `destination-too-long`: the addresses do not fit the card, or the remote has more push addresses
   than one bounded read holds.
 

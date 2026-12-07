@@ -98,6 +98,15 @@ describe("classifyWorkspaceRemoteHost", () => {
     ],
     ["a bracketed host in a git protocol path", "git://evil.example.invalid/y@[github.com]/z"],
     ["a bracketed host after an scp path", "git@evil.example.invalid:o@[github.com]:r"],
+    // Git ends a host that starts with "[" at the first "]", so a bracket in the login names
+    // another host than the one after the "@".
+    ["a bracketed scp login", "[evil.example.invalid]@git.example.invalid:o/r"],
+    ["a bracketed scp login before github.com", "[evil.example.invalid]@github.com:o/r"],
+    ["a bracketed scp login with a name", "[evil.example.invalid]git@github.com:o/r"],
+    ["a bracket inside an scp login", "x[evil.example.invalid]@github.com:o/r"],
+    ["a bracketed ssh login", "ssh://[evil.example.invalid]@github.com/o/r"],
+    ["a bracketed git+ssh login", "git+ssh://[evil.example.invalid]@git.example.invalid/o/r"],
+    ["a bracketed ssh login with a port", "ssh://[evil.example.invalid]:22@github.com/o/r"],
   ])("does not recognize %s", (_case, remote) => {
     expect(classifyWorkspaceRemoteHost(remote)).toEqual({ kind: "unrecognized" });
   });
@@ -114,6 +123,8 @@ describe("ambiguousRemoteAuthority", () => {
     ["SSH://x#@github.com/o/r.git", true],
     ["ssh://git@[::1]:22/o/r.git", false],
     ["ssh://x@evil.example.invalid/y@[github.com]/z", true],
+    ["ssh://[evil.example.invalid]@github.com/o/r", true],
+    ["ssh://x[y]@github.com/o/r", true],
     // curl, not Git's own transport, reads an https URL, so a later "@[" names no host.
     ["https://git.example.invalid/y@[github.com]/z", false],
   ])("%s is ambiguous: %s", (remote, ambiguous) => {
@@ -146,6 +157,8 @@ describe("isAdmittedPushDestination", () => {
     ["an escaped host", "https://git%68ub.com/o/r"],
     ["a second scp host before a bracketed host", "x@y:z@[github.com]:o/r"],
     ["a bracketed host in an ssh path", "ssh://x@evil.example.invalid/y@[github.com]/z"],
+    ["a bracketed scp login", "[evil.example.invalid]@git.example.invalid:o/r"],
+    ["a bracketed ssh login", "ssh://[evil.example.invalid]@git.example.invalid/o/r"],
   ])("refuses %s", (_case, remote) => {
     expect(isAdmittedPushDestination(remote)).toBe(false);
   });
@@ -168,6 +181,10 @@ const SSH_REMOTES = [
   "ssh://x@evil.example.invalid/y%40%5Bgithub.com%5D/z",
   "https:evil.example.invalid/o/r",
   "file:evil.example.invalid:o/r",
+  "[evil.example.invalid]@github.com:o/r",
+  "[evil.example.invalid]git@github.com:o/r",
+  "ssh://[evil.example.invalid]@github.com/o/r",
+  "git+ssh://[evil.example.invalid]:22@github.com/o/r",
   "user:secret@git.example.invalid:x",
   "c:/repos/r.git",
   "/srv/git/r.git",

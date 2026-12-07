@@ -693,7 +693,8 @@ function readPushDestinationUrls(
 // host after the login's last "@".
 const URL_FORM = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
 const CURL_URL = /^(?:https?|ftps?):\/\//iu;
-const SCP_FORM = /^((?:[^/[]*@)?\[[^\]/]*\]|[^:/]+):(.*)$/u;
+const SCP_FORM = /^((?:[^/[\]]*@)?\[[^\]/]*\]|[^:/[\]]+):(.*)$/u;
+const BRACKET = /[[\]]/u;
 const DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
 
 const NON_ASCII = /[^\u0020-\u007E]/gu;
@@ -725,10 +726,21 @@ function rewrittenByUrlParser(url: string): boolean {
   return url.includes("\\") || withHiddenCharactersMarked(url) !== url;
 }
 
+/**
+ * An scp address with a bracket before its colon that is not a bracketed host: Git ends a host that
+ * starts with "[" at the first "]", so the card could not name Git's host unambiguously.
+ */
+function strayScpBracket(url: string): boolean {
+  const slash = url.indexOf("/");
+  const authority = slash === -1 ? url : url.slice(0, slash);
+  const colon = authority.indexOf(":");
+  return colon !== -1 && BRACKET.test(authority.slice(0, colon));
+}
+
 function destinationOf(url: string, platform: NodeJS.Platform): string | undefined {
   if (URL_FORM.test(url)) return urlDestination(url);
   const scp = platform === "win32" && DRIVE_PATH.test(url) ? null : SCP_FORM.exec(url);
-  if (scp === null) return withHiddenCharactersMarked(url);
+  if (scp === null) return strayScpBracket(url) ? undefined : withHiddenCharactersMarked(url);
   const [, login = "", path = ""] = scp;
   // "evil:x@github.com:team/r.git" goes to the host "evil": a path with an "@" of its own reads as
   // another login, so the card could not name Git's host unambiguously.

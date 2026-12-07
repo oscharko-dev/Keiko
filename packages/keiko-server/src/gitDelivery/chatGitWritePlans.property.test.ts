@@ -86,7 +86,17 @@ it("never shows two names that differ in one hidden character alike", async () =
 // Remotes Git hands to ssh, in the scp form and as ssh URLs, with the logins and bracketed hosts
 // whose reading differs between a regular expression and Git's own parser.
 const SSH_PREFIXES = ["", "ssh://", "git+ssh://", "https:", "file:"] as const;
-const SSH_LOGINS = ["", "git@", "x@y:", "a:b@", "u@v@", "alice:pw@"] as const;
+const SSH_LOGINS = [
+  "",
+  "git@",
+  "x@y:",
+  "a:b@",
+  "u@v@",
+  "alice:pw@",
+  "[evil.example.invalid]@",
+  "[evil.example.invalid]git@",
+] as const;
+const PLAIN_LOGINS = ["", "git@"] as const;
 const SSH_HOSTS = ["github.com", "[github.com]", "[::1]", "git.example.invalid", "GitHub.COM."];
 const SSH_TAILS = ["", "x@[github.com]/", "x%40%5Bgithub.com%5D/", "x@evil.example.invalid:"];
 
@@ -94,7 +104,9 @@ function sshRemote(random: Random): string {
   const prefix = random.pick(SSH_PREFIXES);
   const separator = prefix.endsWith("//") ? "/" : ":";
   const tail = random.chance(0.5) ? "" : random.pick(SSH_TAILS);
-  const host = `${random.pick(SSH_LOGINS)}${random.pick(SSH_HOSTS)}`;
+  // Plain logins are drawn more often, so admitted cards stay frequent beside the hostile logins.
+  const login = random.chance(0.4) ? random.pick(PLAIN_LOGINS) : random.pick(SSH_LOGINS);
+  const host = `${login}${random.pick(SSH_HOSTS)}`;
   return `${prefix}${host}${separator}o/${tail}r.git`;
 }
 
@@ -119,7 +131,7 @@ it.skipIf(process.platform === "win32")(
     let shown = 0;
     await checkProperty({
       name,
-      runs: 60,
+      runs: 100,
       generate: sshRemote,
       property: (remote) => {
         const contacted = contactedHost(remote);
@@ -136,21 +148,21 @@ it.skipIf(process.platform === "win32")(
         shown++;
       },
     });
-    const { runs } = propertySettings({ name, runs: 60 });
+    const { runs } = propertySettings({ name, runs: 100 });
     assertFrequencyFloor({
       what: "a classified host",
       count: classified,
       runs,
       share: 0.2,
-      validatedRuns: 60,
+      validatedRuns: 100,
     });
     assertFrequencyFloor({
       what: "an admitted card",
       count: shown,
       runs,
       share: 0.1,
-      validatedRuns: 60,
+      validatedRuns: 100,
     });
   },
-  30_000,
+  60_000,
 );

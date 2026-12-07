@@ -2,7 +2,8 @@ import { isIP } from "node:net";
 import { domainToASCII } from "node:url";
 import { isSafeGitPositional } from "./resolve.js";
 
-const SCP_HOST = /^(?:[^@/:?\s\\]+@)?(\[[^\]\s]+\]|[^/:@?#\s\\]+):/u;
+// Git ends a host that starts with "[" at the first "]", so a login never holds a bracket.
+const SCP_HOST = /^(?:[^@/:?\s\\[\]]+@)?(\[[^\]\s]+\]|[^/:@?#\s\\]+):/u;
 /** A plain login before a bracketed host, the only "@[" form Keiko reads as Git does. */
 const SCP_BRACKETED_HOST = /^(?:[^@/:?#\s\\[\]]+@)?(\[[^\]\s]+\]):/u;
 // Git reads a drive letter as a folder only on Windows; elsewhere "c:/x" is the ssh host "c".
@@ -11,6 +12,8 @@ const WINDOWS_DRIVE = /^[a-z]:/iu;
 const URL_FORM = /^[a-z][a-z0-9+.-]*:\/\//iu;
 const SSH_SCHEMES = new Set(["ssh:", "git+ssh:", "ssh+git:"]);
 const EXTERNAL_TRANSPORT = /^[a-z][a-z0-9+.-]*::/iu;
+const SSH_AMBIGUOUS_AUTHORITY = /[?#%\\]/u;
+const BRACKET = /[[\]]/u;
 const DNS_LABEL = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/u;
 
 export type WorkspaceRemoteHost =
@@ -40,6 +43,8 @@ const CURL_SCHEMES = new Set(["http", "https", "ftp", "ftps"]);
  * github.com). Every other scheme hands everything before the first "/" to ssh or Git's own
  * transport as written, and ssh contacts the host after its last "@", so a "?", "#", "%" or
  * backslash there, or a second "@", makes the URL parser name another host than the one contacted.
+ * Git ends a host that starts with "[" at the first "]", so a bracket in the login names another
+ * host too: "ssh://[evil.example]@github.com/r" makes ssh contact evil.example.
  */
 export function ambiguousRemoteAuthority(remote: string): boolean {
   const start = remote.indexOf("://");
@@ -49,8 +54,8 @@ export function ambiguousRemoteAuthority(remote: string): boolean {
     const slash = address.indexOf("/");
     const authority = slash === -1 ? address : address.slice(0, slash);
     return (
-      /[?#%\\]/u.test(authority) ||
-      secondLogin(authority) ||
+      SSH_AMBIGUOUS_AUTHORITY.test(authority) ||
+      ambiguousSshLogin(authority) ||
       bracketPastAuthority(address, authority.length)
     );
   }
@@ -62,6 +67,11 @@ export function ambiguousRemoteAuthority(remote: string): boolean {
 
 function secondLogin(authority: string): boolean {
   return authority.indexOf("@") !== authority.lastIndexOf("@");
+}
+
+/** A second "@", or a bracket in the login, which Git would read as the start or end of a host. */
+function ambiguousSshLogin(authority: string): boolean {
+  return secondLogin(authority) || BRACKET.test(authority.slice(0, authority.lastIndexOf("@") + 1));
 }
 
 /**
