@@ -227,7 +227,20 @@ async function releaseMatches(target: ReadbackTarget): Promise<boolean> {
   );
   if ("reason" in result) return false;
   const row = gitHubJsonObject(result.body);
-  return row?.id === id && releaseFieldsMatch(row, request);
+  if (row?.id !== id || !releaseFieldsMatch(row, request)) return false;
+  return request.releaseCommit === undefined || tagAt(target, row.tag_name, request.releaseCommit);
+}
+
+/** A published release's new tag names the commit the person approved. */
+async function tagAt(target: ReadbackTarget, tag: unknown, commit: string): Promise<boolean> {
+  if (typeof tag !== "string") return false;
+  const path = "git/ref/tags/" + tag.split("/").map(encodeURIComponent).join("/");
+  const reply = gitHubReviewReadReply(
+    await target.read(repositoryRead(target.repository.id, path)),
+  );
+  if ("reason" in reply) return false;
+  const object = gitHubJsonObject(gitHubJsonObject(reply.body)?.object);
+  return object?.type === "commit" && object.sha === commit;
 }
 
 /** Mutations whose target is a release or a ref, not an issue or pull request number. */

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { isGitCiFailureContextResult } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
+import {
+  GIT_CI_FAILURE_MAX_INPUT_BYTES,
+  isGitCiFailureContextResult,
+} from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { readGitHubCheckFailures } from "./checkFailures.js";
@@ -163,6 +166,23 @@ describe("check failure analysis", () => {
     if ("reason" in result) throw new Error(result.reason);
     expect(result.context.sourceCount).toBe(4);
     expect(result.context.completeness.complete).toBe(false);
+  });
+
+  it("keeps the context and marks it incomplete when a page would pass the byte bound", async () => {
+    const wide = { ...ANNOTATION, raw_details: "x".repeat(GIT_CI_FAILURE_MAX_INPUT_BYTES) };
+    const { read, paths } = reader({ ...BASE_ROUTES, "/check-runs/301/annotations": ok([wide]) });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(isGitCiFailureContextResult({ status: "observed", context: result.context })).toBe(true);
+    expect(result.context.completeness.bytes).toBeLessThanOrEqual(GIT_CI_FAILURE_MAX_INPUT_BYTES);
+    expect(result.context.completeness.complete).toBe(false);
+    // The oversized page is dropped; the job read after it and the closing identity read still run.
+    expect(result.context.entries.map((entry) => entry.kind)).toEqual([
+      "check-summary",
+      "job",
+      "step",
+    ]);
+    expect(paths.filter((path) => path.endsWith("/pulls/7"))).toHaveLength(2);
   });
 
   it("propagates an authority loss instead of a partial context", async () => {

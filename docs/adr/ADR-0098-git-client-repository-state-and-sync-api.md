@@ -217,7 +217,8 @@ pushes (the push preparation's read of the remote's push URLs, whose result is p
 transport), so a remote re-pointed while the card is open, or before dispatch, is never pushed to;
 the publish gateway records it as the closed rejection `destination-changed`, and Chat reports it
 as `changed-since-review`. A fetch or pull card names where it reads from the same way: the one
-address Git fetches from (the remote's first URL, user URL rewrites included), with the same
+address Git fetches from (the remote's first URL, read in the fetch's own config scope: the
+user's URL rewrites apply, the system scope is off as it is for the fetch), with the same
 `destination-too-long` and `destination-ambiguous` refusals. A fetch reads from the branch's
 upstream remote, else the only remote, else `origin`, and names that remote to Git, so the run
 reads from the remote the card showed; a fetch that cannot tell (several remotes, none of them

@@ -23,9 +23,12 @@ import {
   GITHUB_REVIEW_AUDIT_NONE_REASONS,
   GITHUB_REVIEW_AUDIT_PULLS_MAX,
   GITHUB_REVIEW_AUDIT_REVIEWS_MAX,
+  GITHUB_REVIEW_AUDIT_STATES,
   auditGitHubPullReviews,
   type GitHubAuditPull,
+  type GitHubAuditReview,
   type GitHubAuditTemplate,
+  type GitHubPullAudit,
   type GitHubReviewAudit,
 } from "./reviewAudit.js";
 import { sourceRevision } from "./reviewBody.js";
@@ -38,6 +41,15 @@ const DESCRIPTION =
   "Audit the reviews of one page of pull requests: for each, the review template they follow and the sections they lack.";
 const MAX_RESULT_BYTES = 60_000;
 const REVIEWS_PAGE_SIZE = 100;
+/**
+ * GitHub lists reviews oldest first, so the newest are on the last page. A pull request with more
+ * reviews than these pages hold is audited on the ones read and marked truncated.
+ */
+const REVIEWS_PAGES_MAX = 3;
+const REVIEW_STATES: readonly GitHubAuditReview["state"][] = [
+  ...GITHUB_REVIEW_AUDIT_STATES,
+  "PENDING",
+];
 const PAGE_MAX = 100;
 const NATURAL = { type: "integer", minimum: 0 } as const;
 const STRING = { type: "string" } as const;
@@ -65,7 +77,7 @@ const VERDICT = {
 const REVIEW = object(
   {
     id: NATURAL,
-    state: STRING,
+    state: { type: "string", enum: [...GITHUB_REVIEW_AUDIT_STATES] },
     ...VERDICT,
     reordered: NATURAL,
     claimed: STRING,
@@ -184,17 +196,23 @@ function operationRequest(
   return request;
 }
 
+interface Rows {
+  readonly rows: readonly Readonly<Record<string, unknown>>[];
+  /** GitHub announced a further page. */
+  readonly more: boolean;
+}
+
 async function rows(
   read: GitHubReviewRead,
   request: ReturnType<typeof githubOperationRequest>,
-): Promise<readonly Record<string, unknown>[] | Refused> {
+): Promise<Rows | Refused> {
   if (request === undefined) return { refused: "invalid-arguments" };
   const reply = gitHubReviewReadReply(await read(request));
   if ("reason" in reply) return { refused: reply.reason };
   if (!Array.isArray(reply.body)) return { refused: "github-response-unavailable" };
   const objects = reply.body.map(gitHubJsonObject);
   return objects.every((row) => row !== undefined)
-    ? objects
+    ? { rows: objects, more: reply.more === true }
     : { refused: "github-response-unavailable" };
 }
 
@@ -202,29 +220,43 @@ function positive(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
+/** A review row of a documented state and a usable id; anything else is not guessed at. */
+function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview | undefined {
+  const id = positive(row.id);
+  const state = REVIEW_STATES.find((known) => known === row.state);
+  return id === undefined || state === undefined
+    ? undefined
+    : {
+        id,
+        state,
+        body: typeof row.body === "string" ? row.body : "",
+      };
+}
+
 async function readPull(
   read: GitHubReviewRead,
   repository: GitHubRepository,
   number: number,
 ): Promise<GitHubAuditPull | Refused> {
-  const request = operationRequest(
-    "github.reviews",
-    repository,
-    { number, page: 1 },
-    REVIEWS_PAGE_SIZE,
-  );
-  const list = await rows(read, request);
-  if ("refused" in list) return list;
-  return {
-    number,
-    reviewsTruncated: list.length >= REVIEWS_PAGE_SIZE,
-    reviews: list.flatMap((row) => {
-      const id = positive(row.id);
-      return id === undefined || typeof row.state !== "string"
-        ? []
-        : [{ id, state: row.state, body: typeof row.body === "string" ? row.body : "" }];
-    }),
-  };
+  const reviews: GitHubAuditReview[] = [];
+  let unreadable = false;
+  for (let page = 1; page <= REVIEWS_PAGES_MAX; page += 1) {
+    const request = operationRequest(
+      "github.reviews",
+      repository,
+      { number, page },
+      REVIEWS_PAGE_SIZE,
+    );
+    const list = await rows(read, request);
+    if ("refused" in list) return list;
+    for (const row of list.rows) {
+      const review = auditReview(row);
+      if (review === undefined) unreadable = true;
+      else reviews.push(review);
+    }
+    if (!list.more) return { number, reviews, reviewsTruncated: unreadable };
+  }
+  return { number, reviews, reviewsTruncated: true };
 }
 
 async function readPulls(
@@ -243,14 +275,14 @@ async function readPulls(
   );
   if ("refused" in list) return list;
   const pulls: GitHubAuditPull[] = [];
-  for (const row of list.slice(0, GITHUB_REVIEW_AUDIT_PULLS_MAX)) {
+  for (const row of list.rows.slice(0, GITHUB_REVIEW_AUDIT_PULLS_MAX)) {
     const number = positive(row.number);
     if (number === undefined) return { refused: "github-response-unavailable" };
     const pull = await readPull(read, repository, number);
     if ("refused" in pull) return pull;
     pulls.push(pull);
   }
-  return { pulls, full: list.length >= GITHUB_REVIEW_AUDIT_PULLS_MAX };
+  return { pulls, full: list.more || list.rows.length >= GITHUB_REVIEW_AUDIT_PULLS_MAX };
 }
 
 async function readTemplates(
@@ -308,13 +340,38 @@ function resultData(
     detailOmitted: false,
   } as unknown as CatalogJsonObject;
   if (catalogJsonBytes(full) <= MAX_RESULT_BYTES) return full;
-  const lean = audit.pulls.map(({ reviews: _reviews, ...pull }) => pull);
-  return {
+  const lean = {
     ...base,
-    pulls: lean,
+    pulls: audit.pulls.map(withoutReviews),
     detailOmitted: true,
     truncated: true,
   } as unknown as CatalogJsonObject;
+  if (catalogJsonBytes(lean) <= MAX_RESULT_BYTES) return lean;
+  // Without section names a pull request is a few counts and one template name: thirty of them
+  // always fit, so the verdicts survive even when every pull request lacks long section names.
+  return {
+    ...base,
+    pulls: audit.pulls.map((pull) => withoutSectionNames(withoutReviews(pull))),
+    detailOmitted: true,
+    truncated: true,
+  } as unknown as CatalogJsonObject;
+}
+
+/** The pull request audit without its reviews, kept per verdict so `lacking` stays reachable. */
+type LeanPull = GitHubPullAudit extends infer Pull
+  ? Pull extends GitHubPullAudit
+    ? Omit<Pull, "reviews">
+    : never
+  : never;
+
+function withoutReviews({ reviews: _reviews, ...pull }: GitHubPullAudit): LeanPull {
+  return pull;
+}
+
+function withoutSectionNames(pull: LeanPull): LeanPull {
+  return pull.status === "lacks"
+    ? { ...pull, lacking: [], lackingTruncated: pull.lacking.length > 0 || pull.lackingTruncated }
+    : pull;
 }
 
 function observation(audit: GitHubReviewAudit, templates: number): GitHubReviewAuditObservation {
@@ -340,11 +397,6 @@ const REFUSED_FACTS = {
   templates: 0,
   truncated: false,
 } as const;
-
-interface AuditOutcome {
-  readonly result: ManagedMcpToolResult;
-  readonly seen: GitHubReviewAuditObservation;
-}
 
 interface AuditOutcome {
   readonly result: ManagedMcpToolResult;

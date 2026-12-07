@@ -1,3 +1,4 @@
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
@@ -13,14 +14,23 @@ export interface GitHubReleasePin {
   readonly id: number;
   readonly tag: string;
   readonly target: string;
-  /** Covers tag, target, name, body and pre-release flag of this exact draft. */
+  readonly title: string;
+  readonly body: string;
+  readonly prerelease: boolean;
+  /** The commit the published tag names: where the tag already is, or the target's head now. */
+  readonly commit: string;
+  /** The tag exists already, so publishing leaves it where it is. */
+  readonly tagExists: boolean;
+  /** Covers every field above of this exact draft. */
   readonly digest: string;
 }
+type GitHubReleaseDraft = Omit<GitHubReleasePin, "commit" | "tagExists" | "digest">;
 interface Refused {
   readonly reason: GitHubReadRefusal;
 }
 
 const MAX_TARGET = 255;
+const BAD: Refused = { reason: "github-response-unavailable" };
 
 /** The text a release carries as GitHub serves it; a missing name or body is the empty text. */
 function optionalText(value: unknown): string | undefined {
@@ -32,29 +42,74 @@ function validTarget(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= MAX_TARGET;
 }
 
-/** Name and body as GitHub serves them, with a missing text as the empty text. */
-function releaseTexts(
-  row: Readonly<Record<string, unknown>>,
-): { readonly name: string; readonly body: string } | undefined {
-  const name = optionalText(row.name);
-  const body = optionalText(row.body);
-  return name === undefined || body === undefined ? undefined : { name, body };
-}
-
-export function gitHubDraftRelease(
-  body: unknown,
-  repositoryId: number,
-  id: number,
-): GitHubReleasePin | undefined {
+/** The draft as GitHub serves it, with a missing name or body as the empty text. */
+export function gitHubDraftRelease(body: unknown, id: number): GitHubReleaseDraft | undefined {
   const row = gitHubJsonObject(body);
   if (row?.id !== id || row.draft !== true || typeof row.prerelease !== "boolean") return undefined;
   const { tag_name: tag, target_commitish: target } = row;
-  const texts = releaseTexts(row);
-  if (texts === undefined || !isGitHubBranchName(tag) || !validTarget(target)) return undefined;
-  const digest = sha256Hex(
-    canonicalise({ repository: repositoryId, id, tag, target, ...texts, pre: row.prerelease }),
-  );
-  return { id, tag, target, digest };
+  const title = optionalText(row.name);
+  const text = optionalText(row.body);
+  if (title === undefined || text === undefined) return undefined;
+  if (!isGitHubBranchName(tag) || !validTarget(target)) return undefined;
+  return { id, tag, target, title, body: text, prerelease: row.prerelease };
+}
+
+function refPath(kind: "tags" | "heads", name: string): string {
+  return `git/ref/${kind}/${name.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+type Ref = { readonly type: unknown; readonly sha: unknown } | "absent" | Refused;
+
+async function readRef(read: GitHubReviewRead, repositoryId: number, path: string): Promise<Ref> {
+  const result = await read(repositoryRead(repositoryId, path));
+  if (result.kind === "response" && result.status === 404) return "absent";
+  const reply = gitHubReviewReadReply(result);
+  if ("reason" in reply) return reply;
+  const object = gitHubJsonObject(gitHubJsonObject(reply.body)?.object);
+  return object === undefined ? BAD : { type: object.type, sha: object.sha };
+}
+
+/** An annotated tag names its commit one object further. */
+async function peeledTag(
+  read: GitHubReviewRead,
+  repositoryId: number,
+  ref: { readonly type: unknown; readonly sha: unknown },
+): Promise<string | Refused> {
+  if (ref.type === "commit" && isGitObjectId(ref.sha)) return ref.sha;
+  if (ref.type !== "tag" || !isGitObjectId(ref.sha)) return BAD;
+  const tag = await readRef(read, repositoryId, "git/tags/" + ref.sha);
+  if (typeof tag === "string" || "reason" in tag) return typeof tag === "string" ? BAD : tag;
+  return tag.type === "commit" && isGitObjectId(tag.sha) ? tag.sha : BAD;
+}
+
+/** Where a new tag would be created: a commit target as it is, a branch at its head now. */
+async function targetCommit(
+  read: GitHubReviewRead,
+  repositoryId: number,
+  target: string,
+): Promise<string | Refused> {
+  if (/^[0-9a-f]{40}$/u.test(target)) return target;
+  if (!isGitHubBranchName(target)) return { reason: "invalid-arguments" };
+  const head = await readRef(read, repositoryId, refPath("heads", target));
+  if (head === "absent") return { reason: "invalid-arguments" };
+  if ("reason" in head) return head;
+  return head.type === "commit" && isGitObjectId(head.sha) ? head.sha : BAD;
+}
+
+/** The commit the published release's tag names, and whether that tag exists already. */
+async function releaseCommit(
+  read: GitHubReviewRead,
+  repositoryId: number,
+  draft: GitHubReleaseDraft,
+): Promise<{ readonly commit: string; readonly tagExists: boolean } | Refused> {
+  const tag = await readRef(read, repositoryId, refPath("tags", draft.tag));
+  const commit =
+    tag === "absent"
+      ? await targetCommit(read, repositoryId, draft.target)
+      : "reason" in tag
+        ? tag
+        : await peeledTag(read, repositoryId, tag);
+  return typeof commit === "string" ? { commit, tagExists: tag !== "absent" } : commit;
 }
 
 /**
@@ -74,6 +129,10 @@ export async function previewGitHubRelease(
     await read(repositoryRead(repository.id, "releases/" + String(id))),
   );
   if ("reason" in response) return response;
-  const draft = gitHubDraftRelease(response.body, repository.id, id);
-  return draft ?? { reason: "invalid-arguments" };
+  const draft = gitHubDraftRelease(response.body, id);
+  if (draft === undefined) return { reason: "invalid-arguments" };
+  const pinned = await releaseCommit(read, repository.id, draft);
+  if ("reason" in pinned) return pinned;
+  const fields = { ...draft, ...pinned };
+  return { ...fields, digest: sha256Hex(canonicalise({ repository: repository.id, ...fields })) };
 }

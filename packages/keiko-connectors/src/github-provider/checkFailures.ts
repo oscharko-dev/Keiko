@@ -82,21 +82,28 @@ function restRead(
   };
 }
 
-/** One bounded read. `undefined` means the call or byte bound was reached and nothing was read. */
+/**
+ * One bounded read. `undefined` means the call or byte bound was reached and the page is not used.
+ * The pull request's identity reads are exempt from the byte bound: they bracket the content and
+ * are not part of it, so a full content budget never turns a truncated context into a refusal.
+ */
 async function fetchPage(
   session: Session,
   path: string,
   query: Readonly<Record<string, string>>,
-  limit = CONTENT_CALLS,
+  identity = false,
 ): Promise<Page | { readonly reason: GitHubReadRefusal } | undefined> {
-  if (session.calls >= limit) return undefined;
+  if (session.calls >= (identity ? GIT_CI_FAILURE_MAX_PAGES : CONTENT_CALLS)) return undefined;
   session.calls += 1;
   const reply = gitHubReviewReadReply(
     await session.read(restRead(session.repository, path, query)),
   );
   if ("reason" in reply) return reply;
-  session.bytes += Buffer.byteLength(JSON.stringify(reply.body), "utf8");
-  if (session.bytes > GIT_CI_FAILURE_MAX_INPUT_BYTES) return undefined;
+  if (!identity) {
+    const size = Buffer.byteLength(JSON.stringify(reply.body), "utf8");
+    if (session.bytes + size > GIT_CI_FAILURE_MAX_INPUT_BYTES) return undefined;
+    session.bytes += size;
+  }
   if (reply.exposesCredential !== undefined) session.floors.add(reply.exposesCredential);
   return { body: reply.body, more: reply.more === true };
 }
@@ -255,7 +262,7 @@ async function pullSnapshot(
   number: number,
 ): Promise<ReturnType<typeof githubPullSnapshot> | { readonly reason: GitHubReadRefusal }> {
   // The pull request's own identity is read last too, so it always has its reserved call.
-  const result = await fetchPage(session, `pulls/${String(number)}`, {}, GIT_CI_FAILURE_MAX_PAGES);
+  const result = await fetchPage(session, `pulls/${String(number)}`, {}, true);
   if (result === undefined) return BAD;
   if ("reason" in result) return result;
   return githubPullSnapshot(result.body) ?? BAD;

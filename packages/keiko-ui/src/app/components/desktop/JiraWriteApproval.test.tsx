@@ -151,7 +151,17 @@ describe("Jira Chat write approvals", () => {
         operation: "github.publish-release",
         repository: "fixture/project",
         repositoryId: 9,
-        release: { id: 501, tag: "v1.2.0", target: "main" },
+        release: {
+          id: 501,
+          tag: "v1.2.0",
+          target: "main",
+          commit: "e".repeat(40),
+          tagExists: false,
+          title: "Spring release",
+          prerelease: true,
+          body: "Notes that become public.",
+          bodyTruncated: false,
+        },
       },
     };
     const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
@@ -167,6 +177,18 @@ describe("Jira Chat write approvals", () => {
     await ready();
     const details = screen.getByRole("group", { name: "Proposed action details" });
     for (const value of ["Tag", "v1.2.0", "Target branch or commit", "main", "Release ID", "501"])
+      expect(details).toHaveTextContent(value);
+    // What becomes public, and where its new tag points, before anyone approves it.
+    for (const value of [
+      "Title",
+      "Spring release",
+      "Text",
+      "Notes that become public.",
+      "Pre-release",
+      "Commit",
+      "e".repeat(40),
+      "Tag exists already",
+    ])
       expect(details).toHaveTextContent(value);
     expect(screen.getByText("Publish release (public)")).toBeVisible();
     expect(decide).not.toHaveBeenCalled();

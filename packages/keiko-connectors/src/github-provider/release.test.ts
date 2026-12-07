@@ -7,7 +7,7 @@ import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { executeGitHubMutation, gitHubCreationReceipt } from "./everydayMutation.js";
 import { createGitHubReadProvider } from "./provider.js";
 import { gitHubReviewWriteWire } from "./requests.js";
-import { gitHubDraftRelease, previewGitHubRelease } from "./release.js";
+import { previewGitHubRelease, type GitHubReleasePin } from "./release.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import type { GitHubReviewSubmitPorts } from "./reviewPublication.js";
 
@@ -48,6 +48,35 @@ const DRAFT = {
   published_at: null,
 };
 
+const HEAD = "a".repeat(40);
+const MOVED = "b".repeat(40);
+const TAG_OBJECT = "c".repeat(40);
+const RELEASE = "/repositories/17/releases/501";
+const TAG_REF = "/repositories/17/git/ref/tags/v1.2.0";
+const HEAD_REF = "/repositories/17/git/ref/heads/main";
+
+type Reply = ReturnType<typeof response>;
+/** GitHub as the release reads see it: one answer per path, a missing path as 404. */
+function github(routes: Readonly<Record<string, Reply | readonly Reply[]>>): Mock {
+  const served = new Map<string, number>();
+  return vi.fn((request: { readonly path: string }) => {
+    const route = routes[request.path];
+    if (route === undefined) return Promise.resolve(response({ message: "Not Found" }, 404));
+    const replies = Array.isArray(route) ? route : [route];
+    const index = served.get(request.path) ?? 0;
+    served.set(request.path, index + 1);
+    return Promise.resolve(replies[Math.min(index, replies.length - 1)]);
+  });
+}
+const commitRef = (sha: string): Reply => response({ object: { type: "commit", sha } });
+const NEW_TAG = { [RELEASE]: response(DRAFT), [HEAD_REF]: commitRef(HEAD) };
+
+async function approvedPin(routes: Readonly<Record<string, Reply>>): Promise<GitHubReleasePin> {
+  const pin = await previewGitHubRelease(binding, { releaseId: 501 }, github(routes));
+  if ("reason" in pin) throw new Error("fixture: " + pin.reason);
+  return pin;
+}
+
 describe("release writes", () => {
   it("sends a creation as a draft whatever the caller says", () => {
     const wire = gitHubReviewWriteWire({
@@ -81,15 +110,19 @@ describe("release writes", () => {
     },
   );
 
-  it("publishes by id with a draft:false patch only", () => {
-    const wire = gitHubReviewWriteWire({
+  it("publishes by id with a draft:false patch, pinning a new tag to the approved commit", () => {
+    const request = {
       kind: "everyday",
       repositoryId: 17,
       tool: "github.publish-release",
       args: { releaseId: 501, title: "ignored" },
-    });
+    } as const;
+    const wire = gitHubReviewWriteWire(request);
     expect(wire).toMatchObject({ method: "PATCH", path: "/repositories/17/releases/501" });
     expect(JSON.parse(wire?.body ?? "null")).toEqual({ draft: false });
+    const pinned = gitHubReviewWriteWire({ ...request, releaseCommit: HEAD });
+    expect(JSON.parse(pinned?.body ?? "null")).toEqual({ draft: false, target_commitish: HEAD });
+    expect(gitHubReviewWriteWire({ ...request, releaseCommit: "main" })).toBeUndefined();
   });
 
   it("completes a creation only after an independent readback of the draft", async () => {
@@ -150,28 +183,57 @@ describe("release writes", () => {
     expect(p.write).not.toHaveBeenCalled();
   });
 
-  it("publishes the approved draft and verifies it is published", async () => {
+  it("publishes the approved draft at the approved commit and verifies its tag", async () => {
     const p = ports();
-    const pin = gitHubDraftRelease(DRAFT, 17, 501);
-    if (pin === undefined) throw new Error("fixture");
+    const pin = await approvedPin(NEW_TAG);
+    expect(pin).toMatchObject({ commit: HEAD, tagExists: false, title: "Release 1.2.0" });
+    const published = { ...DRAFT, draft: false, published_at: "2026-01-01T00:00:00Z" };
     p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
-    p.read
-      .mockResolvedValueOnce(response(DRAFT))
-      .mockResolvedValueOnce(
-        response({ ...DRAFT, draft: false, published_at: "2026-01-01T00:00:00Z" }),
-      );
+    p.read.mockImplementation(
+      github({
+        [RELEASE]: [response(DRAFT), response(published)],
+        [HEAD_REF]: commitRef(HEAD),
+        [TAG_REF]: [response({ message: "Not Found" }, 404), commitRef(HEAD)],
+      }),
+    );
     await expect(
       executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
         ...p,
         approvedRelease: pin,
       }),
     ).resolves.toMatchObject({ outcome: "completed", id: 501 });
+    const sent = p.write.mock.calls[0]?.[0];
+    expect(sent).toMatchObject({ releaseCommit: HEAD });
   });
 
-  it("refuses to publish a draft that changed after the approval", async () => {
+  it("reports an unknown outcome when the published tag names another commit", async () => {
     const p = ports();
-    const pin = gitHubDraftRelease(DRAFT, 17, 501);
-    p.read.mockResolvedValue(response({ ...DRAFT, body: "Edited after approval" }));
+    const pin = await approvedPin(NEW_TAG);
+    const published = { ...DRAFT, draft: false, published_at: "2026-01-01T00:00:00Z" };
+    p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
+    p.read.mockImplementation(
+      github({
+        [RELEASE]: [response(DRAFT), response(published)],
+        [HEAD_REF]: commitRef(HEAD),
+        [TAG_REF]: [response({ message: "Not Found" }, 404), commitRef(MOVED)],
+      }),
+    );
+    await expect(
+      executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
+        ...p,
+        approvedRelease: pin,
+      }),
+    ).resolves.toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+  });
+
+  it.each([
+    ["the draft changed", { [RELEASE]: response({ ...DRAFT, body: "Edited" }) }],
+    ["the target branch moved", { [HEAD_REF]: commitRef(MOVED) }],
+    ["the tag appeared elsewhere", { [TAG_REF]: commitRef(MOVED) }],
+  ])("refuses to publish when %s after the approval", async (_name, changed) => {
+    const p = ports();
+    const pin = await approvedPin(NEW_TAG);
+    p.read.mockImplementation(github({ ...NEW_TAG, ...changed }));
     await expect(
       executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
         ...p,
@@ -180,16 +242,74 @@ describe("release writes", () => {
     ).resolves.toMatchObject({ outcome: "refused", reason: "approval-stale" });
     expect(p.write).not.toHaveBeenCalled();
   });
+
+  it("leaves an existing tag where it is when publishing", async () => {
+    const p = ports();
+    const routes = { [RELEASE]: response(DRAFT), [TAG_REF]: commitRef(MOVED) };
+    const pin = await approvedPin(routes);
+    expect(pin).toMatchObject({ commit: MOVED, tagExists: true });
+    const published = { ...DRAFT, draft: false, published_at: "2026-01-01T00:00:00Z" };
+    p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
+    p.read.mockImplementation(
+      github({ ...routes, [RELEASE]: [response(DRAFT), response(published)] }),
+    );
+    await expect(
+      executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
+        ...p,
+        approvedRelease: pin,
+      }),
+    ).resolves.toMatchObject({ outcome: "completed" });
+    expect(p.write.mock.calls[0]?.[0]).not.toHaveProperty("releaseCommit");
+  });
 });
 
 describe("the draft a person is asked to publish", () => {
-  it("previews a draft by repository id and pins its content", async () => {
-    const read = vi.fn(() => Promise.resolve(response(DRAFT)));
+  it("previews a draft by repository id and pins its content and its tag's commit", async () => {
+    const read = github(NEW_TAG);
     const pin = await previewGitHubRelease(binding, { releaseId: 501 }, read);
-    expect(pin).toMatchObject({ id: 501, tag: "v1.2.0", target: "main" });
-    expect(read).toHaveBeenCalledWith(
-      expect.objectContaining({ path: "/repositories/17/releases/501" }),
-    );
+    expect(pin).toMatchObject({
+      id: 501,
+      tag: "v1.2.0",
+      target: "main",
+      title: "Release 1.2.0",
+      body: "Notes",
+      prerelease: false,
+      commit: HEAD,
+      tagExists: false,
+    });
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ path: RELEASE }));
+  });
+
+  it("names the commit an annotated tag points at", async () => {
+    const annotated = response({ object: { type: "tag", sha: TAG_OBJECT } });
+    const routes = {
+      [RELEASE]: response(DRAFT),
+      [TAG_REF]: annotated,
+      [`/repositories/17/git/tags/${TAG_OBJECT}`]: commitRef(MOVED),
+    };
+    await expect(approvedPin(routes)).resolves.toMatchObject({ commit: MOVED, tagExists: true });
+  });
+
+  it("takes a commit target as it is and refuses a target that is no branch", async () => {
+    const onCommit = { ...DRAFT, target_commitish: HEAD };
+    await expect(approvedPin({ [RELEASE]: response(onCommit) })).resolves.toMatchObject({
+      commit: HEAD,
+    });
+    const read = github({ [RELEASE]: response(DRAFT) });
+    await expect(previewGitHubRelease(binding, { releaseId: 501 }, read)).resolves.toEqual({
+      reason: "invalid-arguments",
+    });
+  });
+
+  it.each([
+    ["a tag object that names no commit", response({ object: { type: "tree", sha: HEAD } })],
+    ["a malformed ref", response({ object: { type: "commit", sha: "short" } })],
+    ["no ref object", response({})],
+  ])("refuses %s", async (_name, tag) => {
+    const read = github({ [RELEASE]: response(DRAFT), [TAG_REF]: tag });
+    await expect(previewGitHubRelease(binding, { releaseId: 501 }, read)).resolves.toEqual({
+      reason: "github-response-unavailable",
+    });
   });
 
   it.each([

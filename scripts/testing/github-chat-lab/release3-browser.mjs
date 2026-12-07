@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { privateJson } from "../jira-chat-lab/private-json.mjs";
 import { BROWSER_MODEL_ID } from "./browser-model-fixture.mjs";
 import { withGitHubLabBrowser } from "./everyday-browser-context.mjs";
-import { runLabCommand } from "./lab-cli.mjs";
+import { labSourceFailure, runLabCommand } from "./lab-cli.mjs";
 import { checkedLabEvidence, labModelEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { labSessionSecrets, loadLabSession, requireLab } from "./lab-session.mjs";
@@ -83,4 +83,4 @@ async function main([directory, configPath, group = "all", ...rest]) {
     }),
   );
 }
-await runLabCommand(import.meta.url, OPERATION, main);
+await runLabCommand(import.meta.url, OPERATION, main, labSourceFailure);

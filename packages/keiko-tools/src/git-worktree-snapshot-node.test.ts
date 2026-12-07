@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { gitEnv } from "@oscharko-dev/keiko-git";
+import { gitEnv, networkGitEnv } from "@oscharko-dev/keiko-git";
 import { PathDeniedError, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
@@ -894,6 +894,25 @@ describe("effective fetch destination inspection", () => {
     expect(await readGitFetchRemoteUrl(input, "origin")).toBe(
       "https://elsewhere.example/alicedev-team/App.git",
     );
+  });
+  it("reads the address in the config scope the network fetch itself uses", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    const home = makeRewritingConfigDir("home", "https://elsewhere.example/");
+    const processEnv = { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, "xdg") };
+    const reads: (NodeJS.ProcessEnv | undefined)[] = [];
+    const spawn: SpawnFn = (command, args, options) => {
+      if (args.includes("get-url")) reads.push(options.env);
+      return nodeSpawnFn(command, args, options);
+    };
+    expect(await readGitFetchRemoteUrl({ ...deps(), processEnv, spawn }, "origin")).toBe(
+      "https://elsewhere.example/alicedev-team/App.git",
+    );
+    // A system-scope rewrite the fetch ignores would otherwise put an address on the card that the
+    // fetch never reaches.
+    const fetch = networkGitEnv(processEnv);
+    expect(reads).toHaveLength(1);
+    for (const key of ["HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"])
+      expect(reads[0]?.[key], key).toBe(fetch[key]);
   });
   it("fails closed on a missing remote, an unsafe alias and truncated metadata", async () => {
     await expect(readGitFetchRemoteUrl(deps(), "origin")).rejects.toThrow();

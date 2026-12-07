@@ -293,9 +293,9 @@ export function appendGitCiAnnotation(
     raw.endLine < raw.startLine
   )
     throw new TypeError("Malformed CI annotation location");
-  if (typeof raw.level !== "string" || !ANNOTATION_LEVELS.has(raw.level))
-    throw new TypeError("Malformed CI annotation level");
-  if (typeof raw.message !== "string" || typeof raw.path !== "string")
+  // GitHub serves a null level or message; only a failure is kept, and a missing message is empty.
+  if (!annotationIsFailure(raw.level)) return;
+  if ((raw.message !== null && typeof raw.message !== "string") || typeof raw.path !== "string")
     throw new TypeError("Malformed CI annotation text");
   const item: GitCiFailureContextEntry = {
     kind: "annotation",
@@ -313,7 +313,14 @@ export function appendGitCiAnnotation(
     startLine: raw.startLine,
     endLine: raw.endLine,
   };
-  if (raw.level === "failure") append(collection, item);
+  append(collection, item);
+}
+
+function annotationIsFailure(level: unknown): boolean {
+  if (level === null || level === undefined) return false;
+  if (typeof level !== "string" || !ANNOTATION_LEVELS.has(level))
+    throw new TypeError("Malformed CI annotation level");
+  return level === "failure";
 }
 const RUN_STATUSES: ReadonlySet<string> = new Set([
   "queued",
@@ -343,9 +350,16 @@ function validState(raw: Record<string, unknown>): boolean {
 function validNameState(raw: Record<string, unknown>): boolean {
   return typeof raw.name === "string" && raw.name.length > 0 && validState(raw);
 }
-function jobSteps(raw: unknown): readonly Record<string, unknown>[] {
-  if (!Array.isArray(raw) || raw.length > 100) throw new TypeError("Malformed CI job steps");
-  const values: unknown[] = raw;
+const JOB_STEPS_MAX = 100;
+
+/** A job's steps, the first hundred of them; a longer job is marked as read in part. */
+function jobSteps(
+  raw: unknown,
+  collection: GitCiFailureCollection,
+): readonly Record<string, unknown>[] {
+  if (!Array.isArray(raw)) throw new TypeError("Malformed CI job steps");
+  if (raw.length > JOB_STEPS_MAX) collection.truncated = true;
+  const values: unknown[] = raw.slice(0, JOB_STEPS_MAX);
   const numbers = new Set<number>();
   return values.map((value) => {
     if (
@@ -367,7 +381,7 @@ export function appendGitCiJob(
 ): void {
   if (!isGitCiPositive(raw.id) || !validNameState(raw))
     throw new TypeError("Malformed CI job identity");
-  const items = jobSteps(raw.steps);
+  const items = jobSteps(raw.steps, collection);
   const title = cleanText(raw.name, policy, collection, 256);
   if (!isGitCiFailedCompletion(raw)) return;
   append(collection, {

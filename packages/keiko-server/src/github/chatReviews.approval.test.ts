@@ -1392,6 +1392,33 @@ const DRAFT_RELEASE = {
   published_at: null,
 };
 
+const RELEASE_HEAD = "a".repeat(40);
+
+/** GitHub during a publication: the draft, no tag yet, `main` at its head; then the published tag. */
+function publicationReads(f: { readonly request: Mock<ReadPort> }): void {
+  let releaseReads = 0;
+  let tagReads = 0;
+  f.request.mockImplementation((_binding, operation) => {
+    const path = operation.kind === "rest" ? operation.path : "";
+    if (path.endsWith("/releases/501")) {
+      releaseReads += 1;
+      const published = { ...DRAFT_RELEASE, draft: false, published_at: "2026-01-01T00:00:00Z" };
+      return Promise.resolve(native(releaseReads <= 2 ? DRAFT_RELEASE : published));
+    }
+    if (path.endsWith("/git/ref/heads/main"))
+      return Promise.resolve(native({ object: { type: "commit", sha: RELEASE_HEAD } }));
+    if (path.endsWith("/git/ref/tags/v1.2.0")) {
+      tagReads += 1;
+      return Promise.resolve(
+        tagReads <= 2
+          ? native({ message: "Not Found" }, 404)
+          : native({ object: { type: "commit", sha: RELEASE_HEAD } }),
+      );
+    }
+    return Promise.resolve(native({ message: "Not Found" }, 404));
+  });
+}
+
 function releaseInput(
   operation: "github.create-release" | "github.publish-release",
   args: GitHubEverydayWriteInput["arguments"],
@@ -1405,7 +1432,19 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
     const consent = vi.fn<GitHubWaitForConsent>((view) => {
       expect(view).toMatchObject({
         operation: "github.publish-release",
-        githubMutation: { release: { id: 501, tag: "v1.2.0", target: "main" } },
+        githubMutation: {
+          release: {
+            id: 501,
+            tag: "v1.2.0",
+            target: "main",
+            commit: RELEASE_HEAD,
+            tagExists: false,
+            title: "Release",
+            prerelease: false,
+            body: "Notes",
+            bodyTruncated: false,
+          },
+        },
       });
       expect(f.write).not.toHaveBeenCalled();
       expect(
@@ -1415,12 +1454,7 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
       return Promise.resolve();
     });
     const f = fixture(mode, "Publish the release 501", consent);
-    f.request
-      .mockResolvedValueOnce(native(DRAFT_RELEASE))
-      .mockResolvedValueOnce(native(DRAFT_RELEASE))
-      .mockResolvedValue(
-        native({ ...DRAFT_RELEASE, draft: false, published_at: "2026-01-01T00:00:00Z" }),
-      );
+    publicationReads(f);
     f.write.mockResolvedValue(native({ ...DRAFT_RELEASE, draft: false }));
     await expect(
       f.reviews.write?.(

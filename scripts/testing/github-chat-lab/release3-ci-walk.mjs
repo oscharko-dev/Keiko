@@ -2,7 +2,7 @@ import { CHECK_NAMES } from "./fixtures.mjs";
 import { read } from "./everyday-issue-walk.mjs";
 import { requireLab } from "./lab-session.mjs";
 import { auditMismatch } from "./release3-audit.mjs";
-import { independentReviewAudit } from "./release3-audit-read.mjs";
+import { independentReviewAudit, pageHoldingPull } from "./release3-audit-read.mjs";
 
 const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure", "error"]);
 
@@ -60,18 +60,23 @@ function auditExtra(expected) {
   };
 }
 
-async function agreesWithGitHub(ctx, result) {
-  const expected = await independentReviewAudit(ctx);
+async function agreesWithGitHub(ctx, result, { page = 1, templated = false } = {}) {
+  const expected = await independentReviewAudit(ctx, page);
   const mismatch = auditMismatch(result, expected);
   requireLab(mismatch === undefined, mismatch ?? "audit-mismatch");
   requireLab(result.templateCount === expected.templateCount, "audit-template-count-mismatch");
   requireLab(expected.totals.pulls > 0, "audit-pulls-required");
-  if (process.env.LAB_REQUIRE_TEMPLATED_AUDIT === "1")
+  if (templated || process.env.LAB_REQUIRE_TEMPLATED_AUDIT === "1")
     requireLab(expected.totals.follows + expected.totals.lacks > 0, "templated-review-required");
   return { passed: true, extra: auditExtra(expected) };
 }
 
-/** The review audit of the repository, equal to a manual count from GitHub. */
+const AUDIT_PAGE_MAX = 10;
+
+/**
+ * The review audit of the repository, equal to a manual count from GitHub: the newest page, and the
+ * page that holds the lab's templated reviews, so the audit names templates and missing sections.
+ */
 export async function reviewAuditWalk(ctx) {
   await ctx.step(
     "review-audit",
@@ -81,5 +86,16 @@ export async function reviewAuditWalk(ctx) {
       "Audit the reviews of this repository: which template does each pull request follow, and what is missing?",
     ),
     async (result) => agreesWithGitHub(ctx, result),
+  );
+  const templated = ctx.lab.generation.pulls.templates.number;
+  const page = await pageHoldingPull(ctx, templated, AUDIT_PAGE_MAX);
+  await ctx.step(
+    "review-audit-templated",
+    read(
+      "github.review-audit",
+      { page },
+      `Audit the reviews on page ${String(page)} of this repository's pull requests: which template does each pull request follow, and what is missing?`,
+    ),
+    async (result) => agreesWithGitHub(ctx, result, { page, templated: true }),
   );
 }

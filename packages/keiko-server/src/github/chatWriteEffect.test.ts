@@ -142,6 +142,18 @@ it.each<[Operation, string, Fields, Fields]>([
     { tag: "v1.2.0", title: "Spring" },
     { title: "Fall" },
   ],
+  [
+    "github.create-release",
+    'Create a draft release for tag v1.2.0 titled "Spring" with body "Notes for the spring."',
+    { tag: "v1.2.0", title: "Spring", body: "Notes for the spring." },
+    { body: "Other notes." },
+  ],
+  [
+    "github.create-release",
+    'Erstelle einen Release-Entwurf für Tag v1.2.0 titled "Frühling" und text "Notizen."',
+    { tag: "v1.2.0", title: "Frühling", body: "Notizen." },
+    { title: "Herbst" },
+  ],
 ])("matches only the requested effect and fields for %s", (operation, text, fields, altered) => {
   expect(requestsGitHubChange(text)).toBe(true);
   expect(exactGitHubWriteEffect(text, write(operation, fields))).toBe(true);
@@ -207,6 +219,19 @@ it("leaves a release creation with undeclared fields, and every publication, to 
   expect(exactGitHubWriteEffect(text, write("github.publish-release", { releaseId: 5 }))).toBe(
     false,
   );
+  // A body the sentence never names, or a body without a title, is not the person's request.
+  expect(
+    exactGitHubWriteEffect(
+      'Create a draft release for tag v1.2.0 titled "Spring"',
+      write("github.create-release", { tag: "v1.2.0", title: "Spring", body: "Notes" }),
+    ),
+  ).toBe(false);
+  expect(
+    exactGitHubWriteEffect(
+      'Create a draft release for tag v1.2.0 with body "Notes"',
+      write("github.create-release", { tag: "v1.2.0", body: "Notes" }),
+    ),
+  ).toBe(false);
   expect(requestsGitHubChange("Publish the release v1.2.0 in team/first")).toBe(true);
   expect(requestsGitHubChange("Show the release v1.2.0 in team/first")).toBe(false);
 });

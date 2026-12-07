@@ -2838,6 +2838,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.field.tag": "Tag",
   "githubChange.field.target": "Target branch or commit",
   "githubChange.field.prerelease": "Pre-release",
+  "githubChange.field.tagExists": "Tag exists already",
+  "githubChange.field.bodyTruncated": "Text shortened on this card",
   "githubChange.field.releaseId": "Release ID",
   "githubChange.create-release": "Create draft release",
   "githubChange.publish-release": "Publish release (public)",

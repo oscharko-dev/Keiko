@@ -248,16 +248,21 @@ function refEffect(command: string, operation: Operation, fields: CatalogJsonObj
   );
 }
 
-/** A draft release is named by its tag alone, optionally with a quoted title. */
+/**
+ * A draft release is named by its tag alone, or with a quoted title and, after it, a quoted body as
+ * an issue is ("with body", "und text").
+ */
 function exactReleaseDraft(command: string, fields: CatalogJsonObject): boolean {
-  const { tag, title } = fields;
+  const { tag, title, body } = fields;
   if (typeof tag !== "string") return false;
-  if (!isDeepStrictEqual(fields, title === undefined ? { tag } : { tag, title })) return false;
-  const prefixes = ["create a draft release for tag "];
-  const german = "erstelle einen release-entwurf für tag ";
-  if (title !== undefined && typeof title !== "string") return false;
-  const forms = title === undefined ? [tag] : quoted(title).map((text) => `${tag} titled ${text}`);
-  return [...prefixes, german].some((prefix) => follows(command, prefix, forms));
+  const named = title === undefined ? { tag } : { tag, title };
+  if (!isDeepStrictEqual(fields, body === undefined ? named : { ...named, body })) return false;
+  const prefixes = ["create a draft release for tag ", "erstelle einen release-entwurf für tag "];
+  if (title === undefined)
+    return body === undefined && prefixes.some((p) => follows(command, p, [tag]));
+  if (typeof title !== "string") return false;
+  const forms = titledText(title, body).map((text) => `${tag} titled ${text}`);
+  return prefixes.some((prefix) => follows(command, prefix, forms));
 }
 
 function proseEffect(command: string, operation: Operation, fields: CatalogJsonObject): boolean {

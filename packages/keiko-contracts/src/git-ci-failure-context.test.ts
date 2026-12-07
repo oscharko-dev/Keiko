@@ -59,6 +59,37 @@ describe("shared CI failure context assembly", () => {
     }).toThrow(TypeError);
   });
 
+  it("reads GitHub's null level as no failure and a null message as empty", () => {
+    const collection = createGitCiFailureCollection();
+    const base = { path: "a.ts", startLine: 1, endLine: 2, title: "Lint", details: "raw" };
+    appendGitCiAnnotation({ ...base, level: null, message: "m" }, source, policy, collection);
+    expect(collection.entries).toHaveLength(0);
+    appendGitCiAnnotation({ ...base, level: "failure", message: null }, source, policy, collection);
+    expect(collection.entries).toEqual([
+      expect.objectContaining({ kind: "annotation", title: "Lint", text: "raw" }),
+    ]);
+    expect(() => {
+      appendGitCiAnnotation({ ...base, level: "failure", message: 5 }, source, policy, collection);
+    }).toThrow(TypeError);
+  });
+
+  it("reads the first hundred steps of a longer job and marks the context incomplete", () => {
+    const collection = createGitCiFailureCollection();
+    const steps = Array.from({ length: 101 }, (_, index) => ({
+      number: index + 1,
+      name: "step " + String(index + 1),
+      status: "completed",
+      conclusion: index === 100 || index === 99 ? "failure" : "success",
+    }));
+    const job = { id: 9, name: "build", status: "completed", conclusion: "failure", steps };
+    appendGitCiJob(job, { kind: "workflow-run", id: 4 }, policy, collection);
+    expect(collection.entries.map((entry) => entry.text)).toEqual([
+      "Required workflow job failed.",
+      "step 100",
+    ]);
+    expect(collection.truncated).toBe(true);
+  });
+
   it("lists a failed job and its failed steps only", () => {
     const collection = createGitCiFailureCollection();
     const job = {

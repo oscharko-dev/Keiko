@@ -3,6 +3,7 @@ import {
   type GitHubReviewProvenance,
   type GitHubReviewTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { projectGitHubAuthoredText } from "./authoredText.js";
 import { gitHubReviewProse } from "./reviewProse.js";
 import { checkGitHubReviewTemplate } from "./reviewTemplateCheck.js";
 
@@ -13,6 +14,14 @@ export const GITHUB_REVIEW_AUDIT_REVIEWS_MAX = 20;
 /** Section names reported per review. */
 export const GITHUB_REVIEW_AUDIT_LACKING_MAX = 20;
 const NAME_MAX = 120;
+/** The review states GitHub documents. A pending review is its author's draft and not audited. */
+export const GITHUB_REVIEW_AUDIT_STATES = [
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "COMMENTED",
+  "DISMISSED",
+] as const;
+export type GitHubAuditReviewState = (typeof GITHUB_REVIEW_AUDIT_STATES)[number];
 
 /** A template as it exists now, with the revision text a provenance line records for it. */
 export interface GitHubAuditTemplate {
@@ -23,7 +32,7 @@ export interface GitHubAuditTemplate {
 
 export interface GitHubAuditReview {
   readonly id: number;
-  readonly state: string;
+  readonly state: GitHubAuditReviewState | "PENDING";
   readonly body: string;
 }
 
@@ -31,7 +40,7 @@ export interface GitHubAuditPull {
   readonly number: number;
   /** Reviews in the order GitHub returned them, oldest first. */
   readonly reviews: readonly GitHubAuditReview[];
-  /** GitHub reported more reviews than the reader fetched. */
+  /** Not every review was read: GitHub held more than the reader fetched, or a row was unreadable. */
   readonly reviewsTruncated: boolean;
 }
 
@@ -70,7 +79,7 @@ export type GitHubReviewAuditVerdict =
 
 export type GitHubAuditedReview = {
   readonly id: number;
-  readonly state: string;
+  readonly state: GitHubAuditReviewState;
 } & GitHubReviewAuditVerdict;
 
 export type GitHubPullAudit = {
@@ -158,7 +167,12 @@ export function auditGitHubReview(
   const none = claimsNoTemplate(provenance);
   if (none !== undefined || provenance.kind !== "template")
     return none ?? { status: "none", reason: "no-provenance" };
-  const claimed = `${provenance.name} v${String(provenance.version)}`.slice(0, NAME_MAX);
+  // The claim is review text: it loses hidden formatting and credential shapes and stays one line.
+  const claimed = projectGitHubAuthoredText(
+    `${provenance.name} v${String(provenance.version)}`,
+    undefined,
+    NAME_MAX,
+  ).text.replaceAll(/\s/gu, " ");
   const named = templates.filter(
     ({ template }) => gitHubReviewProse(template.name) === provenance.name,
   );
@@ -203,7 +217,9 @@ function auditPull(
   pull: GitHubAuditPull,
   templates: readonly GitHubAuditTemplate[],
 ): GitHubPullAudit {
-  const all = pull.reviews.filter(({ state }) => state !== "PENDING");
+  const all = pull.reviews.flatMap(({ state, ...review }) =>
+    state === "PENDING" ? [] : [{ ...review, state }],
+  );
   const considered = all.slice(-GITHUB_REVIEW_AUDIT_REVIEWS_MAX);
   const reviews = considered.map((review): GitHubAuditedReview => ({
     id: review.id,

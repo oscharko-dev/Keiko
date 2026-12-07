@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { GITHUB_REVIEW_TEMPLATE_DIRECTORY } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { requireLab } from "./lab-session.mjs";
+import { LabError, requireLab } from "./lab-session.mjs";
 import { AUDIT_PULLS_MAX, auditPulls, parseTemplateFiles } from "./release3-audit.mjs";
 
 const TEMPLATE_FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
@@ -53,11 +53,26 @@ async function pullWithReviews(ctx, number) {
   };
 }
 
-/** The audit of the first page of pull requests (all states), computed from GitHub alone. */
-export async function independentReviewAudit(ctx) {
+function pullPage(ctx, page) {
+  return ctx.native(`/pulls?state=all&per_page=${String(AUDIT_PULLS_MAX)}&page=${String(page)}`);
+}
+
+/** The page of pull requests (all states, as the audit lists them) that holds this pull request. */
+export async function pageHoldingPull(ctx, number, maxPage) {
+  for (let page = 1; page <= maxPage; page += 1) {
+    const list = await pullPage(ctx, page);
+    requireLab(Array.isArray(list), "pull-list-failed");
+    if (list.some((row) => row.number === number)) return page;
+    if (list.length < AUDIT_PULLS_MAX) break;
+  }
+  throw new LabError("audit-fixture-page-missing");
+}
+
+/** The audit of one page of pull requests (all states), computed from GitHub alone. */
+export async function independentReviewAudit(ctx, page = 1) {
   const commit = await defaultCommit(ctx);
   const templates = parseTemplateFiles(await templateTexts(ctx, commit), commit);
-  const list = await ctx.native(`/pulls?state=all&per_page=${String(AUDIT_PULLS_MAX)}&page=1`);
+  const list = await pullPage(ctx, page);
   requireLab(Array.isArray(list), "pull-list-failed");
   const pulls = [];
   for (const { number } of list) pulls.push(await pullWithReviews(ctx, number));

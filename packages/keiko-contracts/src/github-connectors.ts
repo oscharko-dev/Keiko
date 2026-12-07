@@ -184,11 +184,37 @@ export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemov
   });
 }
 
-/** The draft release a person approved publishing: its identity, tag and target as read. */
+/** The most release-note characters a publish card shows; longer notes are marked as shortened. */
+export const GITHUB_RELEASE_NOTES_PREVIEW_MAX = 8000;
+const GITHUB_RELEASE_TITLE_MAX = 1000;
+
+/**
+ * The draft release a person approves publishing, as it becomes public: identity, tag, the commit
+ * the tag names, title, pre-release flag and notes as read.
+ */
 export interface GitHubReleaseConfirmation {
   readonly id: number;
   readonly tag: string;
   readonly target: string;
+  /** The commit the published tag names: where the tag already is, or the target's head now. */
+  readonly commit: string;
+  readonly tagExists: boolean;
+  readonly title: string;
+  readonly prerelease: boolean;
+  /** The release notes, at most `GITHUB_RELEASE_NOTES_PREVIEW_MAX` characters of them. */
+  readonly body: string;
+  readonly bodyTruncated: boolean;
+}
+
+/** The notes a publish card shows: whole, or cut at the bound without splitting a character. */
+export function gitHubReleaseNotesPreview(body: string): {
+  readonly body: string;
+  readonly bodyTruncated: boolean;
+} {
+  if (body.length <= GITHUB_RELEASE_NOTES_PREVIEW_MAX) return { body, bodyTruncated: false };
+  const last = body.charCodeAt(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1);
+  const end = GITHUB_RELEASE_NOTES_PREVIEW_MAX - Number(last >= 0xd800 && last <= 0xdbff);
+  return { body: body.slice(0, end), bodyTruncated: true };
 }
 
 /** The transcript carries the exact action arguments. This preview adds the server-resolved target. */
@@ -254,13 +280,38 @@ function isBranchDeletionConfirmation(value: unknown): boolean {
     value.openPullCount >= 0
   );
 }
+function textWithin(value: unknown, limit: number): boolean {
+  return typeof value === "string" && value.length <= limit;
+}
+
+/** Which release is published, at which commit. */
+function releaseIdentityFits(value: Record<string, unknown>): boolean {
+  return (
+    positiveReviewCount(value.id) &&
+    isGitHubBranchName(value.tag) &&
+    reviewTextFits(value.target, 255) &&
+    typeof value.commit === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.commit) &&
+    typeof value.tagExists === "boolean"
+  );
+}
+
+/** What the published release says. */
+function releaseTextFits(value: Record<string, unknown>): boolean {
+  return (
+    textWithin(value.title, GITHUB_RELEASE_TITLE_MAX) &&
+    typeof value.prerelease === "boolean" &&
+    textWithin(value.body, GITHUB_RELEASE_NOTES_PREVIEW_MAX) &&
+    typeof value.bodyTruncated === "boolean"
+  );
+}
+
 function isReleaseConfirmation(value: unknown): boolean {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 3 &&
-    positiveReviewCount(value.id) &&
-    isGitHubBranchName(value.tag) &&
-    reviewTextFits(value.target, 255)
+    Object.keys(value).length === 9 &&
+    releaseIdentityFits(value) &&
+    releaseTextFits(value)
   );
 }
 function validIssueRemovalPreview(value: Record<string, unknown>): boolean {

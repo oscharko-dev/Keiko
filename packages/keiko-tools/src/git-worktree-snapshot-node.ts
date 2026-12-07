@@ -1660,24 +1660,31 @@ export function readGitPushRemoteUrls(
 }
 
 /**
- * Where a fetch or pull from this remote goes, read in the same config scope as the push
- * destinations above (user URL rewrites included, no credential, no network): Git fetches from the
+ * Where a fetch or pull from this remote goes, read in the config scope of the network fetch that
+ * follows (keiko-git `networkGitEnv`): the user's URL rewrites apply, the system scope does not, as
+ * the fetch itself sets GIT_CONFIG_NOSYSTEM. No credential, no network. Git fetches from the
  * remote's first URL only, so exactly one address comes back.
  */
 export async function readGitFetchRemoteUrl(
   deps: NodeGitWorktreeReaderDeps,
   remoteAlias: string,
 ): Promise<string> {
-  const urls = await readEffectiveRemoteUrls(deps, remoteAlias, []);
+  const urls = await readEffectiveRemoteUrls(deps, remoteAlias, [], FETCH_CONFIG_SCOPE_ENV);
   if (urls.length !== 1 || urls[0] === undefined)
     throw new GitWorktreeReadError("fetch destination metadata invalid");
   return urls[0];
 }
 
+/** The config-scope switch the network fetch sets and the push lane deliberately does not. */
+const FETCH_CONFIG_SCOPE_ENV: Readonly<Record<string, string>> = Object.freeze({
+  GIT_CONFIG_NOSYSTEM: "1",
+});
+
 async function readEffectiveRemoteUrls(
   deps: NodeGitWorktreeReaderDeps,
   remoteAlias: string,
   flags: readonly string[],
+  scopeEnv: Readonly<Record<string, string>> = {},
 ): Promise<readonly string[]> {
   if (!isSafeGitRefName(remoteAlias)) throw new GitWorktreeReadError("remote alias is unsafe");
   const policy = deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY;
@@ -1685,6 +1692,7 @@ async function readEffectiveRemoteUrls(
     ...deps,
     policy: {
       ...policy,
+      pinnedEnv: { ...policy.pinnedEnv, ...scopeEnv },
       credentialEnvAllowlist: undefined,
       outputScrub: "credentials-only",
       maxOutputBytes: Math.min(policy.maxOutputBytes, 8192),

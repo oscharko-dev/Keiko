@@ -16,6 +16,7 @@ const OPERATIONS = new Set([
 ]);
 const LABEL_FIELDS = new Set([
   "reason",
+  "sourceFile",
   "code",
   "fixture",
   "state",

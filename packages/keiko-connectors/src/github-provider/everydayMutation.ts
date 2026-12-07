@@ -131,7 +131,23 @@ export async function executeGitHubMutation(
   const stale = await approvedTargetRefusal(tool, args, binding, ports, read);
   if (stale !== undefined) return stale;
   if (!ports.current()) return refused("approval-stale");
-  return dispatch(request, binding, repository, ports.write, read);
+  return dispatch(
+    pinnedRelease(request, ports.approvedRelease),
+    binding,
+    repository,
+    ports.write,
+    read,
+  );
+}
+
+/** A publication creates a new tag at the commit the person approved, not at the target's head. */
+function pinnedRelease(
+  request: GitHubEverydayWrite,
+  approved: GitHubReleasePin | undefined,
+): GitHubEverydayWrite {
+  if (request.tool !== "github.publish-release" || approved === undefined || approved.tagExists)
+    return request;
+  return { ...request, releaseCommit: approved.commit };
 }
 
 /** A change the person approved against a read target dispatches only if that target is unchanged. */

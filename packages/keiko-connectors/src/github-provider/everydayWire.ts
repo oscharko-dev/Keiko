@@ -13,6 +13,8 @@ export interface GitHubEverydayWrite {
   readonly args: CatalogJsonObject;
   /** Native immutable ID obtained by a read of the approved repository and pull. */
   readonly nodeId?: string;
+  /** The commit a published release's new tag is created at: the one the person approved. */
+  readonly releaseCommit?: string;
 }
 
 export interface GitHubMergeWrite {
@@ -133,16 +135,26 @@ function pullWrite(
   return jsonWrite("PATCH", pull, fields(args, ["title", "body", "base"]));
 }
 
+/**
+ * Publishing is a write on the draft's id. A new tag is created at the approved commit, never at
+ * whatever the target branch has moved to; an existing tag stays where it is.
+ */
+function publishWrite(root: string, request: GitHubEverydayWrite): GitHubWriteWire | undefined {
+  const { args, releaseCommit } = request;
+  if (!nativeNumber(args.releaseId)) return undefined;
+  if (releaseCommit !== undefined && !/^[a-f0-9]{40}$/u.test(releaseCommit)) return undefined;
+  return jsonWrite("PATCH", root + "/releases/" + String(args.releaseId), {
+    draft: false,
+    ...(releaseCommit === undefined ? {} : { target_commitish: releaseCommit }),
+  });
+}
+
 /** A release is always created as a draft; publishing is a separate write on the draft's id. */
 function releaseWrite(
-  tool: GitHubMutationTool,
+  _tool: GitHubMutationTool,
   root: string,
   args: CatalogJsonObject,
 ): GitHubWriteWire | undefined {
-  if (tool === "github.publish-release")
-    return nativeNumber(args.releaseId)
-      ? jsonWrite("PATCH", root + "/releases/" + String(args.releaseId), { draft: false })
-      : undefined;
   if (!gitHubBranchName(args.tag)) return undefined;
   if (args.target !== undefined && !gitHubBranchName(args.target)) return undefined;
   return jsonWrite("POST", root + "/releases", {
@@ -195,6 +207,7 @@ export function everydayWriteWire(request: GitHubEverydayWrite): GitHubWriteWire
   if (!nativeNumber(repositoryId)) return undefined;
   const root = "/repositories/" + String(repositoryId);
   if (gitHubGraphMutation(tool)) return graphWrite(tool, nodeId);
+  if (tool === "github.publish-release") return publishWrite(root, request);
   const builders = {
     "github.create-issue": issueWrite,
     "github.update-issue": issueWrite,
@@ -206,7 +219,6 @@ export function everydayWriteWire(request: GitHubEverydayWrite): GitHubWriteWire
     "github.request-reviewers": reviewerPullWrite,
     "github.remove-reviewers": reviewerPullWrite,
     "github.create-release": releaseWrite,
-    "github.publish-release": releaseWrite,
   };
   return Object.hasOwn(builders, tool) ? builders[tool](tool, root, args) : undefined;
 }

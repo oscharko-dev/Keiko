@@ -181,6 +181,16 @@ describe("review audit of one review", () => {
     });
   });
 
+  it("cleans the template name a review claims before it is reported", () => {
+    const trailer = FULL.split("\n").at(-1) ?? "";
+    const forged = trailer.replace("Change Review", "Ghost\u202E\tReview");
+    expect(auditGitHubReview(forged, CATALOG)).toEqual({
+      status: "none",
+      reason: "unknown-template",
+      claimed: "Ghost Review v1",
+    });
+  });
+
   it("matches a commit revision regardless of case", () => {
     const upper = [{ ...CATALOG[0], revision: REVISION.toUpperCase() } as GitHubAuditTemplate];
     expect(auditGitHubReview(FULL, upper)).toMatchObject({ status: "follows" });
@@ -284,18 +294,32 @@ describe("review audit read operation", () => {
     beforeEffect: () => true,
   };
 
-  function reply(body: unknown, status = 200): GitHubHttpReadResult {
-    return { kind: "response", status, headers: new Headers(), body };
+  function reply(body: unknown, status = 200, more = false): GitHubHttpReadResult {
+    return { kind: "response", status, headers: new Headers(), body, more };
   }
 
-  function fixture(failReviews = false): {
+  interface FixtureOptions {
+    readonly failReviews?: boolean;
+    readonly source?: string;
+    readonly pulls?: number;
+    readonly reviews?: (pull: number, page: number) => GitHubHttpReadResult;
+  }
+
+  function defaultReviews(pull: number): GitHubHttpReadResult {
+    return reply([{ id: 11, state: "COMMENTED", body: pull === 1 ? FULL : "No trailer here." }]);
+  }
+
+  function fixture(options: FixtureOptions = {}): {
     readonly observe: ReturnType<
       typeof vi.fn<(id: string, o: GitHubReviewAuditObservation) => void>
     >;
     readonly tool: ReturnType<typeof createGitHubReviewAuditTool<ManagedMcpInvocationContext>>;
   } {
     if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
-    const source = templateSource("Change Review", 1, ["Summary", "Risks", "Decision"]);
+    const source =
+      options.source ?? templateSource("Change Review", 1, ["Summary", "Risks", "Decision"]);
+    const pulls = Array.from({ length: options.pulls ?? 2 }, (_, index) => ({ number: index + 1 }));
+    const reviews = options.reviews ?? defaultReviews;
     const observe = vi.fn<(id: string, o: GitHubReviewAuditObservation) => void>();
     const tool = createGitHubReviewAuditTool<ManagedMcpInvocationContext>({
       binding: () => ({
@@ -324,10 +348,10 @@ describe("review audit read operation", () => {
               content: Buffer.from(source).toString("base64"),
             }),
           );
-        if (path.endsWith("/pulls")) return Promise.resolve(reply([{ number: 1 }, { number: 2 }]));
-        if (failReviews) return Promise.resolve(reply({}, 500));
-        const body = path.includes("/pulls/1/") ? FULL : "No trailer here.";
-        return Promise.resolve(reply([{ id: 11, state: "COMMENTED", body }]));
+        if (path.endsWith("/pulls")) return Promise.resolve(reply(pulls));
+        if (options.failReviews === true) return Promise.resolve(reply({}, 500));
+        const pull = Number(/\/pulls\/(\d+)\/reviews$/u.exec(path)?.[1]);
+        return Promise.resolve(reviews(pull, Number(request.query.get("page") ?? "1")));
       },
     });
     return { observe, tool };
@@ -358,7 +382,7 @@ describe("review audit read operation", () => {
   });
 
   it("refuses closed when a read fails and when the repository is outside the scope", async () => {
-    const failing = fixture(true);
+    const failing = fixture({ failReviews: true });
     await expect(failing.tool.execute({}, context)).resolves.toMatchObject({
       isError: true,
       data: { outcome: "refused" },
@@ -374,5 +398,93 @@ describe("review audit read operation", () => {
     await expect(tool.execute({ page: 0 }, context)).resolves.toMatchObject({
       data: { reason: "invalid-arguments" },
     });
+  });
+
+  function commented(count: number, first = 1): readonly Record<string, unknown>[] {
+    return Array.from({ length: count }, (_, index) => ({
+      id: first + index,
+      state: "COMMENTED",
+      body: "No trailer here.",
+    }));
+  }
+
+  it("audits the newest reviews of a pull request whose reviews span pages", async () => {
+    const { tool } = fixture({
+      pulls: 1,
+      reviews: (_pull, page) =>
+        page === 1
+          ? reply(commented(100), 200, true)
+          : reply([{ id: 500, state: "APPROVED", body: FULL }]),
+    });
+    const result = await tool.execute({}, context);
+    expect(result.data).toMatchObject({
+      totals: { pulls: 1, follows: 1, reviewsConsidered: 20, reviewsOmitted: 81 },
+      pulls: [{ status: "follows" }],
+    });
+    // The newest review, on the second page, is among those audited.
+    const [audited] = result.data.pulls as readonly { reviews: readonly { id: number }[] }[];
+    expect(audited?.reviews.at(-1)).toMatchObject({ id: 500, status: "follows" });
+  });
+
+  it("stops after three pages of reviews and marks the pull request truncated", async () => {
+    const pages: number[] = [];
+    const { tool } = fixture({
+      pulls: 1,
+      reviews: (_pull, page) => {
+        pages.push(page);
+        return reply(commented(100, page * 100), 200, true);
+      },
+    });
+    const result = await tool.execute({}, context);
+    expect(pages).toEqual([1, 2, 3]);
+    expect(result.data).toMatchObject({ truncated: true, pulls: [{ truncated: true }] });
+  });
+
+  it("skips a pending review and marks a review of an unknown state as unread", async () => {
+    const { tool } = fixture({
+      pulls: 1,
+      reviews: () =>
+        reply([
+          { id: 1, state: "PENDING", body: FULL },
+          { id: 2, state: "SURPRISE", body: FULL },
+          { id: 3, state: "COMMENTED", body: "No trailer here." },
+        ]),
+    });
+    const result = await tool.execute({}, context);
+    expect(result.data).toMatchObject({
+      truncated: true,
+      pulls: [
+        {
+          status: "none",
+          reviewsConsidered: 1,
+          truncated: true,
+          reviews: [{ id: 3, state: "COMMENTED" }],
+        },
+      ],
+    });
+  });
+
+  it("keeps every verdict within the result bound when section names alone would pass it", async () => {
+    const headings = Array.from(
+      { length: GITHUB_REVIEW_AUDIT_LACKING_MAX + 1 },
+      (_, index) => `Section ${String(index)} ${"w".repeat(100)}`,
+    );
+    const source = templateSource("Change Review", 1, headings);
+    const wide = candidate(source);
+    const trailer = published(wide, []).split("\n").at(-1) ?? "";
+    const { tool } = fixture({
+      source,
+      pulls: GITHUB_REVIEW_AUDIT_PULLS_MAX,
+      reviews: () => reply([{ id: 7, state: "COMMENTED", body: trailer }]),
+    });
+    const result = await tool.execute({}, context);
+    expect(Buffer.byteLength(JSON.stringify(result.data))).toBeLessThanOrEqual(60_000);
+    expect(result.data).toMatchObject({
+      detailOmitted: true,
+      truncated: true,
+      totals: { lacks: GITHUB_REVIEW_AUDIT_PULLS_MAX },
+    });
+    const first = (result.data.pulls as readonly Record<string, unknown>[])[0];
+    expect(first).toMatchObject({ status: "lacks", lacking: [], lackingTruncated: true });
   });
 });

@@ -5,6 +5,8 @@ import {
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_EVENTS,
   GITHUB_REVIEW_INLINE_MAX,
+  GITHUB_RELEASE_NOTES_PREVIEW_MAX,
+  gitHubReleaseNotesPreview,
   isGitHubMutationConfirmation,
   isGitHubReviewBody,
   isGitHubReviewConfirmation,
@@ -38,6 +40,18 @@ const REPLY = {
   line: null,
   excerpt: "Please check this path.",
 } as const satisfies GitHubReviewReplyTarget;
+
+const RELEASE_SHOWN = {
+  id: 501,
+  tag: "v1.2.0",
+  target: "main",
+  commit: "a".repeat(40),
+  tagExists: false,
+  title: "Release 1.2.0",
+  prerelease: false,
+  body: "Notes",
+  bodyTruncated: false,
+};
 
 describe("the GitHub review confirmation shown before publication", () => {
   it.each(GITHUB_REVIEW_EVENTS)("accepts %s with a base and either side of the diff", (event) => {
@@ -185,7 +199,7 @@ describe("GitHub write approval receipts in Chat", () => {
       operation,
       ...(merging ? { merge } : {}),
       ...(operation === "github.publish-release"
-        ? { release: { id: 5, tag: "v1.0.0", target: "main" } }
+        ? { release: { ...RELEASE_SHOWN, id: 5, tag: "v1.0.0" } }
         : {}),
       ...(operation === "github.delete-branch"
         ? { branchDeletion: { headSha: "a".repeat(40), openPullCount: 0 } }
@@ -340,20 +354,42 @@ describe("release confirmations", () => {
     operation: "github.publish-release",
     repository: "owner/repo",
     repositoryId: 4,
-    release: { id: 501, tag: "v1.2.0", target: "main" },
+    release: RELEASE_SHOWN,
   };
 
   it("admits a publication only with the exact draft it shows", () => {
     expect(isGitHubMutationConfirmation(publish)).toBe(true);
     const { release: _release, ...bare } = publish;
     expect(isGitHubMutationConfirmation(bare)).toBe(false);
+    const { title: _title, ...untitled } = RELEASE_SHOWN;
+    for (const release of [
+      { ...RELEASE_SHOWN, id: 0 },
+      { ...RELEASE_SHOWN, tag: "refs/x" },
+      { ...RELEASE_SHOWN, commit: "main" },
+      { ...RELEASE_SHOWN, tagExists: "no" },
+      { ...RELEASE_SHOWN, prerelease: 1 },
+      { ...RELEASE_SHOWN, body: "x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX + 1) },
+      { ...RELEASE_SHOWN, bodyTruncated: undefined },
+      { ...RELEASE_SHOWN, extra: true },
+      untitled,
+    ])
+      expect(isGitHubMutationConfirmation({ ...publish, release })).toBe(false);
     expect(
-      isGitHubMutationConfirmation({ ...publish, release: { id: 0, tag: "v1", target: "m" } }),
-    ).toBe(false);
-    expect(
-      isGitHubMutationConfirmation({ ...publish, release: { id: 1, tag: "refs/x", target: "m" } }),
-    ).toBe(false);
-    expect(isGitHubMutationConfirmation({ ...publish, release: { id: 1, tag: "v1" } })).toBe(false);
+      isGitHubMutationConfirmation({
+        ...publish,
+        release: { ...RELEASE_SHOWN, title: "", body: "" },
+      }),
+    ).toBe(true);
+  });
+
+  it("shows long notes cut at the bound, never inside a character", () => {
+    const long = "x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1) + "\u{1F600}" + "tail";
+    const shown = gitHubReleaseNotesPreview(long);
+    expect(shown.bodyTruncated).toBe(true);
+    expect(shown.body).toBe("x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1));
+    const exact = "y".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX);
+    expect(gitHubReleaseNotesPreview(exact)).toEqual({ body: exact, bodyTruncated: false });
+    expect(gitHubReleaseNotesPreview(exact + "z")).toEqual({ body: exact, bodyTruncated: true });
   });
 
   it("admits no release preview on another operation", () => {

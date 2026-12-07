@@ -3011,6 +3011,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.field.tag": "Tag",
   "githubChange.field.target": "Ziel-Branch oder Commit",
   "githubChange.field.prerelease": "Vorabversion",
+  "githubChange.field.tagExists": "Tag existiert bereits",
+  "githubChange.field.bodyTruncated": "Text hier gekürzt",
   "githubChange.field.releaseId": "Release-ID",
   "githubChange.create-release": "Release-Entwurf erstellen",
   "githubChange.publish-release": "Release veröffentlichen (öffentlich)",

@@ -72,12 +72,14 @@ async function draftStep(ctx, mode, index) {
     expectNoApproval: mode === "autonomous-delivery",
     beforeDecision: await declinedFirst(ctx, tag),
   };
-  const scenario = change(
-    "github.create-release",
+  // The person's own exact sentence: in Full access it runs without a card, as a person would say it.
+  const scenario = {
+    ...options,
+    write: true,
+    operation: "github.create-release",
     fields,
-    `Create a draft release named ${JSON.stringify(title)} for the tag ${tag}.`,
-    options,
-  );
+    prompt: `Create a draft release for tag ${tag} titled ${JSON.stringify(title)} with body ${JSON.stringify(body)}.`,
+  };
   let created;
   await ctx.step(`release-create-${mode}`, scenario, async (result) => {
     if (!Number.isSafeInteger(result.id)) return false;
@@ -124,10 +126,19 @@ export async function publishWalk(ctx, drafts) {
     }),
     async (result) => result.reason === "confirmation-declined" && (await stillDraft(ctx, row)),
   );
-  await ctx.step("release-publish-confirm", publishScenario(row, {}), async () => {
+  // The card names the commit the new tag will name: the target branch's head while it is open.
+  let approved;
+  const confirm = publishScenario(row, {
+    beforeDecision: async () => {
+      const head = await ctx.native("/git/ref/heads/" + row.target_commitish);
+      approved = head.object?.sha;
+    },
+  });
+  await ctx.step("release-publish-confirm", confirm, async () => {
     const now = await ctx.native("/releases/" + String(row.id));
-    const tag = await ctx.api(`${ctx.root}/git/ref/tags/${row.tag_name}`);
-    return now.draft === false && typeof now.published_at === "string" && tag.status === 200;
+    const tag = await ctx.native("/git/ref/tags/" + row.tag_name);
+    const atApproved = tag.object?.type === "commit" && tag.object.sha === approved;
+    return now.draft === false && typeof now.published_at === "string" && atApproved;
   });
 }
 

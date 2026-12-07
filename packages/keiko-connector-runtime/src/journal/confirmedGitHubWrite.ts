@@ -1,6 +1,9 @@
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import type { GitHubMutationConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  gitHubReleaseNotesPreview,
+  type GitHubMutationConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   nativeRefusalStatus,
   previewGitHubBranchDeletion,
@@ -79,7 +82,10 @@ async function prepareBranchDeletion(
   };
 }
 
-/** Publishing is public: the person approves the exact draft read now, and it is re-read before dispatch. */
+/**
+ * Publishing is public: the card shows the draft as it becomes public (title, pre-release flag, notes
+ * and the commit its tag names), and the exact draft is read again before dispatch.
+ */
 async function prepareRelease(
   input: GitHubEverydayWriteInput,
   session: ConfirmedGitHubWriteSession,
@@ -87,8 +93,12 @@ async function prepareRelease(
 ): Promise<Prepared | ManagedMcpToolResult> {
   const release = await previewGitHubRelease(input.binding, input.arguments, session.read);
   if ("reason" in release) return refusal(input, release.reason);
-  const { id, tag, target } = release;
-  return { release, confirmation: { ...confirmation, release: { id, tag, target } } };
+  const { id, tag, target, commit, tagExists, title, prerelease, body } = release;
+  const shown = { id, tag, target, commit, tagExists, title, prerelease };
+  return {
+    release,
+    confirmation: { ...confirmation, release: { ...shown, ...gitHubReleaseNotesPreview(body) } },
+  };
 }
 
 async function prepare(

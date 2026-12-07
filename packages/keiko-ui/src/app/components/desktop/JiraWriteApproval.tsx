@@ -315,6 +315,8 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   tag: "githubChange.field.tag",
   target: "githubChange.field.target",
   prerelease: "githubChange.field.prerelease",
+  tagExists: "githubChange.field.tagExists",
+  bodyTruncated: "githubChange.field.bodyTruncated",
   releaseId: "githubChange.field.releaseId",
   id: "githubChange.field.releaseId",
 };
