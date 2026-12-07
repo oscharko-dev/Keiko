@@ -19,6 +19,11 @@ import {
 import { AtlassianActionApprovalRegistry } from "../atlassian/actionApprovals.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 import { buildUiStoreOverDatabase, runMigrations } from "../store/index.js";
 import { rewindSchemaFixture } from "../store/legacySchemaTestFixture.js";
 import * as githubAuthority from "./chatAuthority.js";
@@ -97,6 +102,7 @@ interface ApprovalFixture {
   readonly signal: AbortSignal;
   readonly write: Mock<WritePort>;
   readonly request: Mock<ReadPort>;
+  readonly events: readonly ServerLogEvent[];
 }
 
 function admitTurn(store: Store, content: string): ChatReviewOptions["message"] {
@@ -174,11 +180,17 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
   const request = vi.fn<ReadPort>((_connection, query) =>
     Promise.resolve(native(query.kind === "rest" && query.path.endsWith("/reviews") ? [] : PULL)),
   );
+  const events: ServerLogEvent[] = [];
+  const activityLog = {
+    write: (event: ServerLogEvent): void => {
+      events.push(event);
+    },
+  };
   const options: ChatReviewOptions = {
     deps: {
       store,
       atlassianActionApprovalRegistry: registry,
-      githubConnections: { request, write },
+      githubConnections: { request, write, activityLog },
     } as unknown as UiHandlerDeps,
     message,
     effectiveMode: mode,
@@ -202,6 +214,7 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
     subject,
     authority,
     signal,
+    events,
   };
 }
 
@@ -294,6 +307,50 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
     }
   },
 );
+
+it("does not ask again for a review publication the person declined in this turn", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>((approval) => {
+    f.registry.rejectChatWriteApproval(approval.approvalId, f.subject, f.authority, approval);
+    return Promise.resolve();
+  });
+  const f = fixture("autonomous-delivery", APPROVAL_TEXT, consent);
+  const draft = stage(f.session);
+  const declined = { outcome: "refused", reason: "confirmation-declined" };
+  await expect(f.session.submit(draft.id, draft.digest, "COMMENT", DIGEST)).resolves.toMatchObject(
+    declined,
+  );
+  const retry = f.reviews.forInvocation("retry-invocation", f.signal, () => true);
+  await expect(retry.submit(draft.id, draft.digest, "COMMENT", DIGEST)).resolves.toMatchObject(
+    declined,
+  );
+  const reads = f.request.mock.calls.length;
+  const reply = {
+    access: {
+      binding: POD.binding,
+      read: f.request,
+      pull: { repository: REPO, number: 7 },
+      args: {},
+    },
+    comment: 42,
+    body: BODY,
+  } as unknown as Parameters<typeof retry.reply>[0];
+  await expect(retry.reply(reply, DIGEST)).resolves.toMatchObject(declined);
+  expect(f.request).toHaveBeenCalledTimes(reads);
+  expect(consent).toHaveBeenCalledOnce();
+  expect(f.write).not.toHaveBeenCalled();
+  const refusals = f.events
+    .filter((event) => event.op === "github.review.workflow")
+    .map((event) =>
+      expectActivityLogProof("github.review.workflow.body-free", formatActivityLogProofLine(event)),
+    )
+    .filter((line) => line.outcome === "refused");
+  const declinedLine = { reason: "confirmation-declined", count: 0 };
+  expect(refusals).toEqual([
+    expect.objectContaining({ phase: "confirm", ...declinedLine }),
+    expect.objectContaining({ phase: "confirm", ...declinedLine }),
+    expect.objectContaining({ phase: "reply", ...declinedLine }),
+  ]);
+});
 
 it("records that a GitHub confirmation revoked while pending never claimed publication", async () => {
   const f = fixture("autonomous-delivery", "Publish as a comment", (approval) => {
@@ -649,6 +706,41 @@ it.each<[string, GitHubEverydayWriteInput["arguments"]]>([
       ),
     ).resolves.toMatchObject({ isError: true, data: { reason: "confirmation-declined" } });
     expect(consent).toHaveBeenCalledOnce();
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["governed-assist", "autonomous-delivery"] as const)(
+  "does not ask again in %s for a target whose change the person declined in this turn",
+  async (mode) => {
+    const consent = vi.fn<GitHubWaitForConsent>((view) => {
+      f.registry.rejectChatWriteApproval(view.approvalId, f.subject, f.authority, view);
+      return Promise.resolve();
+    });
+    const f = fixture(mode, "Close issues #7 and #8", consent);
+    const write = f.reviews.write;
+    if (write === undefined) throw new Error("Missing GitHub change session");
+    const declined = {
+      isError: true,
+      data: {
+        operation: "github.update-issue",
+        outcome: "refused",
+        reason: "confirmation-declined",
+      },
+    };
+    const issue = (number: number, title?: string): GitHubEverydayWriteInput => ({
+      ...ordinaryInput(),
+      arguments: { number, state: "closed", ...(title === undefined ? {} : { title }) },
+    });
+    const first = await write(issue(7, "Declined"), "first", f.signal, () => true);
+    expect(first).toMatchObject(declined);
+    expect(first.data.message).toContain("Do not ask for it again in this turn");
+    await expect(write(issue(7), "retry", f.signal, () => true)).resolves.toMatchObject(declined);
+    expect(consent).toHaveBeenCalledOnce();
+    await expect(write(issue(8, "Declined"), "other", f.signal, () => true)).resolves.toMatchObject(
+      declined,
+    );
+    expect(consent).toHaveBeenCalledTimes(2);
     expect(f.write).not.toHaveBeenCalled();
   },
 );

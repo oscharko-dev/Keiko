@@ -2951,7 +2951,8 @@
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
     ],
     "github.review.workflow.body-free": [
-      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
+      "packages/keiko-server/src/github/chatReviews.approval.test.ts"
     ],
     "github.search-code.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"

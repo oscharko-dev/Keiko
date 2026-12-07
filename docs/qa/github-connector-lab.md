@@ -888,11 +888,12 @@ node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config"
 node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" dual-link "$jira_session"
 ```
 
-The merge walk declines once, checks that the PR remains open, approves the same explicit
-request, and verifies the merged commit in GitHub. The dual-Pod walk checks both the Jira remote
-link and the GitHub PR comment. The scope test counts outbound GitHub requests during the refused
-turn and checks the observer against a permitted read. Each case records its result only after
-independent readback succeeds.
+The merge walk declines once, checks that the PR remains open, approves the same explicit request in
+a new turn, and verifies the merged commit in GitHub. A declined turn shows exactly one card: a
+repeated write on the declined target returns `confirmation-declined` without a second card. The
+dual-Pod walk checks both the Jira remote link and the GitHub PR comment. The scope test counts
+outbound GitHub requests during the refused turn and checks the observer against a permitted read.
+Each case records its result only after independent readback succeeds.
 
 The `smoke` group uses the same ordinary create command in each mode. Its receipt records the
 selected mode and the observed number of decisions from the Chat transcript. Ask for approval
