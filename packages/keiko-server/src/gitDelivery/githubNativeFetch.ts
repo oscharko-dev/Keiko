@@ -331,7 +331,10 @@ async function fetchPrivately(
       cwd: directory,
     });
   } catch (error) {
-    // The credential channel refused a second or revoked attachment, or could not open its endpoint.
+    // A revoked authority: the channel refused the attachment and recorded `authorization-changed`,
+    // and the fetch stops as at the two checks above, never as a transport fault.
+    if (!scope.fetchIsCurrent()) return stoppedFetch(scope, "authority-changed");
+    // The credential channel refused a second attachment or could not open its endpoint.
     recordFetchFailure(scope, "transport-unavailable", error);
     return NOT_STARTED;
   }

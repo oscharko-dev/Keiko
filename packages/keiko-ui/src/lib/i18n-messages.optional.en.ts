@@ -1028,7 +1028,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.changedSinceReview":
     "The repository changed after the card was shown. Ask again to see the current state.",
   "chat.git.reason.alreadyInitialized": "This folder is already a Git repository.",
-  "chat.git.reason.tooManyFiles": "Too many files have changed to show them for review.",
+  "chat.git.reason.tooMuchChanged": "Too much has changed to show it for review.",
+  "chat.git.reason.unrepresentablePath":
+    "This repository has a file name Keiko cannot show for review.",
   "chat.git.reason.destinationTooLong": "The push address is too long to show for review.",
   "chat.git.reason.destinationAmbiguous":
     "The push address cannot be shown unambiguously for review.",

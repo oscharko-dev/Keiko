@@ -794,6 +794,13 @@ export async function readGitWorktreeSnapshot(
   };
 }
 
+/**
+ * The ceiling of Keiko's own listings of the index, a tree, refs and staged paths. It protects
+ * memory only (owner decision 2026-11-24), so a repository of hundreds of thousands of files still
+ * reads; a command tool's smaller output allowance is no bound for these reads.
+ */
+export const GIT_METADATA_READ_MAX_BYTES = 67_108_864;
+
 /** Bounded configured aliases only; this never contacts a remote. */
 function metadataReadContext(deps: NodeGitWorktreeReaderDeps): ReadContext {
   const policy = deps.policy ?? DEFAULT_SANDBOX_POLICY;
@@ -801,7 +808,10 @@ function metadataReadContext(deps: NodeGitWorktreeReaderDeps): ReadContext {
     ...deps,
     policy: {
       ...policy,
-      maxOutputBytes: Math.min(deps.policy?.maxOutputBytes ?? 4_194_304, 4_194_304),
+      maxOutputBytes: Math.min(
+        deps.policy?.maxOutputBytes ?? GIT_METADATA_READ_MAX_BYTES,
+        GIT_METADATA_READ_MAX_BYTES,
+      ),
     },
   });
 }

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "8a34aa34adcf8ed4bf356e341535650a8dd4a9e4dbe1db6af7b4efc8e347a360",
+    "catalogDigest": "0960cd9793a39a264e333f4700d13cbccab9a0b26b863f0055e39ba79bd50445",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3386,6 +3386,7 @@
               "destination-ambiguous",
               "destination-not-allowed",
               "protected-paths-staged",
+              "unrepresentable-path",
               "unresolved-conflicts",
               "intent-to-add-staged",
               "path-not-found",
@@ -3461,7 +3462,7 @@
         "proofIds": ["chat.git.write.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:59",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:327"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:328"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -136327,7 +136328,7 @@
     {
       "op": "chat.git.write",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:489",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:490",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

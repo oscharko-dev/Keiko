@@ -136,6 +136,7 @@ const LOG = defineActivityLogOperation({
         "destination-ambiguous",
         "destination-not-allowed",
         "protected-paths-staged",
+        "unrepresentable-path",
         "unresolved-conflicts",
         "intent-to-add-staged",
         "path-not-found",

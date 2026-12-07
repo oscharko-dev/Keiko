@@ -2,6 +2,7 @@ import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repo
 import {
   readGitRawChangesAtHead,
   readGitStageCandidate,
+  readGitStagedChangesAtHead,
   readGitStageSupport,
   readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -27,7 +28,7 @@ interface ChatGitStageOptions {
 
 /** The exact HEAD, branch and index a governed index write or commit is bound to. */
 export function verifiedIndexPrecondition(
-  raw: RawChangesRead,
+  raw: Pick<RawChangesRead, "head" | "stagedTreeDigest" | "branch">,
 ): NonNullable<GitStageCommand["verified"]> {
   return {
     head: raw.head,
@@ -57,6 +58,8 @@ export interface ChatGitCommitIndex {
   readonly staged: readonly string[];
   /** Staged paths Keiko may not show (`git add -f .env` outside Keiko); the commit takes them too. */
   readonly hiddenStagedCount: number;
+  /** Staged paths whose name Keiko cannot represent (`a\\b.txt`); the commit takes them too. */
+  readonly unrepresentableStagedCount: number;
   /** Paths only marked with `git add -N`: listed in the index, but no commit takes them. */
   readonly intentToAddCount: number;
 }
@@ -75,21 +78,24 @@ async function intentToAddCount(
   return added.filter((path) => !staged.has(path)).length;
 }
 
-/** What a commit would take from the index now, bound to the exact HEAD, branch and index. */
+/**
+ * What a commit would take from the index now, bound to the exact HEAD, branch and index. It reads
+ * HEAD against the index only: the working tree is no part of a commit, so the number of tracked
+ * files or an unchanged file's name never refuses one.
+ */
 export async function readChatGitCommitIndex(
   options: Pick<ChatGitStageOptions, "context" | "execution">,
 ): Promise<ChatGitCommitIndex | undefined> {
   const { context, execution } = options;
-  const raw = await readGitRawChangesAtHead(runtimeGitReadDeps(context, execution));
-  logDeniedPathExclusion(execution, context.correlationId, raw.deniedPathCount);
-  logLargeFilesStreamed(execution, context.correlationId, "status", raw);
-  if (raw.truncated || !isSafeGitRefName(raw.branch)) return undefined;
-  const changes = raw.changes.filter((change) => change.staged);
-  const added = changes.filter((change) => change.indexStatus === "A").map(({ path }) => path);
+  const read = await readGitStagedChangesAtHead(runtimeGitReadDeps(context, execution));
+  logDeniedPathExclusion(execution, context.correlationId, read.deniedStagedPathCount);
+  if (!isSafeGitRefName(read.branch)) return undefined;
+  const added = read.staged.filter((change) => change.indexStatus === "A").map(({ path }) => path);
   return {
-    verified: verifiedIndexPrecondition(raw),
-    staged: changes.map(({ path }) => path),
-    hiddenStagedCount: raw.deniedStagedPathCount,
+    verified: verifiedIndexPrecondition(read),
+    staged: read.staged.map(({ path }) => path),
+    hiddenStagedCount: read.deniedStagedPathCount,
+    unrepresentableStagedCount: read.unrepresentableStagedPathCount,
     intentToAddCount: await intentToAddCount(options, added),
   };
 }
@@ -97,9 +103,12 @@ export async function readChatGitCommitIndex(
 /**
  * Why a stage or unstage request has nothing to give Git: no requested path names a change of that
  * kind (`nothing-selected`), only some do (`partly-selected`; the request is refused whole, like
- * every selection), or the change list was too long to judge the request against.
+ * every selection), the changes were too many or too large to judge the request against
+ * (`output-truncated`), or the repository holds a file name the status read cannot represent, so
+ * whether that file changed is unknown (`unrepresentable-path`).
  */
-export type ChatGitStageRefusal = "nothing-selected" | "partly-selected" | "output-truncated";
+export type ChatGitStageRefusal =
+  "nothing-selected" | "partly-selected" | "output-truncated" | "unrepresentable-path";
 
 // A refused selection is refused whole; whether any one of its paths alone would have been taken
 // tells "nothing to do" apart from "only some of these".
@@ -114,6 +123,10 @@ async function refusedSelection(
   return "nothing-selected";
 }
 
+function truncationRefusal(raw: RawChangesRead): "output-truncated" | "unrepresentable-path" {
+  return raw.unrepresentablePathCount > 0 ? "unrepresentable-path" : "output-truncated";
+}
+
 export async function planChatGitStage(
   options: ChatGitStageOptions,
   kind: "stage" | "unstage",
@@ -125,7 +138,7 @@ export async function planChatGitStage(
   logDeniedPathExclusion(execution, context.correlationId, raw.deniedPathCount);
   logLargeFilesStreamed(execution, context.correlationId, "status", raw);
   if (!current() || !isSafeGitRefName(raw.branch)) return undefined;
-  if (raw.truncated) return "output-truncated";
+  if (raw.truncated) return truncationRefusal(raw);
   const admit = kind === "stage" ? admitStageSelection : admitUnstageSelection;
   const selected = await admit(context, execution, requested, raw);
   if (!current()) return undefined;

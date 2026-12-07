@@ -3263,6 +3263,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "destination-ambiguous",
           "destination-not-allowed",
           "protected-paths-staged",
+          "unrepresentable-path",
           "unresolved-conflicts",
           "intent-to-add-staged",
           "path-not-found",

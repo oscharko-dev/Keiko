@@ -191,9 +191,10 @@ describe("which sentence a producer reason reaches, in the rendered catalogs", (
   it.each([
     ["refused", "turn-aborted", "chat.git.reason.turnStopped"],
     ["failed", "turn-aborted", "chat.git.reason.other"],
-    ["blocked", "output-truncated", "chat.git.reason.tooManyFiles"],
-    ["refused", "output-truncated", "chat.git.reason.tooManyFiles"],
+    ["blocked", "output-truncated", "chat.git.reason.tooMuchChanged"],
+    ["refused", "output-truncated", "chat.git.reason.tooMuchChanged"],
     ["failed", "output-truncated", "chat.git.reason.answerCutOff"],
+    ["blocked", "unrepresentable-path", "chat.git.reason.unrepresentablePath"],
     ["blocked", "unavailable", "chat.git.reason.notRun"],
     ["blocked", "preflight-block", "chat.git.reason.notRun"],
     ["refused", "internal", "chat.git.reason.notRun"],

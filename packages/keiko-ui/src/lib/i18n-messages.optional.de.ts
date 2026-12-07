@@ -1086,8 +1086,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.changedSinceReview":
     "Das Repository hat sich geändert, nachdem die Karte angezeigt wurde. Erneut fragen, um den aktuellen Stand zu sehen.",
   "chat.git.reason.alreadyInitialized": "Dieser Ordner ist bereits ein Git-Repository.",
-  "chat.git.reason.tooManyFiles":
-    "Es haben sich zu viele Dateien geändert, um sie zur Prüfung anzuzeigen.",
+  "chat.git.reason.tooMuchChanged": "Es hat sich zu viel geändert, um es zur Prüfung anzuzeigen.",
+  "chat.git.reason.unrepresentablePath":
+    "Dieses Repository enthält einen Dateinamen, den Keiko nicht zur Prüfung anzeigen kann.",
   "chat.git.reason.destinationTooLong":
     "Die Push-Adresse ist zu lang, um sie zur Prüfung anzuzeigen.",
   "chat.git.reason.destinationAmbiguous":

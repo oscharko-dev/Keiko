@@ -1465,6 +1465,56 @@ describe("Git writes in a repository-bound Chat", () => {
     expect(lastWrite()).toMatchObject({ operation: "git.commit", outcome: "completed" });
   });
 
+  // The status scan bounds changes, not tracked files: a repository with more than 10,000 files and
+  // one change stages and commits it.
+  it("stages and commits one change in a repository that tracks more than 10,000 files", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    mkdirSync(join(f.root, "many"));
+    for (let index = 0; index < 10_001; index += 1)
+      writeFileSync(join(f.root, "many", `file-${String(index)}.txt`), `${String(index)}\n`);
+    // No automatic gc: one detached after this commit would still write while the test ends.
+    git(f.root, ["-c", "gc.auto=0", "add", "--", "many"]);
+    git(f.root, ["-c", "gc.auto=0", "commit", "--quiet", "-m", "Many files"]);
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nStart ist im April.\n");
+    await writeTurn(f, { operation: "git.stage", paths: ["docs/plan.md"] });
+    expect(indexPaths(f.root)).toBe("docs/plan.md");
+    const message = "Move the start to April";
+    const pending = await writeTurn(f, { operation: "git.commit", message });
+    expect(pending?.gitWrite).toMatchObject({ operation: "git.commit", paths: ["docs/plan.md"] });
+    expect(git(f.root, ["log", "-1", "--format=%s"])).toBe(message);
+    expect(lastWrite()).toMatchObject({ operation: "git.commit", outcome: "completed" });
+  }, 60_000);
+
+  // A commit reads HEAD against the index alone, so a tracked, unchanged name the status scan cannot
+  // represent never refuses it. Staging still needs that scan, which cannot tell whether such a file
+  // changed, so it is refused with its own reason, as is a commit that would take such a name.
+  it.skipIf(process.platform === "win32")(
+    "commits past an unchanged file name Keiko cannot represent and names that refusal elsewhere",
+    async () => {
+      const f = repositoryFixture("autonomous-delivery");
+      writeFileSync(join(f.root, "a\\b.txt"), "odd\n");
+      git(f.root, ["add", "--", "a\\b.txt"]);
+      git(f.root, ["commit", "--quiet", "-m", "Odd name"]);
+      writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nStart ist im April.\n");
+      expect(
+        await writeTurn(f, { operation: "git.stage", paths: ["docs/plan.md"] }),
+      ).toBeUndefined();
+      expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "unrepresentable-path" });
+      expect(indexPaths(f.root)).toBe("");
+      git(f.root, ["add", "--", "docs/plan.md"]);
+      const message = "Move the start to April";
+      const pending = await writeTurn(f, { operation: "git.commit", message });
+      expect(pending?.gitWrite).toMatchObject({ operation: "git.commit", paths: ["docs/plan.md"] });
+      expect(lastWrite()).toMatchObject({ operation: "git.commit", outcome: "completed" });
+      writeFileSync(join(f.root, "a\\b.txt"), "changed\n");
+      git(f.root, ["add", "--", "a\\b.txt"]);
+      const before = git(f.root, ["rev-parse", "HEAD"]);
+      expect(await writeTurn(f, { operation: "git.commit", message: "Odd" })).toBeUndefined();
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
+      expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "unrepresentable-path" });
+    },
+  );
+
   it("leaves HEAD and the index unchanged when the person rejects a commit", async () => {
     const f = repositoryFixture("autonomous-delivery");
     writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nStart ist im April.\n");
@@ -1545,7 +1595,10 @@ describe("Git writes in a repository-bound Chat", () => {
     await writeTurn(f, { operation: "git.branch-switch", branch: "missing" });
     expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("main");
     expect(lastWrite()).toMatchObject({ operation: "git.branch-switch" });
-    expect(lastWrite()?.outcome).not.toBe("completed");
+    expect(lastWrite()).toMatchObject({
+      outcome: "blocked",
+      kernelReason: "switch-target-missing",
+    });
   });
 
   it.each([
@@ -1638,7 +1691,7 @@ describe("Chat Git write refusals and drift", () => {
     );
     expect(pending?.gitWrite).toMatchObject({ paths: ["docs/plan.md"], pathCount: 1 });
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
-    expect(lastWrite()?.outcome).not.toBe("completed");
+    expect(lastWrite()?.outcome).toBe("failed");
     expect(lastReason()).toBe("precondition-failed");
   });
 
@@ -1676,18 +1729,25 @@ describe("Chat Git write refusals and drift", () => {
 
   // A file Keiko may not show, staged outside Keiko (`git add -f .env`), would ride along in a commit
   // whose card never listed it: the commit is refused instead of reviewed with a partial list.
-  it("refuses a commit that would take a staged file its card cannot show", async () => {
-    const f = repositoryFixture("autonomous-delivery");
-    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nApril\n");
-    writeFileSync(join(f.root, ".env"), "TOKEN=fixture\n");
-    git(f.root, ["add", "-f", "--", "docs/plan.md", ".env"]);
-    const before = git(f.root, ["rev-parse", "HEAD"]);
-    expect(
-      await writeTurn(f, { operation: "git.commit", message: "Plan" }, "approve"),
-    ).toBeUndefined();
-    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
-    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "protected-paths-staged" });
-  });
+  // With only that file staged the commit would still take it, so it never reads as nothing staged.
+  it.each([
+    ["beside a file it may show", ["docs/plan.md", ".env"]],
+    ["alone", [".env"]],
+  ])(
+    "refuses a commit that would take a staged file its card cannot show, %s",
+    async (_label, staged) => {
+      const f = repositoryFixture("autonomous-delivery");
+      writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nApril\n");
+      writeFileSync(join(f.root, ".env"), "TOKEN=fixture\n");
+      git(f.root, ["add", "-f", "--", ...staged]);
+      const before = git(f.root, ["rev-parse", "HEAD"]);
+      expect(
+        await writeTurn(f, { operation: "git.commit", message: "Plan" }, "approve"),
+      ).toBeUndefined();
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(before);
+      expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "protected-paths-staged" });
+    },
+  );
 
   it("commits beside a tracked file it may not show that nobody staged", async () => {
     const f = repositoryFixture("autonomous-delivery");
@@ -1897,7 +1957,11 @@ describe("Chat Git write refusals and drift", () => {
     expect(pending?.gitWrite).toMatchObject({ branch: "topic/plan" });
     expect(() => git(bare, ["rev-parse", "--verify", "refs/heads/main"])).toThrow();
     expect(() => git(bare, ["rev-parse", "--verify", "refs/heads/topic/plan"])).toThrow();
-    expect(lastWrite()?.outcome).not.toBe("completed");
+    // Git did not run: the reviewed branch is no longer the one checked out.
+    expect(lastWrite()).toMatchObject({
+      outcome: "blocked",
+      kernelReason: "source-branch-not-checked-out",
+    });
   });
 
   it("refuses a push whose destination the card cannot show whole", async () => {
@@ -2039,7 +2103,7 @@ describe("Chat Git write refusals and drift", () => {
     await writeTurn(f, { operation: "git.pull" });
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
     expect(readFileSync(join(f.root, "docs/plan.md"), "utf8")).toBe("# Plan\n\nUnsaved\n");
-    expect(lastWrite()?.outcome).not.toBe("completed");
+    expect(lastWrite()?.outcome).toBe("failed");
     expect(lastReason()).toBe("dirty-worktree");
     git(f.root, ["checkout", "--quiet", "--", "docs/plan.md"]);
     git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
@@ -2047,7 +2111,7 @@ describe("Chat Git write refusals and drift", () => {
     await writeTurn(f, { operation: "git.pull" });
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(diverged);
     expect(git(f.root, ["rev-parse", "HEAD~1"])).toBe(local);
-    expect(lastWrite()?.outcome).not.toBe("completed");
+    expect(lastWrite()?.outcome).toBe("failed");
     expect(lastReason()).toBe("not-fast-forward");
   });
 
@@ -2073,7 +2137,7 @@ describe("Chat Git write refusals and drift", () => {
     rmSync(join(f.root, ".git/index.lock"));
     expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("topic/plan");
     expect(git(f.root, ["rev-parse", "feature/locked"])).toBe(head);
-    expect(lastWrite()?.outcome).not.toBe("completed");
+    expect(lastWrite()?.outcome).toBe("failed");
     expect(lastReason()).toBe("branch-created-switch-failed");
   });
 });

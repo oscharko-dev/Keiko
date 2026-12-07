@@ -572,17 +572,19 @@ describe("run-bound CI observations through existing draft authority", () => {
       }),
     );
     const start = fixture.now;
-    expect(await test.service.observe()).toMatchObject({
+    const first = await test.service.observe();
+    expect(first).toMatchObject({
       status: "observed",
       retryAfterMs: reset,
       snapshot: { state: "pending", complete: false },
     });
+    // The Coding tool hands the model only a result its own contract accepts.
+    expect(isCodingRuntimeCiResult(first)).toBe(true);
     for (const elapsed of [30_000, 10 * 60_000, reset - 1_000]) {
       fixture.now = start + elapsed;
-      expect(await test.service.observe()).toMatchObject({
-        reason: "poll-backoff",
-        retryAfterMs: reset - elapsed,
-      });
+      const held = await test.service.observe();
+      expect(held).toMatchObject({ reason: "poll-backoff", retryAfterMs: reset - elapsed });
+      expect(isCodingRuntimeCiResult(held)).toBe(true);
     }
     expect(test.readFacts).toHaveBeenCalledOnce();
     fixture.now = start + reset;

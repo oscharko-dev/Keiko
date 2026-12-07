@@ -104,6 +104,7 @@ export const CHAT_GIT_PLAN_REASONS = [
   "some-paths-unchanged",
   "unavailable",
   "unborn-head",
+  "unrepresentable-path",
   "unresolved-conflict-markers",
   "unresolved-conflicts",
 ] as const;
@@ -377,7 +378,8 @@ async function planIndex(
   );
   if (command === "nothing-selected" || command === "partly-selected")
     return selectionRefused(context, operation, requested, command);
-  if (command === "output-truncated") return { refused: "blocked", reason: command };
+  if (command === "output-truncated" || command === "unrepresentable-path")
+    return { refused: "blocked", reason: command };
   if (command === undefined || command.pathspecs.some((path) => deps.redactor(path) !== path))
     return INVALID;
   const paths = command.pathspecs;
@@ -478,12 +480,15 @@ async function reviewableCommitIndex(
     context: { workspace, signal, correlationId },
     execution: execution(context),
   });
-  if (index === undefined) return "output-truncated";
+  // A branch name Keiko cannot bind safely: the repository is not one this card can describe.
+  if (index === undefined) return "unavailable";
+  // What the card cannot show is named first: with only such a file staged, the commit would still
+  // take it, so "nothing staged" would be false.
+  if (index.unrepresentableStagedCount > 0) return "unrepresentable-path";
+  if (index.hiddenStagedCount > 0 || index.staged.some((path) => deps.redactor(path) !== path))
+    return "protected-paths-staged";
   if (index.staged.length === index.intentToAddCount) return "nothing-staged";
-  if (index.intentToAddCount > 0) return "intent-to-add-staged";
-  const hidden =
-    index.hiddenStagedCount > 0 || index.staged.some((path) => deps.redactor(path) !== path);
-  return hidden ? "protected-paths-staged" : index;
+  return index.intentToAddCount > 0 ? "intent-to-add-staged" : index;
 }
 
 // The commit is bound to the exact HEAD, branch and index the person reviewed: anything staged or

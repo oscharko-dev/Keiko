@@ -189,7 +189,9 @@ const REASON_GROUPS = {
   // The default for every non-zero Git exit: Git refused, the repository did not move on its own.
   "chat.git.reason.gitRefused": ["precondition-failed"],
   "chat.git.reason.alreadyInitialized": ["already-initialized"],
-  "chat.git.reason.tooManyFiles": ["output-truncated"],
+  // More changed paths than one review holds, or more changed content than one read holds.
+  "chat.git.reason.tooMuchChanged": ["output-truncated"],
+  "chat.git.reason.unrepresentablePath": ["unrepresentable-path"],
   "chat.git.reason.destinationTooLong": ["destination-too-long"],
   "chat.git.reason.destinationAmbiguous": ["destination-ambiguous"],
   "chat.git.reason.destinationNotAllowed": ["destination-not-allowed"],

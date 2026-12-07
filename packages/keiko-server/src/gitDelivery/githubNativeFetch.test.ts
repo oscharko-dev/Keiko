@@ -12,6 +12,7 @@ import { createGitHubNativeFetch } from "./githubNativeFetch.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { gitEnv } from "@oscharko-dev/keiko-git";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
+import { CommandCancelledError } from "@oscharko-dev/keiko-security/errors/tools";
 
 it("keeps an unusable pull plan observable and leaves the credential channel untouched", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "keiko-native-fetch-proof-"));
@@ -124,6 +125,44 @@ it.each([
     }
   },
 );
+
+// The authority is revoked as Git is about to start: the channel refuses the attachment (and records
+// `authorization-changed` on its own line), and the fetch stops as cancelled with the one stage line
+// `authority-changed`, never a second `transport-unavailable` line.
+it("stops a fetch whose authority was revoked at the channel as authority-changed only", async () => {
+  const cwd = await fetchableRepository();
+  const activityLog = captureActivityLog();
+  let current = true;
+  const wrapSpawn = vi.fn<Parameters<typeof createGitHubNativeFetch>[0]["credential"]["wrapSpawn"]>(
+    () => {
+      current = false;
+      throw new CommandCancelledError("GitHub push authority changed before Git started");
+    },
+  );
+  try {
+    const fetch = createGitHubNativeFetch({
+      remoteAlias: "origin",
+      remoteUrl: "https://example.invalid/team/project.git",
+      credential: { configArgs: [], wrapSpawn },
+      fetchIsCurrent: () => current,
+      importIsCurrent: () => Promise.resolve(true),
+      activityLog: activityLog.sink,
+      correlationId: "github-native-fetch-revoked",
+    });
+    await expect(
+      fetch(["fetch", "origin"], { cwd, timeoutMs: 15_000, maxBytes: 16_384 }),
+    ).resolves.toMatchObject({ exitCode: 128, aborted: true });
+    const lines = activityLog.events.filter((line) => line.op === "github.fetch.stage-failed");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      correlationId: "github-native-fetch-revoked",
+      errorKind: "authority-denied",
+      extra: { stage: "authority-changed" },
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
 
 // The transfer succeeds (a stand-in process that exits cleanly), then the import configuration
 // cannot be written because its file already exists: the cause must reach the log, not vanish.

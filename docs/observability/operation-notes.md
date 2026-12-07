@@ -685,8 +685,11 @@ exist is `path-not-found`, and a selection only some of whose paths have somethi
 unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. A commit, stage or
 unstage during a merge, cherry-pick or revert records `operation-in-progress` in `kernelReason`,
 and one beside unresolved conflicts `unresolved-conflicts`; a commit whose index holds a staged path
-Keiko may not show is `protected-paths-staged`, and one beside a path only marked with
-`git add -N` is `intent-to-add-staged`. A push whose
+Keiko may not show is `protected-paths-staged`, also when it is the only staged path, and one
+beside a path only marked with `git add -N` is `intent-to-add-staged`. A staged name the status
+read cannot represent (`a\b.txt`) refuses a commit as `unrepresentable-path`, and any such tracked
+name refuses a stage or unstage the same way; more than 10,000 changed paths, or more changed
+content than one read holds, is `output-truncated`. The number of tracked files refuses nothing. A push whose
 destinations do not fit its card, or that has more push addresses than one bounded read holds, is
 refused as `destination-too-long`; one whose address could read as another login or host, or that
 Git answers with a carriage return in it, as `destination-ambiguous`; and one whose address carries
@@ -754,7 +757,9 @@ metadata. The record contains no remote, repository identity or credential data.
 
 `github.fetch.stage-failed` records a closed refusal or failure stage for a connected fetch or
 pull. A scratch directory that cannot be made (`scratch-unavailable`) or a credential channel that
-cannot attach (`transport-unavailable`) ends the fetch as a classified failure, and a stage a throw
+cannot attach (`transport-unavailable`) ends the fetch as a classified failure; an authority revoked
+as the channel attaches is `authority-changed` and the fetch stops as cancelled, beside the
+channel's own `authorization-changed` line, and a stage a throw
 ended also carries the error's `failureKind`, `frames` and `causeChain`, never its message. A
 cleanup failure after import retains the native operation's result. The record contains no ref
 names, filesystem paths, remote identifiers or credential data.
@@ -764,8 +769,9 @@ missing connection or binding, a changed authority or repository identity, an in
 a required workflow outside the current Pod, a GraphQL error, a provider rate limit, or a read
 that ran out of time (`timed-out`) or was stopped (`cancelled`), which never reads as a changed
 authority. A rate-limited readiness snapshot can carry a bounded retry duration (at most one hour), taken from GitHub's
-`Retry-After` or, for a primary limit, its reset time. Raw response data and provider headers stay
-out of the Activity Log and snapshot.
+`Retry-After` or, for a primary limit, its reset time. The Coding Workbench's `keiko_ci_status`
+result accepts the same bound, so the model learns the reason and the wait instead of a bare
+failure. Raw response data and provider headers stay out of the Activity Log and snapshot.
 
 `github.merge.dispatch-refused` records why a merge was not sent after the pre-dispatch pull request
 read: `head-moved`, `base-moved` (the pull request now targets another base branch),

@@ -50,7 +50,8 @@ import { CommandCancelledError } from "./errors.js";
 import type { GitStagedConversionStats, GitStagedUndecidableReason } from "./git-stage-node.js";
 import { sameGitHeadState, type GitHeadState } from "./git-head-state.js";
 
-const MAX_INSPECTED_PATHS = 10_000;
+// A runaway guard on the change list, never on the repository: any number of tracked files reads.
+const MAX_CHANGED_PATHS = 10_000;
 const MAX_CONTENT_BYTES = 8_388_608;
 // A regular file up to this size is read whole (and counted against the content budget); a larger
 // one is never read whole: its blob id is streamed chunk by chunk, so no file size can fail a status
@@ -94,6 +95,11 @@ interface GitRawChangesBody {
    * commit takes them although no list of changes names them.
    */
   readonly deniedStagedPathCount: number;
+  /**
+   * Paths whose name this read cannot represent (`a\\b.txt`, an undecodable name): never listed, and
+   * the read is truncated, since whether such a file changed is unknown.
+   */
+  readonly unrepresentablePathCount: number;
   /**
    * Regular files above the inline bound that were never read whole, and the bytes of those that
    * were streamed to be compared (body-free evidence for the Activity Log; no size fails a read).
@@ -286,6 +292,53 @@ export async function readGitRawChangesAtHead(
     ...scanned,
   };
 }
+/**
+ * What a commit would take: HEAD against the index, read without the working tree, so neither the
+ * number of tracked files nor the name of an unchanged one can stop a commit. A staged path whose
+ * name this read cannot represent, or that the deny list keeps out, is counted and never listed.
+ */
+export interface GitStagedChangesAtHead {
+  readonly head: GitHeadState;
+  readonly branch: string;
+  readonly stagedTreeDigest: string;
+  /** Every staged path, sorted, with its index status. */
+  readonly staged: readonly { readonly path: string; readonly indexStatus: GitStatusCode }[];
+  readonly deniedStagedPathCount: number;
+  readonly unrepresentableStagedPathCount: number;
+}
+export async function readGitStagedChangesAtHead(
+  deps: NodeGitWorktreeReaderDeps,
+): Promise<GitStagedChangesAtHead> {
+  const head = await readGitHeadState(deps);
+  const branch = await headBranch(deps, head);
+  const entries = await readGitIndexEntries(deps);
+  const headEntries = head.kind === "born" ? await readGitTreeEntries(deps, head.sha) : [];
+  const stagedTreeDigest = gitIndexEntriesDigest(entries);
+  if (!(await stillSameSnapshot(deps, head, branch, stagedTreeDigest)))
+    throw new GitRawWorktreeReadError("git-raw-snapshot-drift");
+  return { head, branch, stagedTreeDigest, ...stagedPaths(headEntries, entries) };
+}
+function stagedPaths(
+  headEntries: readonly IndexEntry[],
+  indexEntries: readonly IndexEntry[],
+): Pick<
+  GitStagedChangesAtHead,
+  "staged" | "deniedStagedPathCount" | "unrepresentableStagedPathCount"
+> {
+  const head = new Map(headEntries.map((entry) => [entry.path, entry]));
+  const index = new Map(indexEntries.map((entry) => [entry.path, entry]));
+  const staged: { path: string; indexStatus: GitStatusCode }[] = [];
+  let deniedStagedPathCount = 0;
+  let unrepresentableStagedPathCount = 0;
+  for (const path of [...new Set([...index.keys(), ...head.keys()])].sort(compareStrings)) {
+    const status = indexStatus(head.get(path), index.get(path));
+    if (status === " ") continue;
+    if (!representablePath(path)) unrepresentableStagedPathCount += 1;
+    else if (isDenied(path)) deniedStagedPathCount += 1;
+    else staged.push({ path, indexStatus: status });
+  }
+  return { staged, deniedStagedPathCount, unrepresentableStagedPathCount };
+}
 // The index, the HEAD state (born commit or unborn branch) and the branch ref must be what they were
 // when the scan began; a branch that was created meanwhile turns an unborn read into drift.
 async function stillSameSnapshot(
@@ -323,6 +376,7 @@ interface PathTally {
   total: number;
   deniedPathCount: number;
   deniedStagedPathCount: number;
+  unrepresentablePathCount: number;
   truncated: boolean;
   stopped: boolean;
 }
@@ -343,6 +397,7 @@ async function scanOnePath(
   if (scan.deps.signal?.aborted === true)
     throw new GitRawWorktreeReadError("git-raw-read-cancelled");
   if (!representablePath(path)) {
+    tally.unrepresentablePathCount += 1;
     tally.truncated = true;
     return;
   }
@@ -372,6 +427,7 @@ async function scanPaths(
     | "truncated"
     | "deniedPathCount"
     | "deniedStagedPathCount"
+    | "unrepresentablePathCount"
     | "largeFileCount"
     | "streamedBytes"
   >
@@ -382,25 +438,28 @@ async function scanPaths(
     total: 0,
     deniedPathCount: 0,
     deniedStagedPathCount: 0,
-    truncated: paths.length > MAX_INSPECTED_PATHS,
+    unrepresentablePathCount: 0,
+    truncated: false,
     stopped: false,
   };
   // Sequential: each path's read spends the content budget the next one sees.
-  await eachInSequence(paths.slice(0, MAX_INSPECTED_PATHS), (path) =>
-    scanOnePath(scan, path, tally, pending, changes),
-  );
+  await eachInSequence(paths, (path) => scanOnePath(scan, path, tally, pending, changes));
+  // Counted after a converted file's settlement, which can still find it unchanged.
+  const settled = await settleConvertedFiles(scan, changes, pending);
+  const overflow = settled.length > MAX_CHANGED_PATHS;
   return {
-    changes: await settleConvertedFiles(scan, changes, pending),
-    truncated: tally.truncated,
+    changes: overflow ? settled.slice(0, MAX_CHANGED_PATHS) : settled,
+    truncated: tally.truncated || overflow,
     deniedPathCount: tally.deniedPathCount,
     deniedStagedPathCount: tally.deniedStagedPathCount,
+    unrepresentablePathCount: tally.unrepresentablePathCount,
     largeFileCount: scan.large.count,
     streamedBytes: scan.large.bytes,
   };
 }
 // A Windows checkout never matches the index stat data, so every tracked text file can land here.
 // They are settled in sequential batches (a constant number of Git processes per batch) inside the
-// scan's own bounds: the content budget and the path limit.
+// scan's own bound: the content budget.
 const CONVERTIBLE_BATCH_SIZE = 1000;
 function collectConvertible(
   pending: Map<string, GitStageContent>,

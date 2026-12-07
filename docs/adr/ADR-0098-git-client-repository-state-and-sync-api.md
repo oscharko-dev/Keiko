@@ -227,7 +227,12 @@ cherry-pick or revert (`operation-in-progress`) and beside unresolved conflicts
 whose index holds a staged path Keiko may not show, such as `.env` added with `git add -f`
 outside Keiko, is refused as `protected-paths-staged` instead of being reviewed with a partial
 list, and one beside a path only marked with `git add -N`, which `write-tree` leaves out, as
-`intent-to-add-staged`. A completed stage, unstage or commit tells the model which
+`intent-to-add-staged`. A commit reads HEAD against the index only, so the number of tracked
+files, or a tracked and unchanged file whose name the status scan cannot represent (`a\b.txt`),
+never refuses one; such a name staged is `unrepresentable-path`. A stage or unstage still needs
+that scan, which cannot tell whether such a file changed, so beside one it is
+`unrepresentable-path` too, and beside more than 10,000 changed paths, or more changed content than
+one read holds, `output-truncated`. A completed stage, unstage or commit tells the model which
 files it took, as many as one tool result holds next to the full count, so the next step rests
 on what Git did rather than on a count. A separate native read can verify every result without trusting Chat's account of it.
 A connected-folder turn scopes the grounded rule "cite every repository claim with a file

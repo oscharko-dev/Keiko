@@ -13,6 +13,7 @@ import {
   GitRawWorktreeReadError,
   readGitRawChanges,
   readGitRawWorktreeSnapshot,
+  readGitStagedChangesAtHead,
 } from "./git-raw-worktree-node.js";
 import {
   GitWorktreeReadError,
@@ -510,5 +511,84 @@ describe("paths the workspace deny list protects", () => {
     const raw = await readGitRawChanges({ workspace, processEnv: { PATH: process.env.PATH } });
     expect(raw.truncated).toBe(false);
     expect(raw.changes.filter((change) => change.untracked)).toHaveLength(301);
+  });
+});
+
+// The change list is bounded, never the repository: one change in a repository that tracks more
+// files than that bound reads completely, and a commit reads HEAD against the index alone.
+describe("repositories of any size", () => {
+  const deps = (): Parameters<typeof readGitRawChanges>[0] => ({
+    workspace,
+    processEnv: { PATH: process.env.PATH },
+  });
+  function trackMany(count: number): void {
+    mkdirSync(join(root, "many"));
+    for (let index = 0; index < count; index += 1)
+      writeFileSync(join(root, "many", `file-${String(index)}.txt`), `${String(index)}\n`);
+    // No automatic gc: one detached after this commit would still write while the folder is removed.
+    git(["-c", "gc.auto=0", "add", "many"]);
+    git(["-c", "gc.auto=0", "-c", "commit.gpgsign=false", "commit", "-qm", "many"]);
+  }
+
+  it("reads one change in a repository that tracks more than 10,000 files", async () => {
+    trackMany(10_001);
+    writeFileSync(join(root, "code.txt"), "changed\n");
+    const raw = await readGitRawChanges(deps());
+    expect(raw.truncated).toBe(false);
+    expect(raw.changes.map((change) => change.path)).toEqual(["code.txt"]);
+    git(["add", "code.txt"]);
+    const staged = await readGitStagedChangesAtHead(deps());
+    expect(staged.staged).toEqual([{ path: "code.txt", indexStatus: "M" }]);
+    // Both reads bind the same index, so a card from either is redeemed against the same digest.
+    expect(staged.stagedTreeDigest).toBe((await readGitRawChanges(deps())).stagedTreeDigest);
+  }, 60_000);
+
+  it("still marks more than 10,000 changed paths as truncated", async () => {
+    mkdirSync(join(root, "wide"));
+    for (let index = 0; index < 10_001; index += 1)
+      writeFileSync(join(root, "wide", `file-${String(index)}.txt`), "x\n");
+    const raw = await readGitRawChanges(deps());
+    expect(raw.truncated).toBe(true);
+    expect(raw.changes).toHaveLength(10_000);
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")(
+    "reads a commit past an unchanged name the scan cannot represent and counts a staged one",
+    async () => {
+      writeFileSync(join(root, "a\\b.txt"), "odd\n");
+      git(["add", "a\\b.txt"]);
+      git(["-c", "commit.gpgsign=false", "commit", "-qm", "odd name"]);
+      writeFileSync(join(root, "code.txt"), "changed\n");
+      git(["add", "code.txt"]);
+      const unchanged = await readGitStagedChangesAtHead(deps());
+      expect(unchanged.staged.map(({ path }) => path)).toEqual(["code.txt"]);
+      expect(unchanged.unrepresentableStagedPathCount).toBe(0);
+      writeFileSync(join(root, "a\\b.txt"), "changed\n");
+      mkdirSync(join(root, ".idea"));
+      writeFileSync(join(root, ".idea", "misc.xml"), "<project/>\n");
+      git(["add", "-f", "a\\b.txt", ".idea/misc.xml"]);
+      const hidden = await readGitStagedChangesAtHead(deps());
+      expect(hidden.staged.map(({ path }) => path)).toEqual(["code.txt"]);
+      expect(hidden.unrepresentableStagedPathCount).toBe(1);
+      expect(hidden.deniedStagedPathCount).toBe(1);
+      expect(JSON.stringify(hidden)).not.toContain("misc");
+    },
+  );
+
+  it("reads an unborn HEAD's index as additions", async () => {
+    const fresh = realpathSync(mkdtempSync(join(tmpdir(), "keiko-raw-worktree-unborn-")));
+    try {
+      git(["init", "-q", "-b", "main"], fresh);
+      writeFileSync(join(fresh, "first.txt"), "first\n");
+      git(["add", "first.txt"], fresh);
+      const read = await readGitStagedChangesAtHead({
+        workspace: { ...workspace, root: fresh, selectedRoot: fresh },
+        processEnv: { PATH: process.env.PATH },
+      });
+      expect(read.head).toMatchObject({ kind: "unborn", branch: "main" });
+      expect(read.staged).toEqual([{ path: "first.txt", indexStatus: "A" }]);
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
   });
 });
