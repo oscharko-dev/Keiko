@@ -206,10 +206,10 @@ function best(reviews: readonly GitHubAuditedReview[]): BestVerdict {
     const { template, lacking: names, lackingTruncated } = lacking;
     return { status: "lacks", template, lacking: names, lackingTruncated };
   }
-  const reasons: readonly string[] = reviews.flatMap((review) =>
-    review.status === "none" ? [review.reason] : [],
+  const reasons: ReadonlySet<string> = new Set(
+    reviews.flatMap((review) => (review.status === "none" ? [review.reason] : [])),
   );
-  const reason = GITHUB_REVIEW_AUDIT_NONE_REASONS.find((candidate) => reasons.includes(candidate));
+  const reason = GITHUB_REVIEW_AUDIT_NONE_REASONS.find((candidate) => reasons.has(candidate));
   return { status: "none", reason: reason ?? "no-reviews" };
 }
 

@@ -212,8 +212,11 @@ export function gitHubReleaseNotesPreview(body: string): {
   readonly bodyTruncated: boolean;
 } {
   if (body.length <= GITHUB_RELEASE_NOTES_PREVIEW_MAX) return { body, bodyTruncated: false };
-  const last = body.charCodeAt(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1);
-  const end = GITHUB_RELEASE_NOTES_PREVIEW_MAX - Number(last >= 0xd800 && last <= 0xdbff);
+  // A code point above U+FFFF here starts at the last kept unit, so its second unit would be cut;
+  // a lone high surrogate is dropped the same way.
+  const last = body.codePointAt(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1) ?? 0;
+  const end =
+    GITHUB_RELEASE_NOTES_PREVIEW_MAX - Number(last > 0xffff || (last >= 0xd800 && last <= 0xdbff));
   return { body: body.slice(0, end), bodyTruncated: true };
 }
 

@@ -103,13 +103,13 @@ async function releaseCommit(
   draft: GitHubReleaseDraft,
 ): Promise<{ readonly commit: string; readonly tagExists: boolean } | Refused> {
   const tag = await readRef(read, repositoryId, refPath("tags", draft.tag));
-  const commit =
-    tag === "absent"
-      ? await targetCommit(read, repositoryId, draft.target)
-      : "reason" in tag
-        ? tag
-        : await peeledTag(read, repositoryId, tag);
-  return typeof commit === "string" ? { commit, tagExists: tag !== "absent" } : commit;
+  if (tag === "absent") {
+    const commit = await targetCommit(read, repositoryId, draft.target);
+    return typeof commit === "string" ? { commit, tagExists: false } : commit;
+  }
+  if ("reason" in tag) return tag;
+  const commit = await peeledTag(read, repositoryId, tag);
+  return typeof commit === "string" ? { commit, tagExists: true } : commit;
 }
 
 /**

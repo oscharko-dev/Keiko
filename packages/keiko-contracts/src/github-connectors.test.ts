@@ -387,6 +387,8 @@ describe("release confirmations", () => {
     const shown = gitHubReleaseNotesPreview(long);
     expect(shown.bodyTruncated).toBe(true);
     expect(shown.body).toBe("x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1));
+    const whole = "x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 2) + "\u{1F600}";
+    expect(gitHubReleaseNotesPreview(whole + "tail")).toEqual({ body: whole, bodyTruncated: true });
     const exact = "y".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX);
     expect(gitHubReleaseNotesPreview(exact)).toEqual({ body: exact, bodyTruncated: false });
     expect(gitHubReleaseNotesPreview(exact + "z")).toEqual({ body: exact, bodyTruncated: true });
