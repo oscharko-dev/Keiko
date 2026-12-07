@@ -43,7 +43,7 @@ function validTarget(value: unknown): value is string {
 }
 
 /** The draft as GitHub serves it, with a missing name or body as the empty text. */
-export function gitHubDraftRelease(body: unknown, id: number): GitHubReleaseDraft | undefined {
+function gitHubDraftRelease(body: unknown, id: number): GitHubReleaseDraft | undefined {
   const row = gitHubJsonObject(body);
   if (row?.id !== id || row.draft !== true || typeof row.prerelease !== "boolean") return undefined;
   const { tag_name: tag, target_commitish: target } = row;

@@ -7,7 +7,7 @@ import { requireLab } from "./lab-session.mjs";
 import { persistedTypedTerminals } from "./release3-evidence.mjs";
 
 /** Switch the open Chat's access mode through the connectors panel and read it back from the app. */
-export async function useAccessMode(browser, mode) {
+async function useAccessMode(browser, mode) {
   await selectAccessMode(browser.page, browser.region, mode);
   const query = new URLSearchParams({
     projectPath: browser.context.projectPath,

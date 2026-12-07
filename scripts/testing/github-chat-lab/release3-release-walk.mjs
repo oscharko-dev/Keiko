@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { change, read } from "./everyday-issue-walk.mjs";
 import { LabError, requireLab } from "./lab-session.mjs";
 
-export const MODES = Object.freeze(["governed-assist", "supervised-coding", "autonomous-delivery"]);
+const MODES = Object.freeze(["governed-assist", "supervised-coding", "autonomous-delivery"]);
 const RELEASE_PAGE = "/releases?per_page=20&page=1";
 const CLEANUP_PAGES = 5;
 /** GitHub lists a release it just created after a short delay; the walk waits this long at most. */
