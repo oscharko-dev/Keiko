@@ -27,6 +27,10 @@ const VALUES = {
   commit: head,
   threadId: "PRRT_fixture",
   strategy: "squash",
+  tag: "v1.0.0",
+  target: "target",
+  prerelease: false,
+  releaseId: 4101,
 };
 
 function declaredArguments(schema, keys) {
@@ -67,7 +71,8 @@ function nativeIdentity(wire) {
     .replace(`/issues/${String(number)}`, "/issues/{issue_number}")
     .replace(`/pulls/${String(number)}`, "/pulls/{pull_number}")
     .replace("/comments/211/replies", "/comments/{comment_id}/replies")
-    .replace(`/git/refs/heads/${branch}`, "/git/refs/{ref}");
+    .replace(`/git/refs/heads/${branch}`, "/git/refs/{ref}")
+    .replace(`/releases/${String(VALUES.releaseId)}`, "/releases/{release_id}");
   return `${wire.method} /repos/{owner}/{repo}${tail}`;
 }
 

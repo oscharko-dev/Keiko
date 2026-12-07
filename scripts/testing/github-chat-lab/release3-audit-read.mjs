@@ -1,0 +1,65 @@
+import { Buffer } from "node:buffer";
+import { GITHUB_REVIEW_TEMPLATE_DIRECTORY } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { requireLab } from "./lab-session.mjs";
+import { AUDIT_PULLS_MAX, auditPulls, parseTemplateFiles } from "./release3-audit.mjs";
+
+const TEMPLATE_FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
+const REVIEWS_PAGE = 100;
+
+function encodedPath(path) {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+async function defaultCommit(ctx) {
+  const rows = await ctx.native("/commits?per_page=1");
+  const sha = rows?.[0]?.sha;
+  requireLab(/^[0-9a-f]{40}$/iu.test(sha ?? ""), "default-commit-unavailable");
+  return sha;
+}
+
+async function templateTexts(ctx, commit) {
+  const directory = GITHUB_REVIEW_TEMPLATE_DIRECTORY;
+  const listed = await ctx.api(`${ctx.root}/contents/${encodedPath(directory)}?ref=${commit}`);
+  if (listed.status === 404) return [];
+  requireLab(listed.status === 200 && Array.isArray(listed.value), "template-list-failed");
+  const paths = listed.value
+    .filter(
+      (entry) =>
+        entry?.type === "file" &&
+        TEMPLATE_FILE.test(entry.name) &&
+        entry.path === `${directory}/${entry.name}`,
+    )
+    .map((entry) => entry.path)
+    .sort((left, right) => (left < right ? -1 : 1));
+  const texts = [];
+  for (const path of paths) {
+    const file = await ctx.native(`/contents/${encodedPath(path)}?ref=${commit}`);
+    requireLab(file?.encoding === "base64", "template-read-failed");
+    texts.push(Buffer.from(file.content, "base64").toString("utf8"));
+  }
+  return texts;
+}
+
+async function pullWithReviews(ctx, number) {
+  const rows = await ctx.native(`/pulls/${String(number)}/reviews?per_page=${REVIEWS_PAGE}&page=1`);
+  requireLab(Array.isArray(rows), "review-list-failed");
+  return {
+    number,
+    reviews: rows.map((row) => ({
+      id: row.id,
+      state: row.state,
+      body: typeof row.body === "string" ? row.body : "",
+    })),
+  };
+}
+
+/** The audit of the first page of pull requests (all states), computed from GitHub alone. */
+export async function independentReviewAudit(ctx) {
+  const commit = await defaultCommit(ctx);
+  const templates = parseTemplateFiles(await templateTexts(ctx, commit), commit);
+  const list = await ctx.native(`/pulls?state=all&per_page=${String(AUDIT_PULLS_MAX)}&page=1`);
+  requireLab(Array.isArray(list), "pull-list-failed");
+  const pulls = [];
+  for (const { number } of list) pulls.push(await pullWithReviews(ctx, number));
+  return { ...auditPulls(pulls, templates), templateCount: templates.length };
+}

@@ -248,7 +248,20 @@ function refEffect(command: string, operation: Operation, fields: CatalogJsonObj
   );
 }
 
+/** A draft release is named by its tag alone, optionally with a quoted title. */
+function exactReleaseDraft(command: string, fields: CatalogJsonObject): boolean {
+  const { tag, title } = fields;
+  if (typeof tag !== "string") return false;
+  if (!isDeepStrictEqual(fields, title === undefined ? { tag } : { tag, title })) return false;
+  const prefixes = ["create a draft release for tag "];
+  const german = "erstelle einen release-entwurf für tag ";
+  if (title !== undefined && typeof title !== "string") return false;
+  const forms = title === undefined ? [tag] : quoted(title).map((text) => `${tag} titled ${text}`);
+  return [...prefixes, german].some((prefix) => follows(command, prefix, forms));
+}
+
 function proseEffect(command: string, operation: Operation, fields: CatalogJsonObject): boolean {
+  if (operation === "github.create-release") return exactReleaseDraft(command, fields);
   if (operation === "github.create-issue") return exactIssueCreation(command, fields);
   if (operation === "github.create-pull-request") return exactPullCreation(command, fields);
   if (operation === "github.create-branch" || operation === "github.delete-branch")

@@ -1,6 +1,7 @@
 import {
   isEverydayGitHubRead,
   recordEverydayGitHubRead,
+  recordGitHubReviewAudit,
   recordEverydayGitHubWrite,
 } from "@oscharko-dev/keiko-connector-runtime";
 import {
@@ -72,6 +73,9 @@ export async function composeGitHub(
         "operation",
         result.outcome === "completed" ? "ready" : "refused",
       );
+    },
+    recordReviewAudit: (id, observation): void => {
+      recordGitHubReviewAudit(log, id, observation);
     },
     reviewSession: publications.reviewSession,
     ...(config.writesEnabled

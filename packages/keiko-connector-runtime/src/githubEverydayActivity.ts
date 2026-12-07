@@ -1,5 +1,6 @@
 import {
   GITHUB_READ_REFUSAL_REASONS,
+  type GitHubReviewAuditObservation,
   type GitHubReadObservation,
   type GitHubReadTool,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -100,6 +101,11 @@ const BRANCHES = defineActivityLogOperation({
   op: "github.branches",
   proofIds: ["github.branches.body-free"],
 });
+const CHECK_FAILURES = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.check-failures",
+  proofIds: ["github.check-failures.body-free"],
+});
 const COMMENT_ISSUE = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.comment-issue",
@@ -125,6 +131,11 @@ const CREATE_PULL_REQUEST = defineActivityLogOperation({
   op: "github.create-pull-request",
   proofIds: ["github.create-pull-request.body-free"],
 });
+const CREATE_RELEASE = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.create-release",
+  proofIds: ["github.create-release.body-free"],
+});
 const DELETE_BRANCH = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.delete-branch",
@@ -145,6 +156,21 @@ const MERGE_PULL_REQUEST = defineActivityLogOperation({
   op: "github.merge-pull-request",
   proofIds: ["github.merge-pull-request.body-free"],
 });
+const PUBLISH_RELEASE = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.publish-release",
+  proofIds: ["github.publish-release.body-free"],
+});
+const RELEASE = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.release",
+  proofIds: ["github.release.body-free"],
+});
+const RELEASES = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.releases",
+  proofIds: ["github.releases.body-free"],
+});
 const REMOVE_REVIEWERS = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.remove-reviewers",
@@ -164,6 +190,37 @@ const RESOLVE_THREAD = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.resolve-thread",
   proofIds: ["github.resolve-thread.body-free"],
+});
+const REVIEW_AUDIT = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  category: "gateway",
+  owner: "keiko-connector-runtime",
+  emitter: "githubEverydayActivity.recordReviewAudit",
+  causal: "correlation",
+  lifecycle: "end",
+  analyzerProjection: "timeline",
+  failureClasses: ["github-everyday-operation"],
+  releaseImpact: "minor",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["completed", "refused"],
+    },
+    reason: { type: "string", dataClass: "closed-enum", required: false, values: REASONS },
+    pulls: { type: "integer", dataClass: "count", required: true },
+    reviews: { type: "integer", dataClass: "count", required: true },
+    follows: { type: "integer", dataClass: "count", required: true },
+    lacks: { type: "integer", dataClass: "count", required: true },
+    none: { type: "integer", dataClass: "count", required: true },
+    templates: { type: "integer", dataClass: "count", required: true },
+    truncated: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],
+  op: "github.review-audit",
+  proofIds: ["github.review-audit.body-free"],
 });
 const SEARCH_TERMINAL = {
   ...TERMINAL,
@@ -217,7 +274,7 @@ type Emit = (
   envelope: ActivityLogEventEnvelope,
   facts: Facts,
 ) => Parameters<NonNullable<Sink>["write"]>[0];
-const READ = {
+const REPOSITORY_READ = {
   "github.issue": (e, f) => activityLogEvent(ISSUE, e, f),
   "github.branches": (e, f) => activityLogEvent(BRANCHES, e, f),
   "github.commits": (e, f) => activityLogEvent(COMMITS, e, f),
@@ -225,6 +282,12 @@ const READ = {
   "github.search-pulls": (e, f) => activityLogEvent(SEARCH_PULLS, e, f),
   "github.search-code": (e, f) => activityLogEvent(SEARCH_CODE, e, f),
 } as const satisfies Readonly<Record<string, Emit>>;
+const CHECK_AND_RELEASE_READ = {
+  "github.check-failures": (e, f) => activityLogEvent(CHECK_FAILURES, e, f),
+  "github.releases": (e, f) => activityLogEvent(RELEASES, e, f),
+  "github.release": (e, f) => activityLogEvent(RELEASE, e, f),
+} as const satisfies Readonly<Record<string, Emit>>;
+const READ = { ...REPOSITORY_READ, ...CHECK_AND_RELEASE_READ } as const;
 const WRITE = {
   "github.create-issue": (e, f) => activityLogEvent(CREATE_ISSUE, e, f),
   "github.update-issue": (e, f) => activityLogEvent(UPDATE_ISSUE, e, f),
@@ -239,6 +302,8 @@ const WRITE = {
   "github.resolve-thread": (e, f) => activityLogEvent(RESOLVE_THREAD, e, f),
   "github.reopen-thread": (e, f) => activityLogEvent(REOPEN_THREAD, e, f),
   "github.merge-pull-request": (e, f) => activityLogEvent(MERGE_PULL_REQUEST, e, f),
+  "github.create-release": (e, f) => activityLogEvent(CREATE_RELEASE, e, f),
+  "github.publish-release": (e, f) => activityLogEvent(PUBLISH_RELEASE, e, f),
 } as const satisfies Readonly<Record<string, Emit>>;
 
 type TechnicalReason = (typeof TECHNICAL_REASONS)[number];
@@ -333,4 +398,20 @@ export function recordEverydayGitHubRead(
 ): void {
   const reason = observation.outcome === "refused" ? observation.reason : undefined;
   log?.write(READ[operation](envelope(correlationId, reason), observation));
+}
+
+/** Body-free counts of one review audit: how many pulls and reviews, and how they split. */
+export function recordGitHubReviewAudit(
+  log: Sink,
+  correlationId: string,
+  observation: GitHubReviewAuditObservation,
+): void {
+  const { reason, ...counts } = observation;
+  const failure = observation.outcome === "refused" ? (reason ?? "internal") : undefined;
+  log?.write(
+    activityLogEvent(REVIEW_AUDIT, envelope(correlationId, failure), {
+      ...counts,
+      ...(failure === undefined ? {} : { reason: failure }),
+    }),
+  );
 }

@@ -96,6 +96,8 @@ export const GITHUB_WRITE_LABELS = {
   "github.resolve-thread": "githubChange.resolve-thread",
   "github.reopen-thread": "githubChange.reopen-thread",
   "github.merge-pull-request": "githubChange.merge-pull-request",
+  "github.create-release": "githubChange.create-release",
+  "github.publish-release": "githubChange.publish-release",
 } as const satisfies Record<GitHubEverydayWriteOperation, WidgetMessageKey>;
 const WRITE_LABELS: ReadonlyMap<string, WidgetMessageKey> = new Map(
   Object.entries(GITHUB_WRITE_LABELS),
@@ -125,6 +127,10 @@ const RESULT_READS: Readonly<Record<string, WidgetMessageKey>> = {
   "github.review-comments": "githubResults.reviewComments",
   "github.issue-comments": "githubResults.comments",
   "github.review-threads": "githubResults.reviewThreads",
+  "github.releases": "githubResults.releases",
+  "github.release": "githubResults.release",
+  "github.check-failures": "githubResults.checkFailures",
+  "github.review-audit": "githubReview.audit",
   "github.review-templates": "githubReview.templates",
   "github.review-summary": "githubReview.summary",
   "github.stage-review": "githubReview.draft",
@@ -593,6 +599,7 @@ const PAGED_READS = new Set([
   "github.pending-review",
   "github.review-comments",
   "github.issue-comments",
+  "github.releases",
 ]);
 
 function continuationPointer(

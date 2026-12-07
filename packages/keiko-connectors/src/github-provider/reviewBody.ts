@@ -256,7 +256,9 @@ function provenanceLine(options: BodyOptions, findingCount: number): string {
   return `Review provenance | Template ${template} | Template revision ${commit} | Head ${options.head} | Check ${check} | ${disclosure}`;
 }
 
-function sourceRevision(source: GitHubReviewTemplateCandidate["source"] | undefined): string {
+export function sourceRevision(
+  source: GitHubReviewTemplateCandidate["source"] | undefined,
+): string {
   if (source === undefined) return "none";
   return source.kind === "personal"
     ? `local revision ${String(source.revision)} ${source.digest}`

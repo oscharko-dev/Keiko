@@ -202,10 +202,48 @@ function matchesFields(row: Row, request: GitHubEverydayWrite): boolean {
   return matchesPull(row, request);
 }
 
+/** A created draft carries the requested fields; a published release is no longer a draft. */
+function draftReleaseMatches(row: Row, args: CatalogJsonObject): boolean {
+  if (row.draft !== true || row.tag_name !== args.tag) return false;
+  if (args.title !== undefined && !matchesTitle(args.title, row.name)) return false;
+  if (args.body !== undefined && !matchesBody(args.body, row.body)) return false;
+  return args.target === undefined || row.target_commitish === args.target;
+}
+
+function releaseFieldsMatch(row: Row, request: GitHubEverydayWrite): boolean {
+  if (request.tool === "github.publish-release")
+    return row.draft === false && typeof row.published_at === "string";
+  return (
+    draftReleaseMatches(row, request.args) && row.prerelease === (request.args.prerelease ?? false)
+  );
+}
+
+async function releaseMatches(target: ReadbackTarget): Promise<boolean> {
+  const { request, repository, read, receipt } = target;
+  const id = request.tool === "github.publish-release" ? request.args.releaseId : receipt?.id;
+  if (!nativeNumber(id)) return false;
+  const result = gitHubReviewReadReply(
+    await read(repositoryRead(repository.id, "releases/" + String(id))),
+  );
+  if ("reason" in result) return false;
+  const row = gitHubJsonObject(result.body);
+  return row?.id === id && releaseFieldsMatch(row, request);
+}
+
+/** Mutations whose target is a release or a ref, not an issue or pull request number. */
+function unnumberedMutation(target: ReadbackTarget): Promise<boolean> | undefined {
+  const { tool } = target.request;
+  if (tool === "github.create-release" || tool === "github.publish-release")
+    return releaseMatches(target);
+  return tool === "github.create-branch" || tool === "github.delete-branch"
+    ? branchMatches(target)
+    : undefined;
+}
+
 export async function verifiedMutation(target: ReadbackTarget): Promise<boolean> {
   const { request, read, repository, receipt } = target;
-  if (request.tool === "github.create-branch" || request.tool === "github.delete-branch")
-    return branchMatches(target);
+  const direct = unnumberedMutation(target);
+  if (direct !== undefined) return direct;
   const number = request.args.number ?? receipt?.number;
   if (!nativeNumber(number)) return false;
   if (request.tool === "github.resolve-thread" || request.tool === "github.reopen-thread") {

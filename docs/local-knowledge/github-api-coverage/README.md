@@ -35,6 +35,36 @@ updating the offline manifest pin.
 
 [GitHub's OpenAPI documentation](https://docs.github.com/en/rest/about-the-rest-api/about-the-openapi-description-for-the-rest-api)
 
+## Accounting
+
+Every inventory operation carries a grade and a reason on every deployment, recorded in
+`accounting-ledger.json`. The grades are `executable`, `deferred`, `unavailable` and
+`not-planned`. They are derived, never set per operation. An operation absent from a deployment's
+description is `unavailable`. A route registered in the provider registry (reads, connection
+verification, governed writes) is `executable` and names its Keiko operation. Otherwise the first
+matching path rule in `grading-rules.json` applies (app credentials the connection model cannot
+hold are `unavailable`; repository administration is `not-planned`), then the operation's family
+entry in the same table. A family missing from the table fails the check.
+
+`npm run check:github-api-inventory` recomputes the ledger and fails closed when any operation
+lacks a grade or reason, a grade is outside the closed set, an `executable` grade has no
+registered route or a registered route lacks it, or the ledger or the counts below differ
+byte for byte. After a registry or rule change, regenerate with
+`node scripts/testing/github-chat-lab/openapi-inventory.mjs --write-ledger`.
+
+<!-- accounting:begin -->
+
+| Deployment     | executable | deferred | unavailable | not-planned | total |
+| -------------- | ---------: | -------: | ----------: | ----------: | ----: |
+| api.github.com |         36 |      955 |         440 |         278 |  1709 |
+| ghec           |         36 |     1070 |         143 |         460 |  1709 |
+| ghes-3.20      |         36 |      606 |         647 |         420 |  1709 |
+| ghes-3.21      |         36 |      611 |         638 |         424 |  1709 |
+| ghes-3.22      |         36 |      611 |         634 |         428 |  1709 |
+| ghes-3.23      |         36 |      640 |         604 |         429 |  1709 |
+
+<!-- accounting:end -->
+
 ## GraphQL review threads
 
 The fixed `github.review-threads` document looks the repository up by the REST `node_id` the live

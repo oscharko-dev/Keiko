@@ -17,5 +17,6 @@ export * from "./httpRequestLifecycle.js";
 export {
   recordEverydayGitHubWrite,
   recordEverydayGitHubRead,
+  recordGitHubReviewAudit,
   isEverydayGitHubRead,
 } from "./githubEverydayActivity.js";

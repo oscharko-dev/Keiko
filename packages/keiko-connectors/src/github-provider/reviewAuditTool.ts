@@ -1,0 +1,417 @@
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type {
+  ManagedMcpInvocationContext,
+  ManagedMcpTool,
+  ManagedMcpToolResult,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import {
+  catalogJsonBytes,
+  createToolDescriptor,
+  createToolRef,
+} from "@oscharko-dev/keiko-tool-catalog";
+import type { GitHubReadBinding, GitHubReadProviderOptions } from "./provider.js";
+import { GITHUB_READ_REPOSITORY, githubReadOperations } from "./registry.js";
+import {
+  GITHUB_READ_REFUSAL_SCHEMA,
+  githubReadRefusal,
+  type GitHubReadRefusal,
+} from "./refusals.js";
+import { githubOperationRequest } from "./requests.js";
+import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import {
+  GITHUB_REVIEW_AUDIT_LACKING_MAX,
+  GITHUB_REVIEW_AUDIT_NONE_REASONS,
+  GITHUB_REVIEW_AUDIT_PULLS_MAX,
+  GITHUB_REVIEW_AUDIT_REVIEWS_MAX,
+  auditGitHubPullReviews,
+  type GitHubAuditPull,
+  type GitHubAuditTemplate,
+  type GitHubReviewAudit,
+} from "./reviewAudit.js";
+import { sourceRevision } from "./reviewBody.js";
+import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
+import { listGitHubReviewTemplateCatalog } from "./reviewTemplates.js";
+import type { GitHubTemplateSourceOptions } from "./reviewTemplateTool.js";
+
+export const GITHUB_REVIEW_AUDIT = "github.review-audit";
+const DESCRIPTION =
+  "Audit the reviews of one page of pull requests: for each, the review template they follow and the sections they lack.";
+const MAX_RESULT_BYTES = 60_000;
+const REVIEWS_PAGE_SIZE = 100;
+const PAGE_MAX = 100;
+const NATURAL = { type: "integer", minimum: 0 } as const;
+const STRING = { type: "string" } as const;
+
+function object(
+  properties: Readonly<Record<string, CatalogJsonObject>>,
+  required: readonly string[],
+): CatalogJsonObject {
+  return { type: "object", properties, required, additionalProperties: false };
+}
+
+const TEMPLATE = object({ name: STRING, version: NATURAL }, ["name", "version"]);
+const SECTIONS = {
+  type: "array",
+  maxItems: GITHUB_REVIEW_AUDIT_LACKING_MAX,
+  items: STRING,
+} as const;
+const VERDICT = {
+  status: { type: "string", enum: ["follows", "lacks", "none"] },
+  template: TEMPLATE,
+  lacking: SECTIONS,
+  lackingTruncated: { type: "boolean" },
+  reason: { type: "string", enum: [...GITHUB_REVIEW_AUDIT_NONE_REASONS] },
+} as const;
+const REVIEW = object(
+  {
+    id: NATURAL,
+    state: STRING,
+    ...VERDICT,
+    reordered: NATURAL,
+    claimed: STRING,
+  },
+  ["id", "state", "status"],
+);
+const PULL = object(
+  {
+    number: NATURAL,
+    reviewsConsidered: NATURAL,
+    reviewsOmitted: NATURAL,
+    truncated: { type: "boolean" },
+    ...VERDICT,
+    reviews: { type: "array", maxItems: GITHUB_REVIEW_AUDIT_REVIEWS_MAX, items: REVIEW },
+  },
+  ["number", "reviewsConsidered", "reviewsOmitted", "truncated", "status"],
+);
+
+const TOTALS = object(
+  {
+    pulls: NATURAL,
+    follows: NATURAL,
+    lacks: NATURAL,
+    none: NATURAL,
+    reviewsConsidered: NATURAL,
+    reviewsOmitted: NATURAL,
+    byReason: object(
+      Object.fromEntries(GITHUB_REVIEW_AUDIT_NONE_REASONS.map((reason) => [reason, NATURAL])),
+      [...GITHUB_REVIEW_AUDIT_NONE_REASONS],
+    ),
+  },
+  ["pulls", "follows", "lacks", "none", "reviewsConsidered", "reviewsOmitted", "byReason"],
+);
+
+export const GITHUB_REVIEW_AUDIT_DECLARATION = {
+  name: GITHUB_REVIEW_AUDIT,
+  title: DESCRIPTION,
+  risk: "read",
+  descriptor: createToolDescriptor({
+    toolRef: createToolRef("keiko.github.review.audit", 1),
+    description: DESCRIPTION,
+    inputSchema: object(
+      {
+        repository: GITHUB_READ_REPOSITORY,
+        page: { type: "integer", minimum: 1, maximum: PAGE_MAX },
+      },
+      [],
+    ),
+    resultSchema: object(
+      {
+        operation: { type: "string", enum: [GITHUB_REVIEW_AUDIT] },
+        outcome: { type: "string", enum: ["succeeded", "refused"] },
+        ...GITHUB_READ_REFUSAL_SCHEMA,
+        repository: GITHUB_READ_REPOSITORY,
+        page: NATURAL,
+        nextPage: NATURAL,
+        pulls: { type: "array", maxItems: GITHUB_REVIEW_AUDIT_PULLS_MAX, items: PULL },
+        totals: TOTALS,
+        pullsOmitted: NATURAL,
+        truncated: { type: "boolean" },
+        detailOmitted: { type: "boolean" },
+        templateCount: NATURAL,
+        untrusted: { type: "boolean", enum: [true] },
+      },
+      ["operation", "outcome"],
+    ),
+    effects: ["connector-access"],
+    actionMapping: [{ action: GITHUB_REVIEW_AUDIT, effects: ["connector-access"] }],
+    policyReferences: ["adr-0128"],
+    handlerRequirement: { id: GITHUB_REVIEW_AUDIT, contractVersion: 1 },
+    bounds: {
+      maxArgumentBytes: 512,
+      maxResultBytes: 65_536,
+      maxResultCount: 1,
+      maxDurationMs: 120_000,
+    },
+    idempotency: "server-key-required",
+    cancellation: "before-effect",
+  }),
+} as const;
+
+/** Body-free facts about one audit run. Counts and closed values only. */
+export interface GitHubReviewAuditObservation {
+  readonly outcome: "completed" | "refused";
+  readonly reason?: GitHubReadRefusal | "internal";
+  readonly pulls: number;
+  readonly reviews: number;
+  readonly follows: number;
+  readonly lacks: number;
+  readonly none: number;
+  readonly templates: number;
+  readonly truncated: boolean;
+}
+
+export interface GitHubReviewAuditOptions<Context extends ManagedMcpInvocationContext> extends Pick<
+  GitHubReadProviderOptions<Context>,
+  "binding" | "request" | "reviewTemplates"
+> {
+  readonly observe?: (correlationId: string, observation: GitHubReviewAuditObservation) => void;
+}
+
+interface Refused {
+  readonly refused: GitHubReadRefusal;
+}
+
+function operationRequest(
+  tool: "github.pull-requests" | "github.reviews",
+  repository: GitHubRepository,
+  args: CatalogJsonObject,
+  size: number,
+): ReturnType<typeof githubOperationRequest> {
+  const operation = githubReadOperations().find((entry) => entry.tool === tool);
+  const request =
+    operation === undefined ? undefined : githubOperationRequest(operation, repository, args);
+  if (request?.kind === "rest") request.query.set("per_page", String(size));
+  return request;
+}
+
+async function rows(
+  read: GitHubReviewRead,
+  request: ReturnType<typeof githubOperationRequest>,
+): Promise<readonly Record<string, unknown>[] | Refused> {
+  if (request === undefined) return { refused: "invalid-arguments" };
+  const reply = gitHubReviewReadReply(await read(request));
+  if ("reason" in reply) return { refused: reply.reason };
+  if (!Array.isArray(reply.body)) return { refused: "github-response-unavailable" };
+  const objects = reply.body.map(gitHubJsonObject);
+  return objects.every((row) => row !== undefined)
+    ? objects
+    : { refused: "github-response-unavailable" };
+}
+
+function positive(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+async function readPull(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  number: number,
+): Promise<GitHubAuditPull | Refused> {
+  const request = operationRequest(
+    "github.reviews",
+    repository,
+    { number, page: 1 },
+    REVIEWS_PAGE_SIZE,
+  );
+  const list = await rows(read, request);
+  if ("refused" in list) return list;
+  return {
+    number,
+    reviewsTruncated: list.length >= REVIEWS_PAGE_SIZE,
+    reviews: list.flatMap((row) => {
+      const id = positive(row.id);
+      return id === undefined || typeof row.state !== "string"
+        ? []
+        : [{ id, state: row.state, body: typeof row.body === "string" ? row.body : "" }];
+    }),
+  };
+}
+
+async function readPulls(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  page: number,
+): Promise<{ readonly pulls: readonly GitHubAuditPull[]; readonly full: boolean } | Refused> {
+  const list = await rows(
+    read,
+    operationRequest(
+      "github.pull-requests",
+      repository,
+      { state: "all", page },
+      GITHUB_REVIEW_AUDIT_PULLS_MAX,
+    ),
+  );
+  if ("refused" in list) return list;
+  const pulls: GitHubAuditPull[] = [];
+  for (const row of list.slice(0, GITHUB_REVIEW_AUDIT_PULLS_MAX)) {
+    const number = positive(row.number);
+    if (number === undefined) return { refused: "github-response-unavailable" };
+    const pull = await readPull(read, repository, number);
+    if ("refused" in pull) return pull;
+    pulls.push(pull);
+  }
+  return { pulls, full: list.length >= GITHUB_REVIEW_AUDIT_PULLS_MAX };
+}
+
+async function readTemplates(
+  read: GitHubReviewRead,
+  binding: GitHubReadBinding,
+  repository: GitHubRepository,
+  source: GitHubTemplateSourceOptions,
+): Promise<readonly GitHubAuditTemplate[] | Refused> {
+  const organization = binding.scope.repositories.find(
+    ({ id }) => id === source.organizationRepositoryId,
+  );
+  const selection = await listGitHubReviewTemplateCatalog(
+    {
+      request: read,
+      ...(source.directory === undefined ? {} : { directory: source.directory }),
+      ...(source.personal === undefined ? {} : { personal: source.personal }),
+      ...(organization === undefined ? {} : { organization }),
+    },
+    repository,
+  );
+  // An unreadable catalog would turn every review into an "unknown template" by guess.
+  const failure = selection.unavailable[0];
+  if (failure !== undefined) return { refused: failure };
+  return selection.templates.map(({ template, source: origin }) => ({
+    template,
+    revision: sourceRevision(origin),
+  }));
+}
+
+function resultData(
+  audit: GitHubReviewAudit,
+  facts: {
+    readonly repository: string;
+    readonly page: number;
+    readonly more: boolean;
+    readonly templates: number;
+  },
+): CatalogJsonObject {
+  const base = {
+    operation: GITHUB_REVIEW_AUDIT,
+    outcome: "succeeded",
+    repository: facts.repository,
+    page: facts.page,
+    ...(facts.more && facts.page < PAGE_MAX ? { nextPage: facts.page + 1 } : {}),
+    totals: audit.totals,
+    pullsOmitted: audit.pullsOmitted,
+    truncated: audit.truncated || (facts.more && facts.page >= PAGE_MAX),
+    templateCount: facts.templates,
+    untrusted: true,
+  };
+  // The audit holds only JSON values; the cast states that for the catalog's JSON type.
+  const full = {
+    ...base,
+    pulls: audit.pulls,
+    detailOmitted: false,
+  } as unknown as CatalogJsonObject;
+  if (catalogJsonBytes(full) <= MAX_RESULT_BYTES) return full;
+  const lean = audit.pulls.map(({ reviews: _reviews, ...pull }) => pull);
+  return {
+    ...base,
+    pulls: lean,
+    detailOmitted: true,
+    truncated: true,
+  } as unknown as CatalogJsonObject;
+}
+
+function observation(audit: GitHubReviewAudit, templates: number): GitHubReviewAuditObservation {
+  const { totals } = audit;
+  return {
+    outcome: "completed",
+    pulls: totals.pulls,
+    reviews: totals.reviewsConsidered,
+    follows: totals.follows,
+    lacks: totals.lacks,
+    none: totals.none,
+    templates,
+    truncated: audit.truncated,
+  };
+}
+
+const REFUSED_FACTS = {
+  pulls: 0,
+  reviews: 0,
+  follows: 0,
+  lacks: 0,
+  none: 0,
+  templates: 0,
+  truncated: false,
+} as const;
+
+interface AuditOutcome {
+  readonly result: ManagedMcpToolResult;
+  readonly seen: GitHubReviewAuditObservation;
+}
+
+interface AuditOutcome {
+  readonly result: ManagedMcpToolResult;
+  readonly seen: GitHubReviewAuditObservation;
+}
+
+async function execute<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReviewAuditOptions<Context>,
+  args: CatalogJsonObject,
+  context: Context,
+): Promise<AuditOutcome> {
+  const refuse = (reason: GitHubReadRefusal): AuditOutcome => ({
+    result: githubReadRefusal(reason),
+    seen: { ...REFUSED_FACTS, outcome: "refused", reason },
+  });
+  const binding = options.binding(context);
+  if (binding === undefined) return refuse("connector-scope-missing");
+  const page = args.page === undefined ? 1 : positive(args.page);
+  if (page === undefined || page > PAGE_MAX) return refuse("invalid-arguments");
+  const repository = resolveGitHubRepository(binding.scope, args.repository);
+  if (repository === undefined) return refuse("repository-outside-scope");
+  const read: GitHubReviewRead = (query) => {
+    context.signal.throwIfAborted();
+    return context.beforeEffect()
+      ? options.request(binding, query, context)
+      : Promise.resolve({ kind: "stale-connection" });
+  };
+  const templates = await readTemplates(
+    read,
+    binding,
+    repository,
+    options.reviewTemplates?.(context) ?? {},
+  );
+  if ("refused" in templates) return refuse(templates.refused);
+  const listed = await readPulls(read, repository, page);
+  if ("refused" in listed) return refuse(listed.refused);
+  const audit = auditGitHubPullReviews(listed.pulls, templates);
+  const data = resultData(audit, {
+    repository: `${repository.owner}/${repository.name}`,
+    page,
+    more: listed.full,
+    templates: templates.length,
+  });
+  return { result: { data }, seen: observation(audit, templates.length) };
+}
+
+export function createGitHubReviewAuditTool<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReviewAuditOptions<Context>,
+): ManagedMcpTool<Context> {
+  return {
+    ...GITHUB_REVIEW_AUDIT_DECLARATION,
+    async execute(args, context): Promise<ManagedMcpToolResult> {
+      let seen: GitHubReviewAuditObservation = {
+        ...REFUSED_FACTS,
+        outcome: "refused",
+        reason: "internal",
+      };
+      try {
+        const outcome = await execute(options, args, context);
+        seen = outcome.seen;
+        return {
+          ...outcome.result,
+          data: { ...outcome.result.data, operation: GITHUB_REVIEW_AUDIT },
+        };
+      } finally {
+        options.observe?.(context.correlationId, seen);
+      }
+    },
+  };
+}

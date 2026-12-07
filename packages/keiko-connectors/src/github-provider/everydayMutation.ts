@@ -25,6 +25,7 @@ import {
   type GitHubBranchDeletionPin,
   type GitHubBranchDeletionRefusal,
 } from "./branchDeletion.js";
+import { previewGitHubRelease, type GitHubReleasePin } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
 import { verifiedMutation, repositoryRead } from "./everydayReadback.js";
 
@@ -33,6 +34,7 @@ export type { GitHubMutationTool } from "./everydayWire.js";
 type Ports = Pick<GitHubReviewSubmitPorts, "current" | "write" | "read"> & {
   readonly requireThreadReply?: boolean;
   readonly approvedBranch?: GitHubBranchDeletionPin | undefined;
+  readonly approvedRelease?: GitHubReleasePin | undefined;
 };
 interface Refusal {
   readonly outcome: "refused";
@@ -126,14 +128,33 @@ export async function executeGitHubMutation(
   );
   if ("outcome" in request) return request;
   if (everydayWriteWire(request) === undefined) return refused("invalid-arguments");
+  const stale = await approvedTargetRefusal(tool, args, binding, ports, read);
+  if (stale !== undefined) return stale;
+  if (!ports.current()) return refused("approval-stale");
+  return dispatch(request, binding, repository, ports.write, read);
+}
+
+/** A change the person approved against a read target dispatches only if that target is unchanged. */
+async function approvedTargetRefusal(
+  tool: GitHubMutationTool,
+  args: CatalogJsonObject,
+  binding: GitHubReadBinding,
+  ports: Ports,
+  read: Ports["read"],
+): Promise<Refusal | undefined> {
   if (tool === "github.delete-branch") {
     if (!ports.approvedBranch) return refused("confirmation-required");
     const fresh = await previewGitHubBranchDeletion(binding, args, read);
     if ("reason" in fresh) return refused(fresh.reason);
-    if (fresh.impactDigest !== ports.approvedBranch.impactDigest) return refused("branch-changed");
+    return fresh.impactDigest === ports.approvedBranch.impactDigest
+      ? undefined
+      : refused("branch-changed");
   }
-  if (!ports.current()) return refused("approval-stale");
-  return dispatch(request, binding, repository, ports.write, read);
+  if (tool !== "github.publish-release") return undefined;
+  if (!ports.approvedRelease) return refused("confirmation-required");
+  const fresh = await previewGitHubRelease(binding, args, read);
+  if ("reason" in fresh) return refused(fresh.reason);
+  return fresh.digest === ports.approvedRelease.digest ? undefined : refused("approval-stale");
 }
 
 function expectedStatus(tool: GitHubMutationTool): number {
@@ -172,8 +193,18 @@ function isCreatedEntity(tool: GitHubMutationTool): boolean {
   return (
     tool === "github.create-issue" ||
     tool === "github.create-pull-request" ||
-    tool === "github.comment-issue"
+    tool === "github.comment-issue" ||
+    tool === "github.create-release"
   );
+}
+
+/** A release has no number, so its id stands in for it; an issue comment belongs to its issue. */
+function receiptNumber(
+  request: GitHubEverydayWrite,
+  row: Readonly<Record<string, unknown>>,
+): unknown {
+  if (request.tool === "github.comment-issue") return request.args.number;
+  return request.tool === "github.create-release" ? row.id : row.number;
 }
 
 /** Retain only native numeric identities from a documented successful creation response. */
@@ -186,7 +217,7 @@ export function gitHubCreationReceipt(
     return undefined;
   const row = gitHubJsonObject(response.body);
   if (!row || !nativeNumber(row.id)) return undefined;
-  const number = request.tool === "github.comment-issue" ? request.args.number : row.number;
+  const number = receiptNumber(request, row);
   return nativeNumber(number) ? { id: row.id, number } : undefined;
 }
 

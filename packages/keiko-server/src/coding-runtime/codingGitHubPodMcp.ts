@@ -1,4 +1,7 @@
-import { recordEverydayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
+import {
+  recordEverydayGitHubWrite,
+  recordGitHubReviewAudit,
+} from "@oscharko-dev/keiko-connector-runtime";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
 import {
@@ -457,13 +460,20 @@ class CodingGitHubPodService implements CodingGitHubPods {
     lifetime: AbortController,
   ): Pick<
     GitHubReadProviderOptions<CodingGitHubManagedContext>,
-    "reviewSnapshotOwner" | "recordReviewFacts" | "reviewTemplates" | "reviewSession"
+    | "reviewSnapshotOwner"
+    | "recordReviewFacts"
+    | "recordReviewAudit"
+    | "reviewTemplates"
+    | "reviewSession"
   > {
     if (reviews === undefined) return {};
     return {
       reviewSnapshotOwner: () => lifetime,
       recordReviewFacts: (correlationId, observation): void => {
         recordGitHubReviewFacts(log, correlationId, observation);
+      },
+      recordReviewAudit: (correlationId, observation): void => {
+        recordGitHubReviewAudit(log, correlationId, observation);
       },
       reviewTemplates: (context): GitHubTemplateSourceOptions => {
         const source = current(context)?.pod.templateSource;

@@ -169,6 +169,12 @@ const CARD_HEADINGS = {
   "github.resolve-thread": "Resolve review thread",
   "github.reopen-thread": "Reopen review thread",
   "github.merge-pull-request": "Merge pull request",
+  "github.releases": "GitHub releases",
+  "github.release": "GitHub release",
+  "github.check-failures": "Failed checks",
+  "github.review-audit": "Review audit",
+  "github.create-release": "Create draft release",
+  "github.publish-release": "Publish release (public)",
 };
 
 async function observe(run, scenario, prior, timeoutMs, signal) {

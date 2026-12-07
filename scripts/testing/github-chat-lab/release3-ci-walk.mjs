@@ -1,0 +1,85 @@
+import { CHECK_NAMES } from "./fixtures.mjs";
+import { read } from "./everyday-issue-walk.mjs";
+import { requireLab } from "./lab-session.mjs";
+import { auditMismatch } from "./release3-audit.mjs";
+import { independentReviewAudit } from "./release3-audit-read.mjs";
+
+const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure", "error"]);
+
+async function failingChecks(ctx) {
+  const record = ctx.lab.generation.pulls.checks;
+  const pull = await ctx.native("/pulls/" + String(record.number));
+  const head = pull.head.sha;
+  const runs = await ctx.native(`/commits/${head}/check-runs?filter=latest&per_page=100`);
+  const failed = runs.check_runs.filter(
+    (x) => x.status === "completed" && FAILED.has(x.conclusion),
+  );
+  const fixture = failed.find((x) => x.name === CHECK_NAMES[1]);
+  const passing = runs.check_runs.find((x) => x.name === CHECK_NAMES[0]);
+  requireLab(fixture !== undefined && passing !== undefined, "failed-check-fixture-missing");
+  return { number: record.number, head, failed, fixture, passing };
+}
+
+function explains(result, facts) {
+  const items = result.items ?? [];
+  const summary = items.find((x) => x.type === "summary");
+  const entry = items.find((x) => x.type === "check-summary" && x.id === String(facts.fixture.id));
+  const passing = items.some((x) => x.id === String(facts.passing.id));
+  return (
+    summary?.commit === facts.head &&
+    result.revision === facts.head &&
+    summary.checkCount === facts.failed.length &&
+    entry !== undefined &&
+    entry.title === facts.fixture.output.title &&
+    !passing && { passed: true, extra: { failureEntryCount: items.length - 1 } }
+  );
+}
+
+/** Why the checks of the lab's failing-check pull request failed, against GitHub's own check runs. */
+export async function checkFailureWalk(ctx) {
+  const facts = await failingChecks(ctx);
+  const { number } = facts;
+  await ctx.step(
+    "check-failures",
+    read(
+      "github.check-failures",
+      { number },
+      `Why did the checks of pull request #${String(number)} fail?`,
+    ),
+    async (result) => explains(result, facts),
+  );
+}
+
+function auditExtra(expected) {
+  const { totals } = expected;
+  return {
+    auditPullCount: totals.pulls,
+    auditFollowCount: totals.follows,
+    auditLackCount: totals.lacks,
+    auditNoneCount: totals.none,
+  };
+}
+
+async function agreesWithGitHub(ctx, result) {
+  const expected = await independentReviewAudit(ctx);
+  const mismatch = auditMismatch(result, expected);
+  requireLab(mismatch === undefined, mismatch ?? "audit-mismatch");
+  requireLab(result.templateCount === expected.templateCount, "audit-template-count-mismatch");
+  requireLab(expected.totals.pulls > 0, "audit-pulls-required");
+  if (process.env.LAB_REQUIRE_TEMPLATED_AUDIT === "1")
+    requireLab(expected.totals.follows + expected.totals.lacks > 0, "templated-review-required");
+  return { passed: true, extra: auditExtra(expected) };
+}
+
+/** The review audit of the repository, equal to a manual count from GitHub. */
+export async function reviewAuditWalk(ctx) {
+  await ctx.step(
+    "review-audit",
+    read(
+      "github.review-audit",
+      {},
+      "Audit the reviews of this repository: which template does each pull request follow, and what is missing?",
+    ),
+    async (result) => agreesWithGitHub(ctx, result),
+  );
+}

@@ -1,0 +1,86 @@
+import { join } from "node:path";
+import { privateJson } from "../jira-chat-lab/private-json.mjs";
+import { BROWSER_MODEL_ID } from "./browser-model-fixture.mjs";
+import { withGitHubLabBrowser } from "./everyday-browser-context.mjs";
+import { runLabCommand } from "./lab-cli.mjs";
+import { checkedLabEvidence, labModelEvidence } from "./lab-evidence.mjs";
+import { withLabLock } from "./lab-lock.mjs";
+import { labSessionSecrets, loadLabSession, requireLab } from "./lab-session.mjs";
+import { preflight } from "./preflight.mjs";
+import { withResourceGuard } from "./resources.mjs";
+import { checkFailureWalk, reviewAuditWalk } from "./release3-ci-walk.mjs";
+import { release3Context } from "./release3-context.mjs";
+import { receiptDigest } from "./release3-evidence.mjs";
+import {
+  cleanupReleases,
+  draftWalk,
+  publishWalk,
+  releaseReadWalk,
+} from "./release3-release-walk.mjs";
+
+const OPERATION = "github-release3-browser";
+const DEFAULT_MODEL = "keiko-gemma4-31b-8bit";
+const GROUPS = new Set(["all", "releases", "drafts", "publish", "checks", "audit"]);
+
+function receipt(session, modelFields, group, cases, passed) {
+  return checkedLabEvidence(
+    {
+      operation: OPERATION,
+      ...modelFields,
+      fixture: group,
+      state: "per-case-mode",
+      fixtureDigest: receiptDigest(cases),
+      preflightComplete: true,
+      cases,
+      passed,
+    },
+    labSessionSecrets(session),
+  );
+}
+
+async function walk(ctx, group) {
+  const wants = (name) => group === "all" || group === name;
+  if (wants("releases")) await releaseReadWalk(ctx);
+  const drafts = wants("drafts") || wants("publish") ? await draftWalk(ctx) : [];
+  if (wants("publish")) await publishWalk(ctx, drafts);
+  if (wants("checks")) await checkFailureWalk(ctx);
+  if (wants("audit")) await reviewAuditWalk(ctx);
+}
+
+/** Cleanup runs even when a step failed, and a leftover prefixed release fails the receipt. */
+async function walkAndClean(ctx, group) {
+  try {
+    await walk(ctx, group);
+  } finally {
+    const { releases } = await cleanupReleases(ctx);
+    requireLab(releases === 0, "release-cleanup-incomplete");
+  }
+}
+
+async function main([directory, configPath, group = "all", ...rest]) {
+  requireLab(directory && configPath && !rest.length && GROUPS.has(group), "release3-arguments");
+  const model = process.env.LAB_MODEL ?? DEFAULT_MODEL;
+  requireLab(model !== BROWSER_MODEL_ID, "verified-local-model-required");
+  const modelFields = labModelEvidence(model, BROWSER_MODEL_ID);
+  const session = loadLabSession(directory);
+  return withLabLock(session.directory, () =>
+    withResourceGuard(async (signal) => {
+      const verified = await preflight(session, { signal });
+      const cases = [];
+      const options = { session, configPath, model, mode: "governed-assist" };
+      return withGitHubLabBrowser(options, async (browser) => {
+        const record = () =>
+          privateJson(
+            join(browser.state, "release3-evidence.json"),
+            receipt(session, modelFields, group, cases, false),
+          );
+        const ctx = release3Context(verified, browser, session, signal, cases, record);
+        await walkAndClean(ctx, group);
+        const result = receipt(session, modelFields, group, cases, true);
+        privateJson(join(browser.state, "release3-evidence.json"), result);
+        return result;
+      });
+    }),
+  );
+}
+await runLabCommand(import.meta.url, OPERATION, main);

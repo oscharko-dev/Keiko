@@ -40896,19 +40896,25 @@
         "state": [],
         "end": [
           "github.branches",
+          "github.check-failures",
           "github.comment-issue",
           "github.commits",
           "github.create-branch",
           "github.create-issue",
           "github.create-pull-request",
+          "github.create-release",
           "github.delete-branch",
           "github.issue",
           "github.mark-ready",
           "github.merge-pull-request",
+          "github.publish-release",
+          "github.release",
+          "github.releases",
           "github.remove-reviewers",
           "github.reopen-thread",
           "github.request-reviewers",
           "github.resolve-thread",
+          "github.review-audit",
           "github.search-code",
           "github.search-issues",
           "github.search-pulls",
@@ -40921,6 +40927,10 @@
       "causalEdges": [
         {
           "op": "github.branches",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.check-failures",
           "mode": "correlation"
         },
         {
@@ -40944,6 +40954,10 @@
           "mode": "correlation"
         },
         {
+          "op": "github.create-release",
+          "mode": "correlation"
+        },
+        {
           "op": "github.delete-branch",
           "mode": "correlation"
         },
@@ -40960,6 +40974,18 @@
           "mode": "correlation"
         },
         {
+          "op": "github.publish-release",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.release",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.releases",
+          "mode": "correlation"
+        },
+        {
           "op": "github.remove-reviewers",
           "mode": "correlation"
         },
@@ -40973,6 +40999,10 @@
         },
         {
           "op": "github.resolve-thread",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.review-audit",
           "mode": "correlation"
         },
         {
@@ -40999,19 +41029,25 @@
       "lossSignals": [],
       "resourceSignals": [
         "github.branches",
+        "github.check-failures",
         "github.comment-issue",
         "github.commits",
         "github.create-branch",
         "github.create-issue",
         "github.create-pull-request",
+        "github.create-release",
         "github.delete-branch",
         "github.issue",
         "github.mark-ready",
         "github.merge-pull-request",
+        "github.publish-release",
+        "github.release",
+        "github.releases",
         "github.remove-reviewers",
         "github.reopen-thread",
         "github.request-reviewers",
         "github.resolve-thread",
+        "github.review-audit",
         "github.search-code",
         "github.search-issues",
         "github.search-pulls",
@@ -41059,6 +41095,48 @@
             "causeChain": false
           },
           "proofIds": ["github.branches.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.check-failures",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.check-failures.body-free"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -41273,6 +41351,48 @@
           "missingObligations": []
         },
         {
+          "op": "github.create-release",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.create-release.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "github.delete-branch",
           "owner": "keiko-connector-runtime",
           "category": "gateway",
@@ -41441,6 +41561,132 @@
           "missingObligations": []
         },
         {
+          "op": "github.publish-release",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.publish-release.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.release",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.release.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.releases",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.releases.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "github.remove-reviewers",
           "owner": "keiko-connector-runtime",
           "category": "gateway",
@@ -41605,6 +41851,78 @@
             "causeChain": false
           },
           "proofIds": ["github.resolve-thread.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.review-audit",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "follows",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "lacks",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "none",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "pulls",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "reviews",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "templates",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "truncated",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.review-audit.body-free"],
           "replayReferences": [],
           "missingObligations": []
         },

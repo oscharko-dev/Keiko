@@ -133,6 +133,28 @@ function pullWrite(
   return jsonWrite("PATCH", pull, fields(args, ["title", "body", "base"]));
 }
 
+/** A release is always created as a draft; publishing is a separate write on the draft's id. */
+function releaseWrite(
+  tool: GitHubMutationTool,
+  root: string,
+  args: CatalogJsonObject,
+): GitHubWriteWire | undefined {
+  if (tool === "github.publish-release")
+    return nativeNumber(args.releaseId)
+      ? jsonWrite("PATCH", root + "/releases/" + String(args.releaseId), { draft: false })
+      : undefined;
+  if (!gitHubBranchName(args.tag)) return undefined;
+  if (args.target !== undefined && !gitHubBranchName(args.target)) return undefined;
+  return jsonWrite("POST", root + "/releases", {
+    tag_name: args.tag,
+    draft: true,
+    ...(typeof args.title === "string" ? { name: args.title } : {}),
+    ...(typeof args.body === "string" ? { body: args.body } : {}),
+    ...(typeof args.target === "string" ? { target_commitish: args.target } : {}),
+    ...(typeof args.prerelease === "boolean" ? { prerelease: args.prerelease } : {}),
+  });
+}
+
 function hasReviewers(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0;
 }
@@ -183,6 +205,8 @@ export function everydayWriteWire(request: GitHubEverydayWrite): GitHubWriteWire
     "github.update-pull-request": pullWrite,
     "github.request-reviewers": reviewerPullWrite,
     "github.remove-reviewers": reviewerPullWrite,
+    "github.create-release": releaseWrite,
+    "github.publish-release": releaseWrite,
   };
   return Object.hasOwn(builders, tool) ? builders[tool](tool, root, args) : undefined;
 }

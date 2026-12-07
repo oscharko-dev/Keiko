@@ -170,6 +170,17 @@
           { "name": "page", "location": "query", "required": false, "type": "integer" },
           { "name": "per_page", "location": "query", "required": false, "type": "integer" }
         ],
+        "GET /repos/{owner}/{repo}/releases": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" },
+          { "name": "page", "location": "query", "required": false, "type": "integer" },
+          { "name": "per_page", "location": "query", "required": false, "type": "integer" }
+        ],
+        "GET /repos/{owner}/{repo}/releases/{release_id}": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" }
+        ],
         "GET /search/code": [
           { "name": "order", "location": "query", "required": false, "type": "string" },
           { "name": "page", "location": "query", "required": false, "type": "integer" },
@@ -289,6 +300,32 @@
             }
           },
           "emitted": { "properties": ["base", "body", "title"], "always": [] }
+        },
+        "PATCH /repos/{owner}/{repo}/releases/{release_id}": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": [
+                "body",
+                "discussion_category_name",
+                "draft",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": ["draft"], "always": ["draft"] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -453,6 +490,35 @@
           "emitted": {
             "properties": ["body", "comments", "commit_id", "event"],
             "always": ["body", "comments", "commit_id", "event"]
+          }
+        },
+        "POST /repos/{owner}/{repo}/releases": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": true,
+            "schema": {
+              "properties": [
+                "body",
+                "discussion_category_name",
+                "draft",
+                "generate_release_notes",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": ["tag_name"],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["draft", "tag_name"]
           }
         },
         "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge": {
@@ -645,6 +711,17 @@
           { "name": "page", "location": "query", "required": false, "type": "integer" },
           { "name": "per_page", "location": "query", "required": false, "type": "integer" }
         ],
+        "GET /repos/{owner}/{repo}/releases": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" },
+          { "name": "page", "location": "query", "required": false, "type": "integer" },
+          { "name": "per_page", "location": "query", "required": false, "type": "integer" }
+        ],
+        "GET /repos/{owner}/{repo}/releases/{release_id}": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" }
+        ],
         "GET /search/code": [
           { "name": "order", "location": "query", "required": false, "type": "string" },
           { "name": "page", "location": "query", "required": false, "type": "integer" },
@@ -764,6 +841,32 @@
             }
           },
           "emitted": { "properties": ["base", "body", "title"], "always": [] }
+        },
+        "PATCH /repos/{owner}/{repo}/releases/{release_id}": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": [
+                "body",
+                "discussion_category_name",
+                "draft",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": ["draft"], "always": ["draft"] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -928,6 +1031,35 @@
           "emitted": {
             "properties": ["body", "comments", "commit_id", "event"],
             "always": ["body", "comments", "commit_id", "event"]
+          }
+        },
+        "POST /repos/{owner}/{repo}/releases": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": true,
+            "schema": {
+              "properties": [
+                "body",
+                "discussion_category_name",
+                "draft",
+                "generate_release_notes",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": ["tag_name"],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["draft", "tag_name"]
           }
         },
         "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge": {
@@ -1106,6 +1238,17 @@
           { "name": "page", "location": "query", "required": false, "type": "integer" },
           { "name": "per_page", "location": "query", "required": false, "type": "integer" }
         ],
+        "GET /repos/{owner}/{repo}/releases": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" },
+          { "name": "page", "location": "query", "required": false, "type": "integer" },
+          { "name": "per_page", "location": "query", "required": false, "type": "integer" }
+        ],
+        "GET /repos/{owner}/{repo}/releases/{release_id}": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" }
+        ],
         "GET /search/code": [
           { "name": "order", "location": "query", "required": false, "type": "string" },
           { "name": "page", "location": "query", "required": false, "type": "integer" },
@@ -1224,6 +1367,31 @@
             }
           },
           "emitted": { "properties": ["base", "body", "title"], "always": [] }
+        },
+        "PATCH /repos/{owner}/{repo}/releases/{release_id}": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": ["draft"], "always": ["draft"] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -1387,6 +1555,34 @@
           "emitted": {
             "properties": ["body", "comments", "commit_id", "event"],
             "always": ["body", "comments", "commit_id", "event"]
+          }
+        },
+        "POST /repos/{owner}/{repo}/releases": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": true,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "generate_release_notes",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": ["tag_name"],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["draft", "tag_name"]
           }
         },
         "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge": {
@@ -1565,6 +1761,17 @@
           { "name": "page", "location": "query", "required": false, "type": "integer" },
           { "name": "per_page", "location": "query", "required": false, "type": "integer" }
         ],
+        "GET /repos/{owner}/{repo}/releases": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" },
+          { "name": "page", "location": "query", "required": false, "type": "integer" },
+          { "name": "per_page", "location": "query", "required": false, "type": "integer" }
+        ],
+        "GET /repos/{owner}/{repo}/releases/{release_id}": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" }
+        ],
         "GET /search/code": [
           { "name": "order", "location": "query", "required": false, "type": "string" },
           { "name": "page", "location": "query", "required": false, "type": "integer" },
@@ -1683,6 +1890,31 @@
             }
           },
           "emitted": { "properties": ["base", "body", "title"], "always": [] }
+        },
+        "PATCH /repos/{owner}/{repo}/releases/{release_id}": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": ["draft"], "always": ["draft"] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -1846,6 +2078,34 @@
           "emitted": {
             "properties": ["body", "comments", "commit_id", "event"],
             "always": ["body", "comments", "commit_id", "event"]
+          }
+        },
+        "POST /repos/{owner}/{repo}/releases": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": true,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "generate_release_notes",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": ["tag_name"],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["draft", "tag_name"]
           }
         },
         "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge": {
@@ -2024,6 +2284,17 @@
           { "name": "page", "location": "query", "required": false, "type": "integer" },
           { "name": "per_page", "location": "query", "required": false, "type": "integer" }
         ],
+        "GET /repos/{owner}/{repo}/releases": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" },
+          { "name": "page", "location": "query", "required": false, "type": "integer" },
+          { "name": "per_page", "location": "query", "required": false, "type": "integer" }
+        ],
+        "GET /repos/{owner}/{repo}/releases/{release_id}": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" }
+        ],
         "GET /search/code": [
           { "name": "order", "location": "query", "required": false, "type": "string" },
           { "name": "page", "location": "query", "required": false, "type": "integer" },
@@ -2142,6 +2413,31 @@
             }
           },
           "emitted": { "properties": ["base", "body", "title"], "always": [] }
+        },
+        "PATCH /repos/{owner}/{repo}/releases/{release_id}": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": ["draft"], "always": ["draft"] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -2305,6 +2601,34 @@
           "emitted": {
             "properties": ["body", "comments", "commit_id", "event"],
             "always": ["body", "comments", "commit_id", "event"]
+          }
+        },
+        "POST /repos/{owner}/{repo}/releases": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": true,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "generate_release_notes",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": ["tag_name"],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["draft", "tag_name"]
           }
         },
         "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge": {
@@ -2483,6 +2807,17 @@
           { "name": "page", "location": "query", "required": false, "type": "integer" },
           { "name": "per_page", "location": "query", "required": false, "type": "integer" }
         ],
+        "GET /repos/{owner}/{repo}/releases": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" },
+          { "name": "page", "location": "query", "required": false, "type": "integer" },
+          { "name": "per_page", "location": "query", "required": false, "type": "integer" }
+        ],
+        "GET /repos/{owner}/{repo}/releases/{release_id}": [
+          { "name": "owner", "location": "path", "required": true, "type": "string" },
+          { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+          { "name": "repo", "location": "path", "required": true, "type": "string" }
+        ],
         "GET /search/code": [
           { "name": "order", "location": "query", "required": false, "type": "string" },
           { "name": "page", "location": "query", "required": false, "type": "integer" },
@@ -2601,6 +2936,31 @@
             }
           },
           "emitted": { "properties": ["base", "body", "title"], "always": [] }
+        },
+        "PATCH /repos/{owner}/{repo}/releases/{release_id}": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "release_id", "location": "path", "required": true, "type": "integer" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": ["draft"], "always": ["draft"] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -2764,6 +3124,34 @@
           "emitted": {
             "properties": ["body", "comments", "commit_id", "event"],
             "always": ["body", "comments", "commit_id", "event"]
+          }
+        },
+        "POST /repos/{owner}/{repo}/releases": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" }
+          ],
+          "body": {
+            "required": true,
+            "schema": {
+              "properties": [
+                "body",
+                "draft",
+                "generate_release_notes",
+                "make_latest",
+                "name",
+                "prerelease",
+                "tag_name",
+                "target_commitish"
+              ],
+              "required": ["tag_name"],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["draft", "tag_name"]
           }
         },
         "PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge": {

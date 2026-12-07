@@ -312,6 +312,11 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   baseSha: "githubChange.field.baseSha",
   openPullCount: "githubChange.field.openPullCount",
   headSha: "githubChange.field.headSha",
+  tag: "githubChange.field.tag",
+  target: "githubChange.field.target",
+  prerelease: "githubChange.field.prerelease",
+  releaseId: "githubChange.field.releaseId",
+  id: "githubChange.field.releaseId",
 };
 
 function GitHubChangeDetails({
@@ -334,6 +339,7 @@ function GitHubChangeDetails({
     ...approval.branchDeletion,
     ...approval.issueRemovals,
     ...approval.merge,
+    ...approval.release,
   };
   const named = Object.fromEntries(
     Object.entries(proposed).map(([field, value]) => {

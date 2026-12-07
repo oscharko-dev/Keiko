@@ -25,6 +25,13 @@ export {
   type GitHubReviewTemplateSection,
   type GitHubTemplateParseError,
 } from "./github-review-template.js";
+export {
+  GITHUB_REVIEW_PROVENANCE_LINE_MAX,
+  GITHUB_REVIEW_PROVENANCE_PREFIX,
+  gitHubReviewLines,
+  readGitHubReviewProvenance,
+  type GitHubReviewProvenance,
+} from "./github-review-provenance.js";
 
 export type GitHubDeployment = "github-com" | "enterprise-cloud" | "enterprise-server";
 export const MAX_GITHUB_POD_REPOSITORIES = 50;
@@ -105,6 +112,8 @@ export const GITHUB_EVERYDAY_WRITE_OPERATIONS = [
   "github.resolve-thread",
   "github.reopen-thread",
   "github.merge-pull-request",
+  "github.create-release",
+  "github.publish-release",
 ] as const;
 export type GitHubEverydayWriteOperation = (typeof GITHUB_EVERYDAY_WRITE_OPERATIONS)[number];
 
@@ -175,6 +184,13 @@ export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemov
   });
 }
 
+/** The draft release a person approved publishing: its identity, tag and target as read. */
+export interface GitHubReleaseConfirmation {
+  readonly id: number;
+  readonly tag: string;
+  readonly target: string;
+}
+
 /** The transcript carries the exact action arguments. This preview adds the server-resolved target. */
 export interface GitHubMutationConfirmation {
   readonly operation: GitHubEverydayWriteOperation;
@@ -182,6 +198,7 @@ export interface GitHubMutationConfirmation {
   readonly repositoryId: number;
   readonly merge?: GitHubMergeConfirmation;
   readonly branchDeletion?: { readonly headSha: string; readonly openPullCount: number };
+  readonly release?: GitHubReleaseConfirmation;
   readonly issueRemovals?: GitHubIssueRemovals;
 }
 
@@ -237,6 +254,15 @@ function isBranchDeletionConfirmation(value: unknown): boolean {
     value.openPullCount >= 0
   );
 }
+function isReleaseConfirmation(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 3 &&
+    positiveReviewCount(value.id) &&
+    isGitHubBranchName(value.tag) &&
+    reviewTextFits(value.target, 255)
+  );
+}
 function validIssueRemovalPreview(value: Record<string, unknown>): boolean {
   return (
     value.issueRemovals === undefined ||
@@ -252,11 +278,18 @@ export function isGitHubMutationConfirmation(value: unknown): value is GitHubMut
   )
     return false;
   if (!validIssueRemovalPreview(value)) return false;
+  return hasExactPreview(value);
+}
+
+/** Each operation with a server-resolved target carries exactly that preview and no other. */
+function hasExactPreview(value: Record<string, unknown>): boolean {
   const count = Object.keys(value).length;
   if (value.operation === "github.merge-pull-request")
     return count === 4 && isMergeConfirmation(value.merge);
   if (value.operation === "github.delete-branch")
     return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
+  if (value.operation === "github.publish-release")
+    return count === 4 && isReleaseConfirmation(value.release);
   return count === 3 + Number(value.issueRemovals !== undefined);
 }
 

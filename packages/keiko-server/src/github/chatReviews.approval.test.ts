@@ -1380,3 +1380,105 @@ it("recovers an acknowledged issue creation by reading the native receipt after 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const DRAFT_RELEASE = {
+  id: 501,
+  tag_name: "v1.2.0",
+  target_commitish: "main",
+  name: "Release",
+  body: "Notes",
+  draft: true,
+  prerelease: false,
+  published_at: null,
+};
+
+function releaseInput(
+  operation: "github.create-release" | "github.publish-release",
+  args: GitHubEverydayWriteInput["arguments"],
+): GitHubEverydayWriteInput {
+  return { ...ordinaryInput(), operation, arguments: args };
+}
+
+it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+  "asks before publishing a release in %s and shows the exact draft",
+  async (mode) => {
+    const consent = vi.fn<GitHubWaitForConsent>((view) => {
+      expect(view).toMatchObject({
+        operation: "github.publish-release",
+        githubMutation: { release: { id: 501, tag: "v1.2.0", target: "main" } },
+      });
+      expect(f.write).not.toHaveBeenCalled();
+      expect(
+        f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST)
+          .ok,
+      ).toBe(true);
+      return Promise.resolve();
+    });
+    const f = fixture(mode, "Publish the release 501", consent);
+    f.request
+      .mockResolvedValueOnce(native(DRAFT_RELEASE))
+      .mockResolvedValueOnce(native(DRAFT_RELEASE))
+      .mockResolvedValue(
+        native({ ...DRAFT_RELEASE, draft: false, published_at: "2026-01-01T00:00:00Z" }),
+      );
+    f.write.mockResolvedValue(native({ ...DRAFT_RELEASE, draft: false }));
+    await expect(
+      f.reviews.write?.(
+        releaseInput("github.publish-release", { releaseId: 501 }),
+        "publish",
+        f.signal,
+        () => true,
+      ),
+    ).resolves.toMatchObject({ data: { outcome: "completed", id: 501 } });
+    expect(consent).toHaveBeenCalledOnce();
+    expect(f.write).toHaveBeenCalledOnce();
+  },
+);
+
+it("refuses to publish a release that is already public, before any approval", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Publish the release 501", consent);
+  f.request.mockResolvedValue(native({ ...DRAFT_RELEASE, draft: false }));
+  await expect(
+    f.reviews.write?.(
+      releaseInput("github.publish-release", { releaseId: 501 }),
+      "public",
+      f.signal,
+      () => true,
+    ),
+  ).resolves.toMatchObject({ isError: true, data: { reason: "invalid-arguments" } });
+  expect(consent).not.toHaveBeenCalled();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("drafts the requested release in Full access without asking, and asks in Ask for approval", async () => {
+  const exact = "Create a draft release for tag v1.2.0";
+  const free = vi.fn<GitHubWaitForConsent>();
+  const full = fixture("autonomous-delivery", exact, free);
+  full.write.mockResolvedValue(native({ id: 501 }, 201));
+  full.request.mockResolvedValue(native({ ...DRAFT_RELEASE, name: null, body: null }));
+  await expect(
+    full.reviews.write?.(
+      releaseInput("github.create-release", { tag: "v1.2.0" }),
+      "draft-full",
+      full.signal,
+      () => true,
+    ),
+  ).resolves.toMatchObject({ data: { outcome: "completed", id: 501 } });
+  expect(free).not.toHaveBeenCalled();
+  const asks = vi.fn<GitHubWaitForConsent>((view) => {
+    expect(view).toMatchObject({ operation: "github.create-release" });
+    ask.registry.rejectChatWriteApproval(view.approvalId, ask.subject, ask.authority, view);
+    return Promise.resolve();
+  });
+  const ask = fixture("governed-assist", exact, asks);
+  await expect(
+    ask.reviews.write?.(
+      releaseInput("github.create-release", { tag: "v1.2.0" }),
+      "draft-ask",
+      ask.signal,
+      () => true,
+    ),
+  ).resolves.toMatchObject({ isError: true, data: { reason: "confirmation-declined" } });
+  expect(ask.write).not.toHaveBeenCalled();
+});

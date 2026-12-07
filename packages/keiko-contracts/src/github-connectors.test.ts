@@ -184,6 +184,9 @@ describe("GitHub write approval receipts in Chat", () => {
       ...target,
       operation,
       ...(merging ? { merge } : {}),
+      ...(operation === "github.publish-release"
+        ? { release: { id: 5, tag: "v1.0.0", target: "main" } }
+        : {}),
       ...(operation === "github.delete-branch"
         ? { branchDeletion: { headSha: "a".repeat(40), openPullCount: 0 } }
         : {}),
@@ -330,4 +333,36 @@ describe("GitHub connector approval targets", () => {
       ).toBe(false);
     },
   );
+});
+
+describe("release confirmations", () => {
+  const publish = {
+    operation: "github.publish-release",
+    repository: "owner/repo",
+    repositoryId: 4,
+    release: { id: 501, tag: "v1.2.0", target: "main" },
+  };
+
+  it("admits a publication only with the exact draft it shows", () => {
+    expect(isGitHubMutationConfirmation(publish)).toBe(true);
+    const { release: _release, ...bare } = publish;
+    expect(isGitHubMutationConfirmation(bare)).toBe(false);
+    expect(
+      isGitHubMutationConfirmation({ ...publish, release: { id: 0, tag: "v1", target: "m" } }),
+    ).toBe(false);
+    expect(
+      isGitHubMutationConfirmation({ ...publish, release: { id: 1, tag: "refs/x", target: "m" } }),
+    ).toBe(false);
+    expect(isGitHubMutationConfirmation({ ...publish, release: { id: 1, tag: "v1" } })).toBe(false);
+  });
+
+  it("admits no release preview on another operation", () => {
+    expect(isGitHubMutationConfirmation({ ...publish, operation: "github.create-release" })).toBe(
+      false,
+    );
+    const { release: _release, ...bare } = publish;
+    expect(isGitHubMutationConfirmation({ ...bare, operation: "github.create-release" })).toBe(
+      true,
+    );
+  });
 });

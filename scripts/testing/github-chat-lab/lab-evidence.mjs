@@ -12,6 +12,7 @@ const OPERATIONS = new Set([
   "github-settings-browser",
   "github-reads-browser",
   "github-everyday-browser",
+  "github-release3-browser",
 ]);
 const LABEL_FIELDS = new Set([
   "reason",
@@ -41,6 +42,11 @@ const NUMERIC_FIELDS = new Set([
   "reviewQueueCount",
   "fixturePullRequests",
   "fixtureReadChecks",
+  "failureEntryCount",
+  "auditPullCount",
+  "auditFollowCount",
+  "auditLackCount",
+  "auditNoneCount",
 ]);
 const FLAG_FIELDS = new Set([
   "passed",

@@ -6,16 +6,26 @@ import { format, resolveConfig } from "prettier";
 
 import { githubReadOperations } from "@oscharko-dev/keiko-connectors/github-provider";
 import { productionRestWrites } from "./openapi-write-samples.mjs";
+import {
+  accountingSection,
+  buildLedger,
+  checkLedger,
+  replaceAccounting,
+} from "./openapi-grades.mjs";
 
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
 // Review and update this pin after regenerating from the verified upstream descriptions.
-const MANIFEST_SHA256 = "acdf1e7a5bfed2b2a83d640388caaa71e5706e9622daff288c8af3345b3d639d";
+const MANIFEST_SHA256 = "f03ff0841aebeafddfdec1b20255586f29f9f2f3034d7bb091b3f64c88a72b0a";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
   import.meta.url,
 );
+const COVERAGE = new URL("../../../docs/local-knowledge/github-api-coverage/", import.meta.url);
+const LEDGER = new URL("accounting-ledger.json", COVERAGE);
+const RULES = new URL("grading-rules.json", COVERAGE);
+const README = new URL("README.md", COVERAGE);
 const METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options", "trace"]);
 
 const SOURCES = [
@@ -294,6 +304,50 @@ export function validateGitHubOpenApiManifest(manifest) {
   requireValue(digest(JSON.stringify(manifest)) === MANIFEST_SHA256, "manifest-drift");
 }
 
+// The registered Keiko routes by native identity, with the names of the operations behind them.
+function registeredRoutes() {
+  const routes = new Map();
+  const add = (identity, name) => routes.set(identity, [...(routes.get(identity) ?? []), name]);
+  for (const { method, identity, tool } of githubReadOperations())
+    if (method === "GET") add(identity, tool);
+  for (const identity of CONNECTION_READS) add(identity, "connection-verification");
+  for (const identity of REST_WRITES.keys()) add(identity, "governed-write");
+  for (const [identity, names] of routes) routes.set(identity, sortedKeys(new Set(names)));
+  return routes;
+}
+
+async function formatted(url, text) {
+  const filepath = fileURLToPath(url);
+  return format(text, { ...(await resolveConfig(filepath)), filepath });
+}
+
+async function accountingInputs(manifest) {
+  const rules = JSON.parse(await readFile(RULES, "utf8"));
+  return { manifest, rules, routes: registeredRoutes() };
+}
+
+async function writeLedger(manifest) {
+  const ledger = buildLedger(await accountingInputs(manifest));
+  await writeFile(LEDGER, await formatted(LEDGER, JSON.stringify(ledger)));
+  const readme = await readFile(README, "utf8");
+  await writeFile(README, await formatted(README, replaceAccounting(readme, ledger)));
+  return ledger;
+}
+
+async function checkAccounting(manifest) {
+  const text = await readFile(LEDGER, "utf8");
+  const inputs = await accountingInputs(manifest);
+  checkLedger({ ledger: JSON.parse(text), ...inputs });
+  const ledger = buildLedger(inputs);
+  requireValue(text === (await formatted(LEDGER, JSON.stringify(ledger))), "ledger-bytes");
+  const readme = await readFile(README, "utf8");
+  requireValue(
+    readme === (await formatted(README, replaceAccounting(readme, ledger))),
+    "readme-accounting",
+  );
+  return ledger;
+}
+
 async function checkTrackedManifest() {
   const manifest = JSON.parse(await readFile(DESTINATION, "utf8"));
   validateGitHubOpenApiManifest(manifest);
@@ -304,6 +358,12 @@ async function main([mode, directory]) {
   if (mode === "--check-offline" && directory === undefined) {
     const manifest = await checkTrackedManifest();
     reportInventory(manifest);
+    reportAccounting(await checkAccounting(manifest));
+    return;
+  }
+  if (mode === "--write-ledger" && directory === undefined) {
+    const manifest = await checkTrackedManifest();
+    reportAccounting(await writeLedger(manifest));
     return;
   }
   requireValue((mode === "--write" || mode === "--check") && Boolean(directory), "usage");
@@ -319,6 +379,10 @@ async function main([mode, directory]) {
   reportInventory(manifest);
 }
 
+function reportAccounting(ledger) {
+  console.log(`github-api-accounting: PASS\n${accountingSection(ledger)}`);
+}
+
 function reportInventory(manifest) {
   console.log(
     `github-openapi-inventory: PASS across ${manifest.sources.length} sources and ${manifest.operationCount} operations.`,
@@ -328,7 +392,9 @@ function reportInventory(manifest) {
 if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
   await main(process.argv.slice(2)).catch((error) => {
     const message =
-      error instanceof TypeError && error.message.startsWith("GitHub OpenAPI inventory failed")
+      error instanceof TypeError &&
+      (error.message.startsWith("GitHub OpenAPI inventory failed") ||
+        error.message.startsWith("GitHub API accounting failed"))
         ? error.message
         : "GitHub OpenAPI inventory failed (input-unavailable)";
     console.log(message);

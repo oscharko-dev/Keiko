@@ -130,6 +130,18 @@ it.each<[Operation, string, Fields, Fields]>([
     { number: 7, threadId: "PRRT_fixture" },
     { number: 8 },
   ],
+  [
+    "github.create-release",
+    "Create a draft release for tag v1.2.0",
+    { tag: "v1.2.0" },
+    { tag: "v1.2.1" },
+  ],
+  [
+    "github.create-release",
+    'Create a draft release for tag v1.2.0 titled "Spring"',
+    { tag: "v1.2.0", title: "Spring" },
+    { title: "Fall" },
+  ],
 ])("matches only the requested effect and fields for %s", (operation, text, fields, altered) => {
   expect(requestsGitHubChange(text)).toBe(true);
   expect(exactGitHubWriteEffect(text, write(operation, fields))).toBe(true);
@@ -182,4 +194,19 @@ it("matches explicit fields after capture by the production catalog", () => {
   const request = `Apply GitHub operation ${operation} with ${JSON.stringify(fields)}`;
   expect(Object.getPrototypeOf(captured)).toBeNull();
   expect(exactGitHubWriteEffect(request, write(operation, captured))).toBe(true);
+});
+
+it("leaves a release creation with undeclared fields, and every publication, to a decision", () => {
+  const text = "Create a draft release for tag v1.2.0";
+  expect(
+    exactGitHubWriteEffect(
+      text,
+      write("github.create-release", { tag: "v1.2.0", body: "Notes", prerelease: true }),
+    ),
+  ).toBe(false);
+  expect(exactGitHubWriteEffect(text, write("github.publish-release", { releaseId: 5 }))).toBe(
+    false,
+  );
+  expect(requestsGitHubChange("Publish the release v1.2.0 in team/first")).toBe(true);
+  expect(requestsGitHubChange("Show the release v1.2.0 in team/first")).toBe(false);
 });

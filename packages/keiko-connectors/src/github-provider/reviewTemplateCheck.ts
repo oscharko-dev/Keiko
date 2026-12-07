@@ -1,6 +1,8 @@
 import { Lexer, type Token, type Tokens } from "marked";
 import {
   GITHUB_REVIEW_BODY_MAX,
+  GITHUB_REVIEW_PROVENANCE_PREFIX,
+  gitHubReviewLines,
   isGitHubReviewBody,
   normalizeGitHubReviewHeading,
   type GitHubReviewTemplate,
@@ -12,15 +14,14 @@ export type GitHubReviewTemplateFinding =
   | { readonly kind: "missing" | "empty" | "reordered" | "unexpected"; readonly heading: string }
   | { readonly kind: "review-incomplete" };
 
-/** The fixed grammar of the host-owned trailer that ends every published review. */
-const PROVENANCE_PREFIX = "Review provenance | ";
-
 function reviewText(review: string, provenance: string | undefined): string {
-  const lines = review.replaceAll(/\r\n?/gu, "\n").trimEnd().split("\n");
+  const lines = gitHubReviewLines(review);
   const last = lines.at(-1) ?? "";
   // An audit of published text has only that text: the trailer is recognized by its grammar.
   const trailer =
-    provenance === undefined ? last.startsWith(PROVENANCE_PREFIX) : last === provenance;
+    provenance === undefined
+      ? last.startsWith(GITHUB_REVIEW_PROVENANCE_PREFIX)
+      : last === provenance;
   if (trailer) lines.pop();
   return lines.join("\n");
 }
