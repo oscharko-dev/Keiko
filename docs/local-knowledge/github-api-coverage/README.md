@@ -49,19 +49,28 @@ entry in the same table. A family missing from the table fails the check.
 `npm run check:github-api-inventory` recomputes the ledger and fails closed when any operation
 lacks a grade or reason, a grade is outside the closed set, an `executable` grade has no
 registered route or a registered route lacks it, or the ledger or the counts below differ
-byte for byte. After a registry or rule change, regenerate with
-`node scripts/testing/github-chat-lab/openapi-inventory.mjs --write-ledger`.
+byte for byte. After a rule-only change, regenerate with
+`node scripts/testing/github-chat-lab/openapi-inventory.mjs --write-ledger`. A registry change that
+adds or removes a REST route, or alters a write's shape, first stops that command with
+`connector-route-set` or `manifest-drift`: refresh the manifest from the verified sources with
+`--write` and update the pinned manifest digest as described above, then run `--write-ledger`.
+
+Routes a registered tool reads beyond its primary one (the head's check runs, the check-run
+annotations and the Actions job that `github.check-failures` reads) are listed as secondary reads in
+`openapi-inventory.mjs` and graded `executable` with that tool's name; they are accounting input,
+not manifest request records. `checkFailures.test.ts` pins that list to the routes a full analysis
+reads.
 
 <!-- accounting:begin -->
 
 | Deployment     | executable | deferred | unavailable | not-planned | total |
 | -------------- | ---------: | -------: | ----------: | ----------: | ----: |
-| api.github.com |         36 |      955 |         440 |         278 |  1709 |
-| ghec           |         36 |     1070 |         143 |         460 |  1709 |
-| ghes-3.20      |         36 |      606 |         647 |         420 |  1709 |
-| ghes-3.21      |         36 |      611 |         638 |         424 |  1709 |
-| ghes-3.22      |         36 |      611 |         634 |         428 |  1709 |
-| ghes-3.23      |         36 |      640 |         604 |         429 |  1709 |
+| api.github.com |         38 |      943 |         440 |         288 |  1709 |
+| ghec           |         38 |     1053 |         143 |         475 |  1709 |
+| ghes-3.20      |         38 |      604 |         647 |         420 |  1709 |
+| ghes-3.21      |         38 |      609 |         638 |         424 |  1709 |
+| ghes-3.22      |         38 |      609 |         634 |         428 |  1709 |
+| ghes-3.23      |         38 |      623 |         604 |         444 |  1709 |
 
 <!-- accounting:end -->
 
@@ -78,8 +87,11 @@ was proven against a live GitHub.
   is a recorded limitation, not a qualification.
 - **Pull request delivery from a Code task** is qualified on GitHub.com only. Its delivery identity
   accepts github.com pull request addresses only, so on a configured Enterprise Server it does not
-  complete. It can be graded executable there once the identity is bound to the configured
-  connection and proven in a native Enterprise lab (#4648).
+  complete. That limitation is separate from the grade of the governed
+  `POST /repos/{owner}/{repo}/pulls` connector route, which is graded from route registration and
+  the deployment description and is already `executable` there. Code-task delivery stays
+  unsupported on Enterprise hosts until its delivery identity is bound to the configured connection
+  and the workflow is live-qualified in a native Enterprise lab (#4648).
 
 ## GraphQL review threads
 

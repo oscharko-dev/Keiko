@@ -23,6 +23,7 @@
       ],
       "segments": [
         "permissions",
+        "policies",
         "protection",
         "enforce_admins",
         "rulesets",

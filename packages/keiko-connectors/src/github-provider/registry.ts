@@ -191,12 +191,9 @@ const READS = {
     [],
     ["page"],
   ],
-  "github.pull-request": [
-    "Read one pull request: its title, description, state, author, head commit and counts",
-    PULL,
-    "pull_requests:read",
-    ["number"],
-  ],
+  // The standalone review profile lists this tool with its whole output schema; its title and
+  // description are this one text, and both count against the profile's 8 KiB catalog bound.
+  "github.pull-request": ["Read a pull request", PULL, "pull_requests:read", ["number"]],
   "github.pull-request-diff": [
     "Read the combined pull request diff",
     PULL,

@@ -280,6 +280,16 @@ export function githubRepositoryIdentityRequest(
 }
 
 /** GitHub's commit list with no ref starts at the repository's default branch. */
+/** A REST read addressed by the repository's immutable ID. */
+export function repositoryRead(repositoryId: number, suffix: string): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    accept: "json",
+    path: `/repositories/${String(repositoryId)}/${suffix}`,
+    query: new URLSearchParams(),
+  };
+}
+
 export function githubDefaultCommitRequest(repository: GitHubRepository): GitHubRestReadRequest {
   return {
     kind: "rest",

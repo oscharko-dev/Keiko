@@ -1,0 +1,170 @@
+import { expect, it } from "vitest";
+import {
+  assertFrequencyFloor,
+  checkProperty,
+  propertySettings,
+  shrinkString,
+  unicodeString,
+  type Generator,
+} from "../../../tests/support/property-testing.js";
+import {
+  appendGitCiCheckSummary,
+  boundGitCiFailureContext,
+  createGitCiFailureCollection,
+  isGitCiFailureContextResult,
+  type GitCiFailureCollection,
+  type GitCiFailureContextEntry,
+  type GitCiFailureTextPolicy,
+} from "./git-ci-failure-context.js";
+
+// eslint-disable-next-line no-control-regex -- the terminal sequence under test starts with ESC
+const ANSI = /\u001b\[[0-9;]*m/gu;
+const SECRET = /ghp_[A-Za-z0-9]{8,}/gu;
+const policy: GitCiFailureTextPolicy = {
+  stripTerminal: (value) => value.replace(ANSI, ""),
+  redact: (value) => value.replace(SECRET, "[REDACTED]"),
+};
+const source = { kind: "check-run", id: 5 } as const;
+const FACTS = {
+  repository: "team/first",
+  prNumber: 7,
+  headSha: "a".repeat(40),
+  baseSha: "b".repeat(40),
+  sourceCount: 1,
+  pages: 1,
+  bytes: 1024,
+} as const;
+const ALPHANUMERIC = Array.from("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u;
+const wellFormed = (value: string): boolean => !LONE_SURROGATE.test(value);
+
+const bytesOf = (value: string): number => new TextEncoder().encode(value).byteLength;
+
+function summaryRow(title: string, summary: string, text: string): Record<string, unknown> {
+  return { title, summary, text };
+}
+function collect(row: Record<string, unknown>): GitCiFailureCollection {
+  const collection = createGitCiFailureCollection();
+  appendGitCiCheckSummary(row, source, policy, collection);
+  return collection;
+}
+function onlyEntry(collection: GitCiFailureCollection): GitCiFailureContextEntry {
+  const [entry] = collection.entries;
+  if (entry === undefined) throw new Error("The row produced no entry.");
+  return entry;
+}
+function keepLayoutOnly(value: string): string {
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, (character) =>
+    character === "\n" || character === "\t" ? character : "",
+  );
+}
+function repeated(piece: Generator<string>): Generator<string> {
+  return (random) => {
+    const unit = piece(random);
+    return unit.repeat(random.pick([0, 1, 1, 40, 300, 900]));
+  };
+}
+function secretOf(random: Parameters<Generator<string>>[0]): string {
+  const tail = Array.from({ length: random.integer(8, 24) }, () => random.pick(ALPHANUMERIC)).join(
+    "",
+  );
+  return `ghp_${tail}`;
+}
+
+it("keeps every cleaned entry inside its byte bounds and the serialized context valid", async () => {
+  const name = "cleaned CI entries stay inside their UTF-8 bounds";
+  const seen = { truncated: 0, exact: 0, entries: 0 };
+  await checkProperty({
+    name,
+    generate: (random) => ({
+      title: repeated(unicodeString(8))(random),
+      summary: repeated(unicodeString(40))(random),
+      text: repeated(unicodeString(40))(random),
+    }),
+    shrink: function* (row) {
+      for (const title of shrinkString(row.title)) yield { ...row, title };
+      for (const summary of shrinkString(row.summary)) yield { ...row, summary };
+      for (const text of shrinkString(row.text)) yield { ...row, text };
+    },
+    property: ({ title, summary, text }) => {
+      const collection = collect(summaryRow(title, summary, text));
+      const context = boundGitCiFailureContext(FACTS, collection);
+      expect(isGitCiFailureContextResult({ status: "observed", context })).toBe(true);
+      for (const item of context.entries) {
+        seen.entries += 1;
+        expect(bytesOf(item.title)).toBeLessThanOrEqual(256);
+        expect(bytesOf(item.text)).toBeLessThanOrEqual(2048);
+        expect(wellFormed(item.title) || !wellFormed(title)).toBe(true);
+      }
+      if (collection.truncated) seen.truncated += 1;
+      else {
+        // Nothing was cut, so cleaning is exactly the control strip and the title is untouched.
+        seen.exact += 1;
+        const [first] = context.entries;
+        if (first !== undefined) expect(first.title).toBe(keepLayoutOnly(title));
+      }
+    },
+  });
+  const { runs } = propertySettings({ name });
+  for (const [what, count] of [
+    ["truncated entry", seen.truncated],
+    ["untruncated entry", seen.exact],
+    ["entry observed", seen.entries],
+  ] as const)
+    assertFrequencyFloor({ what, count, runs, share: 0.1, validatedRuns: 200 });
+});
+
+it("redacts a credential the cap would cut, so no fragment of it survives", async () => {
+  const name = "a credential straddling the cap is redacted before truncation";
+  let straddling = 0;
+  await checkProperty({
+    name,
+    generate: (random) => ({
+      secret: secretOf(random),
+      // The credential starts within ten units before the byte cap of the summary.
+      offset: random.integer(1, 10),
+      wrapper: random.pick(["", " ", "\n", "token="]),
+    }),
+    property: ({ secret, offset, wrapper }) => {
+      const filler = "x".repeat(2048 - offset - wrapper.length);
+      const raw = `${filler}${wrapper}${secret}`;
+      expect(raw.length - secret.length).toBeLessThan(2048);
+      straddling += 1;
+      const first = onlyEntry(collect(summaryRow("", raw, "")));
+      expect(first.text).not.toContain("ghp_");
+      // The marker may itself be cut by the cap, but never a piece of the credential.
+      expect(first.text).not.toContain(secret.slice(0, 8));
+    },
+  });
+  expect(straddling).toBe(propertySettings({ name }).runs);
+});
+
+it("strips terminal sequences before controls and redacts after both, whatever splits them", async () => {
+  const name = "terminal strip, then control strip, then redaction";
+  const seen = { colored: 0, hidden: 0 };
+  await checkProperty({
+    name,
+    generate: (random) => ({
+      secret: secretOf(random),
+      color: random.pick(["\u001b[31m", "\u001b[0m", "\u001b[1;32m"]),
+      invisible: random.pick(["\u200b", "\u0000", "\u202e", "\u0007", "\u200d"]),
+      cut: random.integer(5, 12),
+      word: random.pick(["fail", "error", "boom"]),
+    }),
+    property: ({ secret, color, invisible, cut, word }) => {
+      const hidden = `${secret.slice(0, cut)}${invisible}${secret.slice(cut)}`;
+      const entry = onlyEntry(
+        collect(summaryRow(`${color}${word}${color}`, `${color}${hidden}`, "")),
+      );
+      // A terminal sequence leaves no residue ("[31m") because it goes before the control strip.
+      expect(entry.title).toBe(word);
+      seen.colored += 1;
+      // A credential split by an invisible character is whole again before redaction runs.
+      expect(entry.text).toBe("[REDACTED]");
+      seen.hidden += 1;
+    },
+  });
+  const { runs } = propertySettings({ name });
+  expect(seen.colored).toBe(runs);
+  expect(seen.hidden).toBe(runs);
+});

@@ -26,6 +26,7 @@ import { GIT_SYNC_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/g
 import {
   classifyGitRemoteFailure,
   GIT_BASE_ARGS,
+  type GitProcessOptions,
   type GitRemoteFailureReason,
 } from "@oscharko-dev/keiko-git";
 import {
@@ -46,6 +47,8 @@ import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import {
+  configuredSyncRemote,
+  connectedSyncDestination,
   runGitHubNativeSync,
   type GitHubNativeSyncDeps,
   type GitHubSyncTransportResult,
@@ -300,18 +303,49 @@ export async function buildSyncPreview(
   return previewFor(operation, complete, remote, hasRequestedRemote(remoteNames, remote));
 }
 
-/**
- * The remote a `git fetch` given none reads from when the branch has no upstream, as Git chooses it:
- * the only remote there is, else `origin`. Names only, read locally and config-isolated.
- */
-export async function defaultFetchRemote(
+function localSyncRead(
   repoRoot: string,
+  seams: GitDeliverySyncSeams,
+): { readonly options: GitProcessOptions; readonly read: GitProcessRunner } {
+  const normalized = normalizeSeams(seams);
+  return {
+    read: normalized.readRunner,
+    options: {
+      cwd: repoRoot,
+      maxBytes: normalized.maxBytes,
+      timeoutMs: normalized.timeoutMs,
+      abortSignal: seams.abortSignal,
+      githubCredentialWebUrls: syncGitHubWebUrls(seams),
+    },
+  };
+}
+
+/**
+ * The remote a fetch or pull given none reads from, as the sync's own transport resolves it: the
+ * branch's configured remote, else the only remote, else `origin`. Read locally, config-isolated.
+ */
+export function syncRemote(
+  repoRoot: string,
+  branch: string | undefined,
   seams: GitDeliverySyncSeams = {},
-): Promise<string> {
-  const result = await runGit(repoRoot, normalizeSeams(seams), ["remote"]);
-  const names = result.exitCode === 0 ? parseRemoteNames(result.stdout) : [];
-  const [only] = names;
-  return names.length === 1 && only !== undefined ? only : "origin";
+): Promise<string | undefined> {
+  return configuredSyncRemote(branch, localSyncRead(repoRoot, seams));
+}
+
+/**
+ * The address the connected GitHub transport fetches this sync from, selected as the run selects
+ * it; `undefined` when Git carries the sync and Git's own reading of the remote applies.
+ */
+export function connectedSyncAddress(
+  repoRoot: string,
+  preview: GitSyncPreview,
+  seams: GitDeliverySyncSeams = {},
+): Promise<string | undefined> {
+  if (seams.githubNativeSync === undefined) return Promise.resolve(undefined);
+  return connectedSyncDestination(seams.githubNativeSync, {
+    ...localSyncRead(repoRoot, seams),
+    preview,
+  });
 }
 
 // --- execute ---------------------------------------------------------------

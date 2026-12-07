@@ -216,14 +216,18 @@ only on Windows; elsewhere Git reads `c:/x` as the ssh host `c`, and so does the
 pushes (the push preparation's read of the remote's push URLs, whose result is pinned for the
 transport), so a remote re-pointed while the card is open, or before dispatch, is never pushed to;
 the publish gateway records it as the closed rejection `destination-changed`, and Chat reports it
-as `changed-since-review`. A fetch or pull card names where it reads from the same way: the one
-address Git fetches from (the remote's first URL, read in the fetch's own config scope: the
-user's URL rewrites apply, the system scope is off as it is for the fetch), with the same
-`destination-too-long` and `destination-ambiguous` refusals. A fetch reads from the branch's
-upstream remote, else the only remote, else `origin`, and names that remote to Git, so the run
-reads from the remote the card showed; a fetch that cannot tell (several remotes, none of them
-`origin`) is refused as `no-remote`. The approved run reads the address again right before the
-network and refuses with `changed-since-review`, fetching nothing, when the remote was re-pointed
+as `changed-since-review`. A fetch or pull card names where it reads from the same way, as the
+transport the run selects reaches it: for a remote of a connected GitHub repository, the
+repository address its Pod binds, which the native fetch contacts and no user URL rewrite reaches;
+otherwise the one address Git fetches from (the remote's first URL, read in the fetch's own config
+scope: the user's URL rewrites apply, the system scope is off as it is for the fetch). Both share
+the `destination-too-long` and `destination-ambiguous` refusals. A fetch or pull given no remote
+reads from the branch's configured remote (`branch.<name>.remote`), else the only remote, else
+`origin`, never the prefix of the remote-tracking ref, which a fetch refspec may map anywhere; a
+fetch names that remote to Git, so the run reads from the remote the card showed, and a fetch that
+cannot tell (several remotes, none of them `origin`) is refused as `no-remote`. The approved run
+resolves the remote and its address again right before the network and refuses with
+`changed-since-review`, fetching nothing, when the remote or the branch's remote was re-pointed
 while the card was open. A branch creation whose switch then fails reports
 `branch-created-switch-failed`, so the model and the person know the branch exists. A write that
 cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a

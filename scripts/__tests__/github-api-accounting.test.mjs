@@ -8,6 +8,11 @@ import {
   gradeOperation,
   validateRules,
 } from "../testing/github-chat-lab/openapi-grades.mjs";
+import {
+  checkAccounting,
+  checkTrackedManifest,
+  readTrackedAccounting,
+} from "../testing/github-chat-lab/openapi-inventory.mjs";
 
 const COVERAGE = new URL("../../docs/local-knowledge/github-api-coverage/", import.meta.url);
 const read = (name) => JSON.parse(readFileSync(new URL(name, COVERAGE), "utf8"));
@@ -69,6 +74,42 @@ describe("GitHub API accounting grades", () => {
     expect(ledgerOnDisk.inventorySha256).toBe(manifest.inventorySha256);
     expect(() => validateRules(rules, manifest)).not.toThrow();
   });
+
+  it("matches the tracked ledger and README totals to the production routes", async () => {
+    const tracked = await checkTrackedManifest();
+    await expect(checkAccounting(tracked)).resolves.toMatchObject({
+      counts: ledgerOnDisk.counts,
+    });
+  });
+
+  // The same four routes checkFailures.test.ts pins to what a full analysis reads.
+  it("names github.check-failures on every route its analysis reads", () => {
+    const analysis = [
+      "GET /repos/{owner}/{repo}/actions/jobs/{job_id}",
+      "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
+      "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
+      "GET /repos/{owner}/{repo}/pulls/{pull_number}",
+    ];
+    for (const identity of analysis)
+      for (const entry of Object.values(ledgerOnDisk.operations[identity]))
+        expect(entry).toMatch(/^executable\|keiko:(?:[a-z.-]+\+)*github\.check-failures(?:\+|$)/u);
+  });
+
+  it("rejects a stale tracked ledger count and stale README totals", async () => {
+    const tracked = await checkTrackedManifest();
+    const recorded = await readTrackedAccounting();
+    const stale = structuredClone(ledgerOnDisk);
+    stale.counts["api.github.com"].executable -= 1;
+    stale.counts["api.github.com"].deferred += 1;
+    await expect(
+      checkAccounting(tracked, { ...recorded, ledgerText: JSON.stringify(stale) }),
+    ).rejects.toThrow("ledger-drift");
+    const readme = recorded.readme.replace(/(\| api\.github\.com \|\s+)\d+/u, "$135");
+    expect(readme).not.toBe(recorded.readme);
+    await expect(checkAccounting(tracked, { ...recorded, readme })).rejects.toThrow(
+      "readme-accounting",
+    );
+  });
 });
 
 describe("GitHub API accounting fails closed", () => {
@@ -109,6 +150,26 @@ describe("GitHub API accounting fails closed", () => {
         ledger.operations[WRITE]["api.github.com"] = "deferred|family:issues";
       }),
     ).toThrow("route-grade");
+  });
+
+  it("rejects path rules without a selector, with unknown families or malformed selectors", () => {
+    const withRule = (change) => {
+      const copy = structuredClone(rules);
+      change(copy.pathRules[0]);
+      return () => validateRules(copy, manifest);
+    };
+    expect(withRule(() => undefined)).not.toThrow();
+    expect(withRule((rule) => (rule.families = ["app"]))).toThrow("path-rule-families");
+    expect(withRule((rule) => (rule.families = []))).toThrow("path-rule-families");
+    expect(withRule((rule) => (rule.families = ["apps"]))).not.toThrow();
+    expect(
+      withRule((rule) => {
+        delete rule.prefixes;
+      }),
+    ).toThrow("path-rule-selector");
+    expect(withRule((rule) => (rule.prefixes = []))).toThrow("path-rule-selector");
+    expect(withRule((rule) => (rule.prefixes = "/app"))).toThrow("path-rule-selector");
+    expect(withRule((rule) => (rule.segments = [1]))).toThrow("path-rule-selector");
   });
 
   it("rejects a family without a rule, an invalid rule grade and ledger drift", () => {

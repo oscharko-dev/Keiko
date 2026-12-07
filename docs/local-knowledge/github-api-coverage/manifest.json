@@ -325,7 +325,10 @@
               "items": {}
             }
           },
-          "emitted": { "properties": ["draft"], "always": ["draft"] }
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["body", "draft", "name", "prerelease", "tag_name"]
+          }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -866,7 +869,10 @@
               "items": {}
             }
           },
-          "emitted": { "properties": ["draft"], "always": ["draft"] }
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["body", "draft", "name", "prerelease", "tag_name"]
+          }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -1391,7 +1397,10 @@
               "items": {}
             }
           },
-          "emitted": { "properties": ["draft"], "always": ["draft"] }
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["body", "draft", "name", "prerelease", "tag_name"]
+          }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -1914,7 +1923,10 @@
               "items": {}
             }
           },
-          "emitted": { "properties": ["draft"], "always": ["draft"] }
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["body", "draft", "name", "prerelease", "tag_name"]
+          }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -2437,7 +2449,10 @@
               "items": {}
             }
           },
-          "emitted": { "properties": ["draft"], "always": ["draft"] }
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["body", "draft", "name", "prerelease", "tag_name"]
+          }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -2960,7 +2975,10 @@
               "items": {}
             }
           },
-          "emitted": { "properties": ["draft"], "always": ["draft"] }
+          "emitted": {
+            "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
+            "always": ["body", "draft", "name", "prerelease", "tag_name"]
+          }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [

@@ -27,7 +27,8 @@ import {
 } from "./branchDeletion.js";
 import { previewGitHubRelease, type GitHubReleasePin } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
-import { verifiedMutation, repositoryRead } from "./everydayReadback.js";
+import { verifiedMutation } from "./everydayReadback.js";
+import { repositoryRead } from "./requests.js";
 
 export type { GitHubMutationTool } from "./everydayWire.js";
 
@@ -127,27 +128,32 @@ export async function executeGitHubMutation(
     ports.requireThreadReply === true,
   );
   if ("outcome" in request) return request;
-  if (everydayWriteWire(request) === undefined) return refused("invalid-arguments");
+  const pinned = pinnedRelease(request, ports.approvedRelease);
+  if (everydayWriteWire(pinned) === undefined) return refused(unencodable(tool, ports));
   const stale = await approvedTargetRefusal(tool, args, binding, ports, read);
   if (stale !== undefined) return stale;
   if (!ports.current()) return refused("approval-stale");
-  return dispatch(
-    pinnedRelease(request, ports.approvedRelease),
-    binding,
-    repository,
-    ports.write,
-    read,
-  );
+  return dispatch(pinned, binding, repository, ports.write, read);
 }
 
-/** A publication creates a new tag at the commit the person approved, not at the target's head. */
+/** A publication is encoded only with its approval: without one it was never confirmed. */
+function unencodable(tool: GitHubMutationTool, ports: Ports): Refusal["reason"] {
+  return tool === "github.publish-release" && ports.approvedRelease === undefined
+    ? "confirmation-required"
+    : "invalid-arguments";
+}
+
+/**
+ * A publication carries what the person approved: the write sets that content and creates a new
+ * tag at the approved commit, and the readback requires both, for a new and an existing tag.
+ */
 function pinnedRelease(
   request: GitHubEverydayWrite,
   approved: GitHubReleasePin | undefined,
 ): GitHubEverydayWrite {
-  if (request.tool !== "github.publish-release" || approved === undefined || approved.tagExists)
-    return request;
-  return { ...request, releaseCommit: approved.commit };
+  if (request.tool !== "github.publish-release" || approved === undefined) return request;
+  const { tag, title, body, prerelease, commit, tagExists } = approved;
+  return { ...request, approvedRelease: { tag, title, body, prerelease, commit, tagExists } };
 }
 
 /** A change the person approved against a read target dispatches only if that target is unchanged. */

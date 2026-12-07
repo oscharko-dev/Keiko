@@ -15,6 +15,7 @@ const repository = { id: 17, owner: "fixture", name: "sample" };
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 const PULL = { number: 7, head: { sha: HEAD }, base: { sha: BASE } };
+const CONNECTION_VALUE = "lab-connection-value-0417";
 
 function ok(body: unknown, more = false): GitHubHttpReadResult {
   return { kind: "response", status: 200, headers: new Headers(), body, more };
@@ -94,7 +95,32 @@ function pagesRead(paths: readonly string[], route: string): number {
   return paths.filter((path) => path.endsWith(route)).length;
 }
 
+// The REST accounting grades exactly these routes for github.check-failures (SECONDARY_READS in
+// scripts/testing/github-chat-lab/openapi-inventory.mjs): a new read changes both lists (#4617).
+const DOCUMENTED_ROUTES = [
+  "GET /repos/{owner}/{repo}/actions/jobs/{job_id}",
+  "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
+  "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
+  "GET /repos/{owner}/{repo}/pulls/{pull_number}",
+];
+
+function documentedRoute(path: string): string {
+  return path
+    .replace(/^\/repositories\/\d+/u, "GET /repos/{owner}/{repo}")
+    .replace(/\/pulls\/\d+$/u, "/pulls/{pull_number}")
+    .replace(/\/commits\/[0-9a-f]{40}\//u, "/commits/{ref}/")
+    .replace(/\/check-runs\/\d+\//u, "/check-runs/{check_run_id}/")
+    .replace(/\/actions\/jobs\/\d+$/u, "/actions/jobs/{job_id}");
+}
+
 describe("check failure analysis", () => {
+  it("reads only the documented routes the REST accounting grades for it", async () => {
+    const { read, paths } = reader(BASE_ROUTES);
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect([...new Set(paths.map(documentedRoute))].sort()).toEqual(DOCUMENTED_ROUTES);
+  });
+
   it("reads failed check runs from a following page and keeps them in id order", async () => {
     const other = { ...FAILED, id: 305, app: { slug: "other" }, output: { summary: "lint" } };
     const { read, paths } = reader({
@@ -294,6 +320,58 @@ describe("check failure result for Chat", () => {
       limits,
     );
     expect(result).toMatchObject({ isError: true, data: { reason: "credential-reflected" } });
+  });
+
+  it("refuses a context whose hidden comment splits the connection credential", async () => {
+    const found = await failures();
+    const entries = found.context.entries.map((entry) =>
+      entry.kind === "annotation"
+        ? { ...entry, text: "lab-connection<!-- x -->-value-0417" }
+        : entry,
+    );
+    const result = checkFailuresResult(
+      {
+        ...found,
+        context: { ...found.context, entries },
+        confidential: (text) => text.includes(CONNECTION_VALUE),
+      },
+      limits,
+    );
+    expect(result).toMatchObject({ isError: true, data: { reason: "credential-reflected" } });
+  });
+});
+
+describe("the connection credential in check output", () => {
+  /** Every reply carries the transport's test for its own credential, as the real transport does. */
+  function guarded(routes: Routes): Routes {
+    const exposesCredential = (text: string): boolean => text.includes(CONNECTION_VALUE);
+    return Object.fromEntries(
+      Object.entries(routes).map(([path, route]) => [
+        path,
+        (request: GitHubRestReadRequest): GitHubHttpReadResult => {
+          const reply = typeof route === "function" ? route(request) : route;
+          return reply.kind === "response" ? { ...reply, exposesCredential } : reply;
+        },
+      ]),
+    );
+  }
+
+  it.each([
+    ["split by a hidden comment", "Leaked lab-connection<!-- x -->-value-0417 here"],
+    ["cut by the text bound", "x".repeat(2_040) + CONNECTION_VALUE],
+  ])("refuses the read when check output spells it %s", async (_name, summary) => {
+    const run = { ...FAILED, output: { ...FAILED.output, summary } };
+    const { read } = reader(
+      guarded({ ...BASE_ROUTES, [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [run] }) }),
+    );
+    await expect(readGitHubCheckFailures(read, repository, 7)).resolves.toEqual({
+      reason: "credential-reflected",
+    });
+  });
+
+  it("keeps ordinary check output readable under the same test", async () => {
+    const result = await readGitHubCheckFailures(reader(guarded(BASE_ROUTES)).read, repository, 7);
+    expect(result).not.toHaveProperty("reason");
   });
 });
 

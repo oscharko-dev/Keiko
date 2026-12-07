@@ -52,7 +52,42 @@ const STATES = new Map<string, WidgetMessageKey>([
   ["changes_requested", "githubResults.changesRequested"],
   ["commented", "githubResults.commented"],
   ["dismissed", "githubResults.dismissed"],
+  ["prerelease", "githubResults.prerelease"],
+  ["published", "githubResults.published"],
 ]);
+
+type Translate = ReturnType<typeof useOptionalWidgetTranslate>;
+
+/** A release names its tag and ID, and a draft says when it is to be a pre-release. */
+function releaseFacts(item: GitHubResultRecord, t: Translate): string[] {
+  const tag = gitHubResultText(item.releaseTag);
+  const id = gitHubResultText(item.releaseId);
+  return [
+    ...(tag === undefined ? [] : [t("githubResults.releaseTag", { value: tag })]),
+    ...(id === undefined ? [] : [t("githubResults.releaseId", { value: id })]),
+    ...(item.draft === true && item.prerelease === true ? [t("githubResults.prerelease")] : []),
+  ];
+}
+
+function auditVerdict(item: GitHubResultRecord, t: Translate): string {
+  const template = gitHubResultText(item.auditTemplate) ?? "";
+  if (item.auditStatus === "follows") return t("githubResults.auditFollows", { template });
+  if (item.auditStatus !== "lacks") return t("githubResults.auditNone");
+  const sections = Array.isArray(item.auditLacking) ? item.auditLacking.join(", ") : "";
+  return t("githubResults.auditLacks", { template, sections });
+}
+
+/** The audit's verdict for one pull request and how many of its reviews were audited. */
+function AuditVerdict({ item }: { readonly item: GitHubResultRecord }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (typeof item.auditStatus !== "string") return null;
+  const reviews = gitHubResultCount(item.reviewsConsidered);
+  const parts = [
+    auditVerdict(item, t),
+    ...(reviews === undefined ? [] : [t("githubResults.auditReviews", { count: reviews })]),
+  ];
+  return <p>{parts.join(" · ")}</p>;
+}
 
 function stateLabel(item: GitHubResultRecord): WidgetMessageKey | undefined {
   if (item.merged === true) return "githubResults.merged";
@@ -107,9 +142,12 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     const count = gitHubResultCount(item[field]);
     return count === undefined ? [] : [t(key, { count })];
   });
-  const facts = [state === undefined ? undefined : t(state), author, ...metadata].filter(
-    (part) => part !== undefined,
-  );
+  const facts = [
+    state === undefined ? undefined : t(state),
+    author,
+    ...releaseFacts(item, t),
+    ...metadata,
+  ].filter((part) => part !== undefined);
   return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
 }
 
@@ -214,6 +252,7 @@ function ResultItem({
     <li className={githubStyles.cmpEntry}>
       <ItemHeading item={item} repository={repository} issue={issue} />
       <ItemFacts item={item} />
+      <AuditVerdict item={item} />
       <IssueFields item={item} />
       {body === undefined ? null : <AuthoredBody body={body} />}
       {patch === undefined ? null : (

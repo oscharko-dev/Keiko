@@ -1,7 +1,7 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { projectGitHubAuthoredText } from "./authoredText.js";
-import type { GitHubCheckFailures } from "./checkFailures.js";
+import { spellsGitHubCredential, type GitHubCheckFailures } from "./checkFailures.js";
 import { fitGitHubResult } from "./resultFit.js";
 import { githubReadRefusal } from "./refusals.js";
 
@@ -49,7 +49,9 @@ export function checkFailuresResult(
 ): ManagedMcpToolResult {
   const { context } = failures;
   const spelled = context.entries.some((entry) =>
-    [entry.title, entry.text, entry.path ?? ""].some(failures.confidential),
+    [entry.title, entry.text, entry.path ?? ""].some((text) =>
+      spellsGitHubCredential(failures.confidential, text),
+    ),
   );
   if (spelled) return githubReadRefusal("credential-reflected");
   const budget: TextBudget = { remaining: limits.maxTextBytes, hidden: 0, trimmed: false };

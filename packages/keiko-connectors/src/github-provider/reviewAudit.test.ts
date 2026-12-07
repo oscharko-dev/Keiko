@@ -464,6 +464,63 @@ describe("review audit read operation", () => {
     });
   });
 
+  it("keeps the readable reviews of a page that holds a row that is not a review", async () => {
+    const { tool } = fixture({
+      pulls: 1,
+      reviews: () => reply([null, 7, { id: 3, state: "COMMENTED", body: FULL }]),
+    });
+    const result = await tool.execute({}, context);
+    expect(result.data).toMatchObject({
+      truncated: true,
+      pulls: [{ status: "follows", reviewsConsidered: 1, truncated: true }],
+    });
+  });
+
+  it("reads a review without text as unread and an empty text as a review", async () => {
+    const { tool } = fixture({
+      pulls: 1,
+      reviews: () =>
+        reply([
+          { id: 1, state: "APPROVED", body: null },
+          { id: 2, state: "APPROVED", body: "" },
+        ]),
+    });
+    const result = await tool.execute({}, context);
+    expect(result.data).toMatchObject({
+      truncated: true,
+      pulls: [{ reviewsConsidered: 1, truncated: true, reviews: [{ id: 2, state: "APPROVED" }] }],
+    });
+  });
+
+  it("records an audit its caller cancelled as aborted and a failure as internal", async () => {
+    const controller = new AbortController();
+    const cancelled = fixture({
+      pulls: 1,
+      reviews: () => {
+        controller.abort();
+        throw new DOMException("The read was cancelled.", "AbortError");
+      },
+    });
+    await expect(
+      cancelled.tool.execute({}, { ...context, signal: controller.signal }),
+    ).rejects.toThrow("cancelled");
+    expect(cancelled.observe).toHaveBeenCalledExactlyOnceWith(
+      "audit-correlation",
+      expect.objectContaining({ outcome: "refused", reason: "aborted" }),
+    );
+    const failing = fixture({
+      pulls: 1,
+      reviews: () => {
+        throw new TypeError("Defect in the reader.");
+      },
+    });
+    await expect(failing.tool.execute({}, context)).rejects.toThrow("Defect");
+    expect(failing.observe).toHaveBeenCalledExactlyOnceWith(
+      "audit-correlation",
+      expect.objectContaining({ outcome: "refused", reason: "internal" }),
+    );
+  });
+
   it("keeps every verdict within the result bound when section names alone would pass it", async () => {
     const headings = Array.from(
       { length: GITHUB_REVIEW_AUDIT_LACKING_MAX + 1 },

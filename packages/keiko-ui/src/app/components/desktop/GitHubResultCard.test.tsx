@@ -1056,6 +1056,89 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(card.getByText("No results.")).toBeVisible();
   });
 
+  it("shows a review audit's verdict for each pull request instead of no results", () => {
+    const pull = { reviewsOmitted: 0, truncated: false, reviews: [] };
+    const template = { name: "Change Review", version: 1 };
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        page: 1,
+        totals: {
+          pulls: 3,
+          follows: 1,
+          lacks: 1,
+          none: 1,
+          reviewsConsidered: 4,
+          reviewsOmitted: 0,
+        },
+        pullsOmitted: 0,
+        truncated: false,
+        templateCount: 1,
+        untrusted: true,
+        detailOmitted: false,
+        pulls: [
+          { ...pull, number: 11, reviewsConsidered: 2, status: "follows", template, lacking: [] },
+          {
+            ...pull,
+            number: 12,
+            reviewsConsidered: 1,
+            status: "lacks",
+            template,
+            lacking: ["Risks", "Decision"],
+          },
+          { ...pull, number: 13, reviewsConsidered: 1, status: "none" },
+        ],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Review audit" }));
+    expect(card.queryByText("No results.")).toBeNull();
+    expect(card.getByText("Follows Change Review v1 · Reviews audited: 2")).toBeVisible();
+    expect(
+      card.getByText("Follows Change Review v1 but lacks: Risks, Decision · Reviews audited: 1"),
+    ).toBeVisible();
+    expect(card.getByText("Follows no review template · Reviews audited: 1")).toBeVisible();
+    expect(card.getByText("#12")).toBeVisible();
+  });
+
+  it("names a release's tag, its ID and whether a draft is to be a pre-release", () => {
+    const release = { commit: "main", untrusted: true };
+    renderTranscript(
+      readExchange({
+        operation: "github.releases",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        truncated: false,
+        nativeRefused: false,
+        hiddenContentCount: 0,
+        items: [
+          {
+            ...release,
+            title: "Release 1.2.0",
+            name: "v1.2.0",
+            id: "501",
+            draft: true,
+            prerelease: true,
+            state: "draft",
+          },
+          {
+            ...release,
+            title: "Release 1.1.0",
+            name: "v1.1.0",
+            id: "400",
+            draft: false,
+            prerelease: false,
+            state: "published",
+          },
+        ],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "GitHub releases" }));
+    expect(card.getByText("Draft · Tag v1.2.0 · Release ID 501 · Pre-release")).toBeVisible();
+    expect(card.getByText("Published · Tag v1.1.0 · Release ID 400")).toBeVisible();
+  });
+
   it("withholds unverified link shapes and identifies a partial list", () => {
     renderTranscript(
       readExchange({

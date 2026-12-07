@@ -40,9 +40,20 @@ async function templateTexts(ctx, commit) {
   return texts;
 }
 
+// The product reads up to three pages of 100 reviews, oldest first, and audits the newest 20 of
+// what it read; the oracle reads the same pages in order so the omitted counts agree.
+const REVIEW_PAGES_MAX = 3;
+
 async function pullWithReviews(ctx, number) {
-  const rows = await ctx.native(`/pulls/${String(number)}/reviews?per_page=${REVIEWS_PAGE}&page=1`);
-  requireLab(Array.isArray(rows), "review-list-failed");
+  const rows = [];
+  for (let page = 1; page <= REVIEW_PAGES_MAX; page += 1) {
+    const batch = await ctx.native(
+      `/pulls/${String(number)}/reviews?per_page=${REVIEWS_PAGE}&page=${String(page)}`,
+    );
+    requireLab(Array.isArray(batch), "review-list-failed");
+    rows.push(...batch);
+    if (batch.length < REVIEWS_PAGE) break;
+  }
   return {
     number,
     reviews: rows.map((row) => ({

@@ -2,10 +2,11 @@ import { join } from "node:path";
 import { privateJson } from "../jira-chat-lab/private-json.mjs";
 import { BROWSER_MODEL_ID } from "./browser-model-fixture.mjs";
 import { withGitHubLabBrowser } from "./everyday-browser-context.mjs";
+import { expectGitHub, labApi } from "./lab-api.mjs";
 import { labSourceFailure, runLabCommand } from "./lab-cli.mjs";
 import { checkedLabEvidence, labModelEvidence } from "./lab-evidence.mjs";
 import { withLabLock } from "./lab-lock.mjs";
-import { labSessionSecrets, loadLabSession, requireLab } from "./lab-session.mjs";
+import { labFailure, labSessionSecrets, loadLabSession, requireLab } from "./lab-session.mjs";
 import { preflight } from "./preflight.mjs";
 import { withResourceGuard } from "./resources.mjs";
 import { checkFailureWalk, reviewAuditWalk } from "./release3-ci-walk.mjs";
@@ -47,14 +48,48 @@ async function walk(ctx, group) {
   if (wants("audit")) await reviewAuditWalk(ctx);
 }
 
-/** Cleanup runs even when a step failed, and a leftover prefixed release fails the receipt. */
+const CLEANUP_BUDGET_MS = 5 * 60 * 1000;
+
+/**
+ * Cleanup reads and deletes with its own client. It does not inherit the journey signal, which is
+ * already aborted when the resource guard ended the walk, and it is bounded by its own budget.
+ */
+function cleanupContext(ctx) {
+  const api = labApi(ctx.session.reviewerToken, {
+    signal: globalThis.AbortSignal.timeout(CLEANUP_BUDGET_MS),
+  });
+  const native = async (suffix, options, status = 200) =>
+    expectGitHub(await api(ctx.root + suffix, options), status, "native-readback-failed");
+  return { ...ctx, api, native };
+}
+
+async function cleanedUp(ctx) {
+  const { releases } = await cleanupReleases(cleanupContext(ctx));
+  requireLab(releases === 0, "release-cleanup-incomplete");
+}
+
+/**
+ * Cleanup runs even when a step failed, and a leftover prefixed release fails the receipt. The
+ * walk's own failure is never replaced by a cleanup failure: that one is reported separately, as a
+ * closed reason, and a cleanup failure alone still fails the run.
+ */
 async function walkAndClean(ctx, group) {
+  let walked;
   try {
     await walk(ctx, group);
-  } finally {
-    const { releases } = await cleanupReleases(ctx);
-    requireLab(releases === 0, "release-cleanup-incomplete");
+  } catch (error) {
+    walked = { error };
   }
+  try {
+    await cleanedUp(ctx);
+  } catch (error) {
+    if (walked === undefined) throw error;
+    process.stderr.write(
+      JSON.stringify({ fixture: "release-cleanup", state: "failed", reason: labFailure(error) }) +
+        "\n",
+    );
+  }
+  if (walked !== undefined) throw walked.error;
 }
 
 async function main([directory, configPath, group = "all", ...rest]) {

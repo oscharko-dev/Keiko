@@ -5,11 +5,13 @@ import {
   type GitHubEverydayWriteInput,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
+  assertFrequencyFloor,
   checkProperty,
   LINEAR_RATIO_MAX,
   measureScaling,
   propertySettings,
   scalingRatio,
+  unicodeString,
 } from "../../../../tests/support/property-testing.js";
 import { requestedMerge } from "./chatEverydayWrites.js";
 import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
@@ -372,4 +374,100 @@ it("keeps repository names, pull links and issue numbers in the comment body out
   const defaultTarget = writeTargetFor(`Comment on issue #7: Review it in other/second.`, pod);
   expect(defaultTarget(input)).toBe(false);
   expect(defaultTarget({ ...input, repository: repositories[0] })).toBe(true);
+});
+
+interface ReleaseRequest {
+  readonly tag: string;
+  readonly title: string | undefined;
+  readonly body: string | undefined;
+  readonly german: boolean;
+  readonly named: boolean;
+}
+function releaseCommand({ tag, title, body, german, named }: ReleaseRequest): string {
+  const prefix = german
+    ? "Erstelle einen Release-Entwurf für Tag "
+    : "Create a draft release for tag ";
+  const titled = title === undefined ? "" : ` titled ${JSON.stringify(title)}`;
+  const text =
+    title === undefined || body === undefined
+      ? ""
+      : `${german ? " und text " : " with body "}${JSON.stringify(body)}`;
+  return `${prefix}${tag}${titled}${text}${named ? " in other/second" : ""}`;
+}
+function releaseInput(
+  request: ReleaseRequest,
+  repository: GitHubEverydayWriteInput["repository"],
+): GitHubEverydayWriteInput {
+  const fields = { tag: request.tag } as Record<string, string>;
+  if (request.title !== undefined) fields.title = request.title;
+  if (request.body !== undefined) fields.body = request.body;
+  return {
+    ...merge(1, "squash", repository),
+    operation: "github.create-release",
+    arguments: fields,
+  };
+}
+
+function refusedReleases(
+  request: ReleaseRequest,
+  input: GitHubEverydayWriteInput,
+): GitHubEverydayWriteInput[] {
+  const alter = (fields: Record<string, unknown>): GitHubEverydayWriteInput => ({
+    ...input,
+    arguments: { ...input.arguments, ...fields } as GitHubEverydayWriteInput["arguments"],
+  });
+  const refused = [
+    alter({ tag: `${request.tag}x` }),
+    alter({ title: `${request.title ?? ""}x` }),
+    alter({ body: `${request.body ?? ""}x` }),
+    alter({ draft: false }),
+    alter({ prerelease: true }),
+    // The same fields aimed at the other repository of the Pod.
+    { ...input, repository: request.named ? repositories[0] : repositories[1] },
+  ];
+  if (request.title !== undefined) {
+    const { title: _title, body: _body, ...bare } = input.arguments;
+    refused.push({ ...input, arguments: bare });
+  }
+  return refused;
+}
+
+it("matches a draft release only when its tag, title, body, repository and field set all agree", async () => {
+  const name = "release draft commands bind every field independently";
+  const seen = { tagOnly: 0, titled: 0, bodied: 0, named: 0, german: 0 };
+  await checkProperty<ReleaseRequest>({
+    name,
+    generate: (r) => {
+      const shape = r.pick(["tag", "title", "body"] as const);
+      return {
+        tag: `v${String(r.integer(0, 99))}.${String(r.integer(0, 99))}.${String(r.integer(0, 99))}${r.pick(["", "-rc.1", "+build"])}`,
+        title: shape === "tag" ? undefined : unicodeString(12)(r),
+        body: shape === "body" ? unicodeString(30)(r) : undefined,
+        german: r.chance(0.4),
+        named: r.chance(0.5),
+      };
+    },
+    property: (request) => {
+      const repository = request.named ? repositories[1] : repositories[0];
+      const command = releaseCommand(request);
+      const input = releaseInput(request, repository);
+      expect(exactGitHubWriteEffect(command, input), command).toBe(true);
+      expect(exactGitHubWriteEffect(`${command}.`, input)).toBe(true);
+      for (const wrong of refusedReleases(request, input))
+        expect(exactGitHubWriteEffect(command, wrong)).toBe(false);
+      seen[request.title === undefined ? "tagOnly" : "titled"] += 1;
+      seen.bodied += Number(request.body !== undefined);
+      seen.named += Number(request.named);
+      seen.german += Number(request.german);
+    },
+  });
+  const { runs } = propertySettings({ name });
+  for (const [what, count, share] of [
+    ["tag-only release", seen.tagOnly, 0.2],
+    ["titled release", seen.titled, 0.4],
+    ["release with a body", seen.bodied, 0.2],
+    ["release naming a repository", seen.named, 0.3],
+    ["German release", seen.german, 0.2],
+  ] as const)
+    assertFrequencyFloor({ what, count, runs, share, validatedRuns: 200 });
 });

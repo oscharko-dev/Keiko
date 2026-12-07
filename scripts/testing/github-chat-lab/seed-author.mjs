@@ -10,6 +10,8 @@ import {
 } from "./lab-api.mjs";
 import { COMMIT_SHA } from "./fixture-registry.mjs";
 import {
+  AUDIT_TEMPLATE,
+  AUDIT_TEMPLATE_PATH,
   BASE_REVIEW_TEMPLATE,
   CHECK_NAMES,
   FIXTURES,
@@ -121,6 +123,7 @@ export async function ensureAuthorWorkflow(api, repository) {
 
 export async function prepareDefaultBranch(api, repository) {
   await ensureExactContent(api, repository, REVIEW_TEMPLATE_PATH, BASE_REVIEW_TEMPLATE);
+  await ensureExactContent(api, repository, AUDIT_TEMPLATE_PATH, AUDIT_TEMPLATE);
   await ensureExactContent(
     api,
     repository,

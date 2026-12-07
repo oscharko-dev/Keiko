@@ -32,9 +32,11 @@ export const NONE_REASONS = Object.freeze([
   "no-reviews",
 ]);
 
+// The product's rule (markdown-section-reader.ts `substantive`): a placeholder or a line that is one
+// tag or comment and nothing else is not content.
 function isContent(line) {
-  const text = line.trim().toLowerCase();
-  return !PLACEHOLDERS.has(text) && !/^<!--.*-->$/u.test(text);
+  const text = line.trim();
+  return !PLACEHOLDERS.has(text.toLowerCase()) && !/^<[^<>]*>$/u.test(text);
 }
 
 function withoutTrailer(body) {

@@ -61,6 +61,10 @@ const READ_OPERATIONS = [
   },
 ];
 const OPERATIONS = [...READ_OPERATIONS, ...githubWriteOperations];
+/** The host ends `github.read` at its own deadline, so it waits as long as its slowest read may. */
+const READ_DEADLINE_MS = Math.max(
+  ...READ_OPERATIONS.map(({ declaration }) => declaration.descriptor.bounds.maxDurationMs),
+);
 const BASE_OPERATIONS = BASE.flatMap((name) =>
   githubPodReadOperations().filter(({ tool }) => tool === name),
 );
@@ -104,6 +108,7 @@ function declaration(
   description: string,
   inputSchema: CatalogJsonObject,
   resultSchema: CatalogJsonObject,
+  maxDurationMs = 30_000,
 ): ManagedMcpToolDeclaration {
   return {
     name,
@@ -122,7 +127,7 @@ function declaration(
         maxArgumentBytes: 4096,
         maxResultBytes: 65536,
         maxResultCount: 60,
-        maxDurationMs: 30000,
+        maxDurationMs,
       },
       idempotency: "server-key-required",
       cancellation: "before-effect",
@@ -187,6 +192,7 @@ const READ = declaration(
     },
     GITHUB_READ_RESULT.required,
   ),
+  READ_DEADLINE_MS,
 );
 
 export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {

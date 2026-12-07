@@ -16,6 +16,7 @@ import {
   type GitCiFailureTextPolicy,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { redact } from "@oscharko-dev/keiko-security/redaction";
+import { projectGitHubAuthoredText } from "./authoredText.js";
 import { githubPullSnapshot } from "./fileListSnapshot.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubRestReadRequest } from "./requests.js";
@@ -48,11 +49,31 @@ const DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
   "repository-unavailable",
 ]);
 
-/** Terminal sequences go first; credentials are redacted before any truncation can split one. */
-const TEXT_POLICY: GitCiFailureTextPolicy = {
-  stripTerminal: stripVTControlCharacters,
-  redact,
-};
+/**
+ * The connection's own credential in a text, as GitHub sent it or as Chat would show it once
+ * hidden comments and formatting are gone, which can join a credential split around them.
+ */
+export function spellsGitHubCredential(floor: (text: string) => boolean, value: string): boolean {
+  return (
+    floor(value) || floor(projectGitHubAuthoredText(value, undefined, Number.MAX_SAFE_INTEGER).text)
+  );
+}
+
+/**
+ * Terminal sequences go first. The complete value is then tested for the connection's own
+ * credential and redacted, before any truncation can split a credential and hide it from a test.
+ */
+function textPolicy(session: Session): GitCiFailureTextPolicy {
+  return {
+    stripTerminal: stripVTControlCharacters,
+    redact: (value): string => {
+      const floors = [...session.floors];
+      if (floors.some((floor) => spellsGitHubCredential(floor, value)))
+        session.credentialSeen = true;
+      return redact(value);
+    },
+  };
+}
 
 interface Session {
   readonly read: GitHubReviewRead;
@@ -63,6 +84,8 @@ interface Session {
   calls: number;
   bytes: number;
   jobDetailUnavailable: boolean;
+  /** A complete text spelled the connection's credential before any truncation. */
+  credentialSeen: boolean;
 }
 interface Page {
   readonly body: unknown;
@@ -209,7 +232,7 @@ async function annotationPages(
     appendGitCiAnnotation(
       annotationRow(row),
       { kind: "check-run", id: run.id },
-      TEXT_POLICY,
+      textPolicy(session),
       session.collection,
     );
   if (!result.more) return undefined;
@@ -255,7 +278,12 @@ async function readJob(
     return undefined;
   }
   session.sources.add(key);
-  appendGitCiJob(job, { kind: "workflow-run", id: job.run_id }, TEXT_POLICY, session.collection);
+  appendGitCiJob(
+    job,
+    { kind: "workflow-run", id: job.run_id },
+    textPolicy(session),
+    session.collection,
+  );
   return undefined;
 }
 
@@ -274,7 +302,7 @@ async function readRun(
   appendGitCiCheckSummary(
     { title: output?.title, summary: output?.summary, text: output?.text },
     { kind: "check-run", id: run.id },
-    TEXT_POLICY,
+    textPolicy(session),
     session.collection,
   );
   const annotations = await readAnnotations(session, run);
@@ -345,6 +373,7 @@ async function observe(
   if ("reason" in collected) return collected;
   const moved = await unchangedSince(session, number, first);
   if (moved !== undefined) return moved;
+  if (session.credentialSeen) return { reason: "credential-reflected" };
   const context = boundGitCiFailureContext(
     {
       repository: `${session.repository.owner}/${session.repository.name}`,
@@ -386,6 +415,7 @@ export async function readGitHubCheckFailures(
     calls: 0,
     bytes: 0,
     jobDetailUnavailable: false,
+    credentialSeen: false,
   };
   try {
     return await observe(session, number);

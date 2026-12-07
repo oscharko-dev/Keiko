@@ -77,8 +77,9 @@ import {
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
   buildSyncPreview,
-  defaultFetchRemote,
+  connectedSyncAddress,
   runSyncExecute,
+  syncRemote,
   type GitDeliverySyncSeams,
 } from "./syncExecution.js";
 
@@ -566,15 +567,14 @@ const SYNC_COMPLETED = new Set(["succeeded", "up-to-date"]);
 function syncPreview(
   operation: "git.fetch" | "git.pull",
   before: GitSyncPreview,
-  remote: string | undefined,
+  remoteAlias: string,
 ): Omit<ChatGitWriteApprovalPreview, "effectDigest"> {
-  const shown = remote ?? before.upstream?.remote ?? before.remote;
   const branch = operation === "git.pull" ? before.branch : undefined;
   return {
     operation,
     ...NO_PATHS,
     ...(branch === undefined ? {} : { branch }),
-    ...(shown === undefined ? {} : { remote: shown }),
+    remote: remoteAlias,
   };
 }
 
@@ -587,13 +587,23 @@ interface SyncRun {
   readonly destination: { readonly remoteAlias: string; readonly urls: readonly string[] };
 }
 
-/** The address a fetch or pull from the reviewed remote reaches is still the one the card showed. */
+/**
+ * The remote a fetch or pull reads from, and the address its transport reaches, are still the ones
+ * the card showed: a pull given no remote follows the branch's configured remote, which the person
+ * could re-point while the card was open.
+ */
 async function sameFetchDestination(
   context: ChatGitWriteContext,
-  { remoteAlias, urls }: SyncRun["destination"],
+  { remote, seams, destination }: SyncRun,
+  now: GitSyncPreview,
 ): Promise<boolean> {
-  const now = await readFetchDestinations(context, remoteAlias);
-  return Array.isArray(now) && now.length === urls.length && now.every((url, i) => url === urls[i]);
+  const alias = remote ?? (await syncRemote(context.workspace.root, now.branch, seams));
+  if (alias !== destination.remoteAlias) return false;
+  const urls = await fetchDestinations(context, alias, now, seams);
+  const { urls: shown } = destination;
+  return (
+    Array.isArray(urls) && urls.length === shown.length && urls.every((url, i) => url === shown[i])
+  );
 }
 
 /** The branch, remote and upstream the card showed are still the ones the sync would use. */
@@ -608,16 +618,17 @@ function sameSyncTarget(reviewed: GitSyncPreview, now: GitSyncPreview): boolean 
 
 async function runSync(
   context: ChatGitWriteContext,
-  { kind, remote, reviewed, seams, destination }: SyncRun,
+  sync: SyncRun,
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
+  const { kind, remote, reviewed, seams } = sync;
   const root = context.workspace.root;
   // The preview is read again after the decision, as the sync route reads it right before it runs.
   const before = await buildSyncPreview(kind, root, remote, seams);
   if (!before.executable)
     return { outcome: "blocked", reason: before.blockReason ?? "unavailable" };
   // A remote re-pointed while the card was open is refused before the network, never fetched from.
-  if (!sameSyncTarget(reviewed, before) || !(await sameFetchDestination(context, destination)))
+  if (!sameSyncTarget(reviewed, before) || !(await sameFetchDestination(context, sync, before)))
     return { outcome: "blocked", reason: "changed-since-review" };
   const result = await runSyncExecute(
     kind,
@@ -648,8 +659,8 @@ interface SyncTarget {
 }
 
 /**
- * Git fetches from the branch's upstream remote, else from the only remote, else from `origin`. A
- * fetch names that remote to Git, so the run reads from the remote, and the address, the card
+ * Git fetches from the branch's configured remote, else from the only remote, else from `origin`.
+ * A fetch names that remote to Git, so the run reads from the remote, and the address, the card
  * showed; a pull needs an upstream and keeps Git's own reading of it.
  */
 async function syncTarget(
@@ -662,8 +673,11 @@ async function syncTarget(
   const first = await buildSyncPreview(kind, root, remote, seams);
   const firstBlock = previewBlock(first);
   if (firstBlock !== undefined) return firstBlock;
-  const remoteAlias = remote ?? first.upstream?.remote ?? (await fetchFallback(kind, root, seams));
-  if (remoteAlias === undefined) return { refused: "blocked", reason: "no-remote" };
+  // The configured remote, never the prefix of the remote-tracking ref: a fetch refspec may map the
+  // branches of `origin` under any other name.
+  const remoteAlias = remote ?? (await syncRemote(root, first.branch, seams));
+  if (remoteAlias === undefined || remoteAlias === ".")
+    return { refused: "blocked", reason: "no-remote" };
   const runRemote = kind === "fetch" ? remoteAlias : remote;
   if (runRemote === remote) return { reviewed: first, remoteAlias, runRemote };
   const reviewed = await buildSyncPreview(kind, root, runRemote, seams);
@@ -673,14 +687,6 @@ async function syncTarget(
 function previewBlock(preview: GitSyncPreview): ChatGitWriteRefusal | undefined {
   if (preview.executable) return undefined;
   return { refused: "blocked", reason: preview.blockReason ?? "unavailable" };
-}
-
-function fetchFallback(
-  kind: GitSyncOperation,
-  root: string,
-  seams: GitDeliverySyncSeams,
-): Promise<string | undefined> {
-  return kind === "fetch" ? defaultFetchRemote(root, seams) : Promise.resolve(undefined);
 }
 
 async function planSync(
@@ -694,8 +700,12 @@ async function planSync(
   const target = await syncTarget(context, kind, args.remote, seams);
   if ("refused" in target) return target;
   const { reviewed, remoteAlias, runRemote: remote } = target;
-  // The person approves a fetch from the address the remote has now, as a push card shows its own.
-  const reviewedDestination = await reviewDestinations(context, remoteAlias, "fetch");
+  // The person approves a fetch from the address the remote has now, as its transport reaches it.
+  const reviewedDestination = reviewDestinations(
+    context,
+    await fetchDestinations(context, remoteAlias, reviewed, seams),
+    "fetch",
+  );
   if ("reason" in reviewedDestination)
     return { refused: "blocked", reason: reviewedDestination.reason };
   const destination = { remoteAlias, urls: reviewedDestination.urls };
@@ -703,7 +713,7 @@ async function planSync(
   return {
     bindings: [{ projectId, operation: kind, command: { kind, remote } }],
     preview: {
-      ...syncPreview(operation, reviewed, remote),
+      ...syncPreview(operation, reviewed, remoteAlias),
       destination: reviewedDestination.preview,
     },
     run: (approval) => runSync(context, { kind, remote, reviewed, seams, destination }, approval),
@@ -769,7 +779,22 @@ function readPushDestinationUrls(
   return readGitPushRemoteUrls(remoteReadDeps(context), remoteAlias);
 }
 
-/** Where a fetch or pull from this remote goes, as Git resolves it now: the one fetch URL. */
+/**
+ * Where a fetch or pull from this remote goes, as the transport the run selects reaches it: the
+ * connected GitHub transport fetches from the repository its Pod binds, which no user URL rewrite
+ * reaches; Git fetches from the remote's URL as Git resolves it now, the user's rewrites included.
+ */
+async function fetchDestinations(
+  context: ChatGitWriteContext,
+  remoteAlias: string,
+  preview: GitSyncPreview,
+  seams: GitDeliverySyncSeams,
+): Promise<readonly string[] | "too-long" | "ambiguous"> {
+  const connected = await connectedSyncAddress(context.workspace.root, preview, seams);
+  return connected === undefined ? readFetchDestinations(context, remoteAlias) : [connected];
+}
+
+/** Where Git fetches from this remote, as Git resolves it now: the one fetch URL. */
 async function readFetchDestinations(
   context: ChatGitWriteContext,
   remoteAlias: string,
@@ -911,15 +936,11 @@ type DestinationReview =
  * unambiguously is refused, so the person never approves an address, or a second address, they
  * could not read.
  */
-async function reviewDestinations(
+function reviewDestinations(
   context: ChatGitWriteContext,
-  remoteAlias: string,
+  urls: readonly string[] | "too-long" | "ambiguous",
   direction: "push" | "fetch",
-): Promise<DestinationReview> {
-  const urls =
-    direction === "push"
-      ? await readPushDestinations(context, remoteAlias)
-      : await readFetchDestinations(context, remoteAlias);
+): DestinationReview {
   if (urls === "too-long") return { reason: "destination-too-long" };
   if (urls === "ambiguous") return { reason: "destination-ambiguous" };
   const shown = urls.map((url) => pushDestinationText(url));
@@ -956,7 +977,11 @@ async function planPush(context: ChatGitWriteContext, args: Args): Promise<Plann
   const refusal = governedPublishRefusal(command, current, {});
   if (refusal !== undefined) return { refused: "blocked", reason: refusal };
   // The person approves a push to the address the remote has now.
-  const destinations = await reviewDestinations(context, remoteAlias, "push");
+  const destinations = reviewDestinations(
+    context,
+    await readPushDestinations(context, remoteAlias),
+    "push",
+  );
   if ("reason" in destinations) return { refused: "blocked", reason: destinations.reason };
   return {
     bindings: [binding(context, "push", command)],

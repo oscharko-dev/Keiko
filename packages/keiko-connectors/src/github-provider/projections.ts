@@ -296,6 +296,7 @@ function releaseItem(input: UpstreamObject, context: ProjectionContext): Catalog
     ...projected("text", input.body, undefined, budget),
     ...field("id", identity(input.id)),
     ...field("draft", typeof input.draft === "boolean" ? input.draft : undefined),
+    ...field("prerelease", typeof input.prerelease === "boolean" ? input.prerelease : undefined),
     ...field("state", releaseState(input)),
     ...field("author", identity(record(input.author)?.login)),
   };

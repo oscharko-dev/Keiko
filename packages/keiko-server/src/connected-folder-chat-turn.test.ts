@@ -2205,6 +2205,41 @@ describe("Chat Git write refusals and drift", () => {
     expect(lastWrite()).toMatchObject({ operation: "git.fetch", outcome: "completed" });
   });
 
+  it("fetches and pulls from the branch's configured remote, whatever prefix its refspec maps to", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    // Git now reports the upstream as mirror/topic/plan, although the branch's remote is origin.
+    git(f.root, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/mirror/*"]);
+    const remoteHead = await remoteCommit(bare);
+    const fetch = await writeTurn(f, { operation: "git.fetch" });
+    expect(fetch?.gitWrite).toMatchObject({ operation: "git.fetch", remote: "origin" });
+    expect(lastWrite()).toMatchObject({ operation: "git.fetch", outcome: "completed" });
+    expect(git(f.root, ["rev-parse", "refs/remotes/mirror/topic/plan"])).toBe(remoteHead);
+    // A remote named like that prefix is not the one the pull reads from, nor the one its card names.
+    git(f.root, ["remote", "add", "mirror", "http://127.0.0.1:9/mirror.git"]);
+    const pull = await writeTurn(f, { operation: "git.pull" });
+    expect(pull?.gitWrite).toMatchObject({ operation: "git.pull", remote: "origin" });
+    expect(pull?.gitWrite?.destination).toBe(fetch?.gitWrite?.destination);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(remoteHead);
+  });
+
+  it("refuses an approved pull when the branch's remote was changed while the card was open", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    await remoteCommit(bare);
+    const local = git(f.root, ["rev-parse", "HEAD"]);
+    git(f.root, ["remote", "add", "fork", git(f.root, ["remote", "get-url", "origin"])]);
+    git(f.root, ["config", "remote.fork.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+    const pending = await writeTurn(f, { operation: "git.pull" }, "approve", () => {
+      git(f.root, ["config", "branch.topic/plan.remote", "fork"]);
+    });
+    expect(pending?.gitWrite).toMatchObject({ operation: "git.pull", remote: "origin" });
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "changed-since-review" });
+  });
+
   it("refuses a fetch without an upstream when Git could not tell which remote it reads", async () => {
     const f = repositoryFixture("autonomous-delivery");
     await withHttpRemote(f);

@@ -162,7 +162,7 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
 /** Body-free facts about one audit run. Counts and closed values only. */
 export interface GitHubReviewAuditObservation {
   readonly outcome: "completed" | "refused";
-  readonly reason?: GitHubReadRefusal | "internal";
+  readonly reason?: GitHubReadRefusal | "internal" | "aborted";
   readonly pulls: number;
   readonly reviews: number;
   readonly follows: number;
@@ -200,37 +200,42 @@ interface Rows {
   readonly rows: readonly Readonly<Record<string, unknown>>[];
   /** GitHub announced a further page. */
   readonly more: boolean;
+  /** Rows that were not objects. Only a review page keeps reading past them. */
+  readonly unreadable: number;
 }
 
 async function rows(
   read: GitHubReviewRead,
   request: ReturnType<typeof githubOperationRequest>,
+  keepReadable = false,
 ): Promise<Rows | Refused> {
   if (request === undefined) return { refused: "invalid-arguments" };
   const reply = gitHubReviewReadReply(await read(request));
   if ("reason" in reply) return { refused: reply.reason };
   if (!Array.isArray(reply.body)) return { refused: "github-response-unavailable" };
   const objects = reply.body.map(gitHubJsonObject);
-  return objects.every((row) => row !== undefined)
-    ? { rows: objects, more: reply.more === true }
-    : { refused: "github-response-unavailable" };
+  const readable = objects.filter((row) => row !== undefined);
+  const unreadable = objects.length - readable.length;
+  return unreadable > 0 && !keepReadable
+    ? { refused: "github-response-unavailable" }
+    : { rows: readable, more: reply.more === true, unreadable };
 }
 
 function positive(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-/** A review row of a documented state and a usable id; anything else is not guessed at. */
+/**
+ * A review row of a documented state, a usable id and a text (which may be empty); anything else
+ * is not guessed at.
+ */
 function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview | undefined {
   const id = positive(row.id);
   const state = REVIEW_STATES.find((known) => known === row.state);
-  return id === undefined || state === undefined
+  const { body } = row;
+  return id === undefined || state === undefined || typeof body !== "string"
     ? undefined
-    : {
-        id,
-        state,
-        body: typeof row.body === "string" ? row.body : "",
-      };
+    : { id, state, body };
 }
 
 function readPull(
@@ -254,7 +259,8 @@ async function reviewPages(
     { number: pull.number, page },
     REVIEWS_PAGE_SIZE,
   );
-  const list = await rows(read, request);
+  // A row that is not an object is unreadable like a malformed review: the rest stays audited.
+  const list = await rows(read, request, true);
   if ("refused" in list) return list;
   const audited = list.rows.map((row) => auditReview(row));
   const pageRead = {
@@ -264,7 +270,7 @@ async function reviewPages(
       ...audited.filter((review): review is GitHubAuditReview => review !== undefined),
     ],
     // An unreadable row marks the pull request truncated, as a page GitHub still holds does.
-    reviewsTruncated: pull.reviewsTruncated || audited.includes(undefined),
+    reviewsTruncated: pull.reviewsTruncated || list.unreadable > 0 || audited.includes(undefined),
   };
   if (!list.more) return pageRead;
   if (page === REVIEWS_PAGES_MAX) return { ...pageRead, reviewsTruncated: true };
@@ -470,6 +476,14 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   return { result: { data }, seen: observation(audit, templates.length) };
 }
 
+/** An audit its caller cancelled is recorded as aborted, not as a defect of the audit. */
+function settledAudit(
+  seen: GitHubReviewAuditObservation,
+  signal: AbortSignal,
+): GitHubReviewAuditObservation {
+  return seen.reason === "internal" && signal.aborted ? { ...seen, reason: "aborted" } : seen;
+}
+
 export function createGitHubReviewAuditTool<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
 ): ManagedMcpTool<Context> {
@@ -489,7 +503,7 @@ export function createGitHubReviewAuditTool<Context extends ManagedMcpInvocation
           data: { ...outcome.result.data, operation: GITHUB_REVIEW_AUDIT },
         };
       } finally {
-        options.observe?.(context.correlationId, seen);
+        options.observe?.(context.correlationId, settledAudit(seen, context.signal));
       }
     },
   };

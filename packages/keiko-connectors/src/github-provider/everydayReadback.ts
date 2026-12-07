@@ -1,21 +1,18 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GitHubReadBinding } from "./provider.js";
-import type { GitHubRestReadRequest } from "./requests.js";
+import { repositoryRead } from "./requests.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
-import { branchRefPath, nativeNumber, type GitHubEverydayWrite } from "./everydayWire.js";
+import {
+  branchRefPath,
+  nativeNumber,
+  type GitHubApprovedRelease,
+  type GitHubEverydayWrite,
+} from "./everydayWire.js";
+import { gitHubTagCommit } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
 
 type Row = Readonly<Record<string, unknown>>;
-
-export function repositoryRead(repositoryId: number, suffix: string): GitHubRestReadRequest {
-  return {
-    kind: "rest",
-    accept: "json",
-    path: `/repositories/${String(repositoryId)}/${suffix}`,
-    query: new URLSearchParams(),
-  };
-}
 
 function listNames(value: unknown, property: string): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -210,9 +207,21 @@ function draftReleaseMatches(row: Row, args: CatalogJsonObject): boolean {
   return args.target === undefined || row.target_commitish === args.target;
 }
 
+/** A published release carries exactly the content the person approved. */
+function publishedReleaseMatches(row: Row, approved: GitHubApprovedRelease | undefined): boolean {
+  if (approved === undefined || row.draft !== false || typeof row.published_at !== "string")
+    return false;
+  return (
+    row.tag_name === approved.tag &&
+    matchesTitle(approved.title, row.name ?? "") &&
+    matchesBody(approved.body, row.body) &&
+    row.prerelease === approved.prerelease
+  );
+}
+
 function releaseFieldsMatch(row: Row, request: GitHubEverydayWrite): boolean {
   if (request.tool === "github.publish-release")
-    return row.draft === false && typeof row.published_at === "string";
+    return publishedReleaseMatches(row, request.approvedRelease);
   return (
     draftReleaseMatches(row, request.args) && row.prerelease === (request.args.prerelease ?? false)
   );
@@ -228,19 +237,10 @@ async function releaseMatches(target: ReadbackTarget): Promise<boolean> {
   if ("reason" in result) return false;
   const row = gitHubJsonObject(result.body);
   if (row?.id !== id || !releaseFieldsMatch(row, request)) return false;
-  return request.releaseCommit === undefined || tagAt(target, row.tag_name, request.releaseCommit);
-}
-
-/** A published release's new tag names the commit the person approved. */
-async function tagAt(target: ReadbackTarget, tag: unknown, commit: string): Promise<boolean> {
-  if (typeof tag !== "string") return false;
-  const path = "git/ref/tags/" + tag.split("/").map(encodeURIComponent).join("/");
-  const reply = gitHubReviewReadReply(
-    await target.read(repositoryRead(target.repository.id, path)),
-  );
-  if ("reason" in reply) return false;
-  const object = gitHubJsonObject(gitHubJsonObject(reply.body)?.object);
-  return object?.type === "commit" && object.sha === commit;
+  const approved = request.approvedRelease;
+  if (request.tool !== "github.publish-release" || approved === undefined) return true;
+  // The published tag names the approved commit, through an annotated tag too.
+  return (await gitHubTagCommit(read, repository.id, approved.tag)) === approved.commit;
 }
 
 /** Mutations whose target is a release or a ref, not an issue or pull request number. */

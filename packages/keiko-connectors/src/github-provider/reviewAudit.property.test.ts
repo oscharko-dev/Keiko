@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { parseGitHubReviewTemplate } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { checkProperty } from "../../../../tests/support/property-testing.js";
+import {
+  assertFrequencyFloor,
+  checkProperty,
+  propertySettings,
+} from "../../../../tests/support/property-testing.js";
 import { auditGitHubReview, type GitHubAuditTemplate } from "./reviewAudit.js";
 
 const HEADINGS = ["Summary", "Risks", "Decision", "Tests"] as const;
@@ -34,8 +38,9 @@ describe("review audit conformance rule", () => {
   it("lacks exactly the headings a review omits, whatever its trailer claims", async () => {
     const templates = catalog();
     const seen = { follows: 0, lacks: 0 };
+    const name = "audit lacking sections equal the omitted template headings";
     await checkProperty({
-      name: "audit lacking sections equal the omitted template headings",
+      name,
       generate: (random) => HEADINGS.map(() => random.chance(0.7)),
       property: (present) => {
         const verdict = auditGitHubReview(review(present), templates);
@@ -49,7 +54,21 @@ describe("review audit conformance rule", () => {
         }
       },
     });
-    expect(seen.follows).toBeGreaterThan(0);
-    expect(seen.lacks).toBeGreaterThan(0);
+    const { runs } = propertySettings({ name });
+    // A review keeps every one of four headings with probability 0.7^4, about 0.24.
+    assertFrequencyFloor({
+      what: "complete review",
+      count: seen.follows,
+      runs,
+      share: 0.1,
+      validatedRuns: 200,
+    });
+    assertFrequencyFloor({
+      what: "review lacking a heading",
+      count: seen.lacks,
+      runs,
+      share: 0.5,
+      validatedRuns: 200,
+    });
   });
 });

@@ -43,6 +43,23 @@ function declaredArguments(schema, keys) {
   );
 }
 
+// A publication is encoded only with the approval its card binds: a new tag is created at the
+// approved commit, an existing tag stays where it is.
+const APPROVED_RELEASE = {
+  tag: VALUES.tag,
+  title: VALUES.title,
+  body: VALUES.body,
+  prerelease: VALUES.prerelease,
+  commit: head,
+};
+
+function approvals(tool) {
+  if (tool !== "github.publish-release") return [{}];
+  return [false, true].map((tagExists) => ({
+    approvedRelease: { ...APPROVED_RELEASE, tagExists },
+  }));
+}
+
 function samplesFor(operation) {
   const { tool, declaration } = operation;
   if (tool === "github.merge-pull-request")
@@ -53,13 +70,16 @@ function samplesFor(operation) {
     Object.keys(schema.properties),
     ...alternatives.map((item) => [...schema.required, ...item.required]),
   ];
-  return variants.map((keys) => ({
-    kind: "everyday",
-    tool,
-    repositoryId,
-    args: declaredArguments(schema, keys),
-    nodeId: "PR_fixture",
-  }));
+  return variants.flatMap((keys) =>
+    approvals(tool).map((approval) => ({
+      kind: "everyday",
+      tool,
+      repositoryId,
+      args: declaredArguments(schema, keys),
+      nodeId: "PR_fixture",
+      ...approval,
+    })),
+  );
 }
 
 function nativeIdentity(wire) {

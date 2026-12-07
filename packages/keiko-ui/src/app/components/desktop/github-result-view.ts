@@ -812,6 +812,40 @@ function searchStatus(
 }
 
 const ISSUE_READS: ReadonlySet<unknown> = new Set(["github.issue", "github.search-issues"]);
+const RELEASE_READS: ReadonlySet<unknown> = new Set(["github.release", "github.releases"]);
+
+/** One audited pull request as a card row: its verdict, the template and the sections it lacks. */
+function auditItem(pull: GitHubResultRecord): GitHubResultRecord {
+  const template = record(pull.template);
+  const name = gitHubResultText(template?.name);
+  const version = gitHubResultCount(template?.version);
+  const lacking = Array.isArray(pull.lacking)
+    ? pull.lacking.filter((section): section is string => typeof section === "string")
+    : [];
+  return {
+    number: pull.number,
+    auditStatus: pull.status,
+    auditLacking: lacking,
+    reviewsConsidered: pull.reviewsConsidered,
+    ...(name === undefined
+      ? {}
+      : { auditTemplate: version === undefined ? name : `${name} v${String(version)}` }),
+  };
+}
+
+/** A release row names its tag and its ID, which a person uses to ask for its publication. */
+function releaseItem(item: GitHubResultRecord): GitHubResultRecord {
+  return { ...item, releaseTag: item.name, releaseId: item.id };
+}
+
+/** An audit reports its verdicts per pull request rather than as items; each becomes one row. */
+function resultItems(data: GitHubResultRecord): GitHubResultRecord[] {
+  const audit = data.operation === "github.review-audit";
+  const rows = audit ? data.pulls : data.items;
+  const items = Array.isArray(rows) ? rows.map(record).filter((item) => item !== undefined) : [];
+  if (audit) return items.map(auditItem);
+  return RELEASE_READS.has(data.operation) ? items.map(releaseItem) : items;
+}
 
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
   const result = exchange.result;
@@ -819,9 +853,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
   if (data === undefined) return undefined;
   const title = operationTitle(exchange, data);
   if (title === undefined) return undefined;
-  const items = Array.isArray(data.items)
-    ? data.items.map(record).filter((item) => item !== undefined)
-    : [];
+  const items = resultItems(data);
   const repository = gitHubRepositoryName(data.repository);
   const reason = gitHubResultText(data.reason);
   return {

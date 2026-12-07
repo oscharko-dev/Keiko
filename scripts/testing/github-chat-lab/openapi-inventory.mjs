@@ -16,7 +16,7 @@ import {
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
 // Review and update this pin after regenerating from the verified upstream descriptions.
-const MANIFEST_SHA256 = "f03ff0841aebeafddfdec1b20255586f29f9f2f3034d7bb091b3f64c88a72b0a";
+const MANIFEST_SHA256 = "f9739866b87120cd4c9af1af0715bd0e5d55d55d6c7464b1824d7e881a945405";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
@@ -48,6 +48,14 @@ const REGISTRY_READS = new Set(
 // Connection deployment/account verification and the Pod's native repository identity lookup.
 const CONNECTION_READS = new Set(["GET /meta", "GET /user", "GET /repos/{owner}/{repo}"]);
 const REST_WRITES = productionRestWrites();
+// Reads a registered tool makes beyond its primary route. github.check-failures reads the check
+// runs of the pull request's head, the annotations of a failing run and, for an Actions-backed run,
+// its job. checkFailures.test.ts pins the routes a full analysis reads to this list.
+export const SECONDARY_READS = new Map([
+  ["GET /repos/{owner}/{repo}/commits/{ref}/check-runs", ["github.check-failures"]],
+  ["GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", ["github.check-failures"]],
+  ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}", ["github.check-failures"]],
+]);
 
 function digest(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -310,6 +318,7 @@ function registeredRoutes() {
   const add = (identity, name) => routes.set(identity, [...(routes.get(identity) ?? []), name]);
   for (const { method, identity, tool } of githubReadOperations())
     if (method === "GET") add(identity, tool);
+  for (const [identity, tools] of SECONDARY_READS) for (const tool of tools) add(identity, tool);
   for (const identity of CONNECTION_READS) add(identity, "connection-verification");
   for (const identity of REST_WRITES.keys()) add(identity, "governed-write");
   for (const [identity, names] of routes) routes.set(identity, sortedKeys(new Set(names)));
@@ -334,13 +343,18 @@ async function writeLedger(manifest) {
   return ledger;
 }
 
-async function checkAccounting(manifest) {
-  const text = await readFile(LEDGER, "utf8");
+export async function readTrackedAccounting() {
+  return { ledgerText: await readFile(LEDGER, "utf8"), readme: await readFile(README, "utf8") };
+}
+
+// Recomputes the ledger from the production registry and compares the recorded bytes: the ledger
+// file and the README totals, as strings, so a stale artifact is rejected without touching disk.
+export async function checkAccounting(manifest, recorded) {
+  const { ledgerText, readme } = recorded ?? (await readTrackedAccounting());
   const inputs = await accountingInputs(manifest);
-  checkLedger({ ledger: JSON.parse(text), ...inputs });
+  checkLedger({ ledger: JSON.parse(ledgerText), ...inputs });
   const ledger = buildLedger(inputs);
-  requireValue(text === (await formatted(LEDGER, JSON.stringify(ledger))), "ledger-bytes");
-  const readme = await readFile(README, "utf8");
+  requireValue(ledgerText === (await formatted(LEDGER, JSON.stringify(ledger))), "ledger-bytes");
   requireValue(
     readme === (await formatted(README, replaceAccounting(readme, ledger))),
     "readme-accounting",
@@ -348,7 +362,7 @@ async function checkAccounting(manifest) {
   return ledger;
 }
 
-async function checkTrackedManifest() {
+export async function checkTrackedManifest() {
   const manifest = JSON.parse(await readFile(DESTINATION, "utf8"));
   validateGitHubOpenApiManifest(manifest);
   return manifest;

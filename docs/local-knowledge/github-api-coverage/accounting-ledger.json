@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "inventorySha256": "c848825c2846d573f193246144dfe554f7c23eb7c291c0a52ec6be3275e40499",
-  "rulesSha256": "ae57fba2a2291dc8a479bad649433deea197e84afe857604ed0922125c4060c3",
+  "rulesSha256": "95d8bf6364333521caf1e476f4e6f7bad13adf35980f0ddf67679d57a8fbe25a",
   "grades": ["executable", "deferred", "unavailable", "not-planned"],
   "counts": {
-    "api.github.com": { "executable": 36, "deferred": 955, "unavailable": 440, "not-planned": 278 },
-    "ghec": { "executable": 36, "deferred": 1070, "unavailable": 143, "not-planned": 460 },
-    "ghes-3.20": { "executable": 36, "deferred": 606, "unavailable": 647, "not-planned": 420 },
-    "ghes-3.21": { "executable": 36, "deferred": 611, "unavailable": 638, "not-planned": 424 },
-    "ghes-3.22": { "executable": 36, "deferred": 611, "unavailable": 634, "not-planned": 428 },
-    "ghes-3.23": { "executable": 36, "deferred": 640, "unavailable": 604, "not-planned": 429 }
+    "api.github.com": { "executable": 38, "deferred": 943, "unavailable": 440, "not-planned": 288 },
+    "ghec": { "executable": 38, "deferred": 1053, "unavailable": 143, "not-planned": 475 },
+    "ghes-3.20": { "executable": 38, "deferred": 604, "unavailable": 647, "not-planned": 420 },
+    "ghes-3.21": { "executable": 38, "deferred": 609, "unavailable": 638, "not-planned": 424 },
+    "ghes-3.22": { "executable": 38, "deferred": 609, "unavailable": 634, "not-planned": 428 },
+    "ghes-3.23": { "executable": 38, "deferred": 623, "unavailable": 604, "not-planned": 444 }
   },
   "reasons": {
     "absent-from-description": "The deployment's official description does not contain this operation.",
@@ -68,8 +68,9 @@
     "family:users": "No Keiko operation yet; deferred to a later release.",
     "keiko:connection-verification": "Registered Keiko operation connection-verification.",
     "keiko:github.branches": "Registered Keiko operation github.branches.",
+    "keiko:github.check-failures": "Registered Keiko operation github.check-failures.",
+    "keiko:github.check-failures+github.check-runs": "Registered Keiko operation github.check-failures, github.check-runs.",
     "keiko:github.check-failures+github.pull-request+github.pull-request-diff": "Registered Keiko operation github.check-failures, github.pull-request, github.pull-request-diff.",
-    "keiko:github.check-runs": "Registered Keiko operation github.check-runs.",
     "keiko:github.commit-status": "Registered Keiko operation github.commit-status.",
     "keiko:github.commits": "Registered Keiko operation github.commits.",
     "keiko:github.compare": "Registered Keiko operation github.compare.",
@@ -277,11 +278,11 @@
     },
     "DELETE /enterprises/{enterprise}/actions/policies/{policy_id}": {
       "api.github.com": "unavailable|absent-from-description",
-      "ghec": "deferred|family:actions",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "DELETE /enterprises/{enterprise}/actions/runner-groups/{runner_group_id}": {
       "api.github.com": "unavailable|absent-from-description",
@@ -652,12 +653,12 @@
       "ghes-3.23": "not-planned|path:repository-administration"
     },
     "DELETE /orgs/{org}/actions/policies/{policy_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "DELETE /orgs/{org}/actions/runner-groups/{runner_group_id}": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -1244,12 +1245,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "DELETE /repos/{owner}/{repo}/actions/policies/{policy_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "DELETE /repos/{owner}/{repo}/actions/runners/{runner_id}": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -2869,19 +2870,19 @@
     },
     "GET /enterprises/{enterprise}/actions/policies": {
       "api.github.com": "unavailable|absent-from-description",
-      "ghec": "deferred|family:actions",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /enterprises/{enterprise}/actions/policies/{policy_id}": {
       "api.github.com": "unavailable|absent-from-description",
-      "ghec": "deferred|family:actions",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /enterprises/{enterprise}/actions/runner-groups": {
       "api.github.com": "unavailable|absent-from-description",
@@ -4292,20 +4293,20 @@
       "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /orgs/{org}/actions/policies": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /orgs/{org}/actions/policies/{policy_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /orgs/{org}/actions/runner-groups": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -5876,12 +5877,12 @@
       "ghes-3.23": "unavailable|absent-from-description"
     },
     "GET /repos/{owner}/{repo}/actions/jobs/{job_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
-      "ghes-3.20": "deferred|family:actions",
-      "ghes-3.21": "deferred|family:actions",
-      "ghes-3.22": "deferred|family:actions",
-      "ghes-3.23": "deferred|family:actions"
+      "api.github.com": "executable|keiko:github.check-failures",
+      "ghec": "executable|keiko:github.check-failures",
+      "ghes-3.20": "executable|keiko:github.check-failures",
+      "ghes-3.21": "executable|keiko:github.check-failures",
+      "ghes-3.22": "executable|keiko:github.check-failures",
+      "ghes-3.23": "executable|keiko:github.check-failures"
     },
     "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs": {
       "api.github.com": "deferred|family:actions",
@@ -5980,20 +5981,20 @@
       "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /repos/{owner}/{repo}/actions/policies": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /repos/{owner}/{repo}/actions/policies/{policy_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "GET /repos/{owner}/{repo}/actions/runners": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -6452,12 +6453,12 @@
       "ghes-3.23": "deferred|family:checks"
     },
     "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations": {
-      "api.github.com": "deferred|family:checks",
-      "ghec": "deferred|family:checks",
-      "ghes-3.20": "deferred|family:checks",
-      "ghes-3.21": "deferred|family:checks",
-      "ghes-3.22": "deferred|family:checks",
-      "ghes-3.23": "deferred|family:checks"
+      "api.github.com": "executable|keiko:github.check-failures",
+      "ghec": "executable|keiko:github.check-failures",
+      "ghes-3.20": "executable|keiko:github.check-failures",
+      "ghes-3.21": "executable|keiko:github.check-failures",
+      "ghes-3.22": "executable|keiko:github.check-failures",
+      "ghes-3.23": "executable|keiko:github.check-failures"
     },
     "GET /repos/{owner}/{repo}/check-suites/{check_suite_id}": {
       "api.github.com": "deferred|family:checks",
@@ -6772,12 +6773,12 @@
       "ghes-3.23": "deferred|family:repos"
     },
     "GET /repos/{owner}/{repo}/commits/{ref}/check-runs": {
-      "api.github.com": "executable|keiko:github.check-runs",
-      "ghec": "executable|keiko:github.check-runs",
-      "ghes-3.20": "executable|keiko:github.check-runs",
-      "ghes-3.21": "executable|keiko:github.check-runs",
-      "ghes-3.22": "executable|keiko:github.check-runs",
-      "ghes-3.23": "executable|keiko:github.check-runs"
+      "api.github.com": "executable|keiko:github.check-failures+github.check-runs",
+      "ghec": "executable|keiko:github.check-failures+github.check-runs",
+      "ghes-3.20": "executable|keiko:github.check-failures+github.check-runs",
+      "ghes-3.21": "executable|keiko:github.check-failures+github.check-runs",
+      "ghes-3.22": "executable|keiko:github.check-failures+github.check-runs",
+      "ghes-3.23": "executable|keiko:github.check-failures+github.check-runs"
     },
     "GET /repos/{owner}/{repo}/commits/{ref}/check-suites": {
       "api.github.com": "deferred|family:checks",
@@ -10405,11 +10406,11 @@
     },
     "POST /enterprises/{enterprise}/actions/policies": {
       "api.github.com": "unavailable|absent-from-description",
-      "ghec": "deferred|family:actions",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "POST /enterprises/{enterprise}/actions/runner-groups": {
       "api.github.com": "unavailable|absent-from-description",
@@ -10780,12 +10781,12 @@
       "ghes-3.23": "unavailable|absent-from-description"
     },
     "POST /orgs/{org}/actions/policies": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "POST /orgs/{org}/actions/runner-groups": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -11236,12 +11237,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "POST /repos/{owner}/{repo}/actions/policies": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "POST /repos/{owner}/{repo}/actions/runners/generate-jitconfig": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -12453,11 +12454,11 @@
     },
     "PUT /enterprises/{enterprise}/actions/policies/{policy_id}": {
       "api.github.com": "unavailable|absent-from-description",
-      "ghec": "deferred|family:actions",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "PUT /enterprises/{enterprise}/actions/runner-groups/{runner_group_id}/organizations": {
       "api.github.com": "unavailable|absent-from-description",
@@ -12788,12 +12789,12 @@
       "ghes-3.23": "not-planned|path:repository-administration"
     },
     "PUT /orgs/{org}/actions/policies/{policy_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "PUT /orgs/{org}/actions/runner-groups/{runner_group_id}/repositories": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -13276,12 +13277,12 @@
       "ghes-3.23": "not-planned|path:repository-administration"
     },
     "PUT /repos/{owner}/{repo}/actions/policies/{policy_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
+      "api.github.com": "not-planned|path:repository-administration",
+      "ghec": "not-planned|path:repository-administration",
       "ghes-3.20": "unavailable|absent-from-description",
       "ghes-3.21": "unavailable|absent-from-description",
       "ghes-3.22": "unavailable|absent-from-description",
-      "ghes-3.23": "deferred|family:actions"
+      "ghes-3.23": "not-planned|path:repository-administration"
     },
     "PUT /repos/{owner}/{repo}/actions/runners/{runner_id}/labels": {
       "api.github.com": "not-planned|path:repository-administration",

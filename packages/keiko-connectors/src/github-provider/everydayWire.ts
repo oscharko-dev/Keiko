@@ -13,8 +13,20 @@ export interface GitHubEverydayWrite {
   readonly args: CatalogJsonObject;
   /** Native immutable ID obtained by a read of the approved repository and pull. */
   readonly nodeId?: string;
-  /** The commit a published release's new tag is created at: the one the person approved. */
-  readonly releaseCommit?: string;
+  /** The draft release the person approved for publication, which the publication itself sets. */
+  readonly approvedRelease?: GitHubApprovedRelease;
+}
+
+/** A draft release as the person approved it on the publication card. */
+export interface GitHubApprovedRelease {
+  readonly tag: string;
+  readonly title: string;
+  readonly body: string;
+  readonly prerelease: boolean;
+  /** The commit the published tag names: where an existing tag is, or where a new one is created. */
+  readonly commit: string;
+  /** The tag exists already, so publishing leaves it where it is. */
+  readonly tagExists: boolean;
 }
 
 export interface GitHubMergeWrite {
@@ -135,17 +147,31 @@ function pullWrite(
   return jsonWrite("PATCH", pull, fields(args, ["title", "body", "base"]));
 }
 
+/** The approved content the publishing write sets itself, so a concurrent edit is not published. */
+function approvedReleaseFields(approved: GitHubApprovedRelease): CatalogJsonObject | undefined {
+  if (!/^[a-f0-9]{40}$/u.test(approved.commit)) return undefined;
+  return {
+    tag_name: approved.tag,
+    name: approved.title,
+    body: approved.body,
+    prerelease: approved.prerelease,
+    ...(approved.tagExists ? {} : { target_commitish: approved.commit }),
+  };
+}
+
 /**
- * Publishing is a write on the draft's id. A new tag is created at the approved commit, never at
- * whatever the target branch has moved to; an existing tag stays where it is.
+ * Publishing is a write on the draft's id that carries the approved tag, title, text and
+ * pre-release flag. A new tag is created at the approved commit, never at whatever the target
+ * branch has moved to; an existing tag stays where it is. Without that approval nothing is encoded.
  */
 function publishWrite(root: string, request: GitHubEverydayWrite): GitHubWriteWire | undefined {
-  const { args, releaseCommit } = request;
-  if (!nativeNumber(args.releaseId)) return undefined;
-  if (releaseCommit !== undefined && !/^[a-f0-9]{40}$/u.test(releaseCommit)) return undefined;
+  const { args, approvedRelease } = request;
+  if (!nativeNumber(args.releaseId) || approvedRelease === undefined) return undefined;
+  const approved = approvedReleaseFields(approvedRelease);
+  if (approved === undefined) return undefined;
   return jsonWrite("PATCH", root + "/releases/" + String(args.releaseId), {
     draft: false,
-    ...(releaseCommit === undefined ? {} : { target_commitish: releaseCommit }),
+    ...approved,
   });
 }
 

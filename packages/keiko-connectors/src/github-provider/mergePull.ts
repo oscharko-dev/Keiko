@@ -1,6 +1,6 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GitMergeReadinessSummary } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
-import { repositoryRead } from "./everydayReadback.js";
+import { repositoryRead } from "./requests.js";
 import { readMergePreview } from "./mergeReadiness.js";
 import type { MergeStrategy } from "./mergePolicy.js";
 import type { GitHubReadBinding } from "./provider.js";

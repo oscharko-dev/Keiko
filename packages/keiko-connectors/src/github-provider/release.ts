@@ -2,7 +2,7 @@ import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-reposit
 import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { repositoryRead } from "./everydayReadback.js";
+import { repositoryRead } from "./requests.js";
 import { nativeNumber } from "./everydayWire.js";
 import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
@@ -80,6 +80,19 @@ async function peeledTag(
   const tag = await readRef(read, repositoryId, "git/tags/" + ref.sha);
   if (typeof tag === "string" || "reason" in tag) return typeof tag === "string" ? BAD : tag;
   return tag.type === "commit" && isGitObjectId(tag.sha) ? tag.sha : BAD;
+}
+
+/** The commit a tag names now, through an annotated tag; nothing when it cannot be read. */
+export async function gitHubTagCommit(
+  read: GitHubReviewRead,
+  repositoryId: number,
+  tag: string,
+): Promise<string | undefined> {
+  if (!isGitHubBranchName(tag)) return undefined;
+  const ref = await readRef(read, repositoryId, refPath("tags", tag));
+  if (ref === "absent" || "reason" in ref) return undefined;
+  const commit = await peeledTag(read, repositoryId, ref);
+  return typeof commit === "string" ? commit : undefined;
 }
 
 /** Where a new tag would be created: a commit target as it is, a branch at its head now. */

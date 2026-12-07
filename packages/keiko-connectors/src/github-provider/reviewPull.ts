@@ -37,7 +37,7 @@ export interface GitHubReviewPull extends GitHubTemplateSubject {
   readonly title?: GitHubReviewPullTitle;
 }
 
-export interface GitHubReviewPullTitle {
+interface GitHubReviewPullTitle {
   readonly text: string;
   readonly authorAssociation: string;
 }

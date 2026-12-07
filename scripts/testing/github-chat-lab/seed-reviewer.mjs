@@ -4,6 +4,8 @@ import { requireLab } from "./lab-session.mjs";
 import { advanceFixtureHead } from "./seed-author.mjs";
 import { listReviewThreads } from "./readback.mjs";
 import {
+  AUDIT_TEMPLATE_NAME,
+  AUDIT_TEMPLATE_VERSION,
   CHECK_NAMES,
   FIXTURES,
   OPEN_THREAD,
@@ -88,6 +90,52 @@ async function seedExistingReviews(api, repo, generation, reviewer) {
   });
 }
 
+const COMMIT_SHA = /^[0-9a-f]{40}$/u;
+
+function templatedReviewBody(commit, head) {
+  const name = `${AUDIT_TEMPLATE_NAME} v${String(AUDIT_TEMPLATE_VERSION)}`;
+  return [
+    "## Summary",
+    "Synthetic review that follows the synthetic review template.",
+    "",
+    `Review provenance | Template ${name} | Template revision ${commit} | Head ${head} | Check conforms | Prepared with Keiko`,
+  ].join("\n");
+}
+
+/**
+ * A submitted review whose provenance trailer names the default-branch audit template at the
+ * default branch's current commit, so the templated audit step has a verdict to find. A review
+ * already carrying that exact trailer is kept.
+ */
+async function seedTemplatedReview(api, repo, generation, reviewer) {
+  const fixture = generation.pulls.templates;
+  const path = pullPath(repo, fixture);
+  const commits = expectGitHub(
+    await api(
+      `/repos/${repo.full_name}/commits?sha=${encodeURIComponent(repo.default_branch)}&per_page=1`,
+    ),
+    200,
+    "default-commit-read-refused",
+  );
+  const commit = commits?.[0]?.sha;
+  requireLab(COMMIT_SHA.test(commit ?? ""), "default-commit-unavailable");
+  const body = templatedReviewBody(commit, fixture.headSha);
+  const previous = expectGitHub(
+    await api(`${path}/reviews?per_page=100`),
+    200,
+    "review-read-permission-required",
+  );
+  if (previous.some((row) => row.user?.id === reviewer.id && row.body === body)) return;
+  expectGitHub(
+    await api(`${path}/reviews`, {
+      method: "POST",
+      data: { body, event: "COMMENT", commit_id: fixture.headSha },
+    }),
+    200,
+    "review-create-permission-required",
+  );
+}
+
 async function ensureReviewRequest(api, repo, fixture, reviewer) {
   const route = `${pullPath(repo, fixture)}/requested_reviewers`;
   const current = expectGitHub(await api(route), 200, "review-request-read-refused");
@@ -165,6 +213,7 @@ export async function completeReviewFixtures(
     commit_id: pending.headSha,
   });
   await seedExistingReviews(reviewerApi, repo, generation, reviewer);
+  await seedTemplatedReview(reviewerApi, repo, generation, reviewer);
   await publishMovedFixture(authorApi, repo, generation, record, headPoll);
   await githubChecksReady(reviewerApi, repo, generation.pulls.checks);
 }

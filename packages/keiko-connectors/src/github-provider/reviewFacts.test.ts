@@ -6,6 +6,9 @@ import type {
   ManagedMcpTool,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
+import { githubChatDeclarations } from "./chatCatalog.js";
+import { GITHUB_REVIEW_AUDIT_DECLARATION } from "./reviewAuditTool.js";
+import { GITHUB_REVIEW_SUMMARY_DECLARATION } from "./reviewSummaryTool.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 import { readGitHubReviewFacts, renderGitHubReviewFacts } from "./reviewFacts.js";
 import type { GitHubReviewToolSession } from "./reviewTools.js";
@@ -400,6 +403,17 @@ async function followBudgetLimitedSummary(
   }
   throw new Error("Summary continuation failed to end");
 }
+
+it("lets the Chat read umbrella wait as long as the slowest read it runs", () => {
+  const umbrella = githubChatDeclarations().find(({ name }) => name === "github.read");
+  const slowest = Math.max(
+    ...[GITHUB_REVIEW_AUDIT_DECLARATION, GITHUB_REVIEW_SUMMARY_DECLARATION].map(
+      ({ descriptor }) => descriptor.bounds.maxDurationMs,
+    ),
+  );
+  expect(slowest).toBeGreaterThan(30_000);
+  expect(umbrella?.descriptor.bounds.maxDurationMs).toBeGreaterThanOrEqual(slowest);
+});
 
 describe("GitHub review summary title", () => {
   const context: SummaryContext = {

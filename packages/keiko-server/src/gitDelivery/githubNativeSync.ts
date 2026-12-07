@@ -146,9 +146,12 @@ function addressedToGitHub(
   );
 }
 
+/** What a sync's transport selection reads: the local, config-isolated view of the checkout. */
+type SyncTargetRead = Pick<SyncInvocation, "options" | "preview" | "read">;
+
 async function localRead(
   args: readonly string[],
-  { options, read }: SyncInvocation,
+  { options, read }: Pick<SyncInvocation, "options" | "read">,
 ): Promise<string | undefined> {
   const result = await read([...GIT_BASE_ARGS, "-C", options.cwd, ...args], {
     ...options,
@@ -159,22 +162,31 @@ async function localRead(
   return result.exitCode === 0 && !result.truncated ? result.stdout : undefined;
 }
 
-async function syncAlias(invocation: SyncInvocation): Promise<string | undefined> {
-  const { preview } = invocation;
-  if (preview.remote !== undefined) return preview.remote;
-  if (preview.branch !== undefined && isSafeGitRefName(preview.branch)) {
-    const config = await localRead(
-      ["config", "--get", `branch.${preview.branch}.remote`],
-      invocation,
-    );
+/**
+ * The remote a fetch or pull given none reads from, as Git chooses it: the branch's configured
+ * `branch.<name>.remote`, else the only remote, else `origin`. The remote-tracking ref Git reports
+ * names no remote: a fetch refspec may map `origin`'s branches under any other prefix.
+ */
+export async function configuredSyncRemote(
+  branch: string | undefined,
+  read: Pick<SyncInvocation, "options" | "read">,
+): Promise<string | undefined> {
+  if (branch !== undefined && isSafeGitRefName(branch)) {
+    const config = await localRead(["config", "--get", `branch.${branch}.remote`], read);
     if (config !== undefined) return config.trim();
   }
-  const remotes = (await localRead(["remote"], invocation))?.trim().split(/\r?\n/u);
+  const remotes = (await localRead(["remote"], read))?.trim().split(/\r?\n/u);
   return remotes?.length === 1 ? remotes[0] : "origin";
 }
 
+function syncAlias(invocation: SyncTargetRead): Promise<string | undefined> {
+  const { preview } = invocation;
+  if (preview.remote !== undefined) return Promise.resolve(preview.remote);
+  return configuredSyncRemote(preview.branch, invocation);
+}
+
 async function fetchTarget(
-  invocation: SyncInvocation,
+  invocation: SyncTargetRead,
 ): Promise<{ readonly alias: string; readonly url: string } | undefined> {
   const alias = await syncAlias(invocation);
   if (alias === undefined || !isSafeGitRefName(alias) || alias === ".") return undefined;
@@ -242,12 +254,11 @@ async function scopedFetch(
     correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
   });
   if (credential === undefined) return fetchWithoutConnection(invocation, "credential-unavailable");
-  const { owner, name } = binding.repository;
   const reportNegotiation = connectedPreflightReporter(invocation);
   try {
     return await createGitHubNativeFetch({
       remoteAlias: target.alias,
-      remoteUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
+      remoteUrl: connectedFetchUrl(binding),
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
       fetchIsCurrent: current,
@@ -284,27 +295,74 @@ async function fetchWithoutConnection(
     : result;
 }
 
+/** The repository address the connected fetch contacts: the one the GitHub Pod binds. */
+function connectedFetchUrl(binding: GitHubWorkspaceBinding): string {
+  const { owner, name } = binding.repository;
+  return `${binding.endpoints.webUrl}/${owner}/${name}.git`;
+}
+
+type SyncRoute =
+  | {
+      readonly kind: "connected";
+      readonly target: { readonly alias: string; readonly url: string };
+      readonly binding: GitHubWorkspaceBinding;
+    }
+  | {
+      readonly kind: "without-connection";
+      readonly reason: Exclude<BindingOutcome, "connected" | "authority">;
+    }
+  | { readonly kind: "git"; readonly unrecognized: boolean };
+
+/**
+ * Which transport carries this sync. A remote addressed to a connected GitHub repository is fetched
+ * natively from the address its Pod binds; everything else goes through Git, whose own reading of
+ * the remote (the user's URL rewrites included) applies.
+ */
+async function syncRoute(
+  deps: GitHubNativeSyncDeps,
+  invocation: SyncTargetRead,
+): Promise<SyncRoute> {
+  const target = await fetchTarget(invocation);
+  const host = target === undefined ? undefined : classifyWorkspaceRemoteHost(target.url);
+  if (target === undefined || !addressedToGitHub(host, invocation.options.githubCredentialWebUrls))
+    return { kind: "git", unrecognized: host?.kind === "unrecognized" };
+  if (!directHttps(target.url)) return { kind: "without-connection", reason: "url-mismatch" };
+  const inspection = inspectGitHubWorkspaceRemote(deps, target.url);
+  return inspection.kind === "bound"
+    ? { kind: "connected", target, binding: inspection.binding }
+    : { kind: "without-connection", reason: inspection.reason };
+}
+
+/**
+ * Where the connected GitHub transport would fetch this sync from, decided by the same selection
+ * the run makes: the address the Pod binds, which no user URL rewrite reaches. `undefined` when Git
+ * carries the sync and Git's own reading of the remote names its address.
+ */
+export async function connectedSyncDestination(
+  deps: GitHubNativeSyncDeps,
+  invocation: SyncTargetRead,
+): Promise<string | undefined> {
+  if (invocation.options.githubCredentialWebUrls === null) return undefined;
+  const route = await syncRoute(deps, invocation);
+  return route.kind === "connected" ? connectedFetchUrl(route.binding) : undefined;
+}
+
 async function dispatchSync(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
 ): Promise<GitHubSyncTransportResult> {
   const { args, options, fallback } = invocation;
   if (options.githubCredentialWebUrls === null) return fallback(args, options);
-  const target = await fetchTarget(invocation);
-  const host = target === undefined ? undefined : classifyWorkspaceRemoteHost(target.url);
-  const github = addressedToGitHub(host, options.githubCredentialWebUrls);
+  const route = await syncRoute(deps, invocation);
   if (options.abortSignal?.aborted === true) return unavailableSync(false);
-  if (target !== undefined && github) {
-    if (!directHttps(target.url)) return fetchWithoutConnection(invocation, "url-mismatch");
-    const inspection = inspectGitHubWorkspaceRemote(deps, target.url);
-    return inspection.kind === "bound"
-      ? scopedFetch(deps, invocation, target, inspection.binding)
-      : fetchWithoutConnection(invocation, inspection.reason);
+  switch (route.kind) {
+    case "connected":
+      return scopedFetch(deps, invocation, route.target, route.binding);
+    case "without-connection":
+      return fetchWithoutConnection(invocation, route.reason);
+    case "git":
+      return fallback(args, { ...options, withoutCredentialHelpers: route.unrecognized });
   }
-  return fallback(args, {
-    ...options,
-    withoutCredentialHelpers: host?.kind === "unrecognized",
-  });
 }
 
 /** GitHub uses its own fetch grant or an anonymous request. Other remotes keep normal Git auth. */

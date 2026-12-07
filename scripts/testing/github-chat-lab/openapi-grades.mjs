@@ -41,6 +41,28 @@ function checkRule(rule, code) {
   require(typeof rule.reason === "string" && rule.reason.trim() !== "", code);
 }
 
+const SELECTORS = ["identities", "prefixes", "segments"];
+
+function nonEmptyStrings(value) {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((item) => typeof item === "string" && item !== "")
+  );
+}
+
+// A path rule needs an id, known families and at least one selector; supplied selectors must be
+// well-formed, so a typo can never turn a rule into one that silently never applies.
+function checkPathRule(rule, knownFamilies) {
+  checkRule(rule, "path-rule");
+  require(typeof rule.id === "string" && /^[a-z-]+$/.test(rule.id), "path-rule");
+  require(nonEmptyStrings(rule.families), "path-rule-families");
+  require(rule.families.every((family) => knownFamilies.has(family)), "path-rule-families");
+  const supplied = SELECTORS.filter((name) => rule[name] !== undefined);
+  require(supplied.length > 0, "path-rule-selector");
+  require(supplied.every((name) => nonEmptyStrings(rule[name])), "path-rule-selector");
+}
+
 export function validateRules(rules, manifest) {
   require(rules.schemaVersion === 1, "rules-schema");
   const families = new Set();
@@ -51,10 +73,7 @@ export function validateRules(rules, manifest) {
     checkRule(rules.families[family], "family-rule");
   }
   require(Object.keys(rules.families).every((family) => families.has(family)), "unused-family");
-  for (const rule of rules.pathRules) {
-    checkRule(rule, "path-rule");
-    require(/^[a-z-]+$/.test(rule.id) && rule.families.length > 0, "path-rule");
-  }
+  for (const rule of rules.pathRules) checkPathRule(rule, families);
 }
 
 function ruleFor(rules, identity, family) {

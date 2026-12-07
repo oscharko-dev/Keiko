@@ -110,19 +110,44 @@ describe("release writes", () => {
     },
   );
 
-  it("publishes by id with a draft:false patch, pinning a new tag to the approved commit", () => {
+  it("publishes by id with the approved content, pinning a new tag to the approved commit", () => {
     const request = {
       kind: "everyday",
       repositoryId: 17,
       tool: "github.publish-release",
       args: { releaseId: 501, title: "ignored" },
     } as const;
-    const wire = gitHubReviewWriteWire(request);
-    expect(wire).toMatchObject({ method: "PATCH", path: "/repositories/17/releases/501" });
-    expect(JSON.parse(wire?.body ?? "null")).toEqual({ draft: false });
-    const pinned = gitHubReviewWriteWire({ ...request, releaseCommit: HEAD });
-    expect(JSON.parse(pinned?.body ?? "null")).toEqual({ draft: false, target_commitish: HEAD });
-    expect(gitHubReviewWriteWire({ ...request, releaseCommit: "main" })).toBeUndefined();
+    // Nothing is published without the content the person approved on the card.
+    expect(gitHubReviewWriteWire(request)).toBeUndefined();
+    const approvedRelease = {
+      tag: "v1.2.0",
+      title: "Release 1.2.0",
+      body: "Notes",
+      prerelease: true,
+      commit: HEAD,
+      tagExists: false,
+    };
+    const content = {
+      draft: false,
+      tag_name: "v1.2.0",
+      name: "Release 1.2.0",
+      body: "Notes",
+      prerelease: true,
+    };
+    const pinned = gitHubReviewWriteWire({ ...request, approvedRelease });
+    expect(pinned).toMatchObject({ method: "PATCH", path: "/repositories/17/releases/501" });
+    expect(JSON.parse(pinned?.body ?? "null")).toEqual({ ...content, target_commitish: HEAD });
+    const existing = gitHubReviewWriteWire({
+      ...request,
+      approvedRelease: { ...approvedRelease, tagExists: true },
+    });
+    expect(JSON.parse(existing?.body ?? "null")).toEqual(content);
+    expect(
+      gitHubReviewWriteWire({
+        ...request,
+        approvedRelease: { ...approvedRelease, commit: "main" },
+      }),
+    ).toBeUndefined();
   });
 
   it("completes a creation only after an independent readback of the draft", async () => {
@@ -203,7 +228,9 @@ describe("release writes", () => {
       }),
     ).resolves.toMatchObject({ outcome: "completed", id: 501 });
     const sent = p.write.mock.calls[0]?.[0];
-    expect(sent).toMatchObject({ releaseCommit: HEAD });
+    expect(sent).toMatchObject({
+      approvedRelease: { tag: "v1.2.0", title: "Release 1.2.0", commit: HEAD, tagExists: false },
+    });
   });
 
   it("reports an unknown outcome when the published tag names another commit", async () => {
@@ -259,7 +286,71 @@ describe("release writes", () => {
         approvedRelease: pin,
       }),
     ).resolves.toMatchObject({ outcome: "completed" });
-    expect(p.write.mock.calls[0]?.[0]).not.toHaveProperty("releaseCommit");
+    const sent = p.write.mock.calls[0]?.[0];
+    if (sent === undefined) throw new Error("fixture: no write");
+    expect(JSON.parse(gitHubReviewWriteWire(sent)?.body ?? "null")).not.toHaveProperty(
+      "target_commitish",
+    );
+  });
+
+  const PUBLISHED = { ...DRAFT, draft: false, published_at: "2026-01-01T00:00:00Z" };
+
+  it.each([
+    ["another text", { ...PUBLISHED, body: "Other" }],
+    ["another title", { ...PUBLISHED, name: "Release 9" }],
+    ["another tag", { ...PUBLISHED, tag_name: "v9" }],
+    ["another pre-release flag", { ...PUBLISHED, prerelease: true }],
+  ])("reports an unknown outcome when the published release shows %s", async (_name, row) => {
+    const p = ports();
+    const routes = { [RELEASE]: response(DRAFT), [TAG_REF]: commitRef(MOVED) };
+    const pin = await approvedPin(routes);
+    p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
+    p.read.mockImplementation(github({ ...routes, [RELEASE]: [response(DRAFT), response(row)] }));
+    await expect(
+      executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
+        ...p,
+        approvedRelease: pin,
+      }),
+    ).resolves.toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+  });
+
+  it("reports an unknown outcome when an existing tag moved after the approval", async () => {
+    const p = ports();
+    const pin = await approvedPin({ [RELEASE]: response(DRAFT), [TAG_REF]: commitRef(MOVED) });
+    p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
+    p.read.mockImplementation(
+      github({
+        [RELEASE]: [response(DRAFT), response(PUBLISHED)],
+        [TAG_REF]: [commitRef(MOVED), commitRef(HEAD)],
+      }),
+    );
+    await expect(
+      executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
+        ...p,
+        approvedRelease: pin,
+      }),
+    ).resolves.toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+  });
+
+  it("verifies an existing annotated tag through the commit it names", async () => {
+    const p = ports();
+    const annotated = {
+      [RELEASE]: response(DRAFT),
+      [TAG_REF]: response({ object: { type: "tag", sha: TAG_OBJECT } }),
+      ["/repositories/17/git/tags/" + TAG_OBJECT]: commitRef(MOVED),
+    };
+    const pin = await approvedPin(annotated);
+    expect(pin).toMatchObject({ commit: MOVED, tagExists: true });
+    p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
+    p.read.mockImplementation(
+      github({ ...annotated, [RELEASE]: [response(DRAFT), response(PUBLISHED)] }),
+    );
+    await expect(
+      executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
+        ...p,
+        approvedRelease: pin,
+      }),
+    ).resolves.toMatchObject({ outcome: "completed" });
   });
 });
 
@@ -357,7 +448,10 @@ describe("release reads", () => {
   }
 
   it("lists releases by repository id and marks their text untrusted", async () => {
-    const { run, request } = tool("github.releases", [DRAFT]);
+    const { run, request } = tool("github.releases", [
+      DRAFT,
+      { ...DRAFT, id: 502, prerelease: true },
+    ]);
     const { data } = await run.execute({ page: 2 }, context);
     expect(request).toHaveBeenCalledWith(
       binding,
@@ -371,9 +465,11 @@ describe("release reads", () => {
         commit: "main",
         state: "draft",
         draft: true,
+        prerelease: false,
         text: "Notes",
         untrusted: true,
       }),
+      expect.objectContaining({ id: "502", state: "draft", draft: true, prerelease: true }),
     ]);
   });
 

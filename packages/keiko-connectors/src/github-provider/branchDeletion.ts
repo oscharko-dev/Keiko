@@ -6,7 +6,7 @@ import { compareGitHubText } from "./authoredText.js";
 import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
-import { repositoryRead } from "./everydayReadback.js";
+import { repositoryRead } from "./requests.js";
 import { MAX_SOURCE_PAGES, readGitHubRepositoryNodeId } from "./reviewFactsReads.js";
 import {
   gitHubJsonObject as object,
