@@ -293,7 +293,9 @@ a run no earlier cause explains.
   `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS` (409), `DESTINATION_INVALID`,
   `DESTINATION_DENIED`); a well-formed address refused for its host, a loopback or private literal
   included, answers `REPOSITORY_HOST_UNVERIFIED`. An ssh address may name the user `git`, as
-  `git@host:path` does; any other user name and any password stay `REPOSITORY_URL_INVALID`. The
+  `git@host:path` does; any other user name and any password stay `REPOSITORY_URL_INVALID`, and so
+  does an address whose host ssh would read differently from Keiko (a second `@`, or one after `?`
+  or `#`). The
   `authority-denied` sync outcome is additive
   and no schema version is
   bumped.

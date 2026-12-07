@@ -417,6 +417,11 @@ describe("git repository routes", () => {
     "ssh://other@203.0.113.4/team/repo.git",
     SSH_GIT_USER_WITH_PASSWORD,
     "https://git@203.0.113.4/team/repo.git",
+    // ssh contacts the host after the last "@", where `new URL` sees the one before "#" or "?".
+    "ssh://git@public.example#@127.0.0.1/team/repo.git",
+    "ssh://public.example#@10.0.0.5/team/repo.git",
+    "ssh://git@public.example?@127.0.0.1/team/repo.git",
+    "git@public.example@127.0.0.1:team/repo.git",
   ])("names %s an invalid address before judging its host", async (repositoryUrl) => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const result = await createCloneRepositoryHandler(cloneRunner)(
