@@ -39,7 +39,7 @@ export const GITHUB_REVIEW_LANGUAGE_INPUT = { type: "string", enum: ["en", "de"]
 const NUMBER = { type: "integer", minimum: 0 } as const;
 const TEXT = { type: "string" } as const;
 const DESCRIPTION =
-  "Read the current pull request's review facts and evidence links for a plain-language summary.";
+  "Read a pull request's review facts and evidence links for a plain-language summary, without its title or description";
 const MAX_TEXT_BYTES = 56_000;
 export const GITHUB_REVIEW_PAGE_REFUSAL = {
   reason: "page-out-of-range",

@@ -1198,7 +1198,11 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     const [discovery, description, read] = results;
     expect(discovery?.data).toMatchObject({
       operations: expect.arrayContaining([
-        { name: "github_pull_request", description: "Read a pull request" },
+        {
+          name: "github_pull_request",
+          description:
+            "Read one pull request: its title, description, state, author, head commit and counts",
+        },
       ]) as unknown,
     });
     expect(description?.data).toMatchObject({

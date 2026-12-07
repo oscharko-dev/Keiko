@@ -191,7 +191,12 @@ const READS = {
     [],
     ["page"],
   ],
-  "github.pull-request": ["Read a pull request", PULL, "pull_requests:read", ["number"]],
+  "github.pull-request": [
+    "Read one pull request: its title, description, state, author, head commit and counts",
+    PULL,
+    "pull_requests:read",
+    ["number"],
+  ],
   "github.pull-request-diff": [
     "Read the combined pull request diff",
     PULL,
