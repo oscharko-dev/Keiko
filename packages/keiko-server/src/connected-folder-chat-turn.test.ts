@@ -1761,26 +1761,31 @@ describe("Chat Git write refusals and drift", () => {
     expect(commit?.gitWrite).toMatchObject({ paths: ["docs/plan.md"], pathCount: 1 });
   });
 
+  const bulk = (index: number): string => `bulk/f-${String(index).padStart(2, "0")}.txt`;
+  // 61 staged files: one new, 58 changed, and one deletion inside the listed files and one past
+  // the card's bound.
+  function stageBulkChanges(root: string): void {
+    mkdirSync(join(root, "bulk"));
+    for (let index = 0; index < 60; index += 1) writeFileSync(join(root, bulk(index)), "v1\n");
+    git(root, ["add", "--", "bulk"]);
+    git(root, ["commit", "--quiet", "-m", "Bulk"]);
+    writeFileSync(join(root, "a-new.md"), "new\n");
+    for (let index = 1; index < 59; index += 1) writeFileSync(join(root, bulk(index)), "v2\n");
+    git(root, ["add", "--", "a-new.md", "bulk"]);
+    git(root, ["rm", "--quiet", "--", bulk(0), bulk(59)]);
+  }
+
   it("marks what a commit does to each listed file and counts deletions past the list", async () => {
     const f = repositoryFixture("autonomous-delivery");
-    const bulk = (index: number): string => `bulk/f-${String(index).padStart(2, "0")}.txt`;
-    mkdirSync(join(f.root, "bulk"));
-    for (let index = 0; index < 60; index += 1) writeFileSync(join(f.root, bulk(index)), "v1\n");
-    git(f.root, ["add", "--", "bulk"]);
-    git(f.root, ["commit", "--quiet", "-m", "Bulk"]);
-    writeFileSync(join(f.root, "a-new.md"), "new\n");
-    for (let index = 1; index < 59; index += 1) writeFileSync(join(f.root, bulk(index)), "v2\n");
-    git(f.root, ["add", "--", "a-new.md", "bulk"]);
-    // One deletion inside the listed files, one past the card's bound.
-    git(f.root, ["rm", "--quiet", "--", bulk(0), bulk(59)]);
-    const commit = await writeTurn(f, commitPlan, "reject");
-    const preview = commit?.gitWrite;
+    stageBulkChanges(f.root);
+    const preview = (await writeTurn(f, commitPlan, "reject"))?.gitWrite;
+    if (preview === undefined) throw new Error("the commit card carried no Git preview");
     expect(preview).toMatchObject({ pathCount: 61, deletedCount: 2 });
-    expect(preview?.paths.slice(0, 3)).toEqual(["a-new.md", bulk(0), bulk(1)]);
-    expect(preview?.changeKinds?.slice(0, 3)).toEqual(["added", "deleted", "modified"]);
-    expect(preview?.changeKinds).toHaveLength(preview?.paths.length ?? -1);
-    expect(preview?.paths.length).toBeLessThan(61);
-    expect(preview?.paths).not.toContain(bulk(59));
+    expect(preview.paths.slice(0, 3)).toEqual(["a-new.md", bulk(0), bulk(1)]);
+    expect(preview.changeKinds?.slice(0, 3)).toEqual(["added", "deleted", "modified"]);
+    expect(preview.changeKinds).toHaveLength(preview.paths.length);
+    expect(preview.paths.length).toBeLessThan(61);
+    expect(preview.paths).not.toContain(bulk(59));
   });
 
   const commitPlan = { operation: "git.commit", message: "Plan" } as const;
