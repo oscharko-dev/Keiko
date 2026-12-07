@@ -1039,6 +1039,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The provider did not confirm the operation. Check remote state before retrying.",
   "codingWorkbench.draftDelivery.reason.github-connection-required":
     "Add or verify the GitHub connection in Knowledge Pods before pushing again.",
+  "codingWorkbench.draftDelivery.reason.github-access-required":
+    "Opening a pull request needs GitHub issue access. Turn it on for this repository in Settings before trying again.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":
     "The remote result could not be matched unambiguously to this task.",
   "codingWorkbench.draftDelivery.reason.approval-invalid":
@@ -1806,7 +1808,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.supportId": "Support id: {correlationId}.",
   "codingWorkbench.githubAccess.title": "GitHub issue access",
   "codingWorkbench.githubAccess.description":
-    "Lets the Coding Workbench read GitHub issues and comments for the selected repository through the local gh CLI. The grant is stored per local checkout; credentials never enter Keiko.",
+    "Lets Keiko read this repository's GitHub issues, pull requests and CI checks, and open pull requests for it, through the GitHub connection in Knowledge Pods. The setting applies to this local checkout.",
   "codingWorkbench.githubAccess.toggle": "Allow reading GitHub issues for this repository",
   "codingWorkbench.githubAccess.repositoryId": "Repository id",
   "codingWorkbench.githubAccess.noRepository":

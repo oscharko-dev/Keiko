@@ -427,6 +427,10 @@ export class DraftDeliveryController implements DraftDeliveryService {
     // cut from; an issue-bound run additionally takes its closing line from the accepted issue.
     const refusal = pullRequestOriginRefusal(context);
     if (refusal !== undefined) return unavailable(refusal);
+    // A Local run that never left its base branch pushed to that branch itself (lab walk,
+    // 2026-12-07): its pull request would compare the branch with itself. It is refused here, before
+    // the delivery record is touched, so a completed push keeps reading as delivered.
+    if (context.headRef === context.baseRef) return unavailable("task-branch-required");
     await resolveDraftRepository(this.options, context);
     const current = this.getOrAdopt(context);
     if (current === undefined) return unavailable("verified-commit-required");

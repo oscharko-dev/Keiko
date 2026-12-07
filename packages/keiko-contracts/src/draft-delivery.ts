@@ -107,6 +107,7 @@ export type DraftDeliveryReason =
   | "issue-drift"
   | "provider-failed"
   | "github-connection-required"
+  | "github-access-required"
   | "ambiguous-remote"
   | "approval-invalid"
   | "payload-changed"
@@ -199,6 +200,7 @@ const PHASE_REASONS: Readonly<Record<DraftDeliveryPhase, ReadonlySet<string>>> =
     "issue-drift",
     "provider-failed",
     "github-connection-required",
+    "github-access-required",
     "ambiguous-remote",
     "approval-invalid",
     "payload-changed",

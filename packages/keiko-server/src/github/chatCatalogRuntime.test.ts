@@ -1,6 +1,9 @@
 import { createGitHubSearchWindow } from "@oscharko-dev/keiko-connectors/github-provider";
 import { describe, expect, it, vi } from "vitest";
-import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  createGitHubRepositoryScope,
+  githubChatDeclarations,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubConnectionRuntime } from "./wiring.js";
 import {
   createGitHubChatCatalogRuntime,
@@ -135,6 +138,25 @@ function reviewRuntime(
     undefined,
   );
 }
+
+// Release 2 Workbench walk, 2026-12-07: a github_write description longer than the managed MCP
+// host's title bound became the tool's title, the host refused the whole GitHub tool set, and the
+// Chat told the person it had no GitHub access.
+it("admits every GitHub Chat tool, github_write included, through the managed MCP host", async () => {
+  const runtime = reviewRuntime(vi.fn<GitHubConnectionRuntime["request"]>(), []);
+  try {
+    const admitted = (await runtime.get()).handlerBindings.map(
+      ({ catalogAction }) => catalogAction,
+    );
+    const declared = githubChatDeclarations().map(({ name }) => name);
+    expect([...admitted].sort((a, b) => a.localeCompare(b))).toEqual(
+      [...declared].sort((a, b) => a.localeCompare(b)),
+    );
+    expect(admitted).toContain("github.write");
+  } finally {
+    await runtime.close();
+  }
+});
 
 const HEAD = "a".repeat(40);
 const DEFAULT_COMMIT = "b".repeat(40);

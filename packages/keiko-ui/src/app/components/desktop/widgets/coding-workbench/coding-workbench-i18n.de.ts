@@ -1076,6 +1076,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Anbieter hat den Vorgang nicht bestätigt. Vor einem erneuten Versuch muss der Zustand auf dem Server geprüft werden.",
   "codingWorkbench.draftDelivery.reason.github-connection-required":
     "Füge vor einem erneuten Push die GitHub-Verbindung in den Knowledge Pods hinzu oder prüfe sie.",
+  "codingWorkbench.draftDelivery.reason.github-access-required":
+    "Für einen Pull Request braucht Keiko den GitHub-Issue-Zugriff. Schalte ihn in den Einstellungen für dieses Repository ein, bevor du es erneut versuchst.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":
     "Das Ergebnis auf dem Server konnte dieser Aufgabe nicht eindeutig zugeordnet werden.",
   "codingWorkbench.draftDelivery.reason.approval-invalid":
@@ -1875,7 +1877,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.supportId": "Support-ID: {correlationId}.",
   "codingWorkbench.githubAccess.title": "GitHub-Issue-Zugriff",
   "codingWorkbench.githubAccess.description":
-    "Erlaubt der Coding Workbench, GitHub-Issues und Kommentare des ausgewählten Repositorys über die lokale gh-CLI zu lesen. Die Freigabe wird pro lokalem Checkout gespeichert; Zugangsdaten gelangen nie in Keiko.",
+    "Erlaubt Keiko, die GitHub-Issues, Pull Requests und CI-Prüfungen dieses Repositorys zu lesen und Pull Requests dafür zu öffnen, über die GitHub-Verbindung in den Knowledge Pods. Die Einstellung gilt für diesen lokalen Checkout.",
   "codingWorkbench.githubAccess.toggle": "Lesen von GitHub-Issues für dieses Repository erlauben",
   "codingWorkbench.githubAccess.repositoryId": "Repository-ID",
   "codingWorkbench.githubAccess.noRepository":

@@ -18,6 +18,9 @@ export const CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS = [
   "remote-required",
   "github-origin-required",
   "issue-binding-required",
+  // A pull request asked for by a run that stands on the branch it would merge into: it would have
+  // nothing to compare, so it is refused before the delivery record is touched.
+  "task-branch-required",
 ] as const;
 
 export type CodingRuntimeDeliveryResult =

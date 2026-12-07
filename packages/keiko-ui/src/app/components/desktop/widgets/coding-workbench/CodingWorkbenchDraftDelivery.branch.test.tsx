@@ -98,6 +98,22 @@ describe("repository delivery of an issue-free branch push", () => {
     ).toBeInTheDocument();
   });
 
+  it("says which setting opens a pull request when the GitHub grant is missing", () => {
+    render(
+      <CodingWorkbenchDraftDelivery
+        snapshot={branchPushSnapshot("recovery-required", "github-access-required")}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Opening a pull request needs GitHub issue access. Turn it on for this repository in Settings before trying again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      translateCodingWorkbench("de", "codingWorkbench.draftDelivery.reason.github-access-required"),
+    ).toContain("GitHub-Issue-Zugriff");
+  });
+
   it("names the remote in both locales", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.draftDelivery.remoteName")).toBe(
       "Remote",

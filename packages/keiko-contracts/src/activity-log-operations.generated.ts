@@ -32250,6 +32250,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "issue-drift",
           "provider-failed",
           "github-connection-required",
+          "github-access-required",
           "ambiguous-remote",
           "approval-invalid",
           "payload-changed",
@@ -32266,6 +32267,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "remote-required",
           "github-origin-required",
           "issue-binding-required",
+          "task-branch-required",
         ],
       },
       revision: {
@@ -32713,7 +32715,14 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["completed", "issue-drift", "remote-drift", "provider-failed", "authority-denied"],
+        values: [
+          "completed",
+          "issue-drift",
+          "remote-drift",
+          "provider-failed",
+          "authority-denied",
+          "github-access-required",
+        ],
       },
       issueBindingDigest: {
         type: "string",

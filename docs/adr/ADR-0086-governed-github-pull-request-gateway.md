@@ -452,8 +452,13 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
   older shape on a GitHub run keeps pushing but cannot become a pull request's record.
 - **The pull request.** `keiko_pull_request` for such a run proposes a DRAFT pull request whose
   repository is the live verified one (re-resolved immediately before every provider read and
-  effect, and held to the checkout's GitHub grant exactly as an issue-bound run is), whose head is
-  the run's task branch and whose base is the branch the task was cut from. The remote base head is
+  effect, and held to the checkout's GitHub grant exactly as an issue-bound run is; because such a
+  run starts without that grant, a missing one blocks the pull request as `github-access-required`,
+  which names the setting to turn on, while its push stays admissible), whose head is
+  the run's task branch and whose base is the branch the task was cut from. A run that still stands
+  on that base branch (a Local checkout where no task branch was created) is refused as
+  `task-branch-required` before its delivery record changes, so a completed push keeps reading as
+  delivered. The remote base head is
   drift-checked against the verified commit's `baseSha` and the remote head against the pushed
   commit, the base-pinned `pr-create` policy pack and the `verifiedCommitSha` pin apply unchanged,
   and the one-use approval binds the exact title and body. The title is the model's argument; the

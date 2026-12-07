@@ -311,7 +311,9 @@ const NO_PATHS = { paths: [], pathCount: 0 } as const;
  * a name shows as a replacement mark, so two files never read as the same one.
  */
 function shownPaths(paths: readonly string[]): readonly string[] {
-  return paths.slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS).map(withHiddenCharactersMarked);
+  return paths
+    .slice(0, CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS)
+    .map((path) => withHiddenCharactersMarked(path));
 }
 
 async function planBranch(

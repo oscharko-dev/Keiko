@@ -171,7 +171,14 @@ const GIT_DRAFT_TARGET_RESOLVED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["completed", "issue-drift", "remote-drift", "provider-failed", "authority-denied"],
+      values: [
+        "completed",
+        "issue-drift",
+        "remote-drift",
+        "provider-failed",
+        "authority-denied",
+        "github-access-required",
+      ],
     },
     // Absent on the line of an issue-free run, whose target is its `origin` and has no issue.
     issueBindingDigest: {
@@ -204,7 +211,8 @@ const GIT_DRAFT_TARGET_RESOLVED_OPERATION = defineActivityLogOperation({
 });
 
 function targetResolutionErrorKind(reason: TargetFailure["reason"]): ActivityLogErrorKind {
-  if (reason === "authority-denied") return "authority-denied";
+  if (reason === "authority-denied" || reason === "github-access-required")
+    return "authority-denied";
   if (reason === "provider-failed") return "unavailable";
   return "conflict";
 }
@@ -835,6 +843,8 @@ class DraftDeliveryFactory {
   // An issue-free run on a github.com origin has no issue to read; it is held to the repository it
   // was admitted with and to the checkout's GitHub grant, which its pull request needs as an
   // issue-bound run's does (ADR-0086 D13). Its push needs neither and never comes through here.
+  // Such a run was admitted without that grant, so a missing one is named for what the person can
+  // do about it, not reported as withdrawn authority (an issue-bound run could not start without it).
   private issueFreeTarget(
     context: DraftDeliveryRunContext,
     root: string,
@@ -842,7 +852,7 @@ class DraftDeliveryFactory {
   ): DraftDeliveryTargetResolution {
     const grant = { correlationId: context.correlationId, activityLog: this.log };
     if (!isGitHubIssueReaderAuthorized(this.deps, root, grant))
-      return { ok: false, reason: "authority-denied" };
+      return { ok: false, reason: "github-access-required" };
     const repository = githubOwnerAndRepoFromRemoteUrl(url);
     return repository === undefined
       ? { ok: false, reason: "remote-drift" }

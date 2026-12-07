@@ -203,6 +203,41 @@ describe("an issue-free run on a verified github.com origin opens a draft pull r
     GIT_FIXTURE_TIMEOUT_MS,
   );
 
+  // Lab walk, 2026-12-07: a Local run that never left its base branch pushed to it, and its pull
+  // request was then refused as remote-drift, which turned the delivered push into "needs
+  // reconciliation". It is refused before the record is touched, with its own reason.
+  it(
+    "refuses a pull request from the base branch itself as task-branch-required and keeps the push",
+    async () => {
+      const subject = await githubFixture();
+      await pushed(subject);
+      const recordedBefore = subject.changes.length;
+      subject.events.length = 0;
+      const sameBranch = new DraftDeliveryController({
+        ...subject.options,
+        context: (): DraftDeliveryRunContext => ({
+          ...subject.context,
+          headRef: subject.context.baseRef,
+        }),
+      });
+      expect(await sameBranch.proposePullRequest(TITLE)).toEqual({
+        status: "unavailable",
+        reason: "task-branch-required",
+      });
+      expect(subject.createCount).toBe(0);
+      expect(subject.changes).toHaveLength(recordedBefore);
+      expect(subject.changes.at(-1)).toMatchObject({ phase: "pushed", reason: "completed" });
+      expect(refusalLines(subject)).toEqual([
+        expect.objectContaining({
+          reason: "task-branch-required",
+          errorKind: "unavailable",
+          level: "warn",
+        }),
+      ]);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
   it(
     "refuses a pull request before any push as verified-commit-required",
     async () => {

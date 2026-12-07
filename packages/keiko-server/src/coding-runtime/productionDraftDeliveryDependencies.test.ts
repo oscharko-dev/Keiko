@@ -993,7 +993,14 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
     f.store.updateGitHubIssueReaderAuthorization(repositoryId ?? "missing", false, 1);
     expect(await f.factory.resolveTarget(f.branchContext)).toEqual({
       ok: false,
-      reason: "authority-denied",
+      reason: "github-access-required",
+    });
+    expect(f.events.at(-1)).toMatchObject({
+      op: "git.draft-target.resolved",
+      level: "warn",
+      errorKind: "authority-denied",
+      correlationId: "delivery-42",
+      extra: { state: "blocked", reason: "github-access-required" },
     });
     // The push of the same run needs no GitHub grant and stays admissible.
     expect(await f.factory.resolveBranchTarget?.(f.branchContext)).toEqual({

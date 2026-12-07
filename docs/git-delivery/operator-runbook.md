@@ -13,7 +13,10 @@ It assumes the implementation from Epic #470 is present and verified by the
 2. Confirm a GitHub connection in the Knowledge Pods hub admits the repository. Pull requests,
    merges, CI reads and pushes to GitHub use that connection; no product path spawns `gh`, and the
    credential stays in the connection's custody. Without such a connection, GitHub fetch, pull and
-   push fail closed with `github-connection-required`.
+   push fail closed with `github-connection-required`. Opening a pull request and reading the
+   repository's issues, pull requests and CI checks also need GitHub issue access for that checkout
+   (Settings). Without it a Coding Workbench run still pushes its branch, and its pull request stops
+   with `github-access-required`.
 
 3. For a remote that is not hosted GitHub, confirm the account Keiko runs as can push to it the same
    way its own shell can: an SSH agent or `~/.ssh` key, or a git credential helper. Such a push runs

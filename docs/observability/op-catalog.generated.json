@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a3a96437d07fb5e5b255756bcf3faf6438940877bffa7b818b2e4751bafe767b",
+    "catalogDigest": "da72a3cc81fbc8f4bc777216a7d6ac78373f29c6518c97f2626abe6b58a77037",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -33550,6 +33550,7 @@
               "issue-drift",
               "provider-failed",
               "github-connection-required",
+              "github-access-required",
               "ambiguous-remote",
               "approval-invalid",
               "payload-changed",
@@ -33565,7 +33566,8 @@
               "repository-required",
               "remote-required",
               "github-origin-required",
-              "issue-binding-required"
+              "issue-binding-required",
+              "task-branch-required"
             ]
           },
           "revision": {
@@ -33695,7 +33697,7 @@
         "proofIds": ["git.draft-delivery.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/draftDeliveryLedger.ts:28",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/draftDeliveryLedger.ts:175"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/draftDeliveryLedger.ts:177"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -33813,7 +33815,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:102",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:724"
+          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:732"
         ]
       },
       {
@@ -34030,7 +34032,8 @@
               "issue-drift",
               "remote-drift",
               "provider-failed",
-              "authority-denied"
+              "authority-denied",
+              "github-access-required"
             ]
           },
           "issueBindingDigest": {
@@ -34062,7 +34065,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:155",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:929"
+          "packages/keiko-server/src/coding-runtime/productionDraftDeliveryDependencies.ts:939"
         ]
       },
       {
