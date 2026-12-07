@@ -119,7 +119,7 @@ export async function readGitCiFailureContext(
     const collection = createGitCiFailureCollection();
     if (sources.length > 0) {
       await reader.checkPullRequest();
-      for (const source of sources) await readSource(reader, source, input, collection);
+      for (const source of sources) await readSource(reader, source, input, collection); // NOSONAR typescript:S9382 -- sources share one reader's call and byte bounds, so they are read in order
       await reader.checkPullRequest();
     }
     const result = context(input, reader, collection, sources.length);
