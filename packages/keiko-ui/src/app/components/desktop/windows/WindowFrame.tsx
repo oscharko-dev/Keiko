@@ -47,6 +47,14 @@ import {
   type WindowType,
 } from "./WindowsRegistry";
 import { WindowBodyBoundary } from "./WindowBodyBoundary";
+import { WindowHelpButton } from "../help/WindowHelpButton";
+import {
+  helpTopicForWindow,
+  localizedWindowInstanceTitle,
+  type HelpTopic,
+} from "../help/helpTopics";
+import { openWindowHelp, type WindowHelpTrigger } from "../help/openWindowHelp";
+import helpStyles from "../help/WindowHelp.module.css";
 import { startingProjectRoot } from "./startingProjectRoot";
 import { useHeaderFocusContinuity } from "./useHeaderFocusContinuity";
 import type { AppWindow, ConnState, View } from "./types";
@@ -882,6 +890,72 @@ function raiseWindowForInteraction(api: WorkspaceApi, id: string): void {
   api.focus(id);
 }
 
+// Opening the Help window (help button or F1) is its own interaction: a raise still pending from an
+// earlier click into this window must not put the window back over the guide it just opened.
+function openHelpForInteraction(
+  api: WorkspaceApi,
+  topic: HelpTopic,
+  trigger: WindowHelpTrigger,
+): void {
+  noteWindowInteraction();
+  openWindowHelp(api, topic, trigger);
+}
+
+// Only a window showing its content offers its guide; a compact or "too small" body does not.
+function frameHelpTopic(bodyMode: BodySelection["mode"], type: WindowType): HelpTopic | null {
+  return bodyMode === "full" ? helpTopicForWindow(type) : null;
+}
+
+// F1 anywhere inside a window with a guide opens that guide. Returns whether it handled the key.
+function handleHelpKey(
+  e: ReactKeyboardEvent<HTMLElement>,
+  api: WorkspaceApi,
+  topic: HelpTopic | null,
+): boolean {
+  if (e.key !== "F1" || topic === null) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  openHelpForInteraction(api, topic, "f1");
+  return true;
+}
+
+function windowFrameClassName(helpTopic: HelpTopic | null): string {
+  const base = `window ${selectionStyles.workspaceWindow} ${controlStyles.cmpViewportWindow}`;
+  return helpTopic === null ? base : `${base} ${helpStyles.cmpWithHelp}`;
+}
+
+// A window with a guide keeps a narrow right column in its body free for the help button.
+function windowBodyClassName(helpTopic: HelpTopic | null): string {
+  return helpTopic === null ? "win-body" : `win-body ${helpStyles.cmpBody}`;
+}
+
+// While the help button is hovered, a window with a guide hides its connection ports.
+function windowPortClassName(edge: Port, helpTopic: HelpTopic | null): string {
+  const base = `win-port wp-${edge}`;
+  return helpTopic === null ? base : `${base} ${helpStyles.cmpPort}`;
+}
+
+function FrameHelpButton({
+  api,
+  topic,
+  windowTitle,
+}: {
+  readonly api: WorkspaceApi;
+  readonly topic: HelpTopic | null;
+  readonly windowTitle: string;
+}): ReactNode {
+  if (topic === null) return null;
+  return (
+    <WindowHelpButton
+      topic={topic}
+      windowTitle={windowTitle}
+      onOpen={(chosen) => {
+        openHelpForInteraction(api, chosen, "click");
+      }}
+    />
+  );
+}
+
 // Audit C061 / WCAG 2.4.11 is about TABBING into a lower, overlapped window: the focused control
 // must not stay hidden behind the top window. It is not about focus a window's own content takes
 // while it initializes. Monaco mounting, a workspace-trust banner or a dialog autofocusing all fire
@@ -1405,8 +1479,10 @@ function WindowFrameImpl({
   // Enter is pressed. The connection ports still own Enter/Space when focus is on a
   // port (their handler stops propagation), so this only fires for the section
   // itself — mirroring the section's pointer-down confirm path.
+  const helpTopic = frameHelpTopic(bodyMode, win.type);
   const onSectionKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLElement>): void => {
+      if (handleHelpKey(e, api, helpTopic)) return;
       if (e.target !== e.currentTarget) return;
       if (e.key === " " || e.code === "Space") {
         e.preventDefault();
@@ -1421,11 +1497,11 @@ function WindowFrameImpl({
         stopPropagation: () => e.stopPropagation(),
       } as ReactPointerEvent<Element>);
     },
-    [api, win.id, connState],
+    [api, win.id, connState, helpTopic],
   );
 
   const sub = bodyMode === "full" ? subText(win.type, win.cfg) : null;
-  const windowTitle = localizedWindowTitle(t, win.type);
+  const windowTitle = localizedWindowInstanceTitle(t, win);
   const windowLabel = accessibleWindowLabel(windowTitle, sub, selected, t);
   const headerFocus = useHeaderFocusContinuity();
   const showHeaderZoom = headerShowsZoom(bodyMode === "full", zoom, win.w, ew);
@@ -1478,7 +1554,7 @@ function WindowFrameImpl({
   // on this window's stacking layer (see WorkspaceSelection.module.css
   // .selectionRing), not as extra chrome here. `data-selected` below remains
   // the source of truth for a11y and for that overlay to find this geometry.
-  const windowClassName = `window ${selectionStyles.workspaceWindow} ${controlStyles.cmpViewportWindow}`;
+  const windowClassName = windowFrameClassName(helpTopic);
 
   return (
     // GEN-UI-KEYBOARD-011 / WCAG 2.1.1 — this named window region is keyboard
@@ -1667,7 +1743,7 @@ function WindowFrameImpl({
           </header>
           <div
             ref={bodyRef}
-            className="win-body"
+            className={windowBodyClassName(helpTopic)}
             data-window-body
             data-mode={bodyMode}
             style={bodyStyle}
@@ -1677,6 +1753,7 @@ function WindowFrameImpl({
           </div>
         </div>
       </div>
+      <FrameHelpButton api={api} topic={helpTopic} windowTitle={windowTitle} />
       {resizeHandlesAllowed(win.max, layoutLocked)
         ? HANDLES.map((d: Handle) => (
             // GEN-UI-INTERACTION-007 — the resize handles are pointer-only affordances;
@@ -1695,7 +1772,7 @@ function WindowFrameImpl({
             <button
               key={`p${d}`}
               type="button"
-              className={`win-port wp-${d}`}
+              className={windowPortClassName(d, helpTopic)}
               title={t("window.connectPort.title")}
               aria-label={t("window.connectPort.aria", {
                 title: windowTitle,

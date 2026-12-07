@@ -1867,6 +1867,52 @@ describe("makeMutations.add — visible initial geometry", () => {
   });
 });
 
+describe("makeMutations.add — one Help window per topic (#4649)", () => {
+  function harness(): {
+    add: ReturnType<typeof makeMutations>["add"];
+    update: (id: string, patch: Partial<AppWindow>) => void;
+    guides: () => readonly AppWindow[];
+  } {
+    let wins: AppWindow[] | null = [];
+    const setWins: Dispatch<SetStateAction<AppWindow[] | null>> = (fn) => {
+      wins = typeof fn === "function" ? fn(wins) : fn;
+    };
+    const zc = { current: 0 };
+    const worldVP = (): { x: number; y: number; w: number; h: number } => ({
+      x: 0,
+      y: 0,
+      w: 1600,
+      h: 1000,
+    });
+    const { add } = makeMutations({ setWins, zc, worldVP });
+    return {
+      add,
+      update: (id, patch): void => {
+        wins = (wins ?? []).map((w) => (w.id === id ? { ...w, ...patch } : w));
+      },
+      guides: () => (wins ?? []).filter((w) => w.type === "help"),
+    };
+  }
+
+  it("focuses and restores the open guide when the same topic is asked for again", () => {
+    const h = harness();
+    const chat = h.add("help", { topic: "chat" });
+    const files = h.add("help", { topic: "files" });
+    expect(chat).not.toBeNull();
+    expect(files).not.toBe(chat);
+    if (chat === null) return;
+    h.update(chat, { minimized: true });
+
+    expect(h.add("help", { topic: "chat" })).toBe(chat);
+    expect(h.guides()).toHaveLength(2);
+    const reopened = h.guides().find((w) => w.id === chat);
+    const other = h.guides().find((w) => w.id === files);
+    expect(reopened?.minimized).toBe(false);
+    expect(reopened?.z).toBeGreaterThan(other?.z ?? Infinity);
+    expect(reopened?.cfg["topic"]).toBe("chat");
+  });
+});
+
 describe("makeMutations.add — QI run-card dedup (#270)", () => {
   function harness(): {
     add: ReturnType<typeof makeMutations>["add"];

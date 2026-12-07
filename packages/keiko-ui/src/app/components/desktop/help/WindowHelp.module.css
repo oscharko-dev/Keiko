@@ -1,0 +1,189 @@
+/* Window help button — sits inside the window, directly under the close button (same column, same
+   Lift ring-halo language as the window controls), and its hover/focus explanation. */
+
+/* A window that carries the help button keeps a narrow right column free so the button never
+   covers the window's own controls. */
+.cmpBody {
+  padding-right: 36px;
+}
+
+/* While the pointer rests on the help button or its explanation, the window's connection ports step
+   back so they do not sit on top of the tooltip. A window in a connect flow keeps them. */
+.cmpWithHelp:not([data-conn]):has(.cmpButton:hover, .cmpTooltip:hover) .cmpPort {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cmpAnchor {
+  position: absolute;
+  top: 44px;
+  right: 9px;
+  z-index: 4;
+}
+
+.cmpButton {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: color var(--dur-fast);
+}
+
+.cmpButton > svg {
+  position: relative;
+  z-index: 1;
+}
+
+.cmpButton::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--border-subtle) inset;
+  transition:
+    box-shadow var(--dur-fast),
+    transform var(--dur-fast);
+}
+
+.cmpButton:hover,
+.cmpButton:focus-visible {
+  color: var(--text-accent);
+}
+
+.cmpButton:hover::before,
+.cmpButton:focus-visible::before {
+  box-shadow:
+    0 0 0 1px var(--border-default) inset,
+    0 0 0 4px var(--accent-glow);
+}
+
+.cmpButton:active::before {
+  transform: scale(0.92);
+}
+
+.cmpButton:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpTooltip {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: -9px;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 14px 16px 12px;
+  background: var(--popover-surface);
+  border: 1px solid var(--popover-border);
+  border-radius: var(--radius-surface);
+  box-shadow: var(--popover-shadow);
+  color: var(--text-primary);
+  text-align: left;
+  z-index: var(--z-tooltip);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast),
+    visibility var(--dur-fast);
+}
+
+/* The arrow points up at the button's centre. */
+.cmpTooltip::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  right: 18px;
+  width: 10px;
+  height: 10px;
+  background: var(--popover-surface);
+  border-left: 1px solid var(--popover-border);
+  border-top: 1px solid var(--popover-border);
+  transform: rotate(45deg);
+}
+
+.cmpAnchor:not([data-dismissed]) .cmpButton:hover + .cmpTooltip,
+.cmpAnchor:not([data-dismissed]) .cmpButton:focus-visible + .cmpTooltip,
+.cmpAnchor:not([data-dismissed]) .cmpTooltip:hover {
+  visibility: visible;
+  opacity: 1;
+}
+
+.cmpEyebrow {
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.cmpHeading {
+  margin-bottom: 6px;
+  font-size: 13.5px;
+  font-weight: var(--weight-strong);
+}
+
+.cmpSummary {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cmpPoints {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpPoints li {
+  display: flex;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.cmpPoints li > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-accent);
+}
+
+.cmpFooter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  font-weight: var(--weight-strong);
+  color: var(--text-accent);
+}
+
+.cmpKbd {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpButton,
+  .cmpButton::before,
+  .cmpTooltip {
+    transition: none;
+  }
+}

@@ -6,6 +6,7 @@ import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { ConnectorPickerWidget } from "../widgets/cards/ConnectorPickerWidget";
 import type { AppWindow, Connection } from "../windows/types";
 import {
+  enforceWorkspaceWindowInvariants,
   MAX_PERSISTED_CONNECTION_SCAN,
   parsePersistedConnections,
   parsePersistedWindows,
@@ -374,6 +375,28 @@ describe("workspace-persistence", () => {
       ]);
       expect(rejected?.cfg).toEqual({});
     }
+  });
+
+  it("retains only a known Help window topic", () => {
+    const [kept] = sanitizePersistedWindows([
+      win({ id: "help", type: "help", cfg: { topic: "localKnowledge", extra: "x" } }),
+    ]);
+    expect(kept?.cfg).toEqual({ topic: "localKnowledge" });
+    for (const topic of ["settings", "help", "", "../chat", 1, true, { topic: "chat" }]) {
+      const [rejected] = sanitizePersistedWindows([
+        { ...win({ id: "help", type: "help" }), cfg: { topic } },
+      ]);
+      expect(rejected?.cfg).toEqual({});
+    }
+  });
+
+  it("restores one Help window per topic and keeps the topmost of a duplicated topic", () => {
+    const restored = enforceWorkspaceWindowInvariants([
+      win({ id: "help-a", type: "help", z: 2, cfg: { topic: "chat" } }),
+      win({ id: "help-b", type: "help", z: 5, cfg: { topic: "chat" } }),
+      win({ id: "help-c", type: "help", z: 3, cfg: { topic: "files" } }),
+    ]);
+    expect(restored.map((w) => w.id)).toEqual(["help-b", "help-c"]);
   });
 
   it("retains only the closed Coding Workbench Git binding marker", () => {
