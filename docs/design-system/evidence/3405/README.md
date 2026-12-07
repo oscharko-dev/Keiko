@@ -1145,3 +1145,13 @@ The Chat Git refusal sentences for a push address that cannot be shown unambiguo
 changed both optional catalogs once more. The nine Chromium cases passed in 1.6 minutes in the same
 image, only the three records were renewed, and the Editor budgets passed with the committed bundle
 record.
+
+## Chat Git review round — 2026-12-07 (#4614, #4615, #4616)
+
+The refusal sentences for an unknown Git outcome, a local branch race, a refused Git step, a
+destination Keiko may not push to and a missing remote repository, and the localized
+Add repository dialog sentences, changed both optional catalogs. The nine Chromium cases passed in
+1.6 minutes in the Linux gates image with Node 26.13.1 and the OS keychain off, including real BFF
+outage recovery. Only the three records were renewed; they bind the revised catalogs and pass the
+freshness gate. The Editor B1, B2 and B3 budgets passed with the committed, byte-identical bundle
+record.
