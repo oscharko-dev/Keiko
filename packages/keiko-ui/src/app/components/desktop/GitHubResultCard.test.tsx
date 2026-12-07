@@ -1737,8 +1737,8 @@ describe.each([
     [
       [{ ...CURRENT_POD, connectionCurrent: false }],
       [
-        "Verify this GitHub Pod's connection in Settings before requesting the repository again.",
-        "Bestätige die Verbindung dieses GitHub-Pods in den Einstellungen, bevor du das Repository erneut anforderst.",
+        "Verify this GitHub Pod's connection in Knowledge Pods before requesting the repository again.",
+        "Bestätige die Verbindung dieses GitHub-Pods in den Knowledge Pods, bevor du das Repository erneut anforderst.",
       ],
     ],
   ] as const)(
