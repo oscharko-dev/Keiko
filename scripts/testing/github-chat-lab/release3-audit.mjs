@@ -129,7 +129,7 @@ const WITHOUT_TEMPLATE = {
   none: "no-template-recorded",
 };
 
-/** One review against the templates that exist now: `{ template, revision }` entries. */
+/** One review against the templates that exist now and those it recorded: `{ template, revision }` entries. */
 export function auditReview(body, templates) {
   const provenance = readGitHubReviewProvenance(body);
   if (provenance.kind !== "template")
@@ -193,16 +193,58 @@ export function auditPulls(pulls, templates) {
 
 /**
  * The templates of the default branch as the product catalogue reads them: any template that does
- * not parse empties the catalogue, so no review is judged by a partial one.
+ * not parse empties the catalogue, so no review is judged by a partial one. A file is a text or
+ * `{ text, path }`; the path lets a review's recorded commit be read for the same file.
  */
 export function parseTemplateFiles(files, revision) {
   const templates = [];
-  for (const text of files) {
+  for (const file of files) {
+    const { text, path } = typeof file === "string" ? { text: file } : file;
     const parsed = parseGitHubReviewTemplate(text);
     if (!parsed.ok) return [];
-    templates.push({ template: parsed.template, revision });
+    templates.push({ template: parsed.template, revision, path });
   }
   return templates;
+}
+
+/**
+ * The template files the audited reviews need at the commit they recorded: a review names a
+ * template of the catalogue, records a commit that is not the one the catalogue was read at, and
+ * no catalogue entry has that name, version and commit. One entry per distinct commit and path,
+ * in the order the reviews are met.
+ */
+export function recordedTemplateReads(pulls, templates) {
+  const reads = new Map();
+  for (const pull of pulls.slice(0, AUDIT_PULLS_MAX)) {
+    const considered = pull.reviews.filter(({ state }) => state !== "PENDING");
+    for (const { body } of considered.slice(-AUDIT_REVIEWS_MAX)) {
+      const provenance = readGitHubReviewProvenance(body);
+      if (provenance.kind !== "template" || !/^[0-9a-f]{40}$/iu.test(provenance.revision)) continue;
+      const named = templates.filter(({ template }) => template.name === provenance.name);
+      const settled = named.some(
+        ({ template, revision }) =>
+          template.version === provenance.version && sameRevision(provenance.revision, revision),
+      );
+      if (settled) continue;
+      for (const { path } of named)
+        if (path !== undefined)
+          reads.set(`${provenance.revision.toLowerCase()}|${path}`, {
+            commit: provenance.revision.toLowerCase(),
+            path,
+          });
+    }
+  }
+  return [...reads.values()];
+}
+
+/** The catalogue plus each file read at a recorded commit; a file that does not parse adds nothing. */
+export function withRecordedTemplates(templates, recorded) {
+  const added = [];
+  for (const { commit, path, text } of recorded) {
+    const parsed = parseGitHubReviewTemplate(text);
+    if (parsed.ok) added.push({ template: parsed.template, revision: commit, path });
+  }
+  return [...templates, ...added];
 }
 
 function sameList(left, right) {

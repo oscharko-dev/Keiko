@@ -9,6 +9,16 @@ import type { GitHubReadRefusal } from "./refusals.js";
 import { resolveGitHubRepository } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
 
+/** A file attached to a draft: publishing the release makes it downloadable. */
+export interface GitHubReleaseAsset {
+  readonly id: number;
+  readonly name: string;
+  readonly size: number;
+  /** GitHub's content digest (`sha256:…`) where it reports one. */
+  readonly digest: string | null;
+  readonly state: string;
+}
+
 /** What a person approves when a draft release is published, and what is re-read before dispatch. */
 export interface GitHubReleasePin {
   readonly id: number;
@@ -17,6 +27,8 @@ export interface GitHubReleasePin {
   readonly title: string;
   readonly body: string;
   readonly prerelease: boolean;
+  /** Every file the draft carries, by ID: an added, removed or replaced file changes the digest. */
+  readonly assets: readonly GitHubReleaseAsset[];
   /** The commit the published tag names: where the tag already is, or the target's head now. */
   readonly commit: string;
   /** The tag exists already, so publishing leaves it where it is. */
@@ -30,6 +42,8 @@ interface Refused {
 }
 
 const MAX_TARGET = 255;
+/** GitHub accepts at most 1,000 files on one release. */
+const MAX_ASSETS = 1000;
 const BAD: Refused = { reason: "github-response-unavailable" };
 
 /** The text a release carries as GitHub serves it; a missing name or body is the empty text. */
@@ -42,6 +56,28 @@ function validTarget(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= MAX_TARGET;
 }
 
+function sizeOf(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function releaseAsset(value: unknown): GitHubReleaseAsset | undefined {
+  const row = gitHubJsonObject(value);
+  if (row === undefined || !nativeNumber(row.id) || !sizeOf(row.size)) return undefined;
+  const { name, state } = row;
+  const digest = row.digest ?? null;
+  if (typeof name !== "string" || name.length === 0 || typeof state !== "string") return undefined;
+  if (digest !== null && typeof digest !== "string") return undefined;
+  return { id: row.id, name, size: row.size, digest, state };
+}
+
+/** The files GitHub lists on the draft, ordered by ID; an unreadable list is no list at all. */
+function releaseAssets(value: unknown): readonly GitHubReleaseAsset[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_ASSETS) return undefined;
+  const assets = value.map(releaseAsset);
+  if (!assets.every((asset): asset is GitHubReleaseAsset => asset !== undefined)) return undefined;
+  return [...assets].sort((left, right) => left.id - right.id);
+}
+
 /** The draft as GitHub serves it, with a missing name or body as the empty text. */
 function gitHubDraftRelease(body: unknown, id: number): GitHubReleaseDraft | undefined {
   const row = gitHubJsonObject(body);
@@ -49,9 +85,10 @@ function gitHubDraftRelease(body: unknown, id: number): GitHubReleaseDraft | und
   const { tag_name: tag, target_commitish: target } = row;
   const title = optionalText(row.name);
   const text = optionalText(row.body);
-  if (title === undefined || text === undefined) return undefined;
+  const assets = releaseAssets(row.assets);
+  if (title === undefined || text === undefined || assets === undefined) return undefined;
   if (!isGitHubBranchName(tag) || !validTarget(target)) return undefined;
-  return { id, tag, target, title, body: text, prerelease: row.prerelease };
+  return { id, tag, target, title, body: text, prerelease: row.prerelease, assets };
 }
 
 function refPath(kind: "tags" | "heads", name: string): string {

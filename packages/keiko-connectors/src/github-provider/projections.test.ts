@@ -169,3 +169,16 @@ describe("GitHub review thread repository binding", () => {
     expect(projectGitHubOperation("github.review-threads", retired, OPTIONS)).toBeUndefined();
   });
 });
+
+describe("GitHub release projection", () => {
+  it("reports a release's target_commitish as its target, never as a commit", () => {
+    const page = projectGitHubOperation(
+      "github.releases",
+      [{ id: 501, name: "Spring", tag_name: "v1.2.0", target_commitish: "main", draft: true }],
+      OPTIONS,
+    );
+    const [item] = page?.items ?? [];
+    expect(item).toMatchObject({ name: "v1.2.0", target: "main" });
+    expect(item).not.toHaveProperty("commit");
+  });
+});

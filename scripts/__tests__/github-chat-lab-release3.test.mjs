@@ -9,7 +9,9 @@ import {
   auditPulls,
   auditReview,
   parseTemplateFiles,
+  recordedTemplateReads,
   reviewSections,
+  withRecordedTemplates,
 } from "../testing/github-chat-lab/release3-audit.mjs";
 import {
   countTypedTerminals,
@@ -113,6 +115,56 @@ describe("independent review verdicts", () => {
     expect(
       parseTemplateFiles([templateText("Team review", 1, ["Summary"]), "no front matter"], COMMIT),
     ).toEqual([]);
+  });
+});
+
+describe("independent audit of a review recorded at an older commit", () => {
+  const OLD = "e".repeat(40);
+  const current = parseTemplateFiles(
+    [
+      {
+        path: ".github/review-templates/team.md",
+        text: templateText("Team review", 1, ["Summary", "Risks", "Tests"]),
+      },
+    ],
+    COMMIT,
+  );
+  const pulls = [
+    {
+      number: 1,
+      reviews: [
+        { id: 1, state: "COMMENTED", body: review(FULL, trailer("Team review", 1, OLD)) },
+        { id: 2, state: "COMMENTED", body: review(FULL, trailer("Team review", 1, OLD)) },
+        { id: 3, state: "COMMENTED", body: review(FULL, trailer("Team review", 1, COMMIT)) },
+        { id: 4, state: "COMMENTED", body: review(FULL, trailer("Other", 1, OLD)) },
+      ],
+    },
+  ];
+
+  it("asks for each recorded commit and file once and only when the catalogue lacks it", () => {
+    expect(recordedTemplateReads(pulls, current)).toEqual([
+      { commit: OLD, path: ".github/review-templates/team.md" },
+    ]);
+  });
+
+  it("judges against the template at the recorded commit, and leaves an unread commit unjudged", () => {
+    const [read] = recordedTemplateReads(pulls, current);
+    const at = templateText("Team review", 1, ["Summary", "Risks", "Tests", "Rollout"]);
+    const audited = withRecordedTemplates(current, [{ ...read, text: at }]);
+    expect(auditReview(pulls[0].reviews[0].body, audited)).toMatchObject({
+      status: "lacks",
+      lacking: ["Rollout"],
+    });
+    expect(auditReview(pulls[0].reviews[0].body, current).reason).toBe("revision-unavailable");
+    expect(auditReview(pulls[0].reviews[0].body, withRecordedTemplates(current, [])).reason).toBe(
+      "revision-unavailable",
+    );
+    expect(
+      auditReview(
+        pulls[0].reviews[0].body,
+        withRecordedTemplates(current, [{ ...read, text: "no front matter" }]),
+      ).reason,
+    ).toBe("revision-unavailable");
   });
 });
 

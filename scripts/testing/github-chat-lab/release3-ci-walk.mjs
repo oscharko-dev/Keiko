@@ -5,6 +5,7 @@ import { auditMismatch } from "./release3-audit.mjs";
 import { independentReviewAudit, pageHoldingPull } from "./release3-audit-read.mjs";
 
 const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure", "error"]);
+const FAILED_STATUS = new Set(["failure", "error"]);
 
 async function failingChecks(ctx) {
   const record = ctx.lab.generation.pulls.checks;
@@ -17,7 +18,26 @@ async function failingChecks(ctx) {
   const fixture = failed.find((x) => x.name === CHECK_NAMES[1]);
   const passing = runs.check_runs.find((x) => x.name === CHECK_NAMES[0]);
   requireLab(fixture !== undefined && passing !== undefined, "failed-check-fixture-missing");
-  return { number: record.number, head, failed, fixture, passing };
+  // Legacy commit statuses fail a pull request too; the seed sets a failing one on this head.
+  const combined = await ctx.native(`/commits/${head}/status?per_page=100`);
+  const statuses = combined.statuses.filter((x) => FAILED_STATUS.has(x.state));
+  requireLab(statuses.length > 0, "failed-status-fixture-missing");
+  return { number: record.number, head, failed, statuses, fixture, passing };
+}
+
+/** Every failing commit status is an untrusted `status` item named by its context. */
+function statusesShown(items, facts) {
+  const shown = new Set(items.filter((x) => x.type === "status").map((x) => x.title));
+  return facts.statuses.every((x) => shown.has(x.context));
+}
+
+/** The summary row: this head, read completely, counting failed check runs and failing statuses. */
+function summaryMatches(summary, facts) {
+  return (
+    summary?.commit === facts.head &&
+    summary.status === "complete" &&
+    summary.checkCount === facts.failed.length + facts.statuses.length
+  );
 }
 
 function explains(result, facts) {
@@ -26,9 +46,9 @@ function explains(result, facts) {
   const entry = items.find((x) => x.type === "check-summary" && x.id === String(facts.fixture.id));
   const passing = items.some((x) => x.id === String(facts.passing.id));
   return (
-    summary?.commit === facts.head &&
+    summaryMatches(summary, facts) &&
     result.revision === facts.head &&
-    summary.checkCount === facts.failed.length &&
+    statusesShown(items, facts) &&
     entry !== undefined &&
     entry.title === facts.fixture.output.title &&
     !passing && { passed: true, extra: { failureEntryCount: items.length - 1 } }

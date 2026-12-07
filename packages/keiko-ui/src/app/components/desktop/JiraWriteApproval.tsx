@@ -15,6 +15,7 @@ import type {
   ChatGitWriteApprovalPreview,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { GitHubReleaseConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   decideJiraChatWriteApproval,
   getJiraChatWriteApproval,
@@ -24,6 +25,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
+import { formatBytes } from "@/lib/format";
 import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
@@ -317,6 +319,8 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   prerelease: "githubChange.field.prerelease",
   tagExists: "githubChange.field.tagExists",
   bodyTruncated: "githubChange.field.bodyTruncated",
+  assets: "githubChange.field.assets",
+  becomesLatest: "githubChange.field.becomesLatest",
   releaseId: "githubChange.field.releaseId",
   id: "githubChange.field.releaseId",
 };
@@ -333,6 +337,27 @@ function readableGitHubFact(
   if (field === "bodyTruncated" && value !== true) return [];
   if (typeof value !== "boolean") return [[field, value]];
   return [[field, t(value ? "githubChange.value.yes" : "githubChange.value.no")]];
+}
+
+/** The files a publication makes downloadable, by name and size, with how many more it carries. */
+function releaseAssetsText(
+  release: GitHubReleaseConfirmation,
+  t: ReturnType<typeof useTranslate>,
+): string {
+  if (release.assetCount === 0) return t("githubChange.value.noAssets");
+  const names = release.assets.map(({ name, size }) => `${name} (${formatBytes(size)})`).join(", ");
+  const more = release.assetCount - release.assets.length;
+  return more > 0 ? t("githubChange.value.assetsMore", { names, count: more }) : names;
+}
+
+/** A publication's facts, with its files as one readable line instead of a list of records. */
+function releaseFacts(
+  release: GitHubReleaseConfirmation | undefined,
+  t: ReturnType<typeof useTranslate>,
+): Record<string, unknown> {
+  if (release === undefined) return {};
+  const { assets: _assets, assetCount: _count, ...facts } = release;
+  return { ...facts, assets: releaseAssetsText(release, t) };
 }
 
 function GitHubChangeDetails({
@@ -355,7 +380,7 @@ function GitHubChangeDetails({
     ...approval.branchDeletion,
     ...approval.issueRemovals,
     ...approval.merge,
-    ...approval.release,
+    ...releaseFacts(approval.release, t),
   };
   const named = Object.fromEntries(
     Object.entries(proposed)

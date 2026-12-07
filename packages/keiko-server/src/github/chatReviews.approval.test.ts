@@ -1390,6 +1390,7 @@ const DRAFT_RELEASE = {
   draft: true,
   prerelease: false,
   published_at: null,
+  assets: [{ id: 7001, name: "keiko-1.2.0.tgz", size: 2048, digest: null, state: "uploaded" }],
 };
 
 const RELEASE_HEAD = "a".repeat(40);
@@ -1443,6 +1444,9 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
             prerelease: false,
             body: "Notes",
             bodyTruncated: false,
+            assets: [{ name: "keiko-1.2.0.tgz", size: 2048 }],
+            assetCount: 1,
+            becomesLatest: true,
           },
         },
       });

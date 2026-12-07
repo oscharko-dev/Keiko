@@ -82,6 +82,7 @@ const BASE_ROUTES: Routes = {
   [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [FAILED, PASSED] }),
   "/check-runs/301/annotations": ok([ANNOTATION]),
   "/actions/jobs/301": ok(JOB),
+  [`/commits/${HEAD}/status`]: ok({ state: "success", statuses: [] }),
 };
 
 /** Answers page n of a paginated route with pages[n - 1]; GitHub announces a further page. */
@@ -101,6 +102,7 @@ const DOCUMENTED_ROUTES = [
   "GET /repos/{owner}/{repo}/actions/jobs/{job_id}",
   "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
   "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
+  "GET /repos/{owner}/{repo}/commits/{ref}/status",
   "GET /repos/{owner}/{repo}/pulls/{pull_number}",
 ];
 
@@ -286,6 +288,146 @@ describe("check failure analysis", () => {
     const { read } = reader({ ...BASE_ROUTES, "/actions/jobs/301": { kind: "stale-connection" } });
     await expect(readGitHubCheckFailures(read, repository, 7)).resolves.toEqual({
       reason: "connection-changed",
+    });
+  });
+});
+
+describe("check list size and commit statuses", () => {
+  const STATUS_ROUTE = `/commits/${HEAD}/status`;
+  /** A run row of the size GitHub sends for a passing Actions job (about 3.6 KB). */
+  function realisticRow(id: number, failed: boolean): Record<string, unknown> {
+    return {
+      ...PASSED,
+      id,
+      conclusion: failed ? "failure" : "success",
+      app: { slug: "other" },
+      output: { title: "t", summary: failed ? "broken" : null, annotations_count: 0 },
+      padding: "p".repeat(3_400),
+    };
+  }
+  const status = (state: string, context: string, description: string | null): unknown => ({
+    state,
+    context,
+    description,
+  });
+
+  it("keeps the failed count when the list page is far larger than the content bound", async () => {
+    const rows = Array.from({ length: 92 }, (_unused, index) =>
+      realisticRow(1_000 + index, index % 23 === 0),
+    );
+    expect(Buffer.byteLength(JSON.stringify({ check_runs: rows }))).toBeGreaterThan(
+      GIT_CI_FAILURE_MAX_INPUT_BYTES,
+    );
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: rows }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.failedCheckCount).toBe(4);
+    expect(result.checkCountKnown).toBe(true);
+    const { data } = checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 });
+    expect((data.items as readonly Record<string, unknown>[])[0]).toMatchObject({
+      checkCount: 4,
+    });
+  });
+
+  it("states no check count when the list was not read to its end", async () => {
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: paged(
+        [{ check_runs: [FAILED] }, { check_runs: [PASSED] }, { check_runs: [PASSED] }],
+        true,
+      ),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.checkCountKnown).toBe(false);
+    const { data } = checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 });
+    const summary = (data.items as readonly Record<string, unknown>[])[0];
+    expect(summary).toMatchObject({ type: "summary", status: "incomplete" });
+    expect(summary).not.toHaveProperty("checkCount");
+  });
+
+  it("reports and counts a failing commit status while every check run is green", async () => {
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [PASSED] }),
+      [STATUS_ROUTE]: ok({
+        state: "failure",
+        statuses: [
+          status("failure", "ci/legacy", "Build broke"),
+          status("success", "ci/other", "fine"),
+          status("error", "ci/err", null),
+        ],
+      }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const { data } = checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 });
+    const items = data.items as readonly Record<string, unknown>[];
+    expect(items[0]).toMatchObject({ type: "summary", checkCount: 2, status: "complete" });
+    expect(items.slice(1)).toEqual([
+      { type: "status", id: "ci/legacy", title: "ci/legacy", text: "Build broke", untrusted: true },
+      { type: "status", id: "ci/err", title: "ci/err", text: "", untrusted: true },
+    ]);
+  });
+
+  it("marks the result incomplete and says so when commit statuses are not permitted", async () => {
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [STATUS_ROUTE]: { kind: "response", status: 403, headers: new Headers(), body: {} },
+      "/actions/jobs/301": { kind: "response", status: 403, headers: new Headers(), body: {} },
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const { data } = checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 });
+    const summary = (data.items as readonly Record<string, unknown>[])[0];
+    expect(summary).toMatchObject({ status: "incomplete" });
+    expect(summary).not.toHaveProperty("checkCount");
+    expect(String(summary?.text)).toMatch(/commit statuses could not be read/iu);
+    expect(String(summary?.text)).toMatch(/job steps could not be read/iu);
+  });
+
+  it("refuses the read when a status description spells the connection credential", async () => {
+    const exposesCredential = (text: string): boolean => text.includes(CONNECTION_VALUE);
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [STATUS_ROUTE]: {
+        kind: "response",
+        status: 200,
+        headers: new Headers(),
+        body: {
+          state: "failure",
+          statuses: [
+            status(
+              "failure",
+              "ci/x",
+              `leak ${CONNECTION_VALUE.slice(0, 8)}<!-- -->${CONNECTION_VALUE.slice(8)}`,
+            ),
+          ],
+        },
+        exposesCredential,
+      },
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) {
+      expect(result.reason).toBe("credential-reflected");
+      return;
+    }
+    expect(
+      checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 }),
+    ).toMatchObject({ isError: true, data: { reason: "credential-reflected" } });
+  });
+
+  it("still refuses when the head moves while the statuses are read", async () => {
+    let reads = 0;
+    const { read } = reader({
+      ...BASE_ROUTES,
+      "/pulls/7": () => ok(++reads === 1 ? PULL : { ...PULL, head: { sha: "c".repeat(40) } }),
+    });
+    await expect(readGitHubCheckFailures(read, repository, 7)).resolves.toEqual({
+      reason: "pull-request-changed",
     });
   });
 });

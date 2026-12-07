@@ -31,6 +31,7 @@ import {
   type GitHubPullAudit,
   type GitHubReviewAudit,
 } from "./reviewAudit.js";
+import { withRecordedTemplates } from "./reviewAuditHistory.js";
 import { sourceRevision } from "./reviewBody.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
 import { listGitHubReviewTemplateCatalog } from "./reviewTemplates.js";
@@ -342,6 +343,9 @@ async function readTemplates(
   return selection.templates.map(({ template, source: origin }) => ({
     template,
     revision: sourceRevision(origin),
+    ...(origin.kind === "personal"
+      ? {}
+      : { origin: { kind: origin.kind, repository: origin.repository, path: origin.path } }),
   }));
 }
 
@@ -466,7 +470,9 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   if ("refused" in templates) return refuse(templates.refused);
   const listed = await readPulls(read, repository, page);
   if ("refused" in listed) return refuse(listed.refused);
-  const audit = auditGitHubPullReviews(listed.pulls, templates);
+  // A review's recorded commit is the default branch's head at that time: read what it names.
+  const recorded = await withRecordedTemplates(read, listed.pulls, templates);
+  const audit = auditGitHubPullReviews(recorded.pulls, recorded.templates);
   const data = resultData(audit, {
     repository: `${repository.owner}/${repository.name}`,
     page,

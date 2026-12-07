@@ -292,7 +292,7 @@ function releaseItem(input: UpstreamObject, context: ProjectionContext): Catalog
   return {
     ...projected("title", input.name, undefined, budget, 512),
     ...projected("name", input.tag_name, undefined, budget, 255),
-    ...projected("commit", input.target_commitish, undefined, budget, 255),
+    ...projected("target", input.target_commitish, undefined, budget, 255),
     ...projected("text", input.body, undefined, budget),
     ...field("id", identity(input.id)),
     ...field("draft", typeof input.draft === "boolean" ? input.draft : undefined),

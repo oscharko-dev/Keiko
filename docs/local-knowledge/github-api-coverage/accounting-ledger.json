@@ -70,8 +70,8 @@
     "keiko:github.branches": "Registered Keiko operation github.branches.",
     "keiko:github.check-failures": "Registered Keiko operation github.check-failures.",
     "keiko:github.check-failures+github.check-runs": "Registered Keiko operation github.check-failures, github.check-runs.",
+    "keiko:github.check-failures+github.commit-status": "Registered Keiko operation github.check-failures, github.commit-status.",
     "keiko:github.check-failures+github.pull-request+github.pull-request-diff": "Registered Keiko operation github.check-failures, github.pull-request, github.pull-request-diff.",
-    "keiko:github.commit-status": "Registered Keiko operation github.commit-status.",
     "keiko:github.commits": "Registered Keiko operation github.commits.",
     "keiko:github.compare": "Registered Keiko operation github.compare.",
     "keiko:github.content": "Registered Keiko operation github.content.",
@@ -6789,12 +6789,12 @@
       "ghes-3.23": "deferred|family:checks"
     },
     "GET /repos/{owner}/{repo}/commits/{ref}/status": {
-      "api.github.com": "executable|keiko:github.commit-status",
-      "ghec": "executable|keiko:github.commit-status",
-      "ghes-3.20": "executable|keiko:github.commit-status",
-      "ghes-3.21": "executable|keiko:github.commit-status",
-      "ghes-3.22": "executable|keiko:github.commit-status",
-      "ghes-3.23": "executable|keiko:github.commit-status"
+      "api.github.com": "executable|keiko:github.check-failures+github.commit-status",
+      "ghec": "executable|keiko:github.check-failures+github.commit-status",
+      "ghes-3.20": "executable|keiko:github.check-failures+github.commit-status",
+      "ghes-3.21": "executable|keiko:github.check-failures+github.commit-status",
+      "ghes-3.22": "executable|keiko:github.check-failures+github.commit-status",
+      "ghes-3.23": "executable|keiko:github.check-failures+github.commit-status"
     },
     "GET /repos/{owner}/{repo}/commits/{ref}/statuses": {
       "api.github.com": "deferred|family:repos",

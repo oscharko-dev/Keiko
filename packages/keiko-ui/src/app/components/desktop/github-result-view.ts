@@ -838,12 +838,53 @@ function releaseItem(item: GitHubResultRecord): GitHubResultRecord {
   return { ...item, releaseTag: item.name, releaseId: item.id };
 }
 
+export type GitHubCheckOutcome = "failed" | "none" | "incomplete";
+
+function checkOutcome(item: GitHubResultRecord): {
+  readonly outcome: GitHubCheckOutcome;
+  readonly count?: number;
+} {
+  const count = gitHubResultCount(item.checkCount);
+  if (item.status !== "complete" || count === undefined) return { outcome: "incomplete" };
+  return { outcome: count > 0 ? "failed" : "none", count };
+}
+
+function checkLocation(path: unknown, line: unknown): string | undefined {
+  const file = gitHubResultText(path);
+  const row = gitHubResultCount(line);
+  if (file === undefined) return undefined;
+  return row === undefined ? file : `${file}:${String(row)}`;
+}
+
+/**
+ * The failed-check read's own rows: the summary row states the outcome (a count only for a
+ * complete read) and the short commit; an annotation names its file as `path:line`.
+ */
+function checkFailureItem(item: GitHubResultRecord): GitHubResultRecord {
+  if (item.type === "summary") {
+    const { outcome, count } = checkOutcome(item);
+    const sha = gitHubResultText(item.commit);
+    const note = gitHubResultText(item.text);
+    return {
+      id: "summary",
+      checkOutcome: outcome,
+      ...(count === undefined ? {} : { checkCount: count }),
+      ...(sha === undefined ? {} : { shortCommit: sha.slice(0, 7) }),
+      ...(note === undefined ? {} : { text: note }),
+    };
+  }
+  const { path, line, ...rest } = item;
+  const location = checkLocation(path, line);
+  return location === undefined ? rest : { ...rest, location };
+}
+
 /** An audit reports its verdicts per pull request rather than as items; each becomes one row. */
 function resultItems(data: GitHubResultRecord): GitHubResultRecord[] {
   const audit = data.operation === "github.review-audit";
   const rows = audit ? data.pulls : data.items;
   const items = Array.isArray(rows) ? rows.map(record).filter((item) => item !== undefined) : [];
   if (audit) return items.map(auditItem);
+  if (data.operation === "github.check-failures") return items.map(checkFailureItem);
   return RELEASE_READS.has(data.operation) ? items.map(releaseItem) : items;
 }
 

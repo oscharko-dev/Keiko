@@ -82,12 +82,13 @@ describe("GitHub API accounting grades", () => {
     });
   });
 
-  // The same four routes checkFailures.test.ts pins to what a full analysis reads.
+  // The same five routes checkFailures.test.ts pins to what a full analysis reads.
   it("names github.check-failures on every route its analysis reads", () => {
     const analysis = [
       "GET /repos/{owner}/{repo}/actions/jobs/{job_id}",
       "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
       "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
+      "GET /repos/{owner}/{repo}/commits/{ref}/status",
       "GET /repos/{owner}/{repo}/pulls/{pull_number}",
     ];
     for (const identity of analysis)

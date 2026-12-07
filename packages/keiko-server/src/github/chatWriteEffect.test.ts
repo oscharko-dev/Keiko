@@ -150,7 +150,13 @@ it.each<[Operation, string, Fields, Fields]>([
   ],
   [
     "github.create-release",
-    'Erstelle einen Release-Entwurf für Tag v1.2.0 titled "Frühling" und text "Notizen."',
+    'Erstelle einen Release-Entwurf für Tag v1.2.0 mit Titel "Frühling"',
+    { tag: "v1.2.0", title: "Frühling" },
+    { title: "Herbst" },
+  ],
+  [
+    "github.create-release",
+    "Erstelle einen Release-Entwurf für Tag v1.2.0 mit Titel „Frühling“ und Text „Notizen.“",
     { tag: "v1.2.0", title: "Frühling", body: "Notizen." },
     { title: "Herbst" },
   ],
@@ -232,6 +238,26 @@ it("leaves a release creation with undeclared fields, and every publication, to 
       write("github.create-release", { tag: "v1.2.0", body: "Notes" }),
     ),
   ).toBe(false);
+  // Each language pairs its own words; a mixed sentence is not a request Keiko recognises.
+  for (const mixed of [
+    'Erstelle einen Release-Entwurf für Tag v1.2.0 titled "Frühling"',
+    'Create a draft release for tag v1.2.0 mit Titel "Spring"',
+    'Create a draft release for tag v1.2.0 titled "Spring" und Text "Notes"',
+    'Erstelle einen Release-Entwurf für Tag v1.2.0 mit Titel "Frühling" with body "Notizen."',
+  ])
+    expect(
+      exactGitHubWriteEffect(
+        mixed,
+        write("github.create-release", {
+          tag: "v1.2.0",
+          title: mixed.includes("Spring") ? "Spring" : "Frühling",
+          ...(mixed.includes("Notes") || mixed.includes("Notizen")
+            ? { body: mixed.includes("Notes") ? "Notes" : "Notizen." }
+            : {}),
+        }),
+      ),
+      mixed,
+    ).toBe(false);
   expect(requestsGitHubChange("Publish the release v1.2.0 in team/first")).toBe(true);
   expect(requestsGitHubChange("Show the release v1.2.0 in team/first")).toBe(false);
 });

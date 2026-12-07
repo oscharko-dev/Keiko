@@ -1,7 +1,13 @@
 import { Buffer } from "node:buffer";
 import { GITHUB_REVIEW_TEMPLATE_DIRECTORY } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { LabError, requireLab } from "./lab-session.mjs";
-import { AUDIT_PULLS_MAX, auditPulls, parseTemplateFiles } from "./release3-audit.mjs";
+import {
+  AUDIT_PULLS_MAX,
+  auditPulls,
+  parseTemplateFiles,
+  recordedTemplateReads,
+  withRecordedTemplates,
+} from "./release3-audit.mjs";
 
 const TEMPLATE_FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
 const REVIEWS_PAGE = 100;
@@ -35,7 +41,22 @@ async function templateTexts(ctx, commit) {
   for (const path of paths) {
     const file = await ctx.native(`/contents/${encodedPath(path)}?ref=${commit}`);
     requireLab(file?.encoding === "base64", "template-read-failed");
-    texts.push(Buffer.from(file.content, "base64").toString("utf8"));
+    texts.push({ path, text: Buffer.from(file.content, "base64").toString("utf8") });
+  }
+  return texts;
+}
+
+/** A template file at the commit a review recorded; a commit or file that cannot be read is skipped. */
+async function recordedTexts(ctx, reads) {
+  const texts = [];
+  for (const { commit, path } of reads) {
+    const file = await ctx.api(`${ctx.root}/contents/${encodedPath(path)}?ref=${commit}`);
+    if (file.status === 200 && file.value?.encoding === "base64")
+      texts.push({
+        commit,
+        path,
+        text: Buffer.from(file.value.content, "base64").toString("utf8"),
+      });
   }
   return texts;
 }
@@ -87,5 +108,9 @@ export async function independentReviewAudit(ctx, page = 1) {
   requireLab(Array.isArray(list), "pull-list-failed");
   const pulls = [];
   for (const { number } of list) pulls.push(await pullWithReviews(ctx, number));
-  return { ...auditPulls(pulls, templates), templateCount: templates.length };
+  const recorded = await recordedTexts(ctx, recordedTemplateReads(pulls, templates));
+  return {
+    ...auditPulls(pulls, withRecordedTemplates(templates, recorded)),
+    templateCount: templates.length,
+  };
 }

@@ -30,8 +30,18 @@ export interface GitHubCheckFailures {
   readonly failedCheckCount: number;
   /** Workflow job steps could not be read with this connection's permissions. */
   readonly jobDetailUnavailable: boolean;
+  /** The check-run list was read to its end, so `failedCheckCount` is the real count. */
+  readonly checkCountKnown: boolean;
+  /** Legacy commit statuses that are red at this head (failure or error), bounded. */
+  readonly failedStatuses: readonly GitHubFailedStatus[];
+  /** The head's commit statuses could not be read completely. */
+  readonly statusUnavailable: boolean;
   /** The transport's own test for text that spells its credential. */
   readonly confidential: (text: string) => boolean;
+}
+export interface GitHubFailedStatus {
+  readonly context: string;
+  readonly description: string;
 }
 export type GitHubCheckFailureOutcome =
   GitHubCheckFailures | { readonly reason: GitHubReadRefusal };
@@ -39,6 +49,8 @@ export type GitHubCheckFailureOutcome =
 const BAD = { reason: "github-response-unavailable" } as const;
 const CHECK_PAGES = 3;
 const ANNOTATION_PAGES = 2;
+const STATUS_LIMIT = 100;
+const FAILED_STATES: ReadonlySet<unknown> = new Set(["failure", "error"]);
 const ACTIONS_APP = "github-actions";
 /** Reads past this are not made: the last one is kept for the pull request's final identity check. */
 const CONTENT_CALLS = GIT_CI_FAILURE_MAX_PAGES - 1;
@@ -84,6 +96,10 @@ interface Session {
   calls: number;
   bytes: number;
   jobDetailUnavailable: boolean;
+  /** The check-run list stopped before its end (page, call or byte bound). */
+  listIncomplete: boolean;
+  failedStatuses: GitHubFailedStatus[];
+  statusUnavailable: boolean;
   /** A complete text spelled the connection's credential before any truncation. */
   credentialSeen: boolean;
 }
@@ -106,23 +122,39 @@ function restRead(
 }
 
 /**
- * One bounded read. `undefined` means the call or byte bound was reached and the page is not used.
- * The pull request's identity reads are exempt from the byte bound: they bracket the content and
- * are not part of it, so a full content budget never turns a truncated context into a refusal.
+ * What a read is charged against the content byte bound. `content` pages are charged whole.
+ * `identity` reads bracket the content and are exempt, so a full content budget never turns a
+ * truncated context into a refusal. `index` pages (the check-run list and the commit status) are
+ * an index over many rows that analysis drops: GitHub sends about 3.6 KB per row, so a realistic
+ * page of 70 rows would pass the bound on its own and lose every failed run. They are not charged
+ * here; the caller charges only the rows it keeps, with `chargeKept`, so the bound still limits
+ * what reaches the context.
  */
+type ReadKind = "content" | "identity" | "index";
+
+/** Charges the bytes a caller keeps from an index page; `false` means they no longer fit. */
+function chargeKept(session: Session, kept: unknown): boolean {
+  const size = Buffer.byteLength(JSON.stringify(kept), "utf8");
+  if (session.bytes + size > GIT_CI_FAILURE_MAX_INPUT_BYTES) return false;
+  session.bytes += size;
+  return true;
+}
+
+/** One bounded read. `undefined` means the call or byte bound was reached and the page is not used. */
 async function fetchPage(
   session: Session,
   path: string,
   query: Readonly<Record<string, string>>,
-  identity = false,
+  kind: ReadKind = "content",
 ): Promise<Page | { readonly reason: GitHubReadRefusal } | undefined> {
+  const identity = kind === "identity";
   if (session.calls >= (identity ? GIT_CI_FAILURE_MAX_PAGES : CONTENT_CALLS)) return undefined;
   session.calls += 1;
   const reply = gitHubReviewReadReply(
     await session.read(restRead(session.repository, path, query)),
   );
   if ("reason" in reply) return reply;
-  if (!identity) {
+  if (kind === "content") {
     const size = Buffer.byteLength(JSON.stringify(reply.body), "utf8");
     if (session.bytes + size > GIT_CI_FAILURE_MAX_INPUT_BYTES) return undefined;
     session.bytes += size;
@@ -165,25 +197,35 @@ async function failedRunPages(
   page: number,
   runs: readonly FailedRun[],
 ): Promise<readonly FailedRun[] | { readonly reason: GitHubReadRefusal }> {
-  const result = await fetchPage(session, `commits/${head}/check-runs`, {
-    filter: "latest",
-    per_page: "100",
-    page: String(page),
-  });
-  if (result === undefined) {
-    session.collection.truncated = true;
-    return runs;
-  }
+  const result = await fetchPage(
+    session,
+    `commits/${head}/check-runs`,
+    { filter: "latest", per_page: "100", page: String(page) },
+    "index",
+  );
+  if (result === undefined) return stopList(session, runs);
   if ("reason" in result) return result;
   const rows = rowsOf(gitHubJsonObject(result.body)?.check_runs);
   if (rows === undefined) return BAD;
-  const found = [...runs, ...rows.flatMap((row) => failedRun(row, head) ?? [])];
+  const failed = rows.flatMap((row) => failedRun(row, head) ?? []);
+  if (
+    !chargeKept(
+      session,
+      failed.map((run) => run.row),
+    )
+  )
+    return stopList(session, runs);
+  const found = [...runs, ...failed];
   if (!result.more) return found;
-  if (page === CHECK_PAGES) {
-    session.collection.truncated = true;
-    return found;
-  }
+  if (page === CHECK_PAGES) return stopList(session, found);
   return failedRunPages(session, head, page + 1, found);
+}
+
+/** The list ends here unread: the context says so and no failed count is stated for it. */
+function stopList(session: Session, runs: readonly FailedRun[]): readonly FailedRun[] {
+  session.collection.truncated = true;
+  session.listIncomplete = true;
+  return runs;
 }
 
 function annotationRow(raw: unknown): Record<string, unknown> {
@@ -315,10 +357,48 @@ async function pullSnapshot(
   number: number,
 ): Promise<ReturnType<typeof githubPullSnapshot> | { readonly reason: GitHubReadRefusal }> {
   // The pull request's own identity is read last too, so it always has its reserved call.
-  const result = await fetchPage(session, `pulls/${String(number)}`, {}, true);
+  const result = await fetchPage(session, `pulls/${String(number)}`, {}, "identity");
   if (result === undefined) return BAD;
   if ("reason" in result) return result;
   return githubPullSnapshot(result.body) ?? BAD;
+}
+
+/**
+ * The head's combined status: red legacy statuses are failures GitHub never lists as check runs.
+ * A read that is refused for permissions, or does not reach the end, is stated, not hidden.
+ */
+async function readStatuses(
+  session: Session,
+  head: string,
+): Promise<{ readonly reason: GitHubReadRefusal } | undefined> {
+  const result = await fetchPage(
+    session,
+    `commits/${head}/status`,
+    { per_page: String(STATUS_LIMIT) },
+    "index",
+  );
+  if (result === undefined) {
+    session.statusUnavailable = true;
+    return undefined;
+  }
+  if ("reason" in result) {
+    if (!DEGRADABLE.has(result.reason)) return result;
+    session.statusUnavailable = true;
+    return undefined;
+  }
+  const rows = rowsOf(gitHubJsonObject(result.body)?.statuses);
+  if (rows === undefined) return BAD;
+  const failed = rows.flatMap((row) => failedStatus(row) ?? []);
+  if (!chargeKept(session, failed) || result.more) session.statusUnavailable = true;
+  else session.failedStatuses.push(...failed);
+  return undefined;
+}
+
+function failedStatus(row: Record<string, unknown>): GitHubFailedStatus | undefined {
+  if (!FAILED_STATES.has(row.state) || typeof row.context !== "string" || row.context === "")
+    return undefined;
+  const description = typeof row.description === "string" ? row.description : "";
+  return { context: row.context, description };
 }
 
 async function collectRuns(
@@ -362,6 +442,16 @@ async function unchangedSince(
     : { reason: "pull-request-changed" };
 }
 
+function statusSpellsCredential(session: Session): boolean {
+  return session.failedStatuses.some((entry) =>
+    [...session.floors].some(
+      (floor) =>
+        spellsGitHubCredential(floor, entry.context) ||
+        spellsGitHubCredential(floor, entry.description),
+    ),
+  );
+}
+
 async function observe(
   session: Session,
   number: number,
@@ -369,11 +459,14 @@ async function observe(
   const first = await pullSnapshot(session, number);
   if (first === undefined) return BAD;
   if ("reason" in first) return first;
+  const unread = await readStatuses(session, first.head);
+  if (unread !== undefined) return unread;
   const collected = await collectRuns(session, first.head);
   if ("reason" in collected) return collected;
   const moved = await unchangedSince(session, number, first);
   if (moved !== undefined) return moved;
-  if (session.credentialSeen) return { reason: "credential-reflected" };
+  if (session.credentialSeen || statusSpellsCredential(session))
+    return { reason: "credential-reflected" };
   const context = boundGitCiFailureContext(
     {
       repository: `${session.repository.owner}/${session.repository.name}`,
@@ -392,6 +485,9 @@ async function observe(
     context,
     failedCheckCount: collected.runs,
     jobDetailUnavailable: session.jobDetailUnavailable,
+    checkCountKnown: !session.listIncomplete,
+    failedStatuses: session.failedStatuses,
+    statusUnavailable: session.statusUnavailable,
     confidential: (text) => [...floors].some((floor) => floor(text)),
   };
 }
@@ -415,6 +511,9 @@ export async function readGitHubCheckFailures(
     calls: 0,
     bytes: 0,
     jobDetailUnavailable: false,
+    listIncomplete: false,
+    failedStatuses: [],
+    statusUnavailable: false,
     credentialSeen: false,
   };
   try {

@@ -212,6 +212,7 @@
     "keiko-connectors/github-provider/reviewAnchors",
     "keiko-connectors/github-provider/reviewApprovalDigest",
     "keiko-connectors/github-provider/reviewAudit",
+    "keiko-connectors/github-provider/reviewAuditHistory",
     "keiko-connectors/github-provider/reviewAuditTool",
     "keiko-connectors/github-provider/reviewBody",
     "keiko-connectors/github-provider/reviewDraftStore",

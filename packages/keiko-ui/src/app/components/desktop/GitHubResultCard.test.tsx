@@ -1902,3 +1902,122 @@ describe("reloaded GitHub tool receipts", () => {
     expect(screen.queryByRole("button", { name: /Add synthetic\/outside/u })).toBeNull();
   });
 });
+
+describe("the failed checks card", () => {
+  const HEAD = "366710e54c20e5f34af4f05368910ccb20bb1f57";
+  const summary = {
+    type: "summary",
+    commit: HEAD,
+    base: "a".repeat(40),
+    status: "complete",
+  } as const;
+  const failures = (items: readonly CatalogJsonObject[]): CatalogJsonObject => ({
+    outcome: "succeeded",
+    operation: "github.check-failures",
+    repository: "fixture/project",
+    hiddenContentCount: 0,
+    nativeRefused: false,
+    truncated: false,
+    revision: HEAD,
+    items: [...items],
+  });
+  const annotation = {
+    type: "annotation",
+    id: "9",
+    title: "TS2322",
+    text: "Type error",
+    path: "src/a.ts",
+    line: 3,
+    untrusted: true,
+  } as const;
+
+  it("opens with the failed count, the short commit and the file of an annotation", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 3, text: "Workflow job steps could not be read." },
+          {
+            type: "check-summary",
+            id: "1",
+            title: "Build failed",
+            text: "2 errors",
+            untrusted: true,
+          },
+          annotation,
+          { type: "status", id: "7", title: "ci/lint", text: "Lint failed", untrusted: true },
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText("3 checks failed")).toBeVisible();
+    expect(card.getByText("Commit 366710e")).toBeVisible();
+    expect(card.queryByText(HEAD)).toBeNull();
+    expect(card.getByText("Workflow job steps could not be read.")).toBeVisible();
+    expect(card.getByText("src/a.ts:3")).toBeVisible();
+    expect(card.queryByText("Line 3")).toBeNull();
+    expect(card.getByText("ci/lint")).toBeVisible();
+  });
+
+  it("names one failure, and a complete read without failures", () => {
+    const one = renderTranscript(readExchange(failures([{ ...summary, checkCount: 1 }])));
+    expect(screen.getByText("1 check failed")).toBeVisible();
+    one.unmount();
+    renderTranscript(readExchange(failures([{ ...summary, checkCount: 0 }])));
+    expect(screen.getByText("No failed checks")).toBeVisible();
+  });
+
+  it("never states a count when the read is incomplete, and shows a bare path", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, status: "incomplete" },
+          { ...annotation, line: undefined as never, id: "10" },
+        ]),
+      ),
+    );
+    expect(screen.getByText("Incomplete: more checks may have failed")).toBeVisible();
+    expect(screen.queryByText(/checks? failed$/u)).toBeNull();
+    expect(screen.queryByText("No failed checks")).toBeNull();
+    expect(screen.getByText("src/a.ts")).toBeVisible();
+  });
+
+  it("is axe-clean and localized in German", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      await loadLocaleMessages("de");
+      await loadOptionalWidgetMessages("de");
+      const view = renderTranscript(
+        readExchange(failures([{ ...summary, checkCount: 2 }, annotation])),
+      );
+      expect(screen.getByText("2 Checks fehlgeschlagen")).toBeVisible();
+      expect(screen.getByText("Commit 366710e")).toBeVisible();
+      view.unmount();
+      renderTranscript(readExchange(failures([{ ...summary, status: "incomplete" }])));
+      expect(
+        screen.getByText("Unvollständig: Weitere Checks könnten fehlgeschlagen sein"),
+      ).toBeVisible();
+      const clean = renderTranscript(readExchange(failures([{ ...summary, checkCount: 0 }])));
+      expect(screen.getByText("Keine fehlgeschlagenen Checks")).toBeVisible();
+      expect(await axe(clean.container)).toHaveNoViolations();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
+  it("names a release by its tag, never by its target branch", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.release",
+        outcome: "succeeded",
+        repository: "fixture/project",
+        truncated: false,
+        nativeRefused: false,
+        hiddenContentCount: 0,
+        items: [{ name: "v1.2.0", target: "main", id: "5", state: "draft", draft: true }],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "GitHub release" }));
+    expect(card.getAllByText("v1.2.0").length).toBeGreaterThan(0);
+    expect(card.queryByText("main")).toBeNull();
+  });
+});

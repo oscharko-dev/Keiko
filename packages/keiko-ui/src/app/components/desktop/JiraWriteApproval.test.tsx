@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import type { GitHubReleaseConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { useRef, type ReactNode } from "react";
 import { JiraWriteApproval } from "./JiraWriteApproval";
 import { useFollowNewest } from "@/lib/useFollowNewest";
@@ -50,8 +51,11 @@ async function ready(): Promise<void> {
   );
 }
 function publishReleaseApproval(
-  release: Partial<{ readonly bodyTruncated: boolean }> = {},
+  release: Partial<
+    Pick<GitHubReleaseConfirmation, "bodyTruncated" | "assets" | "assetCount" | "prerelease">
+  > = {},
 ): ChatToolWriteApprovalView {
+  const prerelease = release.prerelease ?? true;
   return {
     kind: "mcp-chat-write",
     configurationDigest: "c".repeat(64),
@@ -74,10 +78,13 @@ function publishReleaseApproval(
         commit: "e".repeat(40),
         tagExists: false,
         title: "Spring release",
-        prerelease: true,
         body: "Notes that become public.",
         bodyTruncated: false,
+        assets: [],
+        assetCount: 0,
         ...release,
+        prerelease,
+        becomesLatest: !prerelease,
       },
     },
   };
@@ -199,7 +206,11 @@ describe("Jira Chat write approvals", () => {
       expect(details).toHaveTextContent(value);
     // Yes-or-no facts read as words, and a text that was not shortened says nothing about it.
     expect(within(details).getByText("Yes")).toBeVisible();
-    expect(within(details).getByText("No")).toBeVisible();
+    // The tag does not exist yet, and a pre-release does not become the latest release.
+    expect(within(details).getAllByText("No")).toHaveLength(2);
+    expect(details).toHaveTextContent("Becomes the latest release");
+    expect(details).toHaveTextContent("Attached files");
+    expect(within(details).getByText("None")).toBeVisible();
     expect(details).not.toHaveTextContent(/\b(?:true|false)\b/u);
     expect(details).not.toHaveTextContent("Text shortened on this card");
     expect(screen.getByText("Publish release (public)")).toBeVisible();
@@ -220,6 +231,33 @@ describe("Jira Chat write approvals", () => {
     const details = screen.getByRole("group", { name: "Proposed action details" });
     expect(details).toHaveTextContent("Text shortened on this card");
     expect(within(details).getAllByText("Yes")).toHaveLength(2);
+  });
+  it("names the files publishing makes downloadable and counts the rest", async () => {
+    const view = publishReleaseApproval({
+      prerelease: false,
+      assets: [
+        { name: "keiko-1.2.0.tgz", size: 1_048_576 },
+        { name: "checksums.txt", size: 512 },
+      ],
+      assetCount: 25,
+    });
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { releaseId: 501 } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    expect(details).toHaveTextContent(
+      "keiko-1.2.0.tgz (1.0 MB), checksums.txt (512 B) and 23 more",
+    );
+    // Not a pre-release: publishing makes it the repository's latest release.
+    expect(details).toHaveTextContent("Becomes the latest release");
+    expect(within(details).getAllByText("Yes")).toHaveLength(1);
   });
   it("shows the files bound by the Git write preview before accepting a decision", async () => {
     const view: ChatToolWriteApprovalView = {

@@ -187,6 +187,15 @@ export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemov
 /** The most release-note characters a publish card shows; longer notes are marked as shortened. */
 export const GITHUB_RELEASE_NOTES_PREVIEW_MAX = 8000;
 const GITHUB_RELEASE_TITLE_MAX = 1000;
+/** The most attached files a publish card names; it counts the rest. */
+export const GITHUB_RELEASE_ASSETS_PREVIEW_MAX = 20;
+const GITHUB_RELEASE_ASSET_NAME_MAX = 255;
+
+/** A file publishing makes downloadable, as the card names it. */
+export interface GitHubReleaseAssetPreview {
+  readonly name: string;
+  readonly size: number;
+}
 
 /**
  * The draft release a person approves publishing, as it becomes public: identity, tag, the commit
@@ -204,6 +213,24 @@ export interface GitHubReleaseConfirmation {
   /** The release notes, at most `GITHUB_RELEASE_NOTES_PREVIEW_MAX` characters of them. */
   readonly body: string;
   readonly bodyTruncated: boolean;
+  /** The files publishing makes downloadable, at most `GITHUB_RELEASE_ASSETS_PREVIEW_MAX` of them. */
+  readonly assets: readonly GitHubReleaseAssetPreview[];
+  /** How many files the draft carries in all. */
+  readonly assetCount: number;
+  /** GitHub makes a published release that is not a pre-release the repository's latest one. */
+  readonly becomesLatest: boolean;
+}
+
+/** The files a publish card names: the first ones by ID up to the bound, and how many there are. */
+export function gitHubReleaseAssetsPreview(
+  assets: readonly { readonly name: string; readonly size: number }[],
+): { readonly assets: readonly GitHubReleaseAssetPreview[]; readonly assetCount: number } {
+  return {
+    assets: assets
+      .slice(0, GITHUB_RELEASE_ASSETS_PREVIEW_MAX)
+      .map(({ name, size }) => ({ name, size })),
+    assetCount: assets.length,
+  };
 }
 
 /** The notes a publish card shows: whole, or cut at the bound without splitting a character. */
@@ -309,12 +336,37 @@ function releaseTextFits(value: Record<string, unknown>): boolean {
   );
 }
 
+function isReleaseAssetPreview(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    reviewTextFits(value.name, GITHUB_RELEASE_ASSET_NAME_MAX) &&
+    typeof value.size === "number" &&
+    Number.isSafeInteger(value.size) &&
+    value.size >= 0
+  );
+}
+
+/** The files the card names are the first of all of them, up to the bound. */
+function releaseAssetsFit(value: Record<string, unknown>): boolean {
+  const { assets, assetCount } = value;
+  if (typeof assetCount !== "number" || !Number.isSafeInteger(assetCount) || assetCount < 0)
+    return false;
+  return (
+    Array.isArray(assets) &&
+    assets.length === Math.min(assetCount, GITHUB_RELEASE_ASSETS_PREVIEW_MAX) &&
+    assets.every(isReleaseAssetPreview) &&
+    value.becomesLatest === (value.prerelease === false)
+  );
+}
+
 function isReleaseConfirmation(value: unknown): boolean {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 9 &&
+    Object.keys(value).length === 12 &&
     releaseIdentityFits(value) &&
-    releaseTextFits(value)
+    releaseTextFits(value) &&
+    releaseAssetsFit(value)
   );
 }
 function validIssueRemovalPreview(value: Record<string, unknown>): boolean {

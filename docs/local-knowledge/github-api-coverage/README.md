@@ -55,8 +55,9 @@ adds or removes a REST route, or alters a write's shape, first stops that comman
 `connector-route-set` or `manifest-drift`: refresh the manifest from the verified sources with
 `--write` and update the pinned manifest digest as described above, then run `--write-ledger`.
 
-Routes a registered tool reads beyond its primary one (the head's check runs, the check-run
-annotations and the Actions job that `github.check-failures` reads) are listed as secondary reads in
+Routes a registered tool reads beyond its primary one (the head's check runs and combined commit
+status, the check-run annotations and the Actions job that `github.check-failures` reads) are listed
+as secondary reads in
 `openapi-inventory.mjs` and graded `executable` with that tool's name; they are accounting input,
 not manifest request records. `checkFailures.test.ts` pins that list to the routes a full analysis
 reads.

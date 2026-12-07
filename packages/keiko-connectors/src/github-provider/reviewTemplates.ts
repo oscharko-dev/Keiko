@@ -236,6 +236,32 @@ async function remoteTemplate(
   else rejectTemplateLimit(options, work, source.kind, "template");
 }
 
+/** A remote template file as a review recorded it: one repository, one path, one commit. */
+export type GitHubRemoteTemplateOrigin = Extract<
+  GitHubReviewTemplateCandidate["source"],
+  { readonly commit: string }
+>;
+
+/**
+ * Read and parse one template file at the commit a review recorded. The reply is the template, or
+ * undefined when the commit or file cannot be read, is oversized, or no longer parses.
+ */
+export async function readGitHubReviewTemplateAtCommit(
+  request: GitHubReviewTemplateRequest,
+  origin: GitHubRemoteTemplateOrigin,
+): Promise<GitHubReviewTemplate | undefined> {
+  const work: SelectionWork = {
+    templates: [],
+    errors: [],
+    unavailable: [],
+    diagnosticsTruncated: false,
+  };
+  await remoteTemplate(origin, { request }, work);
+  return work.unavailable.length === 0 && work.errors.length === 0
+    ? work.templates[0]?.template
+    : undefined;
+}
+
 function rejectTemplateLimit(
   options: TemplateOptions,
   work: SelectionWork,

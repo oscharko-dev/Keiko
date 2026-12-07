@@ -4,6 +4,7 @@ import {
   type GitHubReviewTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { projectGitHubAuthoredText } from "./authoredText.js";
+import type { GitHubRemoteTemplateOrigin } from "./reviewTemplates.js";
 import { gitHubReviewProse } from "./reviewProse.js";
 import { checkGitHubReviewTemplate } from "./reviewTemplateCheck.js";
 
@@ -28,6 +29,8 @@ export interface GitHubAuditTemplate {
   readonly template: Pick<GitHubReviewTemplate, "name" | "version" | "sections">;
   /** The `Template revision` text: a commit or `local revision N digest`. */
   readonly revision: string;
+  /** Where the file lives, when it is a repository file: lets an older revision be read. */
+  readonly origin?: Omit<GitHubRemoteTemplateOrigin, "commit">;
 }
 
 export interface GitHubAuditReview {
@@ -109,7 +112,7 @@ export interface GitHubReviewAudit {
   readonly truncated: boolean;
 }
 
-function sameRevision(recorded: string, current: string): boolean {
+export function sameRevision(recorded: string, current: string): boolean {
   return /^[0-9a-f]{40}$/iu.test(recorded)
     ? recorded.toLowerCase() === current.toLowerCase()
     : recorded === current;

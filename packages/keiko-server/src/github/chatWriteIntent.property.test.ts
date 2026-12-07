@@ -387,11 +387,12 @@ function releaseCommand({ tag, title, body, german, named }: ReleaseRequest): st
   const prefix = german
     ? "Erstelle einen Release-Entwurf für Tag "
     : "Create a draft release for tag ";
-  const titled = title === undefined ? "" : ` titled ${JSON.stringify(title)}`;
+  const titled =
+    title === undefined ? "" : `${german ? " mit Titel " : " titled "}${JSON.stringify(title)}`;
   const text =
     title === undefined || body === undefined
       ? ""
-      : `${german ? " und text " : " with body "}${JSON.stringify(body)}`;
+      : `${german ? " und Text " : " with body "}${JSON.stringify(body)}`;
   return `${prefix}${tag}${titled}${text}${named ? " in other/second" : ""}`;
 }
 function releaseInput(

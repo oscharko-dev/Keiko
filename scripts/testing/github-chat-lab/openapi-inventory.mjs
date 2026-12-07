@@ -53,6 +53,7 @@ const REST_WRITES = productionRestWrites();
 // its job. checkFailures.test.ts pins the routes a full analysis reads to this list.
 export const SECONDARY_READS = new Map([
   ["GET /repos/{owner}/{repo}/commits/{ref}/check-runs", ["github.check-failures"]],
+  ["GET /repos/{owner}/{repo}/commits/{ref}/status", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}", ["github.check-failures"]],
 ]);

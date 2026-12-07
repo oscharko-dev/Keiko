@@ -1,6 +1,7 @@
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import {
+  gitHubReleaseAssetsPreview,
   gitHubReleaseNotesPreview,
   type GitHubMutationConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -83,8 +84,9 @@ async function prepareBranchDeletion(
 }
 
 /**
- * Publishing is public: the card shows the draft as it becomes public (title, pre-release flag, notes
- * and the commit its tag names), and the exact draft is read again before dispatch.
+ * Publishing is public: the card shows the draft as it becomes public (title, pre-release flag, notes,
+ * the commit its tag names, the files it makes downloadable and whether it becomes the latest
+ * release), and the exact draft, files included, is read again before dispatch.
  */
 async function prepareRelease(
   input: GitHubEverydayWriteInput,
@@ -93,12 +95,14 @@ async function prepareRelease(
 ): Promise<Prepared | ManagedMcpToolResult> {
   const release = await previewGitHubRelease(input.binding, input.arguments, session.read);
   if ("reason" in release) return refusal(input, release.reason);
-  const { id, tag, target, commit, tagExists, title, prerelease, body } = release;
-  const shown = { id, tag, target, commit, tagExists, title, prerelease };
-  return {
-    release,
-    confirmation: { ...confirmation, release: { ...shown, ...gitHubReleaseNotesPreview(body) } },
+  const { id, tag, target, commit, tagExists, title, prerelease, body, assets } = release;
+  const shown = {
+    ...{ id, tag, target, commit, tagExists, title, prerelease },
+    ...gitHubReleaseNotesPreview(body),
+    ...gitHubReleaseAssetsPreview(assets),
+    becomesLatest: !prerelease,
   };
+  return { release, confirmation: { ...confirmation, release: shown } };
 }
 
 async function prepare(

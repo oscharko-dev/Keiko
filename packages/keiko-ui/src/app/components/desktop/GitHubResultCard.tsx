@@ -89,6 +89,17 @@ function AuditVerdict({ item }: { readonly item: GitHubResultRecord }): ReactNod
   return <p>{parts.join(" · ")}</p>;
 }
 
+/** The first line of the failed-check summary: a count only when the whole read completed. */
+function checkOutcomeLabel(item: GitHubResultRecord, t: Translate): string | undefined {
+  if (item.checkOutcome === "incomplete") return t("githubResults.checksIncomplete");
+  if (item.checkOutcome === "none") return t("githubResults.noFailedChecks");
+  const count = gitHubResultCount(item.checkCount);
+  if (item.checkOutcome !== "failed" || count === undefined) return undefined;
+  return count === 1
+    ? t("githubResults.checkFailedOne")
+    : t("githubResults.checksFailed", { count });
+}
+
 function stateLabel(item: GitHubResultRecord): WidgetMessageKey | undefined {
   if (item.merged === true) return "githubResults.merged";
   if (item.draft === true) return "githubResults.draft";
@@ -116,7 +127,9 @@ function ItemHeading({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const number = gitHubResultCount(item.number);
-  const name = gitHubResultText(item.title ?? item.path ?? item.name ?? item.commit);
+  const name =
+    checkOutcomeLabel(item, t) ??
+    gitHubResultText(item.title ?? item.path ?? item.name ?? item.commit);
   const label = number === undefined ? name : `#${String(number)} ${name ?? ""}`.trimEnd();
   if (label === undefined) return null;
   const href = gitHubPullRequestHref(item, repository, issue);
@@ -142,9 +155,12 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     const count = gitHubResultCount(item[field]);
     return count === undefined ? [] : [t(key, { count })];
   });
+  const commit = gitHubResultText(item.shortCommit);
   const facts = [
     state === undefined ? undefined : t(state),
     author,
+    commit === undefined ? undefined : t("githubResults.commitShort", { value: commit }),
+    gitHubResultText(item.location),
     ...releaseFacts(item, t),
     ...metadata,
   ].filter((part) => part !== undefined);

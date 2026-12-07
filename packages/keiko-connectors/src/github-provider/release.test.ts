@@ -37,6 +37,13 @@ function ports(): {
     current: vi.fn(() => true),
   };
 }
+const ASSET = {
+  id: 7001,
+  name: "keiko-1.2.0.tgz",
+  size: 1_048_576,
+  digest: "sha256:" + "d".repeat(64),
+  state: "uploaded",
+};
 const DRAFT = {
   id: 501,
   tag_name: "v1.2.0",
@@ -46,6 +53,7 @@ const DRAFT = {
   draft: true,
   prerelease: false,
   published_at: null,
+  assets: [ASSET],
 };
 
 const HEAD = "a".repeat(40);
@@ -257,6 +265,15 @@ describe("release writes", () => {
     ["the draft changed", { [RELEASE]: response({ ...DRAFT, body: "Edited" }) }],
     ["the target branch moved", { [HEAD_REF]: commitRef(MOVED) }],
     ["the tag appeared elsewhere", { [TAG_REF]: commitRef(MOVED) }],
+    [
+      "a file was attached",
+      { [RELEASE]: response({ ...DRAFT, assets: [ASSET, { ...ASSET, id: 7002, name: "x.bin" }] }) },
+    ],
+    [
+      "a file was replaced",
+      { [RELEASE]: response({ ...DRAFT, assets: [{ ...ASSET, id: 7003 }] }) },
+    ],
+    ["a file was removed", { [RELEASE]: response({ ...DRAFT, assets: [] }) }],
   ])("refuses to publish when %s after the approval", async (_name, changed) => {
     const p = ports();
     const pin = await approvedPin(NEW_TAG);
@@ -367,8 +384,21 @@ describe("the draft a person is asked to publish", () => {
       prerelease: false,
       commit: HEAD,
       tagExists: false,
+      assets: [ASSET],
     });
     expect(read).toHaveBeenCalledWith(expect.objectContaining({ path: RELEASE }));
+  });
+
+  it("pins every file the draft carries, ordered by ID, and reads a missing digest as none", async () => {
+    const later = { ...ASSET, id: 9000, name: "notes.pdf", size: 512, digest: null };
+    const pin = await approvedPin({
+      ...NEW_TAG,
+      [RELEASE]: response({ ...DRAFT, assets: [later, { ...ASSET, digest: undefined }] }),
+    });
+    expect(pin.assets).toEqual([{ ...ASSET, digest: null }, later]);
+    const bare = await approvedPin({ ...NEW_TAG, [RELEASE]: response({ ...DRAFT, assets: [] }) });
+    expect(bare.assets).toEqual([]);
+    expect(bare.digest).not.toBe(pin.digest);
   });
 
   it("names the commit an annotated tag points at", async () => {
@@ -408,6 +438,17 @@ describe("the draft a person is asked to publish", () => {
     ["another release", { ...DRAFT, id: 9 }],
     ["a malformed tag", { ...DRAFT, tag_name: 5 }],
     ["a malformed prerelease flag", { ...DRAFT, prerelease: "no" }],
+    ["no file list", { ...DRAFT, assets: undefined }],
+    ["a file list that is no list", { ...DRAFT, assets: {} }],
+    ["a file without a name", { ...DRAFT, assets: [{ ...ASSET, name: "" }] }],
+    ["a file of negative size", { ...DRAFT, assets: [{ ...ASSET, size: -1 }] }],
+    ["a file without an ID", { ...DRAFT, assets: [{ ...ASSET, id: 0 }] }],
+    ["a file without a state", { ...DRAFT, assets: [{ ...ASSET, state: 1 }] }],
+    ["a malformed digest", { ...DRAFT, assets: [{ ...ASSET, digest: 5 }] }],
+    [
+      "more files than GitHub allows",
+      { ...DRAFT, assets: Array.from({ length: 1001 }, () => ASSET) },
+    ],
   ])("refuses %s", async (_name, row) => {
     const read = vi.fn(() => Promise.resolve(response(row)));
     await expect(previewGitHubRelease(binding, { releaseId: 501 }, read)).resolves.toEqual({
@@ -462,7 +503,7 @@ describe("release reads", () => {
       expect.objectContaining({
         id: "501",
         name: "v1.2.0",
-        commit: "main",
+        target: "main",
         state: "draft",
         draft: true,
         prerelease: false,
