@@ -7,10 +7,11 @@
 // default profile the child gets an empty HOME and no SSH agent, so it has no ~/.ssh, no credential
 // helper and no ~/.git-credentials — "Publish upstream" cannot authenticate against any real remote.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { makeWorkspace, recordingSpawn } from "./_support.js";
 import { createNodeGitPublishAdapter } from "./git-publish-node.js";
 import type { GitPublishExecRequest } from "./git-publish-gateway.js";
+import { runLegacyPublishLaneFixture } from "./git-push-cli-regression/_support.js";
 
 // #3394 review: `setUpstreamTracking` is false here so a successful push in these env-forwarding
 // tests never triggers the best-effort tracking follow-up (`applyUpstreamTrackingIfRequested`,
@@ -39,14 +40,13 @@ const REMOTE_PARENT_ENV: NodeJS.ProcessEnv = {
 async function publishLaneEnv(): Promise<Record<string, string>> {
   const rec = recordingSpawn();
   const { info } = makeWorkspace();
-  const adapter = createNodeGitPublishAdapter({
+  const pending = runLegacyPublishLaneFixture(PUSH, {
     workspace: info,
     processEnv: REMOTE_PARENT_ENV,
     now: () => 0,
     spawn: rec.fn,
     resolveExecutable: () => "git",
   });
-  const pending = adapter.publish(PUSH);
   rec.child.emit("close", 0, null);
   await pending;
   return rec.calls()[0]?.options.env ?? {};
@@ -55,20 +55,19 @@ async function publishLaneEnv(): Promise<Record<string, string>> {
 async function publishLaneArgs(): Promise<readonly string[]> {
   const rec = recordingSpawn();
   const { info } = makeWorkspace();
-  const adapter = createNodeGitPublishAdapter({
+  const pending = runLegacyPublishLaneFixture(PUSH, {
     workspace: info,
     processEnv: REMOTE_PARENT_ENV,
     now: () => 0,
     spawn: rec.fn,
     resolveExecutable: () => "git",
   });
-  const pending = adapter.publish(PUSH);
   rec.child.emit("close", 0, null);
   await pending;
   return rec.calls()[0]?.args ?? [];
 }
 
-describe("node git publish adapter — the push can authenticate", (): void => {
+describe("historical native push authentication policy fixture", (): void => {
   it("neutralizes executable repository config before the governed push", async (): Promise<void> => {
     const args = await publishLaneArgs();
     expect(args).toContain("core.fsmonitor=false");
@@ -115,5 +114,42 @@ describe("node git publish adapter — the push can authenticate", (): void => {
   it("still copies by name only — an unrelated ambient secret never reaches the push", async () => {
     const env = await publishLaneEnv();
     expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+  });
+
+  it("preserves GitHub connection remediation without starting a push", async () => {
+    const spawn = recordingSpawn();
+    const adapter = createNodeGitPublishAdapter({
+      workspace: makeWorkspace().info,
+      spawn: spawn.fn,
+      resolveExecutable: () => "git",
+      prepareConnectedPush: () =>
+        Promise.resolve({ kind: "refused", rejection: "github-connection-required" }),
+    });
+    await expect(adapter.publish(PUSH)).resolves.toMatchObject({
+      outcome: "failed",
+      errorCode: "precondition-failed",
+      rejectionReason: "github-connection-required",
+    });
+    expect(spawn.calls()).toEqual([]);
+  });
+
+  it("refuses an unconnected push if authority changes during remote preparation", async () => {
+    let current = true;
+    const spawn = vi.fn(() => {
+      throw new Error("An unauthorized Git subprocess was started");
+    });
+    const adapter = createNodeGitPublishAdapter({
+      workspace: makeWorkspace().info,
+      spawn,
+      resolveExecutable: () => "git",
+      beforeRemoteDispatch: () => current,
+      prepareConnectedPush: async () => {
+        await Promise.resolve();
+        current = false;
+        return { kind: "unconnected", remoteUrls: ["/workspace/unused-remote"] };
+      },
+    });
+    await expect(adapter.publish(PUSH)).resolves.toMatchObject({ outcome: "aborted" });
+    expect(spawn).not.toHaveBeenCalled();
   });
 });

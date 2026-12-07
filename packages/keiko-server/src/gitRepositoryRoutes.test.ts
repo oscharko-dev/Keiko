@@ -1,11 +1,12 @@
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitProcessResult } from "@oscharko-dev/keiko-git";
+import { GIT_CLIENT_CLONE_REFUSAL_BY_CODE } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
   classifyCloneOutcome,
   createCloneRepositoryHandler as createCloneHandler,
@@ -30,6 +31,13 @@ function createCloneRepositoryHandler(
         Promise.resolve([{ address: "203.0.113.4" }])),
   );
 }
+
+// Built at run time so no credential-shaped literal sits in the source.
+const SSH_GIT_USER_WITH_PASSWORD = ((): string => {
+  const url = new URL("ssh://git@203.0.113.4/team/repo.git");
+  url.password = "x";
+  return url.href;
+})();
 
 let tmp: string;
 let store: UiStore;
@@ -74,6 +82,12 @@ function ctxRaw(rawBody: string): RouteContext {
   };
 }
 
+function parentFile(): string {
+  const file = join(tmp, "not-a-folder");
+  writeFileSync(file, "");
+  return file;
+}
+
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "keiko-repo-route-"));
   store = createInMemoryUiStore();
@@ -105,7 +119,10 @@ describe("git repository routes", () => {
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ correlationId }));
     expect(JSON.stringify(record.mock.calls)).not.toContain("private-host");
     expect(result.body).toMatchObject({ error: { correlationId } });
-    expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
+    expect(result).toMatchObject({
+      status: 403,
+      body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } },
+    });
     expect(JSON.stringify(result)).not.toContain("private-host");
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -128,7 +145,10 @@ describe("git repository routes", () => {
         deps(),
       );
       await vi.advanceTimersByTimeAsync(2_001);
-      expect(await result).toMatchObject({ status: 403 });
+      expect(await result).toMatchObject({
+        status: 403,
+        body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } },
+      });
       expect(cloneRunner).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -139,7 +159,7 @@ describe("git repository routes", () => {
     const handler = createCloneRepositoryHandler(cloneRunner);
     const request = ctxRaw("invalid private body");
     const result = await handler(request, deps(false));
-    expect(result.status).toBe(403);
+    expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
     expect(request.req.readableFlowing).toBeNull();
     expect(cloneRunner).not.toHaveBeenCalled();
     expect(store.listProjects()).toEqual([]);
@@ -161,16 +181,14 @@ describe("git repository routes", () => {
       Promise.resolve([{ address }]),
     );
     expect(
-      (
-        await handler(
-          ctx({
-            repositoryUrl: "https://alias.example.invalid/repo.git",
-            destinationPath: join(tmp, "app"),
-          }),
-          deps(),
-        )
-      ).status,
-    ).toBe(403);
+      await handler(
+        ctx({
+          repositoryUrl: "https://alias.example.invalid/repo.git",
+          destinationPath: join(tmp, "app"),
+        }),
+        deps(),
+      ),
+    ).toMatchObject({ status: 403, body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
   it("preserves an authorized enterprise DNS host on a private address", async () => {
@@ -342,6 +360,23 @@ describe("git repository routes", () => {
     }
   });
 
+  it("clones an ssh address that names the git user, as Bitbucket Data Center hands it out", async () => {
+    const destination = join(tmp, "app");
+    const repositoryUrl = "ssh://git@bitbucket.example.test:7999/team/repo.git";
+    const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
+      mkdirSync(destinationPath);
+      return Promise.resolve(null);
+    });
+
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl, destinationPath: destination }),
+      deps(),
+    );
+
+    expect(result.status).toBe(201);
+    expect(cloneRunner).toHaveBeenCalledWith(repositoryUrl, destination, expect.any(Function));
+  });
+
   it("rejects repository URLs that embed credentials", async () => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -356,7 +391,7 @@ describe("git repository routes", () => {
 
     expect(result.status).toBe(400);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "REPOSITORY_URL_INVALID" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -372,7 +407,33 @@ describe("git repository routes", () => {
     const result = await handler(ctx({ repositoryUrl, destinationPath: join(tmp, "app") }), deps());
 
     expect(result.status).toBe(400);
-    expect(result.body).toMatchObject({ error: { code: "BAD_REQUEST" } });
+    expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "ftp://10.1.2.3/team/repo.git",
+    "https://token@10.1.2.3/team/repo.git",
+    "ssh://other@203.0.113.4/team/repo.git",
+    SSH_GIT_USER_WITH_PASSWORD,
+    "https://git@203.0.113.4/team/repo.git",
+    // ssh contacts the host after the last "@", where `new URL` sees the one before "#" or "?".
+    "ssh://git@public.example#@127.0.0.1/team/repo.git",
+    "ssh://public.example#@10.0.0.5/team/repo.git",
+    "ssh://git@public.example?@127.0.0.1/team/repo.git",
+    "git@public.example@127.0.0.1:team/repo.git",
+    // Git ends an scp host at the "]" after the first "@[" anywhere in the address.
+    "git@public.example:a@[127.0.0.1]:team/repo.git",
+    "git@public.example:@[127.0.0.1]:team/repo.git",
+    "git@public.example:team/x@[10.0.0.5]:repo.git",
+  ])("names %s an invalid address before judging its host", async (repositoryUrl) => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
@@ -382,7 +443,9 @@ describe("git repository routes", () => {
     "ssh://git@192.168.1.10/acme/app.git",
     "git@172.16.0.9:acme/app.git",
     "https://localhost/acme/app.git",
-  ])("rejects private or local repository clone target %s", async (repositoryUrl) => {
+    "https://127.0.0.1:1/team/project.git",
+    "https://10.1.2.3/team/repo.git",
+  ])("refuses private or local repository clone target %s for its host", async (repositoryUrl) => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const handler = createCloneRepositoryHandler(cloneRunner);
 
@@ -394,9 +457,10 @@ describe("git repository routes", () => {
       deps(),
     );
 
-    expect(result.status).toBe(400);
+    // A well-formed address refused for its host says so; it is not a malformed address.
+    expect(result.status).toBe(403);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "REPOSITORY_HOST_UNVERIFIED" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -415,10 +479,34 @@ describe("git repository routes", () => {
       deps(),
     );
 
-    expect(result.status).toBe(400);
+    expect(result.status).toBe(409);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "DESTINATION_EXISTS" },
     });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a relative destination", (): string => "relative/app"],
+    ["a destination under a missing parent", (): string => join(tmp, "missing", "app")],
+    ["a destination under a file", (): string => join(parentFile(), "app")],
+  ])("refuses %s as DESTINATION_INVALID before invoking git", async (_name, destination) => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: "git@example.test:acme/app.git", destinationPath: destination() }),
+      deps(),
+    );
+    expect(result).toMatchObject({ status: 400, body: { error: { code: "DESTINATION_INVALID" } } });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  it("refuses a denied destination as DESTINATION_DENIED before invoking git", async () => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: "git@example.test:acme/app.git", destinationPath: join(tmp, ".ssh") }),
+      deps(),
+    );
+    expect(result).toMatchObject({ status: 403, body: { error: { code: "DESTINATION_DENIED" } } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
@@ -539,6 +627,25 @@ function cloneCode(result: GitProcessResult): string | undefined {
 }
 
 describe("classifyCloneOutcome", () => {
+  // The Add-repository dialog reads each clone refusal through the contract's table (#4616): a code
+  // missing there would show the server's English sentence in every language.
+  it.each([
+    ["a missing Git", { exitCode: 127 }],
+    ["refused credentials", { stderr: "fatal: Authentication failed for 'https://x/'" }],
+    ["refused access", { stderr: "remote: Permission to acme/app.git denied to user." }],
+    ["a missing repository", { stderr: "ERROR: Repository not found." }],
+    ["an unreachable host", { stderr: "fatal: unable to access 'x': Could not resolve host: x" }],
+    ["an untrusted host key", { stderr: "Host key verification failed." }],
+    ["a timeout", { truncated: true, timedOut: true }],
+    ["an output cap", { truncated: true }],
+    ["an unsafe destination", { stderr: "fatal: detected dubious ownership in repository" }],
+    ["any other failure", { stderr: "fatal: something else", exitCode: 1 }],
+  ] as const)("answers %s with a code the dialog names in plain words", (_case, result) => {
+    const code = cloneCode(cloneResult(result));
+    expect(code).toBeDefined();
+    expect(Object.hasOwn(GIT_CLIENT_CLONE_REFUSAL_BY_CODE, code ?? "")).toBe(true);
+  });
+
   it("returns no failure for a clean clone", () => {
     expect(classifyCloneOutcome(cloneResult({ exitCode: 0 }))).toBeNull();
   });

@@ -134,7 +134,7 @@ types in the type block). The exports are additive; `KEIKO_CONTRACTS_VERSION` is
   `defaultGitProcessRunner`) wrapped by `observedGitRunner`, so an UNDECLARED non-zero outcome —
   including the spawn-boundary refusal — leaves one body-free line under the request's correlation
   id. A call site may declare an expected non-zero exit through `expectedExitCodes` (`git diff
-  --no-index` exits 1 to say "the files differ"), and a declared one is a success that stays off
+--no-index` exits 1 to say "the files differ"), and a declared one is a success that stays off
   the log rather than a `warn` contradicting the 200 the route returns. The
   process effect is unchanged: the wrapper returns the underlying result untouched. The
   UNOBSERVED runner remains reachable as `options.runnerIdentity` for one purpose only, the
@@ -155,6 +155,105 @@ response projections remain unchanged.
 The three routes are registered in `routes.ts` immediately after `/api/git/branches`, each as
 `handler: (ctx, deps) => handleX(ctx, deps, deps.gitRouteOptions)`, matching the existing reads'
 injection of `gitRouteOptions` so tests can supply a fake runner.
+
+#### Repository-bound Chat (#4615)
+
+A Chat bound to a single registered project root reads through the typed Git read owners.
+Read views apply the current repository scope, bounded projections and the Chat content boundary.
+A status, branch, remote or history list longer than one answer is shortened and marked truncated
+instead of refused, so a large repository still answers with its first entries.
+
+Every local Git write the Git client window offers has one Chat path, the `git.write` tool
+(`gitDelivery/chatGitWrite.ts`). It works with any remote and needs no Pod. Each operation runs
+on the existing owner, so the Chat adds no Git engine:
+
+- stage and unstage use the governed Git mutation and its index transaction;
+- branch creation and switching use the same governed mutation;
+- a commit is bound to the exact HEAD, branch and staged tree it shows, so anything staged or
+  moved while the card is open makes the kernel refuse it; the commit-message policy and the
+  staged conflict-marker check run when it is planned and again after the decision;
+- fetch and pull use the D4 sync executor and record its sync evidence; the sync preview is read
+  again after the decision, and a changed branch, remote or upstream refuses the sync as
+  `changed-since-review`;
+- push uses the governed publish gateway with the exact current commit, never forces, and sets
+  upstream tracking only when the branch has none;
+- initialization uses the initialization route's fixed `git init --initial-branch=main`.
+
+The repository's own policy pack still applies; the default pack refuses commit and push on a
+protected branch such as `main`, before a card is shown. Every write except initialization also
+requires the connected folder to be its repository's own root.
+
+The Chat's access mode decides who approves, through the product-wide matrix (ADR-0138 D2):
+
+- index, branch and initialization changes are `workspace-contained`;
+- fetch and pull reach the network and count as `internet`;
+- commit and push are `delivery`.
+
+So Ask for approval asks for every write. Supervised workspace asks for fetch, pull, commit and
+push. Full access asks only for commit and push: outside an accepted Code task, delivery stays
+approval-gated in every mode. An approval binds the digest of every governed step the write runs.
+For a branch creation that is the creation and the switch to it. The approval card shows the
+paths, branch, remote, commit (in Git's 12-character short form) and commit message that digest
+covers; a commit card lists the staged paths it takes, and the change's result does not repeat
+them. A push card also names every destination, the remote's push addresses as Git resolves them
+then, shown as host and path without user name, password, query or fragment, and an international
+host in its ASCII form. It reads an address as Git does (a backslash is not a slash, and a tab or a
+zero-width mark is not dropped, and in the scp form `user@host:path` the host ends at the first
+colon and follows the last "@", as ssh reads it), and a character that would hide or reorder text,
+such as a bidirectional override, a zero-width mark or a space other than the ASCII one, shows as a
+replacement mark. The listed paths follow the same rule, and so does the commit message, whose line
+breaks, tabs and the spaces of its language stay text; the commit itself takes the message exactly
+as written. A push whose destinations do not fit
+the card, or that has more push addresses than one bounded read holds, is refused as
+`destination-too-long`; one whose scp path carries an "@" of its own, which would read as another
+login, or whose address Git ends at a bracketed host after an "@" past the login (Git ends the
+host at the "]" after the first "@[" anywhere in the address, even past the first "/"), or whose
+login holds a bracket (Git ends a host that starts with "[" at the first "]", so
+`[evil.example]@github.com:o/r` goes to `evil.example`), as `destination-ambiguous`; and one the executor would not push to (a password, a login outside ssh,
+`git+ssh` and `ssh+git`, or a host Keiko cannot check) as `destination-not-allowed`, so nobody
+approves an address they could not read or a push that could not run. A drive letter is a folder
+only on Windows; elsewhere Git reads `c:/x` as the ssh host `c`, and so does the card. The push compares the reviewed addresses in the same read that decides where Git
+pushes (the push preparation's read of the remote's push URLs, whose result is pinned for the
+transport), so a remote re-pointed while the card is open, or before dispatch, is never pushed to;
+the publish gateway records it as the closed rejection `destination-changed`, and Chat reports it
+as `changed-since-review`. A branch creation whose switch then fails reports
+`branch-created-switch-failed`, so the model and the person know the branch exists. A write that
+cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a
+stage or unstage whose paths have nothing to change or do not exist (a selection only partly
+stageable is refused whole, with its own reason), a detached or unborn HEAD, an existing branch
+name or an already initialized folder. A commit, stage or unstage is also refused during a merge,
+cherry-pick or revert (`operation-in-progress`) and beside unresolved conflicts
+(`unresolved-conflicts`), because such an index has no single tree a card could bind. A commit
+whose index holds a staged path Keiko may not show, such as `.env` added with `git add -f`
+outside Keiko, is refused as `protected-paths-staged` instead of being reviewed with a partial
+list, and one beside a path only marked with `git add -N`, which `write-tree` leaves out, as
+`intent-to-add-staged`. The commit card marks each listed path as added, modified or deleted and
+counts every deletion, listed or not, so a commit that removes a file is never approved unseen.
+A commit reads HEAD against the index only, so the number of tracked
+files, or a tracked and unchanged file whose name the status scan cannot represent (`a\b.txt`),
+never refuses one; such a name staged is `unrepresentable-path`. A stage or unstage still needs
+that scan, which cannot tell whether such a file changed, so beside one it is
+`unrepresentable-path` too, and beside more than 10,000 changed paths, or more changed content than
+one read holds, `output-truncated`. A completed stage, unstage or commit tells the model which
+files it took, as many as one tool result holds next to the full count, so the next step rests
+on what Git did rather than on a count. A separate native read can verify every result without trusting Chat's account of it.
+A connected-folder turn scopes the grounded rule "cite every repository claim with a file
+reference" to claims taken from a file excerpt and tells the model to report a Git result in plain
+words, without a bracketed marker or a link it did not return; under the unscoped rule a local
+model cited Git answers with invented markers that the Chat showed as written. A label that still
+names one of the connected folder's tools, such as `[git_write]` or `[[git-read:summary]]`, is
+dropped from the shown and copied answer like an echoed source label; other brackets and link text
+stay, and the stored answer keeps the label.
+
+The person's wording is not parsed. The earlier standalone stage-instruction gate offered the
+index tool only on a turn whose message was an English or German stage or unstage instruction,
+and asked in every mode when the model staged more than the person named. It is retired
+deliberately: a keyword parser cannot be the authority boundary for every Git write in every
+language, and ADR-0138 D2 already assigns workspace-contained changes to the access mode the
+person chose. The stricter guarantee moved to delivery: commit and push ask in every mode, also
+after staging nobody asked for, and the commit card shows exactly what the commit takes. Tests in
+`connected-folder-chat-turn.test.ts` pin that a `git.write` call on a turn that never asked for
+Git reaches neither commit nor push without a card.
 
 ### D3 — A shared porcelain-v2 parser is the single source of branch/ahead-behind/dirty truth
 
@@ -218,10 +317,8 @@ asymmetry by routing fetch/pull through the kernel.
 > now only re-exports these symbols. The security posture below is unchanged; only the module location and
 > the locale-pinning behaviour were tightened.
 
-The reused runner is parameterized over its environment by a small factory,
-`createGitProcessRunner(buildEnv)`, which holds the unchanged spawn / byte-cap / timeout /
-spawn-error-to-127 machinery and takes the environment as its only seam. Two runners are built from
-it, because a **local read** and a **network sync** have opposite credential requirements:
+The reused runner holds the spawn, byte cap, timeout and spawn-error handling. Local reads and
+network sync use different credential environments:
 
 - **`gitEnv` (local reads — `defaultGitProcessRunner`).** Fully config-isolated: `HOME` and
   `XDG_CONFIG_HOME` are pointed at `/nonexistent`, `GIT_CONFIG_GLOBAL` at the null device, and
@@ -235,27 +332,62 @@ it, because a **local read** and a **network sync** have opposite credential req
   so a CRLF checkout the user's own Git calls clean is not shown as modified. Any other key or
   value is dropped (`line-ending-config.ts`).
 - **`networkGitEnv` (the fetch/pull command only — `defaultGitNetworkProcessRunner`).** A fetch or
-  pull against a private or SSH remote *must* be able to authenticate, so this env preserves an
+  pull against a private or SSH remote _must_ be able to authenticate, so this env preserves an
   allowlist of account and SSH-agent state, including Windows credential-store profile paths.
   The runner admits only direct system/global credential-helper entries after clearing inherited
   helpers; this restores Git Credential Manager and macOS `osxkeychain` without executing helpers
-  from repository configuration or includes (#4411; ADR-0115). No ambient secrets or caller
-  `GIT_*` overrides are inherited. It still **never prompts**: `GIT_TERMINAL_PROMPT=0` and
+  from repository configuration or includes (#4411; ADR-0115). Fetch and pull also clear
+  matching helpers on GitHub.com, the published Enterprise Cloud data residency hosts and the
+  configured Enterprise Server origins. Git evaluates these resets against the effective web
+  credential context after URL resolution. Public and SSH access retain their existing transport.
+  For a connected GitHub HTTPS remote, the server resolves the selected remote to a current Pod
+  repository and creates a one-use fetch credential. Native Git acquires it in a temporary bare
+  repository with isolated Git configuration, HTTPS only, TLS verification and redirects disabled.
+  The private fetch follows the checkout's configured source refspecs and tag behavior. It uses
+  existing tracking tips and the checkout's read-only object store to negotiate a smaller transfer
+  for a complete checkout. Shallow checkouts, partial clones and checkouts with their own alternates
+  fetch into the private store independently of the local objects, so they transfer the full
+  history within the sync's time limit. The native fetch and push run with Keiko's isolated Git
+  configuration: the person's proxy and certificate settings (`http.proxy`, `http.sslCAInfo`) do
+  not apply to them, like the connection's own requests.
+  The private object directory lives under the installation's state. Startup reclaims fetch
+  directories older than 24 hours, and completion removes the current directory.
+  A second native invocation imports the refs from that repository over the local file transport,
+  with account helpers disabled, and performs the existing fast-forward-only pull when requested.
+  The import runs with the person's own Git configuration, without the system file and without
+  any credential helper, like their ordinary pull, so line endings and checkout filters convert
+  the files the same way (ADR-0128). Configuration that runs a command therefore still runs in the
+  import: global and repository-local filter drivers (`clean`, `smudge`, `process`) and a global
+  `uploadpack.packObjectsHook` for the local transfer. Hooks, `core.fsmonitor`, `core.sshCommand`,
+  `credential.helper` and aliases stay inert, and the fast-forward-only pull opens no editor and
+  runs no external diff. The connection transfers Git objects only: Git LFS objects are not
+  downloaded over it, so checking out LFS-tracked changes depends on objects already in the local
+  LFS store.
+  The import rechecks authority, remote continuity, refspec and tag settings and, for pull, the
+  branch and upstream. Git validates native branch refs before they enter the isolated fetch
+  configuration. If removing the temporary object directory fails after the operation settles,
+  the recorded fetch or pull result stands and the Activity Log records the cleanup failure.
+  Unconnected public GitHub remotes can fetch anonymously. An anonymous authentication refusal or
+  missing-repository response reports `github-connection-required` with recovery in Knowledge Pods.
+  A connected credential's rejection remains `auth-failed`.
+  No ambient secrets or caller `GIT_*` overrides are inherited. It still **never prompts**:
+  `GIT_TERMINAL_PROMPT=0` and
   `GIT_SSH_COMMAND="ssh -oBatchMode=yes -oStrictHostKeyChecking=yes"` force the operation to
   **fail closed** when no stored credential satisfies the remote (`auth-failed`) or when SSH cannot
   verify a known host key (`untrusted-host-key`), rather than hang on an interactive prompt or trust
   a first-use host implicitly.
 
-`syncExecution.ts` therefore resolves two runners from its seams: the local read runner
+`syncExecution.ts` resolves the two runners: the local read runner
 (`seams.runner ?? defaultGitProcessRunner`) drives `buildSyncPreview` and the pre/post ahead-behind
 re-reads, while the network runner (`seams.runner ?? defaultGitNetworkProcessRunner`) drives **only**
-the actual `git fetch` / `git pull` command. Because tests inject `seams.runner`, both runners
+the actual `git fetch` / `git pull` operation through its configured GitHub origin policy.
+Because tests inject `seams.runner`, both runners
 collapse to the single fake runner under test, so determinism is preserved; only in production do the
 two environments diverge. This corrects a latent availability defect: routing the network command
 through the config-isolated `gitEnv` hid every stored credential and pointed SSH key discovery at
 `/nonexistent/.ssh`, so an authenticated fetch/pull failed `auth-failed` regardless of valid
 credentials. The split keeps the security posture of the local reads exactly as before while making
-sync functional for private and SSH remotes. The deliberate output-display follow-ups (the shared
+sync functional for private remotes outside the protected GitHub web origins and for SSH remotes. The deliberate output-display follow-ups (the shared
 redactor not stripping the colon-less `https://<token>@host` token form, and git-output strings not
 being stripped of bidi/zero-width characters before reaching the browser) are recorded as
 low-severity items and are out of scope for #1573.
@@ -316,8 +448,18 @@ other git-delivery groups, with a comment citing #1573.
 
 ### D7 — Routes remain unchanged; the sync outcome extension is additive
 
-No route is added or re-shaped. `/api/projects`, `/api/repositories/clone`,
-`/api/git/status|diff|branches`, and the `gitDelivery/*` endpoint envelopes remain unchanged.
+No route is added or re-shaped. `/api/projects`, `/api/git/status|diff|branches`, and the
+`gitDelivery/*` endpoint envelopes remain unchanged. `/api/repositories/clone` keeps its success
+envelope; since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID` 400,
+`REPOSITORY_HOST_UNVERIFIED` 403, `DESTINATION_EXISTS` 409, `DESTINATION_INVALID` 400,
+`DESTINATION_DENIED` 403) instead of a shared invalid-request or denied code; a well-formed address
+refused for its host, a loopback or private literal included, answers `REPOSITORY_HOST_UNVERIFIED`,
+never the malformed-address code. An ssh address may name the user `git`, as the `git@host:path`
+form does; any other user name and any password stay `REPOSITORY_URL_INVALID`, and so does an
+address whose host Git or ssh would read differently from Keiko (a second `@`, one after `?` or `#`,
+or an scp `@[…]` host), checked by `classifyWorkspaceRemoteHost`. The native folder
+dialog answers a folder Keiko may not use with `NATIVE_DIALOG_SELECTION_DENIED` (422) without
+echoing the path.
 `GitSyncOutcome` gains the additive `authority-denied` member so the sibling sync ledger can record
 a mid-flight continuity refusal without misclassifying it as `git-error`. `GitDeliveryActionKind`,
 the governed policy packs, the mutation kernel, and `mutationEvidenceLedger.ts` remain untouched;

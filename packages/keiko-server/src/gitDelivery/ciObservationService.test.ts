@@ -541,6 +541,68 @@ describe("run-bound CI observations through existing draft authority", () => {
       retryAfterMs: 30_000,
     });
   });
+  it("honors the provider retry interval before another observation", async () => {
+    const test = configured(() =>
+      Promise.resolve({
+        status: "unavailable",
+        failure: { state: "pending", reason: "rate-limited", retryAfterMs: 7000 },
+      }),
+    );
+    expect(await test.service.observe()).toMatchObject({
+      status: "observed",
+      retryAfterMs: 7000,
+      snapshot: { state: "pending", complete: false },
+    });
+    fixture.now += 5000;
+    expect(await test.service.observe()).toMatchObject({
+      reason: "poll-backoff",
+      retryAfterMs: 2000,
+    });
+    expect(test.readFacts).toHaveBeenCalledOnce();
+    fixture.now += 2000;
+    expect(await test.service.observe()).toMatchObject({ status: "observed" });
+    expect(test.readFacts).toHaveBeenCalledTimes(2);
+  });
+  it("holds back every non-forced poll for a rate limit that resets in 45 minutes", async () => {
+    const reset = 45 * 60_000;
+    const test = configured(() =>
+      Promise.resolve({
+        status: "unavailable",
+        failure: { state: "pending", reason: "rate-limited", retryAfterMs: reset },
+      }),
+    );
+    const start = fixture.now;
+    const first = await test.service.observe();
+    expect(first).toMatchObject({
+      status: "observed",
+      retryAfterMs: reset,
+      snapshot: { state: "pending", complete: false },
+    });
+    // The Coding tool hands the model only a result its own contract accepts.
+    expect(isCodingRuntimeCiResult(first)).toBe(true);
+    for (const elapsed of [30_000, 10 * 60_000, reset - 1_000]) {
+      fixture.now = start + elapsed;
+      const held = await test.service.observe();
+      expect(held).toMatchObject({ reason: "poll-backoff", retryAfterMs: reset - elapsed });
+      expect(isCodingRuntimeCiResult(held)).toBe(true);
+    }
+    expect(test.readFacts).toHaveBeenCalledOnce();
+    fixture.now = start + reset;
+    expect(await test.service.observe()).toMatchObject({ status: "observed" });
+    expect(test.readFacts).toHaveBeenCalledTimes(2);
+  });
+  it("still lets the person's explicit refresh through during a long rate limit", async () => {
+    const test = configured(() =>
+      Promise.resolve({
+        status: "unavailable",
+        failure: { state: "pending", reason: "rate-limited", retryAfterMs: 45 * 60_000 },
+      }),
+    );
+    await test.service.observe();
+    fixture.now += 60_000;
+    expect(await test.service.observe(true)).toMatchObject({ status: "observed" });
+    expect(test.readFacts).toHaveBeenCalledTimes(2);
+  });
   it("keeps concurrent requests and older completion from replacing newer evidence", async () => {
     let release: ((value: GitCiFactsResult) => void) | undefined;
     const pending = new Promise<GitCiFactsResult>((resolve) => {

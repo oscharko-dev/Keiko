@@ -8,6 +8,7 @@ import {
   useWorkspaceConnectorWindows,
 } from "./connector-windows-context";
 import { isGitHubToolExchange } from "./github-result-view";
+import { connectedGitTool } from "./connected-git-tool-presentation";
 import { JiraChatTools } from "./JiraChatTools";
 import {
   ClaimNoticeLine,
@@ -1145,9 +1146,14 @@ function ChatTurnStatus({ state }: { readonly state: ChatMessage["turnState"] })
   );
 }
 
-function showGitHubToolsBelowBubble(message: ChatMessage): boolean {
+// A short request may carry a whole review and decision (a GitHub publication, a Git change): its
+// tools then take the conversation's width below the request, not the request's own short bubble.
+function showToolsBelowBubble(message: ChatMessage): boolean {
   return (
-    message.role === "user" && message.toolTranscript?.exchanges.some(isGitHubToolExchange) === true
+    message.role === "user" &&
+    message.toolTranscript?.exchanges.some(
+      (exchange) => isGitHubToolExchange(exchange) || connectedGitTool(exchange) !== undefined,
+    ) === true
   );
 }
 
@@ -1244,7 +1250,7 @@ function ChatBubbleImpl({
   if (isRunSummary) {
     return <RunSummaryCard message={message} onOpenResult={onOpenRunResult} />;
   }
-  const separateGitHubTools = showGitHubToolsBelowBubble(message);
+  const separateTools = showToolsBelowBubble(message);
   const tools = (
     <JiraChatTools
       transcript={message.toolTranscript}
@@ -1261,7 +1267,7 @@ function ChatBubbleImpl({
       ref={bubbleRef}
       className={isUser ? `chat-msg ${styles.cmpUserMessage}` : "chat-msg"}
       data-role={message.role}
-      data-github-tools={separateGitHubTools ? "true" : undefined}
+      data-separate-tools={separateTools ? "true" : undefined}
       data-layout={layout}
       tabIndex={isUser ? undefined : -1}
     >
@@ -1284,7 +1290,7 @@ function ChatBubbleImpl({
         />
         <ClaimNoticeLine text={claimNoticeText} />
         <ContextElisionLine text={contextElisionText} />
-        {separateGitHubTools ? null : tools}
+        {separateTools ? null : tools}
         <ResponseVersionSelector
           message={message}
           selectedVersion={selectedResponseVersion}
@@ -1333,7 +1339,7 @@ function ChatBubbleImpl({
           citationPreview={citationPreview}
         />
       </div>
-      {separateGitHubTools ? <div className={styles.cmpGitHubTools}>{tools}</div> : null}
+      {separateTools ? <div className={styles.cmpSeparateTools}>{tools}</div> : null}
     </article>
   );
 }

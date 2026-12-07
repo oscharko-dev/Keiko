@@ -110,6 +110,11 @@ import {
   connectedFolderToolLabels,
   isConnectedFolderToolCall,
 } from "./connected-folder-tool-presentation";
+import {
+  connectedGitTool,
+  connectedGitToolLabels,
+  connectedGitToolState,
+} from "./connected-git-tool-presentation";
 const LOCALLY_PAGED_TOOLS = new Set([
   ...JIRA_REMOTE_VERSION_LINK_TOOLS,
   ...JIRA_ACCOUNT_DIAGNOSTIC_TOOLS,
@@ -239,7 +244,11 @@ function sourceToolLabels(
   const publication = gitHubPublicationLabel(exchange);
   if (publication !== undefined || isGitHubToolExchange(exchange))
     return { label: publication ?? "githubResults.read", details: "githubResults.viewResult" };
-  return KNOWLEDGE_TOOLS[exchange.call.name] ?? connectedFolderToolLabels(exchange);
+  return (
+    KNOWLEDGE_TOOLS[exchange.call.name] ??
+    connectedFolderToolLabels(exchange) ??
+    connectedGitToolLabels(exchange)
+  );
 }
 /** A saved alias alone cannot turn an external payload into a Knowledge receipt. */
 export function isCanonicalKnowledgeExchange(exchange: ChatToolExchange): boolean {
@@ -390,6 +399,8 @@ export function jiraToolPartialNotice(exchange: ChatToolExchange): WidgetMessage
   if (exchange.call.name === REQUIREMENTS_TOOL_ALIAS) return requirementsPartialNotice(exchange);
   // A folder look-up names what it left out itself; it is never a partial Jira result.
   if (isConnectedFolderToolCall(exchange)) return connectedFolderPartialNotice(exchange);
+  // A Git look-up returns repository text for the model; it is never a partial Jira result.
+  if (connectedGitTool(exchange) !== undefined) return undefined;
   if (KNOWLEDGE_TOOLS[exchange.call.name] !== undefined)
     return knowledgeCut(exchange.result) ? "chat.knowledge.partial" : undefined;
   return jiraReadPartialNotice(exchange, exchange.result);
@@ -592,15 +603,24 @@ function managedMutationState(
     ? OUTCOME_KEYS.pending
     : OUTCOME_KEYS.unknown;
 }
+/** The state of a write whose owner names it: an MCP write, a Jira mutation or a Git change. */
+function ownedWriteState(
+  exchange: ChatToolExchange,
+  turnState: ChatTurnState | undefined,
+): WidgetMessageKey | undefined {
+  if (exchange.call.name.startsWith("mcp_") && exchange.mutationOutcome !== undefined)
+    return MCP_OUTCOME_KEYS[exchange.mutationOutcome];
+  if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
+  return connectedGitToolState(exchange);
+}
 export function jiraToolState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): WidgetMessageKey {
   if (gitHubReviewNotPublished(exchange, turnState)) return "githubReview.notPublished";
   if (awaitsHumanInput(exchange, turnState)) return "chat.jira.humanInput.waiting";
-  if (exchange.call.name.startsWith("mcp_") && exchange.mutationOutcome !== undefined)
-    return MCP_OUTCOME_KEYS[exchange.mutationOutcome];
-  if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
+  const owned = ownedWriteState(exchange, turnState);
+  if (owned !== undefined) return owned;
   if (exchange.result === undefined)
     return turnState === "pending" ? "chat.jira.running" : "chat.jira.resultUnavailable";
   const refusal = localToolRefusalState(exchange);

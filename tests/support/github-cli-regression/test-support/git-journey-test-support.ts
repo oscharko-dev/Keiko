@@ -1,5 +1,5 @@
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import type { CommandResult } from "./types.js";
+import type { CommandResult } from "../../../../packages/keiko-tools/src/types.js";
 
 export const TARGET = {
   repository: "owner/repo",

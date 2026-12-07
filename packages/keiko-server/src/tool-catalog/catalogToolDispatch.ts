@@ -123,6 +123,7 @@ function handlerContext<Consumer extends CatalogConsumer = CodingCatalogConsumer
     });
   return {
     ...context,
+    actionId: request.actionId,
     invocationId: invocation.invocationId,
     signal: invocation.controller.signal,
     mutationGuard: {

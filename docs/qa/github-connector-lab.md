@@ -888,11 +888,13 @@ node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config"
 node scripts/testing/github-chat-lab/merge-link-browser.mjs "$session" "$config" "$model" dual-link "$jira_session"
 ```
 
-The merge walk declines once, checks that the PR remains open, approves the same explicit
-request, and verifies the merged commit in GitHub. The dual-Pod walk checks both the Jira remote
-link and the GitHub PR comment. The scope test counts outbound GitHub requests during the refused
-turn and checks the observer against a permitted read. Each case records its result only after
-independent readback succeeds.
+The merge walk declines once, checks that the PR remains open, approves the same explicit request in
+a new turn, and verifies the merged commit in GitHub. A declined turn shows exactly one card: the
+same write repeated on the declined item returns `confirmation-declined-earlier` without a second
+card, while a different change still asks. The
+dual-Pod walk checks both the Jira remote link and the GitHub PR comment. The scope test counts
+outbound GitHub requests during the refused turn and checks the observer against a permitted read.
+Each case records its result only after independent readback succeeds.
 
 The `smoke` group uses the same ordinary create command in each mode. Its receipt records the
 selected mode and the observed number of decisions from the Chat transcript. Ask for approval
@@ -1082,3 +1084,169 @@ The host was shared with other work during these runs. The lab resource guard st
 at admission or mid-run when the host crossed its CPU ceiling; those runs were repeated unchanged.
 A mid-run stop had been recorded as `unexpected-lab-failure`; the guard now reports it as
 `host-cpu-limit-exceeded`.
+
+## Release 2 qualification plan for #4614, #4615 and #4616
+
+Run the cases below in order on the candidate build. Use the ordinary product UI and a verified
+model against the marked synthetic GitHub repository. Run one model at a time under the lab
+resource guard. For a write, select and verify the effective access mode and record the
+decisions presented before the write. Read back the effect independently of Keiko.
+
+| Issue | Walk or check                                                                                                                                                                                                     | Required observation                                                                                                                                                                                                                                                                              |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #4614 | Open, update and explicitly merge a disposable pull request from Coding Workbench in Ask for approval, Supervised workspace and Full access.                                                                      | Each successful merge requires its own personal confirmation recorded before dispatch in every mode. A decline leaves the PR open and a later merge needs a fresh confirmation. Fail the walk if any confirmation is missing. Native reads match the PR, the approved update and the merged head. |
+| #4614 | Push from Keiko with the GitHub CLI absent.                                                                                                                                                                       | A separate GitHub ref read matches the intended commit. Credential checks for process arguments, the run environment, configuration and logs report only pass or fail. Grant reuse and redemption for a different host are refused.                                                               |
+| #4614 | Run the existing Git Delivery regressions and audit Git Delivery and Coding Workbench dispatch.                                                                                                                   | Existing assertions pass at their original or relocated owning layer. GitHub operations use the connector without spawning the GitHub CLI.                                                                                                                                                        |
+| #4615 | Walk each row of the [parity table](#git-client-window-parity-4615) in a repository-bound Chat. Repeat each write in all three modes.                                                                             | Compare the affected state with separate Git reads and, for GitHub effects, with native GitHub reads. Run pull and push against a non-GitHub remote without a GitHub Pod and verify both resulting refs independently.                                                                            |
+| #4646 | Later, not in Release 2: after parity is green and no Chat Git defect is open, restore a layout saved with the Git client window (`GitClientWindow`, also called Git Desktop) open, and run the retirement gates. | The ordinary desktop restores the other windows without error. The Git client window is absent, and the dead-code and end-to-end suite-wiring gates pass.                                                                                                                                         |
+| #4616 | Use Clone repository… and Open folder… at the end of the Workbench composer's repository menu. Open folder… goes straight to the system folder chooser where Keiko has one.                                       | Each successful operation registers and selects its folder, loads branches and admits a Coding run. An invalid URL, an occupied destination and a refused folder each show their own plain-language result, and the Activity Log records the matching closed `gitClientOperationRefusal`.         |
+
+For each completed walk, record the tested build, effective mode where applicable, closed outcome,
+and body-free receipt digest here. Keep lab identifiers and credential material in the private
+session. Record interrupted walks as incomplete.
+
+## Git client window parity (#4615)
+
+This table follows [GitClientWindow](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx),
+its toolbar, changes, diff, history and commit controls, and [ADR-0098](../adr/ADR-0098-git-client-repository-state-and-sync-api.md).
+Each local operation starts in ordinary Chat with the repository folder connected. The lab records
+the actual UI result and the independent Git observation. A write needs a receipt for each access mode.
+
+| Current function                              | Ordinary Chat path                                                                                      | Independent observation                                                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Select or reconnect the registered repository | Connect the repository folder, then ask for the current branch                                          | The local Git root and branch match the selected folder                                                            |
+| Repository status and sync summary            | Ask for the working tree and index status, remote and tracking state                                    | Porcelain status and refs agree, including ahead and behind counts, detached HEAD and an unborn branch             |
+| Conflict state                                | Ask which paths are conflicted and what blocks sync or commit                                           | Unmerged index entries match the listed paths. A refused write leaves the index and refs unchanged                 |
+| Current changes and per-file diff             | Ask for the working tree or staged diff of a named path                                                 | The matching native Git diff agrees with the path, side and content                                                |
+| Stage selected files and stage all            | Ask to stage named paths or all changes in the connected scope                                          | The index contains exactly the admitted changes                                                                    |
+| Unstage selected files and unstage all        | Ask to unstage named paths or all staged changes in scope                                               | The index matches the intended reset state. Separate reads show the pre-unstage worktree contents remain unchanged |
+| Commit preview, suggested message and commit  | Ask for a message or supply summary and body. Review the exact staged tree and approve the bound commit | The expected tree, commit message and signature policy agree with the resulting commit                             |
+| List and switch branches                      | Ask for branches and switch to a named branch with the required worktree confirmation                   | HEAD names the intended branch and existing worktree changes are accounted for                                     |
+| Create a branch and switch to it              | Ask for a branch at the current commit and check it out                                                 | The ref and HEAD match the approved start point and branch                                                         |
+| History and more history                      | Ask for the latest commits and an older page                                                            | Native Git log matches the order and the second page has no overlap                                                |
+| Commit detail                                 | Ask for the subject, author, revision and change counts of a selected commit from history               | The commit identity and counts agree with Git log                                                                  |
+| Blame or open the associated source           | Ask who changed a file line, then open the referenced source in the existing Editor                     | Git blame matches the line and commit. The Editor opens the admitted file                                          |
+| Fetch, including a divergent branch           | Ask to fetch the configured remote and report the resulting tracking state                              | The tracking refs advance and the current branch stays at its pre-fetch commit                                     |
+| Pull                                          | Ask to fast-forward the current branch from its configured upstream                                     | An independent ref read matches the resulting commit. A divergent pull leaves HEAD unchanged                       |
+| Push or publish upstream                      | Approve the exact verified head for the configured remote and request upstream tracking where needed    | An independent remote read matches the exact commit and the upstream ref is set only when requested                |
+| Initialize                                    | Connect an empty local folder and ask to initialize Git                                                 | Git recognizes that exact folder and its initial branch                                                            |
+| Review or deliver a change on GitHub          | Use the connected GitHub Pod's compare, PR and merge actions in Chat                                    | The existing #4613 and #4614 native checks match the chosen comparison, PR and head                                |
+| Clone a repository or open a new local folder | Add the folder using the available repository dialog, connect it in Chat and ask for the branch         | The registered folder and Git branch match Chat. Repeat folder admission through the Workbench composer in #4616   |
+
+The Chat walk below holds the receipts for each access mode. The Git client window stays in Release 2; its retirement is #4646, gated on this table being green and no open Chat Git defect.
+
+### Chat Git parity walk (#4615)
+
+On 2026-12-07, Chromium walked the parity table in an ordinary repository-bound Chat on
+`22287a15e` with the verified local model `keiko-qwen36-35b-8bit`. The repository's remote was a
+bare non-GitHub repository, and no GitHub Pod was connected. Nine reads ran once: current branch,
+status, a file diff, history and its older page, commit detail, blame, remotes and branches. Each
+answer agreed with separate Git reads, and no read wrote or asked.
+
+Fourteen write rows ran in each access mode: fetch, pull, branch creation, staging named files and
+all changes, unstaging named files and everything, staging again, staging an unchanged file,
+commit, push with upstream tracking, branch switch, a divergent pull, and initialization of an
+empty folder. Separate Git reads confirmed each effect: the index, HEAD, the commit's parent, tree
+and message, the remote ref and the upstream. Staging an unchanged file was refused before any
+card as `no-changes-to-stage`, and each divergent pull left HEAD unchanged.
+
+The decisions matched the mode matrix. Ask for approval asked before every write that could run.
+Supervised workspace asked before fetch, pull, commit and push only. Full access asked before
+commit and push only. Each confirmation card read "Confirm Git change", each commit card named its
+files, message and branch, and each push card its branch and destination.
+
+| Access mode          | Rows                       | Result                        | Receipt SHA-256                                                    |
+| -------------------- | -------------------------- | ----------------------------- | ------------------------------------------------------------------ |
+| Ask for approval     | 23 (9 reads and 14 writes) | Passed                        | `b2e001b69266656ae58abb69215b2ee849f9c238d23892dc50351ee97eb6f699` |
+| Supervised workspace | 14                         | 13 passed, divergent pull red | `43c9e65b29eaa7801b0d1b0feace6fea2b639cccf4d18010606225e3e419a35a` |
+| Full access          | 14                         | Passed                        | `22ffb2f77869d9a10e44ca83bf3ea9695981b1ea6ceae50388e68243a952d2e6` |
+
+In Supervised workspace, Git refused the divergent pull as not-fast-forward and HEAD stayed
+unchanged, but the model then fetched and pulled again: three decisions where the row expects
+one. Each of those writes was governed and read back, so the red is the model's next step, not a
+wrong effect. The tool description now says that a pull refused as not-fast-forward means the
+branches diverged and that fetching or pulling again does not change that. The walk is repeated on
+the final head before the #4615 criterion is checked.
+
+### Local repository-bound Chat read smoke
+
+On 2026-12-06, Chromium exercised the ordinary composer on `5e5d6d671` with a connected
+synthetic local Git repository and a loopback model. Chat requested two read views. Separate
+native `git status` and ref reads agreed with the status and branch results. The body-free receipt
+SHA-256 is `213f84392acd22f87a0268fa468e8931f10ddb7d2b8938e540a409e5d901cf7d`.
+GitHub lab receipts and the write walks remain pending.
+
+### GitHub lab preflight and Workbench transport checks
+
+On 2026-12-06, preflight verified two lab roles and eleven fixtures. A deterministic model
+fixture drove the ordinary Workbench on `6b4d7c2fa` against GitHub.com. In Ask for approval,
+the Workbench presented a push decision before dispatch.
+After approval, GitHub's independent read matched the committed head and showed the base
+was unchanged. The body-free readback receipt SHA-256 is
+`184c7352d97591b44dde50948a50abd31281155176b5825ae53cc48ac7b231c8`. The walk is incomplete.
+The checkout's GitHub reader grant was absent, so the subsequent draft proposal was refused.
+
+After enabling that grant through the ordinary Security settings, the Workbench in Ask for
+approval pushed the verified head and opened a draft after personal confirmation. Independent
+GitHub reads matched both refs and the draft's repository, branch, head and state. The process
+and credential checks passed. Separate Supervised workspace and Full access walks produced the
+same independently confirmed effects on the same build. These receipts cover push and draft
+creation. The Full access run required no personal confirmation for either effect.
+
+| Access mode          | Observed decisions | Body-free receipt SHA-256                                          |
+| -------------------- | -----------------: | ------------------------------------------------------------------ |
+| Ask for approval     |                  7 | `9133a6e3603355c8bcd05998db0cf3b35731571132110ec322d844010b439ee9` |
+| Supervised workspace |                  4 | `0c4b15635cd1033e32387552016c1ca1d9ca527af5476e85a0b5dd2abd7f7059` |
+| Full access          |                  0 | `fc0f9e7b1652626e8be9919dc6cc1bcc0deef633d944a1ced16b5f6a0a346f58` |
+
+The Workbench description update and merge journey remain incomplete. The formal walk with a
+verified model remains pending.
+
+### Git Delivery merge confirmation
+
+On 2026-12-06, a separate check used the runtime built from `5c6817969` and a deterministic
+model fixture in the ordinary UI. Chat marked each disposable Workbench draft ready. The person
+then opened Git Delivery and reviewed the merge preview. Clearing the confirmation disabled the
+merge button, and a separate GitHub read found the pull request still unmerged. A fresh personal
+confirmation preceded each merge. Independent GitHub reads found each pull request merged and
+its base ref at the merge commit.
+
+| Access mode          | Git Delivery outcome                  | Body-free receipt SHA-256                                          |
+| -------------------- | ------------------------------------- | ------------------------------------------------------------------ |
+| Ask for approval     | Confirmed and independently read back | `e4532319c750b41d1ae878b592989110afc3b9abca00a2b608849872b8914b81` |
+| Supervised workspace | Confirmed and independently read back | `6c4cd26db44b1bae63025eba78ed2f390227d7b7bd14a1b27301d82700c23f98` |
+| Full access          | Confirmed and independently read back | `ac37817580ab33c703ace57749c5b55559567af9ec94a23c68fcda5a2e62f6cc` |
+
+In Full access, the first Chat request for the ready transition triggered a confirmation because
+its wording did not match the exact action rule. The repeat used an exact request. It marked the
+draft ready without a Chat decision, before the separate Git Delivery merge confirmation.
+
+### Native HTTPS transport on macOS
+
+On 2026-12-06, native Git on macOS arm64 pushed to an HTTPS loopback fixture and separately
+fetched and fast-forwarded a connected checkout using the connection token through a one-use
+fetch-only channel. Separate Git reads
+matched the remote ref, tracking ref and checked-out HEAD. A revoked import preserved the local
+tracking ref. Each authenticated command redeemed one grant. The body-free receipt SHA-256 is
+`7a536b76b60ddb48a03a5ddb141449e8900515ae162e5c3c58c59d69221f3590`. Windows qualification and the
+verified-model walks in the requested access modes remain pending.
+
+### Composer repository admission (#4616)
+
+On 2026-12-06, Chromium walked the ordinary Coding Workbench composer on `ae76b9243` with the
+verified local model `keiko-qwen36-35b-8bit`. The repository menu ended with Clone repository…
+and Open folder…. A public repository was cloned into a new folder. Open folder… opened a local
+repository through the folder chooser. Each folder was registered and selected, and its branch
+was shown. Separate Git reads matched the clone's remote and both branches. An invalid address,
+an occupied destination and a folder Keiko may not use each showed their own sentence. The
+occupied destination stayed untouched. The refusal did not echo the refused path, and the
+previous selection stayed. The Activity Log recorded `repository-url-invalid`,
+`destination-exists` and `folder-denied` as `gitClientOperationRefusal`. A Coding run started
+from the composer succeeded without a permission request and left the repository unchanged.
+
+The walk replaced the macOS system folder panel with an injected chooser adapter at the server's
+native dialog port. The route, the dialog and the composer ran unchanged. The body-free receipt
+SHA-256 is `8e5957d3225e749929a82d784579853009bf810b54186d25a2471caa7b6a3297`.
+
+This walk found the denied-folder gap fixed in `23be0063c`. Before that fix, the chooser's
+deny-listed folder showed the generic invalid-selection sentence and recorded no refusal.

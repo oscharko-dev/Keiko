@@ -253,6 +253,12 @@ function reportWorkflow(
 }
 
 const NOT_CONFIRMED = { outcome: "refused", reason: "confirmation-required" } as const;
+const DECLINED = "confirmation-declined";
+// Refused without a card: the person declined the same change earlier in this turn.
+const DECLINED_EARLIER = "confirmation-declined-earlier";
+const DECLINED_EARLIER_REVIEW = { outcome: "refused", reason: DECLINED_EARLIER } as const;
+const reviewDeclined = (result: GitHubReviewSubmitResult): boolean =>
+  result.outcome === "refused" && result.reason === DECLINED;
 type Drafts = ReturnType<typeof gitHubReviewDrafts>;
 
 type WriteGuard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
@@ -492,7 +498,74 @@ function allowsReviewOperation(
   );
 }
 
-function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReviews["write"]> {
+const DECLINED_CHANGE_MESSAGE =
+  "The person declined this change, so nothing was changed. Do not ask for it again in this turn; tell the person it was not done.";
+const DECLINED_EARLIER_MESSAGE =
+  "Not shown: the person declined this same change earlier in this turn, so nothing was changed. Do not ask for it again in this turn; tell the person it was not done and that they can ask for it in a new message.";
+
+/** One exact change: its kind, repository and the digest of every argument it carries. */
+type WriteTarget = readonly [operation: string, repositoryId: number, argumentsDigest: string];
+
+/**
+ * A person's decline stands for the rest of the turn: the exact same change is refused without a
+ * second card, whichever tool invocation asks. Any other change, on that item or another, and the
+ * same kind of change with other details, still gets its own card.
+ */
+type TurnDeclines = <T>(
+  target: WriteTarget | undefined,
+  run: () => Promise<T>,
+  declined: (result: T) => boolean,
+  refuse: () => T,
+) => Promise<T>;
+
+function turnDeclines(): TurnDeclines {
+  const targets = new Set<string>();
+  return async (target, run, declined, refuse) => {
+    const key = target === undefined ? undefined : JSON.stringify(target);
+    if (key !== undefined && targets.has(key)) return refuse();
+    const result = await run();
+    if (key !== undefined && declined(result)) targets.add(key);
+    return result;
+  };
+}
+
+function changeTarget(input: GitHubEverydayWriteInput): WriteTarget {
+  return [input.operation, input.repository.id, input.argumentsDigest];
+}
+
+function declinedChange(
+  input: GitHubEverydayWriteInput,
+  reason: typeof DECLINED | typeof DECLINED_EARLIER,
+): ManagedMcpToolResult {
+  return {
+    isError: true,
+    data: {
+      outcome: "refused",
+      operation: input.operation,
+      reason,
+      message: reason === DECLINED ? DECLINED_CHANGE_MESSAGE : DECLINED_EARLIER_MESSAGE,
+    },
+  };
+}
+
+function everydayWrite(
+  options: ChatReviewOptions,
+  declines: TurnDeclines,
+): NonNullable<GitHubChatReviews["write"]> {
+  const write = writeOnce(options);
+  return async (input, invocationId, signal, beforeEffect) => {
+    const declined = (result: ManagedMcpToolResult): boolean => result.data.reason === DECLINED;
+    const result = await declines(
+      changeTarget(input),
+      () => write(input, invocationId, signal, beforeEffect),
+      declined,
+      () => declinedChange(input, DECLINED_EARLIER),
+    );
+    return declined(result) ? declinedChange(input, DECLINED) : result;
+  };
+}
+
+function writeOnce(options: ChatReviewOptions): NonNullable<GitHubChatReviews["write"]> {
   return async (input, invocationId, signal, beforeEffect) => {
     const text = options.message.content;
     if (!requestsGitHubChange(text))
@@ -536,16 +609,66 @@ function everydayWrite(options: ChatReviewOptions): NonNullable<GitHubChatReview
   };
 }
 
+interface ReviewTurn {
+  readonly options: ChatReviewOptions;
+  readonly drafts: Drafts;
+  readonly declines: TurnDeclines;
+}
+
+function reviewToolSession(
+  { options, drafts, declines }: ReviewTurn,
+  actionId: string,
+  signal: AbortSignal,
+  guard: () => boolean,
+): GitHubReviewToolSession {
+  const { correlationId } = options;
+  const log = options.deps.githubConnections?.activityLog;
+  const invocation = {
+    ...options,
+    current: (): boolean => options.current() && guard() && !signal.aborted,
+  };
+  return {
+    stageRefused: (reason, count): void => {
+      if (log !== undefined) recordGitHubReviewStageRefusal(log, correlationId, reason, count);
+    },
+    stage: (review, body): GitHubReviewDraft | undefined => {
+      const result = drafts.stage(review);
+      if (log !== undefined)
+        recordGitHubReviewStage(log, correlationId, result !== undefined, body);
+      return result;
+    },
+    submit: (id, digest, _event, argumentsDigest): Promise<GitHubReviewSubmitResult> => {
+      const draft = drafts.read(id, digest);
+      return declines(
+        draft === undefined
+          ? undefined
+          : [GITHUB_SUBMIT_REVIEW, draft.repository.id, argumentsDigest],
+        () => submitReview(invocation, drafts, actionId, signal, id, digest, argumentsDigest),
+        reviewDeclined,
+        () => reportWorkflow(invocation, "confirm", DECLINED_EARLIER_REVIEW),
+      );
+    },
+    reply: (reply, argumentsDigest): Promise<GitHubReviewSubmitResult> => {
+      return declines(
+        [GITHUB_REPLY_TO_REVIEW_COMMENT, reply.access.pull.repository.id, argumentsDigest],
+        () => replyReview(invocation, actionId, signal, reply, argumentsDigest),
+        reviewDeclined,
+        () => reportWorkflow(invocation, "reply", DECLINED_EARLIER_REVIEW),
+      );
+    },
+  };
+}
+
 export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatReviews {
-  const { deps, subject, correlationId } = options;
+  const { deps, subject } = options;
   const drafts = gitHubReviewDrafts(
     deps.store,
     `github-chat:${subject.chatId}`,
     subject.configurationDigest,
   );
-  const log = deps.githubConnections?.activityLog;
+  const declines = turnDeclines();
   return {
-    write: everydayWrite(options),
+    write: everydayWrite(options, declines),
     publication: () => publicationAction(options, drafts),
     allows: (operation) =>
       operation === "github.write"
@@ -555,26 +678,7 @@ export function createGitHubChatReviews(options: ChatReviewOptions): GitHubChatR
       const current = drafts.latest();
       return current === undefined ? undefined : reviewGuidance(options, current);
     },
-    forInvocation: (actionId, signal, guard): GitHubReviewToolSession => {
-      const invocation = {
-        ...options,
-        current: (): boolean => options.current() && guard() && !signal.aborted,
-      };
-      return {
-        stageRefused: (reason, count): void => {
-          if (log !== undefined) recordGitHubReviewStageRefusal(log, correlationId, reason, count);
-        },
-        stage: (review, body): GitHubReviewDraft | undefined => {
-          const result = drafts.stage(review);
-          if (log !== undefined)
-            recordGitHubReviewStage(log, correlationId, result !== undefined, body);
-          return result;
-        },
-        submit: (id, digest, _event, argumentsDigest): Promise<GitHubReviewSubmitResult> =>
-          submitReview(invocation, drafts, actionId, signal, id, digest, argumentsDigest),
-        reply: (reply, argumentsDigest): Promise<GitHubReviewSubmitResult> =>
-          replyReview(invocation, actionId, signal, reply, argumentsDigest),
-      };
-    },
+    forInvocation: (actionId, signal, guard): GitHubReviewToolSession =>
+      reviewToolSession({ options, drafts, declines }, actionId, signal, guard),
   };
 }

@@ -154,6 +154,38 @@ generation and unstored or retired credentials cannot authorize a request. Clean
 classified in the Activity Log and reclaimed on a later authorized vault open. Existing Jira
 metadata, vault paths, authentication schemes and live-Pod intents keep their existing formats.
 
+**Git Delivery push custody (#4614).** The server checks that the fetch and push URLs name the
+same verified GitHub host and repository. It uses the installation's canonical HTTPS push URL,
+including for SSH clones, and prepares a single-use credential channel for the repository ID and
+credential generation. The channel is a local socket that the server opens for this one Git
+process: a named pipe with a random name on Windows, and elsewhere a Unix socket inside a new
+directory under the temporary directory that only the server's account may enter (mode `0700`,
+created before Git starts and removed when Git ends; an existing directory is refused). Git for
+Windows starts `!` helpers through MSYS `sh.exe`, which does not hand an inherited descriptor to
+the helper, so a descriptor channel cannot work there. The dedicated Git helper receives the
+endpoint in its arguments and a random nonce in its environment, never the token. Arguments are
+visible to other local accounts; the environment is not, and Git's hooks are disabled for these
+commands. The server accepts exactly one connection and stops listening as soon as it arrives.
+The nonce proves that the connection comes from the helper of this Git process: a connection
+with a wrong nonce gets nothing and is recorded as `channel-refused`. It does not protect against
+a process of the same account, which could read Git's environment; the owner-only directory and
+the single connection bound that exposure to the account that already holds the custody. Any
+connection, even a refused one, consumes the single slot, so a competing process can only make
+the push fail closed. At redemption the server checks the nonce, the HTTPS host and repository
+path, current authority and generation. An endpoint that cannot be created or cannot listen is
+recorded as `channel-unavailable` with a closed `channelError` class, and the server ends Git at
+once. The token exists in custody and in the private exchange with Git. Git's environment,
+arguments, configuration files and logs carry no token. The channel closes at its first
+connection or at process exit. The Coding run's own shell has no access to the channel.
+
+**Git Delivery HTTPS fetch custody (#4614).** Connected native Fetch and Pull use a separate
+one-use fetch channel. The channel resolves the connection's existing token, which can have write
+permission. A configuration-isolated temporary Git repository receives the token for the exact
+verified destination. The runner admits only HTTPS fetch. The owning sync operation imports the
+result over the file transport after rechecking the authority and the checkout binding. The import
+runs with the person's own Git configuration and no credential helper, so line endings and
+checkout filters convert files exactly as their ordinary pull does.
+
 A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
 Knowledge Pods hub creates it, and the Pod's card checks it and replaces its token. Whether a
 connection is still in use is decided by the server alone, under the lease that serializes every
@@ -1284,6 +1316,11 @@ match the request before direct dispatch. An ambiguous effect goes to the existi
 All writes require current authority for a repository in the Pod and use the same mutation journal
 and independent GitHub readback. Conditional merge requests need a new explicit request after the
 person verifies the condition.
+
+Git Delivery retains the separate approval and verified-commit rules for the effect it executes.
+The HTTPS push helper inherits the approved push's `source-control.write` scope, verified
+workspace remote and active credential generation. It gives the run no new connector operation
+or credential-relay permission. Merge retains the personal approval in ADR-0087.
 
 The exact submission confirmation binds the operation, repository identity, pull request, review
 kind, head commit, base branch and commit, and digest of the normalized body and inline comments. Chat and Workbench use

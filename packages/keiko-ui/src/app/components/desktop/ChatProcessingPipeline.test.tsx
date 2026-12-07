@@ -8,9 +8,14 @@ import type {
   ChatTurnState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { ChatProcessingPipeline } from "./ChatProcessingPipeline";
 import { chatProcessingSteps, type ChatProcessingStep } from "./chat-processing-pipeline";
 import { jiraToolState } from "./jira-tool-presentation";
+import {
+  CONNECTED_GIT_TOOL_CONTRACT_VERSION,
+  CONNECTED_GIT_WRITE_TOOL_ID,
+} from "./connected-git-tool-presentation";
 import { JiraChatTools } from "./JiraChatTools";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -683,4 +688,50 @@ it("keeps different tools separate even when they share the same presentation la
   render(<ChatProcessingPipeline steps={steps} />);
   expect(screen.getAllByRole("listitem")).toHaveLength(4);
   expect(screen.queryByText(/2 calls/u)).toBeNull();
+});
+
+// #4615: a connected-folder Git change is stepped as its own card states it, never as an
+// unconfirmed outcome beside a card that says Done, nor as Done beside one that says nothing changed.
+describe("connected Git write steps", () => {
+  function gitWrite(outcome: string, decision?: "claimed" | "rejected"): ChatToolExchange {
+    const settled = completed({
+      call: { id: `git-${outcome}`, name: "git_write", arguments: { operation: "git.stage" } },
+    });
+    const result = settled.result;
+    if (result === undefined) throw new Error("Expected a settled fixture");
+    return {
+      ...settled,
+      result: {
+        ...result,
+        toolRef: createToolRef(CONNECTED_GIT_WRITE_TOOL_ID, CONNECTED_GIT_TOOL_CONTRACT_VERSION),
+        ...(outcome === "failed"
+          ? { status: "failed", reason: "provider-reported-error", page: null }
+          : {}),
+        data: { operation: "git.stage", outcome, pathCount: 1 },
+      },
+      ...(decision === undefined
+        ? {}
+        : {
+            approval: {
+              ...githubConfirmation("github.submit-review"),
+              githubReview: undefined,
+              revokedBeforeClaim: undefined,
+              operation: "git.stage",
+              state: decision,
+            } as unknown as ChatToolWriteApprovalView,
+          }),
+    } as ChatToolExchange;
+  }
+
+  it.each([
+    ["completed", "claimed", "done"],
+    ["completed", undefined, "done"],
+    ["blocked", undefined, "blocked"],
+    ["refused", undefined, "blocked"],
+    ["approval-refused", "rejected", "blocked"],
+    ["failed", "claimed", "failed"],
+  ] as const)("steps a %s write (decision %s) as %s", (outcome, decision, state) => {
+    const steps = chatProcessingSteps(transcript(gitWrite(outcome, decision)), "completed", false);
+    expect(steps.find((step) => step.id === `tool:git-${outcome}`)?.state).toBe(state);
+  });
 });

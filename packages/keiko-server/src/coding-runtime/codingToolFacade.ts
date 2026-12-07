@@ -1208,6 +1208,8 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
       "A draft pull request can only be opened where this repository's 'origin' is a github.com repository, and it is not. The branch push is the complete delivery here: report the pushed branch name and do not retry the pull request. This is not about an issue: no issue is needed for a pull request.",
     "issue-binding-required":
       "Observing a delivered pull request's CI needs a run that is bound to an issue, and this run has none. The pull request itself is delivered: report it and do not retry the observation.",
+    "task-branch-required":
+      "This run stands on the branch its pull request would merge into, so the pull request would have nothing to compare. Do not retry it unchanged. While the change is not pushed, create a task branch with keiko_git_branch (it starts at the current commit), push that branch and propose the pull request again. When the change is already pushed to this branch, report that the push delivered it there and that a pull request needs the work on a branch of its own.",
   },
   git: {
     "repository-required": REPOSITORY_REQUIRED_GUIDANCE,

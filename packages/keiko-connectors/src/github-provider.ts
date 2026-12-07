@@ -20,10 +20,21 @@ export {
 } from "./github-provider/registry.js";
 export {
   gitHubReviewWriteWire,
+  githubDeliveryHeadRequest,
+  githubOperationRequest,
   githubPullVerificationRequest,
   type GitHubOperationRequest,
   type GitHubReviewWriteRequest,
 } from "./github-provider/requests.js";
+export {
+  githubDeliveryMergeReadRequest,
+  projectGitHubDeliveryMergeRead,
+  readGitHubDeliveryMergeChecks,
+  readGitHubDeliveryMergeReviews,
+  type GitHubDeliveryMergeRead,
+} from "./github-provider/deliveryMergeWire.js";
+export { githubDeliveryObservationRequest } from "./github-provider/deliveryObservationWire.js";
+export { projectGitHubDeliveryObservation } from "./github-provider/deliveryObservationProjection.js";
 export {
   GITHUB_REVIEW_TEMPLATES,
   type GitHubTemplateSourceOptions,

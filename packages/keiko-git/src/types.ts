@@ -77,6 +77,15 @@ export interface GitProcessOptions {
   /** Cancels an admitted process when the originating bounded request disconnects. */
   readonly abortSignal?: AbortSignal | undefined;
   /**
+   * Apply GitHub's native credential reset to this network command. An empty list protects the
+   * hosted origins; null means that configured origin metadata was unavailable and no command may run.
+   */
+  readonly githubCredentialWebUrls?: readonly string[] | null | undefined;
+  /** Skip account helpers for a known GitHub destination without an available native grant. */
+  readonly withoutCredentialHelpers?: boolean | undefined;
+  /** Rechecks server-owned authority after credential discovery, before the network process. */
+  readonly beforeNetworkDispatch?: (() => boolean) | undefined;
+  /**
    * Non-zero exit codes THIS call site treats as a successful domain outcome, so an observer must
    * not report them as failures. `git diff --no-index` exits 1 to mean "the files differ" — the
    * whole point of that call — and `git log` in a repository with no commits exits non-zero for an

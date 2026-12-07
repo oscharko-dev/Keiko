@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import { useRef, type ReactNode } from "react";
 import { JiraWriteApproval } from "./JiraWriteApproval";
+import { useFollowNewest } from "@/lib/useFollowNewest";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import { ApiError } from "@/lib/api";
 import * as diagnostics from "@/lib/client-diagnostics";
@@ -33,6 +35,15 @@ function approval(id = "approval-1"): ChatToolWriteApprovalView {
 afterEach(() => {
   vi.useRealTimers();
 });
+// The chat log around a card: the live region a waiting decision asks to be shown in.
+function LiveLog({ children }: { readonly children: ReactNode }): ReactNode {
+  const follow = useFollowNewest(useRef<HTMLElement | null>(null), "log");
+  return (
+    <div ref={follow.regionRef} role="log" data-following={String(!follow.paused)}>
+      {children}
+    </div>
+  );
+}
 async function ready(): Promise<void> {
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled(),
@@ -123,6 +134,143 @@ describe("Jira Chat write approvals", () => {
     expect(decide).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
     expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
+  });
+  it("shows the files bound by the Git write preview before accepting a decision", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "git.stage",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitWrite: {
+        operation: "git.stage",
+        paths: ["docs/approved.txt"],
+        pathCount: 1,
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "git_write", arguments: { operation: "git.stage", all: true } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    // A person confirms a Git change here, not an "MCP action" (#4615 lab walk).
+    expect(screen.getByRole("region", { name: "Confirm Git change" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Approve MCP action" })).toBeNull();
+    const files = screen.getByRole("group", { name: "Files (1)" });
+    expect(files).toHaveTextContent("docs/approved.txt");
+    expect(container.textContent).not.toContain(view.gitWrite?.effectDigest);
+    expect(decide).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+    expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
+    expect(await axe(container)).toHaveNoViolations();
+  });
+  it("shows the exact branch, remote, commit and message a Git delivery write binds", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-2",
+      approvalId: "approval-2",
+      operation: "git.push",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitWrite: {
+        operation: "git.push",
+        paths: [],
+        pathCount: 0,
+        branch: "feature/report",
+        remote: "upstream",
+        destination: "git.example.invalid/team/report.git",
+        revision: "b".repeat(40),
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-2", name: "git_write", arguments: { operation: "git.push" } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    expect(screen.getByText("Push to the remote")).toBeInTheDocument();
+    expect(screen.getByText("feature/report")).toBeInTheDocument();
+    expect(screen.getByText("upstream")).toBeInTheDocument();
+    // The person sees where the push goes, not only the remote's name.
+    expect(screen.getByText("Destination")).toBeInTheDocument();
+    expect(screen.getByText("git.example.invalid/team/report.git")).toBeInTheDocument();
+    // The commit in Git's short form: the full hash wraps over lines and says nothing more.
+    expect(screen.getByText("b".repeat(12))).toBeInTheDocument();
+    expect(screen.queryByText("b".repeat(40))).toBeNull();
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(container.textContent).not.toContain("d".repeat(64));
+    expect(await axe(container)).toHaveNoViolations();
+  });
+  it("shows the staged files, branch and exact message a Git commit write binds", async () => {
+    const message = "Update the report\n\nExplain the new totals.";
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-3",
+      approvalId: "approval-3",
+      operation: "git.commit",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitWrite: {
+        operation: "git.commit",
+        paths: ["docs/report.md", "src/totals.ts"],
+        pathCount: 3,
+        changeKinds: ["deleted", "added"],
+        deletedCount: 2,
+        branch: "main",
+        message,
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-3", name: "git_write", arguments: { operation: "git.commit", message } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    expect(screen.getByText("Commit staged changes")).toBeInTheDocument();
+    expect(container.querySelector("pre")?.textContent).toBe(message);
+    expect(screen.getByText("docs/report.md")).toBeInTheDocument();
+    expect(screen.getByText("src/totals.ts")).toBeInTheDocument();
+    expect(screen.getByText("main")).toBeInTheDocument();
+    expect(screen.getByRole("group").textContent).toContain("2");
+    // A deletion reads as one, on its row and in the total that counts the unlisted files too.
+    expect(screen.getByText("docs/report.md").closest("li")).toHaveTextContent("deleted");
+    expect(screen.getByText("src/totals.ts").closest("li")).toHaveTextContent("new");
+    expect(screen.getByText("1 added or changed, 2 deleted")).toBeInTheDocument();
+    // The list scrolls in its own bound, reachable by keyboard, so the message stays in view.
+    const list = screen.getByRole("region", { name: "Files of this change" });
+    expect(list).toHaveAttribute("tabindex", "0");
+    expect(list).toContainElement(screen.getByText("docs/report.md"));
+    expect(await axe(container)).toHaveNoViolations();
   });
   it("shows how deleting the pinned branch affects open pull requests before a decision", async () => {
     const view: ChatToolWriteApprovalView = {
@@ -409,6 +557,35 @@ describe("Jira Chat write approvals", () => {
       reveal.mockRestore();
     }
   });
+
+  it("holds the chat log at a waiting decision until the human decided, then follows again", async () => {
+    const reveal = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    try {
+      const view = approval();
+      render(
+        <LiveLog>
+          <JiraWriteApproval
+            approval={view}
+            call={call}
+            turnState="pending"
+            observe={vi.fn().mockResolvedValue(view)}
+            decide={vi.fn().mockResolvedValue({ ...view, state: "approved" })}
+          />
+        </LiveLog>,
+      );
+      const log = screen.getByRole("log");
+      // The log shows the card from its title and stops following growth below it.
+      expect(reveal).not.toHaveBeenCalled();
+      expect(log).toHaveAttribute("data-following", "false");
+      await ready();
+      await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
+      await waitFor(() => {
+        expect(log).toHaveAttribute("data-following", "true");
+      });
+    } finally {
+      reveal.mockRestore();
+    }
+  });
 });
 
 it("discards a late GET from a previously displayed approval", async () => {
@@ -592,6 +769,48 @@ it.each([
   );
   expect(screen.getByText(hint)).toBeVisible();
   expect(screen.queryByText(/changed in Jira/u)).toBeNull();
+});
+
+const gitApproval = {
+  kind: "mcp-chat-write",
+  approvalId: "git-approval",
+  chatId: "chat-1",
+  configurationDigest: "a".repeat(64),
+  invocationId: "git-call",
+  operation: "git.commit",
+  actionDigest: "b".repeat(64),
+  requestedAt: 0,
+  expiresAt: 1,
+  state: "pending",
+  gitWrite: {
+    operation: "git.commit",
+    paths: ["docs/plan.md"],
+    pathCount: 1,
+    branch: "topic/plan",
+    message: "Plan April",
+    effectDigest: "d".repeat(64),
+  },
+} as const satisfies ChatToolWriteApprovalView;
+
+it.each([
+  [
+    "pending",
+    "The approval expired before anyone decided, so nothing was changed in the repository. Ask again and approve while the card is open.",
+  ],
+  [
+    "revoked",
+    "This card cannot show whether the change ran. Its result shows the outcome; if there is none, ask for the Git status.",
+  ],
+] as const)("names the repository, never Jira, for a terminal %s Git approval", (state, hint) => {
+  render(
+    <JiraWriteApproval
+      approval={{ ...gitApproval, state }}
+      call={{ id: "git-call", name: "git_write", arguments: { operation: "git.commit" } }}
+      turnState="cancelled"
+    />,
+  );
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(screen.queryByText(/Jira/u)).toBeNull();
 });
 
 it("shows a verified pre-claim revocation with a way to retry from the GitHub draft", () => {

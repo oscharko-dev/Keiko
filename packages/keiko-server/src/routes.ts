@@ -1706,7 +1706,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // gateway (dedicated push-only allowlist) + #474 evidence ledger; same capability flag and CSRF.
   ...GIT_DELIVERY_PUSH_ROUTE_GROUP,
   // #477 governed GitHub pull request command center: PR preview (read-only metadata/readiness/
-  // recommendation) + execute through the SEPARATE PR gateway (dedicated `gh api` allowlist) + #474
+  // recommendation) + execute through the SEPARATE PR gateway (typed GitHub connection requests) + #474
   // evidence ledger; same capability flag and CSRF.
   ...GIT_DELIVERY_PR_ROUTE_GROUP,
   // #3399 governed PR-description application: preview (exact snapshot + validated Model Gateway
@@ -1717,7 +1717,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // correction 4); same capability flag and CSRF.
   ...GIT_DELIVERY_PR_DESCRIPTION_ROUTE_GROUP,
   // #478 governed merge: merge preview (read-only readiness/eligible-strategies/recommendation) +
-  // execute through the SEPARATE merge gateway (dedicated `gh api` merge allowlist, readiness gate, final
+  // execute through the SEPARATE merge gateway (typed GitHub connection merge request, readiness gate, final
   // approval) + #474 evidence ledger; same capability flag and CSRF.
   ...GIT_DELIVERY_MERGE_ROUTE_GROUP,
   // #1573 governed fetch/pull sync: sync preview (read-only readiness + executable gate) + execute

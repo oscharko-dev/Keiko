@@ -26,6 +26,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { GIT_DELIVERY_JOURNEY_QUERY } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   GatewayResponseBodyValidationError,
   OutboundHttpEgressError,
@@ -102,6 +103,7 @@ const GITHUB_TRANSPORT_FAILURE = defineActivityLogOperation({
         "credential-in-body",
       ],
     },
+    timedOut: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -285,6 +287,7 @@ function graphWire(
     "review-threads": GITHUB_REVIEW_THREADS_QUERY,
     "review-thread-anchors": anchor.document,
     "merge-readiness": GITHUB_MERGE_READINESS_QUERY,
+    "delivery-journey": GIT_DELIVERY_JOURNEY_QUERY,
     "branch-deletion": GITHUB_BRANCH_DELETION_QUERY,
   }[request.kind];
   return {
@@ -466,14 +469,30 @@ async function requestGitHubOperation(
       dispatchState.mayHaveDispatched = true;
     });
     const result = await readOperationResponse(response, token, request);
-    options.signal?.throwIfAborted();
+    signal.throwIfAborted();
     return result;
   } catch (error) {
     const notDispatched = phase === "write" && !dispatchState.mayHaveDispatched;
     if (notDispatched && options.signal?.aborted === true)
       return { kind: "cancelled", notDispatched: true };
+    if (timeout.aborted && options.signal?.aborted !== true)
+      return recordGitHubOperationTimeout(options, phase, notDispatched);
     return recordGitHubOperationFailure(options, error, phase, notDispatched);
   }
+}
+
+function recordGitHubOperationTimeout(
+  options: GitHubGatewayHttpOptions,
+  phase: "read" | "write",
+  notDispatched: boolean,
+): GitHubHttpReadResult {
+  recordGitHubTransportFailure(options, phase, "unreachable", true);
+  return {
+    kind: "transport-failure",
+    reason: "unreachable",
+    timedOut: true,
+    ...(notDispatched ? { notDispatched: true } : {}),
+  };
 }
 
 function recordGitHubOperationFailure(
@@ -514,6 +533,7 @@ function recordGitHubTransportFailure(
   options: GitHubGatewayHttpOptions,
   phase: TransportPhase,
   reason: TransportFailure,
+  timedOut = false,
 ): void {
   options.gatewayLog().write(
     activityLogEvent(
@@ -522,7 +542,7 @@ function recordGitHubTransportFailure(
         level: "warn",
         correlationId: options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
       },
-      { phase, reason },
+      { phase, reason, ...(timedOut ? { timedOut: true } : {}) },
     ),
   );
 }

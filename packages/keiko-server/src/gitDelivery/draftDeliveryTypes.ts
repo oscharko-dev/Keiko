@@ -63,7 +63,12 @@ export type DraftDeliveryTargetResolution =
   | { readonly ok: true; readonly repository: string }
   | {
       readonly ok: false;
-      readonly reason: "issue-drift" | "remote-drift" | "provider-failed" | "authority-denied";
+      readonly reason:
+        | "issue-drift"
+        | "remote-drift"
+        | "provider-failed"
+        | "authority-denied"
+        | "github-access-required";
     };
 
 /** Production composition retains the existing GitHub credential and checkout authority owners. */

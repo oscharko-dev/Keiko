@@ -5048,6 +5048,16 @@ interface UiHandlerDepsAssemblyArgs {
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
 
+interface GitHubRuntimeOwners {
+  readonly githubConnections: GitHubConnectionRuntime;
+  readonly githubPods: GitHubPodRuntime;
+  readonly serverPrincipal: () => string | undefined;
+}
+
+type UiHandlerRuntimeAssemblyArgs = UiHandlerDepsAssemblyArgs & {
+  readonly github: GitHubRuntimeOwners;
+};
+
 interface CodingModelReadinessBinding {
   check?: (modelId: string | undefined, correlationId: string | undefined) => Promise<void>;
 }
@@ -5515,6 +5525,7 @@ function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
   const codingModelReadiness: CodingModelReadinessBinding = {};
   const runtimeArgs = {
     ...args,
+    github: createGitHubRuntimeOwners(args),
     mcpConnections,
     codingJiraPods,
     codingGitHubPods,
@@ -5549,7 +5560,7 @@ function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
     ...buildIntegrationUiHandlerDeps(args, atlassianRegistries),
     ...buildOptionalUiHandlerDeps(args, services),
     ...atlassianRegistries,
-    serverPrincipal: serverOperatorPrincipal(args.options),
+    ...runtimeArgs.github,
     codingAppSessionDenialWindows,
     gitChangeSnapshotService: services.gitChangeSnapshotService,
     // #3399: the durable PR-description status bridge over the SAME node evidence store every
@@ -5735,7 +5746,7 @@ function createDapRuntimeReference(options: BuildHandlerDepsOptions): DapRuntime
 }
 
 function assembleUiHandlerRuntimeServices(
-  args: UiHandlerDepsAssemblyArgs,
+  args: UiHandlerRuntimeAssemblyArgs,
   dapRuntime: DapRuntimeReference,
 ): UiHandlerRuntimeServices {
   const codingRuntimeEvidenceAggregator = createCodingRuntimeEvidenceAggregator(
@@ -5830,7 +5841,7 @@ function resolveAssemblyCodingRuntimeHost(
 }
 
 function buildUiCodingRuntimeControlPlane(
-  args: UiHandlerDepsAssemblyArgs,
+  args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
   codingRuntimeHost: NonNullable<BuildHandlerDepsOptions["codingRuntimeHost"]> | undefined,
   memoryVault: MemoryVaultStore | undefined,
@@ -5851,13 +5862,14 @@ function buildUiCodingRuntimeControlPlane(
       env: args.options.env,
       codingContextGitHubPort: args.options.codingContextGitHubPort,
       activityLog: processServerLogSink(),
+      ...args.github,
     }),
     deploymentCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     snapshots: args.bundle.codingRuntimeSnapshotStore,
     evidence: codingRuntimeEvidenceAggregator,
     workspaceLifecycle: args.bundle.workspaceLifecycle,
-    serverPrincipal: serverOperatorPrincipal(args.options),
+    serverPrincipal: args.github.serverPrincipal,
     ...(codingRuntimeHost ? { runtimeHost: codingRuntimeHost } : {}),
     ...(projectMemory === undefined ? {} : { projectMemory }),
     repositoryInstructions,
@@ -6324,7 +6336,7 @@ export function codingSidecarGatewayEvidenceRecorder(
 
 type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
   ReturnType<typeof atlassianConnectorCredentialFields> &
-  Pick<UiHandlerDeps, "codingContextJiraPort" | "githubConnections" | "githubPods"> &
+  Pick<UiHandlerDeps, "codingContextJiraPort"> &
   Pick<
     UiHandlerDeps,
     | "redactionSecrets"
@@ -6339,11 +6351,7 @@ type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
     | "workspaceIndexForRoot"
   >;
 
-function buildIntegrationUiHandlerDeps(
-  args: UiHandlerDepsAssemblyArgs,
-  accessOwners: JiraChatAccessOwners,
-): IntegrationUiHandlerDeps {
-  const atlassian = atlassianConnectorCredentialFields(args, accessOwners);
+function createGitHubRuntimeOwners(args: UiHandlerDepsAssemblyArgs): GitHubRuntimeOwners {
   const githubConnections = createGitHubConnectionRuntime({
     configPath: args.runtimeConfig.storagePath,
     env: args.options.env,
@@ -6352,13 +6360,23 @@ function buildIntegrationUiHandlerDeps(
     activityLog: args.options.activityLog ?? processServerLogSink(),
   });
   return {
-    ...autonomousDeliveryFields(args.options),
-    ...atlassian,
     githubConnections,
+    serverPrincipal: serverOperatorPrincipal(args.options),
     githubPods: createGitHubPodRuntime({
       configPath: args.runtimeConfig.storagePath,
       connections: githubConnections,
     }),
+  };
+}
+
+function buildIntegrationUiHandlerDeps(
+  args: UiHandlerDepsAssemblyArgs,
+  accessOwners: JiraChatAccessOwners,
+): IntegrationUiHandlerDeps {
+  const atlassian = atlassianConnectorCredentialFields(args, accessOwners);
+  return {
+    ...autonomousDeliveryFields(args.options),
+    ...atlassian,
     ...(atlassian.atlassianConnectorCredentials === undefined
       ? {}
       : {
@@ -7200,7 +7218,7 @@ function runtimeStartConfirmationConsumer(
 }
 
 function productionRuntimeResolver(
-  args: UiHandlerDepsAssemblyArgs,
+  args: UiHandlerRuntimeAssemblyArgs,
   commandRunner: PeripheralManagers["commandRunner"],
   verificationRunner: PeripheralManagers["verificationRunner"],
   editorSettingsControl: PeripheralManagers["editorSettingsControl"],
@@ -7277,7 +7295,7 @@ function createRuntimeMutationPorts(): RuntimeMutationPorts {
 }
 
 interface QualifiedRuntimeResolverInput extends RuntimeMutationPorts {
-  readonly args: UiHandlerDepsAssemblyArgs;
+  readonly args: UiHandlerRuntimeAssemblyArgs;
   readonly deploymentCeiling: CodingWorkbenchMode;
   readonly envelopeBounds: RuntimeEnvelopeBounds;
   readonly managedTaskWorkspaceRoot: string;
@@ -7404,6 +7422,10 @@ function runtimeVerifiedCommitDependencies(
     ? undefined
     : {
         ...verified,
+        sync: {
+          githubCredentialWebUrls: args.github.githubConnections.listNativeSyncWebUrls,
+          githubNativeSync: args.github,
+        },
         recordGovernedSyncHead: records.governedSyncHeads.record,
         governedTaskBranch: records.governedTaskBranches.latest,
       };
@@ -7425,6 +7447,8 @@ function runtimeDraftDeliveryDependencies(
       workspaceProvisioning: args.bundle.workspaceProvisioning,
       workspaceLifecycle: input.workspaceLifecycle,
       codingContextGitHubPort: args.options.codingContextGitHubPort,
+      diagnostics: args.options.diagnostics,
+      ...args.github,
     },
     args.bundle.codingRuntimeSnapshotStore,
   );

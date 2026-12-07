@@ -1927,9 +1927,66 @@ const GIT_CLIENT_ADDITION_OUTCOMES: ReadonlySet<ClientGitClientOperationOutcome>
 export const CLIENT_GIT_CLIENT_OPERATION_FAILURE_OUTCOMES: ReadonlySet<ClientGitClientOperationOutcome> =
   new Set(["discarded-failed", "retry-failed", "failed"]);
 
+// The closed class of refusal a failed repository addition met (#4616). The person reads the same
+// class in plain language; the log never carries the address, the path or the server's sentence.
+export const CLIENT_GIT_CLIENT_ADDITION_REFUSALS = [
+  "repository-url-invalid",
+  "repository-host-unverified",
+  "repository-host-key-untrusted",
+  "repository-access-refused",
+  "repository-unreachable",
+  "repository-clone-failed",
+  "destination-exists",
+  "destination-invalid",
+  "destination-denied",
+  "folder-not-found",
+  "folder-not-a-directory",
+  "folder-invalid",
+  "folder-denied",
+  "git-unavailable",
+  "other",
+] as const;
+export type ClientGitClientAdditionRefusal = (typeof CLIENT_GIT_CLIENT_ADDITION_REFUSALS)[number];
+
+/**
+ * The closed class each refusal code of the clone route answers, so the person reads it in their
+ * language (#4616). A code outside the table is `other`: a cancelled clone never reaches a person.
+ */
+export const GIT_CLIENT_CLONE_REFUSAL_BY_CODE: Readonly<
+  Record<string, ClientGitClientAdditionRefusal>
+> = {
+  REPOSITORY_URL_INVALID: "repository-url-invalid",
+  REPOSITORY_HOST_UNVERIFIED: "repository-host-unverified",
+  GIT_CLONE_HOST_KEY_UNTRUSTED: "repository-host-key-untrusted",
+  GIT_CLONE_AUTH_FAILED: "repository-access-refused",
+  GIT_CLONE_PERMISSION_DENIED: "repository-access-refused",
+  GIT_CLONE_NOT_FOUND: "repository-access-refused",
+  GIT_CLONE_REMOTE_UNAVAILABLE: "repository-unreachable",
+  GIT_CLONE_TIMEOUT: "repository-unreachable",
+  GIT_CLONE_FAILED: "repository-clone-failed",
+  GIT_CLONE_OUTPUT_TRUNCATED: "repository-clone-failed",
+  GIT_CLONE_UNSAFE_REPOSITORY: "repository-clone-failed",
+  DESTINATION_EXISTS: "destination-exists",
+  DESTINATION_INVALID: "destination-invalid",
+  DESTINATION_DENIED: "destination-denied",
+  GIT_UNAVAILABLE: "git-unavailable",
+};
+
+/** The closed class each refusal code of opening a local folder answers (#4616). */
+export const GIT_CLIENT_OPEN_REFUSAL_BY_CODE: Readonly<
+  Record<string, ClientGitClientAdditionRefusal>
+> = {
+  PATH_NOT_FOUND: "folder-not-found",
+  PATH_NOT_DIRECTORY: "folder-not-a-directory",
+  INVALID_PATH: "folder-invalid",
+  DENIED: "folder-denied",
+};
+
 export interface ClientDiagnosticGitClientOperation {
   readonly operation: ClientGitClientOperationKind;
   readonly outcome: ClientGitClientOperationOutcome;
+  // Only ever alongside a repository addition's `failed`: the closed refusal it met.
+  readonly refusal?: ClientGitClientAdditionRefusal | undefined;
   // Only ever alongside `retry-failed`: the closed reason a resolved (HTTP 200) unavailable
   // response gave for the read that failed, so a git-error retry failure is distinguishable from a
   // thrown/rejected one without the report ever carrying a message (PR #3625 review,
@@ -1939,6 +1996,22 @@ export interface ClientDiagnosticGitClientOperation {
 
 function isRepositoryAdditionOperation(operation: string): boolean {
   return operation === "repository-clone" || operation === "repository-register";
+}
+
+// A refusal belongs to the addition that can meet it: a clone refuses an address or destination,
+// opening a folder refuses the folder; a missing Git and `other` fit both.
+function refusalOperation(refusal: ClientGitClientAdditionRefusal): string | undefined {
+  if (refusal === "other" || refusal === "git-unavailable") return undefined;
+  return refusal.startsWith("folder-") ? "repository-register" : "repository-clone";
+}
+
+// Only a failed addition names a refusal; `failed` itself is admitted for additions alone below.
+function hasFittingAdditionRefusal(value: Readonly<Record<string, unknown>>): boolean {
+  if (value.refusal === undefined) return true;
+  if (value.outcome !== "failed") return false;
+  if (!isOneOf(value.refusal, CLIENT_GIT_CLIENT_ADDITION_REFUSALS)) return false;
+  const operation = refusalOperation(value.refusal);
+  return operation === undefined || operation === value.operation;
 }
 
 /**
@@ -1954,6 +2027,7 @@ export function isClientDiagnosticGitClientOperation(
   if (!isRecord(value)) return false;
   if (!isOneOf(value.operation, CLIENT_GIT_CLIENT_OPERATION_KINDS)) return false;
   if (!isOneOf(value.outcome, CLIENT_GIT_CLIENT_OPERATION_OUTCOMES)) return false;
+  if (!hasFittingAdditionRefusal(value)) return false;
   // Repository additions report their live lifecycle as well as post-dismissal settlements.
   // Keep the existing retry/discard pairings closed for every other operation.
   if (GIT_CLIENT_ADDITION_OUTCOMES.has(value.outcome)) {

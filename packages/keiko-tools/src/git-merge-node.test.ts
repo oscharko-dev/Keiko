@@ -10,8 +10,8 @@ import { makeFakeChild, makeWorkspace, recordingSpawn } from "./_support.js";
 import {
   createNodeGitMergeAdapter,
   readNodeGitBranchProtection,
-  type GitBranchProtectionReadResult,
-} from "./git-merge-node.js";
+} from "../../../tests/support/github-cli-regression/test-support/merge-transport.test-support.js";
+import type { GitBranchProtectionReadResult } from "./git-merge-node.js";
 import type { HomeProvider, SpawnFn } from "./exec.js";
 import type { GitMergeAdapter, GitMergeExecRequest } from "./git-merge-gateway.js";
 
@@ -202,6 +202,19 @@ describe("readMergeReadiness", () => {
     expect(readiness.pullRequest?.mergeReadiness.ready).not.toBe(true);
   });
 
+  it("reports unreadable merge settings as a provider error, not as no strategy", async () => {
+    const spawn = scriptedSpawn([
+      { stdout: CLEAN_PR },
+      { stdout: "not json" },
+      { stdout: NO_REVIEWS },
+      { stdout: NO_REQUIRED_REVIEWS },
+    ]);
+    const readiness = await makeAdapter(spawn).readMergeReadiness(READINESS_REQ);
+    expect(readiness.providerError).toBe(true);
+    expect(readiness.providerCapableStrategies).toEqual([]);
+    expect(readiness.pullRequest?.mergeReadiness.ready).toBe(false);
+  });
+
   it("maps a clean PR + repo config to neutral facts and capable strategies (no checks read)", async () => {
     const spawn = scriptedSpawn([
       { stdout: CLEAN_PR },
@@ -300,10 +313,15 @@ describe("readMergeReadiness", () => {
 
   it("counts a REAL received-approval total from the reviews read (fixes the hardcoded 0)", async () => {
     // alice approved, then requested changes again (her LATEST review governs); bob approved once.
+    // carol approved and commented later: a comment leaves her approval standing, as on GitHub.
     const reviews = JSON.stringify([
       { user: "alice", state: "APPROVED" },
       { user: "bob", state: "APPROVED" },
       { user: "alice", state: "CHANGES_REQUESTED" },
+      { user: "carol", state: "APPROVED" },
+      { user: "carol", state: "COMMENTED" },
+      { user: "dave", state: "APPROVED" },
+      { user: "dave", state: "DISMISSED" },
     ]);
     const spawn = scriptedSpawn([
       { stdout: CLEAN_PR },
@@ -322,8 +340,8 @@ describe("readMergeReadiness", () => {
     ]);
     const adapter = makeAdapter(spawn);
     const readiness = await adapter.readMergeReadiness(READINESS_REQ);
-    // Only bob's approval still stands; alice's is superseded by her own later review.
-    expect(readiness.pullRequest?.mergeReadiness.receivedApprovalCount).toBe(1);
+    // bob's and carol's approvals stand; alice's and dave's are superseded by their later reviews.
+    expect(readiness.pullRequest?.mergeReadiness.receivedApprovalCount).toBe(2);
     expect(readiness.pullRequest?.mergeReadiness.requiredApprovalCount).toBe(2);
     expect(spawn.calls()[2]?.args[1]).toBe(
       "/repos/oscharko-dev/Keiko/pulls/42/reviews?per_page=100",
@@ -540,8 +558,11 @@ describe("readMergeReadiness — additional branches", () => {
     ]);
     const adapter = makeAdapter(spawn);
     const readiness = await adapter.readMergeReadiness(READINESS_REQ);
-    expect(readiness.providerError).toBeUndefined();
+    // An unknown, not an empty allow-list: the merge waits for a retry instead of blocking as
+    // `strategy-unavailable`, which the person could not fix.
+    expect(readiness.providerError).toBe(true);
     expect(readiness.providerCapableStrategies).toEqual([]);
+    expect(readiness.pullRequest?.mergeReadiness.ready).toBe(false);
   });
 
   it("fails closed when the checks read fails", async () => {

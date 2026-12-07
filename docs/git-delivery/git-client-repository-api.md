@@ -287,9 +287,18 @@ a run no earlier cause explains.
 - **Project authorization.** Sync routes resolve `projectId` (the workspace root path) through
   `resolveProjectWorkspace`; an unregistered path is rejected with 404, so a fetch or pull runs only
   inside a known project's worktree.
-- **No route surface changed.** `/api/git/status|diff|branches`, `/api/projects`,
-  `/api/repositories/clone`, and every `gitDelivery/*` endpoint envelope remain unchanged. The
-  `authority-denied` sync outcome is additive and no schema version is bumped.
+- **No route surface changed.** `/api/git/status|diff|branches`, `/api/projects` and every
+  `gitDelivery/*` endpoint envelope remain unchanged. `/api/repositories/clone` keeps its success
+  envelope, and since #4616 each refusal carries its own code (`REPOSITORY_URL_INVALID`,
+  `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS` (409), `DESTINATION_INVALID`,
+  `DESTINATION_DENIED`); a well-formed address refused for its host, a loopback or private literal
+  included, answers `REPOSITORY_HOST_UNVERIFIED`. An ssh address may name the user `git`, as
+  `git@host:path` does; any other user name and any password stay `REPOSITORY_URL_INVALID`, and so
+  does an address whose host Git or ssh would read differently from Keiko (a second `@`, one after
+  `?` or `#`, or an scp `@[…]` host). The
+  `authority-denied` sync outcome is additive
+  and no schema version is
+  bumped.
 
 ## 5. Named limitations
 

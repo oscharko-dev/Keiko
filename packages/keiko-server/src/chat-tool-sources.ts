@@ -128,6 +128,7 @@ function invocationFields(
   context: CatalogHandlerContext<ChatSourcesConsumer>,
 ): Pick<
   CatalogHandlerContext<ChatSourcesConsumer>,
+  | "actionId"
   | "invocationId"
   | "signal"
   | "beforeEffect"
@@ -151,6 +152,7 @@ function invocationFields(
   }
   return {
     ...optional,
+    actionId: context.actionId,
     invocationId: context.invocationId,
     signal: context.signal,
     beforeEffect: context.beforeEffect,

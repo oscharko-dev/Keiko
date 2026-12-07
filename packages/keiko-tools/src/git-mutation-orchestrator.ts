@@ -18,6 +18,7 @@ import type {
   GitDeliveryActionPreview,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
+  GitDeliveryEffectivePolicy,
   GitDeliveryExecutionResult,
   GitDeliveryOrgPolicyPack,
   GitDeliveryPolicyContext,
@@ -339,6 +340,19 @@ function resolveApprovalGate(
 
 // Delegates effective constraint resolution to the contract-owned evaluator so every execution and
 // preview surface applies the same first-block-reason semantics.
+function effectivePolicyFor(
+  decision: GitDeliveryPolicyDecision,
+  inputs: GitDeliveryResolvedInputs,
+  target: string | undefined,
+  capabilities: readonly GitDeliveryProviderCapability[],
+): GitDeliveryEffectivePolicy {
+  return evaluateGitDeliveryEffectivePolicy(decision, {
+    riskClass: gitDeliveryRiskClassForInputs(inputs),
+    targetBranchName: target,
+    activeProviderCapabilities: capabilities,
+  });
+}
+
 function resolvePolicyGate(
   decision: GitDeliveryPolicyDecision,
   inputs: GitDeliveryResolvedInputs,
@@ -347,11 +361,7 @@ function resolvePolicyGate(
   capabilities: readonly GitDeliveryProviderCapability[],
   now: number,
 ): PolicyGate {
-  const effective = evaluateGitDeliveryEffectivePolicy(decision, {
-    riskClass: gitDeliveryRiskClassForInputs(inputs),
-    targetBranchName: target,
-    activeProviderCapabilities: capabilities,
-  });
+  const effective = effectivePolicyFor(decision, inputs, target, capabilities);
   if (effective.outcome === "allowed") {
     return { proceed: true };
   }
@@ -477,28 +487,57 @@ interface LifecyclePrep {
   readonly actionId: string;
 }
 
-function prepareLifecycle(
-  request: GitMutationRequest,
-  deps: GitMutationOrchestratorDeps,
-): LifecyclePrep {
-  const { command } = request;
-  const { snapshot } = deps;
-  const inputs = deriveResolvedInputs(command, snapshot);
-  const target = targetBranchName(command, snapshot);
+type GitMutationPolicyDeps = Pick<
+  GitMutationOrchestratorDeps,
+  "snapshot" | "orgPolicyPack" | "repoPolicyPack" | "activeProviderCapabilities"
+>;
+
+// The policy inputs of one command against one snapshot: what the gate and its preview both read.
+function policyInputsOf(
+  command: GitMutationCommand,
+  deps: GitMutationPolicyDeps,
+): Pick<LifecyclePrep, "inputs" | "target" | "capabilities" | "policyDecision"> {
+  const inputs = deriveResolvedInputs(command, deps.snapshot);
+  const target = targetBranchName(command, deps.snapshot);
   const capabilities = deps.activeProviderCapabilities ?? [];
   const policyContext: GitDeliveryPolicyContext = {
     actionKind: inputs.kind,
     activeProviderCapabilities: capabilities,
     ...(target !== undefined ? { targetBranchName: target } : {}),
   };
+  const policyDecision = evaluateGitPolicy(deps.orgPolicyPack, deps.repoPolicyPack, policyContext);
+  return { inputs, target, capabilities, policyDecision };
+}
+
+/**
+ * The first refusal {@link runGitMutation}'s gates would give this command against this snapshot —
+ * a blocking preflight finding, then a policy block — or undefined. A surface that asks a person
+ * first uses it so a write the gates refuse is refused before the question, never after the
+ * approval. The gates still run at execution, against the snapshot read then.
+ */
+export function previewGitMutationRefusal(
+  command: GitMutationCommand,
+  deps: GitMutationPolicyDeps,
+): GitPreflightFinding["code"] | GitDeliveryBlockReason | undefined {
+  const { inputs, target, capabilities, policyDecision } = policyInputsOf(command, deps);
+  const blocking = evaluateGitPreflight(inputs, deps.snapshot).blocking[0];
+  if (blocking !== undefined) return blocking.code;
+  const effective = effectivePolicyFor(policyDecision, inputs, target, capabilities);
+  return effective.outcome === "blocked" ? effective.blockReason : undefined;
+}
+
+function prepareLifecycle(
+  request: GitMutationRequest,
+  deps: GitMutationOrchestratorDeps,
+): LifecyclePrep {
+  const { command } = request;
+  const { snapshot } = deps;
+  const policy = policyInputsOf(command, deps);
   return {
     request,
-    inputs,
-    preflight: evaluateGitPreflight(inputs, snapshot),
+    ...policy,
+    preflight: evaluateGitPreflight(policy.inputs, snapshot),
     preview: buildPreview(command, snapshot),
-    target,
-    capabilities,
-    policyDecision: evaluateGitPolicy(deps.orgPolicyPack, deps.repoPolicyPack, policyContext),
     actionId: deps.newActionId(),
   };
 }

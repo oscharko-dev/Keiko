@@ -47,6 +47,8 @@ export interface CodingCatalogConsumer extends CatalogConsumer {
 }
 export type CatalogHandlerContext<Consumer extends CatalogConsumer = CodingCatalogConsumer> =
   Consumer["context"] & {
+    /** The consumer's stable action identity, separate from the catalog execution receipt. */
+    readonly actionId: string;
     readonly invocationId: string;
     readonly signal: AbortSignal;
     readonly mutationGuard: Consumer["guard"];

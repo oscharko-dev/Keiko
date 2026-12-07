@@ -340,6 +340,10 @@ const WRITE_REFUSAL_COPY = [
   ],
   [["storage-unavailable"], ["local record", "lokalen Eintrag"]],
   [
+    ["confirmation-declined", "confirmation-declined-earlier"],
+    ["The change was declined.", "Die Änderung wurde abgelehnt."],
+  ],
+  [
     ["authorization-changed", "connection-changed"],
     [
       "GitHub connection or its permissions changed",
@@ -906,6 +910,8 @@ it.each([
   ["de", "pull-request-changed", "Der Pull Request hat sich geändert."],
   ["en", "review-rejected", "Check that the pull request is open"],
   ["de", "review-rejected", "Prüfe, ob der Pull Request offen ist"],
+  ["en", "confirmation-declined-earlier", "The review was declined."],
+  ["de", "confirmation-declined-earlier", "Das Review wurde abgelehnt."],
 ] as const)(
   "shows closed review reason %s/%s in the reader's language",
   async (locale, reason, label) => {

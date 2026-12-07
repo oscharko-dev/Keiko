@@ -26,6 +26,7 @@ import {
 import { recordingSpawn } from "./_support.js";
 import { nodeSpawnFn, type SpawnFn } from "./exec.js";
 import {
+  GIT_INDEX_UNMERGED,
   GIT_WORKTREE_READ_COMMAND_RULES,
   GitLazyFetchGuardUnsupportedError,
   GitWorktreeReadError,
@@ -448,6 +449,24 @@ describe("readGitWorktreeSnapshot", () => {
     const stagedDigest = snap.stagedTreeDigest;
     git(["add", "a.txt"]);
     expect((await readGitWorktreeSnapshot(deps())).stagedTreeDigest).not.toBe(stagedDigest);
+  });
+
+  // An unresolved conflict keeps several versions of one path in the index: there is no single tree
+  // to bind, and the reader says so by name instead of failing on the index listing.
+  it("names an index with unresolved conflicts instead of binding it", async () => {
+    writeFileSync(join(root, "a.txt"), "base\n", "utf8");
+    git(["add", "a.txt"]);
+    git(["commit", "-m", "base"]);
+    git(["checkout", "-b", "side"]);
+    writeFileSync(join(root, "a.txt"), "side\n", "utf8");
+    git(["commit", "-am", "side"]);
+    git(["checkout", "main"]);
+    writeFileSync(join(root, "a.txt"), "main\n", "utf8");
+    git(["commit", "-am", "main"]);
+    expect(() => git(["merge", "side"])).toThrow();
+    await expect(readGitWorktreeSnapshot(deps())).rejects.toThrow(GIT_INDEX_UNMERGED);
+    git(["add", "a.txt"]);
+    expect((await readGitWorktreeSnapshot(deps())).stagedTreeDigest).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   // #4068 (W7): without core.longpaths Git for Windows left a file below MAX_PATH out of the status

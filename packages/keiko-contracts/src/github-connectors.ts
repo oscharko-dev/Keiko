@@ -2,6 +2,10 @@ import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import { isSafeGitRefName } from "./git-repository.js";
 import { isRecord } from "./contract-validation-primitives.js";
 export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
+export {
+  GIT_DELIVERY_JOURNEY_QUERY,
+  type GitDeliveryObservationRead,
+} from "./github-delivery-observation.js";
 
 export {
   GITHUB_REVIEW_LANGUAGES,

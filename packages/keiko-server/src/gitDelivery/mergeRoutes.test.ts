@@ -17,6 +17,12 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
+import {
+  createGitHubRepositoryScope,
+  type GitHubHttpReadResult,
+} from "@oscharko-dev/keiko-connectors/github-provider";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { GitMergeCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type {
   GitMergeAdapter,
@@ -25,7 +31,7 @@ import type {
   GitMergeProviderReadiness,
   GitMergeReadinessRequest,
 } from "@oscharko-dev/keiko-tools";
-import type { NodeGitMergeAdapterDeps } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import type { NodeGitWorktreeReaderDeps } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type {
@@ -39,22 +45,22 @@ import { startUiTestServer } from "../ui-test-server/_support.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import type { RouteContext } from "../routes.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { createGitHubConnectionRuntime } from "../github/wiring.js";
+import { createGitHubPodRuntime } from "../github/podRuntime.js";
 
-// Spies on the default merge-adapter factory the F1 fix threads runCommand termination-evidence
-// through (readMergeProviderReadiness / executeGovernedMerge's shared `mergeAdapterFor`, exercised
-// below via a direct call to readMergeProviderReadiness). Delegates to the REAL implementation so
-// the adapter this test file's OTHER suites inject via `mergeAdapterFactory` seams stays entirely
-// unaffected. Mirrors the importOriginal-plus-delegating-wrapper pattern
-// defaultPolicyPacks.test.ts and execution.test.ts already use for this exact module graph.
-const createNodeGitMergeAdapterCalls: NodeGitMergeAdapterDeps[] = [];
+// The connector resolves the workspace remote through the native git reader. Preserve the F1
+// regression at that subprocess boundary and delegate everywhere else.
+const mergeRemoteReadCalls: NodeGitWorktreeReaderDeps[] = [];
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>();
   return {
     ...actual,
-    createNodeGitMergeAdapter: (deps: NodeGitMergeAdapterDeps): GitMergeAdapter => {
-      createNodeGitMergeAdapterCalls.push(deps);
-      return actual.createNodeGitMergeAdapter(deps);
+    readGitRemoteUrl: (deps: NodeGitWorktreeReaderDeps, alias: string): Promise<string> => {
+      if (deps.workspace.root !== "/nonexistent/keiko-gd-merge-wiring")
+        return actual.readGitRemoteUrl(deps, alias);
+      mergeRemoteReadCalls.push(deps);
+      return Promise.resolve("https://github.com/oscharko-dev/Keiko.git");
     },
   };
 });
@@ -267,6 +273,125 @@ function issueMergeApproval(
     nowMs: 1_700_000_000_000,
     ttlMs: 60_000,
   }).approval;
+}
+
+const CONNECTED_REPO = { id: 21, owner: "oscharko-dev", name: "Keiko" };
+const CONFIRMED_HEAD = "a".repeat(40);
+const CONNECTED_MERGE_COMMIT = "e".repeat(40);
+const CONNECTED_POD: GitHubPodView = {
+  id: "11111111-1111-4111-8111-111111111111",
+  displayName: "Project",
+  connection: { id: "stored-connection", generation: 1 },
+  connectionCurrent: true,
+  revision: 1,
+  generation: 1,
+  repositories: [],
+  defaultRepositoryId: CONNECTED_REPO.id,
+  templateSource: { kind: "repository" },
+};
+
+function providerResponse(body: unknown, status = 200): GitHubHttpReadResult {
+  return { kind: "response", status, headers: new Headers(), body };
+}
+
+function connectedMergeReads(merged: boolean): Record<string, GitHubHttpReadResult> {
+  return {
+    "/repositories/21": providerResponse({ allow_squash_merge: true }),
+    "/repositories/21/pulls/42/reviews": providerResponse([]),
+    "/repositories/21/branches/main/protection": providerResponse({}, 404),
+    "/repositories/21/branches/main": providerResponse({ name: "main", protected: false }),
+    "/repositories/21/pulls/42": providerResponse({
+      number: 42,
+      state: merged ? "closed" : "open",
+      draft: false,
+      mergeable_state: "clean",
+      merged,
+      ...(merged ? { merge_commit_sha: CONNECTED_MERGE_COMMIT } : {}),
+      base: { ref: "main", repo: { id: CONNECTED_REPO.id } },
+      head: { ref: "feat/x", sha: CONFIRMED_HEAD, repo: { id: CONNECTED_REPO.id } },
+    }),
+  };
+}
+
+type ConnectedRoutes = NonNullable<UiHandlerDeps["githubConnections"]>;
+
+function mergeConnectorPorts(
+  request: ConnectedRoutes["request"],
+  write: NonNullable<ConnectedRoutes["write"]>,
+): Pick<UiHandlerDeps, "githubConnections" | "githubPods" | "serverPrincipal"> {
+  const endpoints = githubConnectionEndpoints("https://github.com");
+  if (endpoints === undefined) throw new Error("Missing GitHub endpoint fixture");
+  const configPath = join(staticRoot, "github-fixture.json");
+  const connections = {
+    ...createGitHubConnectionRuntime({
+      configPath,
+      env: { KEIKO_OS_KEYCHAIN: "off" },
+      activityLog: { write: (): void => undefined },
+      egress: () => undefined,
+    }),
+    request,
+    write,
+  };
+  return {
+    serverPrincipal: () => "local-principal",
+    githubConnections: connections,
+    githubPods: {
+      ...createGitHubPodRuntime({ configPath, connections }),
+      list: () => [CONNECTED_POD],
+      resolve: () => ({
+        pod: CONNECTED_POD,
+        binding: {
+          endpoints,
+          scope: createGitHubRepositoryScope(
+            [CONNECTED_REPO],
+            CONNECTED_REPO.id,
+            CONNECTED_POD.generation,
+          ),
+          accountId: 7,
+        },
+      }),
+      isCurrent: () => true,
+    },
+  };
+}
+
+function switchMergeAuthorityAfter(
+  stage: "merge-write" | "readback" | "missing-ack",
+  baseAuthority: NonNullable<UiHandlerDeps["gitDeliveryAuthority"]>,
+): {
+  readonly ports: Partial<UiHandlerDeps>;
+  readonly request: ReturnType<typeof vi.fn<ConnectedRoutes["request"]>>;
+  readonly write: ReturnType<typeof vi.fn<NonNullable<ConnectedRoutes["write"]>>>;
+} {
+  let merged = false;
+  let revoked = false;
+  const request = vi.fn<ConnectedRoutes["request"]>((_identity, operation, context) => {
+    if (!context.current()) return Promise.resolve({ kind: "stale-connection" });
+    if (operation.kind !== "rest") throw new Error("Expected fixed REST path");
+    const response = connectedMergeReads(merged)[operation.path] ?? providerResponse({}, 500);
+    if (merged && stage === "readback") revoked = true;
+    return Promise.resolve(response);
+  });
+  const write = vi.fn<NonNullable<ConnectedRoutes["write"]>>((_identity, operation, context) => {
+    if (!context.current())
+      return Promise.resolve({ kind: "stale-connection", notDispatched: true });
+    if (operation.kind !== "merge-pull") throw new Error("Unexpected branch deletion");
+    if (stage === "missing-ack") return Promise.resolve(providerResponse({}, 502));
+    merged = true;
+    if (stage === "merge-write") revoked = true;
+    return Promise.resolve(providerResponse({ merged: true, sha: CONNECTED_MERGE_COMMIT }));
+  });
+  return {
+    request,
+    write,
+    ports: {
+      env: process.env,
+      gitDeliveryAuthority: {
+        current: (nowIso) => (revoked ? undefined : baseAuthority.current(nowIso)),
+      },
+      ...mergeConnectorPorts(request, write),
+    },
+  };
 }
 
 async function closeServer(): Promise<void> {
@@ -694,6 +819,113 @@ describe("merge execute (governed)", () => {
     expect(marker?.errorKind).toBe("authority-denied");
   });
 
+  it.each([
+    ["merge-write", "recovery-required", { mergeConfirmation: "unconfirmed" }, 0],
+    ["readback", "succeeded", { merged: true, branchDeleted: false }, 1],
+  ] as const)(
+    "preserves the merge outcome when authority is lost after %s",
+    async (stage, status, result, observedPulls) => {
+      const evidence = capturingEvidenceStore();
+      const activity: ServerLogEvent[] = [];
+      const baseline = deps();
+      if (baseline.gitDeliveryAuthority === undefined) throw new Error("Missing authority fixture");
+      const { ports, request, write } = switchMergeAuthorityAfter(
+        stage,
+        baseline.gitDeliveryAuthority,
+      );
+      const approvalStore = createInMemoryGitDeliveryApprovalStore();
+      const target = { expectedHeadRefHash: CONFIRMED_HEAD, deleteBranchAfterMerge: true };
+      const approval = issueMergeApproval(approvalStore, target);
+      const handler = createHandleMergeExecute({
+        execution: seams({
+          approvalStore,
+          activityLog: {
+            write: (event): void => {
+              activity.push(event);
+            },
+          },
+        }),
+      });
+      const res = await handler(
+        {
+          ...ctxFor(EXECUTE, mergeBody({ ...target, approval })),
+          correlationId: "merge-follow-up",
+        },
+        deps({ ...ports, evidenceStore: evidence.store }),
+      );
+      expect(res.status).toBe(200);
+      expect(
+        res.body,
+        JSON.stringify(request.mock.calls.map(([, operation]) => operation)),
+      ).toMatchObject({ status, ...result });
+      expect(res.body).not.toHaveProperty("mergeRejectionReason");
+      expect(write).toHaveBeenCalledTimes(1);
+      const writeOrder = write.mock.invocationCallOrder[0] ?? Number.NaN;
+      const pullReads = request.mock.calls.flatMap(([, operation], index) =>
+        operation.kind === "rest" && operation.path === "/repositories/21/pulls/42"
+          ? [request.mock.invocationCallOrder[index] ?? Number.NaN]
+          : [],
+      );
+      // The readiness observation and the dispatch-target verification precede the write; a lost
+      // authority stops every read after it except the one that already confirmed the merge.
+      expect(pullReads.filter((order) => order < writeOrder)).toHaveLength(2);
+      expect(pullReads.filter((order) => order > writeOrder)).toHaveLength(observedPulls);
+      expect(activity.find((entry) => entry.op === "git.delivery.authority.denied")).toMatchObject({
+        correlationId: "merge-follow-up",
+      });
+      expect(
+        activity.find((entry) => entry.op === "git.delivery.mutation.completed"),
+      ).toMatchObject({
+        extra: { status },
+      });
+      expect(evidence.count()).toBe(1);
+      expect(evidence.raw()).toContain(`"outcomeClass":"${status}"`);
+    },
+  );
+
+  it("reports an indeterminate merge through the normal route and writes body-free evidence", async () => {
+    const evidence = capturingEvidenceStore();
+    const activity: ServerLogEvent[] = [];
+    const baseline = deps();
+    if (baseline.gitDeliveryAuthority === undefined) throw new Error("Missing authority fixture");
+    const { ports, write } = switchMergeAuthorityAfter(
+      "missing-ack",
+      baseline.gitDeliveryAuthority,
+    );
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const target = { expectedHeadRefHash: CONFIRMED_HEAD, deleteBranchAfterMerge: true };
+    const handler = createHandleMergeExecute({
+      execution: seams({
+        approvalStore,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+    const res = await handler(
+      {
+        ...ctxFor(
+          EXECUTE,
+          mergeBody({ ...target, approval: issueMergeApproval(approvalStore, target) }),
+        ),
+        correlationId: "merge-ack-unknown",
+      },
+      deps({ ...ports, evidenceStore: evidence.store }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "recovery-required", mergeConfirmation: "unknown" });
+    expect(res.body).not.toHaveProperty("mergeRejectionReason");
+    expect(res.body).not.toHaveProperty("merged");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(activity.find((entry) => entry.op === "git.delivery.mutation.completed")).toMatchObject({
+      extra: { status: "recovery-required", mergeConfirmation: "unknown" },
+    });
+    expect(evidence.count()).toBe(1);
+    expect(evidence.raw()).toContain('"succeededUnitCount":0');
+  });
+
   it("normalizes a provider rejection into a typed reason + recovery disposition (AC3/AC4)", async () => {
     const adapter = recordingMergeAdapter(READY_PROVIDER, {
       schemaVersion: "1",
@@ -1084,7 +1316,7 @@ const WIRING_COMMAND: GitMergeCommand = {
 
 describe("readMergeProviderReadiness — default merge-adapter termination wiring (F1)", () => {
   beforeEach(() => {
-    createNodeGitMergeAdapterCalls.length = 0;
+    mergeRemoteReadCalls.length = 0;
   });
 
   it("records unknown readiness and structured throws without provider bodies", async () => {
@@ -1104,7 +1336,6 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
           mergePullRequest: (): Promise<never> => Promise.reject(new Error("must not merge")),
         }),
       },
-      () => 1,
       "readiness-correlation",
     );
     expect(result.providerError).toBe(true);
@@ -1137,7 +1368,6 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
             Promise.reject(new Error("must not merge")),
         }),
       },
-      () => 1,
       "readiness-returned-provider-error",
     );
 
@@ -1155,7 +1385,7 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
     });
   });
 
-  it("wires the caller's activityLog + correlationId into the default createNodeGitMergeAdapter call", async () => {
+  it("wires the caller's activityLog + correlationId into the native workspace remote lookup", async () => {
     const activity: ServerLogEvent[] = [];
     await readMergeProviderReadiness(
       WIRING_COMMAND,
@@ -1167,11 +1397,11 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
           },
         },
       },
-      () => 1,
       "request-correlation-merge-wiring",
+      { serverPrincipal: () => "local-principal" },
     );
-    expect(createNodeGitMergeAdapterCalls).toHaveLength(1);
-    const onTerminated = createNodeGitMergeAdapterCalls[0]?.onTerminated;
+    expect(mergeRemoteReadCalls).toHaveLength(1);
+    const onTerminated = mergeRemoteReadCalls[0]?.onTerminated;
     expect(onTerminated).toBeTypeOf("function");
     onTerminated?.({
       reason: "spawn-callback-error",

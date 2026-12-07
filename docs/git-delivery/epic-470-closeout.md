@@ -65,7 +65,9 @@ Protected/shared branch safety is enforced by several independent layers:
 - Commit message-policy rejection happens before the kernel evidence path and does not append a kernel
   evidence record because no mutation was attempted.
 - Evidence append is best-effort. Operators should monitor evidence storage before regulated rollout.
-- `gh` installation and authentication are deployment prerequisites for GitHub PR and merge operations.
+- `gh` installation and authentication were deployment prerequisites for GitHub PR and merge
+  operations at this closeout. Since #4614 these operations use the GitHub connection in the
+  Knowledge Pods hub and no product path spawns `gh`.
 
 ## Project-state note
 

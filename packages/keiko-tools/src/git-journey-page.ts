@@ -9,7 +9,7 @@ import {
   type GitDeliveryObservationFailureReason,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { parseGitPrIdentity } from "./git-pr-identity.js";
-import type { GitJourneyReadTarget } from "./git-journey-read-argv.js";
+import type { GitJourneyReadTarget } from "./git-journey-read-target.js";
 import type { GitJourneyHeader, GitJourneyPage } from "./git-journey-facts-types.js";
 
 export class GitJourneyReadError extends Error {

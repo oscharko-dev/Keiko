@@ -10,6 +10,10 @@ import {
   type RefObject,
 } from "react";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import type {
+  ChatGitChangeKind,
+  ChatGitWriteApprovalPreview,
+} from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   decideJiraChatWriteApproval,
@@ -20,6 +24,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
+import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
 import { JiraAttachmentReview } from "./JiraAttachmentReview";
@@ -195,6 +200,8 @@ function approvalTitleKey(approval: ChatToolWriteApprovalView): WidgetMessageKey
     return approval.githubReview.replyTo === undefined
       ? "githubReview.confirm"
       : "githubReview.confirmReply";
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return "chat.git.write.confirm";
   return approval.kind === "mcp-chat-write"
     ? "chat.mcp.writeApproval.title"
     : "chat.jira.writeApproval.title";
@@ -229,18 +236,31 @@ function approvalOperationLabel(
 ): string {
   if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
     return t(GITHUB_WRITE_LABELS[approval.githubMutation.operation]);
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return t(`chat.git.write.${approval.gitWrite.operation}`);
   return approval.kind === "mcp-chat-write"
     ? approval.operation
     : t(jiraCallLabel(approval.operation, call.arguments));
 }
 
-/** A decision waits on the human, who may have scrolled away while the turn worked. */
+/**
+ * A decision waits on the human, who may have scrolled away while the turn worked: the card is shown
+ * from its title, and the chat stays there until the human decided, then follows the turn again.
+ */
 function useRevealWhileDecidable(decidable: boolean): RefObject<HTMLElement | null> {
   const card = useRef<HTMLElement>(null);
+  const revealed = useRef(false);
   useEffect(() => {
     const element = card.current;
-    if (decidable && typeof element?.scrollIntoView === "function")
-      element.scrollIntoView({ block: "start" });
+    if (element === null) return;
+    if (decidable) {
+      revealed.current = true;
+      if (!revealRowInLiveRegion(element) && typeof element.scrollIntoView === "function")
+        element.scrollIntoView({ block: "start" });
+    } else if (revealed.current) {
+      revealed.current = false;
+      followAfterRowInLiveRegion(element);
+    }
   }, [decidable]);
   return card;
 }
@@ -341,6 +361,112 @@ function githubApprovalContent(
   return undefined;
 }
 
+function GitWriteFile({
+  path,
+  kind,
+}: {
+  readonly path: string;
+  readonly kind: ChatGitChangeKind | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <li className={kind === "deleted" ? styles.cmpGitDeleted : undefined}>
+      <code>{path}</code>
+      {kind !== undefined && (
+        <span className={styles.cmpGitChange}>{t(`chat.git.write.change.${kind}`)}</span>
+      )}
+    </li>
+  );
+}
+
+function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
+  const t = useTranslate();
+  return (
+    <fieldset className={`${styles.cmpFactsGroup} ${styles.cmpGitFiles}`}>
+      <legend>{t("chat.git.write.files", { count: preview.pathCount })}</legend>
+      {preview.deletedCount !== undefined && (
+        <p>
+          {t("chat.git.write.changeTotals", {
+            kept: preview.pathCount - preview.deletedCount,
+            deleted: preview.deletedCount,
+          })}
+        </p>
+      )}
+      {/* Bounded so the message, branch and buttons stay in view. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable file list must be keyboard-focusable (axe scrollable-region-focusable) */}
+      <section aria-label={t("chat.git.write.fileList")} tabIndex={0}>
+        <ul>
+          {preview.paths.map((path, index) => (
+            <GitWriteFile key={path} path={path} kind={preview.changeKinds?.[index]} />
+          ))}
+        </ul>
+      </section>
+      {preview.paths.length < preview.pathCount && (
+        <p>
+          {t("chat.git.write.previewLimit", {
+            shown: preview.paths.length,
+            total: preview.pathCount,
+          })}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+const GIT_WRITE_FACTS = ["branch", "remote", "destination", "revision"] as const;
+/** Git's own short form of a commit: enough to tell it apart, short enough to read at a glance. */
+const SHORT_REVISION_CHARS = 12;
+
+function gitFactText(
+  preview: ChatGitWriteApprovalPreview,
+  fact: (typeof GIT_WRITE_FACTS)[number],
+): string | undefined {
+  return fact === "revision" ? preview.revision?.slice(0, SHORT_REVISION_CHARS) : preview[fact];
+}
+
+function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
+  const t = useTranslate();
+  const facts = GIT_WRITE_FACTS.filter((fact) => preview[fact] !== undefined);
+  if (facts.length === 0 && preview.message === undefined) return null;
+  return (
+    <dl className={styles.cmpDraftFields}>
+      {facts.map((fact) => (
+        <div key={fact}>
+          <dt>{t(`chat.git.write.${fact}`)}</dt>
+          <dd>
+            <code className={styles.cmpDraftValue}>{gitFactText(preview, fact)}</code>
+          </dd>
+        </div>
+      ))}
+      {preview.message !== undefined && (
+        <div>
+          <dt>{t("chat.git.write.message")}</dt>
+          <dd>
+            <pre className={styles.cmpGitMessage}>{preview.message}</pre>
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+/**
+ * What a repository-bound Chat Git write would change, exactly as the server bound it: the files a
+ * stage, unstage or commit takes, and the branch, remote, revision and message it names.
+ */
+function GitWriteDetails({
+  preview,
+}: {
+  readonly preview: ChatGitWriteApprovalPreview;
+}): ReactNode {
+  return (
+    <>
+      <GitWriteFacts preview={preview} />
+      {preview.pathCount > 0 && <GitWriteFiles preview={preview} />}
+    </>
+  );
+}
+
 function ApprovalContent({
   approval,
   staged,
@@ -356,6 +482,8 @@ function ApprovalContent({
   readonly editable: boolean;
   readonly toggle: (ref: string) => void;
 }): ReactNode {
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return <GitWriteDetails preview={approval.gitWrite} />;
   const github = githubApprovalContent(approval, staged);
   if (github !== undefined) return github;
   // A settled draft is deleted; saying it cannot be approved any more would only confuse its outcome.
@@ -421,6 +549,19 @@ const GITHUB_APPROVAL_HINT_KEYS = {
   revoked: "githubReview.approvalRevoked",
   unknown: "githubReview.approvalOutcomeUnknown",
 } as const;
+const GIT_APPROVAL_HINT_KEYS = {
+  expired: "chat.git.approval.expiredHint",
+  revoked: "chat.git.approval.revokedHint",
+  unknown: "chat.git.approval.outcomeUnknownHint",
+} as const;
+/** A GitHub review or a local Git change names its own place; any other write names Jira. */
+function approvalHintKeys(
+  approval: ChatToolWriteApprovalView,
+): Readonly<Record<"expired" | "revoked" | "unknown", WidgetMessageKey>> {
+  if (approval.kind !== "mcp-chat-write") return APPROVAL_HINT_KEYS;
+  if (approval.githubReview !== undefined) return GITHUB_APPROVAL_HINT_KEYS;
+  return approval.gitWrite === undefined ? APPROVAL_HINT_KEYS : GIT_APPROVAL_HINT_KEYS;
+}
 /**
  * The state line never calls a write that may have run "expired": a lapsed clock turns a stored
  * approved or claimed approval into "expired" only where nothing proves that no write was sent.
@@ -441,11 +582,7 @@ function approvalHint(
   if (view !== "expired" && view !== "revoked") return undefined;
   if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
     return dispatch === "not-dispatched" ? "githubChange.noChange" : "githubChange.unknown";
-  const keys =
-    approval.kind === "mcp-chat-write" && approval.githubReview !== undefined
-      ? GITHUB_APPROVAL_HINT_KEYS
-      : APPROVAL_HINT_KEYS;
-  return keys[dispatch === "not-dispatched" ? view : "unknown"];
+  return approvalHintKeys(approval)[dispatch === "not-dispatched" ? view : "unknown"];
 }
 function approvalStatusKey(
   verified: boolean,

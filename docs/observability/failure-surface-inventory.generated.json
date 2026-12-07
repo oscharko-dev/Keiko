@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2d0066013fd2d0596a76437e9a0ec872841aba1bc563efe17ff998f65009d07d"
+    "catalogDigest": "0960cd9793a39a264e333f4700d13cbccab9a0b26b863f0055e39ba79bd50445"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 781,
-    "proofCount": 807,
-    "resolvedProofCount": 807,
+    "operationCount": 788,
+    "proofCount": 814,
+    "resolvedProofCount": 814,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -729,6 +729,8 @@
       "owners": ["keiko-model-gateway", "keiko-server"],
       "ports": ["ModelGatewayLogSink", "ServerLogSink"],
       "operations": [
+        "chat.git.read",
+        "chat.git.write",
         "chat.tool-authority.operation",
         "dap.debug-runtime.selected",
         "dap.debug-session.start-refused",
@@ -819,6 +821,11 @@
         "git.snapshot.reserved",
         "git.status.bounded",
         "git.verified-commit",
+        "github.fetch.stage-failed",
+        "github.merge.dispatch-refused",
+        "github.observation.refused",
+        "github.push.preflight",
+        "github.sync.preflight",
         "lsp.java.version-probe.completed",
         "lsp.process.ownership.changed",
         "lsp.process.runtime-error",
@@ -1013,7 +1020,7 @@
     "github-review-template": ["bff.dependency-failure"],
     "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
-    "github-connection-custody": ["bff.dependency-failure"],
+    "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
     "chat-admission": ["bff.rejection"],
@@ -1273,7 +1280,10 @@
     "knowledge-citation-reconciliation": ["memory-knowledge.dependency-failure"],
     "grounded-entailment-verdict": ["memory-knowledge.dependency-failure"],
     "requirement-inventory": ["memory-knowledge.dependency-failure"],
-    "connected-folder-tool": ["memory-knowledge.dependency-failure"],
+    "connected-folder-tool": [
+      "editor-delivery.dependency-failure",
+      "memory-knowledge.dependency-failure"
+    ],
     "knowledge-store-corruption": ["memory-knowledge.dependency-failure"],
     "knowledge-store-encryption": ["memory-knowledge.rejection"],
     "knowledge-store-reopen": ["memory-knowledge.dependency-failure"],
@@ -1542,6 +1552,8 @@
     "chat.creation.opened.line": ["packages/keiko-server/src/chat-handlers.test.ts"],
     "chat.creation.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
     "chat.draft.operation.lifecycle": ["packages/keiko-server/src/chat-draft-routes.test.ts"],
+    "chat.git.read.observed": ["packages/keiko-server/src/gitDelivery/chatGitRead.test.ts"],
+    "chat.git.write.body-free": ["packages/keiko-server/src/connected-folder-chat-turn.test.ts"],
     "chat.grounded-tool-round.completed.schedule": [
       "packages/keiko-server/src/chat-activity.test.ts"
     ],
@@ -2888,6 +2900,9 @@
     "github.delete-branch.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
+    "github.fetch.stage-failed.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubNativeFetch.test.ts"
+    ],
     "github.issue.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
@@ -2896,6 +2911,12 @@
     ],
     "github.merge-pull-request.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.merge.dispatch-refused.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubMergeProvider.test.ts"
+    ],
+    "github.observation.refused.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubObservationProvider.test.ts"
     ],
     "github.operation.read.body-free": [
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
@@ -2906,6 +2927,9 @@
     "github.pod.activity.body-free": [
       "packages/keiko-server/src/github/podRoutes.test.ts",
       "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
+    ],
+    "github.push.preflight.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubPushPreparation.test.ts"
     ],
     "github.remove-reviewers.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
@@ -2927,7 +2951,8 @@
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
     ],
     "github.review.workflow.body-free": [
-      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
+      "packages/keiko-server/src/github/chatReviews.approval.test.ts"
     ],
     "github.search-code.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
@@ -2937,6 +2962,9 @@
     ],
     "github.search-pulls.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.sync.preflight.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubNativeSync.test.ts"
     ],
     "github.transport.failed.body-free": [
       "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"

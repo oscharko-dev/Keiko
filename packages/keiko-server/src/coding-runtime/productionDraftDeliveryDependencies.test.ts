@@ -1,3 +1,4 @@
+import { createGitHubPullProvider } from "../gitDelivery/githubPullProvider.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,11 +6,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-contracts";
+import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { createNodeEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   createNodeGitWorktreeAdapter,
   createNodeGitPublishAdapter,
-  createNodeGitPullRequestAdapter,
+  createGitPullRequestAdapter,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { resolveGitHubIssue } from "../coding-context/githubIssueResolution.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
@@ -22,6 +25,8 @@ import type {
 } from "../gitDelivery/draftDeliveryTypes.js";
 import { foreignOriginDigest } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import { resolveProjectWorkspace } from "../gitDelivery/execution.js";
+import { createGitHubConnectionRuntime } from "../github/wiring.js";
+import { createGitHubPodRuntime } from "../github/podRuntime.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
@@ -48,7 +53,7 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
   return {
     ...actual,
     createNodeGitPublishAdapter: vi.fn(actual.createNodeGitPublishAdapter),
-    createNodeGitPullRequestAdapter: vi.fn(actual.createNodeGitPullRequestAdapter),
+    createGitPullRequestAdapter: vi.fn(actual.createGitPullRequestAdapter),
   };
 });
 
@@ -171,6 +176,60 @@ interface FixtureOptions {
   /** Stores the run with no accepted issue, as an issue-free run is (ADR-0085 D1b). */
   readonly issueFree?: boolean;
 }
+
+const WORKBENCH_REPOSITORY = { id: 21, owner: "owner", name: "repo" };
+const WORKBENCH_POD: GitHubPodView = {
+  id: "11111111-1111-4111-8111-111111111111",
+  displayName: "Workbench fixture",
+  connection: { id: "workbench-fixture", generation: 1 },
+  connectionCurrent: true,
+  revision: 1,
+  generation: 1,
+  repositories: [],
+  defaultRepositoryId: WORKBENCH_REPOSITORY.id,
+  templateSource: { kind: "repository" },
+};
+
+function workbenchGitHubFixture(f: Fixture): {
+  readonly githubConnections: ReturnType<typeof createGitHubConnectionRuntime>;
+  readonly githubPods: ReturnType<typeof createGitHubPodRuntime>;
+  readonly serverPrincipal: () => string;
+} {
+  const configPath = join(f.scratch, "github-config.json");
+  const githubConnections = createGitHubConnectionRuntime({
+    configPath,
+    env: { ...f.service.env, KEIKO_OS_KEYCHAIN: "off" },
+    activityLog: f.deps.activityLog ?? { write: (): void => undefined },
+    egress: () => undefined,
+  });
+  return {
+    githubConnections,
+    serverPrincipal: () => "workbench-principal",
+    githubPods: {
+      ...createGitHubPodRuntime({ configPath, connections: githubConnections }),
+      list: () => [WORKBENCH_POD],
+      isCurrent: () => true,
+      resolve: () => ({
+        pod: WORKBENCH_POD,
+        binding: {
+          endpoints: {
+            deployment: "github-com",
+            webUrl: "https://github.com",
+            restUrl: "https://api.github.com",
+            graphqlUrl: "https://api.github.com/graphql",
+          },
+          scope: createGitHubRepositoryScope(
+            [WORKBENCH_REPOSITORY],
+            WORKBENCH_REPOSITORY.id,
+            WORKBENCH_POD.generation,
+          ),
+          accountId: 7,
+        },
+      }),
+    },
+  };
+}
+
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const { scratch, root } = repository();
   const service = services(scratch);
@@ -310,6 +369,36 @@ describe("production draft delivery dependencies", () => {
         f.snapshots,
       ),
     ).toBeUndefined();
+  });
+
+  it("routes an accepted Workbench checkout PR read through its scoped connection", async () => {
+    const f = await fixture();
+    const github = workbenchGitHubFixture(f);
+    const factory = createProductionDraftDeliveryDependencies(
+      { ...f.deps, ...github },
+      f.snapshots,
+    );
+    const adapter = factory?.inspectionAdapter(f.context);
+    const sha = git(f.root, "rev-parse", "HEAD");
+    const request = vi.spyOn(github.githubConnections, "request").mockResolvedValue({
+      kind: "response",
+      status: 200,
+      headers: new Headers(),
+      body: { ref: `refs/heads/${f.context.headRef}`, object: { sha, type: "commit" } },
+    });
+    try {
+      expect(adapter).toBeDefined();
+      await expect(
+        adapter?.readBranchHead({ ownerAndRepo: "owner/repo", headBranchName: f.context.headRef }),
+      ).resolves.toEqual({ ok: true, value: sha });
+      expect(request.mock.calls[0]?.[0]).toEqual(WORKBENCH_POD.connection);
+      expect(request.mock.calls[0]?.[1]).toMatchObject({
+        path: `/repositories/21/git/ref/heads/${f.context.headRef}`,
+      });
+      expect(f.readJson).not.toHaveBeenCalled();
+    } finally {
+      request.mockRestore();
+    }
   });
   it("resolves the original checkout's accepted issue and records body-free target evidence", async () => {
     const f = await fixture();
@@ -600,12 +689,24 @@ describe("production draft delivery dependencies", () => {
     expect(() =>
       pr.prAdapterFactory?.({ ...f.context.workspace, ignoreLines: ["hostile"] }),
     ).toThrow("authority-denied");
-    const publishArgs = vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0];
-    const prArgs = vi.mocked(createNodeGitPullRequestAdapter).mock.calls.at(-1)?.[0];
-    if (publishArgs === undefined || prArgs === undefined)
-      throw new Error("Fixture adapter deps required");
+    const publishArgs = requireFixtureAdapterDeps(
+      vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0],
+    );
+    const prArgs = requireFixtureAdapterDeps(
+      vi.mocked(createGitPullRequestAdapter).mock.calls.at(-1)?.[0],
+    );
+    const providerOptions = requireFixtureAdapterDeps(
+      vi.mocked(createGitHubPullProvider).mock.calls.at(-1)?.[1],
+    );
     expect(publishArgs.verifiedRemoteUrl).toBe("https://github.com/owner/repo.git");
-    for (const args of [publishArgs, prArgs]) {
+    for (const args of [
+      publishArgs,
+      {
+        ...prArgs,
+        workspace: providerOptions.workspace,
+        onTerminated: providerOptions.onTerminated,
+      },
+    ]) {
       expect(args.workspace).toBe(f.context.workspace);
       expect(args.processEnv).toBe(f.deps.env);
       expect(args.signal).toBe(f.abort.signal);
@@ -892,7 +993,14 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
     f.store.updateGitHubIssueReaderAuthorization(repositoryId ?? "missing", false, 1);
     expect(await f.factory.resolveTarget(f.branchContext)).toEqual({
       ok: false,
-      reason: "authority-denied",
+      reason: "github-access-required",
+    });
+    expect(f.events.at(-1)).toMatchObject({
+      op: "git.draft-target.resolved",
+      level: "warn",
+      errorKind: "authority-denied",
+      correlationId: "delivery-42",
+      extra: { state: "blocked", reason: "github-access-required" },
     });
     // The push of the same run needs no GitHub grant and stays admissible.
     expect(await f.factory.resolveBranchTarget?.(f.branchContext)).toEqual({
@@ -965,4 +1073,14 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
       reason: "authority-denied",
     });
   });
+});
+
+function requireFixtureAdapterDeps<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Fixture adapter deps required");
+  return value;
+}
+
+vi.mock("../gitDelivery/githubPullProvider.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../gitDelivery/githubPullProvider.js")>();
+  return { ...actual, createGitHubPullProvider: vi.fn(actual.createGitHubPullProvider) };
 });

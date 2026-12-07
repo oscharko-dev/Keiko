@@ -40,6 +40,32 @@ export interface FollowNewest {
 
 const NEAR_BOTTOM_PX = 64;
 
+// A row that waits on the reader (a decision) asks the region it sits in to show it from its start,
+// and to follow again once the reader decided. The region owns its scroll, so the row asks through
+// these events rather than scrolling itself: a row that scrolled itself into view was scrolled away
+// again by the next growth below it (the turn's progress line), and the reader met the decision's
+// buttons without its title or the facts above them.
+const REVEAL_ROW_EVENT = "keiko:follow-reveal-row";
+const FOLLOW_AFTER_ROW_EVENT = "keiko:follow-after-row";
+
+/**
+ * Shows `row` from its start in the live region around it and stops following there, so growth
+ * below the row does not scroll it away. False when no live region holds the row: the caller then
+ * reveals it on its own.
+ */
+export function revealRowInLiveRegion(row: HTMLElement): boolean {
+  return !row.dispatchEvent(new Event(REVEAL_ROW_EVENT, { bubbles: true, cancelable: true }));
+}
+
+/** The reader acted on the row `revealRowInLiveRegion` showed: the region follows growth again. */
+export function followAfterRowInLiveRegion(row: HTMLElement): void {
+  row.dispatchEvent(new Event(FOLLOW_AFTER_ROW_EVENT, { bubbles: true }));
+}
+
+function revealRowStart(element: HTMLElement, row: HTMLElement): void {
+  element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top;
+}
+
 function reportTranscriptNavigation(): void {
   const correlationId = newClientCorrelationId();
   reportClientDiagnostic("Transcript navigation started.", {
@@ -137,6 +163,24 @@ interface RegionBinding {
   readonly resume: () => void;
 }
 
+function bindRowRequests(element: HTMLElement, binding: RegionBinding): () => void {
+  const onRevealRow = (event: Event): void => {
+    if (!(event.target instanceof HTMLElement) || event.target === element) return;
+    event.preventDefault();
+    setFollowing(element, binding.stickRef, binding.setPaused, false);
+    revealRowStart(element, event.target);
+  };
+  const onFollowAfterRow = (): void => {
+    binding.resume();
+  };
+  element.addEventListener(REVEAL_ROW_EVENT, onRevealRow);
+  element.addEventListener(FOLLOW_AFTER_ROW_EVENT, onFollowAfterRow);
+  return (): void => {
+    element.removeEventListener(FOLLOW_AFTER_ROW_EVENT, onFollowAfterRow);
+    element.removeEventListener(REVEAL_ROW_EVENT, onRevealRow);
+  };
+}
+
 function bindRegion(element: HTMLElement, binding: RegionBinding): () => void {
   const { stickRef, readerActedRef, onContentChange } = binding;
   anchorScroll(element, stickRef.current);
@@ -146,6 +190,7 @@ function bindRegion(element: HTMLElement, binding: RegionBinding): () => void {
   const onReaderInput = (): void => {
     readerActedRef.current = true;
   };
+  const stopRowRequests = bindRowRequests(element, binding);
   element.addEventListener("keydown", onKeyDown);
   for (const type of READER_INPUT_EVENTS) {
     element.addEventListener(type, onReaderInput, { capture: true, passive: true });
@@ -161,6 +206,7 @@ function bindRegion(element: HTMLElement, binding: RegionBinding): () => void {
       element.removeEventListener(type, onReaderInput, { capture: true });
     }
     element.removeEventListener("keydown", onKeyDown);
+    stopRowRequests();
   };
 }
 

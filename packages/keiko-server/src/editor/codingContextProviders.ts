@@ -1085,8 +1085,7 @@ function connectedContextIntake(
   // Same rule as the route: the port follows the repository this provider is operating on. Building
   // it only from the launch project left GitHub context permanently unavailable whenever Keiko was
   // started without an initial project, however the grant was set.
-  const githubPort =
-    deps.codingContextGitHubPort ?? gitHubCodeContextPortFor(repositoryRoot, deps.env);
+  const githubPort = deps.codingContextGitHubPort ?? gitHubCodeContextPortFor(repositoryRoot, deps);
   const jiraPort = deps.codingContextJiraPort;
   if (githubPort === undefined && jiraPort === undefined) return undefined;
   const connectorConfig: CodeContextConnectorConfig = {

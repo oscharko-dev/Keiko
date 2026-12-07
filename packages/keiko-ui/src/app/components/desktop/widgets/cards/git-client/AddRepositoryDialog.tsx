@@ -1,16 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type {
+  CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { correlationIdOf } from "@/lib/client-error-summary";
+import { useTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { bffRequestErrorKind, newClientCorrelationId, responseCorrelationIdOf } from "@/lib/http";
 import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
-import { pickWithNativeDialog } from "@/lib/native-file-dialog";
+import {
+  nativeFileDialogSupported,
+  pickWithNativeDialog,
+  type NativeDialogPickOutcome,
+} from "@/lib/native-file-dialog";
 import type { ProjectWithAvailability } from "@/lib/types";
 import type { ClientGitClientOperationKind } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { Icons } from "../../../Icons";
@@ -19,7 +29,11 @@ import { useDialogTabTrap } from "../../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../../hooks/useModalInteractionLock";
 import { reportGitClientOperationDiagnostic } from "./git-client-operation-diagnostics";
 import type { GitClientSeam } from "./git-client-seam";
-import { formatGitError } from "./git-client-seam";
+import {
+  repositoryAddFailureKey,
+  repositoryAddRefusal,
+  type RepositoryAddMode,
+} from "./repository-add-refusal";
 import {
   INPUT_STYLE,
   PRIMARY_BTN,
@@ -87,13 +101,19 @@ const MODE_TAB_ACTIVE_STYLE: CSSProperties = {
   color: "var(--accent-text)",
 };
 
-type AddMode = "clone" | "open";
+type AddMode = RepositoryAddMode;
 
 interface AddRepositoryDialogProps {
   readonly client: GitClientSeam;
   readonly onAdded: (project: ProjectWithAvailability) => void;
   readonly onClose: () => void;
   readonly initialMode?: AddMode | undefined;
+  /** A folder the person already chose in the system folder chooser (open mode only). */
+  readonly initialLocalPath?: string | undefined;
+  /** Opens `initialLocalPath` at once, so a chosen folder needs no second click (#4616). */
+  readonly submitOnOpen?: boolean | undefined;
+  /** What the system folder chooser answered before the dialog opened, such as a failure. */
+  readonly initialPickerOutcome?: NativeDialogPickOutcome | undefined;
 }
 
 // `AddMode` is a UI-only label ("open" reads as "open local repository" in the mode tabs); the
@@ -110,8 +130,208 @@ export function examplePath(
     : `/Users/me/Work/${folder}`;
 }
 
+function withoutTrailingSeparators(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === "/" || value[end - 1] === "\\")) end -= 1;
+  return value.slice(0, end);
+}
+
+/**
+ * The folder name `git clone` itself chooses: the address's last segment without `.git`, always one
+ * folder inside the chosen one. A segment of dots only (`.` or `..`) would name the chosen folder or
+ * its parent, so it falls back like an empty one.
+ */
+export function repositoryFolderName(repositoryUrl: string): string {
+  const address = withoutTrailingSeparators(repositoryUrl.trim());
+  const start = Math.max(
+    address.lastIndexOf("/"),
+    address.lastIndexOf("\\"),
+    address.lastIndexOf(":"),
+  );
+  const last = address.slice(start + 1);
+  const name = last.endsWith(".git") ? last.slice(0, -".git".length) : last;
+  return name.length > 0 && !/^\.+$/u.test(name) ? name : "repository";
+}
+
+/** Where a clone lands: the chosen folder plus the repository's name, in that folder's separator. */
+export function cloneDestinationIn(parent: string, repositoryUrl: string): string {
+  const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
+  return `${withoutTrailingSeparators(parent)}${separator}${repositoryFolderName(repositoryUrl)}`;
+}
+
+type FolderChooser = (title: string, defaultPath: string, onPicked: (path: string) => void) => void;
+
+// One system folder chooser for the dialog: a cancelled choice changes nothing, a refusal or a
+// missing chooser reads as a sentence instead of doing nothing.
+function useFolderChooser(
+  blocked: boolean,
+  onProblem: (problem: string) => void,
+  t: OptionalWidgetTranslate,
+): { readonly picking: boolean; readonly supported: boolean; readonly choose: FolderChooser } {
+  const [picking, setPicking] = useState(false);
+  const supported = useNativeFileDialogCapability();
+  const choose = useCallback<FolderChooser>(
+    (title, defaultPath, onPicked) => {
+      if (picking || blocked) return;
+      setPicking(true);
+      // The capability may still be unknown (the hook starts at false): ask before saying "unavailable".
+      void (supported ? Promise.resolve(true) : nativeFileDialogSupported())
+        .then((available): Promise<NativeDialogPickOutcome> =>
+          available
+            ? pickWithNativeDialog({
+                mode: "open-directory",
+                title,
+                ...(defaultPath.length > 0 ? { defaultPath } : {}),
+              })
+            : Promise.resolve({ kind: "unsupported" }),
+        )
+        .then((outcome): void => {
+          if (outcome.kind === "picked") {
+            onPicked(outcome.paths[0] ?? "");
+            return;
+          }
+          const problem = pickerProblem(outcome, t);
+          if (problem !== null) onProblem(problem);
+        })
+        .finally(() => setPicking(false));
+    },
+    [blocked, onProblem, picking, supported, t],
+  );
+  return { picking, supported, choose };
+}
+
+interface FolderButtonProps {
+  readonly label: string;
+  readonly unavailable: boolean;
+  readonly onChoose: () => void;
+}
+
+function FolderButton({ label, unavailable, onChoose }: FolderButtonProps): ReactNode {
+  return (
+    <button
+      type="button"
+      style={{ ...SECONDARY_BTN, padding: "0 var(--space-3)", ...disabledStyle(unavailable) }}
+      onClick={onChoose}
+      // Stays focusable while the chooser is open or a request is pending, so the focus is not lost
+      // to the page; a folder picked then would land beside a running request.
+      aria-disabled={unavailable || undefined}
+      aria-label={label}
+      title={label}
+    >
+      <FolderIcon size={16} />
+    </button>
+  );
+}
+
+interface CloneFieldsProps {
+  readonly repositoryUrl: string;
+  readonly destinationPath: string;
+  readonly onRepositoryUrl: (value: string) => void;
+  readonly onDestinationPath: (value: string) => void;
+  readonly onChooseFolder: () => void;
+  readonly chooserUnavailable: boolean;
+  readonly firstFieldRef: RefObject<HTMLInputElement | null>;
+  readonly t: OptionalWidgetTranslate;
+}
+
+/**
+ * A destination longer than its field shows its end, the repository's own folder, rather than the
+ * start of the chosen folder; never while the person is editing it. The whole path is its tooltip.
+ */
+function useShowPathEnd(path: string): RefObject<HTMLInputElement | null> {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const element = input.current;
+    if (element === null || element.ownerDocument.activeElement === element) return;
+    element.scrollLeft = element.scrollWidth;
+  }, [path]);
+  return input;
+}
+
+// The destination is chosen in the system folder chooser; the repository's own folder name is
+// added to it, as `git clone` would, and the field stays editable for a different name.
+function CloneFields(props: CloneFieldsProps): ReactNode {
+  const { t, firstFieldRef } = props;
+  const translate = useTranslate();
+  const destinationRef = useShowPathEnd(props.destinationPath);
+  return (
+    <>
+      <label style={FIELD_LABEL_STYLE}>
+        {t("gitClientWindow.addRepository.repositoryUrl")}
+        <input
+          ref={firstFieldRef}
+          style={INPUT_STYLE}
+          value={props.repositoryUrl}
+          onChange={(event) => props.onRepositoryUrl(event.target.value)}
+          aria-label={t("gitClientWindow.addRepository.repositoryUrl")}
+          placeholder="https://github.com/org/repo.git"
+        />
+      </label>
+      <label style={FIELD_LABEL_STYLE}>
+        {t("gitClientWindow.addRepository.cloneDestination")}
+        <span style={{ display: "flex", gap: "var(--space-3)" }}>
+          <input
+            ref={destinationRef}
+            style={{ ...INPUT_STYLE, flex: 1 }}
+            value={props.destinationPath}
+            title={props.destinationPath === "" ? undefined : props.destinationPath}
+            onChange={(event) => props.onDestinationPath(event.target.value)}
+            aria-label={t("gitClientWindow.addRepository.cloneDestination")}
+            placeholder={examplePath(repositoryFolderName(props.repositoryUrl))}
+          />
+          <FolderButton
+            label={translate("nativeDialog.selectFolder")}
+            unavailable={props.chooserUnavailable}
+            onChoose={props.onChooseFolder}
+          />
+        </span>
+      </label>
+    </>
+  );
+}
+
 function gitClientAddOperation(mode: AddMode): ClientGitClientOperationKind {
   return mode === "clone" ? "repository-clone" : "repository-register";
+}
+
+// Every failure reads as a localized sentence: its own, its class's, or a generic one. The server's
+// English message and its internal code never reach the person (#4616).
+function addFailureMessage(err: unknown, mode: AddMode, t: OptionalWidgetTranslate): string {
+  return t(repositoryAddFailureKey(err, mode));
+}
+
+function pickerProblem(
+  outcome: NativeDialogPickOutcome,
+  t: OptionalWidgetTranslate,
+): string | null {
+  if (outcome.kind === "busy") return t("gitClientWindow.addRepository.pickerBusy");
+  if (outcome.kind === "unsupported") return t("gitClientWindow.addRepository.pickerUnsupported");
+  if (outcome.kind !== "error") return null;
+  return outcome.denied === true
+    ? t("gitClientWindow.addRepository.refusal.folder-denied")
+    : t("gitClientWindow.addRepository.pickerFailed");
+}
+
+// A folder the system chooser handed over and Keiko refused is a refused addition, so the Activity
+// Log records the same closed refusal a refused path would (#4616). Recorded once per dialog.
+function useChooserRefusalDiagnostic(outcome: NativeDialogPickOutcome | undefined): void {
+  const recorded = useRef(false);
+  useEffect(() => {
+    if (recorded.current || outcome?.kind !== "error" || outcome.denied !== true) return;
+    recorded.current = true;
+    const operation = "repository-register";
+    const correlationId = newClientCorrelationId();
+    reportGitClientOperationDiagnostic(
+      `git-client: add-repository ${operation} started`,
+      { operation, outcome: "started" },
+      { correlationId },
+    );
+    reportGitClientOperationDiagnostic(
+      `git-client: add-repository ${operation} failed`,
+      { operation, outcome: "failed", refusal: "folder-denied" },
+      { correlationId, errorKind: "permission-denied" },
+    );
+  }, [outcome]);
 }
 
 function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTranslate): string {
@@ -131,23 +351,33 @@ export function AddRepositoryDialog({
   onAdded,
   onClose,
   initialMode = "clone",
+  initialLocalPath = "",
+  submitOnOpen = false,
+  initialPickerOutcome,
 }: AddRepositoryDialogProps): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const translate = useTranslate();
   const [mode, setMode] = useState<AddMode>(initialMode);
   const [repositoryUrl, setRepositoryUrl] = useState("");
   const [destinationPath, setDestinationPath] = useState("");
-  const [localPath, setLocalPath] = useState("");
+  const [localPath, setLocalPath] = useState(initialLocalPath);
+  // The folder chosen for a clone; the destination follows the address until it is edited by hand.
+  const [cloneParent, setCloneParent] = useState<string | null>(null);
+  const [destinationFollowsUrl, setDestinationFollowsUrl] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [pickingFolder, setPickingFolder] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
+  );
+  useChooserRefusalDiagnostic(initialPickerOutcome);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
-  const nativeDialogSupported = useNativeFileDialogCapability();
+  const chooser = useFolderChooser(busy, setError, t);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: dialogRef });
 
   // #3646: Cancel/Escape/backdrop close this dialog while a clone/register request is still in
-  // flight (the submit button is the only control `busy` disables). The dialog then unmounts, but
+  // flight (`busy` disables the submit button, the mode tabs and the folder chooser, never Cancel).
+  // The dialog then unmounts, but
   // nothing previously cancelled the pending request, so its eventual resolution still called
   // `onAdded`/`onClose` and silently activated the result the user had already dismissed. Once
   // this instance is gone, its own settle handlers below become no-ops instead.
@@ -170,9 +400,13 @@ export function AddRepositoryDialog({
     return () => cancelAnimationFrame(raf);
   }, [mode]);
 
+  const shownDestination =
+    cloneParent !== null && destinationFollowsUrl
+      ? cloneDestinationIn(cloneParent, repositoryUrl)
+      : destinationPath;
   const canSubmit =
     mode === "clone"
-      ? repositoryUrl.trim() !== "" && destinationPath.trim() !== ""
+      ? repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
       : localPath.trim() !== "";
 
   const addRepository = (correlationId: string): ReturnType<GitClientSeam["registerRepository"]> =>
@@ -180,14 +414,23 @@ export function AddRepositoryDialog({
       ? client.cloneRepository(
           {
             repositoryUrl: repositoryUrl.trim(),
-            destinationPath: destinationPath.trim(),
+            destinationPath: shownDestination.trim(),
           },
           correlationId,
         )
       : client.registerRepository({ path: localPath.trim() }, correlationId);
 
+  // Busy disables the focused submit button, and focus would fall out of the dialog, out of reach of
+  // its Escape handler and Tab trap: it moves to the dialog until the answer comes.
+  const keepFocusInDialog = (): void => {
+    const dialog = dialogRef.current;
+    const focused = dialog?.ownerDocument.activeElement;
+    if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
+  };
+
   const submit = (): void => {
     if (busy || !canSubmit) return;
+    keepFocusInDialog();
     setBusy(true);
     setError(null);
     const operation = gitClientAddOperation(mode);
@@ -215,7 +458,11 @@ export function AddRepositoryDialog({
         const outcome = closedRef.current ? "discarded-failed" : "failed";
         reportGitClientOperationDiagnostic(
           `git-client: add-repository ${operation} ${outcome}`,
-          { operation, outcome },
+          {
+            operation,
+            outcome,
+            ...(outcome === "failed" ? { refusal: repositoryAddRefusal(err, mode) } : {}),
+          },
           {
             correlationId: correlationIdOf(err) ?? correlationId,
             errorKind: bffRequestErrorKind(err),
@@ -224,29 +471,53 @@ export function AddRepositoryDialog({
         );
         if (closedRef.current) return;
         setBusy(false);
-        setError(`${t("gitClientWindow.addRepository.failed")}: ${formatGitError(err)}`);
+        setError(addFailureMessage(err, mode, t));
       },
     );
   };
 
-  const chooseLocalRepository = useCallback((): void => {
-    if (!nativeDialogSupported || pickingFolder) return;
-    setPickingFolder(true);
+  // A folder chosen in the system chooser opens at once (#4616). The first render's `submit` holds
+  // exactly that folder; the ref keeps StrictMode's replayed effect from sending it twice.
+  const submittedOnOpen = useRef(false);
+  const submitOnMount = useRef(submit);
+  useEffect(() => {
+    if (!submitOnOpen || initialMode !== "open" || submittedOnOpen.current) return;
+    submittedOnOpen.current = true;
+    submitOnMount.current();
+  }, [initialMode, submitOnOpen]);
+
+  // A picked folder lands in the path field, which takes the focus, so the person reads it and opens
+  // it with Enter.
+  const chooseLocalRepository = (): void => {
+    chooser.choose(t("gitClientWindow.addRepository.chooseLocal"), localPath.trim(), (path) => {
+      setLocalPath(path);
+      setError(null);
+      firstFieldRef.current?.focus();
+    });
+  };
+
+  // The chooser is a separate system window: the address may change while it is open, so the
+  // handler stores only the chosen folder and the destination is derived from the current address.
+  const chooseCloneFolder = (): void => {
+    chooser.choose(translate("nativeDialog.selectFolder"), cloneParent ?? "", (parent) => {
+      setCloneParent(parent);
+      setDestinationFollowsUrl(true);
+      setError(null);
+    });
+  };
+
+  const changeRepositoryUrl = (value: string): void => {
+    setRepositoryUrl(value);
     setError(null);
-    void pickWithNativeDialog({
-      mode: "open-directory",
-      title: t("gitClientWindow.addRepository.chooseLocal"),
-      ...(localPath.trim().length > 0 ? { defaultPath: localPath.trim() } : {}),
-    })
-      .then((outcome): void => {
-        if (outcome.kind === "picked") setLocalPath(outcome.paths[0] ?? "");
-        else if (outcome.kind === "busy") setError(t("gitClientWindow.addRepository.pickerBusy"));
-        else if (outcome.kind === "unsupported") {
-          setError(t("gitClientWindow.addRepository.pickerUnsupported"));
-        } else if (outcome.kind === "error") setError(outcome.message);
-      })
-      .finally(() => setPickingFolder(false));
-  }, [localPath, nativeDialogSupported, pickingFolder, t]);
+  };
+
+  const changeDestinationPath = (value: string): void => {
+    setDestinationPath(value);
+    setDestinationFollowsUrl(false);
+    setError(null);
+  };
+
+  const chooserUnavailable = busy || chooser.picking || !chooser.supported;
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
@@ -298,49 +569,48 @@ export function AddRepositoryDialog({
             <button
               type="button"
               aria-pressed={mode === "clone"}
-              style={{ ...MODE_TAB_STYLE, ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}) }}
-              onClick={() => setMode("clone")}
+              disabled={busy}
+              style={{
+                ...MODE_TAB_STYLE,
+                ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}),
+                ...disabledStyle(busy),
+              }}
+              onClick={() => {
+                setMode("clone");
+                setError(null);
+              }}
             >
               {t("gitClientWindow.addRepository.clone")}
             </button>
             <button
               type="button"
               aria-pressed={mode === "open"}
-              style={{ ...MODE_TAB_STYLE, ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}) }}
-              onClick={() => setMode("open")}
+              disabled={busy}
+              style={{
+                ...MODE_TAB_STYLE,
+                ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}),
+                ...disabledStyle(busy),
+              }}
+              onClick={() => {
+                setMode("open");
+                setError(null);
+              }}
             >
               {t("gitClientWindow.addRepository.openLocal")}
             </button>
           </fieldset>
 
           {mode === "clone" ? (
-            <>
-              <label style={FIELD_LABEL_STYLE}>
-                {t("gitClientWindow.addRepository.repositoryUrl")}
-                {/* No text-node space intended: FIELD_LABEL_STYLE stacks label and input via a
-                  CSS column layout, not inline text flow. */}
-                <input
-                  ref={firstFieldRef}
-                  style={INPUT_STYLE}
-                  value={repositoryUrl}
-                  onChange={(event) => setRepositoryUrl(event.target.value)}
-                  aria-label={t("gitClientWindow.addRepository.repositoryUrl")}
-                  placeholder="https://github.com/org/repo.git"
-                />
-              </label>
-              <label style={FIELD_LABEL_STYLE}>
-                {t("gitClientWindow.addRepository.cloneDestination")}
-                {/* No text-node space intended: FIELD_LABEL_STYLE stacks label and input via a
-                  CSS column layout, not inline text flow. */}
-                <input
-                  style={INPUT_STYLE}
-                  value={destinationPath}
-                  onChange={(event) => setDestinationPath(event.target.value)}
-                  aria-label={t("gitClientWindow.addRepository.cloneDestination")}
-                  placeholder={examplePath("repo")}
-                />
-              </label>
-            </>
+            <CloneFields
+              repositoryUrl={repositoryUrl}
+              destinationPath={shownDestination}
+              onRepositoryUrl={changeRepositoryUrl}
+              onDestinationPath={changeDestinationPath}
+              onChooseFolder={chooseCloneFolder}
+              chooserUnavailable={chooserUnavailable}
+              firstFieldRef={firstFieldRef}
+              t={t}
+            />
           ) : (
             <label style={FIELD_LABEL_STYLE}>
               {t("gitClientWindow.addRepository.localPath")}
@@ -349,20 +619,18 @@ export function AddRepositoryDialog({
                   ref={firstFieldRef}
                   style={{ ...INPUT_STYLE, flex: 1 }}
                   value={localPath}
-                  onChange={(event) => setLocalPath(event.target.value)}
+                  onChange={(event) => {
+                    setLocalPath(event.target.value);
+                    setError(null);
+                  }}
                   aria-label={t("gitClientWindow.addRepository.localPath")}
                   placeholder={examplePath("existing-repo")}
                 />
-                <button
-                  type="button"
-                  style={{ ...SECONDARY_BTN, padding: "0 var(--space-3)" }}
-                  onClick={chooseLocalRepository}
-                  disabled={!nativeDialogSupported || pickingFolder}
-                  aria-label={t("gitClientWindow.addRepository.chooseLocal")}
-                  title={t("gitClientWindow.addRepository.chooseLocal")}
-                >
-                  <FolderIcon size={16} />
-                </button>
+                <FolderButton
+                  label={t("gitClientWindow.addRepository.chooseLocal")}
+                  unavailable={chooserUnavailable}
+                  onChoose={chooseLocalRepository}
+                />
               </span>
             </label>
           )}

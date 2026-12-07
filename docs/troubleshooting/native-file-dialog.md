@@ -64,7 +64,8 @@ interaction and always works, but reading protected locations (Desktop, Document
 network volumes) afterwards requires the terminal/process that launched Keiko to hold the
 corresponding Files-and-Folders permission. This is a platform permission limitation, not a
 picker failure. Separately, Keiko's own deny-list intentionally refuses credential locations
-(`~/.ssh`, `~/.aws`, …) with `NATIVE_DIALOG_INVALID_SELECTION` at selection time.
+(`~/.ssh`, `~/.aws`, …) with `NATIVE_DIALOG_SELECTION_DENIED` at selection time. The Add
+repository dialog then reads "Keiko may not use this folder."
 
 **Diagnostic Steps**
 

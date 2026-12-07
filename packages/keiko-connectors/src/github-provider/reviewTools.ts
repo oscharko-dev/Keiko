@@ -233,6 +233,8 @@ export const GITHUB_REVIEW_WORKFLOW = [
 const READ_MESSAGES: Readonly<Record<string, string>> = {
   "confirmation-required": "Confirm the exact review in Keiko before publication.",
   "confirmation-declined": "The review was declined. Keiko did not publish it.",
+  "confirmation-declined-earlier":
+    "Not shown: the person declined this same publication earlier in this turn. Keiko did not publish it; they can ask for it in a new message.",
   "confirmation-unavailable":
     "Keiko cannot show a confirmation in this session. Open the review again.",
   "confirmation-conflict":

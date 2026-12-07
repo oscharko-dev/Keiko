@@ -216,6 +216,45 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A commit message keeps its own line breaks and wraps inside the card, at any width (#4615). */
+.cmpGitMessage {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The files a Git change takes, labelled like the facts above them (#4615). */
+.cmpGitFiles {
+  margin-block-start: 4px;
+  /* A fieldset never shrinks below its content; a long unbroken path must wrap, not overflow. */
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body-sm);
+}
+.cmpGitFiles > legend {
+  padding: 0;
+  color: var(--text-secondary);
+}
+/* A long list scrolls inside its own bound, so the commit message, branch and buttons stay in view. */
+.cmpGitFiles > section {
+  max-block-size: 12em;
+  overflow: auto;
+  margin-block-start: 2px;
+}
+.cmpGitFiles ul {
+  margin: 0;
+  padding-inline-start: 1.25em;
+}
+.cmpGitChange {
+  margin-inline-start: 0.5em;
+  color: var(--text-secondary);
+}
+.cmpGitDeleted > code {
+  text-decoration: line-through;
+}
+.cmpGitFiles > p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+}
 .cmpDraftList {
   margin: 0;
   padding-inline-start: 16px;

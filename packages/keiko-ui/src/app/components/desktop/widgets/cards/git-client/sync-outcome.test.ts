@@ -98,6 +98,15 @@ describe("pushOutcomePresentation", () => {
     expect(view.message).not.toContain("retry");
   });
 
+  it("points a refused GitHub push to the Knowledge Pods connection settings", () => {
+    const view = pushOutcomePresentation(
+      "Push",
+      outcome("failed", { publishRejectionReason: "github-connection-required" }),
+      t,
+    );
+    expect(view.message).toBe("Push: failed — a GitHub connection in Knowledge Pods is required");
+  });
+
   it("degrades an unknown rejection reason to the generic sentence instead of printing it", () => {
     const view = pushOutcomePresentation(
       "Push",

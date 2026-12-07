@@ -192,7 +192,12 @@ describe("CodingWorkbenchRepositorySelector folders that share a name", () => {
     await user.click(repository);
 
     const names = screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"));
-    expect(names).toEqual(["app, /work/app", "app, /home/me/app"]);
+    expect(names).toEqual([
+      "app, /work/app",
+      "app, /home/me/app",
+      "Clone repository…",
+      "Open folder…",
+    ]);
     expect(new Set(names).size).toBe(names.length);
 
     await user.click(screen.getByRole("option", { name: "app, /home/me/app" }));

@@ -9,7 +9,10 @@ import type {
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
+import { recordEverydayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
+  createGitHubChatProvider,
   createGitHubReadProvider,
   createGitHubRepositoryScope,
   type GitHubEverydayWriteInput,
@@ -19,6 +22,11 @@ import {
 import { AtlassianActionApprovalRegistry } from "../atlassian/actionApprovals.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 import { buildUiStoreOverDatabase, runMigrations } from "../store/index.js";
 import { rewindSchemaFixture } from "../store/legacySchemaTestFixture.js";
 import * as githubAuthority from "./chatAuthority.js";
@@ -97,6 +105,7 @@ interface ApprovalFixture {
   readonly signal: AbortSignal;
   readonly write: Mock<WritePort>;
   readonly request: Mock<ReadPort>;
+  readonly events: readonly ServerLogEvent[];
 }
 
 function admitTurn(store: Store, content: string): ChatReviewOptions["message"] {
@@ -174,11 +183,17 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
   const request = vi.fn<ReadPort>((_connection, query) =>
     Promise.resolve(native(query.kind === "rest" && query.path.endsWith("/reviews") ? [] : PULL)),
   );
+  const events: ServerLogEvent[] = [];
+  const activityLog = {
+    write: (event: ServerLogEvent): void => {
+      events.push(event);
+    },
+  };
   const options: ChatReviewOptions = {
     deps: {
       store,
       atlassianActionApprovalRegistry: registry,
-      githubConnections: { request, write },
+      githubConnections: { request, write, activityLog },
     } as unknown as UiHandlerDeps,
     message,
     effectiveMode: mode,
@@ -202,6 +217,7 @@ function fixture(mode: Mode, content: string, consent?: GitHubWaitForConsent): A
     subject,
     authority,
     signal,
+    events,
   };
 }
 
@@ -294,6 +310,84 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
     }
   },
 );
+
+function declineEveryCard(f: () => ApprovalFixture): Mock<GitHubWaitForConsent> {
+  return vi.fn<GitHubWaitForConsent>((view) => {
+    const { registry, subject, authority } = f();
+    registry.rejectChatWriteApproval(view.approvalId, subject, authority, view);
+    return Promise.resolve();
+  });
+}
+
+function refusedChange(operation: string, reason: string): object {
+  return { isError: true, data: { operation, outcome: "refused", reason } };
+}
+
+/** A change with its own arguments digest, so two inputs are one change only when equal. */
+function change(
+  operation: GitHubEverydayWriteInput["operation"],
+  args: GitHubEverydayWriteInput["arguments"],
+): GitHubEverydayWriteInput {
+  const argumentsDigest = sha256Hex(canonicalise({ operation, ...args }));
+  return { ...ordinaryInput(), operation, arguments: args, argumentsDigest };
+}
+
+function issueClose(number: number, title?: string): GitHubEverydayWriteInput {
+  return change("github.update-issue", {
+    number,
+    state: "closed",
+    ...(title === undefined ? {} : { title }),
+  });
+}
+
+it("does not ask again for a review publication the person declined in this turn", async () => {
+  const consent = declineEveryCard(() => f);
+  const f = fixture("autonomous-delivery", APPROVAL_TEXT, consent);
+  const draft = stage(f.session);
+  const declined = { outcome: "refused", reason: "confirmation-declined" };
+  const earlier = { outcome: "refused", reason: "confirmation-declined-earlier" };
+  await expect(f.session.submit(draft.id, draft.digest, "COMMENT", DIGEST)).resolves.toMatchObject(
+    declined,
+  );
+  const retry = f.reviews.forInvocation("retry-invocation", f.signal, () => true);
+  await expect(retry.submit(draft.id, draft.digest, "COMMENT", DIGEST)).resolves.toMatchObject(
+    earlier,
+  );
+  expect(consent).toHaveBeenCalledOnce();
+  // Another verdict on the same draft is another change, with its own card.
+  const approve = "d".repeat(64);
+  await expect(retry.submit(draft.id, draft.digest, "APPROVE", approve)).resolves.toMatchObject(
+    declined,
+  );
+  expect(consent).toHaveBeenCalledTimes(2);
+  const reply = {
+    access: {
+      binding: POD.binding,
+      read: f.request,
+      pull: { repository: REPO, number: 7 },
+      args: {},
+    },
+    comment: 42,
+    body: BODY,
+  } as unknown as Parameters<typeof retry.reply>[0];
+  // A reply on the same pull request is another change: the decline does not answer for it.
+  const notAsked = { outcome: "refused", reason: "confirmation-required" };
+  await expect(retry.reply(reply, DIGEST)).resolves.toMatchObject(notAsked);
+  expect(consent).toHaveBeenCalledTimes(2);
+  expect(f.write).not.toHaveBeenCalled();
+  const refusals = f.events
+    .filter((event) => event.op === "github.review.workflow")
+    .map((event) =>
+      expectActivityLogProof("github.review.workflow.body-free", formatActivityLogProofLine(event)),
+    )
+    .filter((line) => line.outcome === "refused");
+  expect(refusals).toEqual([
+    expect.objectContaining({ phase: "confirm", count: 0, ...declined }),
+    expect.objectContaining({ phase: "confirm", count: 0, ...earlier }),
+    expect.objectContaining({ phase: "confirm", count: 0, ...declined }),
+    expect.objectContaining({ phase: "reply", count: 0, ...notAsked }),
+  ]);
+});
 
 it("records that a GitHub confirmation revoked while pending never claimed publication", async () => {
   const f = fixture("autonomous-delivery", "Publish as a comment", (approval) => {
@@ -652,6 +746,110 @@ it.each<[string, GitHubEverydayWriteInput["arguments"]]>([
     expect(f.write).not.toHaveBeenCalled();
   },
 );
+
+it.each(["governed-assist", "autonomous-delivery"] as const)(
+  "does not ask again in %s for the same change the person declined in this turn",
+  async (mode) => {
+    const consent = declineEveryCard(() => f);
+    const f = fixture(mode, "Close issues #7 and #8", consent);
+    const write = f.reviews.write;
+    if (write === undefined) throw new Error("Missing GitHub change session");
+    const declined = refusedChange("github.update-issue", "confirmation-declined");
+    const first = await write(issueClose(7, "Declined"), "first", f.signal, () => true);
+    expect(first).toMatchObject(declined);
+    expect(first.data.message).toContain("Do not ask for it again in this turn");
+    const again = await write(issueClose(7, "Declined"), "retry", f.signal, () => true);
+    expect(again).toMatchObject(
+      refusedChange("github.update-issue", "confirmation-declined-earlier"),
+    );
+    expect(again.data.message).toContain("declined this same change earlier in this turn");
+    expect(consent).toHaveBeenCalledOnce();
+    await expect(
+      write(issueClose(7), "other-details", f.signal, () => true),
+    ).resolves.toMatchObject(declined);
+    expect(consent).toHaveBeenCalledTimes(2);
+    await expect(
+      write(issueClose(8, "Declined"), "other-issue", f.signal, () => true),
+    ).resolves.toMatchObject(declined);
+    expect(consent).toHaveBeenCalledTimes(3);
+    expect(f.write).not.toHaveBeenCalled();
+  },
+);
+
+it("asks again for every change whose details differ from the declined one", async () => {
+  const consent = declineEveryCard(() => f);
+  const f = fixture(
+    "governed-assist",
+    'Comment on issue #7, rename and close issue #7 and create issues titled "A" and "B"',
+    consent,
+  );
+  const write = f.reviews.write;
+  if (write === undefined) throw new Error("Missing GitHub change session");
+  const refusal = async (input: GitHubEverydayWriteInput, id: string): Promise<unknown> =>
+    (await write(input, id, f.signal, () => true)).data.reason;
+  const comment = (body: string): GitHubEverydayWriteInput =>
+    change("github.comment-issue", { number: 7, body });
+  const created = (title: string): GitHubEverydayWriteInput =>
+    change("github.create-issue", { title });
+  const renamed = change("github.update-issue", { number: 7, title: "Renamed" });
+  await expect(refusal(comment("first"), "comment-first")).resolves.toBe("confirmation-declined");
+  await expect(refusal(comment("second"), "comment-second")).resolves.toBe("confirmation-declined");
+  await expect(refusal(renamed, "rename")).resolves.toBe("confirmation-declined");
+  await expect(refusal(issueClose(7), "close")).resolves.toBe("confirmation-declined");
+  await expect(refusal(created("A"), "create-a")).resolves.toBe("confirmation-declined");
+  await expect(refusal(created("B"), "create-b")).resolves.toBe("confirmation-declined");
+  await expect(refusal(created("A"), "create-a-again")).resolves.toBe(
+    "confirmation-declined-earlier",
+  );
+  expect(consent).toHaveBeenCalledTimes(6);
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("records a change refused for an earlier decline under its own closed reason", async () => {
+  const consent = declineEveryCard(() => f);
+  const f = fixture("governed-assist", "Close issue #7", consent);
+  const write = f.reviews.write;
+  if (write === undefined) throw new Error("Missing GitHub change session");
+  const lines: ServerLogEvent[] = [];
+  const provider = createGitHubChatProvider(
+    createGitHubReadProvider<ManagedMcpInvocationContext>({
+      binding: () => POD.binding,
+      request: vi.fn(),
+      activity: {
+        recordRead: vi.fn(),
+        recordWrite: (id, operation, outcome, reason): void => {
+          const log = { write: (event: ServerLogEvent): number => lines.push(event) };
+          recordEverydayGitHubWrite(log, id, operation, outcome, reason);
+        },
+      },
+      maxTextBytes: () => 2048,
+      everydayWrite: (input, context) =>
+        write(input, context.invocationId, context.signal, context.beforeEffect),
+    }),
+  );
+  const tool = provider.tools().find((item) => item.name === "github.write");
+  if (!tool) throw new Error("Missing GitHub write tool");
+  const close = { operation: "github.update-issue", number: 7, state: "closed" };
+  const invocation = (invocationId: string): ManagedMcpInvocationContext => ({
+    correlationId: "fixture-decline",
+    invocationId,
+    beforeEffect: () => true,
+    signal: f.signal,
+  });
+  await tool.execute(close, invocation("first"));
+  await tool.execute(close, invocation("again"));
+  expect(consent).toHaveBeenCalledOnce();
+  // The dispatcher's digest tells the same change from one with other details.
+  await tool.execute({ ...close, title: "Renamed" }, invocation("other-details"));
+  expect(consent).toHaveBeenCalledTimes(2);
+  const declined = { level: "info", outcome: "refused", reason: "confirmation-declined" };
+  expect(lines.map((event) => JSON.parse(formatActivityLogProofLine(event)) as object)).toEqual([
+    expect.objectContaining(declined),
+    expect.objectContaining({ ...declined, reason: "confirmation-declined-earlier" }),
+    expect.objectContaining(declined),
+  ]);
+  for (const event of lines) expect(event).toMatchObject({ correlationId: "fixture-decline" });
+});
 
 it("refuses a Full access GitHub write on the transport path during a read-only turn", async () => {
   const consent = vi.fn<GitHubWaitForConsent>();

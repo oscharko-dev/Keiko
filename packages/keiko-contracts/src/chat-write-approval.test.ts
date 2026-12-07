@@ -5,6 +5,8 @@ import {
   validateChatToolWriteApprovalDecision,
   validateChatToolWriteApprovalView,
   type ChatToolWriteApprovalView,
+  CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS,
+  CHAT_GIT_MARK_MAX_CHARS,
 } from "./chat-tool-authority.js";
 
 function approval(): ChatToolWriteApprovalView {
@@ -309,5 +311,253 @@ describe("the projects a write approval names (F09)", () => {
     ["not a list", "KEI"],
   ])("refuses %s", (_label, projects) => {
     expect(validateChatToolWriteApprovalView({ ...draft, projects }).ok).toBe(false);
+  });
+});
+
+function gitWriteApproval(gitWrite: Record<string, unknown>): Record<string, unknown> {
+  return {
+    kind: "mcp-chat-write",
+    approvalId: "approval-git",
+    chatId: "chat-1",
+    configurationDigest: "c".repeat(64),
+    invocationId: "action-git",
+    operation: gitWrite.operation,
+    actionDigest: "a".repeat(64),
+    requestedAt: 1700000000000,
+    expiresAt: 1700000600000,
+    state: "pending",
+    gitWrite: { paths: [], pathCount: 0, effectDigest: "d".repeat(64), ...gitWrite },
+  };
+}
+
+describe("repository-bound Chat Git write approval", () => {
+  it.each([
+    { operation: "git.stage", paths: ["docs/plan.md"], pathCount: 1 },
+    {
+      operation: "git.commit",
+      paths: ["docs/plan.md"],
+      pathCount: 3,
+      changeKinds: ["deleted"],
+      deletedCount: 2,
+      branch: "topic/plan",
+      message: "Move the start\n\nWhy.",
+    },
+    { operation: "git.branch-create", branch: "feature/april", revision: "b".repeat(40) },
+    { operation: "git.branch-switch", branch: "main" },
+    { operation: "git.fetch", remote: "origin" },
+    { operation: "git.pull", branch: "topic/plan", remote: "upstream" },
+    {
+      operation: "git.push",
+      branch: "topic/plan",
+      remote: "origin",
+      destination: "git.example.invalid/project.git",
+      revision: "b".repeat(64),
+    },
+    {
+      operation: "git.push",
+      branch: "topic/plan",
+      remote: "origin",
+      destination: "github.com/fixture/project.git",
+      revision: "b".repeat(40),
+    },
+    { operation: "git.init", branch: "main" },
+    {
+      operation: "git.commit",
+      paths: ["docs/a\uFFFDb.md"],
+      pathCount: 1,
+      changeKinds: ["added"],
+      deletedCount: 0,
+      branch: "topic/plan",
+      message: "Plan\tz.\u00A0B. 会議\u3000Juni\n\nWhy.",
+    },
+  ])("accepts the exact preview of $operation", (gitWrite) => {
+    const value = gitWriteApproval(gitWrite);
+    expect(validateChatToolWriteApprovalView(value)).toEqual({ ok: true, value });
+  });
+
+  it.each([
+    ["a commit without its message", { operation: "git.commit" }],
+    [
+      "a commit without its change kinds",
+      { operation: "git.commit", message: "m", paths: ["a"], pathCount: 2, deletedCount: 0 },
+    ],
+    [
+      "a commit without its deleted count",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["modified"],
+      },
+    ],
+    [
+      "a change kind for every path but one",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: [],
+        deletedCount: 0,
+      },
+    ],
+    [
+      "an unknown change kind",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["renamed"],
+        deletedCount: 0,
+      },
+    ],
+    [
+      "fewer deletions than the listed ones",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["deleted"],
+        deletedCount: 0,
+      },
+    ],
+    [
+      "more deletions than the unlisted paths allow",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["modified"],
+        deletedCount: 2,
+      },
+    ],
+    [
+      "a fractional deleted count",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a"],
+        pathCount: 2,
+        changeKinds: ["modified"],
+        deletedCount: 0.5,
+      },
+    ],
+    [
+      "change kinds on a stage",
+      { operation: "git.stage", paths: ["a"], pathCount: 1, changeKinds: ["added"] },
+    ],
+    [
+      "an empty commit message",
+      {
+        operation: "git.commit",
+        paths: ["a"],
+        pathCount: 1,
+        changeKinds: ["modified"],
+        deletedCount: 0,
+        message: "  ",
+      },
+    ],
+    [
+      "an oversized commit message",
+      {
+        operation: "git.commit",
+        paths: ["a"],
+        pathCount: 1,
+        changeKinds: ["modified"],
+        deletedCount: 0,
+        message: "x".repeat(CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS * CHAT_GIT_MARK_MAX_CHARS + 1),
+      },
+    ],
+    ["a commit without staged paths", { operation: "git.commit", message: "m" }],
+    [
+      "more commit paths than staged",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["a", "b"],
+        pathCount: 1,
+        changeKinds: ["modified", "modified"],
+        deletedCount: 0,
+      },
+    ],
+    [
+      "an escaping commit path",
+      {
+        operation: "git.commit",
+        message: "m",
+        paths: ["../a"],
+        pathCount: 1,
+        changeKinds: ["modified"],
+        deletedCount: 0,
+      },
+    ],
+    ["a stage without paths", { operation: "git.stage" }],
+    [
+      "a message on a push",
+      { operation: "git.push", destination: "example.invalid/r.git", message: "m" },
+    ],
+    [
+      "a push that does not name its destination",
+      { operation: "git.push", branch: "topic/plan", remote: "origin", revision: "b".repeat(40) },
+    ],
+    ["an option as branch", { operation: "git.branch-switch", branch: "-f" }],
+    ["a full ref as branch", { operation: "git.branch-switch", branch: "refs/heads/main" }],
+    ["HEAD as branch", { operation: "git.branch-create", branch: "HEAD" }],
+    ["a URL as remote", { operation: "git.fetch", remote: "https://example.invalid/r.git" }],
+    ["a path as remote", { operation: "git.fetch", remote: "../other" }],
+    [
+      "a short revision",
+      { operation: "git.push", destination: "example.invalid/r.git", revision: "abc123" },
+    ],
+    ["a destination on a fetch", { operation: "git.fetch", destination: "example.invalid/r.git" }],
+    ["an empty destination", { operation: "git.push", destination: "" }],
+    ["a destination with a line break", { operation: "git.push", destination: "a\nb" }],
+    [
+      "a destination with a bidirectional override",
+      { operation: "git.push", destination: "github.com/\u202Etig.r" },
+    ],
+    [
+      "a destination with a zero-width space",
+      { operation: "git.push", destination: "git\u200Bhub.com" },
+    ],
+    ["a destination with a line separator", { operation: "git.push", destination: "a\u2028b" }],
+    ["a destination with a lone surrogate", { operation: "git.push", destination: "a\uD800" }],
+    ["an oversized destination", { operation: "git.push", destination: "x".repeat(513) }],
+    [
+      "a destination with a space that imitates another",
+      { operation: "git.push", destination: "github.com\u00A0/r.git" },
+    ],
+    [
+      "a commit path with a bidirectional override",
+      { operation: "git.commit", message: "m", paths: ["a\u202Eb.md"], pathCount: 1 },
+    ],
+    [
+      "a staged path with a space that imitates another",
+      { operation: "git.stage", paths: ["a\u2007b.md"], pathCount: 1 },
+    ],
+    [
+      "a commit message with a bidirectional override",
+      { operation: "git.commit", message: "Fix \u202Etxt.exe", paths: ["a"], pathCount: 1 },
+    ],
+    [
+      "a commit message with a zero-width space",
+      { operation: "git.commit", message: "Fix\u200B", paths: ["a"], pathCount: 1 },
+    ],
+    [
+      "a commit message with a carriage return",
+      { operation: "git.commit", message: "Fix\rDone", paths: ["a"], pathCount: 1 },
+    ],
+    ["an unknown key", { operation: "git.init", force: true }],
+  ])("refuses %s", (_label, gitWrite) => {
+    expect(validateChatToolWriteApprovalView(gitWriteApproval(gitWrite)).ok).toBe(false);
+  });
+
+  it("refuses a preview whose operation differs from the approval", () => {
+    const value = { ...gitWriteApproval({ operation: "git.fetch" }), operation: "git.pull" };
+    expect(validateChatToolWriteApprovalView(value).ok).toBe(false);
   });
 });

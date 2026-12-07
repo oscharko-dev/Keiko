@@ -16,11 +16,13 @@ import {
   buildPrCreateArgv,
   buildPrMarkReadyGraphqlArgv,
   buildPrUpdateArgv,
-  classifyGitPullRequestRejection,
-  evaluateGitPullRequestEffectivePolicy,
   GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS,
   gitPrArgvIsGoverned,
   GitPrArgvError,
+} from "../../../tests/support/github-cli-regression/pr/_support.js";
+import {
+  classifyGitPullRequestRejection,
+  evaluateGitPullRequestEffectivePolicy,
   gitPullRequestRejectionFor,
   isGithubNodeId,
   runGitPullRequest,

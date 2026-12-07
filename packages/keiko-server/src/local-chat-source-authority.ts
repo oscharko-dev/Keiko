@@ -13,6 +13,7 @@ import type {
   CodingWorkbenchRuntimeDelegationUsage,
   EditorAgentGovernedAuthorityReference,
 } from "@oscharko-dev/keiko-contracts";
+import type { ConnectedRepositoryChatToolAuthoritySubject } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { Chat } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { UiHandlerDeps } from "./deps.js";
 import type { AcceptedJiraChatTurn } from "./atlassian/jiraChatAuthority.js";
@@ -26,6 +27,7 @@ import { chatToolTurnBudget } from "./chat-tool-turn-budget.js";
 export type LocalChatSourceSubject =
   | KnowledgeChatToolAuthoritySubject
   | ConnectedFolderChatToolAuthoritySubject
+  | ConnectedRepositoryChatToolAuthoritySubject
   | GitHubChatToolAuthoritySubject;
 export type LocalChatSourceScope = "knowledge.read" | "folder.read" | "source-control.read";
 
@@ -165,7 +167,9 @@ function isSourceEnvelope<
 function sourceScopes<Subject extends LocalChatSourceSubject, Scope extends LocalChatSourceScope>(
   source: LocalChatSource<Subject, Scope>,
 ): LocalChatSourceEnvelope<Subject, Scope>["connectorScopes"] {
-  return source.kind === "github-pod" ? [source.scope, "source-control.write"] : [source.scope];
+  return source.kind === "github-pod" || source.kind === "connected-repository"
+    ? [source.scope, "source-control.write"]
+    : [source.scope];
 }
 
 function prepare<Subject extends LocalChatSourceSubject, Scope extends LocalChatSourceScope>(

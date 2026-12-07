@@ -233,6 +233,7 @@ async function readBoundPull(f: Fixture, generation: number): Promise<void> {
     authority: "synthetic-authority",
     authorityExpiresAt: expiry,
     deadlineAt: expiry,
+    actionId: "github-support-proof-action",
     invocationId: "github-support-proof-read",
     signal: new AbortController().signal,
     beforeEffect: () => true,

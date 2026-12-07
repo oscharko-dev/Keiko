@@ -15,6 +15,7 @@ import { projectWithWorkspaceAvailability } from "./workspace-root-membership.js
 import {
   classifyGitRemoteFailure,
   defaultGitNetworkProcessRunner,
+  classifyWorkspaceRemoteHost,
   isSafeGitPositional,
   type GitProcessResult,
   type GitProcessRunner,
@@ -122,6 +123,33 @@ function forbidden(message: string): RouteResult {
   return { status: 403, body: errorBody("DENIED", message) };
 }
 
+// Each refusal of a clone request has its own code, so the person reads what to change (#4616)
+// instead of one shared "invalid request" for a bad address, a taken folder and a refused folder.
+type CloneRefusalCode =
+  | "REPOSITORY_URL_INVALID"
+  | "REPOSITORY_HOST_UNVERIFIED"
+  | "DESTINATION_EXISTS"
+  | "DESTINATION_INVALID"
+  | "DESTINATION_DENIED";
+
+const CLONE_REFUSAL_STATUS: Readonly<Record<CloneRefusalCode, number>> = {
+  REPOSITORY_URL_INVALID: 400,
+  REPOSITORY_HOST_UNVERIFIED: 403,
+  DESTINATION_EXISTS: 409,
+  DESTINATION_INVALID: 400,
+  DESTINATION_DENIED: 403,
+};
+
+function refusedClone(
+  code: CloneRefusalCode,
+  message: string,
+  correlationId?: string,
+): RouteResult {
+  return { status: CLONE_REFUSAL_STATUS[code], body: errorBody(code, message, correlationId) };
+}
+
+const UNVERIFIED_HOST_MESSAGE = "The repository host could not be verified. Use a resolvable host.";
+
 function redactedErrorMessage(message: string, deps: UiHandlerDeps): string {
   const redacted = deps.redactor(message);
   return typeof redacted === "string" ? redacted : "Request failed.";
@@ -218,13 +246,28 @@ function classifyRepositoryHost(hostname: string): RepositoryHostClass | undefin
   return undefined;
 }
 
+/**
+ * No password ever; the only user name is `git` on an ssh address, the login the `git@host:path`
+ * form names too (Bitbucket Data Center hands out `ssh://git@host:7999/team/repo.git`).
+ */
+function repositoryUserInfoAllowed(url: URL): boolean {
+  if (url.password !== "") return false;
+  return url.username === "" || (url.protocol === "ssh:" && url.username === "git");
+}
+
 function repositoryHost(input: string): string | undefined {
   if (containsControlCharacter(input)) return undefined;
-  const scpLike = /^git@([^:\s]+):[^\s]+$/u.exec(input);
+  // The host Keiko checks must be the host Git and ssh contact. ssh connects to what follows the
+  // last "@" of the authority, which `new URL` ends at "?" or "#" (`ssh://a@public#@127.0.0.1/r`),
+  // and Git ends an scp host at the "]" after the first "@[" anywhere in the address
+  // (`git@public:a@[127.0.0.1]:r`). keiko-git reads both forms as Git does; any address it cannot
+  // read as one host is refused.
+  if (classifyWorkspaceRemoteHost(input).kind !== "host") return undefined;
+  const scpLike = /^git@([^:@\s]+):[^\s]+$/u.exec(input);
   if (scpLike !== null) return scpLike[1];
   try {
     const url = new URL(input);
-    if (url.username !== "" || url.password !== "") return undefined;
+    if (!repositoryUserInfoAllowed(url)) return undefined;
     if (url.protocol !== "https:" && url.protocol !== "ssh:") return undefined;
     return url.hostname;
   } catch {
@@ -232,14 +275,19 @@ function repositoryHost(input: string): string | undefined {
   }
 }
 
-function repositoryUrlAllowed(input: string): boolean {
+/** An HTTPS, SSH or scp address without embedded secrets, whatever class its host is. */
+function repositoryUrlWellFormed(input: string): boolean {
   // Reject option-like URLs (leading `-`) before anything else: a value git could re-read as an
   // option (e.g. `--upload-pack=<cmd>`) must never reach the clone argv, independent of the `--`
   // separator. Well-formed https/ssh/scp URLs never begin with `-`, so this rejects only abuse.
   if (!isSafeGitPositional(input)) return false;
   const host = repositoryHost(input);
-  if (typeof host !== "string" || host.length === 0) return false;
-  const hostClass = classifyRepositoryHost(host);
+  return typeof host === "string" && host.length > 0;
+}
+
+function repositoryUrlAllowed(input: string): boolean {
+  if (!repositoryUrlWellFormed(input)) return false;
+  const hostClass = classifyRepositoryHost(repositoryHost(input) ?? "");
   return hostClass === undefined || hostClass === "public";
 }
 
@@ -294,26 +342,34 @@ async function assertDestination(
   candidate: string,
   correlationId: string | undefined,
 ): Promise<RouteResult | string> {
-  if (!isAbsolute(candidate)) return invalid("Destination path must be absolute.");
+  if (!isAbsolute(candidate))
+    return refusedClone("DESTINATION_INVALID", "Destination path must be absolute.");
   const normalized = normalize(candidate);
   if (await pathDeniedAsyncRecorded(normalized, correlationId)) {
-    return forbidden("The destination path is excluded from Keiko's safe repository surface.");
+    return refusedClone(
+      "DESTINATION_DENIED",
+      "The destination path is excluded from Keiko's safe repository surface.",
+    );
   }
   try {
     await stat(normalized);
-    return invalid("Destination path already exists.");
+    return refusedClone("DESTINATION_EXISTS", "Destination path already exists.");
   } catch {
     // Expected: git clone creates the final directory.
   }
   const parent = dirname(normalized);
   if (await pathDeniedAsyncRecorded(parent, correlationId)) {
-    return forbidden("The destination parent is excluded from Keiko's safe repository surface.");
+    return refusedClone(
+      "DESTINATION_DENIED",
+      "The destination parent is excluded from Keiko's safe repository surface.",
+    );
   }
   try {
     const info = await stat(parent);
-    if (!info.isDirectory()) return invalid("Destination parent must be a directory.");
+    if (!info.isDirectory())
+      return refusedClone("DESTINATION_INVALID", "Destination parent must be a directory.");
   } catch {
-    return invalid("Destination parent must exist.");
+    return refusedClone("DESTINATION_INVALID", "Destination parent must exist.");
   }
   return normalized;
 }
@@ -470,14 +526,11 @@ function bodyValidationErrorResponse(error: unknown): RouteResult | undefined {
 
 function handleCloneError(ctx: RouteContext, deps: UiHandlerDeps, error: unknown): RouteResult {
   if (error instanceof RepositoryDnsError) {
-    return {
-      status: 403,
-      body: errorBody(
-        "DENIED",
-        "The repository host could not be verified. Use a resolvable host.",
-        reportCloneFailure(ctx, deps, error),
-      ),
-    };
+    return refusedClone(
+      "REPOSITORY_HOST_UNVERIFIED",
+      UNVERIFIED_HOST_MESSAGE,
+      reportCloneFailure(ctx, deps, error),
+    );
   }
   if (error instanceof BodyTooLargeError) {
     return { status: 413, body: errorBody("PAYLOAD_TOO_LARGE", "Request body is too large.") };
@@ -510,13 +563,16 @@ export function createCloneRepositoryHandler(
       const repositoryUrl = requireString(body, "repositoryUrl");
       const destinationInput = requireString(body, "destinationPath");
       const name = optionalString(body, "name");
-      if (!repositoryUrlAllowed(repositoryUrl)) {
-        return invalid(
+      if (!repositoryUrlWellFormed(repositoryUrl)) {
+        return refusedClone(
+          "REPOSITORY_URL_INVALID",
           "Repository URL must be HTTPS, SSH, or git@host:path without embedded secrets.",
         );
       }
+      // A well-formed address refused for its host (a loopback or private literal, or a name that
+      // resolves to one) is named as such, never as a malformed address.
       if (!(await repositoryDnsAllowed(repositoryUrl, lookup)))
-        return forbidden("The repository host could not be verified. Use a resolvable host.");
+        return refusedClone("REPOSITORY_HOST_UNVERIFIED", UNVERIFIED_HOST_MESSAGE);
       const destination = await assertDestination(destinationInput, ctx.correlationId);
       if (typeof destination !== "string") return destination;
       assertUiDbOutsideProject(deps.uiDbPath, destination);

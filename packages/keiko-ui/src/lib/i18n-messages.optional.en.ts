@@ -954,6 +954,125 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.writeApproval.unavailable": "Action approval is currently unavailable",
   "chat.jira.writeApproval.title": "Review Jira action",
   "chat.jira.writeApproval.pending": "Waiting for your decision",
+  "chat.git.write.confirm": "Confirm Git change",
+  "chat.git.write.git.stage": "Stage changes",
+  "chat.git.write.git.unstage": "Unstage changes",
+  "chat.git.write.git.commit": "Commit staged changes",
+  "chat.git.write.git.branch-create": "Create and switch to a branch",
+  "chat.git.write.git.branch-switch": "Switch branch",
+  "chat.git.write.git.fetch": "Fetch from the remote",
+  "chat.git.write.git.pull": "Pull from the remote",
+  "chat.git.write.git.push": "Push to the remote",
+  "chat.git.write.git.init": "Initialize a Git repository",
+  "chat.git.write.files": "Files ({count})",
+  "chat.git.write.fileList": "Files of this change",
+  "chat.git.write.changeTotals": "{kept} added or changed, {deleted} deleted",
+  "chat.git.write.change.added": "new",
+  "chat.git.write.change.modified": "changed",
+  "chat.git.write.change.deleted": "deleted",
+  "chat.git.write.previewLimit": "Only the first {shown} of {total} files are listed.",
+  "chat.git.write.branch": "Branch",
+  "chat.git.write.remote": "Remote",
+  "chat.git.write.destination": "Destination",
+  "chat.git.write.revision": "Commit",
+  "chat.git.write.message": "Commit message",
+  "chat.git.approval.expiredHint":
+    "The approval expired before anyone decided, so nothing was changed in the repository. Ask again and approve while the card is open.",
+  "chat.git.approval.revokedHint":
+    "The approval was revoked, so nothing was changed in the repository. Ask again if you still want the change, then approve it.",
+  "chat.git.approval.outcomeUnknownHint":
+    "This card cannot show whether the change ran. Its result shows the outcome; if there is none, ask for the Git status.",
+  "chat.git.write.tool": "Git change",
+  "chat.git.read.tool": "Git look-up",
+  "chat.git.details": "View Git result",
+  "chat.git.state.done": "Done",
+  "chat.git.state.notChanged": "Nothing changed",
+  "chat.git.state.notApproved": "Not approved, nothing changed",
+  "chat.git.state.failed": "Could not complete",
+  "chat.git.outcome.files": "Files",
+  "chat.git.outcome.upToDate": "Already up to date.",
+  "chat.git.reason.protectedBranch":
+    "This branch is protected. Create a branch for the change first.",
+  "chat.git.reason.nothingStaged": "Nothing is staged, so there is nothing to commit.",
+  "chat.git.reason.noChangesToStage": "There are no changes to stage.",
+  "chat.git.reason.nothingToUnstage": "There is nothing staged to unstage.",
+  "chat.git.reason.someUnchanged": "Some of these files have no changes to stage.",
+  "chat.git.reason.someNotStaged": "Some of these files are not staged.",
+  "chat.git.reason.pathNotFound": "There is no file or folder with this name.",
+  "chat.git.reason.messagePolicy":
+    "The commit message does not meet this repository's commit rules.",
+  "chat.git.reason.conflictMarkers": "Staged files still contain conflict markers.",
+  "chat.git.reason.branchExists": "A branch with this name already exists.",
+  "chat.git.reason.branchCreatedNotSwitched":
+    "The branch was created, but Keiko could not switch to it.",
+  "chat.git.reason.branchMissing": "There is no branch with this name.",
+  "chat.git.reason.noCommitYet": "The repository has no commit yet.",
+  "chat.git.reason.noBranch": "No branch is checked out.",
+  "chat.git.reason.noRemote":
+    "No remote can be used for this. If the repository has several, name the one to use.",
+  "chat.git.reason.noUpstream": "This branch does not follow a remote branch yet.",
+  "chat.git.reason.nothingToPush": "There is nothing new to push.",
+  "chat.git.reason.uncommittedChanges": "There are uncommitted changes. Commit them first.",
+  "chat.git.reason.pullFirst":
+    "The remote branch has commits this branch does not have yet. Pull them first.",
+  "chat.git.reason.permissionDenied": "The remote does not allow this account to push here.",
+  "chat.git.reason.diverged":
+    "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
+  "chat.git.reason.branchChanged": "The branch changed while Keiko was working. Ask again.",
+  "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
+  "chat.git.reason.operationInProgress":
+    "A merge, cherry-pick or revert is still in progress in this repository.",
+  "chat.git.reason.repositoryNotFound":
+    "The remote has no repository at this address, or the account cannot see it. Check the address.",
+  "chat.git.reason.signIn": "The remote did not accept the sign-in.",
+  "chat.git.reason.githubConnection":
+    "This remote needs a GitHub connection. Connect GitHub in Knowledge Pods.",
+  "chat.git.reason.hostKey": "Keiko does not trust this remote's host key.",
+  "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
+  "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
+  "chat.git.reason.changedSinceReview":
+    "The repository changed after the card was shown. Ask again to see the current state.",
+  "chat.git.reason.alreadyInitialized": "This folder is already a Git repository.",
+  "chat.git.reason.tooMuchChanged": "Too much has changed to show it for review.",
+  "chat.git.reason.unrepresentablePath":
+    "This repository has a file name Keiko cannot show for review.",
+  "chat.git.reason.destinationTooLong": "The push address is too long to show for review.",
+  "chat.git.reason.destinationAmbiguous":
+    "The push address cannot be shown unambiguously for review.",
+  "chat.git.reason.protectedPathsStaged": "Some staged files cannot be shown for review.",
+  "chat.git.reason.unresolvedConflicts": "Some files still have unresolved conflicts.",
+  "chat.git.reason.intentToAdd": "Some files are only marked to be added. Stage them first.",
+  "chat.git.reason.repositoryUnavailable": "The connected folder is not available as a repository.",
+  "chat.git.reason.notAllowed": "This Chat may not make this change right now.",
+  "chat.git.reason.readNotAllowed": "This Chat may not read this repository right now.",
+  "chat.git.reason.baseBranchMissing": "The branch to start from does not exist.",
+  "chat.git.reason.signatureFailed": "Git could not sign the commit. Check the signing setup.",
+  "chat.git.reason.remoteRejected": "The remote refused this change.",
+  "chat.git.reason.gitMissing": "Git is not available on this computer.",
+  "chat.git.reason.unsafeRepository":
+    "Git does not work in this folder because it belongs to another user.",
+  "chat.git.reason.turnStopped": "The answer was stopped before Git made this change.",
+  "chat.git.reason.invalidRequest": "The requested change was incomplete. Nothing was changed.",
+  "chat.git.reason.invalidView": "The requested Git view was incomplete. Nothing was read.",
+  "chat.git.reason.pathDenied": "Keiko may not read this file.",
+  "chat.git.reason.tooLarge":
+    "The result was too large. Ask for a narrower view, such as one file.",
+  "chat.git.reason.policy": "This repository's delivery rules do not allow this change.",
+  "chat.git.reason.newApproval": "This change needs a new approval. Ask again to approve it.",
+  "chat.git.reason.notRun": "Git did not make this change.",
+  "chat.git.reason.answerCutOff": "Git's answer was cut off. Ask for the Git status.",
+  "chat.git.reason.other":
+    "Keiko cannot tell whether Git made this change. Ask for the Git status.",
+  "chat.git.reason.destinationNotAllowed":
+    "Keiko does not push to this address. Remove the login or password from the remote address, or use an address whose host Keiko can check.",
+  "chat.git.reason.readFailed": "The repository could not be read just now.",
+  "chat.processing.gitStatus": "Check Git status",
+  "chat.processing.gitSummary": "Read branch overview",
+  "chat.processing.gitBranches": "List branches",
+  "chat.processing.gitRemotes": "List remotes",
+  "chat.processing.gitHistory": "Read history",
+  "chat.processing.gitDiff": "Compare changes",
+  "chat.processing.gitBlame": "Read line history",
   "chat.jira.writeApproval.approved": "Approved for this action",
   "chat.jira.writeApproval.claimed": "Approval used for this action",
   "chat.jira.writeApproval.rejected": "Action declined",
@@ -3559,7 +3678,47 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Folder selection is not available in this Keiko session.",
   "gitClientWindow.addRepository.cancel": "Cancel",
   "gitClientWindow.addRepository.adding": "Adding…",
-  "gitClientWindow.addRepository.failed": "Could not add repository",
+  "gitClientWindow.addRepository.refusal.repository-url-invalid":
+    "Enter an HTTPS or SSH address such as https://host/org/repo.git or git@host:org/repo.git, without a password in it.",
+  "gitClientWindow.addRepository.refusal.repository-host-unverified":
+    "Keiko could not verify this repository's server: it could not be found, or Keiko does not clone from addresses of this kind. Check the address.",
+  "gitClientWindow.addRepository.refusal.repository-host-key-untrusted":
+    "This computer does not trust the server's SSH key yet. Connect to it once with ssh to confirm the key.",
+  "gitClientWindow.addRepository.refusal.repository-clone-failed":
+    "Git could not clone this repository. Check the address and the destination.",
+  "gitClientWindow.addRepository.refusal.git-unavailable": "Git is not available on this computer.",
+  "gitClientWindow.addRepository.refusal.repository-access-refused":
+    "The repository was not found, or you have no access to it.",
+  "gitClientWindow.addRepository.refusal.repository-unreachable":
+    "The repository's server could not be reached. Try again later.",
+  "gitClientWindow.addRepository.refusal.destination-exists":
+    "A folder with this name already exists there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.destination-invalid":
+    "Enter a full path inside a folder that exists.",
+  "gitClientWindow.addRepository.refusal.destination-denied":
+    "Keiko may not create a folder there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.folder-not-found": "This folder does not exist.",
+  "gitClientWindow.addRepository.refusal.folder-not-a-directory":
+    "This path is a file, not a folder.",
+  "gitClientWindow.addRepository.refusal.folder-invalid": "Enter the full path of a folder.",
+  "gitClientWindow.addRepository.refusal.folder-denied": "Keiko may not use this folder.",
+  "gitClientWindow.addRepository.code.authFailed":
+    "The server did not accept the sign-in for this repository. Check the GitHub connection in Knowledge Pods, or the sign-in for this server.",
+  "gitClientWindow.addRepository.code.timeout":
+    "The clone took too long, so Keiko stopped it. Try again.",
+  "gitClientWindow.addRepository.code.unsafeRepository":
+    "Git refused to work in the destination folder because it belongs to another user. Choose another destination.",
+  "gitClientWindow.addRepository.code.cancelled": "The clone was cancelled before it finished.",
+  "gitClientWindow.addRepository.code.badRequest":
+    "Keiko could not read this request. Check the address and the folder, then try again.",
+  "gitClientWindow.addRepository.code.tooLarge":
+    "The request was too large. Use a shorter address or folder path.",
+  "gitClientWindow.addRepository.code.alreadyAdded": "This repository has already been added.",
+  "gitClientWindow.addRepository.code.identityChanged":
+    "The folder at this path is no longer the repository Keiko added before. Check the path.",
+  "gitClientWindow.addRepository.code.generic": "Keiko could not add this repository. Try again.",
+  "gitClientWindow.addRepository.pickerFailed":
+    "The folder chooser could not be opened. Enter the folder path instead.",
   "gitClientWindow.repository.reconnectFailed": "Repository reconnection failed: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
     "This repository is not currently connected to a workspace. Connect it again to continue.",
@@ -6275,6 +6434,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.fetchFirst": "the remote has newer commits",
   "gitClientWindow.sync.rejection.noUpstream": "no upstream branch is configured",
   "gitClientWindow.sync.rejection.authFailed": "the credentials were rejected",
+  "gitClientWindow.sync.rejection.githubConnectionRequired":
+    "a GitHub connection in Knowledge Pods is required",
   "gitClientWindow.sync.rejection.permissionDenied": "access to the remote was refused",
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
@@ -6406,6 +6567,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.highRiskHint":
     "This merge is policy-gated as high risk. Confirm explicitly before merging; the server still enforces the approval token.",
   "governedDelivery.ui.mergePr": "Merge Pull Request",
+  "governedDelivery.ui.mergeUnconfirmed":
+    "GitHub accepted the merge. Refresh the pull request with Preview to confirm its state.",
+  "governedDelivery.ui.mergeOutcomeUnknown":
+    "Keiko could not confirm whether GitHub merged the pull request. Refresh it with Preview to check its state.",
   "governedDelivery.ui.selectProjectMerge": "Select a project to open a merge.",
   "governedDelivery.ui.draftState": "Draft state",
   "governedDelivery.ui.noChange": "No change",

@@ -91,9 +91,12 @@ export const NATIVE_FILE_DIALOG_ERROR_CODES = [
   "NATIVE_DIALOG_TIMEOUT",
   // The adapter process failed (non-zero exit, malformed/oversized output, spawn failure).
   "NATIVE_DIALOG_FAILED",
-  // The adapter returned paths the BFF refused (wrong count, wrong kind, missing, denied, relative,
-  // or NUL-containing).
+  // The adapter returned paths the BFF refused (wrong count, wrong kind, missing, relative, or
+  // NUL-containing).
   "NATIVE_DIALOG_INVALID_SELECTION",
+  // Every returned path is excluded from Keiko's read surface (a deny-listed or unsafe path). The
+  // path is never echoed; the client says in plain words that Keiko may not use it (#4616).
+  "NATIVE_DIALOG_SELECTION_DENIED",
 ] as const;
 
 export type NativeFileDialogErrorCode = (typeof NATIVE_FILE_DIALOG_ERROR_CODES)[number];

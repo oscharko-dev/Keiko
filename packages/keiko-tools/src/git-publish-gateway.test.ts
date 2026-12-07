@@ -369,6 +369,8 @@ describe("classifyGitPublishRejection", () => {
     ],
     ["fatal: The current branch feat has no upstream branch", "no-upstream"],
     ["fatal: Could not read from remote repository", "remote-unavailable"],
+    ["Host key verification failed.", "untrusted-host-key"],
+    ["remote: Repository not found.", "repository-not-found"],
     ["something entirely unexpected happened", "unknown"],
   ];
   it.each(cases)("classifies %s", (text, reason) => {
@@ -412,6 +414,11 @@ describe("classifyGitPublishRejection", () => {
     expect(gitPublishRejectionToErrorCode("auth-failed")).toBe("provider-rejected");
     expect(gitPublishRejectionToErrorCode("remote-unavailable")).toBe("network-failure");
     expect(gitPublishRejectionFor("remote-unavailable").disposition).toBe("retryable");
+    // A host key to verify and a repository that is not there are for the person to fix, not retries.
+    expect(gitPublishRejectionToErrorCode("untrusted-host-key")).toBe("provider-rejected");
+    expect(gitPublishRejectionFor("untrusted-host-key").disposition).toBe("user-fixable");
+    expect(gitPublishRejectionFor("repository-not-found").disposition).toBe("user-fixable");
+    expect(gitPublishRejectionFor("repository-not-found").actionHint).toBeUndefined();
     expect(gitPublishRejectionFor("non-fast-forward").actionHint).toBe("resolve-conflicts");
     expect(gitPublishRejectionFor("auth-failed").actionHint).toBeUndefined();
   });

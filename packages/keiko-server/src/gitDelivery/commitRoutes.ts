@@ -105,6 +105,7 @@ import {
   readStagedPathsFor,
   readWorktreeSnapshotFor,
   resolveProjectWorkspace,
+  withGitHubBranchProtection,
   type GitDeliveryExecutionSeams,
 } from "./execution.js";
 import { logGitDeliveryApprovalEvent } from "./approvalEvents.js";
@@ -684,7 +685,7 @@ export const createHandleCommitPreview = (
         workspace,
         messageDraft,
         policy,
-        seams,
+        withGitHubBranchProtection(deps, seams, correlationId),
         now,
         correlationId,
         (error) => {

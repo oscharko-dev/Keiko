@@ -441,6 +441,7 @@ export const createHandleGitDeliveryActionSheet = (
       options.branchProtectionReader ??
       createTrustedGitDeliveryBranchProtectionReader(
         gitDeliveryTerminationHandler({ activityLog }, correlationId),
+        { deps, correlationId },
       );
     const resolveProviderState =
       options.providerState ??

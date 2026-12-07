@@ -45,6 +45,10 @@ const SYNC_OUTCOME: Readonly<Record<GitSyncOutcome, OutcomePresentation>> = {
   "not-fast-forward": { labelKey: "gitClientWindow.sync.result.notFastForward", failed: true },
   "authority-denied": { labelKey: "gitClientWindow.sync.result.blockedByPolicy", failed: true },
   "auth-failed": { labelKey: "gitClientWindow.sync.result.authFailed", failed: true },
+  "github-connection-required": {
+    labelKey: "gitClientWindow.sync.rejection.githubConnectionRequired",
+    failed: true,
+  },
   "untrusted-host-key": { labelKey: "gitClientWindow.sync.result.untrustedHostKey", failed: true },
   "remote-unavailable": { labelKey: "gitClientWindow.sync.result.remoteUnavailable", failed: true },
   timeout: { labelKey: "gitClientWindow.sync.result.timeout", failed: true },
@@ -70,6 +74,7 @@ const PUBLISH_REJECTION_LABEL: Readonly<Record<string, MessageKey>> = {
   "fetch-first": "gitClientWindow.sync.rejection.fetchFirst",
   "no-upstream": "gitClientWindow.sync.rejection.noUpstream",
   "auth-failed": "gitClientWindow.sync.rejection.authFailed",
+  "github-connection-required": "gitClientWindow.sync.rejection.githubConnectionRequired",
   "permission-denied": "gitClientWindow.sync.rejection.permissionDenied",
   "protected-ref": "gitClientWindow.sync.rejection.protectedRef",
   "remote-unavailable": "gitClientWindow.sync.rejection.remoteUnavailable",

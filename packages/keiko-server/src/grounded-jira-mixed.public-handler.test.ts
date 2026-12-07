@@ -2800,9 +2800,31 @@ it("preserves Data-only desktop refusal and offers grounded synthesis only the f
   const sent = JSON.parse(requests[0] ?? "{}") as {
     readonly tools?: readonly { readonly function?: { readonly name?: string } }[];
   };
-  expect(sent.tools?.map((tool) => tool.function?.name)).toEqual(["folder_files"]);
+  // The folder is still read through exactly one tool. The registered folder connected as a whole
+  // also carries the approval-gated Git write, which initializes Git in a folder without it (#4615);
+  // Git reads stay away because the folder is not a repository.
+  expect(sent.tools?.map((tool) => tool.function?.name)).toEqual(["folder_files", "git_write"]);
   expect(requests[0]).not.toContain("jira_");
   expect(requests[0]).not.toContain("you cannot invoke workspace tools");
+  expect(f.jiraRequests).toHaveLength(0);
+});
+
+it("offers a folder connected by file selection only the folder read", async () => {
+  const f = runtime();
+  f.deps.store.updateChat(f.chatId, {
+    jiraPodId: null,
+    connectedScope: { kind: "files", relativePaths: ["src/Feature.ts"], connectedAtMs: 0 },
+  });
+  const requests = provider(["answer"]);
+  const body = { chatId: f.chatId, content: "Explain src/Feature.ts", modelId: MODEL };
+  const response = await handleGroundedAsk(context(body), f.deps);
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
+  expect(requests).toHaveLength(1);
+  const sent = JSON.parse(requests[0] ?? "{}") as {
+    readonly tools?: readonly { readonly function?: { readonly name?: string } }[];
+  };
+  expect(sent.tools?.map((tool) => tool.function?.name)).toEqual(["folder_files"]);
+  expect(requests[0]).not.toContain("jira_");
   expect(f.jiraRequests).toHaveLength(0);
 });
 

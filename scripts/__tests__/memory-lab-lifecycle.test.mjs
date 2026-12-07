@@ -58,6 +58,18 @@ function isAlive(pid) {
   }
 }
 
+// lsof exits 1 for "no matching socket" and, on CI hosts, also prints a warning for a mount it
+// cannot stat; only that warning and its continuation line leave the observation trustworthy.
+const LSOF_UNREADABLE_MOUNT =
+  /^(?:lsof: WARNING: can't stat\(\) .+|\s*Output information may be incomplete\.)$/u;
+
+function onlyUnreadableMountWarnings(stderr) {
+  return String(stderr ?? "")
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .every((line) => LSOF_UNREADABLE_MOUNT.test(line));
+}
+
 function listeningPortsForPid(pid, observe = execFileSync) {
   try {
     const output = observe(
@@ -72,7 +84,7 @@ function listeningPortsForPid(pid, observe = execFileSync) {
     if (
       error?.status === 1 &&
       String(error.stdout ?? "").trim() === "" &&
-      String(error.stderr ?? "").trim() === ""
+      onlyUnreadableMountWarnings(error.stderr)
     )
       return [];
     throw new Error("lsof lifecycle observer failed", { cause: error });
@@ -176,10 +188,25 @@ async function expectNothingLeft(runner, tree, ports) {
 }
 
 describe("lsof lifecycle observer", () => {
+  const STAT_WARNING =
+    "lsof: WARNING: can't stat() tmpfs file system /run/credentials/systemd-tmpfiles-clean.service";
+
   it("treats exit 1 as no listening port", () => {
     expect(
       listeningPortsForPid(123, () => {
         throw Object.assign(new Error("no listener"), { status: 1, stdout: "", stderr: "" });
+      }),
+    ).toEqual([]);
+  });
+
+  it("treats exit 1 with only lsof's unreadable-mount warning as no listening port", () => {
+    expect(
+      listeningPortsForPid(123, () => {
+        throw Object.assign(new Error("no listener"), {
+          status: 1,
+          stdout: "",
+          stderr: `${STAT_WARNING}\n      Output information may be incomplete.\n`,
+        });
       }),
     ).toEqual([]);
   });
@@ -189,6 +216,8 @@ describe("lsof lifecycle observer", () => {
     { code: "EACCES" },
     { status: 2 },
     { status: 1, stdout: "", stderr: "lsof: permission denied\n" },
+    { status: 1, stdout: "", stderr: `${STAT_WARNING}\nlsof: permission denied\n` },
+    { status: 1, stdout: "", stderr: "lsof: WARNING: compiled for a different kernel\n" },
     { status: 1, stdout: "p123\nn127.0.0.1:1983\n", stderr: "" },
   ])("reports an unavailable observer instead of an empty observation: %j", (failure) => {
     expect(() =>

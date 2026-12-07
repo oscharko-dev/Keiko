@@ -663,6 +663,7 @@ interface PorcelainCounts {
   currentBranchName: string | undefined;
   staged: number;
   unstaged: number;
+  unmerged: number;
   untracked: number;
   hasUpstream: boolean;
   ahead: number;
@@ -706,6 +707,7 @@ function parsePorcelain(stdout: string): PorcelainCounts {
     currentBranchName: undefined,
     staged: 0,
     unstaged: 0,
+    unmerged: 0,
     untracked: 0,
     hasUpstream: false,
     ahead: 0,
@@ -715,9 +717,10 @@ function parsePorcelain(stdout: string): PorcelainCounts {
     if (line.length === 0) continue;
     if (line.startsWith("# ")) applyHeaderLine(line, counts);
     else if (line.startsWith("1 ") || line.startsWith("2 ")) applyChangedEntry(line, counts);
-    else if (line.startsWith("u "))
+    else if (line.startsWith("u ")) {
       counts.unstaged += 1; // unmerged path: needs resolution
-    else if (line.startsWith("? ")) counts.untracked += 1;
+      counts.unmerged += 1;
+    } else if (line.startsWith("? ")) counts.untracked += 1;
   }
   return counts;
 }
@@ -749,7 +752,14 @@ function machineReadContext(deps: NodeGitWorktreeReaderDeps): ReadContext {
 // ─── Public reader ───────────────────────────────────────────────────────────────────────────
 
 /**
+ * The message of the error a snapshot throws for an index with unresolved conflicts: such an index
+ * holds several versions of a path and so has no single tree a commit or a review could bind.
+ */
+export const GIT_INDEX_UNMERGED = "git-index-unmerged";
+
+/**
  * Reads the live worktree into a content-free `GitWorktreeSnapshot` via read-only git inspection.
+ * An index with unresolved conflicts throws `GIT_INDEX_UNMERGED` before any further read.
  * `operationInProgress` is not probed by this reader (it affects only advisory preflight findings for
  * the local branch/stage/commit flow); abort/recovery flows that require it are out of #475 scope.
  */
@@ -761,10 +771,11 @@ export async function readGitWorktreeSnapshot(
   // Sequential on purpose: Windows admits at most MAX_CONCURRENT_WINDOWS_COMMANDS (3) children per
   // process before spawn, so four parallel reads refused every snapshot there (#4068 W8).
   const statusOut = await runRead(ctx, ["status", "--porcelain=v2", "--branch"]);
+  const c = parsePorcelain(statusOut);
+  if (c.unmerged > 0) throw new Error(GIT_INDEX_UNMERGED);
   const branchOut = await runRead(ctx, ["branch", "--list", "--format=%(refname:short)"]);
   const remoteOut = await runRead(ctx, ["remote"]);
   const indexOut = await runRead(metadataCtx, ["ls-files", "--stage", "-z"]);
-  const c = parsePorcelain(statusOut);
   return {
     ...(statusOut.includes("# branch.oid (initial)")
       ? {}
@@ -783,6 +794,13 @@ export async function readGitWorktreeSnapshot(
   };
 }
 
+/**
+ * The ceiling of Keiko's own listings of the index, a tree, refs and staged paths. It protects
+ * memory only (owner decision 2026-11-24), so a repository of hundreds of thousands of files still
+ * reads; a command tool's smaller output allowance is no bound for these reads.
+ */
+export const GIT_METADATA_READ_MAX_BYTES = 67_108_864;
+
 /** Bounded configured aliases only; this never contacts a remote. */
 function metadataReadContext(deps: NodeGitWorktreeReaderDeps): ReadContext {
   const policy = deps.policy ?? DEFAULT_SANDBOX_POLICY;
@@ -790,7 +808,10 @@ function metadataReadContext(deps: NodeGitWorktreeReaderDeps): ReadContext {
     ...deps,
     policy: {
       ...policy,
-      maxOutputBytes: Math.min(deps.policy?.maxOutputBytes ?? 4_194_304, 4_194_304),
+      maxOutputBytes: Math.min(
+        deps.policy?.maxOutputBytes ?? GIT_METADATA_READ_MAX_BYTES,
+        GIT_METADATA_READ_MAX_BYTES,
+      ),
     },
   });
 }
@@ -1650,7 +1671,11 @@ export async function readGitPushRemoteUrls(
   if (!output.endsWith("\n"))
     throw new GitWorktreeReadError("push destination metadata incomplete");
   const urls = output.slice(0, -1).split("\n");
-  if (urls.length > 32 || urls.some((url) => url.length === 0 || url.includes("\r")))
+  // More addresses than one bounded read holds read as a truncated answer; an empty address or one
+  // with a carriage return cannot be read as one address at all.
+  if (urls.length > 32)
+    throw new GitWorktreeReadError("push destination metadata too long", "truncated");
+  if (urls.some((url) => url.length === 0 || url.includes("\r")))
     throw new GitWorktreeReadError("push destination metadata invalid");
   return urls;
 }

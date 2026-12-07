@@ -465,7 +465,10 @@ can execute the exact change requested within the current repository scope. If i
 about proposed fields, it shows the same approval card. The provider reads each write back from
 GitHub. An explicit merge request such as
 `Squash merge pull request #42 in example/project` always shows a separate approval with the head,
-base and strategy. A blocked or uncertain operation is shown in its result card.
+base and strategy. A blocked or uncertain operation is shown in its result card. If you decline
+a change, a review or a reply, it stays declined for the rest of that Chat turn: Chat shows no
+second card for that exact change (the same operation with the same details) and reports that
+nothing was changed. A different change, on that item or another, still gets its own card.
 
 When an issue update needs approval and replaces labels, assignees or a milestone, the card lists each
 removal. For a milestone it includes GitHub's number and the available title. A label or
