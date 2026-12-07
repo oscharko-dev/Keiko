@@ -15,7 +15,7 @@ import { projectWithWorkspaceAvailability } from "./workspace-root-membership.js
 import {
   classifyGitRemoteFailure,
   defaultGitNetworkProcessRunner,
-  ambiguousRemoteAuthority,
+  classifyWorkspaceRemoteHost,
   isSafeGitPositional,
   type GitProcessResult,
   type GitProcessRunner,
@@ -257,9 +257,12 @@ function repositoryUserInfoAllowed(url: URL): boolean {
 
 function repositoryHost(input: string): string | undefined {
   if (containsControlCharacter(input)) return undefined;
-  // The host Keiko checks must be the host Git and ssh contact: ssh connects to what follows the
-  // last "@" of the authority, which `new URL` ends at "?" or "#" (`ssh://a@public#@127.0.0.1/r`).
-  if (ambiguousRemoteAuthority(input)) return undefined;
+  // The host Keiko checks must be the host Git and ssh contact. ssh connects to what follows the
+  // last "@" of the authority, which `new URL` ends at "?" or "#" (`ssh://a@public#@127.0.0.1/r`),
+  // and Git ends an scp host at the "]" after the first "@[" anywhere in the address
+  // (`git@public:a@[127.0.0.1]:r`). keiko-git reads both forms as Git does; any address it cannot
+  // read as one host is refused.
+  if (classifyWorkspaceRemoteHost(input).kind !== "host") return undefined;
   const scpLike = /^git@([^:@\s]+):[^\s]+$/u.exec(input);
   if (scpLike !== null) return scpLike[1];
   try {

@@ -422,6 +422,10 @@ describe("git repository routes", () => {
     "ssh://public.example#@10.0.0.5/team/repo.git",
     "ssh://git@public.example?@127.0.0.1/team/repo.git",
     "git@public.example@127.0.0.1:team/repo.git",
+    // Git ends an scp host at the "]" after the first "@[" anywhere in the address.
+    "git@public.example:a@[127.0.0.1]:team/repo.git",
+    "git@public.example:@[127.0.0.1]:team/repo.git",
+    "git@public.example:team/x@[10.0.0.5]:repo.git",
   ])("names %s an invalid address before judging its host", async (repositoryUrl) => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const result = await createCloneRepositoryHandler(cloneRunner)(
