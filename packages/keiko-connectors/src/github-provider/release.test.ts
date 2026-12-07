@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, type Mock } from "vitest";
+import { createManagedMcpHost } from "@oscharko-dev/keiko-mcp";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpTool,
@@ -503,7 +504,7 @@ describe("release reads", () => {
       expect.objectContaining({
         id: "501",
         name: "v1.2.0",
-        target: "main",
+        base: "main",
         state: "draft",
         draft: true,
         prerelease: false,
@@ -529,6 +530,31 @@ describe("release reads", () => {
       isError: true,
       data: { reason: "github-response-unavailable" },
     });
+  });
+
+  // The host validates every result against the read's declared schema, as Chat does: a field the
+  // schema does not name fails the whole read there, which a direct `execute` never shows.
+  it.each([
+    ["github.releases", {}, [DRAFT]],
+    ["github.release", { releaseId: 501 }, DRAFT],
+  ] as const)("serves %s through the managed host's result schema", async (name, args, body) => {
+    const request = vi.fn(() => Promise.resolve({ ...response(body), more: false }));
+    const provider = createGitHubReadProvider({
+      binding: () => binding,
+      request,
+      activity: { recordRead: vi.fn() },
+      maxTextBytes: () => 4096,
+    });
+    const host = createManagedMcpHost({ providers: [provider], log: { write: () => undefined } });
+    try {
+      await host.admit("release-schema-correlation");
+      await expect(host.call(name, args, context)).resolves.toMatchObject({
+        outcome: "succeeded",
+        items: [expect.objectContaining({ name: "v1.2.0", base: "main" })],
+      });
+    } finally {
+      await host.close();
+    }
   });
 
   it("refuses a release read without an id and one outside the Pod", async () => {

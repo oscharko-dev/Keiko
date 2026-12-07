@@ -100,10 +100,11 @@ const AUDIT_PAGE_MAX = 10;
 export async function reviewAuditWalk(ctx) {
   await ctx.step(
     "review-audit",
+    // The page is named: asked about the whole repository, a model rightly reads the next page too.
     read(
       "github.review-audit",
-      {},
-      "Audit the reviews of this repository: which template does each pull request follow, and what is missing?",
+      { page: 1 },
+      "Audit the reviews on the first page of this repository's pull requests: which template does each pull request follow, and what is missing?",
     ),
     async (result) => agreesWithGitHub(ctx, result),
   );

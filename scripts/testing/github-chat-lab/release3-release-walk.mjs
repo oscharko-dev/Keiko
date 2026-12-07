@@ -13,8 +13,14 @@ function tagOf(ctx, label) {
   return `${ctx.prefix}-${label}`;
 }
 
+/** The release Chat read names GitHub's own: its ID, tag, draft state and the base it starts from. */
 function sameRelease(item, row) {
-  return item?.id === String(row.id) && item.name === row.tag_name && item.draft === row.draft;
+  return (
+    item?.id === String(row.id) &&
+    item.name === row.tag_name &&
+    item.draft === row.draft &&
+    item.base === row.target_commitish
+  );
 }
 
 /** A draft the walk owns, made natively where the walk itself does not exercise creation. */

@@ -133,6 +133,21 @@ function expectedApproval(exchange, scenario, repository) {
   requireLab(isDeepStrictEqual(fields, scenario.fields), "unexpected-pending-fields");
 }
 
+/**
+ * The card's details must appear; when they do not, the reason is named and, with
+ * `LAB_CAPTURE_DIR` set, the chat region is captured for the operator.
+ */
+async function detailsShown(run, preview) {
+  try {
+    await preview.waitFor();
+  } catch {
+    const directory = process.env.LAB_CAPTURE_DIR;
+    if (directory)
+      await run.region.screenshot({ path: join(directory, "confirmation-missing.png") });
+    throw new LabError("confirmation-details-missing");
+  }
+}
+
 async function decide(run, scenario, exchange) {
   expectedApproval(exchange, scenario, run.repository);
   const caption = scenario.decline ? "Decline this action" : "Approve this action";
@@ -140,7 +155,7 @@ async function decide(run, scenario, exchange) {
     .getByRole("region", { name: "Confirm GitHub change", exact: true })
     .filter({ has: run.page.getByRole("button", { name: caption, exact: true }) });
   const preview = card.getByRole("group", { name: "Proposed action details", exact: true });
-  await preview.waitFor();
+  await detailsShown(run, preview);
   requireLab((await preview.innerText()).includes(run.repository), "confirmation-target-hidden");
   await scenario.beforeDecision?.({ preview, exchange });
   await card.getByRole("button", { name: caption, exact: true }).click();
