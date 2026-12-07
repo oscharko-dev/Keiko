@@ -344,8 +344,13 @@ describe("repository-bound Chat Git write approval", () => {
     },
     { operation: "git.branch-create", branch: "feature/april", revision: "b".repeat(40) },
     { operation: "git.branch-switch", branch: "main" },
-    { operation: "git.fetch", remote: "origin" },
-    { operation: "git.pull", branch: "topic/plan", remote: "upstream" },
+    { operation: "git.fetch", remote: "origin", destination: "git.example.invalid/project.git" },
+    {
+      operation: "git.pull",
+      branch: "topic/plan",
+      remote: "upstream",
+      destination: "git.example.invalid:team/project.git",
+    },
     {
       operation: "git.push",
       branch: "topic/plan",
@@ -513,7 +518,15 @@ describe("repository-bound Chat Git write approval", () => {
       "a short revision",
       { operation: "git.push", destination: "example.invalid/r.git", revision: "abc123" },
     ],
-    ["a destination on a fetch", { operation: "git.fetch", destination: "example.invalid/r.git" }],
+    // A destination belongs only to the operations that reach a remote.
+    [
+      "a destination on a branch switch",
+      { operation: "git.branch-switch", branch: "main", destination: "example.invalid/r.git" },
+    ],
+    ["a destination on an init", { operation: "git.init", destination: "x.invalid/r" }],
+    // A fetch or pull card names where it goes, as a push card does.
+    ["a fetch without its destination", { operation: "git.fetch", remote: "origin" }],
+    ["a pull without its destination", { operation: "git.pull", branch: "main", remote: "origin" }],
     ["an empty destination", { operation: "git.push", destination: "" }],
     ["a destination with a line break", { operation: "git.push", destination: "a\nb" }],
     [

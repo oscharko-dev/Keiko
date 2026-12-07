@@ -258,6 +258,51 @@ describe("Jira Chat write approvals", () => {
     expect(container.textContent).not.toContain("d".repeat(64));
     expect(await axe(container)).toHaveNoViolations();
   });
+  it.each([
+    ["git.fetch", "Fetch from the remote", {}],
+    ["git.pull", "Pull from the remote", { branch: "feature/report" }],
+  ] as const)(
+    "shows where a %s reads from, as a push card does",
+    async (operation, title, extra) => {
+      const view: ChatToolWriteApprovalView = {
+        kind: "mcp-chat-write",
+        configurationDigest: "c".repeat(64),
+        chatId: "chat",
+        invocationId: "call-sync",
+        approvalId: "approval-sync",
+        operation,
+        actionDigest: "a".repeat(64),
+        state: "pending",
+        requestedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        gitWrite: {
+          operation,
+          paths: [],
+          pathCount: 0,
+          ...extra,
+          remote: "origin",
+          destination: "git.example.invalid/team/report.git",
+          effectDigest: "d".repeat(64),
+        },
+      };
+      const { container } = render(
+        <JiraWriteApproval
+          approval={view}
+          call={{ id: "call-sync", name: "git_write", arguments: { operation } }}
+          turnState="pending"
+          observe={vi.fn().mockResolvedValue(view)}
+          decide={vi.fn()}
+        />,
+      );
+      await ready();
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByText("origin")).toBeInTheDocument();
+      expect(screen.getByText("Destination")).toBeInTheDocument();
+      expect(screen.getByText("git.example.invalid/team/report.git")).toBeInTheDocument();
+      expect(container.textContent).not.toContain("d".repeat(64));
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
   it("shows the staged files, branch and exact message a Git commit write binds", async () => {
     const message = "Update the report\n\nExplain the new totals.";
     const view: ChatToolWriteApprovalView = {

@@ -1652,9 +1652,32 @@ export async function readGitRemoteUrl(
  * This local inspection carries no credential and never contacts a destination. Multiplicity is
  * retained for the caller to refuse; the checkout's isolated fetch-identity reader is unchanged.
  */
-export async function readGitPushRemoteUrls(
+export function readGitPushRemoteUrls(
   deps: NodeGitWorktreeReaderDeps,
   remoteAlias: string,
+): Promise<readonly string[]> {
+  return readEffectiveRemoteUrls(deps, remoteAlias, ["--push", "--all"]);
+}
+
+/**
+ * Where a fetch or pull from this remote goes, read in the same config scope as the push
+ * destinations above (user URL rewrites included, no credential, no network): Git fetches from the
+ * remote's first URL only, so exactly one address comes back.
+ */
+export async function readGitFetchRemoteUrl(
+  deps: NodeGitWorktreeReaderDeps,
+  remoteAlias: string,
+): Promise<string> {
+  const urls = await readEffectiveRemoteUrls(deps, remoteAlias, []);
+  if (urls.length !== 1 || urls[0] === undefined)
+    throw new GitWorktreeReadError("fetch destination metadata invalid");
+  return urls[0];
+}
+
+async function readEffectiveRemoteUrls(
+  deps: NodeGitWorktreeReaderDeps,
+  remoteAlias: string,
+  flags: readonly string[],
 ): Promise<readonly string[]> {
   if (!isSafeGitRefName(remoteAlias)) throw new GitWorktreeReadError("remote alias is unsafe");
   const policy = deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY;
@@ -1667,7 +1690,7 @@ export async function readGitPushRemoteUrls(
       maxOutputBytes: Math.min(policy.maxOutputBytes, 8192),
     },
   });
-  const output = await runRead(ctx, ["remote", "get-url", "--push", "--all", "--", remoteAlias]);
+  const output = await runRead(ctx, ["remote", "get-url", ...flags, "--", remoteAlias]);
   if (!output.endsWith("\n"))
     throw new GitWorktreeReadError("push destination metadata incomplete");
   const urls = output.slice(0, -1).split("\n");

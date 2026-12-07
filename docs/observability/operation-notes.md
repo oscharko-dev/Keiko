@@ -674,7 +674,8 @@ creation or switch, fetch, pull, push or initialization. The outcome is `complet
 `session-unavailable`. An `approval-refused` write says why: `declined`, `expired`, `revoked` or
 `authority-denied`. Every other closed cause is recorded too: plan, sync and initialization
 reasons such as `nothing-staged`, `changed-since-review` (also a push whose remote address changed
-while its card was open, which the publish line records as `destination-changed`),
+while its card was open, which the publish line records as `destination-changed`, and a fetch or
+pull whose remote address changed while its card was open, refused before the network),
 `branch-created-switch-failed` (a branch was created but the switch to it did not complete) or
 `dirty-worktree`, and a remote's push rejection (`fetch-first`,
 `permission-denied`, `protected-ref`) in `reason`, and the Git Delivery kernel's policy block,

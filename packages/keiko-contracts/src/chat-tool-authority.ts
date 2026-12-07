@@ -503,7 +503,7 @@ export interface ChatGitWriteApprovalPreview {
   readonly deletedCount?: number;
   readonly branch?: string;
   readonly remote?: string;
-  /** Where a push goes: each push URL's host and path, never a user name or password. */
+  /** Where a push, fetch or pull goes: each URL's host and path, never a user name or password. */
   readonly destination?: string;
   readonly revision?: string;
   readonly message?: string;
@@ -735,8 +735,8 @@ const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
   "git.commit": ["branch", "message", "changeKinds", "deletedCount"],
   "git.branch-create": ["branch", "revision"],
   "git.branch-switch": ["branch"],
-  "git.fetch": ["remote"],
-  "git.pull": ["branch", "remote"],
+  "git.fetch": ["remote", "destination"],
+  "git.pull": ["branch", "remote", "destination"],
   "git.push": ["branch", "remote", "destination", "revision"],
   "git.init": ["branch"],
 };
@@ -773,9 +773,12 @@ function isGitWritePreviewPaths(
   return pathCount === 0 && Array.isArray(paths) && paths.length === 0;
 }
 
-// A commit card always shows its message, and a push card always names where the push goes.
+// A commit card always shows its message, and a push, fetch or pull card always names where the
+// operation goes.
 const GIT_WRITE_PREVIEW_REQUIRED_KEYS: Partial<Record<ChatGitWriteOperation, readonly string[]>> = {
   "git.commit": ["message", "changeKinds", "deletedCount"],
+  "git.fetch": ["destination"],
+  "git.pull": ["destination"],
   "git.push": ["destination"],
 };
 

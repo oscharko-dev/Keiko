@@ -1967,6 +1967,7 @@ export {
   GitWorktreeReadError,
   readGitRemoteUrl,
   readGitPushRemoteUrls,
+  readGitFetchRemoteUrl,
   readGitRemoteAliases,
   readGitIndexTreeDigest,
   readGitIndexEntries,

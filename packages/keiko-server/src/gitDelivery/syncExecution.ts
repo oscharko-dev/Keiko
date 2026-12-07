@@ -300,6 +300,20 @@ export async function buildSyncPreview(
   return previewFor(operation, complete, remote, hasRequestedRemote(remoteNames, remote));
 }
 
+/**
+ * The remote a `git fetch` given none reads from when the branch has no upstream, as Git chooses it:
+ * the only remote there is, else `origin`. Names only, read locally and config-isolated.
+ */
+export async function defaultFetchRemote(
+  repoRoot: string,
+  seams: GitDeliverySyncSeams = {},
+): Promise<string> {
+  const result = await runGit(repoRoot, normalizeSeams(seams), ["remote"]);
+  const names = result.exitCode === 0 ? parseRemoteNames(result.stdout) : [];
+  const [only] = names;
+  return names.length === 1 && only !== undefined ? only : "origin";
+}
+
 // --- execute ---------------------------------------------------------------
 
 export interface SyncExecuteResult {

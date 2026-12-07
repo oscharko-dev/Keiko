@@ -35,6 +35,7 @@ import {
 import {
   GIT_INDEX_UNMERGED,
   GitWorktreeReadError,
+  readGitFetchRemoteUrl,
   readGitPushRemoteUrls,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type {
@@ -74,7 +75,12 @@ import {
   type InitializationOutcome,
 } from "./repositoryInitializationRoutes.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
-import { buildSyncPreview, runSyncExecute, type GitDeliverySyncSeams } from "./syncExecution.js";
+import {
+  buildSyncPreview,
+  defaultFetchRemote,
+  runSyncExecute,
+  type GitDeliverySyncSeams,
+} from "./syncExecution.js";
 
 /** The closed result of one Chat Git write; `reason` is the owning layer's closed vocabulary. */
 /**
@@ -577,6 +583,17 @@ interface SyncRun {
   readonly remote: string | undefined;
   readonly reviewed: GitSyncPreview;
   readonly seams: GitDeliverySyncSeams;
+  /** The remote the card named and the fetch address it showed for it. */
+  readonly destination: { readonly remoteAlias: string; readonly urls: readonly string[] };
+}
+
+/** The address a fetch or pull from the reviewed remote reaches is still the one the card showed. */
+async function sameFetchDestination(
+  context: ChatGitWriteContext,
+  { remoteAlias, urls }: SyncRun["destination"],
+): Promise<boolean> {
+  const now = await readFetchDestinations(context, remoteAlias);
+  return Array.isArray(now) && now.length === urls.length && now.every((url, i) => url === urls[i]);
 }
 
 /** The branch, remote and upstream the card showed are still the ones the sync would use. */
@@ -591,7 +608,7 @@ function sameSyncTarget(reviewed: GitSyncPreview, now: GitSyncPreview): boolean 
 
 async function runSync(
   context: ChatGitWriteContext,
-  { kind, remote, reviewed, seams }: SyncRun,
+  { kind, remote, reviewed, seams, destination }: SyncRun,
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
   const root = context.workspace.root;
@@ -599,7 +616,8 @@ async function runSync(
   const before = await buildSyncPreview(kind, root, remote, seams);
   if (!before.executable)
     return { outcome: "blocked", reason: before.blockReason ?? "unavailable" };
-  if (!sameSyncTarget(reviewed, before))
+  // A remote re-pointed while the card was open is refused before the network, never fetched from.
+  if (!sameSyncTarget(reviewed, before) || !(await sameFetchDestination(context, destination)))
     return { outcome: "blocked", reason: "changed-since-review" };
   const result = await runSyncExecute(
     kind,
@@ -621,23 +639,74 @@ async function runSync(
     : { outcome: "failed", reason: result.outcome };
 }
 
+interface SyncTarget {
+  readonly reviewed: GitSyncPreview;
+  /** The remote the card names and whose fetch address it shows. */
+  readonly remoteAlias: string;
+  /** The remote Git is given: a fetch always names it, a pull keeps its branch's upstream. */
+  readonly runRemote: string | undefined;
+}
+
+/**
+ * Git fetches from the branch's upstream remote, else from the only remote, else from `origin`. A
+ * fetch names that remote to Git, so the run reads from the remote, and the address, the card
+ * showed; a pull needs an upstream and keeps Git's own reading of it.
+ */
+async function syncTarget(
+  context: ChatGitWriteContext,
+  kind: GitSyncOperation,
+  remote: string | undefined,
+  seams: GitDeliverySyncSeams,
+): Promise<SyncTarget | ChatGitWriteRefusal> {
+  const root = context.workspace.root;
+  const first = await buildSyncPreview(kind, root, remote, seams);
+  const firstBlock = previewBlock(first);
+  if (firstBlock !== undefined) return firstBlock;
+  const remoteAlias = remote ?? first.upstream?.remote ?? (await fetchFallback(kind, root, seams));
+  if (remoteAlias === undefined) return { refused: "blocked", reason: "no-remote" };
+  const runRemote = kind === "fetch" ? remoteAlias : remote;
+  if (runRemote === remote) return { reviewed: first, remoteAlias, runRemote };
+  const reviewed = await buildSyncPreview(kind, root, runRemote, seams);
+  return previewBlock(reviewed) ?? { reviewed, remoteAlias, runRemote };
+}
+
+function previewBlock(preview: GitSyncPreview): ChatGitWriteRefusal | undefined {
+  if (preview.executable) return undefined;
+  return { refused: "blocked", reason: preview.blockReason ?? "unavailable" };
+}
+
+function fetchFallback(
+  kind: GitSyncOperation,
+  root: string,
+  seams: GitDeliverySyncSeams,
+): Promise<string | undefined> {
+  return kind === "fetch" ? defaultFetchRemote(root, seams) : Promise.resolve(undefined);
+}
+
 async function planSync(
   context: ChatGitWriteContext,
   operation: "git.fetch" | "git.pull",
   args: Args,
 ): Promise<Planned> {
-  const remote = args.remote;
-  if (remote !== undefined && !isChatGitRemoteName(remote)) return INVALID;
+  if (args.remote !== undefined && !isChatGitRemoteName(args.remote)) return INVALID;
   const kind: GitSyncOperation = operation === "git.fetch" ? "fetch" : "pull";
   const seams = syncSeams(context);
-  const reviewed = await buildSyncPreview(kind, context.workspace.root, remote, seams);
-  if (!reviewed.executable)
-    return { refused: "blocked", reason: reviewed.blockReason ?? "unavailable" };
+  const target = await syncTarget(context, kind, args.remote, seams);
+  if ("refused" in target) return target;
+  const { reviewed, remoteAlias, runRemote: remote } = target;
+  // The person approves a fetch from the address the remote has now, as a push card shows its own.
+  const reviewedDestination = await reviewDestinations(context, remoteAlias, "fetch");
+  if ("reason" in reviewedDestination)
+    return { refused: "blocked", reason: reviewedDestination.reason };
+  const destination = { remoteAlias, urls: reviewedDestination.urls };
   const projectId = context.workspace.root;
   return {
     bindings: [{ projectId, operation: kind, command: { kind, remote } }],
-    preview: syncPreview(operation, reviewed, remote),
-    run: (approval) => runSync(context, { kind, remote, reviewed, seams }, approval),
+    preview: {
+      ...syncPreview(operation, reviewed, remote),
+      destination: reviewedDestination.preview,
+    },
+    run: (approval) => runSync(context, { kind, remote, reviewed, seams, destination }, approval),
   };
 }
 
@@ -697,18 +766,34 @@ function readPushDestinationUrls(
   context: ChatGitWriteContext,
   remoteAlias: string,
 ): Promise<readonly string[]> {
+  return readGitPushRemoteUrls(remoteReadDeps(context), remoteAlias);
+}
+
+/** Where a fetch or pull from this remote goes, as Git resolves it now: the one fetch URL. */
+async function readFetchDestinations(
+  context: ChatGitWriteContext,
+  remoteAlias: string,
+): Promise<readonly string[] | "too-long" | "ambiguous"> {
+  try {
+    return [await readGitFetchRemoteUrl(remoteReadDeps(context), remoteAlias)];
+  } catch (error) {
+    if (!(error instanceof GitWorktreeReadError)) throw error;
+    if (error.reason === "truncated") return "too-long";
+    if (error.reason === undefined) return "ambiguous";
+    throw error;
+  }
+}
+
+function remoteReadDeps(context: ChatGitWriteContext): Parameters<typeof readGitPushRemoteUrls>[0] {
   const log = context.deps.activityLog ?? processServerLogSink();
-  return readGitPushRemoteUrls(
-    {
-      workspace: context.workspace,
-      processEnv: process.env,
-      signal: context.signal,
-      onTerminated: (evidence): void => {
-        logCommandTermination(log, context.correlationId, evidence);
-      },
+  return {
+    workspace: context.workspace,
+    processEnv: process.env,
+    signal: context.signal,
+    onTerminated: (evidence): void => {
+      logCommandTermination(log, context.correlationId, evidence);
     },
-    remoteAlias,
-  );
+  };
 }
 
 // Git's own reading of a remote address: a URL has "scheme://"; otherwise a colon before the first
@@ -822,20 +907,25 @@ type DestinationReview =
   | { readonly reason: ChatGitPlanReason };
 
 /**
- * Every destination, in full: a push to a destination the card cannot show whole and unambiguously
- * is refused, so the person never approves an address, or a second address, they could not read.
+ * Every destination, in full: a push, fetch or pull to a destination the card cannot show whole and
+ * unambiguously is refused, so the person never approves an address, or a second address, they
+ * could not read.
  */
 async function reviewDestinations(
   context: ChatGitWriteContext,
   remoteAlias: string,
+  direction: "push" | "fetch",
 ): Promise<DestinationReview> {
-  const urls = await readPushDestinations(context, remoteAlias);
+  const urls =
+    direction === "push"
+      ? await readPushDestinations(context, remoteAlias)
+      : await readFetchDestinations(context, remoteAlias);
   if (urls === "too-long") return { reason: "destination-too-long" };
   if (urls === "ambiguous") return { reason: "destination-ambiguous" };
   const shown = urls.map((url) => pushDestinationText(url));
   if (shown.includes(undefined)) return { reason: "destination-ambiguous" };
-  // The executor's own admission rule: an address it would refuse is refused before the card.
-  if (!urls.every((url) => isAdmittedPushDestination(url)))
+  // The push executor's own admission rule: an address it would refuse is refused before the card.
+  if (direction === "push" && !urls.every((url) => isAdmittedPushDestination(url)))
     return { reason: "destination-not-allowed" };
   const redacted = context.deps.redactor(shown.join(", "));
   const preview = typeof redacted === "string" ? redacted : "";
@@ -866,7 +956,7 @@ async function planPush(context: ChatGitWriteContext, args: Args): Promise<Plann
   const refusal = governedPublishRefusal(command, current, {});
   if (refusal !== undefined) return { refused: "blocked", reason: refusal };
   // The person approves a push to the address the remote has now.
-  const destinations = await reviewDestinations(context, remoteAlias);
+  const destinations = await reviewDestinations(context, remoteAlias, "push");
   if ("reason" in destinations) return { refused: "blocked", reason: destinations.reason };
   return {
     bindings: [binding(context, "push", command)],

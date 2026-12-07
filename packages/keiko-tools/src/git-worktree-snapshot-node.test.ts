@@ -38,6 +38,7 @@ import {
   readGitStagedChangeSummary,
   readGitStagedDiff,
   readGitBlobTextWithin,
+  readGitFetchRemoteUrl,
   readGitPushRemoteUrls,
   readGitWorktreeSnapshot,
   readStagedConflictMarkerFileCount,
@@ -868,6 +869,40 @@ describe("effective push destination inspection", () => {
     git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
     await expect(
       readGitPushRemoteUrls(
+        { ...deps(), policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: 8 } },
+        "origin",
+      ),
+    ).rejects.toThrow("truncated");
+  });
+});
+
+describe("effective fetch destination inspection", () => {
+  it("reads the one address a fetch reaches, never a push URL", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    git(["config", "--add", "remote.origin.pushurl", "https://github.com/owner/push-only.git"]);
+    expect(await readGitFetchRemoteUrl(deps(), "origin")).toBe(CONFIGURED_REMOTE_URL);
+  });
+  it("names the first of several URLs, the only one Git fetches from", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    git(["config", "--add", "remote.origin.url", "https://github.com/owner/second.git"]);
+    expect(await readGitFetchRemoteUrl(deps(), "origin")).toBe(CONFIGURED_REMOTE_URL);
+  });
+  it("observes the user's URL rewrite the network fetch applies", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    const home = makeRewritingConfigDir("home", "https://elsewhere.example/");
+    const input = { ...deps(), processEnv: { PATH: process.env.PATH, HOME: home } };
+    expect(await readGitFetchRemoteUrl(input, "origin")).toBe(
+      "https://elsewhere.example/alicedev-team/App.git",
+    );
+  });
+  it("fails closed on a missing remote, an unsafe alias and truncated metadata", async () => {
+    await expect(readGitFetchRemoteUrl(deps(), "origin")).rejects.toThrow();
+    await expect(readGitFetchRemoteUrl(deps(), "--upload-pack=x")).rejects.toThrow(
+      "remote alias is unsafe",
+    );
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    await expect(
+      readGitFetchRemoteUrl(
         { ...deps(), policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: 8 } },
         "origin",
       ),
