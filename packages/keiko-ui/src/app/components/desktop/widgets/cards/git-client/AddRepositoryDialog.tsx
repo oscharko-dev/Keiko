@@ -420,8 +420,17 @@ export function AddRepositoryDialog({
         )
       : client.registerRepository({ path: localPath.trim() }, correlationId);
 
+  // Busy disables the focused submit button, and focus would fall out of the dialog, out of reach of
+  // its Escape handler and Tab trap: it moves to the dialog until the answer comes.
+  const keepFocusInDialog = (): void => {
+    const dialog = dialogRef.current;
+    const focused = dialog?.ownerDocument.activeElement;
+    if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
+  };
+
   const submit = (): void => {
     if (busy || !canSubmit) return;
+    keepFocusInDialog();
     setBusy(true);
     setError(null);
     const operation = gitClientAddOperation(mode);

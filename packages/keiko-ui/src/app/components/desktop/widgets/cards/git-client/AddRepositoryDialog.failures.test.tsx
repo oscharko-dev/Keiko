@@ -245,6 +245,41 @@ describe("the folder chooser and the mode tabs", () => {
   });
 });
 
+describe("AddRepositoryDialog keyboard after a refusal", () => {
+  it("keeps focus in the dialog while the request runs, so Escape and Tab still work after a refusal", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <I18nProvider>
+        <AddRepositoryDialog
+          client={client({
+            cloneRepository: vi.fn(() =>
+              Promise.reject(new ApiError("REPOSITORY_URL_INVALID", "English server text", 400)),
+            ),
+          })}
+          onAdded={vi.fn()}
+          onClose={onClose}
+          initialMode="clone"
+        />
+      </I18nProvider>,
+    );
+    await user.type(screen.getByLabelText("Repository URL"), "ftp://10.1.2.3/team/repo.git");
+    await user.type(screen.getByLabelText("Clone to folder"), "/Users/me/Work/repo");
+    const dialog = screen.getByRole("dialog");
+    const submit = screen.getAllByRole("button", { name: "Clone repository" }).at(-1);
+    if (submit === undefined) throw new Error("the dialog has no submit button");
+    await user.click(submit);
+    // The submit button is disabled while the request runs; focus stays on the dialog.
+    expect(dialog).toHaveFocus();
+    await screen.findByRole("alert");
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(dialog).not.toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
 describe("AddRepositoryDialog clone destination", () => {
   function openClone(cloneRepository: GitClientSeam["cloneRepository"]): void {
     render(

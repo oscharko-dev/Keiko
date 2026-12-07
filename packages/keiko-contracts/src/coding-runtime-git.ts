@@ -12,8 +12,9 @@ export const CODING_RUNTIME_GIT_MAX_PATHS = 50;
 /**
  * The most files one stage or unstage proposal binds after directory pathspecs expanded. A fixed
  * small bound here ended healthy work (U-28: a 301-file rename could not be staged), so this one
- * only protects memory and bounds a runaway loop: it equals the raw worktree snapshot's own scan
- * limit (`MAX_INSPECTED_PATHS`), beyond which Git's change list is not known to be complete anyway.
+ * only protects memory and bounds a runaway loop: it equals the raw worktree snapshot's own limit
+ * on changes (`MAX_CHANGED_PATHS`, the changed paths it keeps, not the files it scans), beyond which
+ * Git's change list is not known to be complete anyway.
  */
 export const CODING_RUNTIME_GIT_MAX_STAGE_PATHS = 10_000;
 export const CODING_RUNTIME_GIT_MAX_BYTES = 65_536;
