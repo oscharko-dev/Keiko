@@ -45,13 +45,15 @@ import {
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import { join } from "node:path";
 import { workspaceFsOf } from "./exec.js";
-import { eachInSequence } from "./sequential.js";
+import { eachInSequenceYielding } from "./sequential.js";
 import { CommandCancelledError } from "./errors.js";
 import type { GitStagedConversionStats, GitStagedUndecidableReason } from "./git-stage-node.js";
 import { sameGitHeadState, type GitHeadState } from "./git-head-state.js";
 
 // A runaway guard on the change list, never on the repository: any number of tracked files reads.
 const MAX_CHANGED_PATHS = 10_000;
+// Paths scanned between two event-loop turns: a few tens of milliseconds of synchronous reads.
+const SCAN_YIELD_EVERY = 500;
 const MAX_CONTENT_BYTES = 8_388_608;
 // A regular file up to this size is read whole (and counted against the content budget); a larger
 // one is never read whole: its blob id is streamed chunk by chunk, so no file size can fail a status
@@ -442,8 +444,11 @@ async function scanPaths(
     truncated: false,
     stopped: false,
   };
-  // Sequential: each path's read spends the content budget the next one sees.
-  await eachInSequence(paths, (path) => scanOnePath(scan, path, tally, pending, changes));
+  // Sequential: each path's read spends the content budget the next one sees. Each step reads the
+  // file system synchronously, so the walk yields between batches to keep the server answering.
+  await eachInSequenceYielding(paths, SCAN_YIELD_EVERY, (path) =>
+    scanOnePath(scan, path, tally, pending, changes),
+  );
   // Counted after a converted file's settlement, which can still find it unchanged.
   const settled = await settleConvertedFiles(scan, changes, pending);
   const overflow = settled.length > MAX_CHANGED_PATHS;
