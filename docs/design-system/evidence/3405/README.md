@@ -1229,3 +1229,7 @@ and the three budgets passed again and the Editor bundle record did not change.
 The re-run hint table names a re-run of an older commit (`run-not-current`). The nine Chromium cases
 passed in the Linux gates image with Node 26.13.1. The three records were renewed from a clean export
 of `95a5d91cb`; the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
+
+After the German name of a window's connection ports changed in `3d15d1fef` ("über die obere
+Kante"), the three records were renewed again from a clean export of that commit; the nine cases and
+the B1, B2 and B3 budgets passed, and the Editor bundle record did not change.
