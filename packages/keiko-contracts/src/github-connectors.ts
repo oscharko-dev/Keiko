@@ -273,6 +273,8 @@ export interface GitHubMutationConfirmation {
   readonly merge?: GitHubMergeConfirmation;
   readonly branchDeletion?: { readonly headSha: string; readonly openPullCount: number };
   readonly release?: GitHubReleaseConfirmation;
+  /** A draft release whose notes are the notes Keiko generated and showed (a computed fact). */
+  readonly notesGenerated?: true;
   readonly issueRemovals?: GitHubIssueRemovals;
   /** Only a pull request creation: whether its body keeps the repository template's headings. */
   readonly pullTemplate?: GitHubPullTemplateAdvisory;
@@ -424,6 +426,11 @@ function hasExactPreview(value: Record<string, unknown>): boolean {
     return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
   if (value.operation === "github.publish-release")
     return count === 4 && isReleaseConfirmation(value.release);
+  if (value.operation === "github.create-release")
+    return (
+      count === 3 + Number(value.notesGenerated !== undefined) &&
+      (value.notesGenerated === undefined || value.notesGenerated === true)
+    );
   return (
     count ===
     3 + Number(value.issueRemovals !== undefined) + Number(value.pullTemplate !== undefined)

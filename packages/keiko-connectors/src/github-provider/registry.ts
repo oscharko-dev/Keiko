@@ -58,6 +58,10 @@ export const GITHUB_READ_INPUT_FIELDS = {
   releaseId: RELEASE_ID,
   cursor: { type: "string", pattern: "^[A-Za-z0-9_+/=-]{1,512}$" },
   branch: { type: "string", minLength: 1, maxLength: 255 },
+  // Release reads by tag name and release-notes generation (#4617).
+  tag: { type: "string", minLength: 1, maxLength: 255 },
+  previousTag: { type: "string", minLength: 1, maxLength: 255 },
+  target: { type: "string", minLength: 1, maxLength: 255 },
 } as const satisfies Readonly<Record<string, CatalogJsonObject>>;
 type InputField = keyof typeof GITHUB_READ_INPUT_FIELDS;
 
@@ -66,6 +70,7 @@ type Permission =
   | "issues:read"
   | "pull_requests:read"
   | "contents:read"
+  | "contents:write"
   | "checks:read"
   | "statuses:read";
 type ReadDefinition = readonly [
@@ -297,6 +302,29 @@ const READS = {
     "contents:read",
     ["branch"],
   ],
+  "github.release-by-tag": [
+    "Read one release, a draft excluded, by its tag name",
+    `${REPO}/releases/tags/{tag}`,
+    "contents:read",
+    ["tag"],
+  ],
+  "github.release-assets": [
+    "List the files attached to one release: name, size and content digest",
+    `${REPO}/releases/{release_id}/assets`,
+    "contents:read",
+    ["releaseId"],
+    ["page"],
+  ],
+  // GitHub renders release notes from merged pull requests and stores nothing: the POST has no side
+  // effect, so it is a read. The text is a preview for a person or the model to put into a draft.
+  "github.release-notes": [
+    "Generate release notes for a tag as a preview. Nothing is created; use the text in a draft release.",
+    `${REPO}/releases/generate-notes`,
+    // GitHub requires write access to contents for this preview, although it stores nothing.
+    "contents:write",
+    ["tag"],
+    ["target", "previousTag"],
+  ],
   "github.check-failures": [
     "Explain why a pull request's checks failed: failed check summaries, annotations and failed job steps at its current head",
     PULL,
@@ -348,6 +376,7 @@ const TEXT_FIELDS = [
   "patchState",
   "threadId",
   "milestone",
+  "digest",
 ] as const;
 const COUNT_FIELDS = [
   "number",
@@ -508,11 +537,12 @@ function readDescriptor(
 function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubReadOperation {
   const [title, nativePath, permission, required, optional = []] = definition;
   const graph = tool === "github.review-threads";
+  const notes = tool === "github.release-notes";
   const audience = tool === "github.repositories" ? "settings" : "pod";
-  const method = graph ? "POST" : "GET";
+  const method = graph || notes ? "POST" : "GET";
   const identity = graph
     ? `${nativePath} ${sha256Hex(GITHUB_REVIEW_THREADS_QUERY)}`
-    : `GET ${nativePath}`;
+    : `${method} ${nativePath}`;
   const descriptor = readDescriptor(tool, title, audience, required, optional);
   const wirePath = repositoryIdRoute(nativePath);
   const contractDigest = sha256Hex(

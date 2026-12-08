@@ -28,6 +28,12 @@ const PROOFS = {
     expectActivityLogProof("github.pull-request-template.body-free", line),
   "github.release": (line: string) => expectActivityLogProof("github.release.body-free", line),
   "github.releases": (line: string) => expectActivityLogProof("github.releases.body-free", line),
+  "github.release-by-tag": (line: string) =>
+    expectActivityLogProof("github.release-by-tag.body-free", line),
+  "github.release-assets": (line: string) =>
+    expectActivityLogProof("github.release-assets.body-free", line),
+  "github.release-notes": (line: string) =>
+    expectActivityLogProof("github.release-notes.body-free", line),
   "github.comment-issue": (line: string) =>
     expectActivityLogProof("github.comment-issue.body-free", line),
   "github.commits": (line: string) => expectActivityLogProof("github.commits.body-free", line),
@@ -262,7 +268,23 @@ it("persists body-free counts of a review audit, completed and refused", () => {
     none: 0,
     templates: 0,
   });
-  const [done, refused] = emitted.map((event) =>
+  const window = {
+    windowed: true as const,
+    merged: 3,
+    approved: 1,
+    changesRequested: 1,
+    noApproval: 1,
+    unverified: 0,
+    reviewers: 2,
+    complete: false,
+  };
+  recordGitHubReviewAudit(log, "audit-correlation", {
+    outcome: "completed",
+    truncated: true,
+    ...counts,
+    ...window,
+  });
+  const [done, refused, windowed] = emitted.map((event) =>
     expectActivityLogProof("github.review-audit.body-free", formatActivityLogProofLine(event)),
   );
   expect(done).toMatchObject({
@@ -277,4 +299,7 @@ it("persists body-free counts of a review audit, completed and refused", () => {
     reason: "repository-outside-scope",
     pulls: 0,
   });
+  // A windowed audit logs its counts so far and never a login or a pull request number.
+  expect(windowed).toMatchObject({ ...window, ...counts, truncated: true });
+  expect(JSON.stringify(windowed)).not.toMatch(/login|number/u);
 });

@@ -314,6 +314,32 @@ function releaseItem(input: UpstreamObject, context: ProjectionContext): Catalog
   };
 }
 
+/** An asset of a release: its file name, size and GitHub's content digest, never a download URL. */
+function releaseAssetItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const { budget } = context;
+  return {
+    ...projected("name", input.name, undefined, budget, 512),
+    ...field("id", identity(input.id)),
+    ...field("byteCount", integer(input.size)),
+    ...field("state", typeof input.state === "string" ? input.state.slice(0, 32) : undefined),
+    ...field(
+      "digest",
+      typeof input.digest === "string" && /^[a-z0-9]{3,16}:[0-9a-f]{16,128}$/u.test(input.digest)
+        ? input.digest
+        : undefined,
+    ),
+  };
+}
+
+/** Generated notes: a proposed title and the notes text, both untrusted GitHub text. */
+function releaseNotesItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const { budget } = context;
+  return {
+    ...projected("title", input.name, undefined, budget, 512),
+    ...projected("text", input.body, undefined, budget),
+  };
+}
+
 type RowProjector = (input: UpstreamObject, context: ProjectionContext) => CatalogJsonObject;
 const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.pull-request": pullItem,
@@ -336,6 +362,9 @@ const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.content": contentItem,
   "github.releases": releaseItem,
   "github.release": releaseItem,
+  "github.release-by-tag": releaseItem,
+  "github.release-assets": releaseAssetItem,
+  "github.release-notes": releaseNotesItem,
 };
 
 function compareSummary(input: UpstreamObject): readonly CatalogJsonObject[] {
@@ -381,6 +410,7 @@ function objectRows(
   tool: GitHubReadTool,
   value: UpstreamObject,
   releaseId: unknown,
+  tag: unknown,
 ): readonly UpstreamObject[] | undefined {
   switch (tool) {
     case "github.pull-request":
@@ -388,6 +418,11 @@ function objectRows(
       return [value];
     case "github.release":
       return value.id === releaseId ? [value] : undefined;
+    // A tag read answers only for the tag it was asked for, never for another release.
+    case "github.release-by-tag":
+      return value.tag_name === tag ? [value] : undefined;
+    case "github.release-notes":
+      return [value];
     case "github.check-runs":
       return readonlyRows(value.check_runs);
     case "github.commit-status":
@@ -402,12 +437,15 @@ function payloadRows(
   body: unknown,
   number: unknown,
   releaseId: unknown,
+  tag: unknown,
 ): readonly UpstreamObject[] | undefined {
   if (tool === "github.issue") return issueRow(body, number);
   if (Array.isArray(body)) return readonlyRows(body);
   const value = record(body);
   if (value === undefined) return undefined;
-  return githubSearchTool(tool) ? readonlyRows(value.items) : objectRows(tool, value, releaseId);
+  return githubSearchTool(tool)
+    ? readonlyRows(value.items)
+    : objectRows(tool, value, releaseId, tag);
 }
 
 function scopedRows(
@@ -446,7 +484,13 @@ function projectPayload(
     return readonlyRows(threadConnection(body, context.repository)?.nodes)?.flatMap((thread) =>
       threadItems(thread, context),
     );
-  const rows = payloadRows(tool, body, context.arguments.number, context.arguments.releaseId);
+  const rows = payloadRows(
+    tool,
+    body,
+    context.arguments.number,
+    context.arguments.releaseId,
+    context.arguments.tag,
+  );
   const project = PROJECTORS[tool] ?? displayItem;
   return rows === undefined
     ? undefined

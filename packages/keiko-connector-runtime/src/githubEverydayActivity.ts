@@ -179,6 +179,21 @@ const RELEASES = defineActivityLogOperation({
   op: "github.releases",
   proofIds: ["github.releases.body-free"],
 });
+const RELEASE_BY_TAG = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.release-by-tag",
+  proofIds: ["github.release-by-tag.body-free"],
+});
+const RELEASE_ASSETS = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.release-assets",
+  proofIds: ["github.release-assets.body-free"],
+});
+const RELEASE_NOTES = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.release-notes",
+  proofIds: ["github.release-notes.body-free"],
+});
 const REMOVE_REVIEWERS = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.remove-reviewers",
@@ -230,6 +245,15 @@ const REVIEW_AUDIT = defineActivityLogOperation({
     none: { type: "integer", dataClass: "count", required: true },
     templates: { type: "integer", dataClass: "count", required: true },
     truncated: { type: "boolean", dataClass: "closed-enum", required: true },
+    // A windowed audit (since, until, merged-only, author, reviewer) adds its counts so far.
+    windowed: { type: "boolean", dataClass: "closed-enum", required: false },
+    merged: { type: "integer", dataClass: "count", required: false },
+    approved: { type: "integer", dataClass: "count", required: false },
+    changesRequested: { type: "integer", dataClass: "count", required: false },
+    noApproval: { type: "integer", dataClass: "count", required: false },
+    unverified: { type: "integer", dataClass: "count", required: false },
+    reviewers: { type: "integer", dataClass: "count", required: false },
+    complete: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],
   op: "github.review-audit",
@@ -300,6 +324,9 @@ const CHECK_AND_RELEASE_READ = {
   "github.pull-request-template": (e, f) => activityLogEvent(PULL_REQUEST_TEMPLATE, e, f),
   "github.releases": (e, f) => activityLogEvent(RELEASES, e, f),
   "github.release": (e, f) => activityLogEvent(RELEASE, e, f),
+  "github.release-by-tag": (e, f) => activityLogEvent(RELEASE_BY_TAG, e, f),
+  "github.release-assets": (e, f) => activityLogEvent(RELEASE_ASSETS, e, f),
+  "github.release-notes": (e, f) => activityLogEvent(RELEASE_NOTES, e, f),
 } as const satisfies Readonly<Record<string, Emit>>;
 const READ = { ...REPOSITORY_READ, ...CHECK_AND_RELEASE_READ } as const;
 const WRITE = {

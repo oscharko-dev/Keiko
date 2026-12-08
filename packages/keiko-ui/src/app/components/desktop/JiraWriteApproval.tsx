@@ -326,6 +326,7 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   assets: "githubChange.field.assets",
   becomesLatest: "githubChange.field.becomesLatest",
   pullTemplate: "githubChange.field.pullTemplate",
+  notesGenerated: "githubChange.field.notesGenerated",
   releaseId: "githubChange.field.releaseId",
   id: "githubChange.field.releaseId",
 };
@@ -405,6 +406,7 @@ function GitHubChangeDetails({
     ...approval.merge,
     ...releaseFacts(approval.release, t, locale),
     ...pullTemplateFacts(approval.pullTemplate, t),
+    ...(approval.notesGenerated === true ? { notesGenerated: true } : {}),
   };
   const named = Object.fromEntries(
     Object.entries(proposed)

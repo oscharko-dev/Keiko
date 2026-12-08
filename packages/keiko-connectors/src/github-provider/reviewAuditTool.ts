@@ -4,19 +4,14 @@ import type {
   ManagedMcpTool,
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import {
-  catalogJsonBytes,
-  createToolDescriptor,
-  createToolRef,
-} from "@oscharko-dev/keiko-tool-catalog";
+import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import type { GitHubReadBinding, GitHubReadProviderOptions } from "./provider.js";
-import { GITHUB_READ_REPOSITORY, githubReadOperations } from "./registry.js";
+import { GITHUB_READ_REPOSITORY } from "./registry.js";
 import {
   GITHUB_READ_REFUSAL_SCHEMA,
   githubReadRefusal,
   type GitHubReadRefusal,
 } from "./refusals.js";
-import { githubOperationRequest } from "./requests.js";
 import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
 import {
   GITHUB_REVIEW_AUDIT_LACKING_MAX,
@@ -25,33 +20,32 @@ import {
   GITHUB_REVIEW_AUDIT_REVIEWS_MAX,
   GITHUB_REVIEW_AUDIT_STATES,
   auditGitHubPullReviews,
-  type GitHubAuditPull,
-  type GitHubAuditReview,
   type GitHubAuditTemplate,
-  type GitHubPullAudit,
   type GitHubReviewAudit,
 } from "./reviewAudit.js";
 import { withRecordedTemplates } from "./reviewAuditHistory.js";
-import { sourceRevision } from "./reviewBody.js";
-import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
-import { listGitHubReviewTemplateCatalog } from "./reviewTemplates.js";
-import type { GitHubTemplateSourceOptions } from "./reviewTemplateTool.js";
+import { positive, readPulls, readTemplates, type Refused } from "./reviewAuditReads.js";
+import {
+  GITHUB_REVIEW_AUDIT,
+  PAGE_MAX,
+  observation,
+  resultData,
+  type GitHubReviewAuditObservation,
+} from "./reviewAuditResult.js";
+import {
+  GITHUB_AUDIT_DATE_PATTERN,
+  GITHUB_AUDIT_LOGIN_PATTERN,
+  GITHUB_AUDIT_REVIEWERS_MAX,
+} from "./reviewAuditWindow.js";
+import { auditWindow, windowed, type WindowMemo } from "./reviewAuditWindowTool.js";
+import { GITHUB_AUDIT_CURSOR_PATTERN, createWindowMemo } from "./reviewAuditWindowRun.js";
+import type { GitHubReviewRead } from "./reviewPull.js";
 
-export const GITHUB_REVIEW_AUDIT = "github.review-audit";
+export { GITHUB_REVIEW_AUDIT, type GitHubReviewAuditObservation };
+
+const TITLE = "Audit pull request reviews, for a page or a time window";
 const DESCRIPTION =
-  "Audit the reviews of one page of pull requests: for each, the review template they follow and the sections they lack.";
-const MAX_RESULT_BYTES = 60_000;
-const REVIEWS_PAGE_SIZE = 100;
-/**
- * GitHub lists reviews oldest first, so the newest are on the last page. A pull request with more
- * reviews than these pages hold is audited on the ones read and marked truncated.
- */
-const REVIEWS_PAGES_MAX = 3;
-const REVIEW_STATES: readonly GitHubAuditReview["state"][] = [
-  ...GITHUB_REVIEW_AUDIT_STATES,
-  "PENDING",
-];
-const PAGE_MAX = 100;
+  "Audit the reviews of pull requests: the template each follows. For a time window (since, until, mergedOnly, author, reviewer) Keiko also counts the decisions on the merged commit and the reviewers. A window larger than one call continues: repeat the call with the same filters and the returned nextCursor until window.complete is true. Quote the counts of window, never your own.";
 const NATURAL = { type: "integer", minimum: 0 } as const;
 const STRING = { type: "string" } as const;
 
@@ -85,6 +79,7 @@ const REVIEW = object(
   },
   ["id", "state", "status"],
 );
+const DECISIONS = ["approved", "changes-requested", "no-approval", "unverified"] as const;
 const PULL = object(
   {
     number: NATURAL,
@@ -93,6 +88,10 @@ const PULL = object(
     truncated: { type: "boolean" },
     ...VERDICT,
     reviews: { type: "array", maxItems: GITHUB_REVIEW_AUDIT_REVIEWS_MAX, items: REVIEW },
+    // Only in a windowed audit: whether the pull request was merged, and how it stood on the
+    // merged commit.
+    merged: { type: "boolean" },
+    decision: { type: "string", enum: [...DECISIONS] },
   },
   ["number", "reviewsConsidered", "reviewsOmitted", "truncated", "status"],
 );
@@ -113,9 +112,56 @@ const TOTALS = object(
   ["pulls", "follows", "lacks", "none", "reviewsConsidered", "reviewsOmitted", "byReason"],
 );
 
+const WINDOW_DATE = { type: "string", pattern: GITHUB_AUDIT_DATE_PATTERN } as const;
+const WINDOW_LOGIN = { type: "string", pattern: GITHUB_AUDIT_LOGIN_PATTERN } as const;
+const WINDOW_INPUT = {
+  since: WINDOW_DATE,
+  until: WINDOW_DATE,
+  mergedOnly: { type: "boolean" },
+  author: WINDOW_LOGIN,
+  reviewer: WINDOW_LOGIN,
+  cursor: { type: "string", pattern: GITHUB_AUDIT_CURSOR_PATTERN },
+} as const;
+const REVIEWER = object(
+  {
+    login: STRING,
+    pulls: NATURAL,
+    approved: NATURAL,
+    changesRequested: NATURAL,
+    commentedOnly: NATURAL,
+  },
+  ["login", "pulls", "approved", "changesRequested", "commentedOnly"],
+);
+const WINDOW_RESULT = object(
+  {
+    since: STRING,
+    until: STRING,
+    mergedOnly: { type: "boolean" },
+    author: STRING,
+    reviewer: STRING,
+    scanned: NATURAL,
+    pulls: NATURAL,
+    merged: NATURAL,
+    notMerged: NATURAL,
+    decisions: object(
+      {
+        approved: NATURAL,
+        changesRequested: NATURAL,
+        noApproval: NATURAL,
+        unverified: NATURAL,
+      },
+      ["approved", "changesRequested", "noApproval", "unverified"],
+    ),
+    reviewers: { type: "array", maxItems: GITHUB_AUDIT_REVIEWERS_MAX, items: REVIEWER },
+    reviewersOmitted: NATURAL,
+    complete: { type: "boolean" },
+  },
+  ["mergedOnly", "scanned", "pulls", "merged", "notMerged", "decisions", "complete"],
+);
+
 export const GITHUB_REVIEW_AUDIT_DECLARATION = {
   name: GITHUB_REVIEW_AUDIT,
-  title: DESCRIPTION,
+  title: TITLE,
   risk: "read",
   descriptor: createToolDescriptor({
     toolRef: createToolRef("keiko.github.review.audit", 1),
@@ -124,6 +170,7 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
       {
         repository: GITHUB_READ_REPOSITORY,
         page: { type: "integer", minimum: 1, maximum: PAGE_MAX },
+        ...WINDOW_INPUT,
       },
       [],
     ),
@@ -135,6 +182,8 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
         repository: GITHUB_READ_REPOSITORY,
         page: NATURAL,
         nextPage: NATURAL,
+        nextCursor: { type: "string", pattern: GITHUB_AUDIT_CURSOR_PATTERN },
+        window: WINDOW_RESULT,
         pulls: { type: "array", maxItems: GITHUB_REVIEW_AUDIT_PULLS_MAX, items: PULL },
         totals: TOTALS,
         pullsOmitted: NATURAL,
@@ -150,7 +199,7 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
     policyReferences: ["adr-0128"],
     handlerRequirement: { id: GITHUB_REVIEW_AUDIT, contractVersion: 1 },
     bounds: {
-      maxArgumentBytes: 512,
+      maxArgumentBytes: 1024,
       maxResultBytes: 65_536,
       maxResultCount: 1,
       maxDurationMs: 120_000,
@@ -160,269 +209,11 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
   }),
 } as const;
 
-/** Body-free facts about one audit run. Counts and closed values only. */
-export interface GitHubReviewAuditObservation {
-  readonly outcome: "completed" | "refused";
-  readonly reason?: GitHubReadRefusal | "internal" | "aborted";
-  readonly pulls: number;
-  readonly reviews: number;
-  readonly follows: number;
-  readonly lacks: number;
-  readonly none: number;
-  readonly templates: number;
-  readonly truncated: boolean;
-}
-
 export interface GitHubReviewAuditOptions<Context extends ManagedMcpInvocationContext> extends Pick<
   GitHubReadProviderOptions<Context>,
   "binding" | "request" | "reviewTemplates"
 > {
   readonly observe?: (correlationId: string, observation: GitHubReviewAuditObservation) => void;
-}
-
-interface Refused {
-  readonly refused: GitHubReadRefusal;
-}
-
-function operationRequest(
-  tool: "github.pull-requests" | "github.reviews",
-  repository: GitHubRepository,
-  args: CatalogJsonObject,
-  size: number,
-): ReturnType<typeof githubOperationRequest> {
-  const operation = githubReadOperations().find((entry) => entry.tool === tool);
-  const request =
-    operation === undefined ? undefined : githubOperationRequest(operation, repository, args);
-  if (request?.kind === "rest") request.query.set("per_page", String(size));
-  return request;
-}
-
-interface Rows {
-  readonly rows: readonly Readonly<Record<string, unknown>>[];
-  /** GitHub announced a further page. */
-  readonly more: boolean;
-  /** Rows that were not objects. Only a review page keeps reading past them. */
-  readonly unreadable: number;
-}
-
-async function rows(
-  read: GitHubReviewRead,
-  request: ReturnType<typeof githubOperationRequest>,
-  keepReadable = false,
-): Promise<Rows | Refused> {
-  if (request === undefined) return { refused: "invalid-arguments" };
-  const reply = gitHubReviewReadReply(await read(request));
-  if ("reason" in reply) return { refused: reply.reason };
-  if (!Array.isArray(reply.body)) return { refused: "github-response-unavailable" };
-  const objects = reply.body.map(gitHubJsonObject);
-  const readable = objects.filter((row) => row !== undefined);
-  const unreadable = objects.length - readable.length;
-  return unreadable > 0 && !keepReadable
-    ? { refused: "github-response-unavailable" }
-    : { rows: readable, more: reply.more === true, unreadable };
-}
-
-function positive(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
-
-/**
- * A review row of a documented state, a usable id and a text (which may be empty); anything else
- * is not guessed at.
- */
-function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview | undefined {
-  const id = positive(row.id);
-  const state = REVIEW_STATES.find((known) => known === row.state);
-  const { body } = row;
-  return id === undefined || state === undefined || typeof body !== "string"
-    ? undefined
-    : { id, state, body };
-}
-
-function readPull(
-  read: GitHubReviewRead,
-  repository: GitHubRepository,
-  number: number,
-): Promise<GitHubAuditPull | Refused> {
-  return reviewPages(read, repository, { number, reviews: [], reviewsTruncated: false }, 1);
-}
-
-/** Pages are read one after another: whether the next is read depends on this one. */
-async function reviewPages(
-  read: GitHubReviewRead,
-  repository: GitHubRepository,
-  pull: GitHubAuditPull,
-  page: number,
-): Promise<GitHubAuditPull | Refused> {
-  const request = operationRequest(
-    "github.reviews",
-    repository,
-    { number: pull.number, page },
-    REVIEWS_PAGE_SIZE,
-  );
-  // A row that is not an object is unreadable like a malformed review: the rest stays audited.
-  const list = await rows(read, request, true);
-  if ("refused" in list) return list;
-  const audited = list.rows.map((row) => auditReview(row));
-  const pageRead = {
-    number: pull.number,
-    reviews: [
-      ...pull.reviews,
-      ...audited.filter((review): review is GitHubAuditReview => review !== undefined),
-    ],
-    // An unreadable row marks the pull request truncated, as a page GitHub still holds does.
-    reviewsTruncated: pull.reviewsTruncated || list.unreadable > 0 || audited.includes(undefined),
-  };
-  if (!list.more) return pageRead;
-  if (page === REVIEWS_PAGES_MAX) return { ...pageRead, reviewsTruncated: true };
-  return reviewPages(read, repository, pageRead, page + 1);
-}
-
-async function readPulls(
-  read: GitHubReviewRead,
-  repository: GitHubRepository,
-  page: number,
-): Promise<{ readonly pulls: readonly GitHubAuditPull[]; readonly full: boolean } | Refused> {
-  const list = await rows(
-    read,
-    operationRequest(
-      "github.pull-requests",
-      repository,
-      { state: "all", page },
-      GITHUB_REVIEW_AUDIT_PULLS_MAX,
-    ),
-  );
-  if ("refused" in list) return list;
-  const pulls = await auditPulls(
-    read,
-    repository,
-    list.rows.slice(0, GITHUB_REVIEW_AUDIT_PULLS_MAX),
-    [],
-  );
-  if ("refused" in pulls) return pulls;
-  return { pulls, full: list.more || list.rows.length >= GITHUB_REVIEW_AUDIT_PULLS_MAX };
-}
-
-/** Pull requests are read one after another, so one page never fans out into parallel reads. */
-async function auditPulls(
-  read: GitHubReviewRead,
-  repository: GitHubRepository,
-  rest: Rows["rows"],
-  pulls: readonly GitHubAuditPull[],
-): Promise<readonly GitHubAuditPull[] | Refused> {
-  const [row, ...after] = rest;
-  if (row === undefined) return pulls;
-  const number = positive(row.number);
-  if (number === undefined) return { refused: "github-response-unavailable" };
-  const pull = await readPull(read, repository, number);
-  if ("refused" in pull) return pull;
-  return auditPulls(read, repository, after, [...pulls, pull]);
-}
-
-async function readTemplates(
-  read: GitHubReviewRead,
-  binding: GitHubReadBinding,
-  repository: GitHubRepository,
-  source: GitHubTemplateSourceOptions,
-): Promise<readonly GitHubAuditTemplate[] | Refused> {
-  const organization = binding.scope.repositories.find(
-    ({ id }) => id === source.organizationRepositoryId,
-  );
-  const selection = await listGitHubReviewTemplateCatalog(
-    {
-      request: read,
-      ...(source.directory === undefined ? {} : { directory: source.directory }),
-      ...(source.personal === undefined ? {} : { personal: source.personal }),
-      ...(organization === undefined ? {} : { organization }),
-    },
-    repository,
-  );
-  // An unreadable catalog would turn every review into an "unknown template" by guess.
-  const failure = selection.unavailable[0];
-  if (failure !== undefined) return { refused: failure };
-  return selection.templates.map(({ template, source: origin }) => ({
-    template,
-    revision: sourceRevision(origin),
-    ...(origin.kind === "personal"
-      ? {}
-      : { origin: { kind: origin.kind, repository: origin.repository, path: origin.path } }),
-  }));
-}
-
-function resultData(
-  audit: GitHubReviewAudit,
-  facts: {
-    readonly repository: string;
-    readonly page: number;
-    readonly more: boolean;
-    readonly templates: number;
-  },
-): CatalogJsonObject {
-  const base = {
-    operation: GITHUB_REVIEW_AUDIT,
-    outcome: "succeeded",
-    repository: facts.repository,
-    page: facts.page,
-    ...(facts.more && facts.page < PAGE_MAX ? { nextPage: facts.page + 1 } : {}),
-    totals: audit.totals,
-    pullsOmitted: audit.pullsOmitted,
-    truncated: audit.truncated || (facts.more && facts.page >= PAGE_MAX),
-    templateCount: facts.templates,
-    untrusted: true,
-  };
-  // The audit holds only JSON values; the cast states that for the catalog's JSON type.
-  const full = {
-    ...base,
-    pulls: audit.pulls,
-    detailOmitted: false,
-  } as unknown as CatalogJsonObject;
-  if (catalogJsonBytes(full) <= MAX_RESULT_BYTES) return full;
-  const lean = {
-    ...base,
-    pulls: audit.pulls.map(withoutReviews),
-    detailOmitted: true,
-    truncated: true,
-  } as unknown as CatalogJsonObject;
-  if (catalogJsonBytes(lean) <= MAX_RESULT_BYTES) return lean;
-  // Without section names a pull request is a few counts and one template name: thirty of them
-  // always fit, so the verdicts survive even when every pull request lacks long section names.
-  return {
-    ...base,
-    pulls: audit.pulls.map((pull) => withoutSectionNames(withoutReviews(pull))),
-    detailOmitted: true,
-    truncated: true,
-  } as unknown as CatalogJsonObject;
-}
-
-/** The pull request audit without its reviews, kept per verdict so `lacking` stays reachable. */
-type LeanPull = GitHubPullAudit extends infer Pull
-  ? Pull extends GitHubPullAudit
-    ? Omit<Pull, "reviews">
-    : never
-  : never;
-
-function withoutReviews({ reviews: _reviews, ...pull }: GitHubPullAudit): LeanPull {
-  return pull;
-}
-
-function withoutSectionNames(pull: LeanPull): LeanPull {
-  return pull.status === "lacks"
-    ? { ...pull, lacking: [], lackingTruncated: pull.lacking.length > 0 || pull.lackingTruncated }
-    : pull;
-}
-
-function observation(audit: GitHubReviewAudit, templates: number): GitHubReviewAuditObservation {
-  const { totals } = audit;
-  return {
-    outcome: "completed",
-    pulls: totals.pulls,
-    reviews: totals.reviewsConsidered,
-    follows: totals.follows,
-    lacks: totals.lacks,
-    none: totals.none,
-    templates,
-    truncated: audit.truncated,
-  };
 }
 
 const REFUSED_FACTS = {
@@ -458,36 +249,42 @@ interface AuditOutcome {
   readonly seen: GitHubReviewAuditObservation;
 }
 
-async function execute<Context extends ManagedMcpInvocationContext>(
+interface Connection {
+  readonly binding: GitHubReadBinding;
+  readonly repository: GitHubRepository;
+  readonly read: GitHubReviewRead;
+  readonly page: number;
+}
+
+/** The connection, repository and page a call names, or why it names none. */
+function connect<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
   args: CatalogJsonObject,
   context: Context,
-): Promise<AuditOutcome> {
-  const refuse = (reason: GitHubReadRefusal): AuditOutcome => ({
-    result: githubReadRefusal(reason),
-    seen: { ...REFUSED_FACTS, outcome: "refused", reason },
-  });
+): Connection | GitHubReadRefusal {
   const binding = options.binding(context);
-  if (binding === undefined) return refuse("connector-scope-missing");
+  if (binding === undefined) return "connector-scope-missing";
   const page = args.page === undefined ? 1 : positive(args.page);
-  if (page === undefined || page > PAGE_MAX) return refuse("invalid-arguments");
+  if (page === undefined || page > PAGE_MAX) return "invalid-arguments";
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return refuse("repository-outside-scope");
+  if (repository === undefined) return "repository-outside-scope";
   const read: GitHubReviewRead = (query) => {
     context.signal.throwIfAborted();
     return context.beforeEffect()
       ? options.request(binding, query, context)
       : Promise.resolve({ kind: "stale-connection" });
   };
-  const templates = await readTemplates(
-    read,
-    binding,
-    repository,
-    options.reviewTemplates?.(context) ?? {},
-  );
-  if ("refused" in templates) return refuse(templates.refused);
+  return { binding, repository, read, page };
+}
+
+/** One page of pull requests, audited and shaped as a result. */
+async function auditedPage(
+  connection: Connection,
+  templates: readonly GitHubAuditTemplate[],
+): Promise<AuditOutcome | Refused> {
+  const { repository, read, page } = connection;
   const audited = await auditPage(read, repository, page, templates);
-  if ("refused" in audited) return refuse(audited.refused);
+  if ("refused" in audited) return audited;
   const { audit, more } = audited;
   const data = resultData(audit, {
     repository: `${repository.owner}/${repository.name}`,
@@ -496,6 +293,28 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     templates: templates.length,
   });
   return { result: { data }, seen: observation(audit, templates.length) };
+}
+
+async function execute<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReviewAuditOptions<Context>,
+  args: CatalogJsonObject,
+  context: Context,
+  memo: WindowMemo,
+): Promise<AuditOutcome> {
+  const refuse = (reason: GitHubReadRefusal): AuditOutcome => ({
+    result: githubReadRefusal(reason),
+    seen: { ...REFUSED_FACTS, outcome: "refused", reason },
+  });
+  const connection = connect(options, args, context);
+  if (typeof connection === "string") return refuse(connection);
+  const { binding, repository, read } = connection;
+  const source = options.reviewTemplates?.(context) ?? {};
+  const templates = await readTemplates(read, binding, repository, source);
+  if ("refused" in templates) return refuse(templates.refused);
+  const done = windowed(args)
+    ? await auditWindow({ repository, binding, read, templates }, args, memo)
+    : await auditedPage(connection, templates);
+  return "refused" in done ? refuse(done.refused) : done;
 }
 
 /** An audit its caller cancelled is recorded as aborted, not as a defect of the audit. */
@@ -509,6 +328,8 @@ function settledAudit(
 export function createGitHubReviewAuditTool<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
 ): ManagedMcpTool<Context> {
+  // Windowed questions continue across calls; Keiko holds their running counts here.
+  const memo = createWindowMemo();
   return {
     ...GITHUB_REVIEW_AUDIT_DECLARATION,
     async execute(args, context): Promise<ManagedMcpToolResult> {
@@ -518,7 +339,7 @@ export function createGitHubReviewAuditTool<Context extends ManagedMcpInvocation
         reason: "internal",
       };
       try {
-        const outcome = await execute(options, args, context);
+        const outcome = await execute(options, args, context, memo);
         seen = outcome.seen;
         return {
           ...outcome.result,

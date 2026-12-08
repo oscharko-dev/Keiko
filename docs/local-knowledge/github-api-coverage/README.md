@@ -74,12 +74,12 @@ redirects them to another host, which waits for an owner decision on that egress
 
 | Deployment     | executable | deferred | unavailable | not-planned | total |
 | -------------- | ---------: | -------: | ----------: | ----------: | ----: |
-| api.github.com |         43 |      938 |         440 |         288 |  1709 |
-| ghec           |         43 |     1048 |         143 |         475 |  1709 |
-| ghes-3.20      |         43 |      599 |         647 |         420 |  1709 |
-| ghes-3.21      |         43 |      604 |         638 |         424 |  1709 |
-| ghes-3.22      |         43 |      604 |         634 |         428 |  1709 |
-| ghes-3.23      |         43 |      618 |         604 |         444 |  1709 |
+| api.github.com |         46 |      935 |         440 |         288 |  1709 |
+| ghec           |         46 |     1045 |         143 |         475 |  1709 |
+| ghes-3.20      |         46 |      596 |         647 |         420 |  1709 |
+| ghes-3.21      |         46 |      601 |         638 |         424 |  1709 |
+| ghes-3.22      |         46 |      601 |         634 |         428 |  1709 |
+| ghes-3.23      |         46 |      615 |         604 |         444 |  1709 |
 
 <!-- accounting:end -->
 

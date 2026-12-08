@@ -194,6 +194,30 @@ const RESULT_FIXTURES: readonly ResultFixture[] = [
     facts: [["Fixture conversation comment", "Fixture conversation comment"]],
   },
   {
+    operation: "github.release-by-tag",
+    title: ["GitHub release by tag", "GitHub-Release zum Tag"],
+    item: { id: "501", name: "v1.2.0", title: "Release 1.2.0", draft: false },
+    facts: [
+      ["Tag v1.2.0", "Tag v1.2.0"],
+      ["Release ID 501", "Release-ID 501"],
+    ],
+  },
+  {
+    operation: "github.release-assets",
+    title: ["Files of a GitHub release", "Dateien eines GitHub-Releases"],
+    item: { id: "7001", name: "keiko.tgz", byteCount: 14, digest: `sha256:${"d".repeat(64)}` },
+    facts: [
+      ["14 bytes", "14 Byte"],
+      ["Checksum sha256:dddddddddddd", "Prüfsumme sha256:dddddddddddd"],
+    ],
+  },
+  {
+    operation: "github.release-notes",
+    title: ["Generated release notes", "Erzeugte Release-Notizen"],
+    item: { title: "Release 1.3.0", text: "What changed in 1.3.0" },
+    facts: [["What changed in 1.3.0", "What changed in 1.3.0"]],
+  },
+  {
     operation: "github.review-threads",
     title: ["GitHub review threads", "GitHub-Review-Threads"],
     item: { id: "PRRT_fixture", resolved: false, line: 9, commentCount: 3 },
@@ -1251,6 +1275,105 @@ describe("GitHub tool receipts in Chat history", () => {
     ).toBeVisible();
     expect(card.getByText("Follows no review template · Reviews audited: 1")).toBeVisible();
     expect(card.getByText("#12")).toBeVisible();
+  });
+
+  it.each([
+    ["en", "This is a preview. Nothing was created on GitHub."],
+    ["de", "Das ist eine Vorschau. Auf GitHub wurde nichts angelegt."],
+  ] as const)("says generated release notes are only a preview in %s", async (locale, line) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    await loadLocaleMessages(locale);
+    await loadOptionalWidgetMessages(locale);
+    renderTranscript(
+      readExchange({
+        operation: "github.release-notes",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [{ title: "Release 1.3.0", text: "What changed" }],
+        truncated: false,
+      }),
+    );
+    expect(screen.getByText(line, { exact: false })).toBeVisible();
+  });
+
+  it.each([
+    [
+      "en",
+      [
+        "Window: since 2026-11-01, until 2026-11-30, merged only",
+        "4 pull requests in the window: 4 merged, 0 not merged",
+        "Merged with an approval on the merged version: 1",
+        "Merged without an approval: 2",
+        "bob: 3 pull requests (approved 2, changes requested 0, comments only 1)",
+        "Not complete yet: 120 pull requests read so far. These counts cover only those.",
+        "Merged without an approval",
+      ],
+    ],
+    [
+      "de",
+      [
+        "Zeitraum: ab 2026-11-01, bis 2026-11-30, nur zusammengeführte",
+        "4 Pull Requests im Zeitraum: 4 zusammengeführt, 0 nicht zusammengeführt",
+        "Mit Freigabe auf dem zusammengeführten Stand: 1",
+        "Ohne Freigabe zusammengeführt: 2",
+        "bob: 3 Pull Requests (freigegeben 2, Änderungen gefordert 0, nur kommentiert 1)",
+        "Noch nicht vollständig: bisher 120 Pull Requests gelesen. Diese Zahlen betreffen nur sie.",
+        "Ohne Freigabe zusammengeführt",
+      ],
+    ],
+  ] as const)("shows Keiko's window counts of a review audit in %s", async (locale, lines) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    await loadLocaleMessages(locale);
+    await loadOptionalWidgetMessages(locale);
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        totals: {
+          pulls: 4,
+          follows: 0,
+          lacks: 0,
+          none: 4,
+          reviewsConsidered: 5,
+          reviewsOmitted: 0,
+        },
+        pullsOmitted: 0,
+        truncated: true,
+        templateCount: 0,
+        untrusted: true,
+        detailOmitted: false,
+        window: {
+          since: "2026-11-01",
+          until: "2026-11-30",
+          mergedOnly: true,
+          scanned: 120,
+          pulls: 4,
+          merged: 4,
+          notMerged: 0,
+          decisions: { approved: 1, changesRequested: 1, noApproval: 2, unverified: 0 },
+          reviewers: [
+            { login: "bob", pulls: 3, approved: 2, changesRequested: 0, commentedOnly: 1 },
+          ],
+          complete: false,
+        },
+        pulls: [
+          {
+            number: 14,
+            reviewsConsidered: 0,
+            reviewsOmitted: 0,
+            truncated: false,
+            reviews: [],
+            status: "none",
+            reason: "no-reviews",
+            merged: true,
+            decision: "no-approval",
+          },
+        ],
+      }),
+    );
+    for (const line of lines)
+      expect(screen.getAllByText(line, { exact: false }).length).toBeGreaterThan(0);
   });
 
   it("never says a review follows no template when the audit could not judge it", () => {
