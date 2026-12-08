@@ -4,11 +4,48 @@ import {
   managedCatalogToolDefinitions,
 } from "./managedProviderCatalog.js";
 
-const ports = vi.hoisted(() => ({ admit: vi.fn(), close: vi.fn() }));
+const ports = vi.hoisted(() => ({ admit: vi.fn(), close: vi.fn(), construct: vi.fn() }));
 vi.mock("@oscharko-dev/keiko-mcp", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@oscharko-dev/keiko-mcp")>()),
-  createManagedMcpHost: (): typeof ports => ports,
+  createManagedMcpHost: (): typeof ports => {
+    ports.construct();
+    return ports;
+  },
 }));
+
+it("reports a provider the managed host refuses while it is being built", async () => {
+  const diagnostics = { record: vi.fn() };
+  const refusal = new TypeError("tool definition refused");
+  const closes = ports.close.mock.calls.length;
+  ports.construct.mockImplementationOnce(() => {
+    throw refusal;
+  });
+  await expect(
+    createManagedProviderCatalog({
+      providers: [],
+      routes: [],
+      profile: { id: "construction-fixture", version: 1 },
+      log: {
+        diagnostics,
+        primary: {
+          write(): void {
+            /* no content retained */
+          },
+        },
+      },
+      correlationId: "managed-construction",
+      now: () => 0,
+    }),
+  ).rejects.toBe(refusal);
+  expect(ports.close).toHaveBeenCalledTimes(closes);
+  expect(diagnostics.record).toHaveBeenCalledOnce();
+  expect(diagnostics.record.mock.calls[0]?.[0]).toMatchObject({
+    correlationId: "managed-construction",
+    operation: "tool-catalog.binding-failed",
+    source: "tool-catalog-binding",
+  });
+  expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("tool definition refused");
+});
 
 it("preserves admission failure when managed-host cleanup also rejects", async () => {
   const diagnostics = { record: vi.fn() };

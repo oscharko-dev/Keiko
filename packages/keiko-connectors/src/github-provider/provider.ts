@@ -26,6 +26,8 @@ import {
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
 import { createGitHubSearchWindow } from "./searchWindow.js";
+import { readGitHubCheckFailures } from "./checkFailures.js";
+import { checkFailuresResult } from "./checkFailureResult.js";
 import { searchGitHubPod } from "./podSearch.js";
 import { fitGitHubResult } from "./resultFit.js";
 import {
@@ -59,10 +61,18 @@ import {
   type GitHubTemplateSourceOptions,
 } from "./reviewTemplateTool.js";
 import {
+  createGitHubReviewAuditTool,
+  type GitHubReviewAuditObservation,
+} from "./reviewAuditTool.js";
+import {
   createGitHubReviewSummaryTool,
   type GitHubReviewFactsObservation,
 } from "./reviewSummaryTool.js";
-import { gitHubJsonObject, type GitHubReviewReadTool } from "./reviewPull.js";
+import {
+  gitHubJsonObject,
+  type GitHubReviewRead,
+  type GitHubReviewReadTool,
+} from "./reviewPull.js";
 import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
 import {
   createConfirmedGitHubOperations,
@@ -123,6 +133,11 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   /** Standalone calls identify the template directly against the current source, without a Chat turn. */
   readonly explicitReviewTemplates?: true;
   readonly reviewLanguage?: (context: Context) => GitHubReviewLanguage;
+  /** Body-free counts of one review audit: the host writes them to its Activity Log. */
+  readonly recordReviewAudit?: (
+    correlationId: string,
+    observation: GitHubReviewAuditObservation,
+  ) => void;
   readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
   readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
   /** Resolved by the host from an earlier result card belonging to this chat. */
@@ -620,6 +635,33 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     : read(repository, args);
 }
 
+/** Several bounded reads of one pull request's checks, assembled by the shared failure-context rules. */
+async function executeCheckFailures<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  input: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+): Promise<ManagedMcpToolResult> {
+  const args = selectedArguments(options, operation, input, context);
+  if (args === undefined || typeof args.number !== "number") return refusal("invalid-arguments");
+  const binding = options.binding(context);
+  if (binding === undefined) return refusal("connector-scope-missing");
+  const repository = resolveGitHubRepository(binding.scope, args.repository);
+  if (repository === undefined) return outsideScope(options, args.repository, context);
+  const read: GitHubReviewRead = (request) => {
+    context.signal.throwIfAborted();
+    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
+    return requestEffect(() => options.request(binding, request, context));
+  };
+  const failures = await readGitHubCheckFailures(read, repository, args.number);
+  if ("reason" in failures) return refusal(failures.reason);
+  return checkFailuresResult(failures, {
+    maxTextBytes: budget(options.maxTextBytes(context)),
+    maxResultBytes: operation.declaration.descriptor.bounds.maxResultBytes,
+  });
+}
+
 function observeResult(result: ManagedMcpToolResult): GitHubReadObservation {
   const { hiddenContentCount, truncated, reason, scopeMismatchCount } = result.data;
   const facts = {
@@ -680,7 +722,9 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
       ...operation.declaration,
       execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
         return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-          execute(options, operation, args, context, requestEffect, quota),
+          operation.tool === "github.check-failures"
+            ? executeCheckFailures(options, operation, args, context, requestEffect)
+            : execute(options, operation, args, context, requestEffect, quota),
         );
       },
     }),
@@ -688,6 +732,16 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
   const turn = createGitHubReviewTurnState();
   const review =
     options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options, turn)];
+  const { recordReviewAudit } = options;
+  const audit =
+    options.reviewTemplates === undefined
+      ? []
+      : [
+          createGitHubReviewAuditTool({
+            ...options,
+            ...(recordReviewAudit === undefined ? {} : { observe: recordReviewAudit }),
+          }),
+        ];
   const summary =
     options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options, turn)];
   const workflows =
@@ -699,6 +753,6 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
         ? createConfirmedGitHubOperations(options)
         : [createGitHubWriteDispatcher(options)];
   }
-  const tools = Object.freeze([...reads, ...review, ...summary, ...workflows, ...writes]);
+  const tools = Object.freeze([...reads, ...review, ...audit, ...summary, ...workflows, ...writes]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

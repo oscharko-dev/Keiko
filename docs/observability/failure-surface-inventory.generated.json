@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0960cd9793a39a264e333f4700d13cbccab9a0b26b863f0055e39ba79bd50445"
+    "catalogDigest": "e994b5f36485042bd36f1ee98ff7fdaccddccd9c8d18fe2b79b972c86dd6f8d4"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 788,
-    "proofCount": 814,
-    "resolvedProofCount": 814,
+    "operationCount": 795,
+    "proofCount": 821,
+    "resolvedProofCount": 821,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -159,22 +159,28 @@
         "git-change.chat.apply",
         "git-change.chat.description-target.denied",
         "github.branches",
+        "github.check-failures",
         "github.comment-issue",
         "github.commits",
         "github.connection.activity",
         "github.create-branch",
         "github.create-issue",
         "github.create-pull-request",
+        "github.create-release",
         "github.delete-branch",
         "github.issue",
         "github.mark-ready",
         "github.merge-pull-request",
         "github.operation.read",
         "github.pod.activity",
+        "github.publish-release",
+        "github.release",
+        "github.releases",
         "github.remove-reviewers",
         "github.reopen-thread",
         "github.request-reviewers",
         "github.resolve-thread",
+        "github.review-audit",
         "github.review.facts",
         "github.review.template",
         "github.review.workflow",
@@ -820,6 +826,7 @@
         "git.snapshot.reserve-denied",
         "git.snapshot.reserved",
         "git.status.bounded",
+        "git.sync.destination-pin.stopped",
         "git.verified-commit",
         "github.fetch.stage-failed",
         "github.merge.dispatch-refused",
@@ -2870,6 +2877,9 @@
     ],
     "git.snapshot.reserved.line": ["packages/keiko-server/src/gitChangeSnapshotRegistry.test.ts"],
     "git.status.bounded.emitted-line": ["packages/keiko-server/src/gitRoutes.test.ts"],
+    "git.sync.destination-pin.stopped.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/chatGitWritePlans.pin.test.ts"
+    ],
     "git.verified-commit.emitted-line": [
       "packages/keiko-server/src/gitDelivery/verifiedCommitService.test.ts"
     ],
@@ -2877,6 +2887,9 @@
       "packages/keiko-server/src/coding-runtime/codingRuntimeVerifiedCommitAuthorityStore.test.ts"
     ],
     "github.branches.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.check-failures.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "github.comment-issue.body-free": [
@@ -2895,6 +2908,9 @@
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "github.create-pull-request.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.create-release.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "github.delete-branch.body-free": [
@@ -2928,8 +2944,17 @@
       "packages/keiko-server/src/github/podRoutes.test.ts",
       "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
     ],
+    "github.publish-release.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
     "github.push.preflight.body-free": [
       "packages/keiko-server/src/gitDelivery/githubPushPreparation.test.ts"
+    ],
+    "github.release.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.releases.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "github.remove-reviewers.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
@@ -2941,6 +2966,9 @@
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "github.resolve-thread.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.review-audit.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "github.review.facts.body-free": [

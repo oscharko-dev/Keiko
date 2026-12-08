@@ -71,6 +71,7 @@
         "scripts/testing/github-chat-lab/preflight.mjs",
         "scripts/testing/github-chat-lab/qualify-reads.mjs",
         "scripts/testing/github-chat-lab/reads-browser.mjs",
+        "scripts/testing/github-chat-lab/release3-browser.mjs",
         "scripts/testing/github-chat-lab/seed.mjs",
         "scripts/testing/github-chat-lab/settings-browser.mjs",
         "scripts/__tests__/fixtures/work-lock-lane/lane.mjs",

@@ -378,6 +378,7 @@ const REPO_ROUTES = [
 function repoRequest(data, path, request) {
   if (path === "") return ok(SYNTHETIC_LAB);
   if (path === "pulls") return pullList(data, request);
+  if (path === "commits") return ok([{ sha: data.refs.get("main") }]);
   for (const [prefix, handle] of REPO_ROUTES)
     if (path.startsWith(prefix)) return handle(data, path.slice(prefix.length), request);
   const pull = localMutation(data, path, request);

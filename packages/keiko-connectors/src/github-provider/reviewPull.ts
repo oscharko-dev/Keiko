@@ -2,6 +2,7 @@ import { githubResponseFailure } from "../github-connection-verification.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
+import { projectGitHubAuthoredText } from "./authoredText.js";
 import { githubPullSnapshot, type GitHubListSnapshot } from "./fileListSnapshot.js";
 import type {
   GitHubHttpReadResult,
@@ -29,7 +30,19 @@ export interface GitHubReviewPull extends GitHubTemplateSubject {
   readonly files: number;
   readonly additions: number;
   readonly deletions: number;
+  /**
+   * The author's title as untrusted text, with hidden content and credential shapes removed. It is
+   * absent when GitHub sent none or when it repeats the connection's own credential.
+   */
+  readonly title?: GitHubReviewPullTitle;
 }
+
+interface GitHubReviewPullTitle {
+  readonly text: string;
+  readonly authorAssociation: string;
+}
+
+type CredentialProbe = ((text: string) => boolean) | undefined;
 
 export function gitHubJsonObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -53,10 +66,23 @@ function gitHubCount(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
+function pullTitle(
+  row: Readonly<Record<string, unknown>>,
+  exposesCredential: CredentialProbe,
+): Pick<GitHubReviewPull, "title"> {
+  if (typeof row.title !== "string") return {};
+  const fact = projectGitHubAuthoredText(row.title, row.author_association, 512);
+  const reflected = [row.title, fact.text].some((text) => exposesCredential?.(text) === true);
+  return reflected || fact.text.length === 0
+    ? {}
+    : { title: { text: fact.text, authorAssociation: fact.authorAssociation } };
+}
+
 function parsePull(
   body: unknown,
   repository: GitHubRepository,
   number: number,
+  exposesCredential: CredentialProbe,
 ): GitHubReviewPull | undefined {
   const row = gitHubJsonObject(body);
   const snapshot = githubPullSnapshot(body);
@@ -70,6 +96,7 @@ function parsePull(
     snapshot,
     ...metadata,
     ...counts,
+    ...pullTitle(row, exposesCredential),
   };
 }
 
@@ -122,7 +149,7 @@ export async function readGitHubReviewPull(
     await read(githubPullVerificationRequest(repository, number)),
   );
   if ("reason" in response) return response;
-  const pull = parsePull(response.body, repository, number);
+  const pull = parsePull(response.body, repository, number, response.exposesCredential);
   if (pull === undefined) return { reason: "github-response-unavailable" };
   return response.exposesCredential?.(pull.branch) === true ||
     redactCredentialShapes(pull.branch, [], true) !== pull.branch

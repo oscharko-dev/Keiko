@@ -130,6 +130,35 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     expect(JSON.stringify(f.activity.events)).not.toContain(body);
   });
 
+  it("offers the review reads, the review audit among them, on a relay with reviews", async ({
+    onTestFinished,
+  }) => {
+    const store = createInMemoryUiStore();
+    onTestFinished(() => {
+      store.close();
+    });
+    const f = await createCodingGitHubPodFixture(RUN, onTestFinished, store);
+    const binding = f.native.resolve(f.view.id);
+    if (binding === undefined) throw new Error("Missing GitHub Pod binding");
+    const relay = f.native.connections(undefined, binding, {
+      runId: RUN,
+      currentScopes: () => ["source-control.read"],
+    });
+    const list = await invoke(relay, RUN, "tools/list", {});
+    expect(list.tools?.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([
+        "github.review-templates",
+        "github.review-summary",
+        "github.review-audit",
+      ]),
+    );
+    const audit = await invoke(relay, RUN, "tools/call", {
+      name: "github.review-audit",
+      arguments: {},
+    });
+    expect(audit.structuredContent).toMatchObject({ operation: "github.review-audit" });
+  });
+
   it("refuses a correctly shaped submit on the writable relay without a grant", async ({
     onTestFinished,
   }) => {
@@ -251,8 +280,15 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     });
     expect(relay.generation(codingGitHubServerDefinition(binding), RUN).aborted).toBe(false);
     const list = await invoke(relay, RUN, "tools/list", {});
-    expect(list.tools).toHaveLength(21);
-    expect(list.tools?.map(({ name }) => name)).toContain("github.pull-request");
+    expect(list.tools).toHaveLength(24);
+    expect(list.tools?.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([
+        "github.pull-request",
+        "github.releases",
+        "github.release",
+        "github.check-failures",
+      ]),
+    );
     const result = await invoke(relay, RUN, "tools/call", {
       name: "github.pull-request",
       arguments: { number: 7 },

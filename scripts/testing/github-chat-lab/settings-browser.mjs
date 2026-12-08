@@ -50,22 +50,27 @@ function systemProgramPaths() {
   return [join(process.env.SystemRoot ?? "C:\\Windows", "System32")];
 }
 
-function labActivityLog(directory, nativeCoding) {
+/**
+ * Every line of the product run goes into the lab's own log. The process-wide logger, which the
+ * browser's client diagnostics and other module-level emitters write through, is bound to it as
+ * well; otherwise it resolves the state directory from this driver's environment and those lines
+ * land in the working directory's `.keiko`, outside the run's evidence.
+ */
+function labActivityLog(directory) {
   const activityLog = createFileServerLogSink(directory, { level: "debug" });
-  const previous = nativeCoding ? getServerLogger() : undefined;
-  if (previous !== undefined)
-    setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
+  const previous = getServerLogger();
+  setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
   return {
     activityLog,
     closeLog: () => {
-      if (previous !== undefined) setServerLogger(previous);
+      setServerLogger(previous);
       activityLog.close?.();
     },
   };
 }
 
 export async function startProduct(directory, port, secret, { nativeCoding = false } = {}) {
-  const { activityLog, closeLog } = labActivityLog(directory, nativeCoding);
+  const { activityLog, closeLog } = labActivityLog(directory);
   const deps = buildUiHandlerDeps({
     configPath: join(directory, "keiko.config.json"),
     evidenceDir: join(directory, "evidence"),

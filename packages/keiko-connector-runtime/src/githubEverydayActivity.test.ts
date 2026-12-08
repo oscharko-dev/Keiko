@@ -13,10 +13,19 @@ import {
   isEverydayGitHubRead,
   recordEverydayGitHubRead,
   recordEverydayGitHubWrite,
+  recordGitHubReviewAudit,
 } from "./githubEverydayActivity.js";
 
 const PROOFS = {
   "github.branches": (line: string) => expectActivityLogProof("github.branches.body-free", line),
+  "github.check-failures": (line: string) =>
+    expectActivityLogProof("github.check-failures.body-free", line),
+  "github.create-release": (line: string) =>
+    expectActivityLogProof("github.create-release.body-free", line),
+  "github.publish-release": (line: string) =>
+    expectActivityLogProof("github.publish-release.body-free", line),
+  "github.release": (line: string) => expectActivityLogProof("github.release.body-free", line),
+  "github.releases": (line: string) => expectActivityLogProof("github.releases.body-free", line),
   "github.comment-issue": (line: string) =>
     expectActivityLogProof("github.comment-issue.body-free", line),
   "github.commits": (line: string) => expectActivityLogProof("github.commits.body-free", line),
@@ -223,4 +232,45 @@ it("preserves successful outcomes and their closed projection facts", () => {
     { level: "info", outcome: "completed", hiddenContentCount: 2, trimmed: true },
   ]);
   expect(persisted.every((row) => row.errorKind === undefined)).toBe(true);
+});
+
+it("persists body-free counts of a review audit, completed and refused", () => {
+  const emitted: object[] = [];
+  const log = {
+    write: (event: object): void => {
+      emitted.push(event);
+    },
+  };
+  const counts = { pulls: 3, reviews: 5, follows: 2, lacks: 1, none: 2, templates: 4 };
+  recordGitHubReviewAudit(log, "audit-correlation", {
+    outcome: "completed",
+    truncated: false,
+    ...counts,
+  });
+  recordGitHubReviewAudit(log, "audit-correlation", {
+    outcome: "refused",
+    reason: "repository-outside-scope",
+    truncated: false,
+    pulls: 0,
+    reviews: 0,
+    follows: 0,
+    lacks: 0,
+    none: 0,
+    templates: 0,
+  });
+  const [done, refused] = emitted.map((event) =>
+    expectActivityLogProof("github.review-audit.body-free", formatActivityLogProofLine(event)),
+  );
+  expect(done).toMatchObject({
+    op: "github.review-audit",
+    correlationId: "audit-correlation",
+    outcome: "completed",
+    ...counts,
+    truncated: false,
+  });
+  expect(refused).toMatchObject({
+    outcome: "refused",
+    reason: "repository-outside-scope",
+    pulls: 0,
+  });
 });

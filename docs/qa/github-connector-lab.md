@@ -1250,3 +1250,85 @@ SHA-256 is `8e5957d3225e749929a82d784579853009bf810b54186d25a2471caa7b6a3297`.
 
 This walk found the denied-folder gap fixed in `23be0063c`. Before that fix, the chooser's
 deny-listed folder showed the generic invalid-selection sentence and recorded no refusal.
+
+## Release 3 qualification (#4617)
+
+Release 3 adds the release reads (`github.releases`, `github.release`), the draft release write
+(`github.create-release`, which follows the access mode) and its publication
+(`github.publish-release`, which asks on its card in every mode), the failure context of a pull
+request's checks (`github.check-failures`) and the review audit (`github.review-audit`). The walk
+below exercises every one of them in ordinary Chromium Chat against the live lab, with the
+reviewer's connection attached as a GitHub Pod, and reads each effect back from GitHub with a
+separate native call. It is run by hand with a verified local model and is not part of any
+automated gate.
+
+Build the current product first, packages and UI: the walk serves `dist/ui/static`, so
+`npm run build` alone leaves an older UI in front of the new server, and that UI refuses events it
+does not know as `MALFORMED_DESKTOP_CHAT_STREAM_EVENT`. Use the same private session directory, lab
+configuration and resource guard as the Release 2 walk. The model comes from `LAB_MODEL` and defaults to the verified
+`keiko-gemma4-31b-8bit`; the scripted driver is refused.
+
+```bash
+npm run build && npm run build:ui
+export LAB_MODEL=keiko-gemma4-31b-8bit   # optional, this is the default
+node scripts/testing/github-chat-lab/release3-browser.mjs "$LAB_DIRECTORY" "$LOCAL_MODEL_CONFIG" all
+```
+
+A single group can replace `all`: `releases`, `drafts`, `publish`, `checks` or `audit`. `publish`
+creates its own drafts first. The audit group audits the first page and then the page holding the
+lab's templated pull request, and fails the second step unless a pull request there follows or
+lacks a review template, so the comparison cannot pass on pull requests without a template review.
+Set `LAB_REQUIRE_TEMPLATED_AUDIT=1` to require the same of the first page.
+
+| Step       | Person's sentence and card                                                                                                                                                                                                                                                       | Independent check against GitHub                                                                                                                                                                                                                                                     |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `releases` | Ask for the repository's releases. A draft is seeded natively only when the repository has none.                                                                                                                                                                                 | The first page of native releases equals the card's rows in order: release ID, tag, draft flag and base (`target_commitish`).                                                                                                                                                        |
+| `release`  | Ask for the details of the first release.                                                                                                                                                                                                                                        | One row whose ID, tag, draft flag, base and title equal the native release.                                                                                                                                                                                                          |
+| `drafts`   | Ask for a draft release for a fresh tag once in each access mode; the card is answered where one appears.                                                                                                                                                                        | A native release exists with that ID, `draft: true`, the tag, title and body. Ask for approval and Supervised workspace show one card each; Full access shows none.                                                                                                                  |
+| `publish`  | In Full access, ask to publish one of the drafts: decline on the card, then confirm on a second request. The card names the title, text, pre-release flag, the commit the tag will name, the files publishing makes downloadable and whether the release becomes the latest one. | After the decline the release is still a draft with no `published_at` and no tag ref. After the confirm it is not a draft, `published_at` is set and the tag ref names the commit the card showed.                                                                                   |
+| `checks`   | Ask why the checks of the failing-check fixture pull request failed.                                                                                                                                                                                                             | The summary row carries the head commit, `complete`, and the count of failed native check runs plus failing commit statuses; each failing status is a `status` entry named by its context; a check-summary entry has the failing run's ID and title; the passing run's ID is absent. |
+| `audit`    | Ask for an audit of the repository's reviews: template followed and sections missing per pull request, on the first page and on the page holding the templated pull request, each named by its page.                                                                             | The script rebuilds the audit from native pull requests, reviews, the provenance trailer and the templates at the commit each review recorded, and requires equal status, template, lacking sections and totals.                                                                     |
+
+Each step also requires exactly one new complete persisted Activity Log terminal of the typed
+operation with the expected outcome (`refused` for the decline). The independent audit lives in
+`release3-audit.mjs` and does not call the product's audit code. It simplifies two points that
+the synthetic lab text never reaches: only ATX level-two headings are read as sections, and a
+template name is compared as written.
+
+Only what the run created is removed, identified by its unique `keiko-lab-r3-` prefix: draft and
+published releases first, then the tags. The run fails when anything with the prefix remains. A
+published release can become the repository's latest release for as long as it exists.
+
+The receipt is one body-free JSON line, also written as `release3-evidence.json` in the run's
+private state directory. It carries the model label, a digest of the walked cases, one row per
+step with its access mode, decision count and counts (`itemCount`, `failureEntryCount`,
+`auditPullCount`, `auditFollowCount`, `auditLackCount`, `auditNoneCount`) and no text from GitHub.
+
+### Release 3 receipts on `ee3de9cd7`
+
+Walked on 2026-12-08 on macOS (Node 26.13.1) through ordinary Chromium Chat with
+`keiko-gemma4-31b-8bit`, after `npm run build` and `npm run build:ui`. Every group passed, and
+each step matched one new persisted typed terminal.
+
+| Group          | Cases: access mode and decisions                                                                                                                                 | Counts                                                                                                            | Body-free receipt SHA-256                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `releases`     | List and one release, Ask for approval, no card                                                                                                                  | `itemCount` 1; ID, tag, draft flag and base equal GitHub's                                                        | `baa682fa1430d6866af446b8b328f8793abc2a20f5621649ac5b1e90764835c3` |
+| `publish`      | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card); in Full access publishing declined, then confirmed (one card each) | The release stayed a draft after the decline; after the confirm the tag names the commit the card showed          | `0c3659976fc9323810ca46c67a4609669b45ca8023614f31111ee5ff6331490e` |
+| `checks`       | Failure analysis of the failing fixture pull request, Ask for approval, no card                                                                                  | `failureEntryCount` 2, equal to GitHub's failed check runs and failing statuses                                   | `91eca74d7a9dcc87c9771abe1df3cdc2b7bbfa1ca3408c13e8d2edca6b6a3c23` |
+| `audit`        | First page, then the page holding the templated pull request, Ask for approval, no card                                                                          | 30 pull requests per page; first page 30 without a template; templated page 1 lacking sections, 29 without        | `e66861a8bce79bd98c668ad129783cea3899b8e71cf3bff3dbacccd8ebffdefa` |
+| Fetch and pull | A fetch and a pull walked in Chat; the remote re-pointed while the card was open                                                                                 | 7 of 7 checks: each card names its destination and reads back; the re-pointed run was refused and fetched nothing | `64adb3bcb5e15484fb6e41e6d01fa4c2f721fd05362f5311cd81f22cb9448230` |
+
+A second `publish` run on `7d3fe7f9b` with `LAB_CAPTURE_DIR` set kept a picture of the card for the
+visual check: repository, release ID, tag, target, commit, "Tag exists already: No", title,
+"Pre-release: No", text, "Becomes the latest release: Yes" and "Attached files: None", with no
+`true` or `false` and no shortening note.
+
+The walk on the head before, `4109c24ba`, found one product defect and three gaps in the lab
+procedure, all repaired before this run. The release reads failed in Chat as `handler-failed`,
+because the read result carried a field its declared item schema closes; the ref is now reported as
+`base`, and a test serves both reads through the managed host's result schema. The publish card's
+event was refused because the walk served a UI built before the change; the procedure above now
+builds the UI. The first audit step left its page open and the model rightly read the second page
+as well; each step now names its page. The browser's client diagnostics went to the working
+directory's `.keiko` instead of the run's own log; the lab now binds the process-wide logger to the
+run's log.

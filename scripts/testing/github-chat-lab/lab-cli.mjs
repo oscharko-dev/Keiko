@@ -39,6 +39,23 @@ function safeFailure(refused, operation) {
   }
 }
 
+/**
+ * The lab file and line an unexpected failure came from, body-free: the first stack frame in one of
+ * the lab directories, by file name only. A lab refusal keeps its own reason.
+ */
+export function labSourceFailure(error) {
+  const stack = error instanceof Error ? (error.stack ?? "") : "";
+  const frame = stack
+    .split("\n")
+    .map((line) => /\/testing\/(?:github|jira)-chat-lab\/([a-z0-9-]+)\.mjs:(\d+):/u.exec(line))
+    .find((match) => match !== null);
+  const line = Number(frame?.[2] ?? 0);
+  return {
+    reason: labFailure(error),
+    ...(frame ? { sourceFile: frame[1], sourceLine: Number.isSafeInteger(line) ? line : 0 } : {}),
+  };
+}
+
 export function browserFailure(source, ProofError) {
   const file = basename(fileURLToPath(source));
   return (error) => {

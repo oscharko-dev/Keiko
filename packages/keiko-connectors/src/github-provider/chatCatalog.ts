@@ -32,6 +32,7 @@ import {
   GITHUB_REVIEW_SUMMARY_FIELDS,
   GITHUB_REVIEW_PAGE_REFUSAL,
 } from "./reviewSummaryTool.js";
+import { GITHUB_REVIEW_AUDIT, GITHUB_REVIEW_AUDIT_DECLARATION } from "./reviewAuditTool.js";
 import { GITHUB_REVIEW_RISKS_INPUT } from "./reviewBody.js";
 import { GITHUB_WRITE } from "./writeDispatcher.js";
 import { GITHUB_REVIEW_WORKFLOW } from "./reviewTools.js";
@@ -53,11 +54,22 @@ const READ_OPERATIONS = [
     identity: GITHUB_REVIEW_SUMMARY,
     declaration: GITHUB_REVIEW_SUMMARY_DECLARATION,
   },
+  {
+    tool: GITHUB_REVIEW_AUDIT,
+    identity: GITHUB_REVIEW_AUDIT,
+    declaration: GITHUB_REVIEW_AUDIT_DECLARATION,
+  },
 ];
 const OPERATIONS = [...READ_OPERATIONS, ...githubWriteOperations];
+/** The host ends `github.read` at its own deadline, so it waits as long as its slowest read may. */
+const READ_DEADLINE_MS = Math.max(
+  ...READ_OPERATIONS.map(({ declaration }) => declaration.descriptor.bounds.maxDurationMs),
+);
 const BASE_OPERATIONS = BASE.flatMap((name) =>
   githubPodReadOperations().filter(({ tool }) => tool === name),
 );
+const AUDIT_RESULT_FIELDS = (GITHUB_REVIEW_AUDIT_DECLARATION.descriptor.resultSchema.properties ??
+  {}) as Readonly<Record<string, CatalogJsonObject>>;
 const OPERATION = { type: "string", maxLength: 100 } as const;
 
 function object(
@@ -96,6 +108,7 @@ function declaration(
   description: string,
   inputSchema: CatalogJsonObject,
   resultSchema: CatalogJsonObject,
+  maxDurationMs = 30_000,
 ): ManagedMcpToolDeclaration {
   return {
     name,
@@ -114,7 +127,7 @@ function declaration(
         maxArgumentBytes: 4096,
         maxResultBytes: 65536,
         maxResultCount: 60,
-        maxDurationMs: 30000,
+        maxDurationMs,
       },
       idempotency: "server-key-required",
       cancellation: "before-effect",
@@ -124,7 +137,7 @@ function declaration(
 
 const DISCOVER = declaration(
   "github.discover",
-  "Find GitHub reads and writes for issues, pull requests, reviewers, labels, branches, search and merge.",
+  "Find GitHub reads and writes: issues, pull requests, failed checks, reviews, branches, releases, search, merge.",
   object({}),
   DISCOVERY_RESULT,
 );
@@ -151,6 +164,7 @@ const READ = declaration(
   ),
   object(
     {
+      ...AUDIT_RESULT_FIELDS,
       ...GITHUB_READ_RESULT.properties,
       ...GITHUB_TEMPLATE_RESULT_FIELDS,
       ...GITHUB_REVIEW_SUMMARY_FIELDS,
@@ -160,6 +174,7 @@ const READ = declaration(
           ...GITHUB_READ_RESULT.properties.operation.enum,
           GITHUB_REVIEW_TEMPLATES,
           GITHUB_REVIEW_SUMMARY,
+          GITHUB_REVIEW_AUDIT,
         ],
       },
       reason: {
@@ -177,6 +192,7 @@ const READ = declaration(
     },
     GITHUB_READ_RESULT.required,
   ),
+  READ_DEADLINE_MS,
 );
 
 export function githubChatDeclarations(): readonly ManagedMcpToolDeclaration[] {

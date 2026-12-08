@@ -413,3 +413,22 @@ it.each(["contexts", "rules", "oversize-contexts", "oversize-rules"] as const)(
     expect(f.ports.write).not.toHaveBeenCalled();
   },
 );
+
+// The REST accounting grades these routes for github.merge-pull-request (SECONDARY_READS in
+// scripts/testing/github-chat-lab/openapi-inventory.mjs): a new read changes both lists (#4617).
+it("reads the branch routes the REST accounting grades for it", async () => {
+  const { ports, state } = fixture();
+  state.rules.push({ type: "deletion" });
+  const paths: string[] = [];
+  const read: GitHubReviewSubmitPorts["read"] = (request) => {
+    if (request.kind === "rest") paths.push(request.path);
+    return ports.read(request);
+  };
+  await previewGitHubMerge(BINDING, ARGS, read);
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      "/repositories/8/branches/main",
+      "/repositories/8/rules/branches/main",
+    ]),
+  );
+});

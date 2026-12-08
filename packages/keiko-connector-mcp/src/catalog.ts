@@ -167,7 +167,7 @@ function execTool(
   const executor = tool(
     name,
     effect,
-    `Execute one described ${effect} by its operation identity, contract digest and typed arguments.`,
+    `Execute one described ${effect} by operation identity, contract digest and arguments.`,
     object(
       {
         operation: IDENTITY,

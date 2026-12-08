@@ -40,6 +40,11 @@ export {
   type GitHubTemplateSourceOptions,
 } from "./github-provider/reviewTemplateTool.js";
 export {
+  GITHUB_REVIEW_AUDIT,
+  type GitHubReviewAuditObservation,
+} from "./github-provider/reviewAuditTool.js";
+export { previewGitHubRelease, type GitHubReleasePin } from "./github-provider/release.js";
+export {
   GITHUB_REVIEW_SUMMARY,
   type GitHubReviewFactsObservation,
 } from "./github-provider/reviewSummaryTool.js";

@@ -35,6 +35,65 @@ updating the offline manifest pin.
 
 [GitHub's OpenAPI documentation](https://docs.github.com/en/rest/about-the-rest-api/about-the-openapi-description-for-the-rest-api)
 
+## Accounting
+
+Every inventory operation carries a grade and a reason on every deployment, recorded in
+`accounting-ledger.json`. The grades are `executable`, `deferred`, `unavailable` and
+`not-planned`. They are derived, never set per operation. An operation absent from a deployment's
+description is `unavailable`. A route registered in the provider registry (reads, connection
+verification, governed writes) is `executable` and names its Keiko operation. Otherwise the first
+matching path rule in `grading-rules.json` applies (app credentials the connection model cannot
+hold are `unavailable`; repository administration is `not-planned`), then the operation's family
+entry in the same table. A family missing from the table fails the check.
+
+`npm run check:github-api-inventory` recomputes the ledger and fails closed when any operation
+lacks a grade or reason, a grade is outside the closed set, an `executable` grade has no
+registered route or a registered route lacks it, or the ledger or the counts below differ
+byte for byte. After a rule-only change, regenerate with
+`node scripts/testing/github-chat-lab/openapi-inventory.mjs --write-ledger`. A registry change that
+adds or removes a REST route, or alters a write's shape, first stops that command with
+`connector-route-set` or `manifest-drift`: refresh the manifest from the verified sources with
+`--write` and update the pinned manifest digest as described above, then run `--write-ledger`.
+
+Routes a registered tool reads beyond its primary one (the head's check runs and combined commit
+status, the check-run annotations and the Actions job that `github.check-failures` reads) are listed
+as secondary reads in
+`openapi-inventory.mjs` and graded `executable` with that tool's name; they are accounting input,
+not manifest request records. `checkFailures.test.ts` pins that list to the routes a full analysis
+reads.
+
+<!-- accounting:begin -->
+
+| Deployment     | executable | deferred | unavailable | not-planned | total |
+| -------------- | ---------: | -------: | ----------: | ----------: | ----: |
+| api.github.com |         42 |      939 |         440 |         288 |  1709 |
+| ghec           |         42 |     1049 |         143 |         475 |  1709 |
+| ghes-3.20      |         42 |      600 |         647 |         420 |  1709 |
+| ghes-3.21      |         42 |      605 |         638 |         424 |  1709 |
+| ghes-3.22      |         42 |      605 |         634 |         428 |  1709 |
+| ghes-3.23      |         42 |      619 |         604 |         444 |  1709 |
+
+<!-- accounting:end -->
+
+### Qualification by deployment
+
+A grade says what Keiko can run against a deployment's description; qualification says where that
+was proven against a live GitHub.
+
+- **GitHub.com** is qualified: every Release 1 to 3 function is walked in the ordinary UI against
+  the lab repository, with an independent read of GitHub's own state after each step.
+- **Enterprise Cloud with data residency and Enterprise Server 3.20 to 3.23** are not live-qualified,
+  because no native Enterprise lab exists. Connection verification accepts these hosts, and every
+  registered write renders against each description above, but no walk has run against them. This
+  is a recorded limitation, not a qualification.
+- **Pull request delivery from a Code task** is qualified on GitHub.com only. Its delivery identity
+  accepts github.com pull request addresses only, so on a configured Enterprise Server it does not
+  complete. That limitation is separate from the grade of the governed
+  `POST /repos/{owner}/{repo}/pulls` connector route, which is graded from route registration and
+  the deployment description and is already `executable` there. Code-task delivery stays
+  unsupported on Enterprise hosts until its delivery identity is bound to the configured connection
+  and the workflow is live-qualified in a native Enterprise lab (#4648).
+
 ## GraphQL review threads
 
 The fixed `github.review-threads` document looks the repository up by the REST `node_id` the live

@@ -66,7 +66,7 @@ const REQUEST_PREFIXES = [
   "bitte",
 ];
 const TARGET_NOUNS = new Set(
-  "issue issues pr prs branch branches zweig label labels etikett review reviewer reviewers thread meilenstein milestone".split(
+  "issue issues pr prs branch branches zweig label labels etikett review reviewer reviewers thread meilenstein milestone release releases".split(
     " ",
   ),
 );

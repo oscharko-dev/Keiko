@@ -42,6 +42,10 @@ alternatives below record the reasoning of the original decision.
 
 In scope: a dedicated PR gateway in keiko-tools (pure orchestrator + narrow `gh api` adapter port + PR-only endpoint allowlist + PR metadata synthesizer + readiness model + rejection taxonomy); a Node PR executor that shells `gh api` and classifies rejections; a new contracts leaf `git-pull-request.ts` (readiness types, metadata-draft types, rejection taxonomy, pure derivation functions); server PR preview/execute routes reusing the gateway, ledger, and a default-safe PR policy pack; a new sibling UI card `GovernedPullRequestCard.tsx`.
 
+*Amended by #4614 (Release 2):* the adapter port above is now served by the configured GitHub
+connection (`createGitHubPullProvider`); no product path shells `gh api`, and the endpoint allowlist
+is the connector's closed write set (create, body or metadata update, draft transition).
+
 Out of scope: merge execution (#478), force-push, non-GitHub provider rollout (provider-neutral seams are preserved, not implemented for a second provider), project-board mutation, label creation, automatic reviewer assignment beyond structured suggestion types.
 
 ### Cross-branch ADR numbering
@@ -167,7 +171,7 @@ The `GovernedPullRequestCard` is launched from the "PR" action button in the Pub
 
 These tests run in the `ci` job (the required gating check) and require no live GitHub credentials.
 
-**Playwright e2e** (non-gating, coordinator evidence, `tests/e2e/config/playwright.issue-477-pr-command-center.config.ts`, `test:e2e:pr-command-center-477`): drives the real packaged app to assert the read-only preview path (policy outcome display, readiness blockers, metadata-draft editor render) and the blocked state when the base branch is outside the policy namespace. No live `gh api` calls are made in CI.
+**Playwright e2e** (non-gating, coordinator evidence, `tests/e2e/config/playwright.issue-477-pr-command-center.config.ts`, `test:e2e:pr-command-center-477`): drives the real packaged app to assert the read-only preview path (policy outcome display, readiness blockers, metadata-draft editor render) and the blocked state when the base branch is outside the policy namespace. No live GitHub calls are made in CI.
 
 ### D9 — Issue-bound template seed and trusted closing reference
 
@@ -405,7 +409,8 @@ provider-side facts.
   1. **Pre-dispatch check** — `checkLiveHead` runs first. When it does not match,
      `preconditionFailedResult` returns a `GitPrExecResult` with `errorCode: "precondition-failed"`
      and the observed head, and the create/update mutation method on `GitPullRequestAdapter` is
-     **never called** — no `gh api` mutation is dispatched for a stale approval.
+     **never called** — no pull request write is dispatched for a stale approval (since #4614 the
+     write is a GitHub connection call; before it was a `gh api` mutation).
   2. **Post-dispatch check** — after a successful create/update, the same live head is read again.
      A branch can still move in the narrow window between the pre-check and the provider call; if it
      has, `draftedButDriftedResult` reports the dispatched outcome as drift (not as clean success)
@@ -509,6 +514,9 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
 
 ## Alternatives Considered
 
+These record the reasoning of the original #477 decision. The `gh api` transport they compare
+against was retired by #4614; the separate pull request authority they argue for still stands.
+
 ### Alternative 1: Extend the publish gateway (git-publish-gateway.ts) to handle PR operations
 
 - **Pros**: One gateway file; reuses the existing `GitRemotePublishAdapter` port pattern and the publish allowlist infrastructure.
@@ -561,7 +569,7 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
 - ADR-0085: Governed remote publish gateway (parallel gateway pattern mirrored; publish gateway unchanged)
 - ADR-0019: Modular Package Architecture (leaf-package rule; dependency direction; `arch:check`; god-module threshold)
 - ADR-0051: Design System visual-regression and acceptance gate (globals.css untouched; inline CSS vars only)
-- ADR-0043: Enforced Execution Isolation (sandbox network policy; `gh api` uses `inherit` network, same as push)
+- ADR-0043: Enforced Execution Isolation (sandbox network policy; the push still uses `inherit` network; since #4614 pull request calls are GitHub connection requests and no `gh` process is started)
 - Issue #477: GitHub-first pull request command center and metadata orchestration (this ADR)
 - Issue #478: Merge governance (next child; extends provider execution; NOT in this slice)
 - Issue #470: Epic — governed end-to-end Git delivery

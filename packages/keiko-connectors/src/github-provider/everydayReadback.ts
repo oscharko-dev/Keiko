@@ -1,21 +1,18 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GitHubReadBinding } from "./provider.js";
-import type { GitHubRestReadRequest } from "./requests.js";
+import { repositoryRead } from "./requests.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
-import { branchRefPath, nativeNumber, type GitHubEverydayWrite } from "./everydayWire.js";
+import {
+  branchRefPath,
+  nativeNumber,
+  type GitHubApprovedRelease,
+  type GitHubEverydayWrite,
+} from "./everydayWire.js";
+import { gitHubTagCommit } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
 
 type Row = Readonly<Record<string, unknown>>;
-
-export function repositoryRead(repositoryId: number, suffix: string): GitHubRestReadRequest {
-  return {
-    kind: "rest",
-    accept: "json",
-    path: `/repositories/${String(repositoryId)}/${suffix}`,
-    query: new URLSearchParams(),
-  };
-}
 
 function listNames(value: unknown, property: string): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -202,10 +199,78 @@ function matchesFields(row: Row, request: GitHubEverydayWrite): boolean {
   return matchesPull(row, request);
 }
 
+/** A created draft carries the requested fields; a published release is no longer a draft. */
+function draftReleaseMatches(row: Row, args: CatalogJsonObject): boolean {
+  if (row.draft !== true || row.tag_name !== args.tag) return false;
+  if (args.title !== undefined && !matchesTitle(args.title, row.name)) return false;
+  if (args.body !== undefined && !matchesBody(args.body, row.body)) return false;
+  return args.target === undefined || row.target_commitish === args.target;
+}
+
+/** The published release carries exactly the approved files, in any order. */
+function publishedAssetsMatch(row: Row, approved: GitHubApprovedRelease): boolean {
+  if (!Array.isArray(row.assets)) return false;
+  const published = new Set<unknown>();
+  for (const asset of row.assets as readonly unknown[]) {
+    const id = gitHubJsonObject(asset)?.id;
+    if (!nativeNumber(id) || published.has(id)) return false;
+    published.add(id);
+  }
+  const wanted = new Set(approved.assets.map(({ id }) => id));
+  return published.size === wanted.size && [...wanted].every((id) => published.has(id));
+}
+
+/** A published release carries exactly the content the person approved. */
+function publishedReleaseMatches(row: Row, approved: GitHubApprovedRelease | undefined): boolean {
+  if (approved === undefined || row.draft !== false || typeof row.published_at !== "string")
+    return false;
+  return (
+    row.tag_name === approved.tag &&
+    matchesTitle(approved.title, row.name ?? "") &&
+    matchesBody(approved.body, row.body) &&
+    row.prerelease === approved.prerelease &&
+    publishedAssetsMatch(row, approved)
+  );
+}
+
+function releaseFieldsMatch(row: Row, request: GitHubEverydayWrite): boolean {
+  if (request.tool === "github.publish-release")
+    return publishedReleaseMatches(row, request.approvedRelease);
+  return (
+    draftReleaseMatches(row, request.args) && row.prerelease === (request.args.prerelease ?? false)
+  );
+}
+
+async function releaseMatches(target: ReadbackTarget): Promise<boolean> {
+  const { request, repository, read, receipt } = target;
+  const id = request.tool === "github.publish-release" ? request.args.releaseId : receipt?.id;
+  if (!nativeNumber(id)) return false;
+  const result = gitHubReviewReadReply(
+    await read(repositoryRead(repository.id, "releases/" + String(id))),
+  );
+  if ("reason" in result) return false;
+  const row = gitHubJsonObject(result.body);
+  if (row?.id !== id || !releaseFieldsMatch(row, request)) return false;
+  const approved = request.approvedRelease;
+  if (request.tool !== "github.publish-release" || approved === undefined) return true;
+  // The published tag names the approved commit, through an annotated tag too.
+  return (await gitHubTagCommit(read, repository.id, approved.tag)) === approved.commit;
+}
+
+/** Mutations whose target is a release or a ref, not an issue or pull request number. */
+function unnumberedMutation(target: ReadbackTarget): Promise<boolean> | undefined {
+  const { tool } = target.request;
+  if (tool === "github.create-release" || tool === "github.publish-release")
+    return releaseMatches(target);
+  return tool === "github.create-branch" || tool === "github.delete-branch"
+    ? branchMatches(target)
+    : undefined;
+}
+
 export async function verifiedMutation(target: ReadbackTarget): Promise<boolean> {
   const { request, read, repository, receipt } = target;
-  if (request.tool === "github.create-branch" || request.tool === "github.delete-branch")
-    return branchMatches(target);
+  const direct = unnumberedMutation(target);
+  if (direct !== undefined) return direct;
   const number = request.args.number ?? receipt?.number;
   if (!nativeNumber(number)) return false;
   if (request.tool === "github.resolve-thread" || request.tool === "github.reopen-thread") {

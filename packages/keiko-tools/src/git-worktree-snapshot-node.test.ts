@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { gitEnv } from "@oscharko-dev/keiko-git";
+import { gitEnv, networkGitEnv } from "@oscharko-dev/keiko-git";
 import { PathDeniedError, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
@@ -38,6 +38,7 @@ import {
   readGitStagedChangeSummary,
   readGitStagedDiff,
   readGitBlobTextWithin,
+  readGitFetchRemoteUrl,
   readGitPushRemoteUrls,
   readGitWorktreeSnapshot,
   readStagedConflictMarkerFileCount,
@@ -868,6 +869,59 @@ describe("effective push destination inspection", () => {
     git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
     await expect(
       readGitPushRemoteUrls(
+        { ...deps(), policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: 8 } },
+        "origin",
+      ),
+    ).rejects.toThrow("truncated");
+  });
+});
+
+describe("effective fetch destination inspection", () => {
+  it("reads the one address a fetch reaches, never a push URL", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    git(["config", "--add", "remote.origin.pushurl", "https://github.com/owner/push-only.git"]);
+    expect(await readGitFetchRemoteUrl(deps(), "origin")).toBe(CONFIGURED_REMOTE_URL);
+  });
+  it("names the first of several URLs, the only one Git fetches from", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    git(["config", "--add", "remote.origin.url", "https://github.com/owner/second.git"]);
+    expect(await readGitFetchRemoteUrl(deps(), "origin")).toBe(CONFIGURED_REMOTE_URL);
+  });
+  it("observes the user's URL rewrite the network fetch applies", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    const home = makeRewritingConfigDir("home", "https://elsewhere.example/");
+    const input = { ...deps(), processEnv: { PATH: process.env.PATH, HOME: home } };
+    expect(await readGitFetchRemoteUrl(input, "origin")).toBe(
+      "https://elsewhere.example/alicedev-team/App.git",
+    );
+  });
+  it("reads the address in the config scope the network fetch itself uses", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    const home = makeRewritingConfigDir("home", "https://elsewhere.example/");
+    const processEnv = { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, "xdg") };
+    const reads: (NodeJS.ProcessEnv | undefined)[] = [];
+    const spawn: SpawnFn = (command, args, options) => {
+      if (args.includes("get-url")) reads.push(options.env);
+      return nodeSpawnFn(command, args, options);
+    };
+    expect(await readGitFetchRemoteUrl({ ...deps(), processEnv, spawn }, "origin")).toBe(
+      "https://elsewhere.example/alicedev-team/App.git",
+    );
+    // A system-scope rewrite the fetch ignores would otherwise put an address on the card that the
+    // fetch never reaches.
+    const fetch = networkGitEnv(processEnv);
+    expect(reads).toHaveLength(1);
+    for (const key of ["HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"])
+      expect(reads[0]?.[key], key).toBe(fetch[key]);
+  });
+  it("fails closed on a missing remote, an unsafe alias and truncated metadata", async () => {
+    await expect(readGitFetchRemoteUrl(deps(), "origin")).rejects.toThrow();
+    await expect(readGitFetchRemoteUrl(deps(), "--upload-pack=x")).rejects.toThrow(
+      "remote alias is unsafe",
+    );
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    await expect(
+      readGitFetchRemoteUrl(
         { ...deps(), policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: 8 } },
         "origin",
       ),

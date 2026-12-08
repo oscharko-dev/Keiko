@@ -1,5 +1,9 @@
 import { canonicalise } from "@oscharko-dev/keiko-security/hashing";
-import { gitDeliveryObservationFailure } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
+import {
+  boundGitCiFailureContext,
+  createGitCiFailureCollection,
+  gitDeliveryObservationFailure,
+} from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { classifyGitProviderReadFailure } from "./git-provider-observation.js";
 import type { GitCiProviderFacts } from "./git-ci-facts.js";
 import { selectGitCiFailureSources } from "./git-ci-failure-context-selection.js";
@@ -10,7 +14,6 @@ import {
   addGitCiJob,
 } from "./git-ci-failure-context-content.js";
 import {
-  GIT_CI_FAILURE_MAX_BYTES,
   GitCiFailureContextError,
   ciFailureObject,
   ciFailurePositive,
@@ -81,35 +84,18 @@ function context(
   sourceCount: number,
 ): BoundedGitCiFailureContext {
   const identity = input.facts.identity;
-  const base = {
-    schemaVersion: "1" as const,
-    trust: "untrusted-provider-content" as const,
-    usage: "diagnostic-data-only" as const,
-    repository: identity.repository,
-    prNumber: identity.number,
-    headSha: identity.headSha,
-    baseSha: identity.baseSha,
-    sourceCount,
-  };
-  const make = (): BoundedGitCiFailureContext => ({
-    ...base,
-    entries: [...collection.entries],
-    completeness: {
+  return boundGitCiFailureContext(
+    {
+      repository: identity.repository,
+      prNumber: identity.number,
+      headSha: identity.headSha,
+      baseSha: identity.baseSha,
+      sourceCount,
       pages: reader.calls,
-      entries: collection.entries.length,
       bytes: reader.bytes,
-      ...(collection.truncated
-        ? { complete: false as const, failure: gitDeliveryObservationFailure("output-truncated") }
-        : { complete: true as const }),
     },
-  });
-  let result = make();
-  while (Buffer.byteLength(JSON.stringify(result), "utf8") > GIT_CI_FAILURE_MAX_BYTES) {
-    collection.entries.pop();
-    collection.truncated = true;
-    result = make();
-  }
-  return result;
+    collection,
+  );
 }
 function unavailable(error: unknown): GitCiFailureContextResult {
   if (error instanceof GitCiFailureContextError)
@@ -130,10 +116,10 @@ export async function readGitCiFailureContext(
     const reader = new GitCiFailureReader(input);
     reader.admit();
     const sources = selectGitCiFailureSources(input.facts);
-    const collection: GitCiFailureCollection = { entries: [], truncated: false };
+    const collection = createGitCiFailureCollection();
     if (sources.length > 0) {
       await reader.checkPullRequest();
-      for (const source of sources) await readSource(reader, source, input, collection);
+      for (const source of sources) await readSource(reader, source, input, collection); // NOSONAR typescript:S9382 -- sources share one reader's call and byte bounds, so they are read in order
       await reader.checkPullRequest();
     }
     const result = context(input, reader, collection, sources.length);

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import type { GitHubReleaseConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { useRef, type ReactNode } from "react";
 import { JiraWriteApproval } from "./JiraWriteApproval";
 import { useFollowNewest } from "@/lib/useFollowNewest";
@@ -49,6 +50,46 @@ async function ready(): Promise<void> {
     expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled(),
   );
 }
+function publishReleaseApproval(
+  release: Partial<
+    Pick<GitHubReleaseConfirmation, "bodyTruncated" | "assets" | "assetCount" | "prerelease">
+  > = {},
+): ChatToolWriteApprovalView {
+  const prerelease = release.prerelease ?? true;
+  return {
+    kind: "mcp-chat-write",
+    configurationDigest: "c".repeat(64),
+    chatId: "chat",
+    invocationId: "call-1",
+    approvalId: "approval-1",
+    operation: "github.publish-release",
+    actionDigest: "a".repeat(64),
+    state: "pending",
+    requestedAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+    githubMutation: {
+      operation: "github.publish-release",
+      repository: "fixture/project",
+      repositoryId: 9,
+      release: {
+        id: 501,
+        tag: "v1.2.0",
+        target: "main",
+        commit: "e".repeat(40),
+        tagExists: false,
+        title: "Spring release",
+        body: "Notes that become public.",
+        bodyTruncated: false,
+        assets: [],
+        assetCount: 0,
+        ...release,
+        prerelease,
+        becomesLatest: !prerelease,
+      },
+    },
+  };
+}
+
 describe("Jira Chat write approvals", () => {
   it("checks current actionability, shows the exact action and requires explicit keyboard approval", async () => {
     const view = approval();
@@ -134,6 +175,117 @@ describe("Jira Chat write approvals", () => {
     expect(decide).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Approve this action" }));
     expect(decide).toHaveBeenCalledExactlyOnceWith(view, "approve");
+  });
+  it("presents the draft release a person is asked to publish before they decide", async () => {
+    const view = publishReleaseApproval();
+    const decide = vi.fn().mockResolvedValue({ ...view, state: "approved" });
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { releaseId: 501 } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={decide}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const value of ["Tag", "v1.2.0", "Target branch or commit", "main", "Release ID", "501"])
+      expect(details).toHaveTextContent(value);
+    // What becomes public, and where its new tag points, before anyone approves it.
+    for (const value of [
+      "Title",
+      "Spring release",
+      "Text",
+      "Notes that become public.",
+      "Pre-release",
+      "Commit",
+      "e".repeat(40),
+      "Tag exists already",
+    ])
+      expect(details).toHaveTextContent(value);
+    // Yes-or-no facts read as words, and a text that was not shortened says nothing about it.
+    expect(within(details).getByText("Yes")).toBeVisible();
+    // The tag does not exist yet, and a pre-release does not become the latest release.
+    expect(within(details).getAllByText("No")).toHaveLength(2);
+    expect(details).toHaveTextContent("Becomes the latest release");
+    expect(details).toHaveTextContent("Attached files");
+    expect(within(details).getByText("None")).toBeVisible();
+    expect(details).not.toHaveTextContent(/\b(?:true|false)\b/u);
+    expect(details).not.toHaveTextContent("Text shortened on this card");
+    expect(screen.getByText("Publish release (public)")).toBeVisible();
+    expect(decide).not.toHaveBeenCalled();
+  });
+  it("says on the publish card when the release text was shortened for it", async () => {
+    const view = publishReleaseApproval({ bodyTruncated: true });
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { releaseId: 501 } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    expect(details).toHaveTextContent("Text shortened on this card");
+    expect(within(details).getAllByText("Yes")).toHaveLength(2);
+  });
+  it("names the files publishing makes downloadable and counts the rest", async () => {
+    const view = publishReleaseApproval({
+      prerelease: false,
+      assets: [
+        { name: "keiko-1.2.0.tgz", size: 1_048_576 },
+        { name: "checksums.txt", size: 512 },
+      ],
+      assetCount: 25,
+    });
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { releaseId: 501 } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    expect(details).toHaveTextContent(
+      "keiko-1.2.0.tgz (1.0 MB), checksums.txt (512 B) and 23 more",
+    );
+    // Not a pre-release: publishing makes it the repository's latest release.
+    expect(details).toHaveTextContent("Becomes the latest release");
+    expect(within(details).getAllByText("Yes")).toHaveLength(1);
+  });
+  it("writes the file sizes of a publication in the person's language", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const view = publishReleaseApproval({
+      prerelease: false,
+      assets: [{ name: "keiko-1.2.0.tgz", size: 1_048_576 }],
+      assetCount: 1,
+    });
+    try {
+      render(
+        <I18nProvider>
+          <JiraWriteApproval
+            approval={view}
+            call={{ id: "call-1", name: "github_write", arguments: { releaseId: 501 } }}
+            turnState="pending"
+            observe={vi.fn().mockResolvedValue(view)}
+            decide={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await waitFor(() =>
+        expect(screen.getByLabelText("Details der vorgeschlagenen Aktion")).toHaveTextContent(
+          "keiko-1.2.0.tgz (1,0 MB)",
+        ),
+      );
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
   });
   it("shows the files bound by the Git write preview before accepting a decision", async () => {
     const view: ChatToolWriteApprovalView = {
@@ -222,6 +374,51 @@ describe("Jira Chat write approvals", () => {
     expect(container.textContent).not.toContain("d".repeat(64));
     expect(await axe(container)).toHaveNoViolations();
   });
+  it.each([
+    ["git.fetch", "Fetch from the remote", {}],
+    ["git.pull", "Pull from the remote", { branch: "feature/report" }],
+  ] as const)(
+    "shows where a %s reads from, as a push card does",
+    async (operation, title, extra) => {
+      const view: ChatToolWriteApprovalView = {
+        kind: "mcp-chat-write",
+        configurationDigest: "c".repeat(64),
+        chatId: "chat",
+        invocationId: "call-sync",
+        approvalId: "approval-sync",
+        operation,
+        actionDigest: "a".repeat(64),
+        state: "pending",
+        requestedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        gitWrite: {
+          operation,
+          paths: [],
+          pathCount: 0,
+          ...extra,
+          remote: "origin",
+          destination: "git.example.invalid/team/report.git",
+          effectDigest: "d".repeat(64),
+        },
+      };
+      const { container } = render(
+        <JiraWriteApproval
+          approval={view}
+          call={{ id: "call-sync", name: "git_write", arguments: { operation } }}
+          turnState="pending"
+          observe={vi.fn().mockResolvedValue(view)}
+          decide={vi.fn()}
+        />,
+      );
+      await ready();
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByText("origin")).toBeInTheDocument();
+      expect(screen.getByText("Destination")).toBeInTheDocument();
+      expect(screen.getByText("git.example.invalid/team/report.git")).toBeInTheDocument();
+      expect(container.textContent).not.toContain("d".repeat(64));
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
   it("shows the staged files, branch and exact message a Git commit write binds", async () => {
     const message = "Update the report\n\nExplain the new totals.";
     const view: ChatToolWriteApprovalView = {

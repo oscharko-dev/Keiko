@@ -3,6 +3,22 @@ import { requireLab } from "./lab-session.mjs";
 
 export const REVIEW_TEMPLATE_PATH = ".github/PULL_REQUEST_TEMPLATE/keiko-review.md";
 export const BASE_REVIEW_TEMPLATE = "# Synthetic review\n\n- Review the synthetic change.\n";
+// The review template the audit walk needs on the default branch: a valid Keiko template in the
+// directory the product catalogue reads, and the host-owned name the seeded review's trailer cites.
+export const AUDIT_TEMPLATE_PATH = ".github/review-templates/synthetic-review-audit.md";
+export const AUDIT_TEMPLATE_NAME = "Synthetic review audit";
+export const AUDIT_TEMPLATE_VERSION = 1;
+export const AUDIT_TEMPLATE = [
+  "---",
+  "keiko: github-review-template",
+  `name: ${AUDIT_TEMPLATE_NAME}`,
+  `version: ${String(AUDIT_TEMPLATE_VERSION)}`,
+  "language: en",
+  "---",
+  "## Summary",
+  "Say what the change does.",
+  "",
+].join("\n");
 const MARKER = "Keiko synthetic fixture";
 export const OPEN_THREAD = "Synthetic open review thread";
 export const RESOLVED_THREAD = "Synthetic resolved review thread";

@@ -36,6 +36,8 @@ export const GITHUB_REPOSITORY_PAGE_SIZE = 30;
 const REPOSITORY_PAGE = { type: "integer", minimum: 1, maximum: MAX_GITHUB_REPOSITORY_PAGE };
 const NUMBER = { type: "integer", minimum: 1, maximum: 2_147_483_647 } as const;
 const PATH = { type: "string", maxLength: 512 } as const;
+/** A release has its own identity, not an issue number. GitHub's ids are positive safe integers. */
+const RELEASE_ID = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } as const;
 export const GITHUB_READ_REPOSITORY = {
   type: "string",
   minLength: 3,
@@ -53,6 +55,7 @@ export const GITHUB_READ_INPUT_FIELDS = {
   base: SHA,
   head: SHA,
   checkName: { type: "string", minLength: 1, maxLength: 128 },
+  releaseId: RELEASE_ID,
   cursor: { type: "string", pattern: "^[A-Za-z0-9_+/=-]{1,512}$" },
 } as const satisfies Readonly<Record<string, CatalogJsonObject>>;
 type InputField = keyof typeof GITHUB_READ_INPUT_FIELDS;
@@ -188,6 +191,8 @@ const READS = {
     [],
     ["page"],
   ],
+  // The standalone review profile lists this tool with its whole output schema; its title and
+  // description are this one text, and both count against the profile's 8 KiB catalog bound.
   "github.pull-request": ["Read a pull request", PULL, "pull_requests:read", ["number"]],
   "github.pull-request-diff": [
     "Read the combined pull request diff",
@@ -272,6 +277,25 @@ const READS = {
     ["number"],
     ["cursor"],
   ],
+  "github.releases": [
+    "List releases, newest first. Drafts appear only for people who may publish.",
+    `${REPO}/releases`,
+    "contents:read",
+    [],
+    ["page"],
+  ],
+  "github.release": [
+    "Read one release, a draft included, by its release id",
+    `${REPO}/releases/{release_id}`,
+    "contents:read",
+    ["releaseId"],
+  ],
+  "github.check-failures": [
+    "Explain why a pull request's checks failed: failed check summaries, annotations and failed job steps at its current head",
+    PULL,
+    "checks:read",
+    ["number"],
+  ],
 } as const satisfies Readonly<Record<string, ReadDefinition>>;
 
 export type GitHubReadTool = keyof typeof READS;
@@ -332,7 +356,7 @@ const COUNT_FIELDS = [
   "changes",
   "byteCount",
 ] as const;
-const FLAG_FIELDS = ["trimmed", "draft", "merged", "resolved", "outdated"] as const;
+const FLAG_FIELDS = ["trimmed", "draft", "merged", "resolved", "outdated", "prerelease"] as const;
 const ITEM = {
   type: "object",
   properties: {
@@ -550,6 +574,10 @@ export const GITHUB_WRITE_FIELDS = {
   commit: GITHUB_READ_INPUT_FIELDS.commit,
   threadId: { type: "string", minLength: 1, maxLength: 256 },
   strategy: { type: "string", enum: ["merge-commit", "rebase", "squash"] },
+  tag: BRANCH,
+  target: BRANCH,
+  prerelease: { type: "boolean" },
+  releaseId: RELEASE_ID,
 } as const;
 
 type Field = keyof typeof GITHUB_WRITE_FIELDS;
@@ -605,6 +633,15 @@ const DEFINITIONS = {
   "github.merge-pull-request": [
     "Request an explicit merge of this exact pull request head after readiness checks and the person's approval",
     ["number", "head", "strategy"],
+  ],
+  "github.create-release": [
+    "Create a DRAFT release for a tag. A draft is not public. Publishing it is a separate step that always asks the person.",
+    ["tag"],
+    ["title", "body", "target", "prerelease"],
+  ],
+  "github.publish-release": [
+    "Publish an existing draft release by its release id. This makes it public, so it always asks the person.",
+    ["releaseId"],
   ],
 } as const satisfies Record<GitHubEverydayWriteOperation, Definition>;
 

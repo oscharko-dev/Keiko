@@ -25,7 +25,10 @@ import type {
 import { GIT_SYNC_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import {
   classifyGitRemoteFailure,
+  createGitProcessRunner,
   GIT_BASE_ARGS,
+  networkGitEnv,
+  type GitProcessOptions,
   type GitRemoteFailureReason,
 } from "@oscharko-dev/keiko-git";
 import {
@@ -46,10 +49,17 @@ import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import {
+  configuredSyncRemote,
+  connectedSyncDestination,
   runGitHubNativeSync,
   type GitHubNativeSyncDeps,
   type GitHubSyncTransportResult,
 } from "./githubNativeSync.js";
+import {
+  pinSyncDestination,
+  type PinnedSyncDestination,
+  type SyncDestinationPin,
+} from "./syncDestinationPin.js";
 
 const DEFAULT_SYNC_MAX_BYTES = 128 * 1024;
 const DEFAULT_SYNC_TIMEOUT_MS = 30_000;
@@ -80,6 +90,11 @@ export interface GitDeliverySyncSeams {
   // `GitDeliveryPublishSeams.approvalStore` does, so a mint issued into the default store is
   // redeemable by execute without the caller wiring an explicit instance.
   readonly approvalStore?: GitDeliveryApprovalStore | undefined;
+  /**
+   * The remote and fetch address a fetch or pull card showed: the run reaches that address and no
+   * other, whatever the remote's configuration says by the time Git contacts the network.
+   */
+  readonly destinationPin?: SyncDestinationPin | undefined;
 }
 
 type SyncRunner<Result> = (
@@ -103,6 +118,27 @@ function syncGitHubWebUrls(seams: GitDeliverySyncSeams): readonly string[] | nul
   return seams.githubCredentialWebUrls(seams.correlationId) ?? null;
 }
 
+/**
+ * The reviewed destination a fetch or pull is bound to. Its address and the remote's settings are
+ * read with the network run's own configuration scope (an injected test runner reads them itself),
+ * so the comparison sees the user's URL rewrites, and the private remote the user's settings for
+ * the remote, exactly as a plain fetch would. The local status reads stay config-isolated.
+ */
+function syncPin(
+  seams: GitDeliverySyncSeams,
+  readRunner: GitProcessRunner,
+  observe: (runner: GitProcessRunner) => GitProcessRunner,
+  sink: ServerLogSink,
+): PinnedSyncDestination | undefined {
+  if (seams.destinationPin === undefined) return undefined;
+  return pinSyncDestination(seams.destinationPin, {
+    resolve:
+      seams.runner === undefined ? observe(createGitProcessRunner(networkGitEnv)) : readRunner,
+    activityLog: sink,
+    correlationId: seams.correlationId,
+  });
+}
+
 // An injected `seams.runner` overrides BOTH runners so tests stay deterministic; in production the
 // local reads use the hardened `defaultGitProcessRunner` while the fetch/pull command uses the
 // credential-capable `defaultGitNetworkProcessRunner` (see networkGitEnv in gitRoutes.ts).
@@ -119,7 +155,9 @@ function normalizeSeams(
   const observe = (runner: GitProcessRunner): GitProcessRunner =>
     observedGitRunner(runner, sink, seams.correlationId);
   const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
-  const fallback = observe(defaultGitNetworkProcessRunner);
+  const pin = syncPin(seams, readRunner, observe, sink);
+  const pinned = (runner: GitProcessRunner): GitProcessRunner => pin?.wrap(runner) ?? runner;
+  const fallback = pinned(observe(defaultGitNetworkProcessRunner));
   const networkRunner: NormalizedSyncSeams["networkRunner"] = (args, options) => {
     const networkOptions = {
       ...options,
@@ -135,13 +173,14 @@ function normalizeSeams(
           preview,
           read: readRunner,
           fallback,
+          reviewed: pin,
           activityLog: sink,
           correlationId: seams.correlationId,
         });
   };
   return {
     readRunner,
-    networkRunner: seams.runner === undefined ? networkRunner : observe(seams.runner),
+    networkRunner: seams.runner === undefined ? networkRunner : pinned(observe(seams.runner)),
     maxBytes: seams.maxBytes ?? DEFAULT_SYNC_MAX_BYTES,
     timeoutMs: seams.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS,
     statusLog: {
@@ -298,6 +337,51 @@ export async function buildSyncPreview(
   // header (branch/upstream/ahead/behind) it carried is complete, so `dirty` stays truthful.
   const complete = { ...parsed, dirty: parsed.dirty || status.truncated };
   return previewFor(operation, complete, remote, hasRequestedRemote(remoteNames, remote));
+}
+
+function localSyncRead(
+  repoRoot: string,
+  seams: GitDeliverySyncSeams,
+): { readonly options: GitProcessOptions; readonly read: GitProcessRunner } {
+  const normalized = normalizeSeams(seams);
+  return {
+    read: normalized.readRunner,
+    options: {
+      cwd: repoRoot,
+      maxBytes: normalized.maxBytes,
+      timeoutMs: normalized.timeoutMs,
+      abortSignal: seams.abortSignal,
+      githubCredentialWebUrls: syncGitHubWebUrls(seams),
+    },
+  };
+}
+
+/**
+ * The remote a fetch or pull given none reads from, as the sync's own transport resolves it: the
+ * branch's configured remote, else the only remote, else `origin`. Read locally, config-isolated.
+ */
+export function syncRemote(
+  repoRoot: string,
+  branch: string | undefined,
+  seams: GitDeliverySyncSeams = {},
+): Promise<string | undefined> {
+  return configuredSyncRemote(branch, localSyncRead(repoRoot, seams));
+}
+
+/**
+ * The address the connected GitHub transport fetches this sync from, selected as the run selects
+ * it; `undefined` when Git carries the sync and Git's own reading of the remote applies.
+ */
+export function connectedSyncAddress(
+  repoRoot: string,
+  preview: GitSyncPreview,
+  seams: GitDeliverySyncSeams = {},
+): Promise<string | undefined> {
+  if (seams.githubNativeSync === undefined) return Promise.resolve(undefined);
+  return connectedSyncDestination(seams.githubNativeSync, {
+    ...localSyncRead(repoRoot, seams),
+    preview,
+  });
 }
 
 // --- execute ---------------------------------------------------------------

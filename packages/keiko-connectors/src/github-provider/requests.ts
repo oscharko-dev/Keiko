@@ -130,6 +130,7 @@ const PAGED = new Set<GitHubReadTool>([
   "github.search-code",
   "github.branches",
   "github.commits",
+  "github.releases",
 ]);
 
 function text(value: unknown): string | undefined {
@@ -181,6 +182,7 @@ function restPath(
     repository_id: String(repository.id),
     pull_number: number,
     issue_number: number,
+    release_id: typeof args.releaseId === "number" ? String(args.releaseId) : undefined,
     ref: encodedRef(args.commit),
     basehead: base === undefined || head === undefined ? undefined : `${base}...${head}`,
     path: file,
@@ -278,6 +280,16 @@ export function githubRepositoryIdentityRequest(
 }
 
 /** GitHub's commit list with no ref starts at the repository's default branch. */
+/** A REST read addressed by the repository's immutable ID. */
+export function repositoryRead(repositoryId: number, suffix: string): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    accept: "json",
+    path: `/repositories/${String(repositoryId)}/${suffix}`,
+    query: new URLSearchParams(),
+  };
+}
+
 export function githubDefaultCommitRequest(repository: GitHubRepository): GitHubRestReadRequest {
   return {
     kind: "rest",

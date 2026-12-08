@@ -236,6 +236,43 @@ async function remoteTemplate(
   else rejectTemplateLimit(options, work, source.kind, "template");
 }
 
+/** A remote template file as a review recorded it: one repository, one path, one commit. */
+export type GitHubRemoteTemplateOrigin = Extract<
+  GitHubReviewTemplateCandidate["source"],
+  { readonly commit: string }
+>;
+
+/**
+ * One template file at the commit a review recorded: the template; absent when the commit or file
+ * does not exist there (404/410) or no longer parses; refused with GitHub's reason when the read
+ * itself failed (a rate limit, an expired token, a lost connection, an unusable response).
+ */
+export type GitHubTemplateAtCommit =
+  | { readonly kind: "template"; readonly template: GitHubReviewTemplate }
+  | { readonly kind: "absent" }
+  | { readonly kind: "refused"; readonly reason: GitHubReadRefusal };
+
+const ABSENT: GitHubTemplateAtCommit = { kind: "absent" };
+
+/** Read and parse one template file at the commit a review recorded. */
+export async function readGitHubReviewTemplateAtCommit(
+  request: GitHubReviewTemplateRequest,
+  origin: GitHubRemoteTemplateOrigin,
+): Promise<GitHubTemplateAtCommit> {
+  const work: SelectionWork = {
+    templates: [],
+    errors: [],
+    unavailable: [],
+    diagnosticsTruncated: false,
+  };
+  await remoteTemplate(origin, { request }, work);
+  const failure = work.unavailable[0];
+  if (failure !== undefined && failure !== "repository-unavailable")
+    return { kind: "refused", reason: failure };
+  const template = work.errors.length === 0 ? work.templates[0]?.template : undefined;
+  return failure === undefined && template !== undefined ? { kind: "template", template } : ABSENT;
+}
+
 function rejectTemplateLimit(
   options: TemplateOptions,
   work: SelectionWork,

@@ -83,6 +83,8 @@ const owner = createChatWriteApprovalOwner<UiHandlerDeps, Envelope, GitHubReview
     if (
       operation === "github.submit-review" ||
       operation === "github.merge-pull-request" ||
+      // Publishing a release is public and outward-facing: it asks in every mode, like a merge.
+      operation === "github.publish-release" ||
       entry.githubEffectAmbiguous === true
     )
       return "review-required";

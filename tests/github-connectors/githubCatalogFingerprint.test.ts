@@ -22,6 +22,8 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
     connectionGeneration: 1,
   });
   expect(coding.tools).not.toHaveProperty(["github.repositories"]);
+  // A Code task reads the review audit like the review templates and the summary (#4617).
+  expect(coding.tools).toHaveProperty(["github.review-audit"], "read");
   const fingerprint = sha256Hex(
     canonicalise({
       operations,
@@ -42,5 +44,5 @@ it("preserves the complete GitHub read catalog and the declarations offered in C
       guidance: { en: gitHubChatGuidance("en"), de: gitHubChatGuidance("de") },
     }),
   );
-  expect(fingerprint).toBe("4f76ef724a73bee98f15c6342dc550b27d5010d2d163f8ac74f0934a587a7fcc");
+  expect(fingerprint).toBe("b682f1608a9922e1a80ae3c461fd8661b130cd6d67ec50ec43e2e0f681bc9254");
 });

@@ -133,6 +133,21 @@ function expectedApproval(exchange, scenario, repository) {
   requireLab(isDeepStrictEqual(fields, scenario.fields), "unexpected-pending-fields");
 }
 
+/**
+ * The card's details must appear; when they do not, the reason is named and, with
+ * `LAB_CAPTURE_DIR` set, the chat region is captured for the operator.
+ */
+async function detailsShown(run, preview) {
+  try {
+    await preview.waitFor();
+  } catch {
+    const directory = process.env.LAB_CAPTURE_DIR;
+    if (directory)
+      await run.region.screenshot({ path: join(directory, "confirmation-missing.png") });
+    throw new LabError("confirmation-details-missing");
+  }
+}
+
 async function decide(run, scenario, exchange) {
   expectedApproval(exchange, scenario, run.repository);
   const caption = scenario.decline ? "Decline this action" : "Approve this action";
@@ -140,7 +155,7 @@ async function decide(run, scenario, exchange) {
     .getByRole("region", { name: "Confirm GitHub change", exact: true })
     .filter({ has: run.page.getByRole("button", { name: caption, exact: true }) });
   const preview = card.getByRole("group", { name: "Proposed action details", exact: true });
-  await preview.waitFor();
+  await detailsShown(run, preview);
   requireLab((await preview.innerText()).includes(run.repository), "confirmation-target-hidden");
   await scenario.beforeDecision?.({ preview, exchange });
   await card.getByRole("button", { name: caption, exact: true }).click();
@@ -169,9 +184,42 @@ const CARD_HEADINGS = {
   "github.resolve-thread": "Resolve review thread",
   "github.reopen-thread": "Reopen review thread",
   "github.merge-pull-request": "Merge pull request",
+  "github.releases": "GitHub releases",
+  "github.release": "GitHub release",
+  "github.check-failures": "Failed checks",
+  "github.review-audit": "Review audit",
+  "github.create-release": "Create draft release",
+  "github.publish-release": "Publish release (public)",
 };
 
-async function observe(run, scenario, prior, timeoutMs, signal) {
+/** The result cards one operation has rendered in the Chat so far, oldest first. */
+function resultCards(region, operation) {
+  return region.getByRole("region", { name: CARD_HEADINGS[operation], exact: true });
+}
+
+/**
+ * The card this turn rendered: the first after the `cardsBefore` an earlier turn of the same
+ * operation left in the Chat. A turn whose card never appears fails, never reads an older card.
+ */
+export async function turnResultCard(region, operation, cardsBefore, timeout = 30_000) {
+  const card = resultCards(region, operation).nth(cardsBefore);
+  try {
+    await card.waitFor({ timeout });
+  } catch {
+    throw new LabError("turn-result-card-missing");
+  }
+  return card;
+}
+
+/** With `LAB_CAPTURE_DIR` set, every result card is kept for the visual check of the walk. */
+async function captureCard(card, operation) {
+  const directory = process.env.LAB_CAPTURE_DIR;
+  if (directory)
+    await card.screenshot({ path: join(directory, `${operation}-${String(Date.now())}.png`) });
+}
+
+async function observe(run, scenario, turn, timeoutMs, signal) {
+  const { prior, cardsBefore } = turn;
   const deadline = Date.now() + timeoutMs;
   const decided = new Set();
   while (Date.now() < deadline) {
@@ -182,10 +230,8 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
     await decidePending(run, scenario, exchanges, decided);
     if (user && ["completed", "failed", "cancelled"].includes(user.turnState)) {
       const data = completedResult(exchanges, scenario, decided.size);
-      const card = run.region
-        .getByRole("region", { name: CARD_HEADINGS[scenario.operation], exact: true })
-        .last();
-      await card.waitFor();
+      const card = await turnResultCard(run.region, scenario.operation, cardsBefore);
+      await captureCard(card, scenario.operation);
       if (scenario.refusalText)
         requireLab(
           scenario.refusalText.test(await card.innerText()),
@@ -201,6 +247,7 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
 export async function walkGitHubTurn(run, scenario, signal) {
   const before = await chatMessages(run.page, run.context, run.chat.id);
   const prior = new Set(before.map(({ id }) => id));
+  const cardsBefore = await resultCards(run.region, scenario.operation).count();
   const prompt = scenario.prompt;
   if (run.modelTurns && !run.modelTurns.has(prompt)) {
     run.modelTurns.set(prompt, {
@@ -222,7 +269,7 @@ export async function walkGitHubTurn(run, scenario, signal) {
   const request = run.page.waitForRequest(isChatSendRequest);
   await run.region.getByRole("button", { name: "Send message", exact: true }).click();
   requireLab((await request).postDataJSON().chatId === run.chat.id, "everyday-turn-wrong-chat");
-  return observe(run, scenario, prior, 240000, signal);
+  return observe(run, scenario, { prior, cardsBefore }, 240000, signal);
 }
 
 async function decidePending(run, scenario, exchanges, decided) {

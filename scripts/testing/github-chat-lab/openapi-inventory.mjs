@@ -6,16 +6,26 @@ import { format, resolveConfig } from "prettier";
 
 import { githubReadOperations } from "@oscharko-dev/keiko-connectors/github-provider";
 import { productionRestWrites } from "./openapi-write-samples.mjs";
+import {
+  accountingSection,
+  buildLedger,
+  checkLedger,
+  replaceAccounting,
+} from "./openapi-grades.mjs";
 
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
 // Review and update this pin after regenerating from the verified upstream descriptions.
-const MANIFEST_SHA256 = "acdf1e7a5bfed2b2a83d640388caaa71e5706e9622daff288c8af3345b3d639d";
+const MANIFEST_SHA256 = "f9739866b87120cd4c9af1af0715bd0e5d55d55d6c7464b1824d7e881a945405";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
   import.meta.url,
 );
+const COVERAGE = new URL("../../../docs/local-knowledge/github-api-coverage/", import.meta.url);
+const LEDGER = new URL("accounting-ledger.json", COVERAGE);
+const RULES = new URL("grading-rules.json", COVERAGE);
+const README = new URL("README.md", COVERAGE);
 const METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options", "trace"]);
 
 const SOURCES = [
@@ -38,6 +48,25 @@ const REGISTRY_READS = new Set(
 // Connection deployment/account verification and the Pod's native repository identity lookup.
 const CONNECTION_READS = new Set(["GET /meta", "GET /user", "GET /repos/{owner}/{repo}"]);
 const REST_WRITES = productionRestWrites();
+// Reads a registered tool makes beyond its primary route. github.check-failures reads the check
+// runs of the pull request's head, the annotations of a failing run and, for an Actions-backed run,
+// its job. checkFailures.test.ts, release.test.ts, branchDeletion.test.ts and mergePull.test.ts pin
+// the routes each tool reads to this list.
+export const SECONDARY_READS = new Map([
+  ["GET /repos/{owner}/{repo}/commits/{ref}/check-runs", ["github.check-failures"]],
+  ["GET /repos/{owner}/{repo}/commits/{ref}/status", ["github.check-failures"]],
+  ["GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", ["github.check-failures"]],
+  ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}", ["github.check-failures"]],
+  // Publication pins the tag's commit (a branch target's head when the tag is new) and peels an
+  // annotated tag; branch deletion and the merge preflight read the branch and its protection.
+  ["GET /repos/{owner}/{repo}/git/ref/{ref}", ["github.publish-release"]],
+  ["GET /repos/{owner}/{repo}/git/tags/{tag_sha}", ["github.publish-release"]],
+  [
+    "GET /repos/{owner}/{repo}/branches/{branch}",
+    ["github.delete-branch", "github.merge-pull-request"],
+  ],
+  ["GET /repos/{owner}/{repo}/rules/branches/{branch}", ["github.merge-pull-request"]],
+]);
 
 function digest(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -294,7 +323,57 @@ export function validateGitHubOpenApiManifest(manifest) {
   requireValue(digest(JSON.stringify(manifest)) === MANIFEST_SHA256, "manifest-drift");
 }
 
-async function checkTrackedManifest() {
+// The registered Keiko routes by native identity, with the names of the operations behind them.
+function registeredRoutes() {
+  const routes = new Map();
+  const add = (identity, name) => routes.set(identity, [...(routes.get(identity) ?? []), name]);
+  for (const { method, identity, tool } of githubReadOperations())
+    if (method === "GET") add(identity, tool);
+  for (const [identity, tools] of SECONDARY_READS) for (const tool of tools) add(identity, tool);
+  for (const identity of CONNECTION_READS) add(identity, "connection-verification");
+  for (const identity of REST_WRITES.keys()) add(identity, "governed-write");
+  for (const [identity, names] of routes) routes.set(identity, sortedKeys(new Set(names)));
+  return routes;
+}
+
+async function formatted(url, text) {
+  const filepath = fileURLToPath(url);
+  return format(text, { ...(await resolveConfig(filepath)), filepath });
+}
+
+async function accountingInputs(manifest) {
+  const rules = JSON.parse(await readFile(RULES, "utf8"));
+  return { manifest, rules, routes: registeredRoutes() };
+}
+
+async function writeLedger(manifest) {
+  const ledger = buildLedger(await accountingInputs(manifest));
+  await writeFile(LEDGER, await formatted(LEDGER, JSON.stringify(ledger)));
+  const readme = await readFile(README, "utf8");
+  await writeFile(README, await formatted(README, replaceAccounting(readme, ledger)));
+  return ledger;
+}
+
+export async function readTrackedAccounting() {
+  return { ledgerText: await readFile(LEDGER, "utf8"), readme: await readFile(README, "utf8") };
+}
+
+// Recomputes the ledger from the production registry and compares the recorded bytes: the ledger
+// file and the README totals, as strings, so a stale artifact is rejected without touching disk.
+export async function checkAccounting(manifest, recorded) {
+  const { ledgerText, readme } = recorded ?? (await readTrackedAccounting());
+  const inputs = await accountingInputs(manifest);
+  checkLedger({ ledger: JSON.parse(ledgerText), ...inputs });
+  const ledger = buildLedger(inputs);
+  requireValue(ledgerText === (await formatted(LEDGER, JSON.stringify(ledger))), "ledger-bytes");
+  requireValue(
+    readme === (await formatted(README, replaceAccounting(readme, ledger))),
+    "readme-accounting",
+  );
+  return ledger;
+}
+
+export async function checkTrackedManifest() {
   const manifest = JSON.parse(await readFile(DESTINATION, "utf8"));
   validateGitHubOpenApiManifest(manifest);
   return manifest;
@@ -304,6 +383,12 @@ async function main([mode, directory]) {
   if (mode === "--check-offline" && directory === undefined) {
     const manifest = await checkTrackedManifest();
     reportInventory(manifest);
+    reportAccounting(await checkAccounting(manifest));
+    return;
+  }
+  if (mode === "--write-ledger" && directory === undefined) {
+    const manifest = await checkTrackedManifest();
+    reportAccounting(await writeLedger(manifest));
     return;
   }
   requireValue((mode === "--write" || mode === "--check") && Boolean(directory), "usage");
@@ -319,6 +404,10 @@ async function main([mode, directory]) {
   reportInventory(manifest);
 }
 
+function reportAccounting(ledger) {
+  console.log(`github-api-accounting: PASS\n${accountingSection(ledger)}`);
+}
+
 function reportInventory(manifest) {
   console.log(
     `github-openapi-inventory: PASS across ${manifest.sources.length} sources and ${manifest.operationCount} operations.`,
@@ -328,7 +417,9 @@ function reportInventory(manifest) {
 if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
   await main(process.argv.slice(2)).catch((error) => {
     const message =
-      error instanceof TypeError && error.message.startsWith("GitHub OpenAPI inventory failed")
+      error instanceof TypeError &&
+      (error.message.startsWith("GitHub OpenAPI inventory failed") ||
+        error.message.startsWith("GitHub API accounting failed"))
         ? error.message
         : "GitHub OpenAPI inventory failed (input-unavailable)";
     console.log(message);

@@ -1056,6 +1056,172 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(card.getByText("No results.")).toBeVisible();
   });
 
+  it("shows a review audit's verdict for each pull request instead of no results", () => {
+    const pull = { reviewsOmitted: 0, truncated: false, reviews: [] };
+    const template = { name: "Change Review", version: 1 };
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        page: 1,
+        totals: {
+          pulls: 3,
+          follows: 1,
+          lacks: 1,
+          none: 1,
+          reviewsConsidered: 4,
+          reviewsOmitted: 0,
+        },
+        pullsOmitted: 0,
+        truncated: false,
+        templateCount: 1,
+        untrusted: true,
+        detailOmitted: false,
+        pulls: [
+          { ...pull, number: 11, reviewsConsidered: 2, status: "follows", template, lacking: [] },
+          {
+            ...pull,
+            number: 12,
+            reviewsConsidered: 1,
+            status: "lacks",
+            template,
+            lacking: ["Risks", "Decision"],
+          },
+          {
+            ...pull,
+            number: 13,
+            reviewsConsidered: 1,
+            status: "none",
+            reason: "no-template-recorded",
+          },
+        ],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Review audit" }));
+    expect(card.queryByText("No results.")).toBeNull();
+    expect(card.getByText("Follows Change Review v1 · Reviews audited: 2")).toBeVisible();
+    expect(
+      card.getByText("Follows Change Review v1 but lacks: Risks, Decision · Reviews audited: 1"),
+    ).toBeVisible();
+    expect(card.getByText("Follows no review template · Reviews audited: 1")).toBeVisible();
+    expect(card.getByText("#12")).toBeVisible();
+  });
+
+  it("never says a review follows no template when the audit could not judge it", () => {
+    const pull = { reviewsOmitted: 0, truncated: false, reviews: [], lacking: [] };
+    const template = { name: "Change Review", version: 1 };
+    const none = (
+      number: number,
+      reason: string | undefined,
+      truncated = false,
+    ): CatalogJsonObject => ({
+      ...pull,
+      number,
+      reviewsConsidered: 1,
+      status: "none",
+      truncated,
+      ...(reason === undefined ? {} : { reason }),
+    });
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        page: 1,
+        pullsOmitted: 0,
+        truncated: true,
+        templateCount: 1,
+        untrusted: true,
+        detailOmitted: false,
+        pulls: [
+          none(21, "revision-unavailable", true),
+          none(22, "review-unreadable"),
+          none(23, "unknown-template"),
+          none(24, "malformed-provenance"),
+          none(25, undefined),
+          none(26, "no-provenance"),
+          { ...none(27, "no-reviews"), reviewsConsidered: 0 },
+          { ...pull, number: 28, reviewsConsidered: 1, status: "lacks", template },
+          {
+            ...pull,
+            number: 29,
+            reviewsConsidered: 1,
+            status: "lacks",
+            template,
+            lackingTruncated: true,
+          },
+          {
+            ...pull,
+            number: 30,
+            reviewsConsidered: 1,
+            status: "lacks",
+            template,
+            lacking: ["Risks"],
+            lackingTruncated: true,
+          },
+        ],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Review audit" }));
+    expect(
+      card.getByText("Could not be judged · Reviews audited: 1 · Not every review could be judged"),
+    ).toBeVisible();
+    // Unreadable, unknown, malformed and unnamed reasons are never stated as "no template".
+    expect(card.getAllByText("Could not be judged · Reviews audited: 1")).toHaveLength(4);
+    expect(card.getAllByText("Follows no review template · Reviews audited: 1")).toHaveLength(1);
+    expect(card.getByText("No reviews · Reviews audited: 0")).toBeVisible();
+    expect(
+      card.getByText(
+        "Follows Change Review v1 but its sections are out of order · Reviews audited: 1",
+      ),
+    ).toBeVisible();
+    expect(
+      card.getByText("Follows Change Review v1 but lacks sections · Reviews audited: 1"),
+    ).toBeVisible();
+    expect(
+      card.getByText("Follows Change Review v1 but lacks: Risks, … · Reviews audited: 1"),
+    ).toBeVisible();
+    expect(card.queryByText(/lacks: {2}/u)).toBeNull();
+  });
+
+  it("names a release's tag, its ID and whether a draft is to be a pre-release", () => {
+    const release = { commit: "main", untrusted: true };
+    renderTranscript(
+      readExchange({
+        operation: "github.releases",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        truncated: false,
+        nativeRefused: false,
+        hiddenContentCount: 0,
+        items: [
+          {
+            ...release,
+            title: "Release 1.2.0",
+            name: "v1.2.0",
+            id: "501",
+            draft: true,
+            prerelease: true,
+            state: "draft",
+          },
+          {
+            ...release,
+            title: "Release 1.1.0",
+            name: "v1.1.0",
+            id: "400",
+            draft: false,
+            prerelease: false,
+            state: "published",
+          },
+        ],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "GitHub releases" }));
+    expect(card.getByText("Draft · Tag v1.2.0 · Release ID 501 · Pre-release")).toBeVisible();
+    expect(card.getByText("Published · Tag v1.1.0 · Release ID 400")).toBeVisible();
+  });
+
   it("withholds unverified link shapes and identifies a partial list", () => {
     renderTranscript(
       readExchange({
@@ -1737,8 +1903,8 @@ describe.each([
     [
       [{ ...CURRENT_POD, connectionCurrent: false }],
       [
-        "Verify this GitHub Pod's connection in Settings before requesting the repository again.",
-        "Bestätige die Verbindung dieses GitHub-Pods in den Einstellungen, bevor du das Repository erneut anforderst.",
+        "Verify this GitHub Pod's connection in Knowledge Pods before requesting the repository again.",
+        "Bestätige die Verbindung dieses GitHub-Pods in den Knowledge Pods, bevor du das Repository erneut anforderst.",
       ],
     ],
   ] as const)(
@@ -1817,5 +1983,134 @@ describe("reloaded GitHub tool receipts", () => {
     renderTranscript(restored, POD_ID);
     expect(screen.queryByRole("region", { name: "GitHub pull request" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Add synthetic\/outside/u })).toBeNull();
+  });
+});
+
+describe("the failed checks card", () => {
+  const HEAD = "366710e54c20e5f34af4f05368910ccb20bb1f57";
+  const summary = {
+    type: "summary",
+    commit: HEAD,
+    base: "a".repeat(40),
+    status: "complete",
+  } as const;
+  const failures = (items: readonly CatalogJsonObject[]): CatalogJsonObject => ({
+    outcome: "succeeded",
+    operation: "github.check-failures",
+    repository: "fixture/project",
+    hiddenContentCount: 0,
+    nativeRefused: false,
+    truncated: false,
+    revision: HEAD,
+    items: [...items],
+  });
+  const annotation = {
+    type: "annotation",
+    id: "9",
+    title: "TS2322",
+    text: "Type error",
+    path: "src/a.ts",
+    line: 3,
+    untrusted: true,
+  } as const;
+
+  it("opens with the failed count, the short commit and the file of an annotation", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 3, text: "Workflow job steps could not be read." },
+          {
+            type: "check-summary",
+            id: "1",
+            title: "Build failed",
+            text: "2 errors",
+            untrusted: true,
+          },
+          annotation,
+          { type: "status", id: "7", title: "ci/lint", text: "Lint failed", untrusted: true },
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText("3 checks failed")).toBeVisible();
+    expect(card.getByText("Commit 366710e")).toBeVisible();
+    expect(card.queryByText(HEAD)).toBeNull();
+    expect(card.getByText("Workflow job steps could not be read.")).toBeVisible();
+    expect(card.getByText("src/a.ts:3")).toBeVisible();
+    expect(card.queryByText("Line 3")).toBeNull();
+    expect(card.getByText("ci/lint")).toBeVisible();
+  });
+
+  it("names one failure, and a complete read without failures", () => {
+    const one = renderTranscript(readExchange(failures([{ ...summary, checkCount: 1 }])));
+    expect(screen.getByText("1 check failed")).toBeVisible();
+    one.unmount();
+    renderTranscript(readExchange(failures([{ ...summary, checkCount: 0 }])));
+    expect(screen.getByText("No failed checks")).toBeVisible();
+  });
+
+  it("states the exact count when only detail is incomplete, and names the missing detail", () => {
+    renderTranscript(
+      readExchange(failures([{ ...summary, status: "incomplete", checkCount: 60 }])),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText("60 checks failed")).toBeVisible();
+    expect(card.getByText("Commit 366710e · Details are incomplete")).toBeVisible();
+    expect(card.queryByText("Incomplete: more checks may have failed")).toBeNull();
+  });
+
+  it("never states a count when the read is incomplete, and shows a bare path", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, status: "incomplete" },
+          { ...annotation, line: undefined as never, id: "10" },
+        ]),
+      ),
+    );
+    expect(screen.getByText("Incomplete: more checks may have failed")).toBeVisible();
+    expect(screen.queryByText(/checks? failed$/u)).toBeNull();
+    expect(screen.queryByText("No failed checks")).toBeNull();
+    expect(screen.getByText("src/a.ts")).toBeVisible();
+  });
+
+  it("is axe-clean and localized in German", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      await loadLocaleMessages("de");
+      await loadOptionalWidgetMessages("de");
+      const view = renderTranscript(
+        readExchange(failures([{ ...summary, checkCount: 2 }, annotation])),
+      );
+      expect(screen.getByText("2 Checks fehlgeschlagen")).toBeVisible();
+      expect(screen.getByText("Commit 366710e")).toBeVisible();
+      view.unmount();
+      renderTranscript(readExchange(failures([{ ...summary, status: "incomplete" }])));
+      expect(
+        screen.getByText("Unvollständig: Weitere Checks könnten fehlgeschlagen sein"),
+      ).toBeVisible();
+      const clean = renderTranscript(readExchange(failures([{ ...summary, checkCount: 0 }])));
+      expect(screen.getByText("Keine fehlgeschlagenen Checks")).toBeVisible();
+      expect(await axe(clean.container)).toHaveNoViolations();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
+  it("names a release by its tag, never by its target branch", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.release",
+        outcome: "succeeded",
+        repository: "fixture/project",
+        truncated: false,
+        nativeRefused: false,
+        hiddenContentCount: 0,
+        items: [{ name: "v1.2.0", target: "main", id: "5", state: "draft", draft: true }],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "GitHub release" }));
+    expect(card.getAllByText("v1.2.0").length).toBeGreaterThan(0);
+    expect(card.queryByText("main")).toBeNull();
   });
 });

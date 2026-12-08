@@ -25,6 +25,13 @@ export {
   type GitHubReviewTemplateSection,
   type GitHubTemplateParseError,
 } from "./github-review-template.js";
+export {
+  GITHUB_REVIEW_PROVENANCE_LINE_MAX,
+  GITHUB_REVIEW_PROVENANCE_PREFIX,
+  gitHubReviewLines,
+  readGitHubReviewProvenance,
+  type GitHubReviewProvenance,
+} from "./github-review-provenance.js";
 
 export type GitHubDeployment = "github-com" | "enterprise-cloud" | "enterprise-server";
 export const MAX_GITHUB_POD_REPOSITORIES = 50;
@@ -105,6 +112,8 @@ export const GITHUB_EVERYDAY_WRITE_OPERATIONS = [
   "github.resolve-thread",
   "github.reopen-thread",
   "github.merge-pull-request",
+  "github.create-release",
+  "github.publish-release",
 ] as const;
 export type GitHubEverydayWriteOperation = (typeof GITHUB_EVERYDAY_WRITE_OPERATIONS)[number];
 
@@ -175,6 +184,69 @@ export function isGitHubIssueRemovals(value: unknown): value is GitHubIssueRemov
   });
 }
 
+/** The most release-note characters a publish card shows; longer notes are marked as shortened. */
+export const GITHUB_RELEASE_NOTES_PREVIEW_MAX = 8000;
+const GITHUB_RELEASE_TITLE_MAX = 1000;
+/** The most attached files a publish card names; it counts the rest. */
+export const GITHUB_RELEASE_ASSETS_PREVIEW_MAX = 20;
+const GITHUB_RELEASE_ASSET_NAME_MAX = 255;
+
+/** A file publishing makes downloadable, as the card names it. */
+export interface GitHubReleaseAssetPreview {
+  readonly name: string;
+  readonly size: number;
+}
+
+/**
+ * The draft release a person approves publishing, as it becomes public: identity, tag, the commit
+ * the tag names, title, pre-release flag and notes as read.
+ */
+export interface GitHubReleaseConfirmation {
+  readonly id: number;
+  readonly tag: string;
+  readonly target: string;
+  /** The commit the published tag names: where the tag already is, or the target's head now. */
+  readonly commit: string;
+  readonly tagExists: boolean;
+  readonly title: string;
+  readonly prerelease: boolean;
+  /** The release notes, at most `GITHUB_RELEASE_NOTES_PREVIEW_MAX` characters of them. */
+  readonly body: string;
+  readonly bodyTruncated: boolean;
+  /** The files publishing makes downloadable, at most `GITHUB_RELEASE_ASSETS_PREVIEW_MAX` of them. */
+  readonly assets: readonly GitHubReleaseAssetPreview[];
+  /** How many files the draft carries in all. */
+  readonly assetCount: number;
+  /** GitHub makes a published release that is not a pre-release the repository's latest one. */
+  readonly becomesLatest: boolean;
+}
+
+/** The files a publish card names: the first ones by ID up to the bound, and how many there are. */
+export function gitHubReleaseAssetsPreview(
+  assets: readonly { readonly name: string; readonly size: number }[],
+): { readonly assets: readonly GitHubReleaseAssetPreview[]; readonly assetCount: number } {
+  return {
+    assets: assets
+      .slice(0, GITHUB_RELEASE_ASSETS_PREVIEW_MAX)
+      .map(({ name, size }) => ({ name, size })),
+    assetCount: assets.length,
+  };
+}
+
+/** The notes a publish card shows: whole, or cut at the bound without splitting a character. */
+export function gitHubReleaseNotesPreview(body: string): {
+  readonly body: string;
+  readonly bodyTruncated: boolean;
+} {
+  if (body.length <= GITHUB_RELEASE_NOTES_PREVIEW_MAX) return { body, bodyTruncated: false };
+  // A code point above U+FFFF here starts at the last kept unit, so its second unit would be cut;
+  // a lone high surrogate is dropped the same way.
+  const last = body.codePointAt(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1) ?? 0;
+  const end =
+    GITHUB_RELEASE_NOTES_PREVIEW_MAX - Number(last > 0xffff || (last >= 0xd800 && last <= 0xdbff));
+  return { body: body.slice(0, end), bodyTruncated: true };
+}
+
 /** The transcript carries the exact action arguments. This preview adds the server-resolved target. */
 export interface GitHubMutationConfirmation {
   readonly operation: GitHubEverydayWriteOperation;
@@ -182,6 +254,7 @@ export interface GitHubMutationConfirmation {
   readonly repositoryId: number;
   readonly merge?: GitHubMergeConfirmation;
   readonly branchDeletion?: { readonly headSha: string; readonly openPullCount: number };
+  readonly release?: GitHubReleaseConfirmation;
   readonly issueRemovals?: GitHubIssueRemovals;
 }
 
@@ -237,6 +310,65 @@ function isBranchDeletionConfirmation(value: unknown): boolean {
     value.openPullCount >= 0
   );
 }
+function textWithin(value: unknown, limit: number): boolean {
+  return typeof value === "string" && value.length <= limit;
+}
+
+/** Which release is published, at which commit. */
+function releaseIdentityFits(value: Record<string, unknown>): boolean {
+  return (
+    positiveReviewCount(value.id) &&
+    isGitHubBranchName(value.tag) &&
+    reviewTextFits(value.target, 255) &&
+    typeof value.commit === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.commit) &&
+    typeof value.tagExists === "boolean"
+  );
+}
+
+/** What the published release says. */
+function releaseTextFits(value: Record<string, unknown>): boolean {
+  return (
+    textWithin(value.title, GITHUB_RELEASE_TITLE_MAX) &&
+    typeof value.prerelease === "boolean" &&
+    textWithin(value.body, GITHUB_RELEASE_NOTES_PREVIEW_MAX) &&
+    typeof value.bodyTruncated === "boolean"
+  );
+}
+
+function isReleaseAssetPreview(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    reviewTextFits(value.name, GITHUB_RELEASE_ASSET_NAME_MAX) &&
+    typeof value.size === "number" &&
+    Number.isSafeInteger(value.size) &&
+    value.size >= 0
+  );
+}
+
+/** The files the card names are the first of all of them, up to the bound. */
+function releaseAssetsFit(value: Record<string, unknown>): boolean {
+  const { assets, assetCount } = value;
+  if (typeof assetCount !== "number" || !Number.isSafeInteger(assetCount) || assetCount < 0)
+    return false;
+  return (
+    Array.isArray(assets) &&
+    assets.length === Math.min(assetCount, GITHUB_RELEASE_ASSETS_PREVIEW_MAX) &&
+    assets.every(isReleaseAssetPreview) &&
+    value.becomesLatest === (value.prerelease === false)
+  );
+}
+
+function isReleaseConfirmation(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 12 &&
+    releaseIdentityFits(value) &&
+    releaseTextFits(value) &&
+    releaseAssetsFit(value)
+  );
+}
 function validIssueRemovalPreview(value: Record<string, unknown>): boolean {
   return (
     value.issueRemovals === undefined ||
@@ -252,11 +384,18 @@ export function isGitHubMutationConfirmation(value: unknown): value is GitHubMut
   )
     return false;
   if (!validIssueRemovalPreview(value)) return false;
+  return hasExactPreview(value);
+}
+
+/** Each operation with a server-resolved target carries exactly that preview and no other. */
+function hasExactPreview(value: Record<string, unknown>): boolean {
   const count = Object.keys(value).length;
   if (value.operation === "github.merge-pull-request")
     return count === 4 && isMergeConfirmation(value.merge);
   if (value.operation === "github.delete-branch")
     return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
+  if (value.operation === "github.publish-release")
+    return count === 4 && isReleaseConfirmation(value.release);
   return count === 3 + Number(value.issueRemovals !== undefined);
 }
 

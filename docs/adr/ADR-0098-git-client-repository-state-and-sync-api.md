@@ -216,7 +216,45 @@ only on Windows; elsewhere Git reads `c:/x` as the ssh host `c`, and so does the
 pushes (the push preparation's read of the remote's push URLs, whose result is pinned for the
 transport), so a remote re-pointed while the card is open, or before dispatch, is never pushed to;
 the publish gateway records it as the closed rejection `destination-changed`, and Chat reports it
-as `changed-since-review`. A branch creation whose switch then fails reports
+as `changed-since-review`. A fetch or pull card names where it reads from the same way, as the
+transport the run selects reaches it: for a remote of a connected GitHub repository, the
+repository address its Pod binds, which the native fetch contacts and no user URL rewrite reaches;
+otherwise the one address Git fetches from (the remote's first URL, read in the fetch's own config
+scope: the user's URL rewrites apply, the system scope is off as it is for the fetch). Both share
+the `destination-too-long` and `destination-ambiguous` refusals. A fetch or pull given no remote
+reads from the branch's configured remote (`branch.<name>.remote`), else the only remote, else
+`origin`, never the prefix of the remote-tracking ref, which a fetch refspec may map anywhere; a
+fetch names that remote to Git, so the run reads from the remote the card showed, and a fetch that
+cannot tell (several remotes, none of them `origin`) is refused as `no-remote`. The approved run
+resolves the remote and its address again after the decision and refuses with
+`changed-since-review`, fetching nothing, when the remote or the branch's remote was re-pointed
+while the card was open. Git then never resolves the remote again: the run reads the remote's
+effective address once in the network run's own config scope, compares it with the reviewed one
+and hands Git a private remote pinned to exactly that address (an include file carrying the
+remote's other settings, from its refspecs, tag option and pruning to its proxy, upload-pack command
+and partial-clone filter; `followRemoteHEAD` alone is not carried, as Git applies it only under the
+fetching remote's own name, so the run applies it for the original remote itself, below). A pull
+first fetches every refspec of the remote through it, as a plain pull does, then names to Git the
+remote branch it merges. The card captures the upstream it shows together with the remote branch
+that upstream names (`origin/main` and `refs/heads/main`, or whatever branch a custom fetch mapping
+gives that name); right before Git runs, the branch's upstream is read once more and its name,
+remote and remote branch must all still be the card's, so a `branch.<name>.merge` or fetch mapping
+written afterwards is never followed, and a mapping the card already showed is kept. Because Git
+records `refs/remotes/<remote>/HEAD` only under the fetching remote's own name, the run then asks the
+reviewed address for its HEAD and records it for the original remote as
+`remote.<name>.followRemoteHEAD` says, as a plain fetch would. The private remote's URL is a random
+placeholder that one rewrite rule maps to the address; Git rewrites a URL once, by the longest
+matching rule, so no rewrite rule of the user's, even one written during the run, can redirect it.
+A remote re-pointed during a pull's write gate or Git's credential discovery is therefore never
+fetched from; one that no longer reaches the reviewed address stops before the network as
+`changed-since-review`, and a setting that cannot be carried over stops it unread. The connected
+GitHub transport fetches only when the repository its Pod binds is the reviewed one, and its local
+import of a pull is held to the same reviewed upstream: it imports every refspec, then pulls the
+card's remote branch by name, and stops before the import when the branch tracks another one. It
+does not record `refs/remotes/<remote>/HEAD`, as its credentialed transfer reads no symbolic ref; a
+clone already has that ref, and the gap for a repository set up with `git remote add` is tracked on
+the GitHub connector epic (#4601). A
+branch creation whose switch then fails reports
 `branch-created-switch-failed`, so the model and the person know the branch exists. A write that
 cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a
 stage or unstage whose paths have nothing to change or do not exist (a selection only partly

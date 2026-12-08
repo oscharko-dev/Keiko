@@ -248,7 +248,49 @@ function refEffect(command: string, operation: Operation, fields: CatalogJsonObj
   );
 }
 
+const RELEASE_WORDS = [
+  { prefix: "create a draft release for tag ", titles: [" titled "], bodies: [" with body "] },
+  {
+    prefix: "erstelle einen release-entwurf für tag ",
+    titles: [" mit Titel ", " mit titel "],
+    bodies: [" und Text ", " und text "],
+  },
+] as const;
+
+/** A release request in one language: its prefix and the title and body words that go with it. */
+function releaseForms(
+  words: (typeof RELEASE_WORDS)[number],
+  tag: string,
+  title: string,
+  body: unknown,
+): readonly string[] {
+  if (body !== undefined && typeof body !== "string") return [];
+  return words.titles.flatMap((join) =>
+    quoted(title).flatMap((t) => {
+      const head = `${tag}${join}${t}`;
+      if (body === undefined) return [head];
+      return quoted(body).flatMap((b) => words.bodies.map((and) => `${head}${and}${b}`));
+    }),
+  );
+}
+
+/**
+ * A draft release is named by its tag alone, or with a quoted title and, after it, a quoted body.
+ * Each language pairs its own words ("titled"/"with body", "mit Titel"/"und Text").
+ */
+function exactReleaseDraft(command: string, fields: CatalogJsonObject): boolean {
+  const { tag, title, body } = fields;
+  if (typeof tag !== "string") return false;
+  const named = title === undefined ? { tag } : { tag, title };
+  if (!isDeepStrictEqual(fields, body === undefined ? named : { ...named, body })) return false;
+  if (title === undefined)
+    return body === undefined && RELEASE_WORDS.some((w) => follows(command, w.prefix, [tag]));
+  if (typeof title !== "string") return false;
+  return RELEASE_WORDS.some((w) => follows(command, w.prefix, releaseForms(w, tag, title, body)));
+}
+
 function proseEffect(command: string, operation: Operation, fields: CatalogJsonObject): boolean {
+  if (operation === "github.create-release") return exactReleaseDraft(command, fields);
   if (operation === "github.create-issue") return exactIssueCreation(command, fields);
   if (operation === "github.create-pull-request") return exactPullCreation(command, fields);
   if (operation === "github.create-branch" || operation === "github.delete-branch")

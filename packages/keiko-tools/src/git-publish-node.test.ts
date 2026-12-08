@@ -32,7 +32,6 @@ const REMOTE_PARENT_ENV: NodeJS.ProcessEnv = {
   HOME: "/Users/dev",
   SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
   SSH_AGENT_PID: "4242",
-  GH_TOKEN: "gho_publish_lane_token_value",
   LC_ALL: "de_DE.UTF-8",
   AWS_SECRET_ACCESS_KEY: "aws-publish-lane-must-not-see-this",
 };
@@ -67,6 +66,9 @@ async function publishLaneArgs(): Promise<readonly string[]> {
   return rec.calls()[0]?.args ?? [];
 }
 
+// The retired `gh` credential-helper lane forwarded GH_TOKEN; the production push strips every GH_*
+// name. That contract, and the config pins and account environment below, are pinned on the real
+// adapter in git-publish-node.integration.test.ts ("production push spawn contract").
 describe("historical native push authentication policy fixture", (): void => {
   it("neutralizes executable repository config before the governed push", async (): Promise<void> => {
     const args = await publishLaneArgs();
@@ -87,11 +89,6 @@ describe("historical native push authentication policy fixture", (): void => {
     const env = await publishLaneEnv();
     expect(env.SSH_AUTH_SOCK).toBe("/tmp/ssh-agent.sock");
     expect(env.SSH_AGENT_PID).toBe("4242");
-  });
-
-  it("forwards the GitHub token gh's git credential helper reads over HTTPS", async () => {
-    const env = await publishLaneEnv();
-    expect(env.GH_TOKEN).toBe("gho_publish_lane_token_value");
   });
 
   it("pins every interactive credential path closed so a missing credential fails, never hangs", async () => {

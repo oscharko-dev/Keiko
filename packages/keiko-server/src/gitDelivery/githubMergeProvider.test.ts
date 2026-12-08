@@ -612,6 +612,29 @@ describe("workspace GitHub merge connector", () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
+  // #4614: the retired `gh` lane redacted a refusal at the process boundary; the connector provider
+  // withholds a credential-bearing refusal message itself and keeps only the status.
+  it("keeps a credential in a refused merge's message out of the result and the log", async () => {
+    const credential = "ghp_" + "MERGEPROVIDERCANARY0123456789ABCDEFG";
+    const { adapter, request, write, log } = fixture();
+    request.mockResolvedValueOnce(response(pull(false)));
+    write.mockResolvedValueOnce(
+      response(
+        {
+          message: `Policy refused ${credential}`,
+          documentation_url: "https://docs.github.com/rest/pulls/pulls#merge-a-pull-request",
+        },
+        405,
+      ),
+    );
+    const result = await adapter.mergePullRequest(COMMAND);
+    expect(result).toMatchObject({ outcome: "failed" });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).not.toContain(credential);
+    expect(JSON.stringify(log.events)).not.toContain(credential);
+  });
+
   it("keeps a timed-out request known not to have dispatched retryable", async () => {
     const { adapter, request, write } = fixture();
     request.mockResolvedValueOnce(response(pull(false)));

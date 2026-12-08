@@ -1,4 +1,7 @@
-import { recordEverydayGitHubWrite } from "@oscharko-dev/keiko-connector-runtime";
+import {
+  recordEverydayGitHubWrite,
+  recordGitHubReviewAudit,
+} from "@oscharko-dev/keiko-connector-runtime";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ToolDefinition } from "@oscharko-dev/keiko-contracts";
 import type {
@@ -495,6 +498,9 @@ export function createGitHubChatCatalogRuntime(
       ),
     recordReviewFacts: (correlationId, observation) => {
       recordGitHubReviewFacts(connections.activityLog, correlationId, observation);
+    },
+    recordReviewAudit: (correlationId, observation) => {
+      recordGitHubReviewAudit(connections.activityLog, correlationId, observation);
     },
     reviewSnapshotOwner: (context) => context.listSnapshots,
     reviewLanguage: (context) => context.reviewLanguage ?? "en",

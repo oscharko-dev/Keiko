@@ -27,6 +27,10 @@ const VALUES = {
   commit: head,
   threadId: "PRRT_fixture",
   strategy: "squash",
+  tag: "v1.0.0",
+  target: "target",
+  prerelease: false,
+  releaseId: 4101,
 };
 
 function declaredArguments(schema, keys) {
@@ -39,6 +43,23 @@ function declaredArguments(schema, keys) {
   );
 }
 
+// A publication is encoded only with the approval its card binds: a new tag is created at the
+// approved commit, an existing tag stays where it is.
+const APPROVED_RELEASE = {
+  tag: VALUES.tag,
+  title: VALUES.title,
+  body: VALUES.body,
+  prerelease: VALUES.prerelease,
+  commit: head,
+};
+
+function approvals(tool) {
+  if (tool !== "github.publish-release") return [{}];
+  return [false, true].map((tagExists) => ({
+    approvedRelease: { ...APPROVED_RELEASE, tagExists },
+  }));
+}
+
 function samplesFor(operation) {
   const { tool, declaration } = operation;
   if (tool === "github.merge-pull-request")
@@ -49,13 +70,16 @@ function samplesFor(operation) {
     Object.keys(schema.properties),
     ...alternatives.map((item) => [...schema.required, ...item.required]),
   ];
-  return variants.map((keys) => ({
-    kind: "everyday",
-    tool,
-    repositoryId,
-    args: declaredArguments(schema, keys),
-    nodeId: "PR_fixture",
-  }));
+  return variants.flatMap((keys) =>
+    approvals(tool).map((approval) => ({
+      kind: "everyday",
+      tool,
+      repositoryId,
+      args: declaredArguments(schema, keys),
+      nodeId: "PR_fixture",
+      ...approval,
+    })),
+  );
 }
 
 function nativeIdentity(wire) {
@@ -67,7 +91,8 @@ function nativeIdentity(wire) {
     .replace(`/issues/${String(number)}`, "/issues/{issue_number}")
     .replace(`/pulls/${String(number)}`, "/pulls/{pull_number}")
     .replace("/comments/211/replies", "/comments/{comment_id}/replies")
-    .replace(`/git/refs/heads/${branch}`, "/git/refs/{ref}");
+    .replace(`/git/refs/heads/${branch}`, "/git/refs/{ref}")
+    .replace(`/releases/${String(VALUES.releaseId)}`, "/releases/{release_id}");
   return `${wire.method} /repos/{owner}/{repo}${tail}`;
 }
 

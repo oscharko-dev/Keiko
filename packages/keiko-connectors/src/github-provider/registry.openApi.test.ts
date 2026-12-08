@@ -38,6 +38,7 @@ const argumentsFixture = {
   base: "b".repeat(40),
   head: "c".repeat(40),
   checkName: "checks",
+  releaseId: 99,
   cursor: "fixture-cursor",
 };
 
@@ -103,6 +104,16 @@ const WIRE_PATHS: Readonly<Record<string, readonly [template: string, emitted: s
   "github.issue-comments": [
     "/repositories/{repository_id}/issues/{issue_number}/comments",
     "/repositories/8/issues/7/comments",
+  ],
+  "github.releases": ["/repositories/{repository_id}/releases", "/repositories/8/releases"],
+  "github.release": [
+    "/repositories/{repository_id}/releases/{release_id}",
+    "/repositories/8/releases/99",
+  ],
+  // The first read of a multi-read operation: the pull request whose head the checks belong to.
+  "github.check-failures": [
+    "/repositories/{repository_id}/pulls/{pull_number}",
+    "/repositories/8/pulls/7",
   ],
 };
 

@@ -1,6 +1,10 @@
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import type { GitHubMutationConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  gitHubReleaseAssetsPreview,
+  gitHubReleaseNotesPreview,
+  type GitHubMutationConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   nativeRefusalStatus,
   previewGitHubBranchDeletion,
@@ -11,7 +15,9 @@ import {
   executeGitHubMerge,
   previewGitHubMerge,
   previewGitHubIssueRemovals,
+  previewGitHubRelease,
   type GitHubEverydayWriteInput,
+  type GitHubReleasePin,
   type GitHubMergePin,
   type GitHubReviewJournal,
   type GitHubReviewSubmitPorts,
@@ -26,6 +32,7 @@ interface Prepared {
   readonly confirmation: GitHubMutationConfirmation;
   readonly branch?: GitHubBranchDeletionPin;
   readonly pin?: GitHubMergePin;
+  readonly release?: GitHubReleasePin;
 }
 export interface ConfirmedGitHubWriteSession {
   readonly requireThreadReply?: boolean;
@@ -76,6 +83,34 @@ async function prepareBranchDeletion(
   };
 }
 
+/**
+ * Publishing is public: the card shows the draft as it becomes public (title, pre-release flag, notes,
+ * the commit its tag names, the files it makes downloadable and whether it becomes the latest
+ * release), and the exact draft, files included, is read again before dispatch.
+ */
+async function prepareRelease(
+  input: GitHubEverydayWriteInput,
+  session: ConfirmedGitHubWriteSession,
+  confirmation: GitHubMutationConfirmation,
+): Promise<Prepared | ManagedMcpToolResult> {
+  const release = await previewGitHubRelease(input.binding, input.arguments, session.read);
+  if ("reason" in release) return refusal(input, release.reason);
+  const { id, tag, target, commit, tagExists, title, prerelease, body, assets } = release;
+  const shown = {
+    id,
+    tag,
+    target,
+    commit,
+    tagExists,
+    title,
+    prerelease,
+    ...gitHubReleaseNotesPreview(body),
+    ...gitHubReleaseAssetsPreview(assets),
+    becomesLatest: !prerelease,
+  };
+  return { release, confirmation: { ...confirmation, release: shown } };
+}
+
 async function prepare(
   input: GitHubEverydayWriteInput,
   session: ConfirmedGitHubWriteSession,
@@ -94,6 +129,7 @@ async function prepare(
   }
   if (operation === "github.delete-branch")
     return prepareBranchDeletion(input, session, confirmation);
+  if (operation === "github.publish-release") return prepareRelease(input, session, confirmation);
   if (operation !== "github.merge-pull-request") return { confirmation };
   if (session.requestedMerge !== true) return refusal(input, "confirmation-required");
   const ready = await previewGitHubMerge(input.binding, input.arguments, session.read);
@@ -196,6 +232,7 @@ async function execute(
   const result = await executeGitHubMutation(input.operation, input.arguments, input.binding, {
     ...ports,
     approvedBranch: prepared.branch,
+    approvedRelease: prepared.release,
   });
   return result.outcome === "refused"
     ? refusal(input, result.reason)
@@ -312,6 +349,7 @@ export async function executeConfirmedGitHubWrite(
       operation: input.operation,
       fields,
       ...(prepared.pin ? { merge: prepared.confirmation.merge } : {}),
+      ...(prepared.release ? { release: prepared.release.digest } : {}),
     }),
   );
   const conflict = previousEffect(session, key);

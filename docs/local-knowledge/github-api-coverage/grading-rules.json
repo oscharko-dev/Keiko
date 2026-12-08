@@ -1,0 +1,274 @@
+{
+  "schemaVersion": 1,
+  "comment": "Grading rules for the GitHub operation ledger. Evaluation order: absent from the deployment description (unavailable), registered Keiko route (executable), pathRules in order, then the family table. Every family in the manifest must be listed.",
+  "pathRules": [
+    {
+      "id": "app-credentials",
+      "grade": "unavailable",
+      "families": ["apps"],
+      "prefixes": ["/app", "/applications", "/app-manifests"],
+      "reason": "Needs a GitHub App JWT or OAuth app client credentials, which the connection model cannot hold."
+    },
+    {
+      "id": "repository-administration",
+      "grade": "not-planned",
+      "families": [
+        "repos",
+        "actions",
+        "dependabot",
+        "codespaces",
+        "code-security",
+        "secret-scanning",
+        "private-registries"
+      ],
+      "segments": [
+        "permissions",
+        "policies",
+        "protection",
+        "enforce_admins",
+        "rulesets",
+        "secrets",
+        "variables",
+        "hooks",
+        "collaborators",
+        "keys",
+        "invitations",
+        "repository_invitations",
+        "autolinks",
+        "environments",
+        "runners",
+        "runner-groups",
+        "hosted-runners",
+        "deployment_protection_rules",
+        "deployment-branch-policies",
+        "push-rules",
+        "vulnerability-alerts",
+        "automated-security-fixes",
+        "private-vulnerability-reporting",
+        "properties",
+        "bypass-requests",
+        "immutable-releases"
+      ],
+      "identities": [
+        "PATCH /repos/{owner}/{repo}",
+        "DELETE /repos/{owner}/{repo}",
+        "POST /repos/{owner}/{repo}/transfer"
+      ],
+      "reason": "Repository administration (permissions, protection, rulesets, webhooks, secrets, deploy keys, Actions configuration) is not planned (#4617)."
+    }
+  ],
+  "families": {
+    "actions": {
+      "grade": "deferred",
+      "reason": "Workflow run, job and artifact operations are deferred; configuration is repository administration."
+    },
+    "activity": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "agent-automations": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "agent-merge": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "agent-tasks": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "agents": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "apps": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "billing": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "campaigns": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "checks": {
+      "grade": "deferred",
+      "reason": "Check suite and annotation operations beyond the registered routes are deferred."
+    },
+    "classroom": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "code-quality": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "code-scanning": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "code-security": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "codes-of-conduct": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "codespaces": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "copilot": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "copilot-spaces": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "credentials": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "dependabot": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "dependency-graph": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "emojis": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "enterprise-admin": {
+      "grade": "not-planned",
+      "reason": "Enterprise and site administration is outside the epic scope (#4617)."
+    },
+    "enterprise-team-memberships": {
+      "grade": "not-planned",
+      "reason": "Enterprise administration of team membership is outside the epic scope (#4617)."
+    },
+    "enterprise-team-organizations": {
+      "grade": "not-planned",
+      "reason": "Enterprise administration of team organizations is outside the epic scope (#4617)."
+    },
+    "enterprise-teams": {
+      "grade": "not-planned",
+      "reason": "Enterprise team administration is outside the epic scope (#4617)."
+    },
+    "gists": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "git": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "gitignore": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "hosted-compute": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "interactions": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "issues": {
+      "grade": "deferred",
+      "reason": "Further issue operations are deferred; the everyday tools cover the Release 2 set."
+    },
+    "licenses": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "markdown": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "meta": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "migrations": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "oauth-authorizations": {
+      "grade": "unavailable",
+      "reason": "Needs basic authentication with a password, which the connection model cannot hold."
+    },
+    "oidc": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "orgs": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "packages": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "private-registries": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "projects": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "pulls": {
+      "grade": "deferred",
+      "reason": "Further pull request operations are deferred; the everyday tools cover the Release 2 set."
+    },
+    "rate-limit": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "reactions": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "repos": {
+      "grade": "deferred",
+      "reason": "Repository content, release and commit operations beyond the registered routes are deferred."
+    },
+    "scim": {
+      "grade": "not-planned",
+      "reason": "Identity provisioning is enterprise administration, outside the epic scope (#4617)."
+    },
+    "search": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "secret-scanning": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "security-advisories": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "server-statistics": {
+      "grade": "not-planned",
+      "reason": "Server statistics are site administration, outside the epic scope (#4617)."
+    },
+    "teams": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    },
+    "users": {
+      "grade": "deferred",
+      "reason": "No Keiko operation yet; deferred to a later release."
+    }
+  }
+}

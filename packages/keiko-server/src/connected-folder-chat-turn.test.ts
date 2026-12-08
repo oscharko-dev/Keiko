@@ -2156,6 +2156,108 @@ describe("Chat Git write refusals and drift", () => {
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "changed-since-review" });
   });
 
+  it("names the address a fetch and a pull read from on their cards", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare);
+    const fetch = await writeTurn(f, { operation: "git.fetch" });
+    expect(fetch?.gitWrite).toMatchObject({ operation: "git.fetch", remote: "origin" });
+    expect(fetch?.gitWrite?.destination).toMatch(/^127\.0\.0\.1:\d+\/remote\.git$/u);
+    const pull = await writeTurn(f, { operation: "git.pull" });
+    expect(pull?.gitWrite).toMatchObject({ operation: "git.pull", branch: "topic/plan" });
+    expect(pull?.gitWrite?.destination).toBe(fetch?.gitWrite?.destination);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(remoteHead);
+  });
+
+  it.each(["git.fetch", "git.pull"] as const)(
+    "refuses an approved %s when the remote was pointed elsewhere while the card was open",
+    async (operation) => {
+      const f = repositoryFixture("supervised-coding");
+      const bare = await withHttpRemote(f);
+      await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+      const local = git(f.root, ["rev-parse", "HEAD"]);
+      const elsewhere = join(tempDir("keiko-chat-git-elsewhere-"), "remote.git");
+      await gitNetwork(f.root, ["clone", "--quiet", "--bare", bare, elsewhere]);
+      const elsewhereHead = await remoteCommit(elsewhere);
+      const pending = await writeTurn(f, { operation }, "approve", async () => {
+        git(f.root, ["remote", "set-url", "origin", await serveGit(elsewhere)]);
+      });
+      expect(pending?.gitWrite?.destination).toMatch(/^127\.0\.0\.1:\d+\/remote\.git$/u);
+      // Nothing was read from the address the person never saw.
+      expect(git(f.root, ["rev-parse", "refs/remotes/origin/topic/plan"])).toBe(local);
+      expect(() => git(f.root, ["cat-file", "-e", `${elsewhereHead}^{commit}`])).toThrow();
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+      expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "changed-since-review" });
+    },
+  );
+
+  it("fetches from the only remote, named on the card, when the branch has no upstream", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    git(f.root, ["remote", "rename", "origin", "mirror"]);
+    await gitNetwork(f.root, ["push", "--quiet", "mirror", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare);
+    const pending = await writeTurn(f, { operation: "git.fetch" });
+    expect(pending?.gitWrite).toMatchObject({ operation: "git.fetch", remote: "mirror" });
+    expect(pending?.gitWrite?.destination).toMatch(/^127\.0\.0\.1:\d+\/remote\.git$/u);
+    expect(git(f.root, ["rev-parse", "refs/remotes/mirror/topic/plan"])).toBe(remoteHead);
+    expect(lastWrite()).toMatchObject({ operation: "git.fetch", outcome: "completed" });
+  });
+
+  it("fetches and pulls from the branch's configured remote, whatever prefix its refspec maps to", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    // Git now reports the upstream as mirror/topic/plan, although the branch's remote is origin.
+    git(f.root, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/mirror/*"]);
+    const remoteHead = await remoteCommit(bare);
+    const fetch = await writeTurn(f, { operation: "git.fetch" });
+    expect(fetch?.gitWrite).toMatchObject({ operation: "git.fetch", remote: "origin" });
+    expect(lastWrite()).toMatchObject({ operation: "git.fetch", outcome: "completed" });
+    expect(git(f.root, ["rev-parse", "refs/remotes/mirror/topic/plan"])).toBe(remoteHead);
+    // A remote named like that prefix is not the one the pull reads from, nor the one its card names.
+    git(f.root, ["remote", "add", "mirror", "http://127.0.0.1:9/mirror.git"]);
+    const pull = await writeTurn(f, { operation: "git.pull" });
+    expect(pull?.gitWrite).toMatchObject({ operation: "git.pull", remote: "origin" });
+    expect(pull?.gitWrite?.destination).toBe(fetch?.gitWrite?.destination);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(remoteHead);
+  });
+
+  it("refuses an approved pull when the branch's remote was changed while the card was open", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    await remoteCommit(bare);
+    const local = git(f.root, ["rev-parse", "HEAD"]);
+    git(f.root, ["remote", "add", "fork", git(f.root, ["remote", "get-url", "origin"])]);
+    git(f.root, ["config", "remote.fork.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+    const pending = await writeTurn(f, { operation: "git.pull" }, "approve", () => {
+      git(f.root, ["config", "branch.topic/plan.remote", "fork"]);
+    });
+    expect(pending?.gitWrite).toMatchObject({ operation: "git.pull", remote: "origin" });
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "changed-since-review" });
+  });
+
+  it("refuses a fetch without an upstream when Git could not tell which remote it reads", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    git(f.root, ["remote", "rename", "origin", "first"]);
+    git(f.root, ["remote", "add", "second", "http://127.0.0.1:9/second.git"]);
+    expect(await writeTurn(f, { operation: "git.fetch" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "no-remote" });
+  });
+
+  it("refuses a fetch whose address the card cannot show whole", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withHttpRemote(f);
+    const long = `http://127.0.0.1:9/${"a".repeat(CHAT_GIT_DESTINATION_MAX_CHARS)}/remote.git`;
+    git(f.root, ["remote", "set-url", "origin", long]);
+    expect(await writeTurn(f, { operation: "git.fetch" }, "approve")).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "destination-too-long" });
+  });
+
   it("reports a branch creation whose switch cannot run, keeping the new branch at HEAD", async () => {
     const f = repositoryFixture("autonomous-delivery");
     const head = git(f.root, ["rev-parse", "HEAD"]);

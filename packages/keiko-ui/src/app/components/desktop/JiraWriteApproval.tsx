@@ -15,6 +15,7 @@ import type {
   ChatGitWriteApprovalPreview,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { GitHubReleaseConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   decideJiraChatWriteApproval,
   getJiraChatWriteApproval,
@@ -24,6 +25,8 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
+import { formatBytes } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
@@ -312,7 +315,55 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   baseSha: "githubChange.field.baseSha",
   openPullCount: "githubChange.field.openPullCount",
   headSha: "githubChange.field.headSha",
+  tag: "githubChange.field.tag",
+  target: "githubChange.field.target",
+  prerelease: "githubChange.field.prerelease",
+  tagExists: "githubChange.field.tagExists",
+  bodyTruncated: "githubChange.field.bodyTruncated",
+  assets: "githubChange.field.assets",
+  becomesLatest: "githubChange.field.becomesLatest",
+  releaseId: "githubChange.field.releaseId",
+  id: "githubChange.field.releaseId",
 };
+
+/**
+ * A yes-or-no fact reads as a word in the person's language, never as `true` or `false`, and a
+ * release text that was not shortened says nothing about shortening.
+ */
+function readableGitHubFact(
+  field: string,
+  value: unknown,
+  t: ReturnType<typeof useTranslate>,
+): readonly [string, unknown][] {
+  if (field === "bodyTruncated" && value !== true) return [];
+  if (typeof value !== "boolean") return [[field, value]];
+  return [[field, t(value ? "githubChange.value.yes" : "githubChange.value.no")]];
+}
+
+/** The files a publication makes downloadable, by name and size, with how many more it carries. */
+function releaseAssetsText(
+  release: GitHubReleaseConfirmation,
+  t: ReturnType<typeof useTranslate>,
+  locale: string,
+): string {
+  if (release.assetCount === 0) return t("githubChange.value.noAssets");
+  const names = release.assets
+    .map(({ name, size }) => `${name} (${formatBytes(size, locale)})`)
+    .join(", ");
+  const more = release.assetCount - release.assets.length;
+  return more > 0 ? t("githubChange.value.assetsMore", { names, count: more }) : names;
+}
+
+/** A publication's facts, with its files as one readable line instead of a list of records. */
+function releaseFacts(
+  release: GitHubReleaseConfirmation | undefined,
+  t: ReturnType<typeof useTranslate>,
+  locale: string,
+): Record<string, unknown> {
+  if (release === undefined) return {};
+  const { assets: _assets, assetCount: _count, ...facts } = release;
+  return { ...facts, assets: releaseAssetsText(release, t, locale) };
+}
 
 function GitHubChangeDetails({
   approval,
@@ -324,6 +375,7 @@ function GitHubChangeDetails({
   readonly args: unknown;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const values = args !== null && typeof args === "object" ? Object.entries(args) : [];
   const fields = Object.fromEntries(
     values.filter(([key]) => key !== "repository" && key !== "operation"),
@@ -334,14 +386,17 @@ function GitHubChangeDetails({
     ...approval.branchDeletion,
     ...approval.issueRemovals,
     ...approval.merge,
+    ...releaseFacts(approval.release, t, locale),
   };
   const named = Object.fromEntries(
-    Object.entries(proposed).map(([field, value]) => {
-      const label = Object.hasOwn(GITHUB_ARGUMENT_LABELS, field)
-        ? GITHUB_ARGUMENT_LABELS[field]
-        : undefined;
-      return [label === undefined ? field : t(label), value];
-    }),
+    Object.entries(proposed)
+      .flatMap(([field, value]) => readableGitHubFact(field, value, t))
+      .map(([field, value]) => {
+        const label = Object.hasOwn(GITHUB_ARGUMENT_LABELS, field)
+          ? GITHUB_ARGUMENT_LABELS[field]
+          : undefined;
+        return [label === undefined ? field : t(label), value];
+      }),
   );
   return <ActionDetails args={named} managed={false} />;
 }

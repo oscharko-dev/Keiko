@@ -118,7 +118,7 @@ describe("GitHub managed provider", () => {
   it("starts outside the server and lists closed read declarations before binding a connection", () => {
     const f = fixture();
     expect(f.read.id).toBe("github");
-    expect(f.read.tools()).toHaveLength(21);
+    expect(f.read.tools()).toHaveLength(24);
     expect(f.read.tools().every((tool) => tool.risk === "read")).toBe(true);
     expect(f.binding).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();

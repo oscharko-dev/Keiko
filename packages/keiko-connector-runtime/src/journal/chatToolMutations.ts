@@ -77,6 +77,7 @@ const CREATION_RECEIPTS = new Set([
   "github.create-issue",
   "github.create-pull-request",
   "github.comment-issue",
+  "github.create-release",
 ]);
 function assertGitHubResourceNumber(
   record: ChatToolMutationRecord,

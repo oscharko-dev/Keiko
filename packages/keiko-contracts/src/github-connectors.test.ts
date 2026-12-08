@@ -5,6 +5,10 @@ import {
   GITHUB_REVIEW_BODY_MAX,
   GITHUB_REVIEW_EVENTS,
   GITHUB_REVIEW_INLINE_MAX,
+  GITHUB_RELEASE_ASSETS_PREVIEW_MAX,
+  GITHUB_RELEASE_NOTES_PREVIEW_MAX,
+  gitHubReleaseAssetsPreview,
+  gitHubReleaseNotesPreview,
   isGitHubMutationConfirmation,
   isGitHubReviewBody,
   isGitHubReviewConfirmation,
@@ -38,6 +42,21 @@ const REPLY = {
   line: null,
   excerpt: "Please check this path.",
 } as const satisfies GitHubReviewReplyTarget;
+
+const RELEASE_SHOWN = {
+  id: 501,
+  tag: "v1.2.0",
+  target: "main",
+  commit: "a".repeat(40),
+  tagExists: false,
+  title: "Release 1.2.0",
+  prerelease: false,
+  body: "Notes",
+  bodyTruncated: false,
+  assets: [{ name: "keiko-1.2.0.tgz", size: 1_048_576 }],
+  assetCount: 1,
+  becomesLatest: true,
+};
 
 describe("the GitHub review confirmation shown before publication", () => {
   it.each(GITHUB_REVIEW_EVENTS)("accepts %s with a base and either side of the diff", (event) => {
@@ -184,6 +203,9 @@ describe("GitHub write approval receipts in Chat", () => {
       ...target,
       operation,
       ...(merging ? { merge } : {}),
+      ...(operation === "github.publish-release"
+        ? { release: { ...RELEASE_SHOWN, id: 5, tag: "v1.0.0" } }
+        : {}),
       ...(operation === "github.delete-branch"
         ? { branchDeletion: { headSha: "a".repeat(40), openPullCount: 0 } }
         : {}),
@@ -330,4 +352,100 @@ describe("GitHub connector approval targets", () => {
       ).toBe(false);
     },
   );
+});
+
+describe("release confirmations", () => {
+  const publish = {
+    operation: "github.publish-release",
+    repository: "owner/repo",
+    repositoryId: 4,
+    release: RELEASE_SHOWN,
+  };
+
+  it("admits a publication only with the exact draft it shows", () => {
+    expect(isGitHubMutationConfirmation(publish)).toBe(true);
+    const { release: _release, ...bare } = publish;
+    expect(isGitHubMutationConfirmation(bare)).toBe(false);
+    const { title: _title, ...untitled } = RELEASE_SHOWN;
+    for (const release of [
+      { ...RELEASE_SHOWN, id: 0 },
+      { ...RELEASE_SHOWN, tag: "refs/x" },
+      { ...RELEASE_SHOWN, commit: "main" },
+      { ...RELEASE_SHOWN, tagExists: "no" },
+      { ...RELEASE_SHOWN, prerelease: 1 },
+      { ...RELEASE_SHOWN, body: "x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX + 1) },
+      { ...RELEASE_SHOWN, bodyTruncated: undefined },
+      { ...RELEASE_SHOWN, extra: true },
+      untitled,
+      { ...RELEASE_SHOWN, assetCount: 2 },
+      { ...RELEASE_SHOWN, assetCount: -1, assets: [] },
+      { ...RELEASE_SHOWN, assets: [{ name: "", size: 1 }] },
+      { ...RELEASE_SHOWN, assets: [{ name: "a", size: -1 }] },
+      { ...RELEASE_SHOWN, assets: [{ name: "a", size: 1, id: 9 }] },
+      { ...RELEASE_SHOWN, assets: [{ name: "a".repeat(256), size: 1 }] },
+      { ...RELEASE_SHOWN, becomesLatest: false },
+      { ...RELEASE_SHOWN, prerelease: true },
+    ])
+      expect(isGitHubMutationConfirmation({ ...publish, release })).toBe(false);
+    expect(
+      isGitHubMutationConfirmation({
+        ...publish,
+        release: { ...RELEASE_SHOWN, title: "", body: "" },
+      }),
+    ).toBe(true);
+  });
+
+  it("names the files a publication makes downloadable and counts the ones it does not name", () => {
+    expect(
+      isGitHubMutationConfirmation({
+        ...publish,
+        release: { ...RELEASE_SHOWN, prerelease: true, becomesLatest: false },
+      }),
+    ).toBe(true);
+    const none = gitHubReleaseAssetsPreview([]);
+    expect(none).toEqual({ assets: [], assetCount: 0 });
+    expect(
+      isGitHubMutationConfirmation({ ...publish, release: { ...RELEASE_SHOWN, ...none } }),
+    ).toBe(true);
+    const files = Array.from({ length: GITHUB_RELEASE_ASSETS_PREVIEW_MAX + 3 }, (_, index) => ({
+      id: index + 1,
+      name: `file-${String(index)}.zip`,
+      size: index,
+      digest: null,
+    }));
+    const many = gitHubReleaseAssetsPreview(files);
+    expect(many.assetCount).toBe(GITHUB_RELEASE_ASSETS_PREVIEW_MAX + 3);
+    expect(many.assets).toEqual(
+      files.slice(0, GITHUB_RELEASE_ASSETS_PREVIEW_MAX).map(({ name, size }) => ({ name, size })),
+    );
+    expect(
+      isGitHubMutationConfirmation({ ...publish, release: { ...RELEASE_SHOWN, ...many } }),
+    ).toBe(true);
+    const overfull = { ...many, assets: [...many.assets, { name: "one-more.zip", size: 1 }] };
+    expect(
+      isGitHubMutationConfirmation({ ...publish, release: { ...RELEASE_SHOWN, ...overfull } }),
+    ).toBe(false);
+  });
+
+  it("shows long notes cut at the bound, never inside a character", () => {
+    const long = "x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1) + "\u{1F600}" + "tail";
+    const shown = gitHubReleaseNotesPreview(long);
+    expect(shown.bodyTruncated).toBe(true);
+    expect(shown.body).toBe("x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 1));
+    const whole = "x".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX - 2) + "\u{1F600}";
+    expect(gitHubReleaseNotesPreview(whole + "tail")).toEqual({ body: whole, bodyTruncated: true });
+    const exact = "y".repeat(GITHUB_RELEASE_NOTES_PREVIEW_MAX);
+    expect(gitHubReleaseNotesPreview(exact)).toEqual({ body: exact, bodyTruncated: false });
+    expect(gitHubReleaseNotesPreview(exact + "z")).toEqual({ body: exact, bodyTruncated: true });
+  });
+
+  it("admits no release preview on another operation", () => {
+    expect(isGitHubMutationConfirmation({ ...publish, operation: "github.create-release" })).toBe(
+      false,
+    );
+    const { release: _release, ...bare } = publish;
+    expect(isGitHubMutationConfirmation({ ...bare, operation: "github.create-release" })).toBe(
+      true,
+    );
+  });
 });

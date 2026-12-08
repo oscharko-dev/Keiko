@@ -96,6 +96,8 @@ export const GITHUB_WRITE_LABELS = {
   "github.resolve-thread": "githubChange.resolve-thread",
   "github.reopen-thread": "githubChange.reopen-thread",
   "github.merge-pull-request": "githubChange.merge-pull-request",
+  "github.create-release": "githubChange.create-release",
+  "github.publish-release": "githubChange.publish-release",
 } as const satisfies Record<GitHubEverydayWriteOperation, WidgetMessageKey>;
 const WRITE_LABELS: ReadonlyMap<string, WidgetMessageKey> = new Map(
   Object.entries(GITHUB_WRITE_LABELS),
@@ -125,6 +127,10 @@ const RESULT_READS: Readonly<Record<string, WidgetMessageKey>> = {
   "github.review-comments": "githubResults.reviewComments",
   "github.issue-comments": "githubResults.comments",
   "github.review-threads": "githubResults.reviewThreads",
+  "github.releases": "githubResults.releases",
+  "github.release": "githubResults.release",
+  "github.check-failures": "githubResults.checkFailures",
+  "github.review-audit": "githubReview.audit",
   "github.review-templates": "githubReview.templates",
   "github.review-summary": "githubReview.summary",
   "github.stage-review": "githubReview.draft",
@@ -593,6 +599,7 @@ const PAGED_READS = new Set([
   "github.pending-review",
   "github.review-comments",
   "github.issue-comments",
+  "github.releases",
 ]);
 
 function continuationPointer(
@@ -805,6 +812,96 @@ function searchStatus(
 }
 
 const ISSUE_READS: ReadonlySet<unknown> = new Set(["github.issue", "github.search-issues"]);
+const RELEASE_READS: ReadonlySet<unknown> = new Set(["github.release", "github.releases"]);
+
+/** One audited pull request as a card row: its verdict, the template and the sections it lacks. */
+function auditItem(pull: GitHubResultRecord): GitHubResultRecord {
+  const template = record(pull.template);
+  const name = gitHubResultText(template?.name);
+  const version = gitHubResultCount(template?.version);
+  const lacking = Array.isArray(pull.lacking)
+    ? pull.lacking.filter((section): section is string => typeof section === "string")
+    : [];
+  return {
+    number: pull.number,
+    auditStatus: pull.status,
+    auditLacking: lacking,
+    // Why a pull request has no verdict, and whether its section names or reviews were cut: the
+    // card must not say "follows no template" about a review it could not judge.
+    ...(typeof pull.reason === "string" ? { auditReason: pull.reason } : {}),
+    auditLackingTruncated: pull.lackingTruncated === true,
+    auditTruncated: pull.truncated === true,
+    reviewsConsidered: pull.reviewsConsidered,
+    ...(name === undefined
+      ? {}
+      : { auditTemplate: version === undefined ? name : `${name} v${String(version)}` }),
+  };
+}
+
+/** A release row names its tag and its ID, which a person uses to ask for its publication. */
+function releaseItem(item: GitHubResultRecord): GitHubResultRecord {
+  return { ...item, releaseTag: item.name, releaseId: item.id };
+}
+
+type GitHubCheckOutcome = "failed" | "none" | "incomplete";
+
+/**
+ * The connector states `checkCount` only when the count is exact; an incomplete read with a count
+ * has lost detail, not failures, so the count stays and the missing detail is named beside it.
+ */
+function checkOutcome(item: GitHubResultRecord): {
+  readonly outcome: GitHubCheckOutcome;
+  readonly count?: number;
+  readonly detailIncomplete?: true;
+} {
+  const count = gitHubResultCount(item.checkCount);
+  if (count === undefined) return { outcome: "incomplete" };
+  return {
+    outcome: count > 0 ? "failed" : "none",
+    count,
+    ...(item.status === "complete" ? {} : { detailIncomplete: true }),
+  };
+}
+
+function checkLocation(path: unknown, line: unknown): string | undefined {
+  const file = gitHubResultText(path);
+  const row = gitHubResultCount(line);
+  if (file === undefined) return undefined;
+  return row === undefined ? file : `${file}:${String(row)}`;
+}
+
+/**
+ * The failed-check read's own rows: the summary row states the outcome (a count only when the
+ * connector knows it exactly), whether detail is missing, and the short commit; an annotation names its file as `path:line`.
+ */
+function checkFailureItem(item: GitHubResultRecord): GitHubResultRecord {
+  if (item.type === "summary") {
+    const { outcome, count, detailIncomplete } = checkOutcome(item);
+    const sha = gitHubResultText(item.commit);
+    const note = gitHubResultText(item.text);
+    return {
+      id: "summary",
+      checkOutcome: outcome,
+      ...(count === undefined ? {} : { checkCount: count }),
+      ...(detailIncomplete === undefined ? {} : { checkDetailIncomplete: true }),
+      ...(sha === undefined ? {} : { shortCommit: sha.slice(0, 7) }),
+      ...(note === undefined ? {} : { text: note }),
+    };
+  }
+  const { path, line, ...rest } = item;
+  const location = checkLocation(path, line);
+  return location === undefined ? rest : { ...rest, location };
+}
+
+/** An audit reports its verdicts per pull request rather than as items; each becomes one row. */
+function resultItems(data: GitHubResultRecord): GitHubResultRecord[] {
+  const audit = data.operation === "github.review-audit";
+  const rows = audit ? data.pulls : data.items;
+  const items = Array.isArray(rows) ? rows.map(record).filter((item) => item !== undefined) : [];
+  if (audit) return items.map(auditItem);
+  if (data.operation === "github.check-failures") return items.map(checkFailureItem);
+  return RELEASE_READS.has(data.operation) ? items.map(releaseItem) : items;
+}
 
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
   const result = exchange.result;
@@ -812,9 +909,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
   if (data === undefined) return undefined;
   const title = operationTitle(exchange, data);
   if (title === undefined) return undefined;
-  const items = Array.isArray(data.items)
-    ? data.items.map(record).filter((item) => item !== undefined)
-    : [];
+  const items = resultItems(data);
   const repository = gitHubRepositoryName(data.repository);
   const reason = gitHubResultText(data.reason);
   return {

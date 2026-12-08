@@ -52,7 +52,79 @@ const STATES = new Map<string, WidgetMessageKey>([
   ["changes_requested", "githubResults.changesRequested"],
   ["commented", "githubResults.commented"],
   ["dismissed", "githubResults.dismissed"],
+  ["prerelease", "githubResults.prerelease"],
+  ["published", "githubResults.published"],
 ]);
+
+type Translate = ReturnType<typeof useOptionalWidgetTranslate>;
+
+/** A release names its tag and ID, and a draft says when it is to be a pre-release. */
+function releaseFacts(item: GitHubResultRecord, t: Translate): string[] {
+  const tag = gitHubResultText(item.releaseTag);
+  const id = gitHubResultText(item.releaseId);
+  return [
+    ...(tag === undefined ? [] : [t("githubResults.releaseTag", { value: tag })]),
+    ...(id === undefined ? [] : [t("githubResults.releaseId", { value: id })]),
+    ...(item.draft === true && item.prerelease === true ? [t("githubResults.prerelease")] : []),
+  ];
+}
+
+/** The only reasons that establish that a pull request's reviews follow no review template. */
+const NO_TEMPLATE_REASONS: ReadonlySet<unknown> = new Set([
+  "no-template-recorded",
+  "no-provenance",
+]);
+
+function noneVerdict(item: GitHubResultRecord, t: Translate): string {
+  if (item.auditReason === "no-reviews") return t("githubResults.auditNoReviews");
+  // Every other reason, an unknown one included, means the audit could not judge the reviews.
+  return NO_TEMPLATE_REASONS.has(item.auditReason)
+    ? t("githubResults.auditNone")
+    : t("githubResults.auditUnjudged");
+}
+
+/** Sections only out of order leave no section name; names cut for size are not reordering. */
+function lacksVerdict(item: GitHubResultRecord, template: string, t: Translate): string {
+  const lacking = Array.isArray(item.auditLacking) ? item.auditLacking : [];
+  const cut = item.auditLackingTruncated === true;
+  if (lacking.length === 0)
+    return cut
+      ? t("githubResults.auditLacksUnnamed", { template })
+      : t("githubResults.auditReordered", { template });
+  const sections = `${lacking.join(", ")}${cut ? ", …" : ""}`;
+  return t("githubResults.auditLacks", { template, sections });
+}
+
+function auditVerdict(item: GitHubResultRecord, t: Translate): string {
+  const template = gitHubResultText(item.auditTemplate) ?? "";
+  if (item.auditStatus === "follows") return t("githubResults.auditFollows", { template });
+  if (item.auditStatus === "lacks") return lacksVerdict(item, template, t);
+  return noneVerdict(item, t);
+}
+
+/** The audit's verdict for one pull request, how many reviews were audited, and what was cut. */
+function AuditVerdict({ item }: { readonly item: GitHubResultRecord }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (typeof item.auditStatus !== "string") return null;
+  const reviews = gitHubResultCount(item.reviewsConsidered);
+  const parts = [
+    auditVerdict(item, t),
+    ...(reviews === undefined ? [] : [t("githubResults.auditReviews", { count: reviews })]),
+    ...(item.auditTruncated === true ? [t("githubResults.auditIncomplete")] : []),
+  ];
+  return <p>{parts.join(" · ")}</p>;
+}
+
+/** The first line of the failed-check summary: a count only when the connector knows it. */
+function checkOutcomeLabel(item: GitHubResultRecord, t: Translate): string | undefined {
+  if (item.checkOutcome === "incomplete") return t("githubResults.checksIncomplete");
+  if (item.checkOutcome === "none") return t("githubResults.noFailedChecks");
+  const count = gitHubResultCount(item.checkCount);
+  if (item.checkOutcome !== "failed" || count === undefined) return undefined;
+  return count === 1
+    ? t("githubResults.checkFailedOne")
+    : t("githubResults.checksFailed", { count });
+}
 
 function stateLabel(item: GitHubResultRecord): WidgetMessageKey | undefined {
   if (item.merged === true) return "githubResults.merged";
@@ -81,7 +153,9 @@ function ItemHeading({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const number = gitHubResultCount(item.number);
-  const name = gitHubResultText(item.title ?? item.path ?? item.name ?? item.commit);
+  const name =
+    checkOutcomeLabel(item, t) ??
+    gitHubResultText(item.title ?? item.path ?? item.name ?? item.commit);
   const label = number === undefined ? name : `#${String(number)} ${name ?? ""}`.trimEnd();
   if (label === undefined) return null;
   const href = gitHubPullRequestHref(item, repository, issue);
@@ -107,9 +181,16 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     const count = gitHubResultCount(item[field]);
     return count === undefined ? [] : [t(key, { count })];
   });
-  const facts = [state === undefined ? undefined : t(state), author, ...metadata].filter(
-    (part) => part !== undefined,
-  );
+  const commit = gitHubResultText(item.shortCommit);
+  const facts = [
+    state === undefined ? undefined : t(state),
+    author,
+    commit === undefined ? undefined : t("githubResults.commitShort", { value: commit }),
+    item.checkDetailIncomplete === true ? t("githubResults.checkDetailsIncomplete") : undefined,
+    gitHubResultText(item.location),
+    ...releaseFacts(item, t),
+    ...metadata,
+  ].filter((part) => part !== undefined);
   return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
 }
 
@@ -214,6 +295,7 @@ function ResultItem({
     <li className={githubStyles.cmpEntry}>
       <ItemHeading item={item} repository={repository} issue={issue} />
       <ItemFacts item={item} />
+      <AuditVerdict item={item} />
       <IssueFields item={item} />
       {body === undefined ? null : <AuthoredBody body={body} />}
       {patch === undefined ? null : (
