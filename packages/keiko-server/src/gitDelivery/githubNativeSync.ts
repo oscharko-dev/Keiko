@@ -360,10 +360,11 @@ async function connectedSync(
   const { reviewed } = invocation;
   // The connected transport fetches only the remote's configured refspecs: a fetch of one explicit
   // refspec is carried by Git, which reaches the same reviewed address.
-  if (reviewed?.explicitFetch === true) return fetchWithoutConnection(invocation, "not-in-scope");
+  if (reviewed?.explicitFetch === true)
+    return await fetchWithoutConnection(invocation, "not-in-scope");
   return reviewed === undefined ||
     reviewed.admits(route.target.alias, connectedFetchUrl(route.binding))
-    ? scopedFetch(deps, invocation, route.target, route.binding)
+    ? await scopedFetch(deps, invocation, route.target, route.binding)
     : reviewed.stop();
 }
 

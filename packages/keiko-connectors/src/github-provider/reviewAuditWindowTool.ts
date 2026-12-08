@@ -80,7 +80,7 @@ async function listWindowPage(
     request.query.set("sort", "updated");
     request.query.set("direction", "desc");
   }
-  return rows(read, request);
+  return await rows(read, request);
 }
 
 function echoOf(args: CatalogJsonObject, window: GitHubAuditWindow): GitHubAuditWindowEcho {
