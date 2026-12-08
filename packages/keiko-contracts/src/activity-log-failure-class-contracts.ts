@@ -31,6 +31,7 @@ const GITHUB_EVERYDAY_OPERATIONS = [
   "github.mark-ready",
   "github.merge-pull-request",
   "github.publish-release",
+  "github.pull-request-template",
   "github.release",
   "github.releases",
   "github.remove-reviewers",

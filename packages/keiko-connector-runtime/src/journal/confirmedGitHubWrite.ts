@@ -15,6 +15,7 @@ import {
   executeGitHubMerge,
   previewGitHubMerge,
   previewGitHubIssueRemovals,
+  previewGitHubPullTemplate,
   previewGitHubRelease,
   type GitHubEverydayWriteInput,
   type GitHubReleasePin,
@@ -111,6 +112,19 @@ async function prepareRelease(
   return { release, confirmation: { ...confirmation, release: shown } };
 }
 
+/** Advisory only: a read that fails says "unavailable" on the card and never stops the creation. */
+async function pullTemplateAdvisory(
+  input: GitHubEverydayWriteInput,
+  session: ConfirmedGitHubWriteSession,
+): ReturnType<typeof previewGitHubPullTemplate> {
+  try {
+    return await previewGitHubPullTemplate(input, session.read);
+  } catch (error) {
+    session.failureLog.record(error);
+    return { pullTemplate: { state: "unavailable" } };
+  }
+}
+
 async function prepare(
   input: GitHubEverydayWriteInput,
   session: ConfirmedGitHubWriteSession,
@@ -127,6 +141,9 @@ async function prepare(
       ? refusal(input, changes.reason)
       : { confirmation: { ...confirmation, ...changes } };
   }
+  // Advisory only: the card says whether the body keeps the repository template's headings.
+  if (operation === "github.create-pull-request")
+    return { confirmation: { ...confirmation, ...(await pullTemplateAdvisory(input, session)) } };
   if (operation === "github.delete-branch")
     return prepareBranchDeletion(input, session, confirmation);
   if (operation === "github.publish-release") return prepareRelease(input, session, confirmation);

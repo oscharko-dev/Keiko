@@ -40,6 +40,7 @@ const argumentsFixture = {
   checkName: "checks",
   releaseId: 99,
   cursor: "fixture-cursor",
+  branch: "main",
 };
 
 // The route each read is actually sent to, written out so that a change to any of them, or a
@@ -109,6 +110,11 @@ const WIRE_PATHS: Readonly<Record<string, readonly [template: string, emitted: s
   "github.release": [
     "/repositories/{repository_id}/releases/{release_id}",
     "/repositories/8/releases/99",
+  ],
+  // The listing of a folder at a branch, then the template file in it (two reads of this route).
+  "github.pull-request-template": [
+    "/repositories/{repository_id}/contents/{path}",
+    "/repositories/8/contents/",
   ],
   // The first read of a multi-read operation: the pull request whose head the checks belong to.
   "github.check-failures": [

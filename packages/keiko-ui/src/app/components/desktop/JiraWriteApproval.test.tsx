@@ -510,6 +510,55 @@ describe("Jira Chat write approvals", () => {
       expect(details).toHaveTextContent(value);
     expect(decide).not.toHaveBeenCalled();
   });
+  it.each([
+    [{ state: "kept" }, "keeps every section heading"],
+    [{ state: "headings-missing", missingCount: 2 }, "missing 2 section heading(s)"],
+    [{ state: "none" }, "has no pull request template"],
+    [{ state: "unavailable" }, "could not read the repository's pull request template"],
+  ] as const)(
+    "says on a pull request creation, without blocking it, that the template is %j",
+    async (pullTemplate, sentence) => {
+      const view: ChatToolWriteApprovalView = {
+        kind: "mcp-chat-write",
+        configurationDigest: "c".repeat(64),
+        chatId: "chat",
+        invocationId: "call-1",
+        approvalId: "approval-1",
+        operation: "github.create-pull-request",
+        actionDigest: "a".repeat(64),
+        state: "pending",
+        requestedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        githubMutation: {
+          operation: "github.create-pull-request",
+          repository: "fixture/project",
+          repositoryId: 9,
+          pullTemplate,
+        },
+      };
+      const decide = vi.fn();
+      render(
+        <JiraWriteApproval
+          approval={view}
+          call={{
+            id: "call-1",
+            name: "github_write",
+            arguments: { head: "feature", base: "main", title: "Change" },
+          }}
+          turnState="pending"
+          observe={vi.fn().mockResolvedValue(view)}
+          decide={decide}
+        />,
+      );
+      await ready();
+      const details = screen.getByRole("group", { name: "Proposed action details" });
+      expect(details).toHaveTextContent("Pull request template");
+      expect(details).toHaveTextContent(sentence);
+      expect(screen.getByRole("button", { name: "Approve this action" })).toBeEnabled();
+      expect(decide).not.toHaveBeenCalled();
+    },
+  );
+
   it("names the labels, assignees and milestone that a GitHub update removes", async () => {
     const view: ChatToolWriteApprovalView = {
       kind: "mcp-chat-write",

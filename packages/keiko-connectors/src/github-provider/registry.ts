@@ -57,6 +57,7 @@ export const GITHUB_READ_INPUT_FIELDS = {
   checkName: { type: "string", minLength: 1, maxLength: 128 },
   releaseId: RELEASE_ID,
   cursor: { type: "string", pattern: "^[A-Za-z0-9_+/=-]{1,512}$" },
+  branch: { type: "string", minLength: 1, maxLength: 255 },
 } as const satisfies Readonly<Record<string, CatalogJsonObject>>;
 type InputField = keyof typeof GITHUB_READ_INPUT_FIELDS;
 
@@ -289,6 +290,12 @@ const READS = {
     `${REPO}/releases/{release_id}`,
     "contents:read",
     ["releaseId"],
+  ],
+  "github.pull-request-template": [
+    "Read the repository's pull request template on a base branch. Read it before opening a pull request and keep its headings.",
+    `${REPO}/contents/{path}`,
+    "contents:read",
+    ["branch"],
   ],
   "github.check-failures": [
     "Explain why a pull request's checks failed: failed check summaries, annotations and failed job steps at its current head",
@@ -603,7 +610,7 @@ const DEFINITIONS = {
     ["number", "body"],
   ],
   "github.create-pull-request": [
-    "Open a pull request between branches in the repository, optionally as a draft",
+    "Open a pull request between branches in the repository, optionally as a draft. Read the repository's pull request template for the base branch first and keep its headings in the body.",
     ["head", "base", "title"],
     ["body", "draft"],
   ],

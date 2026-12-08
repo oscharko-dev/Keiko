@@ -8,6 +8,7 @@ import type {
   RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import type { CloneRepositoryProgress } from "@/lib/api";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { useTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -334,6 +335,16 @@ function useChooserRefusalDiagnostic(outcome: NativeDialogPickOutcome | undefine
   }, [outcome]);
 }
 
+function cloneProgressText(
+  progress: CloneRepositoryProgress | null,
+  t: OptionalWidgetTranslate,
+): string {
+  if (progress === null) return t("gitClientWindow.addRepository.progress.starting");
+  return t(`gitClientWindow.addRepository.progress.${progress.phase}`, {
+    percent: progress.percent,
+  });
+}
+
 function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTranslate): string {
   let label: string;
   if (busy) {
@@ -387,6 +398,7 @@ export function AddRepositoryDialog({
     closedRef.current = false;
     return (): void => {
       closedRef.current = true;
+      cloneAbortRef.current?.abort();
     };
   }, []);
 
@@ -409,16 +421,23 @@ export function AddRepositoryDialog({
       ? repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
       : localPath.trim() !== "";
 
-  const addRepository = (correlationId: string): ReturnType<GitClientSeam["registerRepository"]> =>
-    mode === "clone"
-      ? client.cloneRepository(
-          {
-            repositoryUrl: repositoryUrl.trim(),
-            destinationPath: shownDestination.trim(),
-          },
-          correlationId,
-        )
-      : client.registerRepository({ path: localPath.trim() }, correlationId);
+  // The clone streams git's progress, and closing the dialog (Cancel, Escape, the backdrop) aborts
+  // the request: the server then stops git and removes the folder it created for this clone.
+  const [progress, setProgress] = useState<CloneRepositoryProgress | null>(null);
+  const cloneAbortRef = useRef<AbortController | null>(null);
+  const addRepository = (
+    correlationId: string,
+  ): ReturnType<GitClientSeam["registerRepository"]> => {
+    if (mode !== "clone")
+      return client.registerRepository({ path: localPath.trim() }, correlationId);
+    const controller = new AbortController();
+    cloneAbortRef.current = controller;
+    return client.cloneRepository(
+      { repositoryUrl: repositoryUrl.trim(), destinationPath: shownDestination.trim() },
+      correlationId,
+      { signal: controller.signal, onProgress: setProgress },
+    );
+  };
 
   // Busy disables the focused submit button, and focus would fall out of the dialog, out of reach of
   // its Escape handler and Tab trap: it moves to the dialog until the answer comes.
@@ -433,6 +452,7 @@ export function AddRepositoryDialog({
     keepFocusInDialog();
     setBusy(true);
     setError(null);
+    setProgress(null);
     const operation = gitClientAddOperation(mode);
     const correlationId = newClientCorrelationId();
     reportGitClientOperationDiagnostic(
@@ -634,6 +654,12 @@ export function AddRepositoryDialog({
               </span>
             </label>
           )}
+
+          {busy && mode === "clone" ? (
+            <p role="status" style={SUBTLE_TEXT_STYLE}>
+              {cloneProgressText(progress, t)}
+            </p>
+          ) : null}
 
           {error !== null ? (
             <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>

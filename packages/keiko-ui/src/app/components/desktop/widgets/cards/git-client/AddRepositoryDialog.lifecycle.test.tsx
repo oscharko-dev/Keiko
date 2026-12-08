@@ -96,7 +96,12 @@ describe.each<AddMode>(["open", "clone"])("AddRepositoryDialog lifecycle: %s", (
     );
     const correlationId = operations[0]?.[1]?.correlationId;
     expect(correlationId).toEqual(expect.any(String));
-    expect(request).toHaveBeenCalledWith(expect.any(Object), correlationId);
+    expect(request).toHaveBeenCalledWith(
+      expect.any(Object),
+      correlationId,
+      // Only a clone streams progress and can be stopped; opening a folder is one plain request.
+      ...(mode === "clone" ? [expect.objectContaining({ signal: expect.any(AbortSignal) })] : []),
+    );
     expect(operations.map((call) => call[1]?.gitClientOperation?.outcome)).toEqual([
       "started",
       "succeeded",

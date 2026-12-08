@@ -15,7 +15,10 @@ import type {
   ChatGitWriteApprovalPreview,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { GitHubReleaseConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubPullTemplateAdvisory,
+  GitHubReleaseConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   decideJiraChatWriteApproval,
   getJiraChatWriteApproval,
@@ -322,6 +325,7 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   bodyTruncated: "githubChange.field.bodyTruncated",
   assets: "githubChange.field.assets",
   becomesLatest: "githubChange.field.becomesLatest",
+  pullTemplate: "githubChange.field.pullTemplate",
   releaseId: "githubChange.field.releaseId",
   id: "githubChange.field.releaseId",
 };
@@ -365,6 +369,19 @@ function releaseFacts(
   return { ...facts, assets: releaseAssetsText(release, t, locale) };
 }
 
+/** The advisory about the pull request body as one plain sentence; it never blocks the creation. */
+function pullTemplateFacts(
+  advisory: GitHubPullTemplateAdvisory | undefined,
+  t: ReturnType<typeof useTranslate>,
+): Record<string, unknown> {
+  if (advisory === undefined) return {};
+  if (advisory.state === "headings-missing")
+    return {
+      pullTemplate: t("githubChange.value.pullTemplate.missing", { count: advisory.missingCount }),
+    };
+  return { pullTemplate: t(`githubChange.value.pullTemplate.${advisory.state}`) };
+}
+
 function GitHubChangeDetails({
   approval,
   args,
@@ -387,6 +404,7 @@ function GitHubChangeDetails({
     ...approval.issueRemovals,
     ...approval.merge,
     ...releaseFacts(approval.release, t, locale),
+    ...pullTemplateFacts(approval.pullTemplate, t),
   };
   const named = Object.fromEntries(
     Object.entries(proposed)

@@ -3040,6 +3040,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.value.yes": "Ja",
   "githubChange.value.no": "Nein",
   "githubChange.field.assets": "Angehängte Dateien",
+  "githubChange.field.pullTemplate": "Pull-Request-Vorlage",
+  "githubChange.value.pullTemplate.kept":
+    "Die Beschreibung enthält jede Abschnittsüberschrift der Vorlage des Repositorys.",
+  "githubChange.value.pullTemplate.missing":
+    "In der Beschreibung fehlen {count} Abschnittsüberschrift(en) der Vorlage des Repositorys. Sie können den Pull Request trotzdem erstellen.",
+  "githubChange.value.pullTemplate.none": "Das Repository hat keine Pull-Request-Vorlage.",
+  "githubChange.value.pullTemplate.unavailable":
+    "Keiko konnte die Pull-Request-Vorlage des Repositorys nicht lesen.",
   "githubChange.field.becomesLatest": "Wird das neueste Release",
   "githubChange.value.noAssets": "Keine",
   "githubChange.value.assetsMore": "{names} und {count} weitere",
@@ -3996,7 +4004,19 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.code.authFailed":
     "Der Server hat die Anmeldung für dieses Repository nicht angenommen. Die GitHub-Verbindung in den Knowledge Pods oder die Anmeldung bei diesem Server prüfen.",
   "gitClientWindow.addRepository.code.timeout":
-    "Das Klonen hat zu lange gedauert, deshalb hat Keiko es abgebrochen. Noch einmal versuchen.",
+    "Git hat 10 Minuten lang keinen Fortschritt gemeldet, deshalb hat Keiko das Klonen beendet. Die Netzwerkverbindung prüfen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.code.needsPod":
+    "Keiko konnte dieses Repository nicht öffnen. Ist es privat, bitte zu einem GitHub-Pod in den Knowledge Pods hinzufügen, damit Keiko Ihre GitHub-Verbindung nutzen kann.",
+  "gitClientWindow.addRepository.code.connectionUnavailable":
+    "Keiko konnte Ihre GitHub-Verbindung für dieses Repository nicht nutzen. Die Verbindung in den Knowledge Pods prüfen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.progress.starting": "Verbindung zum Repository wird aufgebaut…",
+  "gitClientWindow.addRepository.progress.preparing":
+    "Der Server bereitet die Dateien vor… {percent} %",
+  "gitClientWindow.addRepository.progress.receiving": "Die Dateien werden geladen… {percent} %",
+  "gitClientWindow.addRepository.progress.resolving":
+    "Der Verlauf wird zusammengesetzt… {percent} %",
+  "gitClientWindow.addRepository.progress.checkout":
+    "Die Dateien werden im Ordner angelegt… {percent} %",
   "gitClientWindow.addRepository.code.unsafeRepository":
     "Git hat sich geweigert, im Zielordner zu arbeiten, weil er einem anderen Benutzer gehört. Ein anderes Ziel wählen.",
   "gitClientWindow.addRepository.code.cancelled":

@@ -8,6 +8,20 @@ export {
 } from "./github-delivery-observation.js";
 
 export {
+  GITHUB_PULL_REQUEST_TEMPLATE_DEFAULT_NAME,
+  GITHUB_PULL_REQUEST_TEMPLATE_DIRECTORIES,
+  GITHUB_PULL_REQUEST_TEMPLATE_MAX_BYTES,
+  GITHUB_PULL_REQUEST_TEMPLATE_SUPPORTED_NAME,
+  assessPullRequestBodyAgainstTemplate,
+  isGitHubPullTemplateAdvisory,
+  type GitHubPullTemplateAdvisory,
+} from "./github-pull-request-template.js";
+import {
+  isGitHubPullTemplateAdvisory,
+  type GitHubPullTemplateAdvisory,
+} from "./github-pull-request-template.js";
+
+export {
   GITHUB_REVIEW_LANGUAGES,
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
   GITHUB_REVIEW_TEMPLATE_BYTES_MAX,
@@ -257,6 +271,8 @@ export interface GitHubMutationConfirmation {
   readonly branchDeletion?: { readonly headSha: string; readonly openPullCount: number };
   readonly release?: GitHubReleaseConfirmation;
   readonly issueRemovals?: GitHubIssueRemovals;
+  /** Only a pull request creation: whether its body keeps the repository template's headings. */
+  readonly pullTemplate?: GitHubPullTemplateAdvisory;
 }
 
 const WRITE_OPERATIONS: ReadonlySet<unknown> = new Set(GITHUB_EVERYDAY_WRITE_OPERATIONS);
@@ -377,6 +393,14 @@ function validIssueRemovalPreview(value: Record<string, unknown>): boolean {
   );
 }
 
+function validPullTemplatePreview(value: Record<string, unknown>): boolean {
+  return (
+    value.pullTemplate === undefined ||
+    (value.operation === "github.create-pull-request" &&
+      isGitHubPullTemplateAdvisory(value.pullTemplate))
+  );
+}
+
 export function isGitHubMutationConfirmation(value: unknown): value is GitHubMutationConfirmation {
   if (!isRecord(value) || !isGitHubEverydayWriteOperation(value.operation)) return false;
   if (
@@ -384,7 +408,7 @@ export function isGitHubMutationConfirmation(value: unknown): value is GitHubMut
     !positiveReviewCount(value.repositoryId)
   )
     return false;
-  if (!validIssueRemovalPreview(value)) return false;
+  if (!validIssueRemovalPreview(value) || !validPullTemplatePreview(value)) return false;
   return hasExactPreview(value);
 }
 
@@ -397,7 +421,10 @@ function hasExactPreview(value: Record<string, unknown>): boolean {
     return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
   if (value.operation === "github.publish-release")
     return count === 4 && isReleaseConfirmation(value.release);
-  return count === 3 + Number(value.issueRemovals !== undefined);
+  return (
+    count ===
+    3 + Number(value.issueRemovals !== undefined) + Number(value.pullTemplate !== undefined)
+  );
 }
 
 const REVIEW_EVENTS: ReadonlySet<unknown> = new Set(GITHUB_REVIEW_EVENTS);
