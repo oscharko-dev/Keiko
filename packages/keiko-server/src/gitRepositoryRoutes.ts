@@ -449,9 +449,10 @@ export interface CloneRun {
    */
   readonly checkoutRunner?: GitProcessRunner | undefined;
   /**
-   * A machine clone whose transfer finished but whose checkout stopped in a configured filter driver
-   * (Git LFS configured without its program) checks the files out again with this runner, which
-   * neutralizes every filter driver and runs no network: the clone is kept, large files stay pointers.
+   * A machine clone whose transfer finished but whose checkout failed (typically a configured filter
+   * driver such as Git LFS without its program) checks the files out again with this runner, which
+   * neutralizes every filter driver and runs no network: the clone is kept, large files stay pointers,
+   * and a checkout that fails again for another reason is reported as that checkout's failure.
    */
   readonly filterRecoveryRunner?: GitProcessRunner | undefined;
   /** The checkout neutralized configured filter drivers (Git LFS): large files may be pointers. */
@@ -522,7 +523,7 @@ async function afterTransfer(
   const transferred = classifyCloneOutcome(result, run.connectionHint);
   if (transferred !== null) {
     const recovery = run.filterRecoveryRunner;
-    return recovery !== undefined && checkoutStoppedInFilter(result)
+    return recovery !== undefined && checkoutFailedAfterTransfer(result)
       ? await checkoutTransferred(destinationPath, recovery, run, reader)
       : transferred;
   }
@@ -532,24 +533,19 @@ async function afterTransfer(
   return await checkoutTransferred(destinationPath, run.checkoutRunner, run, reader);
 }
 
-// Git's own lines (LC_ALL=C) for a clone whose transfer finished and whose checkout stopped in a filter
-// driver. Only Git's own lines count: a remote's lines start with "remote: ", so a server cannot
-// claim a finished transfer.
+// Git's own line (LC_ALL=C) for a clone whose transfer finished and whose checkout then failed. Only
+// Git's own line counts: a remote's lines start with "remote: ", so a server cannot claim a finished
+// transfer. What stopped the checkout is not read from the text around it: a filter driver fails in
+// shapes that depend on the driver and the shell (`smudge filter lfs failed`, `filter-process: ...
+// command not found` followed by `the remote end hung up unexpectedly`, an external filter's exit).
+// The recovery checkout decides instead: it neutralizes every filter driver, runs no network, and
+// counts the drivers that a checked-out path really names; a checkout that fails again is reported
+// as that checkout's own failure.
 const CLONE_CHECKOUT_FAILED = "warning: Clone succeeded, but checkout failed.";
 
-function checkoutStoppedInFilter(result: GitProcessResult): boolean {
+function checkoutFailedAfterTransfer(result: GitProcessResult): boolean {
   if (result.exitCode === 0 || result.truncated || result.aborted === true) return false;
-  const lines = result.stderr.split(/[\r\n]+/u);
-  return lines.includes(CLONE_CHECKOUT_FAILED) && lines.some(filterDriverFailed);
-}
-
-// `fatal: <file>: smudge filter lfs failed`, or `error: external filter '<command>' failed ...`.
-function filterDriverFailed(line: string): boolean {
-  if (!line.startsWith("fatal: ") && !line.startsWith("error: ")) return false;
-  return (
-    (line.includes(" smudge filter ") && line.endsWith(" failed")) ||
-    line.includes(": external filter ")
-  );
+  return result.stderr.split(/[\r\n]+/u).includes(CLONE_CHECKOUT_FAILED);
 }
 
 // The checkout of a connected clone has no network and writes only its own progress; a very large

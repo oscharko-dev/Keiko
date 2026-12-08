@@ -386,6 +386,9 @@ function lfsRepository(): string {
 }
 
 // What Git (LC_ALL=C) prints when the transfer finished and the checkout stopped in the filter.
+const OTHER_CHECKOUT_FAILURE =
+  "fatal: cannot create file README.md: Permission denied\nwarning: Clone succeeded, but checkout failed.\n";
+
 const STOPPED_IN_FILTER = [
   "Cloning into '.keiko-clone'...",
   "Updating files:  50% (1/2)\rfatal: big.bin: smudge filter lfs failed",
@@ -395,16 +398,64 @@ const STOPPED_IN_FILTER = [
   "",
 ].join("\n");
 
+// The shape Keiko's own runner receives when Git LFS is configured as a filter process but its
+// program is missing (found in the UI walk of #4659): no `smudge filter ... failed` line at all.
+const STOPPED_IN_FILTER_PROCESS = [
+  "Cloning into '.keiko-clone'...",
+  "git-lfs filter-process: git-lfs: command not found",
+  "fatal: the remote end hung up unexpectedly",
+  "warning: Clone succeeded, but checkout failed.",
+  "You can inspect what was checked out with 'git status'",
+  "and retry with 'git restore --source=HEAD :/'",
+  "",
+].join("\n");
+
 describe("a machine clone whose checkout stopped in a filter driver", () => {
-  it("checks the transferred files out again without filters and says so", async () => {
+  it.each([
+    ["a smudge filter that failed", STOPPED_IN_FILTER],
+    ["a filter process whose program is missing", STOPPED_IN_FILTER_PROCESS],
+  ])(
+    "checks the transferred files out again without filters after %s and says so",
+    async (_name, stderr) => {
+      const source = lfsRepository();
+      machineGit.run.mockImplementation((args: string[]) => {
+        const staging = args.at(-1) ?? "";
+        // Git transferred everything; the person's `lfs` filter has no program, and is required.
+        fixtureGit(tmp, ["clone", "-q", "--no-checkout", source, staging]);
+        fixtureGit(staging, ["config", "filter.lfs.smudge", "keiko-missing-lfs smudge %f"]);
+        fixtureGit(staging, ["config", "filter.lfs.required", "true"]);
+        return Promise.resolve(gitResult({ exitCode: 128, stderr }));
+      });
+      const destination = join(tmp, "app");
+      const activity = captureActivityLog();
+      const answer = await clone(
+        ctx({ repositoryUrl: GITHUB_URL, destinationPath: destination }),
+        deps({ listNativeSyncWebUrls: () => [] }),
+        activity.sink,
+      );
+      expect(answer).toMatchObject({ status: 201, body: { notice: "filters-skipped" } });
+      expect(machineGit.checkouts).toEqual([["checkout", "--progress", "-f"]]);
+      expect(readFileSync(join(destination, "big.bin"), "utf8")).toBe(LFS_POINTER);
+      expect(readFileSync(join(destination, "README.md"), "utf8")).toBe("hello\n");
+      const outcomes = activity.withOp("git.clone.outcome");
+      expect(outcomes).toHaveLength(1);
+      expect(outcomes[0]?.status).toBe(201);
+      expect(outcomes[0]?.extra).toMatchObject({
+        outcome: "cloned",
+        connected: false,
+        filtersSkipped: true,
+      });
+      expect(store.listProjects()).toHaveLength(1);
+    },
+  );
+
+  it("adds a clone whose second, filter-free checkout succeeds, without a filter notice", async () => {
+    // The first checkout failed for a reason that is gone; no neutralized driver names a path, so
+    // nothing is a pointer and the person is told nothing about filters.
     const source = lfsRepository();
     machineGit.run.mockImplementation((args: string[]) => {
-      const staging = args.at(-1) ?? "";
-      // Git transferred everything; the person's `lfs` filter has no program, and is required.
-      fixtureGit(tmp, ["clone", "-q", "--no-checkout", source, staging]);
-      fixtureGit(staging, ["config", "filter.lfs.smudge", "keiko-missing-lfs smudge %f"]);
-      fixtureGit(staging, ["config", "filter.lfs.required", "true"]);
-      return Promise.resolve(gitResult({ exitCode: 128, stderr: STOPPED_IN_FILTER }));
+      fixtureGit(tmp, ["clone", "-q", "--no-checkout", source, args.at(-1) ?? ""]);
+      return Promise.resolve(gitResult({ exitCode: 128, stderr: OTHER_CHECKOUT_FAILURE }));
     });
     const destination = join(tmp, "app");
     const activity = captureActivityLog();
@@ -413,26 +464,33 @@ describe("a machine clone whose checkout stopped in a filter driver", () => {
       deps({ listNativeSyncWebUrls: () => [] }),
       activity.sink,
     );
-    expect(answer).toMatchObject({ status: 201, body: { notice: "filters-skipped" } });
+    expect(answer.status).toBe(201);
+    expect(answer.body).not.toHaveProperty("notice");
     expect(machineGit.checkouts).toEqual([["checkout", "--progress", "-f"]]);
-    expect(readFileSync(join(destination, "big.bin"), "utf8")).toBe(LFS_POINTER);
     expect(readFileSync(join(destination, "README.md"), "utf8")).toBe("hello\n");
-    const outcomes = activity.withOp("git.clone.outcome");
-    expect(outcomes).toHaveLength(1);
-    expect(outcomes[0]?.status).toBe(201);
-    expect(outcomes[0]?.extra).toMatchObject({
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
       outcome: "cloned",
-      connected: false,
-      filtersSkipped: true,
+      filtersSkipped: false,
     });
-    expect(store.listProjects()).toHaveLength(1);
+  });
+
+  it("keeps a clone whose filter-free checkout fails again a failed clone", async () => {
+    // Nothing was transferred into the staging folder here, so the recovery checkout fails too: its
+    // own failure is the answer, and the staging folder is removed.
+    machineGit.run.mockResolvedValue(gitResult({ exitCode: 128, stderr: OTHER_CHECKOUT_FAILURE }));
+    const destination = join(tmp, "app");
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: destination }),
+      deps({ listNativeSyncWebUrls: () => [] }),
+    );
+    expect(answer.status).toBe(409);
+    expect(answer.body).not.toHaveProperty("notice");
+    expect(machineGit.checkouts).toEqual([["checkout", "--progress", "-f"]]);
+    expect(readdirSync(tmp)).toEqual([]);
+    expect(store.listProjects()).toHaveLength(0);
   });
 
   it.each([
-    [
-      "a checkout that stopped for another reason",
-      "fatal: cannot create file README.md: Permission denied\nwarning: Clone succeeded, but checkout failed.\n",
-    ],
     [
       "a server that only claims a finished transfer",
       "remote: warning: Clone succeeded, but checkout failed.\nremote: fatal: big.bin: smudge filter lfs failed\nfatal: early EOF\n",

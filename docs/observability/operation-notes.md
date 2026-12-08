@@ -740,9 +740,11 @@ prepared, so no Git ran and no machine credential was tried). `removed` says Kei
 private staging folder (`.keiko-clone-<id>` beside the destination, never a destination);
 `connected` says the Pod connection's credential carried the transfer; `filtersSkipped` says
 configured checkout filters (Git LFS) were neutralized, so large files may be pointers (a connected
-clone always checks out that way; a machine clone does so only after Git finished the transfer and
-its own checkout stopped in a filter driver, such as Git LFS configured without its program, and then
-its failed clone keeps its git process line);
+clone always checks out that way; a machine clone checks out again that way, with no network, only
+after Git itself reported a finished transfer and a failed checkout, and `filtersSkipped` is true only
+when a neutralized driver names a checked-out path, such as Git LFS configured without its program;
+the failed first checkout keeps its git process line, and a second checkout that fails is the
+clone's failure);
 `publishAttempts` counts the moves the publish tried and is absent before it ran. The line has
 `status` and, for every outcome but `cloned`, a closed `errorKind` (`cancelled`, `unavailable`,
 `target-exists`, `write-failed`); its failure class is `git-clone-outcome`. A failed Git run keeps
