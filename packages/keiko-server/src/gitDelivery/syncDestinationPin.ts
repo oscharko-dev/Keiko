@@ -147,8 +147,12 @@ async function effectiveAddress(
 // A configuration value or section name may not carry a line break or a NUL byte.
 const UNSAFE_VALUE = /[\0\r\n]/u;
 
+const ESCAPED_BACKSLASH = String.raw`\\`;
+const ESCAPED_QUOTE = String.raw`\"`;
+
 function quoted(value: string): string {
-  return `"${value.replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`)}"`;
+  const escaped = value.replaceAll("\\", ESCAPED_BACKSLASH).replaceAll('"', ESCAPED_QUOTE);
+  return `"${escaped}"`;
 }
 
 /**
