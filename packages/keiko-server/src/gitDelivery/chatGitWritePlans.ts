@@ -753,6 +753,9 @@ function pushRemote(current: GitWorktreeSnapshot, requested: unknown): string | 
   return current.remoteAliases.length === 1 ? current.remoteAliases[0] : undefined;
 }
 
+/** The push URLs Git resolves, or why they cannot be shown unambiguously. */
+type PushDestinations = readonly string[] | "too-long" | "ambiguous";
+
 /**
  * Where a push to this remote goes, as Git resolves it now: every push URL, read without a
  * credential. More addresses than one bounded read holds are too long to show; an answer that does
@@ -761,7 +764,7 @@ function pushRemote(current: GitWorktreeSnapshot, requested: unknown): string | 
 async function readPushDestinations(
   context: ChatGitWriteContext,
   remoteAlias: string,
-): Promise<readonly string[] | "too-long" | "ambiguous"> {
+): Promise<PushDestinations> {
   try {
     return await readPushDestinationUrls(context, remoteAlias);
   } catch (error) {
@@ -789,7 +792,7 @@ async function fetchDestinations(
   remoteAlias: string,
   preview: GitSyncPreview,
   seams: GitDeliverySyncSeams,
-): Promise<readonly string[] | "too-long" | "ambiguous"> {
+): Promise<PushDestinations> {
   const connected = await connectedSyncAddress(context.workspace.root, preview, seams);
   return connected === undefined ? readFetchDestinations(context, remoteAlias) : [connected];
 }
@@ -798,7 +801,7 @@ async function fetchDestinations(
 async function readFetchDestinations(
   context: ChatGitWriteContext,
   remoteAlias: string,
-): Promise<readonly string[] | "too-long" | "ambiguous"> {
+): Promise<PushDestinations> {
   try {
     return [await readGitFetchRemoteUrl(remoteReadDeps(context), remoteAlias)];
   } catch (error) {
@@ -938,7 +941,7 @@ type DestinationReview =
  */
 function reviewDestinations(
   context: ChatGitWriteContext,
-  urls: readonly string[] | "too-long" | "ambiguous",
+  urls: PushDestinations,
   direction: "push" | "fetch",
 ): DestinationReview {
   if (urls === "too-long") return { reason: "destination-too-long" };

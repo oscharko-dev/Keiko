@@ -838,7 +838,7 @@ function releaseItem(item: GitHubResultRecord): GitHubResultRecord {
   return { ...item, releaseTag: item.name, releaseId: item.id };
 }
 
-export type GitHubCheckOutcome = "failed" | "none" | "incomplete";
+type GitHubCheckOutcome = "failed" | "none" | "incomplete";
 
 function checkOutcome(item: GitHubResultRecord): {
   readonly outcome: GitHubCheckOutcome;

@@ -182,7 +182,7 @@ it("accepts a trailer line up to the length bound and calls a longer one malform
     property: ({ length, head, before, endings }) => {
       const stem = `${GITHUB_REVIEW_PROVENANCE_PREFIX}Head ${head} | `;
       const line = stem + "k".repeat(length - stem.length);
-      expect(line.length).toBe(length);
+      expect(line).toHaveLength(length);
       const read = readGitHubReviewProvenance(joinLines([...before, line], endings));
       const within = length <= GITHUB_REVIEW_PROVENANCE_LINE_MAX;
       expect(read).toEqual({ kind: within ? "disclosure" : "malformed" });

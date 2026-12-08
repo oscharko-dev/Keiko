@@ -1,11 +1,10 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GitMergeReadinessSummary } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
-import { repositoryRead } from "./requests.js";
+import { githubPullVerificationRequest, repositoryRead } from "./requests.js";
 import { readMergePreview } from "./mergeReadiness.js";
 import type { MergeStrategy } from "./mergePolicy.js";
 import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
-import { githubPullVerificationRequest } from "./requests.js";
 import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
 import {
   gitHubJsonObject as object,

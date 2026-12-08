@@ -39,7 +39,7 @@ export interface GitHubCheckFailures {
   /** The transport's own test for text that spells its credential. */
   readonly confidential: (text: string) => boolean;
 }
-export interface GitHubFailedStatus {
+interface GitHubFailedStatus {
   readonly context: string;
   readonly description: string;
 }

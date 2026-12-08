@@ -97,7 +97,13 @@ async function prepareRelease(
   if ("reason" in release) return refusal(input, release.reason);
   const { id, tag, target, commit, tagExists, title, prerelease, body, assets } = release;
   const shown = {
-    ...{ id, tag, target, commit, tagExists, title, prerelease },
+    id,
+    tag,
+    target,
+    commit,
+    tagExists,
+    title,
+    prerelease,
     ...gitHubReleaseNotesPreview(body),
     ...gitHubReleaseAssetsPreview(assets),
     becomesLatest: !prerelease,

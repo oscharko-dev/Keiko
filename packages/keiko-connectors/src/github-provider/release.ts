@@ -10,7 +10,7 @@ import { resolveGitHubRepository } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
 
 /** A file attached to a draft: publishing the release makes it downloadable. */
-export interface GitHubReleaseAsset {
+interface GitHubReleaseAsset {
   readonly id: number;
   readonly name: string;
   readonly size: number;
