@@ -1330,34 +1330,51 @@ step with its access mode, decision count and counts (`itemCount`, `failureEntry
 `windowReviewerCount`, `runAttemptBefore`, `runAttemptAfter`, `assetCount`, `notesByteCount`, and the flag
 `notesDigestEqual`) and no text from GitHub.
 
-### Release 3 receipts on `ee3de9cd7`
+### Release 3 receipts on the head of pull request #4659
 
 Walked on 2026-12-08 on macOS (Node 26.13.1) through ordinary Chromium Chat with
-`keiko-gemma4-31b-8bit`, after `npm run build` and `npm run build:ui`. Every group passed, and
-each step matched one new persisted typed terminal.
+`keiko-gemma4-31b-8bit`, after `npm run build` and `npm run build:ui`. Nine groups ran on
+`5e42006ce`. `checks` and `joblog` ran on `afcd8f230`, whose only change against `5e42006ce` is the
+redaction of a job log excerpt in `checkFailures.ts`, which the other nine groups do not call. Every
+group passed, and each step matched one new persisted typed terminal.
 
-**What these receipts do not cover.** They are not receipts for the head of pull request #4659:
+How the run went:
 
-- `ee3de9cd7` is not an ancestor of that head, so no row below proves its code.
-- The `checks` receipt predates `c6281da7a`, which added the `inChange` field to failed-check
-  annotations. On that later code the read failed in the managed host until the field was declared
-  in the registry's text fields; a test now serves the read through the host.
-- The `joblog` group is described above but has no receipt here.
-- Re-running failed jobs (`github.rerun-failed-jobs`), a release by tag (`github.release-by-tag`),
-  release assets (`github.release-assets`), generated release notes (`github.release-notes`) and the
-  date-window audit (`since`/`until` of `github.review-audit`) have their groups (`rerun`, `tag`,
-  `assets`, `notes`, `window`) but no receipt yet.
+- The `joblog` walk on `5e42006ce` found a product defect. GitHub writes a step's secret as `***`
+  in its env block. The excerpt's redaction read that block as YAML, could not parse the alias
+  `***`, and masked the rest of the excerpt, the `##[error]` line included. Chat showed the log
+  ending in `[REDACTED]`. Since `afcd8f230` a job log is redacted as plain text: the error mark
+  stays, and credentials and key-value secrets are still masked. A test with the lab's log shape
+  was red before the fix.
+- The lab's 90 % host guard stopped the first `releases` attempt (`host-cpu-limit-exceeded`) while
+  the machine indexed files and ran another test suite. The groups were then started one by one on
+  a calm host, and none was stopped again.
+- During the `tag`, `assets`, `notes` and `window` groups the connector package was rebuilt from
+  `afcd8f230`. That build differs from `5e42006ce` only in `checkFailures.ts`.
 
-These operations count as **not walked** until a run on the final head is recorded in this
-section.
+| Group      | Head        | Cases: access mode and decisions                                                                                                                                 | Counts                                                                                                                          | Body-free receipt SHA-256                                          |
+| ---------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `releases` | `5e42006ce` | List and one release, Ask for approval, no card                                                                                                                  | `itemCount` 1; ID, tag, draft flag and base equal GitHub's                                                                      | `baa682fa1430d6866af446b8b328f8793abc2a20f5621649ac5b1e90764835c3` |
+| `drafts`   | `5e42006ce` | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card)                                                                     | Each draft read back with its ID, `draft: true`, tag, title and body                                                            | `75aa53bfa27179df029408929ef6d737e7d5359a796002519411f2e03955059b` |
+| `publish`  | `5e42006ce` | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card); in Full access publishing declined, then confirmed (one card each) | The release stayed a draft after the decline; after the confirm the tag names the commit the card showed                        | `0c3659976fc9323810ca46c67a4609669b45ca8023614f31111ee5ff6331490e` |
+| `checks`   | `afcd8f230` | Failure analysis of the failing fixture pull request, Ask for approval, no card                                                                                  | `failureEntryCount` 6, equal to GitHub's failed check runs and failing statuses at that head                                    | `6a204b37441c0f99a0163b31be2f2390f7e401ac8ca9980a719cac13be31d075` |
+| `joblog`   | `afcd8f230` | Failure analysis with the failed job's log, Ask for approval, no card                                                                                            | `logExcerptBytes` 1,682; the excerpt ends at the job's `##[error]` line; one new storage read; no credential or host in the log | `dd28c5a714f1b75e739ffaf42b4b936d46cc1f5398fc235a7396127baa76bcf3` |
+| `audit`    | `5e42006ce` | First page, then the page holding the templated pull request, Ask for approval, no card                                                                          | 30 pull requests per page; first page 30 without a template; templated page 1 following its template, 29 without                | `f2228c283ca81b54f4b7a193819679597d194edcb2ddbf65a79d799df6e943a8` |
+| `rerun`    | `5e42006ce` | Re-run of the failed jobs, Ask for approval: declined, then confirmed (one card each)                                                                            | `run_attempt` unchanged after the decline; 1, then 2 after the confirm, at the same head                                        | `1748ab30bd13c4d42bcf03992fd188f69a5848d0156b76c8d0762bfe0a1ca015` |
+| `tag`      | `5e42006ce` | Release by tag, Ask for approval, no card                                                                                                                        | `itemCount` 1; ID, tag, draft flag, base and title equal GitHub's                                                               | `53851e77fa5b54c6cc8c96240a17cc5e4ace0ccacb2c19dd92aaee6327c176e8` |
+| `assets`   | `5e42006ce` | Files of a seeded draft release, Ask for approval, no card                                                                                                       | `assetCount` 2; ID, name, size and digest equal GitHub's, in order                                                              | `c5b16633fb66153381ef8718b851188bbbe6d62979e49e34c697a2902728c91a` |
+| `notes`    | `5e42006ce` | Generated release notes for a new tag, Ask for approval, no card                                                                                                 | `notesByteCount` 130; the text's SHA-256 equals GitHub's own generated notes                                                    | `a6cb6c071cba025cd5debca13ceacbe7c233264a10a3a0225c8f62e57df72afd` |
+| `window`   | `5e42006ce` | One UTC day by last activity, then by merge date, Ask for approval, no card                                                                                      | Activity day: 7 pull requests, 4 merged, 1 reviewer; merge day: 4 pull requests, 4 merged; every row equals the rebuild         | `60ed98028c8ce98d80abc2bd266a79e2cd1e120a337204051e768dba6367ed7d` |
 
-| Group          | Cases: access mode and decisions                                                                                                                                 | Counts                                                                                                            | Body-free receipt SHA-256                                          |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `releases`     | List and one release, Ask for approval, no card                                                                                                                  | `itemCount` 1; ID, tag, draft flag and base equal GitHub's                                                        | `baa682fa1430d6866af446b8b328f8793abc2a20f5621649ac5b1e90764835c3` |
-| `publish`      | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card); in Full access publishing declined, then confirmed (one card each) | The release stayed a draft after the decline; after the confirm the tag names the commit the card showed          | `0c3659976fc9323810ca46c67a4609669b45ca8023614f31111ee5ff6331490e` |
-| `checks`       | Failure analysis of the failing fixture pull request, Ask for approval, no card                                                                                  | `failureEntryCount` 2, equal to GitHub's failed check runs and failing statuses                                   | `91eca74d7a9dcc87c9771abe1df3cdc2b7bbfa1ca3408c13e8d2edca6b6a3c23` |
-| `audit`        | First page, then the page holding the templated pull request, Ask for approval, no card                                                                          | 30 pull requests per page; first page 30 without a template; templated page 1 lacking sections, 29 without        | `e66861a8bce79bd98c668ad129783cea3899b8e71cf3bff3dbacccd8ebffdefa` |
-| Fetch and pull | A fetch and a pull walked in Chat; the remote re-pointed while the card was open                                                                                 | 7 of 7 checks: each card names its destination and reads back; the re-pointed run was refused and fetched nothing | `64adb3bcb5e15484fb6e41e6d01fa4c2f721fd05362f5311cd81f22cb9448230` |
+The fetch and pull walk (`walk-4617-fetch.mjs`) ran on `afcd8f230` as well: 7 of 7 checks passed.
+Each card named its destination and was read back, and the run whose remote was re-pointed while
+its card was open was refused and fetched nothing. Its body-free receipt SHA-256 is
+`7b648a12f34ca77fe65c60e7da67e357f6ab9e9daa495dfb4a630480ae124715`.
+
+Every Release 3 operation, the job log included, now has a receipt on the head of pull request
+#4659; none is left as not walked.
+
+Earlier walks on this story:
 
 A second `publish` run on `7d3fe7f9b` with `LAB_CAPTURE_DIR` set kept a picture of the card for the
 visual check: repository, release ID, tag, target, commit, "Tag exists already: No", title,
