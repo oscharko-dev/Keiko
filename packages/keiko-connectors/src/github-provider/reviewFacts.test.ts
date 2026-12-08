@@ -514,9 +514,9 @@ describe("GitHub review facts", () => {
     );
     expect(renderGitHubReviewFacts(facts, "de")).toContain("Für einen früheren Stand");
     expect(renderGitHubReviewFacts(facts, "en")).toContain(
-      "Readiness: failing checks 1, approvals on this revision 1, open review conversations 1.",
+      "At a glance: failing checks 1, approvals on this revision 1, open review conversations 1.",
     );
-    expect(renderGitHubReviewFacts(facts, "en")).not.toContain("Changed since your last review");
+    expect(renderGitHubReviewFacts(facts, "en")).not.toContain("Changed since the same reviewer");
   });
 
   describe("changes since the viewing person's last review", () => {
@@ -547,7 +547,7 @@ describe("GitHub review facts", () => {
         delta: { commits: 3, files: 4, filesAtLeast: false, rewritten: false },
       });
       expect(renderGitHubReviewFacts(facts, "en")).toContain(
-        "Changed since your last review at commit ccccccc: commits 3, files 4.",
+        "Changed since the same reviewer's previous review at commit ccccccc: commits 3, files 4.",
       );
       expect(renderGitHubReviewFacts(facts, "de")).toContain("Commits 3, Dateien 4.");
       const compare = read.mock.calls
