@@ -129,20 +129,22 @@ you use. When GitHub refuses a read, the result names the refusal rather than th
 | Use                                                                     | Fine-grained token permission                       |
 | ----------------------------------------------------------------------- | --------------------------------------------------- |
 | Read pull requests, files, commits, comparisons and review templates    | Metadata: read, Contents: read, Pull requests: read |
-| Read commit statuses                                                    | Commit statuses: read                               |
+| Read commit statuses, workflow runs and jobs (why a check failed)       | Commit statuses: read, Actions: read                |
 | Read check runs and their annotations                                   | see the note below                                  |
 | Read issues                                                             | Issues: read                                        |
 | Publish a review or reply to a review comment                           | Pull requests: write                                |
 | Create or update pull requests, request or remove reviewers             | Pull requests: write                                |
 | Comment on an issue or pull request conversation, create or edit issues | Issues: write                                       |
 | Create or delete a remote branch, merge, create or publish a release    | Contents: write                                     |
+| Re-run the failed jobs of a workflow run                                | Actions: write                                      |
 
 GitHub does not list check runs and their annotations among the endpoints a fine-grained token can
 call. If check results are reported as unavailable for a private repository, use a classic token
 with the `repo` scope instead; Keiko reports a permission it could not prove as not verified, never
 as granted. Create a fine-grained token on github.com at
 `https://github.com/settings/personal-access-tokens/new`; on GitHub Enterprise Cloud with data
-residency and on GitHub Enterprise Server use the same path on your instance.
+residency and on GitHub Enterprise Server use the same path on your instance. The same permissions
+apply when you connect GitHub inside Keiko; see [Connecting GitHub](guides/connecting-github.md).
 
 A read-only token cannot publish anything, even if writes are enabled. Jira uses a personal
 access token with the permissions of its account: reads need Browse access to the projects, and

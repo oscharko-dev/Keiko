@@ -2741,8 +2741,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Issues: Read and write (Issues anlegen, ändern und Issues und Pull Requests kommentieren)",
   "githubPods.tokenGuide.write.contents":
     "Contents: Read and write (Branches anlegen und löschen, Pull Requests mergen, Releases anlegen und veröffentlichen)",
+  "githubPods.tokenGuide.write.actions":
+    "Actions: Read and write (fehlgeschlagene Jobs erneut ausführen)",
   "githubPods.tokenGuide.access":
-    "Wähle als Resource owner das Konto oder die Organisation, der die Repositorys gehören. Verlangt die Organisation Single Sign-on oder muss sie Tokens freigeben, autorisiere das Token dort nach dem Erstellen.",
+    "Wähle als Resource owner das Konto oder die Organisation, der die Repositorys gehören. Muss die Organisation Tokens freigeben, liest das Token bis zur Freigabe durch einen Administrator nur öffentliche Daten. Ein klassisches Token für eine Organisation mit Single Sign-on braucht nach dem Erstellen Configure SSO.",
   "githubPods.tokenGuide.create": "Token auf GitHub erstellen",
   "githubPods.newConnection": "Neue Verbindung hinzufügen",
   "githubPods.verifyConnection": "Verbindung prüfen",
@@ -3217,7 +3219,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.repositoryUnavailable":
     "Der GitHub-Token hat keinen Zugriff auf dieses Repository.",
   "githubResults.ssoRequired":
-    "Die Organisation verlangt Single Sign-on. Öffne in GitHub Settings, Developer settings, Personal access tokens, wähle dieses Token, wähle Configure SSO und autorisiere es für die Organisation.",
+    "Die Organisation verlangt Single Sign-on. Ein klassisches Token autorisierst du dafür so: Öffne in GitHub Settings, Developer settings, Personal access tokens, wähle dieses Token, wähle Configure SSO und autorisiere die Organisation. Ein feingranulares Token wird beim Erstellen autorisiert: Erstelle ein neues mit der Organisation als Resource owner.",
   "githubResults.githubUnavailable":
     "GitHub meldet ein Problem auf der eigenen Seite. An deinem Token liegt es nicht. Versuche es in einigen Minuten erneut.",
   "githubResults.ipAllowList":

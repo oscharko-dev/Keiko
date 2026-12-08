@@ -2583,8 +2583,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Issues: Read and write (create, update and comment on issues and pull requests)",
   "githubPods.tokenGuide.write.contents":
     "Contents: Read and write (create and delete branches, merge pull requests, create and publish releases)",
+  "githubPods.tokenGuide.write.actions": "Actions: Read and write (re-run failed jobs)",
   "githubPods.tokenGuide.access":
-    "Choose the account or organization that owns the repositories as the resource owner. If the organization uses single sign-on or needs to approve tokens, authorize the token there after creating it.",
+    "Choose the account or organization that owns the repositories as the resource owner. If the organization has to approve tokens, the token reads only public data until an administrator approves it. A classic token for an organization with single sign-on needs Configure SSO after it is created.",
   "githubPods.tokenGuide.create": "Create a token on GitHub",
   "githubPods.newConnection": "Add a new connection",
   "githubPods.verifyConnection": "Verify connection",
@@ -3038,7 +3039,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.rateLimit": "GitHub has limited requests. Try again after the rate limit resets.",
   "githubResults.repositoryUnavailable": "The GitHub token cannot reach this repository.",
   "githubResults.ssoRequired":
-    "The organization requires single sign-on. In GitHub, open Settings, Developer settings, Personal access tokens, select this token, choose Configure SSO and authorize it for the organization.",
+    "The organization requires single sign-on. Authorize a classic token for it: in GitHub open Settings, Developer settings, Personal access tokens, select this token, choose Configure SSO and authorize the organization. A fine-grained token is authorized when it is created: create a new one with the organization as resource owner.",
   "githubResults.githubUnavailable":
     "GitHub reports a problem on its side. Nothing is wrong with your token. Try again in a few minutes.",
   "githubResults.ipAllowList":

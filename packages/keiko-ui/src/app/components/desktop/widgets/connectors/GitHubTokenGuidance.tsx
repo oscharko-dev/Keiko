@@ -17,6 +17,7 @@ const WRITE_PERMISSIONS = [
   "githubPods.tokenGuide.write.pullRequests",
   "githubPods.tokenGuide.write.issues",
   "githubPods.tokenGuide.write.contents",
+  "githubPods.tokenGuide.write.actions",
 ] as const satisfies readonly WidgetMessageKey[];
 
 function PermissionList({
