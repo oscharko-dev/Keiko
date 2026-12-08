@@ -2,6 +2,7 @@ import type {
   CodingWorkbenchActionClass,
   CodingWorkbenchApprovalRisk,
   CodingWorkbenchConnectorScope,
+  CodingWorkbenchNativeGitHubThread,
   CodingWorkbenchNativeJiraWriteReview,
   CodingWorkbenchPermissionRequestKind,
   CodingWorkbenchRuntimeHealth,
@@ -76,6 +77,8 @@ export interface SidecarNativeAction {
   readonly githubReview?: GitHubReviewConfirmation | undefined;
   /** Digest of a thread resolution preview bound by the native GitHub owner. Never parsed from sidecar input. */
   readonly githubThreadDigest?: string | undefined;
+  /** The same preview's target as named facts, set beside its digest by the server only (#4612). */
+  readonly githubThread?: CodingWorkbenchNativeGitHubThread | undefined;
 }
 
 const NATIVE_ACTION_MAX_RESOURCES = 64;

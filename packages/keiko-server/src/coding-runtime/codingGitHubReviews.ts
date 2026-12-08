@@ -1,3 +1,4 @@
+import type { CodingWorkbenchNativeGitHubThread } from "@oscharko-dev/keiko-contracts";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
@@ -65,6 +66,8 @@ export interface CodingGitHubReviewProof {
 interface ThreadPreview {
   readonly proof: CodingGitHubReviewProof;
   readonly resources: readonly string[];
+  /** The same target as named facts, so the approval card reads like Chat's (#4612). */
+  readonly thread: CodingWorkbenchNativeGitHubThread;
 }
 export interface CodingGitHubReviewAdmission {
   readonly previewThread?: (args: CatalogJsonObject) => ThreadPreview | undefined;
@@ -455,6 +458,7 @@ function previewThread(options: Options, args: CatalogJsonObject): ThreadPreview
       repo.owner + "/" + repo.name + "#" + String(number),
       thread,
     ],
+    thread: { repository: repo.owner + "/" + repo.name, number, threadId: thread },
   };
 }
 

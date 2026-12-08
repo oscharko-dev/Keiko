@@ -5067,6 +5067,7 @@ function threadResolutionAsk(
           ...action,
           resources: preview.resources,
           githubThreadDigest: preview.proof.digest,
+          githubThread: preview.thread,
         },
       },
     },

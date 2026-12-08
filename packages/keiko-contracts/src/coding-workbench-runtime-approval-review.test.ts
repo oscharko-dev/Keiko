@@ -315,6 +315,57 @@ describe("native action review boundaries (#3897)", () => {
     );
   });
 
+  // #4612: a thread resolution the GitHub Pod previewed is shown as named facts, never as
+  // "Native action" with raw resources; the facts are exact and never ride beside another write.
+  it("accepts an exact GitHub thread alone and refuses malformed facts or pairings", () => {
+    const GITHUB_THREAD_ERROR =
+      "nativeAction.githubThread must be one exact GitHub thread of its own";
+    const thread = {
+      permission: "keiko-github_github_resolve-thread",
+      resources: ["github.resolve-thread", "octo-org/service#7", "PRRT_kwDOA1"],
+    };
+    const githubThread = { repository: "octo-org/service", number: 7, threadId: "PRRT_kwDOA1" };
+    expect(errorsFor(nativeReview({ ...thread, githubThread }))).toEqual([]);
+    expect(
+      errorsFor(
+        nativeReview({ ...thread, githubThread: { ...githubThread, number: 2_147_483_647 } }),
+      ),
+    ).toEqual([]);
+    const malformed: readonly unknown[] = [
+      "resolve-thread",
+      null,
+      [],
+      { ...githubThread, extra: true },
+      { repository: "octo-org/service", number: 7 },
+      { ...githubThread, repository: "octo-org" },
+      { ...githubThread, repository: "octo-org/service.git" },
+      { ...githubThread, repository: "https://github.com/octo-org/service" },
+      { ...githubThread, number: 0 },
+      { ...githubThread, number: 1.5 },
+      { ...githubThread, number: 2_147_483_648 },
+      { ...githubThread, number: "7" },
+      { ...githubThread, threadId: "" },
+      { ...githubThread, threadId: "PRRT kwDOA1" },
+      { ...githubThread, threadId: "a".repeat(257) },
+    ];
+    for (const value of malformed) {
+      expect(errorsFor(nativeReview({ ...thread, githubThread: value }))).toContain(
+        GITHUB_THREAD_ERROR,
+      );
+    }
+    const jira = {
+      tool: "jira.create",
+      input: {},
+      names: { projects: [], issueTypes: [], fields: [] },
+    };
+    expect(errorsFor(nativeReview({ ...thread, githubThread, jira }))).toContain(
+      GITHUB_THREAD_ERROR,
+    );
+    expect(errorsFor(nativeReview({ ...thread, githubThread, githubReview: {} }))).toContain(
+      GITHUB_THREAD_ERROR,
+    );
+  });
+
   it("accepts a permission of 64 characters and rejects one of 65", () => {
     const atLimit = `p${"a".repeat(63)}`;
     expect(errorsFor(nativeReview(shellAction({ permission: atLimit })))).toEqual([]);

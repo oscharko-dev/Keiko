@@ -390,6 +390,12 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
       "synthetic/source#7",
       "PRRT_fixture",
     ]);
+    // The Workbench card names the same target as facts, never by parsing the resources (#4612).
+    expect(target?.thread).toEqual({
+      repository: "synthetic/source",
+      number: 7,
+      threadId: "PRRT_fixture",
+    });
     expect(owner.previewThread({ ...args, repository: "other/outside" })).toBeUndefined();
     const call = {
       sessionId: "session_one",

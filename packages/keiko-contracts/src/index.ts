@@ -1577,6 +1577,7 @@ export type {
 } from "./coding-workbench-runtime-questions.js";
 export type {
   CodingWorkbenchNativeActionReview,
+  CodingWorkbenchNativeGitHubThread,
   CodingWorkbenchReviewRename,
   CodingWorkbenchNativeJiraNames,
   CodingWorkbenchNativeJiraWriteReview,

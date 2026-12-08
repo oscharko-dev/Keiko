@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { GitHubReviewConfirmation } from "../../GitHubReviewConfirmation";
 import type {
   CodingWorkbenchNativeActionReview,
+  CodingWorkbenchNativeGitHubThread,
   CodingWorkbenchNativeJiraNames,
   CodingWorkbenchNativeJiraWriteReview,
 } from "@oscharko-dev/keiko-contracts";
@@ -75,14 +76,24 @@ export function nativePermissionLabel(permission: string, t: CodingWorkbenchTran
   );
 }
 
-/** The card's title: a Jira write is named as a Jira change, any other action by its permission. */
+/**
+ * The card's title: a Jira write is named as a Jira change, a GitHub review, reply or thread
+ * resolution as Chat names it, any other action by its permission.
+ */
 export function nativeActionTitle(
   action: CodingWorkbenchNativeActionReview,
   t: CodingWorkbenchTranslate,
 ): string {
-  return action.jira === undefined
-    ? nativePermissionLabel(action.permission, t)
-    : t("codingWorkbench.approval.native.permission.jira");
+  if (action.jira !== undefined) return t("codingWorkbench.approval.native.permission.jira");
+  if (action.githubReview !== undefined)
+    return t(
+      action.githubReview.replyTo === undefined
+        ? "codingWorkbench.approval.native.permission.githubReview"
+        : "codingWorkbench.approval.native.permission.githubReply",
+    );
+  if (action.githubThread !== undefined)
+    return t("codingWorkbench.approval.native.permission.githubThread");
+  return nativePermissionLabel(action.permission, t);
 }
 
 /** The localized name of a native policy ask's closed command label, or the label itself. */
@@ -120,6 +131,8 @@ export function CodingWorkbenchNativeActionReview({
   if (action.githubReview !== undefined)
     return <GitHubReviewConfirmation review={action.githubReview} />;
   if (action.jira !== undefined) return <JiraWriteReview jira={action.jira} t={t} />;
+  if (action.githubThread !== undefined)
+    return <GitHubThreadResolution thread={action.githubThread} t={t} />;
   const help = ownMessageKey(HELP_MESSAGE_KEYS, action.permission);
   return (
     <fieldset
@@ -152,6 +165,54 @@ export function CodingWorkbenchNativeActionReview({
       )}
       <p className={styles.approvalResearchDetail}>
         {t(help ?? "codingWorkbench.approval.native.help")}
+      </p>
+    </fieldset>
+  );
+}
+
+/**
+ * A review thread the run would resolve, named as Chat names it: the repository, the pull request
+ * and the thread, never the tool's operation name or its raw resource list (#4612).
+ */
+function GitHubThreadResolution({
+  thread,
+  t,
+}: {
+  readonly thread: CodingWorkbenchNativeGitHubThread;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const facts = [
+    {
+      id: "repository",
+      label: t("codingWorkbench.approval.native.githubThread.repository"),
+      value: thread.repository,
+    },
+    {
+      id: "pull-request",
+      label: t("codingWorkbench.approval.native.githubThread.pullRequest"),
+      value: `#${String(thread.number)}`,
+    },
+    {
+      id: "thread",
+      label: t("codingWorkbench.approval.native.githubThread.thread"),
+      value: thread.threadId,
+    },
+  ] as const;
+  return (
+    <fieldset
+      className={styles.approvalResearch}
+      aria-label={t("codingWorkbench.approval.native.title")}
+    >
+      <dl className={styles.approvalFacts}>
+        {facts.map(({ id, label, value }) => (
+          <div className={styles.approvalFact} data-fact={id} key={id}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={styles.approvalResearchDetail}>
+        {t("codingWorkbench.approval.native.help.githubThread")}
       </p>
     </fieldset>
   );

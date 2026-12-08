@@ -1306,6 +1306,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.help.worktree":
     "Legt einen neuen Aufgaben-Workspace auf eigenem Branch an; dieser Lauf bleibt hier.",
   "codingWorkbench.approval.native.help.jira": "Nimmt genau diese Änderung in Jira vor, einmalig.",
+  "codingWorkbench.approval.native.help.githubThread":
+    "Markiert genau diese Review-Diskussion auf GitHub einmal als erledigt. Sonst ändert sich nichts, und die Diskussion lässt sich auf GitHub wieder öffnen.",
+  "codingWorkbench.approval.native.githubThread.repository": "Repository",
+  "codingWorkbench.approval.native.githubThread.pullRequest": "Pull Request",
+  "codingWorkbench.approval.native.githubThread.thread": "Review-Diskussion",
   "codingWorkbench.approval.native.help.schedule":
     "Ändert, wann Keiko diese Aufgabe selbst fortsetzt, im Modus, den du dafür gewählt hast.",
   "codingWorkbench.approval.native.resources": "Angeforderter Befehl, Pfade oder Adressen",
@@ -1326,6 +1331,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.execute": "Code-Mode-Skript",
   "codingWorkbench.approval.native.permission.worktree": "Neuer Task-Workspace",
   "codingWorkbench.approval.native.permission.jira": "Jira-Änderung",
+  "codingWorkbench.approval.native.permission.githubReview": "Review veröffentlichen?",
+  "codingWorkbench.approval.native.permission.githubReply": "Antwort veröffentlichen?",
+  "codingWorkbench.approval.native.permission.githubThread": "Review-Diskussion erledigen",
   "codingWorkbench.approval.native.permission.schedule": "Geplante Fortsetzung",
   "codingWorkbench.approval.native.permission.other": "Native Aktion",
   "codingWorkbench.approval.native.label.native-shell": "Nativer Shell-Befehl",
