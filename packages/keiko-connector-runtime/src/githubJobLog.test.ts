@@ -230,7 +230,7 @@ describe("a failed job's log through GitHub's one redirect (owner decision 2026-
     if (result.kind !== "response" || typeof result.body !== "string")
       throw new Error("The log was not read");
     expect(result.body).toBe(tail);
-    expect(result.body).not.toContain("�");
+    expect(result.body).not.toContain("\uFFFD");
     expect(
       expectActivityLogProof("github.check-log.read.body-free", checkLog(write)),
     ).toMatchObject({ outcome: "read", tailBytes: GITHUB_JOB_LOG_TAIL_BYTES });
