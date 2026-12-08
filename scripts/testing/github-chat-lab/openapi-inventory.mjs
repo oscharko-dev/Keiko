@@ -62,6 +62,8 @@ export const SECONDARY_READS = new Map([
   ["GET /repos/{owner}/{repo}/commits/{ref}/status", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}", ["github.check-failures"]],
+  // A failed job's log: GitHub redirects once to its log storage; only the log's end is kept.
+  ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/pulls/{pull_number}/files", ["github.check-failures"]],
   // Publication pins the tag's commit (a branch target's head when the tag is new) and peels an
   // annotated tag; branch deletion and the merge preflight read the branch and its protection.

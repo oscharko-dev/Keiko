@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "inventorySha256": "c848825c2846d573f193246144dfe554f7c23eb7c291c0a52ec6be3275e40499",
-  "rulesSha256": "877ecf993d03f5d2d7d8bbbfa31b80941af7dd58469348492ee05dbc9f00b658",
+  "rulesSha256": "453e185698c9d1993306abab79be98ec5c54a0e073da2c970bf527cf40462239",
   "grades": ["executable", "deferred", "unavailable", "not-planned"],
   "counts": {
-    "api.github.com": { "executable": 46, "deferred": 935, "unavailable": 440, "not-planned": 288 },
-    "ghec": { "executable": 46, "deferred": 1045, "unavailable": 143, "not-planned": 475 },
-    "ghes-3.20": { "executable": 46, "deferred": 596, "unavailable": 647, "not-planned": 420 },
-    "ghes-3.21": { "executable": 46, "deferred": 601, "unavailable": 638, "not-planned": 424 },
-    "ghes-3.22": { "executable": 46, "deferred": 601, "unavailable": 634, "not-planned": 428 },
-    "ghes-3.23": { "executable": 46, "deferred": 615, "unavailable": 604, "not-planned": 444 }
+    "api.github.com": { "executable": 47, "deferred": 932, "unavailable": 440, "not-planned": 290 },
+    "ghec": { "executable": 47, "deferred": 1042, "unavailable": 143, "not-planned": 477 },
+    "ghes-3.20": { "executable": 47, "deferred": 593, "unavailable": 647, "not-planned": 422 },
+    "ghes-3.21": { "executable": 47, "deferred": 598, "unavailable": 638, "not-planned": 426 },
+    "ghes-3.22": { "executable": 47, "deferred": 598, "unavailable": 634, "not-planned": 430 },
+    "ghes-3.23": { "executable": 47, "deferred": 612, "unavailable": 604, "not-planned": 446 }
   },
   "reasons": {
     "absent-from-description": "The deployment's official description does not contain this operation.",
@@ -96,7 +96,7 @@
     "keiko:governed-write": "Registered Keiko operation governed-write.",
     "path:app-credentials": "Needs a GitHub App JWT or OAuth app client credentials, which the connection model cannot hold.",
     "path:repository-administration": "Repository administration (permissions, protection, rulesets, webhooks, secrets, deploy keys, Actions configuration) is not planned (#4617).",
-    "path:workflow-logs": "Workflow logs are not supported yet: GitHub answers with a redirect to another host, and reading it needs an owner decision on that network egress."
+    "path:workflow-log-archives": "A failed check is explained from its job's own log, which Keiko reads through GitHub's one redirect to its log storage. A run's log archive is a ZIP of every job's logs; Keiko does not unpack untrusted archives, and the job logs answer the same question."
   },
   "operations": {
     "DELETE /admin/hooks/{hook_id}": {
@@ -5892,12 +5892,12 @@
       "ghes-3.23": "executable|keiko:github.check-failures"
     },
     "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs": {
-      "api.github.com": "deferred|path:workflow-logs",
-      "ghec": "deferred|path:workflow-logs",
-      "ghes-3.20": "deferred|path:workflow-logs",
-      "ghes-3.21": "deferred|path:workflow-logs",
-      "ghes-3.22": "deferred|path:workflow-logs",
-      "ghes-3.23": "deferred|path:workflow-logs"
+      "api.github.com": "executable|keiko:github.check-failures",
+      "ghec": "executable|keiko:github.check-failures",
+      "ghes-3.20": "executable|keiko:github.check-failures",
+      "ghes-3.21": "executable|keiko:github.check-failures",
+      "ghes-3.22": "executable|keiko:github.check-failures",
+      "ghes-3.23": "executable|keiko:github.check-failures"
     },
     "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs": {
       "api.github.com": "deferred|family:actions",
@@ -6092,12 +6092,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/logs": {
-      "api.github.com": "deferred|path:workflow-logs",
-      "ghec": "deferred|path:workflow-logs",
-      "ghes-3.20": "deferred|path:workflow-logs",
-      "ghes-3.21": "deferred|path:workflow-logs",
-      "ghes-3.22": "deferred|path:workflow-logs",
-      "ghes-3.23": "deferred|path:workflow-logs"
+      "api.github.com": "not-planned|path:workflow-log-archives",
+      "ghec": "not-planned|path:workflow-log-archives",
+      "ghes-3.20": "not-planned|path:workflow-log-archives",
+      "ghes-3.21": "not-planned|path:workflow-log-archives",
+      "ghes-3.22": "not-planned|path:workflow-log-archives",
+      "ghes-3.23": "not-planned|path:workflow-log-archives"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/concurrency_groups": {
       "api.github.com": "deferred|family:actions",
@@ -6116,12 +6116,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs": {
-      "api.github.com": "deferred|path:workflow-logs",
-      "ghec": "deferred|path:workflow-logs",
-      "ghes-3.20": "deferred|path:workflow-logs",
-      "ghes-3.21": "deferred|path:workflow-logs",
-      "ghes-3.22": "deferred|path:workflow-logs",
-      "ghes-3.23": "deferred|path:workflow-logs"
+      "api.github.com": "not-planned|path:workflow-log-archives",
+      "ghec": "not-planned|path:workflow-log-archives",
+      "ghes-3.20": "not-planned|path:workflow-log-archives",
+      "ghes-3.21": "not-planned|path:workflow-log-archives",
+      "ghes-3.22": "not-planned|path:workflow-log-archives",
+      "ghes-3.23": "not-planned|path:workflow-log-archives"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments": {
       "api.github.com": "deferred|family:actions",

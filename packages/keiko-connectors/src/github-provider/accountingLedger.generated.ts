@@ -115,8 +115,8 @@ export const GITHUB_ACCOUNTING_REASONS: Readonly<Record<string, string>> = {
     "Needs a GitHub App JWT or OAuth app client credentials, which the connection model cannot hold.",
   "path:repository-administration":
     "Repository administration (permissions, protection, rulesets, webhooks, secrets, deploy keys, Actions configuration) is not planned (#4617).",
-  "path:workflow-logs":
-    "Workflow logs are not supported yet: GitHub answers with a redirect to another host, and reading it needs an owner decision on that network egress.",
+  "path:workflow-log-archives":
+    "A failed check is explained from its job's own log, which Keiko reads through GitHub's one redirect to its log storage. A run's log archive is a ZIP of every job's logs; Keiko does not unpack untrusted archives, and the job logs answer the same question.",
 };
 export const GITHUB_ACCOUNTING_VARIANTS: readonly string[] = [
   "unavailable|absent-from-description;unavailable|absent-from-description;not-planned|family:enterprise-admin;not-planned|family:enterprise-admin;not-planned|family:enterprise-admin;not-planned|family:enterprise-admin",
@@ -215,8 +215,8 @@ export const GITHUB_ACCOUNTING_VARIANTS: readonly string[] = [
   "deferred|family:teams;deferred|family:teams;unavailable|absent-from-description;unavailable|absent-from-description;unavailable|absent-from-description;unavailable|absent-from-description",
   "deferred|family:rate-limit;deferred|family:rate-limit;deferred|family:rate-limit;deferred|family:rate-limit;deferred|family:rate-limit;deferred|family:rate-limit",
   "executable|keiko:github.check-failures;executable|keiko:github.check-failures;executable|keiko:github.check-failures;executable|keiko:github.check-failures;executable|keiko:github.check-failures;executable|keiko:github.check-failures",
-  "deferred|path:workflow-logs;deferred|path:workflow-logs;deferred|path:workflow-logs;deferred|path:workflow-logs;deferred|path:workflow-logs;deferred|path:workflow-logs",
   "deferred|family:actions;deferred|family:actions;unavailable|absent-from-description;unavailable|absent-from-description;unavailable|absent-from-description;deferred|family:actions",
+  "not-planned|path:workflow-log-archives;not-planned|path:workflow-log-archives;not-planned|path:workflow-log-archives;not-planned|path:workflow-log-archives;not-planned|path:workflow-log-archives;not-planned|path:workflow-log-archives",
   "deferred|family:repos;deferred|family:repos;unavailable|absent-from-description;unavailable|absent-from-description;unavailable|absent-from-description;unavailable|absent-from-description",
   "executable|keiko:github.branches;executable|keiko:github.branches;executable|keiko:github.branches;executable|keiko:github.branches;executable|keiko:github.branches;executable|keiko:github.branches",
   "executable|keiko:github.delete-branch+github.merge-pull-request;executable|keiko:github.delete-branch+github.merge-pull-request;executable|keiko:github.delete-branch+github.merge-pull-request;executable|keiko:github.delete-branch+github.merge-pull-request;executable|keiko:github.delete-branch+github.merge-pull-request;executable|keiko:github.delete-branch+github.merge-pull-request",
@@ -983,8 +983,8 @@ export const GITHUB_ACCOUNTING_ROUTES: Readonly<Record<string, number>> = {
   "GET /repos/{owner}/{repo}/actions/concurrency_groups": 69,
   "GET /repos/{owner}/{repo}/actions/concurrency_groups/{concurrency_group_name}": 69,
   "GET /repos/{owner}/{repo}/actions/jobs/{job_id}": 95,
-  "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs": 96,
-  "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs": 97,
+  "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs": 95,
+  "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs": 96,
   "GET /repos/{owner}/{repo}/actions/oidc/customization/sub": 44,
   "GET /repos/{owner}/{repo}/actions/organization-secrets": 44,
   "GET /repos/{owner}/{repo}/actions/organization-variables": 44,
@@ -1008,10 +1008,10 @@ export const GITHUB_ACCOUNTING_ROUTES: Readonly<Record<string, number>> = {
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts": 44,
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}": 44,
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs": 44,
-  "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/logs": 96,
+  "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/logs": 97,
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}/concurrency_groups": 69,
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs": 44,
-  "GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs": 96,
+  "GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs": 97,
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments": 44,
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}/timing": 69,
   "GET /repos/{owner}/{repo}/actions/secrets": 26,

@@ -6,7 +6,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
-import { readGitHubCheckFailures } from "./checkFailures.js";
+import { gitHubJobLogExcerpt, readGitHubCheckFailures } from "./checkFailures.js";
 import { checkFailuresResult } from "./checkFailureResult.js";
 import { createGitHubReadProvider, type GitHubHttpReadResult } from "./provider.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
@@ -57,6 +57,15 @@ const JOB = {
   ],
 };
 
+const LOG = [
+  "2026-12-08T10:00:00.1234567Z ##[group]Run npm test",
+  "2026-12-08T10:00:01.0000000Z > vitest run",
+  "2026-12-08T10:00:02.0000000Z FAIL src/a.test.ts > adds",
+  "2026-12-08T10:00:02.5000000Z ##[error]Process completed with exit code 1.",
+  "2026-12-08T10:00:03.0000000Z Post job cleanup.",
+  "",
+].join("\r\n");
+
 type Route = GitHubHttpReadResult | ((request: GitHubRestReadRequest) => GitHubHttpReadResult);
 type Routes = Readonly<Record<string, Route>>;
 function reader(routes: Routes): {
@@ -85,6 +94,8 @@ const BASE_ROUTES: Routes = {
   "/check-runs/301/annotations": ok([ANNOTATION]),
   "/actions/jobs/301": ok(JOB),
   [`/commits/${HEAD}/status`]: ok({ state: "success", statuses: [] }),
+  // Every failed job's log; a test that needs another answer overrides this key.
+  "/logs": ok(LOG),
 };
 
 /** Answers page n of a paginated route with pages[n - 1]; GitHub announces a further page. */
@@ -102,6 +113,7 @@ function pagesRead(paths: readonly string[], route: string): number {
 // scripts/testing/github-chat-lab/openapi-inventory.mjs): a new read changes both lists (#4617).
 const DOCUMENTED_ROUTES = [
   "GET /repos/{owner}/{repo}/actions/jobs/{job_id}",
+  "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
   "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
   "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
   "GET /repos/{owner}/{repo}/commits/{ref}/status",
@@ -115,7 +127,7 @@ function documentedRoute(path: string): string {
     .replace(/\/pulls\/\d+(\/files)?$/u, "/pulls/{pull_number}$1")
     .replace(/\/commits\/[0-9a-f]{40}\//u, "/commits/{ref}/")
     .replace(/\/check-runs\/\d+\//u, "/check-runs/{check_run_id}/")
-    .replace(/\/actions\/jobs\/\d+$/u, "/actions/jobs/{job_id}");
+    .replace(/\/actions\/jobs\/\d+(\/logs)?$/u, "/actions/jobs/{job_id}$1");
 }
 
 describe("check failure analysis", () => {
@@ -225,6 +237,7 @@ describe("check failure analysis", () => {
       "annotation",
       "job",
       "step",
+      "log",
     ]);
     // Terminal sequences never reach the model.
     expect(result.context.entries[0]?.text).toBe("2 errors\nred");
@@ -309,11 +322,13 @@ describe("check failure analysis", () => {
     expect(isGitCiFailureContextResult({ status: "observed", context: result.context })).toBe(true);
     expect(result.context.completeness.bytes).toBeLessThanOrEqual(GIT_CI_FAILURE_MAX_INPUT_BYTES);
     expect(result.context.completeness.complete).toBe(false);
-    // The oversized page is dropped; the job read after it and the closing identity read still run.
+    // The oversized page is dropped; the job and its log read after it and the closing identity
+    // read still run.
     expect(result.context.entries.map((entry) => entry.kind)).toEqual([
       "check-summary",
       "job",
       "step",
+      "log",
     ]);
     expect(paths.filter((path) => path.endsWith("/pulls/7"))).toHaveLength(2);
   });
@@ -323,6 +338,163 @@ describe("check failure analysis", () => {
     await expect(readGitHubCheckFailures(read, repository, 7)).resolves.toEqual({
       reason: "connection-changed",
     });
+  });
+});
+
+describe("the end of a failed job's log", () => {
+  const unreadable: GitHubHttpReadResult = {
+    kind: "response",
+    status: 403,
+    headers: new Headers(),
+    body: { message: "Resource not accessible by integration" },
+  };
+
+  it("reads the log of the failed job by its immutable IDs and keeps the failure's last lines", async () => {
+    const requests: GitHubRestReadRequest[] = [];
+    const { read } = reader({
+      ...BASE_ROUTES,
+      "/logs": (request) => {
+        requests.push(request);
+        return ok(LOG);
+      },
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      kind: "rest",
+      accept: "log",
+      path: "/repositories/17/actions/jobs/301/logs",
+    });
+    expect(requests[0]?.query.size).toBe(0);
+    expect(result.logUnavailable).toBe(false);
+    expect(result.context.entries.at(-1)).toEqual({
+      kind: "log",
+      sourceKind: "workflow-run",
+      sourceId: 900,
+      jobId: 301,
+      title: "build",
+      text: [
+        "##[group]Run npm test",
+        "> vitest run",
+        "FAIL src/a.test.ts > adds",
+        "##[error]Process completed with exit code 1.",
+      ].join("\n"),
+    });
+    expect(result.context.completeness.complete).toBe(true);
+  });
+
+  it("reads no log for a job that did not fail", async () => {
+    const { read, paths } = reader({
+      ...BASE_ROUTES,
+      "/actions/jobs/301": ok({ ...JOB, conclusion: "success", steps: [] }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(paths.some((path) => path.endsWith("/logs"))).toBe(false);
+    expect(result.logUnavailable).toBe(false);
+  });
+
+  it.each([
+    ["a refused log", unreadable],
+    [
+      "a log too large to excerpt",
+      { kind: "response", status: 200, headers: new Headers(), body: undefined, truncated: true },
+    ],
+    ["a log the storage would not serve", ok(undefined)],
+    [
+      "a log that spells the credential",
+      { kind: "transport-failure", reason: "credential-reflected" },
+    ],
+    ["an unreachable log storage", { kind: "transport-failure", reason: "target-refused" }],
+  ] satisfies readonly [string, GitHubHttpReadResult][])(
+    "keeps the rest of the context and says so for %s",
+    async (_case, answer) => {
+      const { read } = reader({ ...BASE_ROUTES, "/logs": answer });
+      const result = await readGitHubCheckFailures(read, repository, 7);
+      if ("reason" in result) throw new Error(result.reason);
+      expect(result.logUnavailable).toBe(true);
+      expect(result.context.entries.map((entry) => entry.kind)).toEqual([
+        "check-summary",
+        "annotation",
+        "job",
+        "step",
+      ]);
+      expect(result.context.completeness.complete).toBe(true);
+    },
+  );
+
+  it("excerpts at most two failed jobs' logs per read and says that more failed", async () => {
+    const ids = [301, 303, 304];
+    const routes: Record<string, GitHubHttpReadResult> = {};
+    for (const id of ids) {
+      routes[`/check-runs/${String(id)}/annotations`] = ok([]);
+      // Three jobs of one workflow run: four sources, so every job is read.
+      routes[`/actions/jobs/${String(id)}`] = ok({ ...JOB, id });
+    }
+    const { read, paths } = reader({
+      ...BASE_ROUTES,
+      ...routes,
+      [`/commits/${HEAD}/check-runs`]: ok({
+        check_runs: ids.map((id) => ({ ...FAILED, id, output: { title: "t", summary: "s" } })),
+      }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(paths.filter((path) => path.endsWith("/logs"))).toHaveLength(2);
+    expect(result.context.entries.filter((entry) => entry.kind === "log")).toHaveLength(2);
+    expect(result.logUnavailable).toBe(true);
+    expect(result.context.completeness.pages).toBeLessThanOrEqual(GIT_CI_FAILURE_MAX_PAGES);
+  });
+
+  it("refuses the read when the excerpt the transport flags spells the credential", async () => {
+    const { read } = reader({
+      ...BASE_ROUTES,
+      "/logs": {
+        kind: "response",
+        status: 200,
+        headers: new Headers(),
+        body: `##[error]token ${CONNECTION_VALUE}`,
+        exposesCredential: (text: string) => text.includes(CONNECTION_VALUE),
+      },
+    });
+    await expect(readGitHubCheckFailures(read, repository, 7)).resolves.toEqual({
+      reason: "credential-reflected",
+    });
+  });
+});
+
+describe("gitHubJobLogExcerpt", () => {
+  it("ends at GitHub's last error mark and drops line times", () => {
+    expect(
+      gitHubJobLogExcerpt(
+        [
+          "2026-12-08T10:00:00Z a",
+          "2026-12-08T10:00:01.5Z ##[error]first",
+          "b",
+          "##[error]second",
+          "cleanup",
+        ].join("\n"),
+      ),
+    ).toBe(["a", "##[error]first", "b", "##[error]second"].join("\n"));
+  });
+
+  it("keeps the last lines when no line carries an error mark, without trailing blank lines", () => {
+    const lines = Array.from({ length: 60 }, (_, index) => `line ${String(index)}`);
+    const excerpt = gitHubJobLogExcerpt(`${lines.join("\r\n")}\r\n\r\n   \n`);
+    expect(excerpt.split("\n")).toEqual(lines.slice(20));
+  });
+
+  it("keeps an error mark on the first line and answers an empty log with nothing", () => {
+    expect(gitHubJobLogExcerpt("##[error]only\nafter")).toBe("##[error]only");
+    expect(gitHubJobLogExcerpt("")).toBe("");
+    expect(gitHubJobLogExcerpt("\n\n")).toBe("");
+  });
+
+  it("keeps a time that is not a line's leading time", () => {
+    expect(gitHubJobLogExcerpt("at 2026-12-08T10:00:00Z done")).toBe(
+      "at 2026-12-08T10:00:00Z done",
+    );
   });
 });
 
@@ -570,6 +742,44 @@ describe("check failure result for Chat", () => {
     expect(items[0]).toMatchObject({ type: "summary", checkCount: 1, status: "complete" });
     expect(items.slice(1).every((item) => item.untrusted === true)).toBe(true);
     expect(items.find((item) => item.type === "job")?.text).toBe("Workflow job failed.");
+  });
+
+  it("shows a failed job's log excerpt as untrusted text and says when logs are missing", async () => {
+    const { data } = checkFailuresResult(await failures(), limits);
+    const items = data.items as readonly Record<string, unknown>[];
+    expect(items.find((item) => item.type === "log")).toMatchObject({
+      id: "900",
+      title: "build",
+      untrusted: true,
+      text: expect.stringMatching(/##\[error\]Process completed with exit code 1\.$/u) as unknown,
+    });
+    expect(items[0]).not.toHaveProperty("text");
+    const missing = checkFailuresResult({ ...(await failures()), logUnavailable: true }, limits);
+    const summary = (missing.data.items as readonly Record<string, unknown>[])[0];
+    expect(summary?.text).toEqual(
+      expect.stringContaining("Not every failed job's log could be excerpted") as unknown,
+    );
+    // A log that was not excerpted is named, not a partial read.
+    expect(missing.data.truncated).toBe(false);
+  });
+
+  it("keeps the end of a log excerpt when the text budget runs short", async () => {
+    const base = await failures();
+    const lines = Array.from({ length: 40 }, (_, index) => `step output ${String(index)}`);
+    const text = [...lines, "##[error]the reason"].join("\n");
+    const entries = base.context.entries.map((entry) =>
+      entry.kind === "log" ? { ...entry, text } : entry,
+    );
+    const { data } = checkFailuresResult(
+      { ...base, context: { ...base.context, entries } },
+      { maxTextBytes: 200, maxResultBytes: 60000 },
+    );
+    const log = (data.items as readonly Record<string, unknown>[]).find(
+      (item) => item.type === "log",
+    );
+    expect(typeof log?.text).toBe("string");
+    expect(String(log?.text)).toMatch(/^….*##\[error\]the reason$/su);
+    expect(data.truncated).toBe(true);
   });
 
   it("refuses a context that spells the connection credential", async () => {

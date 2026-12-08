@@ -67,19 +67,21 @@ The ledger is also embedded in `packages/keiko-connectors/src/github-provider/ac
 (written by `--write-ledger`, compared byte for byte by the check). `github_describe`, `github_read` and
 `github_write` use it to answer an operation they do not run with the closed refusal
 `operation-not-supported`, carrying the route, its grade and the ledger's reason, instead of
-`unknown-operation`. Workflow logs are graded `deferred` by the `workflow-logs` path rule: GitHub
-redirects them to another host, which waits for an owner decision on that egress.
+`unknown-operation`. A failed job's log is executable: the failed-check analysis follows GitHub's one
+redirect to its log storage without the credential and keeps only the log's end (owner decision
+2026-12-08). A run's log archive is graded `not-planned` by the `workflow-log-archives` path rule: it
+is a ZIP of every job's logs, and Keiko does not unpack untrusted archives.
 
 <!-- accounting:begin -->
 
 | Deployment     | executable | deferred | unavailable | not-planned | total |
 | -------------- | ---------: | -------: | ----------: | ----------: | ----: |
-| api.github.com |         46 |      935 |         440 |         288 |  1709 |
-| ghec           |         46 |     1045 |         143 |         475 |  1709 |
-| ghes-3.20      |         46 |      596 |         647 |         420 |  1709 |
-| ghes-3.21      |         46 |      601 |         638 |         424 |  1709 |
-| ghes-3.22      |         46 |      601 |         634 |         428 |  1709 |
-| ghes-3.23      |         46 |      615 |         604 |         444 |  1709 |
+| api.github.com |         47 |      932 |         440 |         290 |  1709 |
+| ghec           |         47 |     1042 |         143 |         477 |  1709 |
+| ghes-3.20      |         47 |      593 |         647 |         422 |  1709 |
+| ghes-3.21      |         47 |      598 |         638 |         426 |  1709 |
+| ghes-3.22      |         47 |      598 |         634 |         430 |  1709 |
+| ghes-3.23      |         47 |      612 |         604 |         446 |  1709 |
 
 <!-- accounting:end -->
 

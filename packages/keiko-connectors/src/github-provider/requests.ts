@@ -24,7 +24,11 @@ export interface GitHubRestReadRequest {
   readonly kind: "rest";
   readonly path: string;
   readonly query: URLSearchParams;
-  readonly accept: "json" | "diff";
+  /**
+   * `log` reads a failed job's log: GitHub answers with one redirect to its log storage, which the
+   * transport follows without the credential and of which it keeps only the end.
+   */
+  readonly accept: "json" | "diff" | "log";
   /** A JSON body makes the request a POST. Only a side-effect-free read (release notes) has one. */
   readonly body?: string;
 }

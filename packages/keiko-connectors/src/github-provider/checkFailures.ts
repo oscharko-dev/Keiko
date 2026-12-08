@@ -6,6 +6,7 @@ import {
   appendGitCiAnnotation,
   appendGitCiCheckSummary,
   appendGitCiJob,
+  appendGitCiLog,
   boundGitCiFailureContext,
   createGitCiFailureCollection,
   isGitCiFailedCompletion,
@@ -13,6 +14,7 @@ import {
   isGitCiPositive,
   type BoundedGitCiFailureContext,
   type GitCiFailureCollection,
+  type GitCiFailureSourceRef,
   type GitCiFailureTextPolicy,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { redact } from "@oscharko-dev/keiko-security/redaction";
@@ -30,6 +32,8 @@ export interface GitHubCheckFailures {
   readonly failedCheckCount: number;
   /** Workflow job steps could not be read with this connection's permissions. */
   readonly jobDetailUnavailable: boolean;
+  /** A failed job's log could not be read, or more failed jobs had a log than one read covers. */
+  readonly logUnavailable: boolean;
   /** The check-run list was read to its end, so `failedCheckCount` is the real count. */
   readonly checkCountKnown: boolean;
   /** Legacy commit statuses that are red at this head (failure or error), bounded. */
@@ -65,6 +69,12 @@ const CONTENT_CALLS = GIT_CI_FAILURE_MAX_PAGES - 1;
  */
 const CHECK_PAGES = Math.floor(CONTENT_CALLS / 2);
 const FILE_PAGES = Math.floor(CONTENT_CALLS / 4);
+/** One read excerpts the logs of at most this many failed jobs; each costs one content call. */
+const LOG_EXCERPTS = 2;
+/** An excerpt is the failure's last lines: the lines up to GitHub's last error mark, or the end. */
+const LOG_EXCERPT_LINES = 40;
+// GitHub prefixes each log line with its time; the excerpt keeps the text.
+const LOG_LINE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z /u;
 /** These refusals leave the rest of the context readable; any other ends the read. */
 const DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
   "access-forbidden",
@@ -111,6 +121,8 @@ interface Session {
   calls: number;
   bytes: number;
   jobDetailUnavailable: boolean;
+  logsRead: number;
+  logUnavailable: boolean;
   /** The check-run list stopped before its end (page or call bound). */
   listIncomplete: boolean;
   /** Failed check runs on the pages read, whether or not their detail fit the byte bound. */
@@ -328,6 +340,55 @@ async function annotationPages(
   return annotationPages(session, run, page + 1, limit);
 }
 
+/**
+ * The end of a failed job's log that explains it: the last lines up to GitHub's last `##[error]`
+ * mark, or the log's last lines when it has none. Line times are dropped; the text stays untrusted.
+ */
+export function gitHubJobLogExcerpt(log: string): string {
+  const lines = log.split("\n").map((line) => line.replace(/\r$/u, "").replace(LOG_LINE_TIME, ""));
+  while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+  let end = lines.length;
+  while (end > 0 && !(lines[end - 1] ?? "").startsWith("##[error]")) end -= 1;
+  if (end === 0) end = lines.length;
+  return lines.slice(Math.max(0, end - LOG_EXCERPT_LINES), end).join("\n");
+}
+
+function logRead(repository: GitHubRepository, job: number): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    accept: "log",
+    path: `/repositories/${String(repository.id)}/actions/jobs/${String(job)}/logs`,
+    query: new URLSearchParams(),
+  };
+}
+
+/** Reads a failed job's log end. A log that cannot be read leaves the rest of the context intact. */
+async function readJobLog(
+  session: Session,
+  job: { readonly id: number; readonly name: unknown },
+  source: GitCiFailureSourceRef,
+): Promise<void> {
+  if (session.logsRead >= LOG_EXCERPTS || session.calls >= CONTENT_CALLS) {
+    session.logUnavailable = true;
+    return;
+  }
+  session.calls += 1;
+  session.logsRead += 1;
+  const reply = gitHubReviewReadReply(await session.read(logRead(session.repository, job.id)));
+  if ("reason" in reply || typeof reply.body !== "string") {
+    session.logUnavailable = true;
+    return;
+  }
+  if (reply.exposesCredential !== undefined) session.floors.add(reply.exposesCredential);
+  const excerpt = gitHubJobLogExcerpt(reply.body);
+  if (excerpt === "") return;
+  if (!chargeKept(session, excerpt)) {
+    session.collection.truncated = true;
+    return;
+  }
+  appendGitCiLog(excerpt, job, source, textPolicy(session), session.collection);
+}
+
 function jobOf(body: unknown, run: FailedRun, head: string): Record<string, unknown> | undefined {
   const row = gitHubJsonObject(body);
   if (
@@ -363,12 +424,10 @@ async function readJob(
     return undefined;
   }
   session.sources.add(key);
-  appendGitCiJob(
-    job,
-    { kind: "workflow-run", id: job.run_id },
-    textPolicy(session),
-    session.collection,
-  );
+  const source = { kind: "workflow-run", id: job.run_id } as const;
+  appendGitCiJob(job, source, textPolicy(session), session.collection);
+  if (isGitCiFailedCompletion(job))
+    await readJobLog(session, { id: run.id, name: job.name }, source);
   return undefined;
 }
 
@@ -591,6 +650,7 @@ async function observe(
     context,
     failedCheckCount: collected.runs,
     jobDetailUnavailable: session.jobDetailUnavailable,
+    logUnavailable: session.logUnavailable,
     checkCountKnown: !session.listIncomplete,
     failedStatuses: session.failedStatuses,
     statusUnavailable: session.statusUnavailable,
@@ -622,6 +682,8 @@ export async function readGitHubCheckFailures(
     calls: 0,
     bytes: 0,
     jobDetailUnavailable: false,
+    logsRead: 0,
+    logUnavailable: false,
     listIncomplete: false,
     failedSeen: 0,
     failedStatuses: [],

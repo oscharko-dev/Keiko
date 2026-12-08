@@ -1,5 +1,9 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import {
+  GIT_CI_FAILURE_LOG_EXCERPT_BYTES,
+  gitCiTailText,
+} from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { projectGitHubAuthoredText } from "./authoredText.js";
 import { spellsGitHubCredential, type GitHubCheckFailures } from "./checkFailures.js";
 import { fitGitHubResult } from "./resultFit.js";
@@ -8,6 +12,9 @@ import { githubReadRefusal } from "./refusals.js";
 const JOB_TEXT = "Workflow job failed.";
 const JOB_DETAIL_NOTE =
   "Workflow job steps could not be read with this connection's permissions. Name the missing detail.";
+
+const LOG_NOTE =
+  "Not every failed job's log could be excerpted, so some last log lines are missing. Name the missing detail.";
 
 const STATUS_NOTE =
   "Commit statuses could not be read completely, so more checks may have failed. Name the missing detail.";
@@ -26,6 +33,28 @@ function shown(value: string, budget: TextBudget, cap: number): string {
   return fact.text;
 }
 
+/** A log excerpt keeps its end within the budget: the lines where the failed step says why. */
+function shownTail(value: string, budget: TextBudget): string {
+  const fact = projectGitHubAuthoredText(value, undefined, Number.MAX_SAFE_INTEGER);
+  const text = gitCiTailText(
+    fact.text,
+    Math.max(0, Math.min(budget.remaining, GIT_CI_FAILURE_LOG_EXCERPT_BYTES)),
+  );
+  budget.remaining -= Buffer.byteLength(text);
+  budget.hidden += fact.hiddenContentCount;
+  budget.trimmed ||= text !== fact.text;
+  return text;
+}
+
+function entryText(
+  entry: GitHubCheckFailures["context"]["entries"][number],
+  budget: TextBudget,
+): string {
+  // The shared text of a job states that a required job failed; this read does not assess requirements.
+  if (entry.kind === "job") return JOB_TEXT;
+  return entry.kind === "log" ? shownTail(entry.text, budget) : shown(entry.text, budget, 2048);
+}
+
 function entryItem(
   entry: GitHubCheckFailures["context"]["entries"][number],
   budget: TextBudget,
@@ -35,8 +64,7 @@ function entryItem(
     type: entry.kind,
     id: String(entry.sourceId),
     title: shown(entry.title, budget, 256),
-    // The shared text of a job states that a required job failed; this read does not assess requirements.
-    text: entry.kind === "job" ? JOB_TEXT : shown(entry.text, budget, 2048),
+    text: entryText(entry, budget),
     ...(entry.path === undefined ? {} : { path: shown(entry.path, budget, 256) }),
     ...(entry.startLine === undefined ? {} : { line: entry.startLine }),
     ...relation(entry, failures),
@@ -73,6 +101,7 @@ function summaryNote(failures: GitHubCheckFailures): string | undefined {
   const notes = [
     ...(failures.statusUnavailable ? [STATUS_NOTE] : []),
     ...(failures.jobDetailUnavailable ? [JOB_DETAIL_NOTE] : []),
+    ...(failures.logUnavailable ? [LOG_NOTE] : []),
   ];
   return notes.length === 0 ? undefined : notes.join(" ");
 }

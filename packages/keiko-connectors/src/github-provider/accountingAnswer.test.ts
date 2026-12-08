@@ -17,7 +17,8 @@ import { createGitHubRepositoryScope } from "./repositoryScope.js";
 
 const RERUN = "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun";
 const CANCEL = "POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel";
-const LOGS = "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs";
+const JOB_LOG = "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs";
+const LOGS = "GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs";
 
 describe("the ledger's answer for an operation Keiko does not run", () => {
   it.each([
@@ -47,12 +48,17 @@ describe("the ledger's answer for an operation Keiko does not run", () => {
     ).toBeUndefined();
   });
 
-  it("grades the job logs as deferred and says why, for every deployment kind", () => {
+  it("does not offer a failed job's log, which Keiko reads for the failed-check analysis", () => {
+    for (const deployment of ["github-com", "enterprise-cloud", "enterprise-server"] as const)
+      expect(unsupportedGitHubOperation(JOB_LOG, deployment)).toBeUndefined();
+  });
+
+  it("grades a run's log archive as not planned and says why, for every deployment kind", () => {
     for (const deployment of ["github-com", "enterprise-cloud", "enterprise-server"] as const) {
       expect(unsupportedGitHubOperation(LOGS, deployment)).toMatchObject({
         route: LOGS,
-        grade: "deferred",
-        why: expect.stringContaining("another host") as unknown,
+        grade: "not-planned",
+        why: expect.stringContaining("does not unpack untrusted archives") as unknown,
       });
     }
   });
@@ -134,7 +140,7 @@ describe("not supported yet through describe, read and write", () => {
       outcome: "refused",
       reason: "operation-not-supported",
       route: LOGS,
-      grade: "deferred",
+      grade: "not-planned",
     },
   };
   it.each([
@@ -144,7 +150,7 @@ describe("not supported yet through describe, read and write", () => {
   ])("%s answers with the grade and reason, not unknown-operation", async (tool, args) => {
     const result = await run(tool, args)();
     expect(result).toMatchObject(expected);
-    expect(result.data.why).toEqual(expect.stringContaining("Workflow logs"));
+    expect(result.data.why).toEqual(expect.stringContaining("log archive"));
     expect(result.data.reason).not.toBe("unknown-operation");
   });
 
