@@ -326,7 +326,7 @@ const READS = {
     ["target", "previousTag"],
   ],
   "github.check-failures": [
-    "Explain why a pull request's checks failed: failed check summaries, annotations, failed job steps and the end of failed job logs at its current head",
+    "Explain why a pull request's checks failed: check summaries, annotations, failed job steps and log ends at its head",
     PULL,
     "checks:read",
     ["number"],

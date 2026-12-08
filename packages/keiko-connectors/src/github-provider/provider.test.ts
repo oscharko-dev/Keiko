@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi, type Mock } from "vitest";
+import { createManagedMcpHost } from "@oscharko-dev/keiko-mcp";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
@@ -122,6 +123,21 @@ describe("GitHub managed provider", () => {
     expect(f.read.tools().every((tool) => tool.risk === "read")).toBe(true);
     expect(f.binding).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();
+  });
+
+  it("is admitted whole by the managed host, every title within the host's bound", async () => {
+    const f = fixture();
+    // The host refuses the whole provider for one tool it does not admit, so Chat would lose every
+    // GitHub read for one over-long title.
+    const tools = f.read.tools();
+    for (const tool of tools) expect(tool.title?.length ?? 0).toBeLessThanOrEqual(128);
+    const host = createManagedMcpHost({ providers: [f.read], log: { write: () => undefined } });
+    try {
+      await host.admit("provider-admission-correlation");
+      expect(host.catalog().map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
+    } finally {
+      await host.close();
+    }
   });
 
   it("refuses an unbound repository before any request", async () => {
