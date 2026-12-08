@@ -280,13 +280,18 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     });
     expect(relay.generation(codingGitHubServerDefinition(binding), RUN).aborted).toBe(false);
     const list = await invoke(relay, RUN, "tools/list", {});
-    expect(list.tools).toHaveLength(24);
+    expect(list.tools).toHaveLength(28);
     expect(list.tools?.map(({ name }) => name)).toEqual(
       expect.arrayContaining([
         "github.pull-request",
         "github.releases",
         "github.release",
         "github.check-failures",
+        // Release 3 story completion: the template a pull request follows and the release reads.
+        "github.pull-request-template",
+        "github.release-by-tag",
+        "github.release-assets",
+        "github.release-notes",
       ]),
     );
     const result = await invoke(relay, RUN, "tools/call", {

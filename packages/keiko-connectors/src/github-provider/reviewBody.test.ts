@@ -22,7 +22,7 @@ const FACTS: GitHubReviewFacts = {
   areas: [{ name: "src", files: 1 }],
   checkCounts: { passed: 1, failed: 0, pending: 0, skipped: 0, unknown: 0 },
   threads: { open: 0, resolved: 0 },
-  decisions: { approved: 0, changesRequested: 0 },
+  decisions: { approved: 0, changesRequested: 0, approvedEarlier: 0, changesRequestedEarlier: 0 },
   evidence: [{ id: "file-synthetic", label: "src/main.ts", href: HREF }],
   gaps: {},
 };

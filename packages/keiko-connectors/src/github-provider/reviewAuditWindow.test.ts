@@ -1,3 +1,4 @@
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { describe, expect, it, vi } from "vitest";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
@@ -120,6 +121,13 @@ describe("the decision on the merged commit", () => {
     expect(mergedDecision(pull([review("ada", "PENDING")]), HEAD)).toBe("no-approval");
   });
 });
+
+/** The continuation a result names; a test that expects one fails here when there is none. */
+function nextCursorOf(result: { readonly data: CatalogJsonObject }): string {
+  const cursor = result.data.nextCursor;
+  if (typeof cursor !== "string") throw new Error("Expected a continuation cursor");
+  return cursor;
+}
 
 describe("windowed review audit", () => {
   const endpoints = githubConnectionEndpoints("https://github.com");
@@ -355,7 +363,7 @@ describe("windowed review audit", () => {
       window: { pulls: GITHUB_AUDIT_WINDOW_PULLS_PER_CALL, complete: false },
       truncated: true,
     });
-    const cursor = first.data.nextCursor;
+    const cursor = nextCursorOf(first);
     expect(cursor).toEqual(expect.stringMatching(/^aw-[0-9a-f]{32}-\d+-\d+$/u));
     const second = await tool.execute({ ...NOVEMBER, cursor }, context);
     expect(second.data).toMatchObject({
@@ -381,7 +389,7 @@ describe("windowed review audit", () => {
     expect(scanned).toBeGreaterThan(GITHUB_AUDIT_WINDOW_READS_PER_CALL - 3);
     expect(scanned).toBeLessThanOrEqual(GITHUB_AUDIT_WINDOW_READS_PER_CALL);
     const second = await tool.execute(
-      { ...NOVEMBER, reviewer: "nobody", cursor: first.data.nextCursor },
+      { ...NOVEMBER, reviewer: "nobody", cursor: nextCursorOf(first) },
       context,
     );
     expect(second.data).toMatchObject({ window: { scanned: 150, complete: true } });
@@ -409,7 +417,7 @@ describe("windowed review audit", () => {
     }));
     const { tool } = setup({ rows });
     const first = await tool.execute(NOVEMBER, context);
-    const cursor = first.data.nextCursor;
+    const cursor = nextCursorOf(first);
     const refused = { isError: true, data: { reason: "invalid-arguments" } };
     await expect(
       tool.execute({ ...NOVEMBER, author: "ada", cursor }, context),
@@ -456,7 +464,7 @@ describe("windowed review audit", () => {
     /** Calls until the window is read out; each call continues the one before. */
     async function drain(
       tool: ReturnType<typeof setup>["tool"],
-      args: Record<string, unknown>,
+      args: CatalogJsonObject,
       cursor?: string,
       done: readonly Pass[] = [],
     ): Promise<readonly Pass[]> {
@@ -577,7 +585,7 @@ describe("windowed review audit", () => {
       const first = await tool.execute(NOVEMBER, context);
       expect(first.data).toMatchObject({ window: { pulls: 30, complete: false } });
       held = touched(held, 35, { updated: later(1) });
-      const second = await tool.execute({ ...NOVEMBER, cursor: first.data.nextCursor }, context);
+      const second = await tool.execute({ ...NOVEMBER, cursor: nextCursorOf(first) }, context);
       expect(second.data).toMatchObject({
         window: { pulls: 40, scanned: 40, merged: 40, complete: true },
       });
@@ -595,7 +603,7 @@ describe("windowed review audit", () => {
       const args = { ...NOVEMBER, reviewer: "nobody" };
       const first = await tool.execute(args, context);
       expect(first.data).toMatchObject({ window: { complete: false } });
-      const parked = first.data.nextCursor;
+      const parked = nextCursorOf(first);
       // 130 pull requests merged in the window while the question was away: all at the front.
       held = [
         ...held,
@@ -607,11 +615,11 @@ describe("windowed review audit", () => {
       ];
       const second = await tool.execute({ ...args, cursor: parked }, context);
       expect(second.data).toMatchObject({ window: { complete: false } });
-      const resumed = second.data.nextCursor;
+      const resumed = nextCursorOf(second);
       // The same position under a new token: each continuation has its own cursor.
       expect(positionOf(resumed)).toBe(positionOf(parked));
       expect(resumed).not.toBe(parked);
-      const rest = await drain(tool, args, resumed as string);
+      const rest = await drain(tool, args, resumed);
       expect(windowOf(rest)).toMatchObject({ scanned: 280, complete: true });
       expect(reviewReads(requested)).toHaveLength(280);
       expect(new Set(reviewReads(requested)).size).toBe(280);
@@ -639,7 +647,7 @@ describe("windowed review audit", () => {
       // The 30th pull request of ada is the last row of the first page.
       expect(first.data).toMatchObject({ window: { pulls: 30, complete: false } });
       expect(positionOf(first.data.nextCursor)).toBe("2-0");
-      const passes = await drain(tool, args, first.data.nextCursor as string);
+      const passes = await drain(tool, args, nextCursorOf(first));
       expect(windowOf(passes)).toMatchObject({ pulls: 60, scanned: 60, complete: true });
     });
 
@@ -666,7 +674,7 @@ describe("windowed review audit", () => {
       for (let number = 1; number <= 105; number += 1)
         held = touched(held, number, { updated: later(number) });
       armed = true;
-      const passes = await drain(tool, args, first.data.nextCursor as string);
+      const passes = await drain(tool, args, nextCursorOf(first));
       expect(listings).toBeGreaterThanOrEqual(5);
       expect(windowOf(passes)).toMatchObject({ scanned: 131, complete: true });
     });

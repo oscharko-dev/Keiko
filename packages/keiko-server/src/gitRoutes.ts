@@ -44,6 +44,7 @@ import { gitOperationInProgressKind } from "@oscharko-dev/keiko-workspace/intern
 import { errorBody } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   isCapTerminatedTruncation,
   observedGitRunner,
@@ -1434,7 +1435,11 @@ export async function readGitStatus(
       const untrackedDirectories = includeIgnored
         ? await untrackedDirectoryMetadata(repo, options, body)
         : undefined;
-      const headState = await readHeadState(repo, options);
+      const headState = await readHeadState(
+        repo,
+        options,
+        operationStateReporter(ctx, deps, "/api/git/status"),
+      );
       const redactedBody = redacted(deps, {
         ...body,
         ...headState,
@@ -1450,15 +1455,40 @@ export async function readGitStatus(
 }
 
 /**
+ * Records, with the route's correlation id, a repository whose operation state Keiko could not
+ * read. The read itself goes on without the fact; every write refuses on the same state.
+ */
+export function operationStateReporter(
+  ctx: Pick<RouteContext, "correlationId">,
+  deps: UiHandlerDeps,
+  routeTemplate: string,
+): (error: unknown) => void {
+  return (error) => {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+        operation: `GET ${routeTemplate}`,
+        source: "git-routes",
+        error,
+        redact: (value): string => String(deps.redactor(value)),
+      }),
+    );
+  };
+}
+
+/**
  * The merge, rebase, cherry-pick or revert the repository is in the middle of. A state Keiko cannot
- * read is left out: the summary is a read, and the write paths fail closed on the same state.
+ * read is reported and left out of the read; the write paths refuse on the same state.
  */
 export async function readOperationInProgress(
   repositoryRoot: string,
+  reportUnreadable: (error: unknown) => void,
 ): Promise<GitOperationInProgress | undefined> {
   try {
     return await gitOperationInProgressKind(repositoryRoot);
-  } catch {
+  } catch (error) {
+    reportUnreadable(error);
     return undefined;
   }
 }
@@ -1470,6 +1500,7 @@ export async function readOperationInProgress(
 async function readHeadState(
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
+  reportUnreadable: (error: unknown) => void,
 ): Promise<{
   readonly headCommit?: string;
   readonly operationInProgress?: GitOperationInProgress;
@@ -1486,7 +1517,7 @@ async function readHeadState(
         ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
       },
     ),
-    readOperationInProgress(repo.repositoryRoot),
+    readOperationInProgress(repo.repositoryRoot, reportUnreadable),
   ]);
   const headCommit = head.exitCode === 0 ? head.stdout.trim() : "";
   return {

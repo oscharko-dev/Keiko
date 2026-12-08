@@ -868,8 +868,7 @@ describe("clone route cancellation, cleanup and progress", () => {
         return true;
       },
       end: (): void => {
-        res.writableFinished = true;
-        res.writableEnded = true;
+        Object.assign(res, { writableFinished: true, writableEnded: true });
       },
     }) as unknown as ServerResponse;
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {

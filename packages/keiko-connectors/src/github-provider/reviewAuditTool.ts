@@ -44,8 +44,9 @@ import type { GitHubReviewRead } from "./reviewPull.js";
 export { GITHUB_REVIEW_AUDIT, type GitHubReviewAuditObservation };
 
 const TITLE = "Audit pull request reviews, for a page or a time window";
+// At most GITHUB_DISCOVERY_DESCRIPTION_MAX characters: github_discover lists it as written.
 const DESCRIPTION =
-  "Audit the reviews of pull requests: the template each follows. For a time window (since, until, mergedOnly, author, reviewer) Keiko also counts the decisions on the merged commit and the reviewers. A window larger than one call continues: repeat the call with the same filters and the returned nextCursor until window.complete is true. Quote the counts of window, never your own.";
+  "Audit pull request reviews and their templates. With since, until, mergedOnly, author or reviewer, Keiko counts decisions on the merged commit and reviewers; call again with the same filters and nextCursor until window.complete. Quote Keiko's counts.";
 const NATURAL = { type: "integer", minimum: 0 } as const;
 const STRING = { type: "string" } as const;
 

@@ -13,6 +13,7 @@ import {
   createRunRegistry,
   type UiHandlerDeps,
 } from "./index.js";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { RouteContext } from "./routes.js";
 import type { UiStore } from "./store/index.js";
 import {
@@ -290,6 +291,30 @@ describe("GET /api/git/summary", () => {
     );
     expect(result.body).toMatchObject({ detached: true, headCommit: oid });
     expect(validateGitRepositorySummary(result.body)).toEqual({ ok: true });
+  });
+
+  it("reports an operation state it cannot read and leaves the fact out", async () => {
+    const records: ServerDiagnosticRecord[] = [];
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(porcelain(["# branch.oid (initial)", "# branch.head main"])))
+      .mockResolvedValueOnce(ok(""))
+      .mockResolvedValueOnce(fail("missing", 1));
+    invalidateGitSummaryCache(deps(runner));
+    // No Git directory: the state of a merge or rebase cannot be examined.
+    const result = await handleGitSummary(
+      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      {
+        ...deps(runner, (value) => value),
+        diagnostics: { record: (record): void => void records.push(record) },
+      },
+    );
+    expect(result.status).toBe(200);
+    expect((result.body as { operationInProgress?: unknown }).operationInProgress).toBeUndefined();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ operation: "GET /api/git/summary", source: "git-routes" });
+    expect(records[0]?.correlationId).toEqual(expect.any(String));
   });
 
   it("names the merge in progress and omits it when the repository is quiet", async () => {

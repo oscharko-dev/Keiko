@@ -85,6 +85,9 @@ function object(
   return { type: "object", properties, required, additionalProperties: false };
 }
 
+/** The longest operation description github_discover lists; every operation's must fit. */
+export const GITHUB_DISCOVERY_DESCRIPTION_MAX = 256;
+
 const DISCOVERY_RESULT = object(
   {
     outcome: { type: "string", enum: ["succeeded", "refused"] },
@@ -96,7 +99,7 @@ const DISCOVERY_RESULT = object(
       items: object(
         {
           name: OPERATION,
-          description: { type: "string", maxLength: 256 },
+          description: { type: "string", maxLength: GITHUB_DISCOVERY_DESCRIPTION_MAX },
         },
         ["name", "description"],
       ),

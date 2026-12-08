@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type {
+  ManagedMcpInvocationContext,
+  ManagedMcpToolResult,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { unsupportedGitHubOperation } from "./accountingAnswer.js";
 import {
@@ -94,6 +98,7 @@ const binding = {
 };
 const context: ManagedMcpInvocationContext = {
   correlationId: "corr",
+  invocationId: "invocation",
   beforeEffect: () => true,
   signal: new AbortController().signal,
 };
@@ -109,10 +114,7 @@ function chat(): ReturnType<typeof createGitHubChatProvider> {
     }),
   );
 }
-function run(
-  name: string,
-  args: Record<string, unknown>,
-): ReturnType<ReturnType<typeof chat>["tools"]>[number]["execute"] {
+function run(name: string, args: CatalogJsonObject): () => Promise<ManagedMcpToolResult> {
   const found = chat()
     .tools()
     .find((tool) => tool.name === name);

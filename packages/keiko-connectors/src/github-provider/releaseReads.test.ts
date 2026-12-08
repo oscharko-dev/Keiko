@@ -4,7 +4,7 @@ import type {
   ManagedMcpTool,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
-import { createGitHubReadProvider } from "./provider.js";
+import { createGitHubReadProvider, type GitHubHttpReadResult } from "./provider.js";
 import { wereReleaseNotesGenerated } from "./releaseNotesLedger.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 
@@ -37,7 +37,7 @@ function tool(
   body: unknown,
   status = 200,
 ): { run: ManagedMcpTool<ManagedMcpInvocationContext>; request: Mock } {
-  const request = vi.fn(() =>
+  const request = vi.fn((): Promise<GitHubHttpReadResult> =>
     Promise.resolve({ kind: "response", status, body, headers: new Headers(), more: false }),
   );
   const provider = createGitHubReadProvider({

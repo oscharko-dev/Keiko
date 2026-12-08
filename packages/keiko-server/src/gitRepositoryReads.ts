@@ -23,6 +23,7 @@ import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contr
 import {
   classifyFailure,
   optionsWithDefaults,
+  operationStateReporter,
   readOperationInProgress,
   gitHttpReadHandler,
   gitHttpReadRequest,
@@ -445,7 +446,10 @@ async function computeGitSummary(
     ),
     runGit(repo, options, ["remote", "-v"]),
     readLastSync(repo, options),
-    readOperationInProgress(repo.repositoryRoot),
+    readOperationInProgress(
+      repo.repositoryRoot,
+      operationStateReporter(ctx, deps, "/api/git/summary"),
+    ),
   ]);
   // A cap-terminated status is a bounded, truncated summary, not an unavailable repository (#4113).
   const status = settleCapCutStatus(statusRun, {

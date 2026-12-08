@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import "./routes.js";
 import { openCodingRuntimeSse } from "./coding-runtime/codingRuntimeRoutes.js";
 import { CodingRuntimeEventHub } from "./coding-runtime/codingRuntimeEventHub.js";
-import { openSseResponse, SSE_OPEN_FRAME } from "./sse.js";
+import { acceptsEventStream, openSseResponse, SSE_OPEN_FRAME } from "./sse.js";
 
 interface FirstChunk {
   readonly status: number | undefined;
@@ -103,6 +103,16 @@ describe("SSE stream open (U-23)", () => {
         await expect(firstChunkOf(port)).rejects.toThrow();
       },
     );
+  });
+
+  it("reads an event-stream Accept header the way clients send it", () => {
+    expect(acceptsEventStream("text/event-stream")).toBe(true);
+    expect(acceptsEventStream("application/json, Text/Event-Stream;q=0.9")).toBe(true);
+    expect(acceptsEventStream(["application/json", "text/event-stream"])).toBe(true);
+    expect(acceptsEventStream("application/json")).toBe(false);
+    expect(acceptsEventStream("text/event-streamx")).toBe(false);
+    expect(acceptsEventStream(undefined)).toBe(false);
+    expect(acceptsEventStream("")).toBe(false);
   });
 
   it("is the only way server code writes SSE headers", () => {

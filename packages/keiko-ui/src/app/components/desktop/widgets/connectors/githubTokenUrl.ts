@@ -11,6 +11,7 @@ export function githubTokenCreationUrl(baseUrl: string): string | undefined {
   if (!URL.canParse(text)) return undefined;
   const url = new URL(text);
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return undefined;
-  const base = url.pathname.replace(/\/+$/u, "");
-  return `${url.origin}${base === "" || base === "/" ? "" : base}${TOKEN_PAGE}`;
+  const path = url.pathname.replace(/\/+$/u, "");
+  const base = path === "/" ? "" : path;
+  return `${url.origin}${base}${TOKEN_PAGE}`;
 }

@@ -162,6 +162,14 @@ async function prepare(
   if (operation === "github.create-release")
     return { confirmation: draftConfirmation(input, confirmation) };
   if (operation !== "github.merge-pull-request") return { confirmation };
+  return prepareMerge(input, session, confirmation);
+}
+
+async function prepareMerge(
+  input: GitHubEverydayWriteInput,
+  session: ConfirmedGitHubWriteSession,
+  confirmation: GitHubMutationConfirmation,
+): Promise<Prepared | ManagedMcpToolResult> {
   if (session.requestedMerge !== true) return refusal(input, "confirmation-required");
   const ready = await previewGitHubMerge(input.binding, input.arguments, session.read);
   if ("reason" in ready) return refusal(input, ready.reason);

@@ -8,7 +8,7 @@ import type { IncomingMessage } from "node:http";
 import type { HandlerOutcome, RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { errorBody, STREAMING } from "./routes.js";
-import { openSseResponse, startSseHeartbeat } from "./sse.js";
+import { acceptsEventStream, openSseResponse, startSseHeartbeat } from "./sse.js";
 import { writeSseFrame } from "./sse-write.js";
 import { createCloneProgressReader, type CloneProgress } from "./gitCloneProgress.js";
 import { planCloneCredential, type CloneCredentialPlan } from "./gitCloneCredential.js";
@@ -575,7 +575,12 @@ function bodyValidationErrorResponse(error: unknown): RouteResult | undefined {
   return undefined;
 }
 
-function handleCloneError(ctx: RouteContext, deps: UiHandlerDeps, error: unknown): RouteResult {
+/**
+ * Answers a clone that threw: an expected refusal (oversized body, invalid request, store refusal)
+ * with its typed status, and every other failure with an opaque error whose correlation id ties it
+ * to the redacted diagnostic `reportCloneFailure` records.
+ */
+function reportCloneError(ctx: RouteContext, deps: UiHandlerDeps, error: unknown): RouteResult {
   if (error instanceof RepositoryDnsError) {
     return refusedClone(
       "REPOSITORY_HOST_UNVERIFIED",
@@ -725,13 +730,12 @@ async function executeClone(
     return await registerClone(ctx, deps, request);
   } catch (error) {
     await removePartialClone(ctx, deps, request.destination);
-    return handleCloneError(ctx, deps, error);
+    return reportCloneError(ctx, deps, error);
   }
 }
 
 function wantsEventStream(ctx: RouteContext): boolean {
-  const accept = ctx.req.headers.accept;
-  return typeof accept === "string" && accept.includes("text/event-stream");
+  return acceptsEventStream(ctx.req.headers.accept);
 }
 
 // Closing the stream is the person's Cancel: the same controller that a stalled reader aborts stops
@@ -787,7 +791,7 @@ export function createCloneRepositoryHandler(
         signal: controller.signal,
       });
     } catch (error) {
-      return handleCloneError(ctx, deps, error);
+      return reportCloneError(ctx, deps, error);
     }
   };
 }
