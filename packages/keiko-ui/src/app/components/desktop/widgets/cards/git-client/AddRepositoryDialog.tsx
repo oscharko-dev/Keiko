@@ -367,6 +367,33 @@ function cloneProgressAnnouncement(
   return t(`gitClientWindow.addRepository.progress.phase.${progress.phase}`);
 }
 
+interface AddTargetInput {
+  readonly mode: AddMode;
+  readonly repositoryUrl: string;
+  readonly destinationPath: string;
+  readonly localPath: string;
+  /** The folder chosen for a clone, or null while none is chosen. */
+  readonly cloneParent: string | null;
+  readonly destinationFollowsUrl: boolean;
+}
+
+// The destination follows the address inside the chosen folder until it is edited by hand; a clone
+// needs an address and a destination, an opened repository its folder.
+function addTarget(input: AddTargetInput): {
+  readonly shownDestination: string;
+  readonly canSubmit: boolean;
+} {
+  const shownDestination =
+    input.cloneParent !== null && input.destinationFollowsUrl
+      ? cloneDestinationIn(input.cloneParent, input.repositoryUrl)
+      : input.destinationPath;
+  const canSubmit =
+    input.mode === "clone"
+      ? input.repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
+      : input.localPath.trim() !== "";
+  return { shownDestination, canSubmit };
+}
+
 // The progress line is an <output> (it owns role="status"); a <p> was a block, an <output> is not.
 const CLONE_PROGRESS_STYLE: CSSProperties = { ...SUBTLE_TEXT_STYLE, display: "block" };
 
@@ -427,14 +454,14 @@ export function AddRepositoryDialog({
     return () => cancelAnimationFrame(raf);
   }, [mode]);
 
-  const shownDestination =
-    cloneParent !== null && destinationFollowsUrl
-      ? cloneDestinationIn(cloneParent, repositoryUrl)
-      : destinationPath;
-  const canSubmit =
-    mode === "clone"
-      ? repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
-      : localPath.trim() !== "";
+  const { shownDestination, canSubmit } = addTarget({
+    mode,
+    repositoryUrl,
+    destinationPath,
+    localPath,
+    cloneParent,
+    destinationFollowsUrl,
+  });
 
   // The clone streams git's progress, and closing the dialog (Cancel, Escape, the backdrop) aborts
   // the request: the server then stops git and removes the folder it created for this clone.
@@ -462,12 +489,6 @@ export function AddRepositoryDialog({
     if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
   };
 
-  // A clone that skipped the repository's filters keeps the dialog open on that notice.
-  const finishAdded = (withNotice: boolean): void => {
-    if (withNotice) setAddedNotice(true);
-    else onClose();
-  };
-
   const submit = (): void => {
     if (busy || !canSubmit) return;
     keepFocusInDialog();
@@ -493,7 +514,8 @@ export function AddRepositoryDialog({
         if (closedRef.current) return;
         setBusy(false);
         onAdded(res.project);
-        finishAdded(res.notice === "filters-skipped");
+        if (res.notice === "filters-skipped") setAddedNotice(true);
+        else onClose();
       },
       (err: unknown) => {
         const outcome = closedRef.current ? "discarded-failed" : "failed";
@@ -562,7 +584,9 @@ export function AddRepositoryDialog({
 
   // A running clone is stopped only by the person's explicit Cancel or Close: a click on the
   // backdrop or Escape must not abort a long transfer and delete what it fetched.
-  const closeUnlessCloning = busy && mode === "clone" ? undefined : onClose;
+  const cloning = busy && mode === "clone";
+  const closeUnlessCloning = cloning ? undefined : onClose;
+  const submitDisabled = busy || !canSubmit;
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
@@ -695,7 +719,7 @@ export function AddRepositoryDialog({
                 </label>
               )}
 
-              {busy && mode === "clone" ? (
+              {cloning ? (
                 <output style={CLONE_PROGRESS_STYLE}>
                   <span aria-hidden="true">{cloneProgressText(progress, t)}</span>
                   <span className="sr-only">{cloneProgressAnnouncement(progress, t)}</span>
@@ -714,8 +738,8 @@ export function AddRepositoryDialog({
                 </button>
                 <button
                   type="submit"
-                  style={{ ...PRIMARY_BTN, ...disabledStyle(busy || !canSubmit) }}
-                  disabled={busy || !canSubmit}
+                  style={{ ...PRIMARY_BTN, ...disabledStyle(submitDisabled) }}
+                  disabled={submitDisabled}
                 >
                   {submitButtonLabel(busy, mode, t)}
                 </button>
