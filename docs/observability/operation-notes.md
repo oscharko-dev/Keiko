@@ -679,7 +679,9 @@ pull whose remote address changed while its card was open, refused before the ne
 `branch-created-switch-failed` (a branch was created but the switch to it did not complete), and
 a remote's push rejection (`fetch-first`, `permission-denied`, `protected-ref`) in `reason`; a
 pull outcome that only the sync owner names (`up-to-date`, `dirty-worktree`, `not-fast-forward`,
-or `upstream-branch-missing` when the remote deleted the upstream branch) in `syncOutcome`; and the
+`upstream-branch-missing` when the remote deleted the upstream branch, or `certificate-not-trusted`
+when Git did not trust the server's certificate, for example behind a proxy that inspects traffic)
+in `syncOutcome`; and the
 Git Delivery kernel's policy block,
 preflight finding, execution error or lifecycle category, such as `protected-branch`,
 `no-changes-to-stage` or `precondition-failed`, in `kernelReason`. A protected branch, or a stage
@@ -730,12 +732,18 @@ server's sentence stay out of the log.
 `git.clone.outcome` is the one line that says how a repository clone ended, under the clone request's
 own correlation id (the streamed form's `sse.stream.closed` line carries the same id). `outcome` is
 `cloned`, `cancelled`, `failed`, `destination-taken` (the destination existed, appeared during the
-run, or another clone of the same path was running), `registration-failed` (the folder was cloned and
-kept, only adding it to Keiko failed) or `connection-unavailable` (the Pod connection could not be
+run, or another clone of the same path was running), `publish-failed` (the transfer finished in the
+staging folder, but moving it to the destination still failed after Keiko retried a briefly locked
+folder; the staging folder is kept, so nothing is lost), `registration-failed` (the folder was cloned
+and kept, only adding it to Keiko failed) or `connection-unavailable` (the Pod connection could not be
 prepared, so no Git ran and no machine credential was tried). `removed` says Keiko deleted its own
 private staging folder (`.keiko-clone-<id>` beside the destination, never a destination);
 `connected` says the Pod connection's credential carried the transfer; `filtersSkipped` says
-configured checkout filters (Git LFS) were neutralized, so large files may be pointers. The line has
+configured checkout filters (Git LFS) were neutralized, so large files may be pointers (a connected
+clone always checks out that way; a machine clone does so only after Git finished the transfer and
+its own checkout stopped in a filter driver, such as Git LFS configured without its program, and then
+its failed clone keeps its git process line);
+`publishAttempts` counts the moves the publish tried and is absent before it ran. The line has
 `status` and, for every outcome but `cloned`, a closed `errorKind` (`cancelled`, `unavailable`,
 `target-exists`, `write-failed`); its failure class is `git-clone-outcome`. A failed Git run keeps
 its own git process line with the closed failure reason. Paths, addresses, hosts and git messages
@@ -770,7 +778,15 @@ absent for a branch that starts at a local branch (#4615).
 
 ## Delivery from an existing branch
 
-`github.push.preflight` records a closed binding outcome under the Git Delivery correlation id before any credential can be redeemed. The outcome distinguishes ordinary remotes, a verified connection, missing or ambiguous Pods, a repository outside the Pod, mismatched push and fetch URLs, multiple destinations, push addresses that differ from the ones a Chat push card showed (`destination-changed`), unavailable metadata, and revoked or cancelled authority. The line contains no URLs, repository identifiers, or credential data.
+`github.push.preflight` records a closed binding outcome under the Git Delivery correlation id before any credential can be redeemed. The outcome distinguishes ordinary remotes, a verified connection, missing or ambiguous Pods, a repository outside the Pod, mismatched push and fetch URLs, multiple destinations, push addresses that differ from the ones a Chat push card showed (`destination-changed`), unavailable metadata, a configured proxy or CA that cannot be handed to Git (`transport-unavailable`, stopped before the credential), and revoked or cancelled authority. The line contains no URLs, repository identifiers, or credential data.
+
+`git.delivery.pr-checkout.switched` records how the switch to a checked-out pull request ended:
+`status` is `succeeded`, `blocked` or `failed`, with a closed `reason` when it did not succeed.
+`ignored-file-overwrite` means the switch would write over a file the repository ignores, and
+`untracked-file-overwrite` over an untracked file Git refuses to replace (the person sees a worktree
+that has to be cleaned first); both are `errorKind: conflict`. `timeout`, `git-refused` (with
+`exitCode`) and `write-gate-timeout` name the other stops. `durationMs` is always present. File
+names, branches and pull request numbers stay out of the line.
 
 `github.sync.preflight` records the correlated binding outcome for a GitHub fetch or pull. An
 unbound anonymous fetch can succeed for a public repository. If it is refused for authentication,
@@ -2022,7 +2038,9 @@ only on the merged commit, their latest request for changes counts on any commit
 again or it is dismissed, a dismissal clears it; only reviews submitted at or before the merge
 count, and a review without a time that could change the outcome is `unverified`), `reviewers` (distinct people other than the
 author, never their logins), `reviewsIncomplete` (pull requests whose reviews were not all read),
-`reviewerUnknown` (of those, the ones a reviewer filter could not place) and `complete`.
+`reviewerUnknown` (of those, the ones a reviewer filter could not place), `outsideDecisions` (merged
+pull requests whose standing decision includes a review by an account GitHub does not list as an
+owner, member or collaborator; such a review is not counted) and `complete`.
 `complete=false` means the call ended on its read budget and a cursor continues it; the same line
 carries `truncated=true`, which stays true on every later call once a pull request was read in
 part. A call refused because its continuation is no longer held (`invalid-arguments`) tells the

@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  readdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -10,7 +11,19 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { recordStandalone } from "./activity.js";
 import { openConnectorState } from "./state.js";
+
+/** Every byte under the log folder, so a test sees what a check appended. */
+function logText(directory: string): string {
+  return readdirSync(directory, { withFileTypes: true })
+    .map((entry) =>
+      entry.isDirectory()
+        ? logText(join(directory, entry.name))
+        : readFileSync(join(directory, entry.name), "utf8"),
+    )
+    .join("\n");
+}
 
 function inDirectory(test: (directory: string) => void): void {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-connector-state-"));
@@ -140,14 +153,17 @@ it.each(["jira", "github"] as const)(
           expect(check.db.prepare("SELECT count(*) AS n FROM chat_tool_mutations").get()?.n).toBe(
             0,
           );
-          check.log.write({ level: "info", op: "check", message: "check" } as never);
+          recordStandalone(check.log, connector, "check-correlation", "startup", "ready", {
+            mode: "check",
+          });
         } finally {
           check.close();
         }
         // The check is gone and the running server still owns the directory.
         expect(() => openConnectorState(directory, connector)).toThrow(/already in use/u);
         expect(readFileSync(join(directory, `${connector}.sqlite`))).toEqual(databaseBefore);
-        expect(existsSync(join(directory, "logs"))).toBe(logsBefore);
+        expect(logsBefore).toBe(true);
+        expect(logText(join(directory, "logs"))).toContain("connector.standalone.lifecycle");
       } finally {
         server.close();
       }

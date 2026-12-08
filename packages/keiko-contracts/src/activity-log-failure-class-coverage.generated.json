@@ -35405,13 +35405,19 @@
               "required": true
             },
             {
+              "name": "publishAttempts",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "removed",
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -42484,6 +42490,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "outsideDecisions",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "pulls",

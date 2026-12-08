@@ -20,7 +20,7 @@ import {
 import { acquireSqliteFileGuard } from "@oscharko-dev/keiko-security/sqlite-file-guard";
 import { secureWindowsVaultDirectory } from "@oscharko-dev/keiko-security";
 import { InputError } from "./config.js";
-import { durableJournalEvidence, journalEvidence } from "./activity.js";
+import { durableJournalEvidence, durableLog, journalEvidence } from "./activity.js";
 
 /** Storage for the shared journal. Standalone authority has no Chat or Coding foreign keys. */
 const SCHEMA = `
@@ -174,8 +174,9 @@ function connectorState(directory: string, db: DatabaseSync, writer: DatabaseSyn
 }
 
 /**
- * A check beside a running server: the same schema in memory and no Activity Log, so it neither
- * takes the exclusive state lock nor writes a byte the running server owns.
+ * A check beside a running server: the same schema in memory, so it neither takes the exclusive
+ * state lock nor writes the state the running server owns. Its outcome is still recorded: one
+ * body-free line appended durably, the way a process that does not own the writer logs.
  */
 function openEphemeralState(directory: string, connector: Connector): ConnectorState {
   assertSqliteStatePath(connectorDatabasePath(directory, connector));
@@ -186,7 +187,7 @@ function openEphemeralState(directory: string, connector: Connector): ConnectorS
     db.close();
     throw error;
   }
-  const log = nullServerLogSink();
+  const log = durableLog(directory);
   return {
     db,
     log,

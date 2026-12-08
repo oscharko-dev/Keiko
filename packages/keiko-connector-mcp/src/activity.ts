@@ -289,7 +289,8 @@ export function journalEvidence(log: ServerLogSink): RecordConnectorMutation {
   };
 }
 
-function durableLog(directory: string): ServerLogSink {
+/** Appends each event as its own durable batch, so a process that does not own the writer can log. */
+export function durableLog(directory: string): ServerLogSink {
   const level = resolveServerLogThreshold(process.env);
   return {
     write: (event): void => {
