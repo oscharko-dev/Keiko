@@ -34,10 +34,17 @@ vi.mock("./gitCloneCredential.js", () => ({
 }));
 
 const renaming = vi.hoisted(
-  (): { failWith: string | undefined; failures: number; calls: number } => ({
+  (): {
+    failWith: string | undefined;
+    failures: number;
+    calls: number;
+    // An lstat refusal answered only once a rename was attempted: the publication's own probe.
+    probeFailsWith: string | undefined;
+  } => ({
     failWith: undefined,
     failures: 0,
     calls: 0,
+    probeFailsWith: undefined,
   }),
 );
 // The publish backoff never really sleeps in a test.
@@ -55,6 +62,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       renaming.failures -= 1;
       return Promise.reject(
         Object.assign(new Error("rename refused"), { code: renaming.failWith }),
+      );
+    },
+    lstat: (target: string): ReturnType<typeof actual.lstat> => {
+      if (renaming.calls === 0 || renaming.probeFailsWith === undefined)
+        return actual.lstat(target);
+      return Promise.reject(
+        Object.assign(new Error("lstat refused"), { code: renaming.probeFailsWith }),
       );
     },
   };
@@ -140,6 +154,7 @@ afterEach(() => {
   renaming.failWith = undefined;
   renaming.failures = 0;
   renaming.calls = 0;
+  renaming.probeFailsWith = undefined;
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -333,6 +348,36 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       expect(renaming.calls).toBeGreaterThan(1);
     },
   );
+
+  it("keeps the complete staged clone when the destination cannot be inspected after a refused move", async () => {
+    // An unreadable destination is no proof that it is free, and no reason to delete a finished
+    // clone: the clone is kept and named, and the refusal is recorded under the clone's correlation.
+    renaming.failWith = "EPERM";
+    renaming.failures = Number.POSITIVE_INFINITY;
+    renaming.probeFailsWith = "EIO";
+    const activity = captureActivityLog();
+    const runner: CloneRepositoryRunner = (_url, staging) => {
+      writeFileSync(join(staging, "README.md"), "complete");
+      return Promise.resolve(null);
+    };
+    const answer = await handler(runner, activity.sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }, "corr-clone-probe-1"),
+      deps(),
+    );
+    const [kept] = entries();
+    expect(entries()).toHaveLength(1);
+    expect(kept).toMatch(/^\.keiko-clone-/u);
+    expect(readdirSync(join(tmp, kept ?? ""))).toEqual(["README.md"]);
+    expect(answer).toMatchObject({
+      status: 409,
+      body: { error: { code: "GIT_CLONE_PUBLISH_FAILED", correlationId: "corr-clone-probe-1" } },
+    });
+    expect(activity.withOp("git.clone.outcome")[0]).toMatchObject({
+      correlationId: "corr-clone-probe-1",
+      extra: { outcome: "publish-failed", removed: false, publishAttempts: 1 },
+    });
+    expect(renaming.calls).toBe(1);
+  });
 
   it("reads a rename failure as a taken destination only when something is really there", async () => {
     renaming.failWith = "EPERM";

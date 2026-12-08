@@ -100,11 +100,18 @@ describe("what a failed move proves about the destination", () => {
     },
   );
 
-  it("rethrows any other lstat refusal, which is no proof of a free destination", async () => {
+  it("stops with the clone kept when lstat cannot read the destination", async () => {
+    // No proof of a free destination, and no reason to lose the finished clone: the publication
+    // ends as failed (the caller keeps the staged clone) and carries the refusal to be recorded.
     const rename = vi.fn<PublishPorts["rename"]>().mockRejectedValue(refusal("EPERM"));
     const unreadable = refusal("EIO");
     const p = ports({ rename, lstat: () => Promise.reject(unreadable) });
-    await expect(publishStagedClone("s", "d", p)).rejects.toBe(unreadable);
+    await expect(publishStagedClone("s", "d", p)).resolves.toEqual({
+      kind: "failed",
+      reason: "other",
+      attempts: 1,
+      error: unreadable,
+    });
     expect(rename).toHaveBeenCalledTimes(1);
   });
 

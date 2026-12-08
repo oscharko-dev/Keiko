@@ -2,7 +2,8 @@
 // one rename. On Windows a scanner or indexer holding a handle in a freshly written folder answers
 // EPERM/EACCES/EBUSY for a moment, so those codes are retried with a short, growing backoff. A
 // destination counts as taken only when something is really there (lstat succeeds); a rename that
-// still fails leaves the staged clone in place for the caller to keep and name.
+// still fails, or a destination lstat cannot read, leaves the staged clone in place for the caller
+// to keep and name.
 
 import { lstat, rename } from "node:fs/promises";
 import { parse } from "node:path";
@@ -43,8 +44,9 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-// The answers of lstat that mean nothing is at the destination. Any other refusal is not proof of a
-// free destination: it is rethrown to the clone's own failure path, which records it.
+// The answers of lstat that mean nothing is at the destination. Any other refusal is no proof of a
+// free destination, and no reason to lose the finished clone either: it ends the publication with
+// the staged clone kept, and the caller records that refusal.
 const ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG"]);
 
 /** Whether an lstat refusal says nothing is at the path (and only that). */
@@ -52,14 +54,17 @@ export function nothingIsAt(error: unknown): boolean {
   return ABSENT_CODES.has(errorCode(error) ?? "");
 }
 
-async function somethingIsAt(ports: PublishPorts, destination: string): Promise<boolean> {
-  try {
-    await ports.lstat(destination);
-    return true;
-  } catch (error) {
-    if (nothingIsAt(error)) return false;
-    throw error;
-  }
+type DestinationProbe =
+  | { readonly kind: "present" }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly error: unknown };
+
+function probeDestination(ports: PublishPorts, destination: string): Promise<DestinationProbe> {
+  return ports.lstat(destination).then(
+    (): DestinationProbe => ({ kind: "present" }),
+    (error: unknown): DestinationProbe =>
+      nothingIsAt(error) ? { kind: "absent" } : { kind: "unreadable", error },
+  );
 }
 
 export async function publishStagedClone(
@@ -75,7 +80,10 @@ export async function publishStagedClone(
       (error: unknown) => ({ ok: false as const, error }),
     );
     if (moved.ok) return { kind: "published", attempts };
-    if (await somethingIsAt(ports, destination)) return { kind: "destination-taken", attempts };
+    const there = await probeDestination(ports, destination);
+    if (there.kind === "present") return { kind: "destination-taken", attempts };
+    if (there.kind === "unreadable")
+      return { kind: "failed", reason: "other", attempts, error: there.error };
     const code = errorCode(moved.error);
     const retryable = code !== undefined && RETRYABLE_CODES.has(code);
     if (!retryable || attempts >= PUBLISH_MAX_ATTEMPTS)
