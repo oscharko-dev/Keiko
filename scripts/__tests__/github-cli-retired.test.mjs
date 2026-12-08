@@ -103,7 +103,7 @@ describe("GitHub CLI retirement (#4614)", () => {
     }
     expect(startsGh('execSync("git status && echo gh")')).toBe(false);
     expect(startsGh('const hint = "run gh api to see";')).toBe(false);
-    expect(startsGh('exec("ghp_token")')).toBe(false);
+    expect(startsGh('exec("ghx_tool")')).toBe(false);
     expect(startsGh('spawn("gh", ["pr", "view"])')).toBe(true);
     expect(startsGh('spawn("ghost", [])')).toBe(false);
     expect(FIXTURE_IMPORT.test('import { x } from "./git-push-cli-regression/_support.js";')).toBe(
