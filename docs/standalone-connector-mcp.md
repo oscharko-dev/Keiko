@@ -13,6 +13,76 @@ The two commands are `keiko-jira-mcp`
 and `keiko-github-mcp`. On Windows, use the installed command shim or configure the client to
 start `node` with the absolute path to the matching installed `.mjs` entry.
 
+Check the installation before you connect a client:
+
+```sh
+keiko-github-mcp --version
+keiko-github-mcp --help
+```
+
+## Quickstart
+
+1. Create an owner-private directory, for example `~/keiko-mcp`, and save the token in
+   `github-token` and the configuration in `github.json` (see below).
+2. Run the check from your own terminal. It loads the configuration, reads the credential and
+   verifies the connection exactly as the server does at startup, prints one line and exits.
+   Exit code `0` means ready, `1` means not ready. It never prints the token or the URL.
+
+   ```sh
+   keiko-github-mcp --check --config /absolute/path/to/github.json
+   ```
+
+   The check opens the connector's state directory, and a state directory admits one running
+   server. Stop the client's server first, or run the check before you add the server to the client.
+
+3. Add the server to your MCP client and restart it. Always use absolute paths.
+
+Only these clients' settings were verified against their official documentation when this guide was
+written. Other clients that start a local command over stdio can use the same command and
+arguments.
+
+**Claude Desktop.** Open Settings, Developer, Edit Config. The file is
+`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS and
+`%APPDATA%\Claude\claude_desktop_config.json` on Windows. Add the entry, then quit and restart
+Claude Desktop completely:
+
+```json
+{
+  "mcpServers": {
+    "keiko-github": {
+      "command": "keiko-github-mcp",
+      "args": ["--config", "/Users/me/keiko-mcp/github.json"]
+    }
+  }
+}
+```
+
+On Windows, use `"C:\\Users\\me\\keiko-mcp\\github.json"` as the path. If the client cannot find
+the command, give the absolute path of the installed command or of `node` and the `.mjs` entry.
+
+**Claude Code.** Add it with the command line, or put the same `mcpServers` entry in a
+project-level `.mcp.json`. `--scope user` makes it available in every project:
+
+```sh
+claude mcp add --transport stdio --scope user keiko-github -- keiko-github-mcp --config /Users/me/keiko-mcp/github.json
+```
+
+**Codex.** Add it with the command line, or add the table to `~/.codex/config.toml`:
+
+```sh
+codex mcp add keiko-github -- keiko-github-mcp --config /Users/me/keiko-mcp/github.json
+```
+
+```toml
+[mcp_servers.keiko-github]
+command = "keiko-github-mcp"
+args = ["--config", "/Users/me/keiko-mcp/github.json"]
+```
+
+For Jira, use `keiko-jira-mcp` and the Jira configuration path in the same places. VS Code and
+Cursor are not listed because their configuration formats could not be confirmed from their
+official documentation at the time of writing.
+
 ## Configure a connection
 
 Save an owner-private JSON file in a directory you control. Use Unix mode `0600` or an
@@ -28,25 +98,64 @@ server's state in a separate owner-private directory.
 }
 ```
 
-For GitHub, choose the repository scope using the numeric repository IDs reported by GitHub.
-Use `defaultRepositoryId` for whichever repository should be selected when a read omits it.
+For GitHub, list the repositories the server may touch as `"owner/name"`. The server looks each
+one up once at startup through the verified connection and fails closed, with a message that
+names the repository, when GitHub cannot be reached or the token cannot read it. Use
+`defaultRepository` for the repository that is selected when a read omits it. With exactly one
+repository you can leave the default out.
 
 ```json
 {
   "url": "https://github.com",
   "stateDirectory": "./github-state",
   "credential": { "kind": "file", "path": "./github-token" },
-  "repositories": [{ "id": 123456, "owner": "example-org", "name": "example-repo" }],
-  "defaultRepositoryId": 123456,
+  "repositories": ["example-org/example-repo"],
+  "defaultRepository": "example-org/example-repo",
   "language": "en"
 }
 ```
+
+An entry may also be `{ "owner": "example-org", "name": "example-repo" }`, or carry the numeric
+`id` that GitHub reports (`{ "id": 123456, "owner": "...", "name": "..." }`), together with
+`defaultRepositoryId`. An entry with an `id` is used as written and is not looked up. The same
+choice exists for the organization template repository (`organizationTemplateRepository` or
+`organizationTemplateRepositoryId`), which must be one of the listed repositories.
+
+### Token permissions
+
+Create a fine-grained personal access token for the repositories you list and grant only what
+you use. When GitHub refuses a read, the result names the refusal rather than the token.
+
+| Use                                                              | Fine-grained token permission                       |
+| ---------------------------------------------------------------- | --------------------------------------------------- |
+| Read pull requests, files, commits, review templates (read-only) | Metadata: read, Contents: read, Pull requests: read |
+| Read checks and commit statuses                                  | Checks: read, Commit statuses: read                 |
+| Read and change issues                                           | Issues: read (and write for changes)                |
+| Publish a review or reply to a review comment (writes)           | Pull requests: write                                |
+
+A read-only token cannot publish anything, even if writes are enabled. Jira uses a personal
+access token with the permissions of its account: reads need Browse access to the projects, and
+each write needs the same permission in Jira that the person would need to make it by hand.
+Writes are off until you set both `"profile": "write"` and `"writesEnabled": true`.
 
 An owner-only credential file holds the token as plain text; keep the directory and file
 private (Unix `0700` and `0600`, or an owner-only Windows ACL). The same field can instead
 reference an existing environment variable with `{"kind":"environment","name":"JIRA_PAT"}`
 or a macOS Keychain entry with `{"kind":"keychain","service":"jira-lab","account":"reviewer"}`.
-Use an owner-only file on Windows if the application cannot pass an environment reference.
+The keychain reference works on macOS only today; on Windows and Linux the server reports the
+credential as unusable. Use an owner-only file on Windows if the application cannot pass an
+environment reference.
+
+On Windows, restrict the file to your account with `icacls`. Replace the path, then run it for the
+configuration file, the token file and the state directory:
+
+```bat
+icacls "C:\Users\me\keiko-mcp\github-token" /inheritance:r /grant:r "%USERNAME%:F"
+```
+
+`/inheritance:r` removes the permissions the folder passes down and `/grant:r` leaves only your
+account. For a directory, use `"%USERNAME%:(OI)(CI)F"`. The server refuses a configuration or
+credential file that other accounts can read.
 If the server uses a private certificate authority, set `caBundle` to the trusted PEM file.
 
 ## Connect a client
@@ -82,7 +191,9 @@ executor accepts that identity and digest together with the typed arguments.
 For Jira, put Markdown skills exported from Keiko in `templateDirectory`. The Jira provider
 applies the same template rules used in Keiko before dispatching a create.
 
-For GitHub, Keiko reads `.github/review-templates` from the default branch. The optional
+For GitHub, Keiko reads `.github/review-templates` from the default branch. The format, with a
+complete example, is described in Keiko's guide "Writing a GitHub review template"
+(`docs/review-templates.md` in the repository). The optional
 `organizationTemplateRepositoryId` points to one of the repositories already in scope. Use
 `templateDirectory` for the local Markdown fallback. GitHub stages the assembled text with the
 same headings, facts and provenance as Keiko. Prompts and the MCP skills extension expose
@@ -103,8 +214,12 @@ head and exact review text, including inline comments. Replies use the same conf
 exchange. Confirm only after checking what will be published. The server sees the client's
 answer and cannot verify that the client showed the request to a person.
 
-GitHub requires an accepted protocol confirmation even when writes are enabled. If the client
-cannot relay one, copy the staged text and publish it directly in GitHub. Jira also requires
+GitHub requires an accepted protocol confirmation even when writes are enabled. If the MCP client
+does not support the confirmation request (called elicitation in the MCP protocol), the refusal
+is `confirmation-unavailable` and its guidance says that this MCP client cannot ask the person to
+confirm. Copy the staged review text and publish it in GitHub yourself, or use a client that
+supports confirmation. Check your client's documentation to see whether it does; this guide does
+not list clients that do. Jira also requires
 confirmation by default. To allow unattended Jira writes from a client without forms, set
 `"unconfirmedWrites": true` in addition to the write profile and write switch. The startup
 Activity Log records this setting. A client with forms still asks for confirmation, and Jira
@@ -139,3 +254,12 @@ state holds the drafts, the mutation journal and the body-free Activity Log. Pro
 state directory as you would your local connector credentials. Give each connector its own
 directory. A state directory admits one running process, including during local repair. A
 directory in use or belonging to the other connector is refused at startup.
+
+## Upgrade and restart
+
+Settings are read once at startup, and the credential is read once per process. After you change
+the configuration, the token file or an environment variable, or install a new version, restart
+the MCP client (or its server entry) so it starts a new process. Run
+`keiko-github-mcp --version` to see which version is installed, and `--check` to confirm the
+connection before you restart the client. Keep each connector's state directory: it holds
+drafts and the write journal.

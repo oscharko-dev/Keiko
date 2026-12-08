@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as windows from "@oscharko-dev/keiko-security/windows-owner-private";
-import { gitHubConfig, jiraConfig, loadConfiguration, readPrivateFile } from "./config.js";
+import {
+  gitHubConfig,
+  gitHubSetup,
+  jiraConfig,
+  settleGitHubSetup,
+  loadConfiguration,
+  readPrivateFile,
+} from "./config.js";
 import { connectorCredential } from "./credential.js";
 
 vi.mock("node:os", { spy: true });
@@ -218,3 +225,70 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+it("accepts repository slugs and defers their numeric IDs to startup", () => {
+  inDirectory((base) => {
+    const config = { ...BASE, url: "https://github.com" };
+    const setup = gitHubSetup(
+      {
+        ...config,
+        repositories: [
+          "Team/Project",
+          { owner: "team", name: "other" },
+          { id: 8, owner: "t", name: "x" },
+        ],
+        defaultRepository: "team/project",
+        organizationTemplateRepository: "team/other",
+      },
+      base,
+    );
+    expect(setup.repositories.map(({ id }) => id)).toEqual([undefined, undefined, 8]);
+    expect(setup.defaultRepository).toEqual({ slug: "team/project" });
+    const settled = settleGitHubSetup(setup, [
+      { id: 1, owner: "Team", name: "Project" },
+      { id: 2, owner: "team", name: "other" },
+      { id: 8, owner: "t", name: "x" },
+    ]);
+    expect(settled.scope.defaultRepositoryId).toBe(1);
+    expect(settled.organizationTemplateRepositoryId).toBe(2);
+    expect(gitHubSetup({ ...config, repositories: ["team/only"] }, base).defaultRepository).toEqual(
+      {
+        kind: "single",
+      },
+    );
+    expect(() => gitHubConfig({ ...config, repositories: ["team/project"] }, base)).toThrow(
+      /numeric repository ID/u,
+    );
+  });
+});
+
+it.each([
+  [{ repositories: ["not a slug"], defaultRepositoryId: 1 }, /owner\/name/u],
+  [{ repositories: ["a/b", "c/d"] }, /default repository/u],
+  [{ repositories: [], defaultRepositoryId: 1 }, /default repository/u],
+  [{ repositories: ["a/b"], defaultRepositoryId: 1, defaultRepository: "a/b" }, /not both/u],
+  [{ repositories: ["a/b"], defaultRepository: "x" }, /owner\/name/u],
+  [{ repositories: ["a/b"], organizationTemplateRepository: "../x" }, /owner\/name/u],
+  [{ repositories: [{ owner: "a" }] }, /owner\/name/u],
+])("refuses the malformed repository configuration %j", (extra, message) => {
+  inDirectory((base) => {
+    expect(() => gitHubSetup({ ...BASE, url: "https://github.com", ...extra }, base)).toThrow(
+      message,
+    );
+  });
+});
+
+it("refuses a default or organization repository outside the resolved scope", () => {
+  inDirectory((base) => {
+    const setup = gitHubSetup(
+      { ...BASE, url: "https://github.com", repositories: ["a/b"], defaultRepository: "a/b" },
+      base,
+    );
+    expect(() => settleGitHubSetup(setup, [{ id: 1, owner: "x", name: "y" }])).toThrow(/default/u);
+    expect(() =>
+      settleGitHubSetup({ ...setup, organizationTemplateRepository: { slug: "q/r" } }, [
+        { id: 1, owner: "a", name: "b" },
+      ]),
+    ).toThrow(/configured scope/u);
+  });
+});

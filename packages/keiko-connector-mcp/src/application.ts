@@ -9,6 +9,7 @@ import {
   type ConnectorTemplates,
   type ManagedMcpProvider,
 } from "@oscharko-dev/keiko-mcp";
+import { parseInvocation, usageText, type Invocation } from "./cli.js";
 import { InputError, loadConfiguration, type CredentialReference } from "./config.js";
 import { connectorCredential } from "./credential.js";
 import {
@@ -174,8 +175,48 @@ function startStdio(
   });
 }
 
+function recordStartupFailure(
+  connector: "jira" | "github",
+  mode: "check" | "serve",
+  failure: {
+    readonly error: unknown;
+    readonly phase: StartupPhase;
+    readonly state: ConnectorState | undefined;
+    readonly startup: string;
+  },
+): void {
+  const { error, phase, state, startup } = failure;
+  const startupReason = reportStartupFailure(error, diagnostics, phase);
+  if (mode === "check") diagnostics("Check failed. The connector is not ready.");
+  if (state === undefined) return;
+  recordStandalone(state.log, connector, startup, "startup", "failed", {
+    startupReason,
+    causeChain: connectorCauseChain(error),
+  });
+  state.close();
+}
+
+function stdout(message: string): void {
+  process.stdout.write(message);
+}
+
 export async function runConnector<Config extends Configuration>(
   connector: "jira" | "github",
+  parse: (value: unknown, base: string) => Config,
+  compose: (
+    config: Config,
+    ports: ApplicationPorts,
+  ) => ConnectorApplication | Promise<ConnectorApplication>,
+): Promise<void> {
+  const invocation = parseInvocation(process.argv.slice(2));
+  if (invocation.kind === "help") stdout(usageText(`keiko-${connector}-mcp`));
+  else if (invocation.kind === "version") stdout(`${KEIKO_PRODUCT_VERSION}\n`);
+  else await startConnector(connector, invocation, parse, compose);
+}
+
+async function startConnector<Config extends Configuration>(
+  connector: "jira" | "github",
+  invocation: Extract<Invocation, { kind: "check" | "serve" }>,
   parse: (value: unknown, base: string) => Config,
   compose: (
     config: Config,
@@ -186,7 +227,7 @@ export async function runConnector<Config extends Configuration>(
   const startup = randomUUID();
   let phase: StartupPhase = "config";
   try {
-    const config = loadConfiguration(process.argv.slice(2), parse);
+    const config = loadConfiguration(invocation.args, parse);
     phase = "state";
     state = openConnectorState(config.stateDirectory, connector);
     const log = state.log;
@@ -196,6 +237,11 @@ export async function runConnector<Config extends Configuration>(
     const ports = { state, credential };
     phase = "compose";
     const app = await compose(config, ports);
+    if (invocation.kind === "check") {
+      state.close();
+      stdout(`Keiko ${connector} connector check passed. The connection is ready.\n`);
+      return;
+    }
     phase = "stdio";
     const server = startStdio(connector, config, ports, app);
     const { unconfirmedWrites } = config;
@@ -209,14 +255,7 @@ export async function runConnector<Config extends Configuration>(
     );
     closeWhenDone(server, state, connector);
   } catch (error) {
-    const startupReason = reportStartupFailure(error, diagnostics, phase);
-    if (state !== undefined) {
-      recordStandalone(state.log, connector, startup, "startup", "failed", {
-        startupReason,
-        causeChain: connectorCauseChain(error),
-      });
-      state.close();
-    }
+    recordStartupFailure(connector, invocation.kind, { error, phase, state, startup });
     process.exitCode = 1;
   }
 }

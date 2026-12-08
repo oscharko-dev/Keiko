@@ -21,6 +21,7 @@ vi.mock("@oscharko-dev/keiko-mcp", { spy: true });
 vi.mock("./config.js", { spy: true });
 vi.mock("./state.js", { spy: true });
 const terminalStderr = vi.hoisted(() => vi.fn<(text: string) => void>());
+const terminalStdout = vi.hoisted(() => vi.fn<(text: string) => void>());
 const terminalExit = vi.hoisted(() => vi.fn<(code: number) => void>());
 vi.mock("node:process", async () => {
   const { EventEmitter } = await import("node:events");
@@ -29,6 +30,7 @@ vi.mock("node:process", async () => {
       argv: ["node", "keiko-jira-mcp", "--config", "fixture.json"],
       stdin: new EventEmitter(),
       stderr: { write: terminalStderr },
+      stdout: { write: terminalStdout },
       exit: terminalExit,
       exitCode: 0,
     }),
@@ -68,6 +70,7 @@ function fixtureState(): ConnectorState & {
 }
 
 afterEach(() => {
+  process.argv.splice(2, process.argv.length, "--config", "fixture.json");
   process.removeAllListeners();
   process.stdin.removeAllListeners();
   process.exitCode = 0;
@@ -367,4 +370,50 @@ it("reports the unsettled count and correlation if the Activity Log refuses the 
   } finally {
     if (state.db.isOpen) state.db.close();
   }
+});
+
+it("prints help and the version on stdout without loading any configuration", async () => {
+  for (const flag of ["--help", "--version"]) {
+    process.argv.splice(2, process.argv.length, flag);
+    await runConnector("jira", jiraConfig, () => APP);
+  }
+  const printed = terminalStdout.mock.calls.map(([text]) => text).join("");
+  expect(printed).toContain("keiko-jira-mcp --check --config");
+  expect(printed).toContain("\n1.");
+  expect(loadConfiguration).not.toHaveBeenCalled();
+  expect(openConnectorState).not.toHaveBeenCalled();
+  expect(serveConnectorStdio).not.toHaveBeenCalled();
+});
+
+it("checks the connection, prints one verdict and never serves", async () => {
+  const state = fixtureState();
+  vi.stubEnv(KEY, SECRET);
+  process.argv.splice(2, process.argv.length, "--check", "--config", "/fixture.json");
+  vi.mocked(loadConfiguration).mockReturnValue(CONFIG);
+  vi.mocked(openConnectorState).mockReturnValue(state);
+  await runConnector("jira", jiraConfig, () => APP);
+  expect(vi.mocked(loadConfiguration).mock.calls[0]?.[0]).toEqual(["--config", "/fixture.json"]);
+  expect(serveConnectorStdio).not.toHaveBeenCalled();
+  expect(state.close).toHaveBeenCalledOnce();
+  expect(terminalStdout.mock.calls.join("")).toMatch(/check passed/u);
+  expect(terminalStdout.mock.calls.join("")).not.toContain(SECRET);
+  expect(process.exitCode).toBe(0);
+});
+
+it("fails the check with a non-zero exit code and no token in any output", async () => {
+  const state = fixtureState();
+  vi.stubEnv(KEY, SECRET);
+  process.argv.splice(2, process.argv.length, "--check", "--config", "/fixture.json");
+  vi.mocked(loadConfiguration).mockReturnValue(CONFIG);
+  vi.mocked(openConnectorState).mockReturnValue(state);
+  await runConnector("jira", jiraConfig, () => {
+    throw new InputError("Jira verification failed. Check the URL, token access and TLS trust.");
+  });
+  expect(process.exitCode).toBe(1);
+  expect(terminalStdout).not.toHaveBeenCalled();
+  const reported = terminalStderr.mock.calls.join("");
+  expect(reported).toMatch(/verification failed/u);
+  expect(reported).toMatch(/not ready/u);
+  expect(reported).not.toContain(SECRET);
+  expect(state.close).toHaveBeenCalledOnce();
 });
