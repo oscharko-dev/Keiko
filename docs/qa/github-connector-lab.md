@@ -1146,6 +1146,10 @@ remote that serves one pull request head, in each access mode:
 | Pull with rebase or merge                    | Ask to pull a diverged branch and rebase onto it, or merge it                               | Rebase: the local commit sits on the upstream commit. A conflict: HEAD unchanged, no operation in progress, the reply names the file |
 | Pull during the person's own merge           | Ask to pull while a merge the person started waits                                          | Refused before anyone is asked as `merge-in-progress`; the merge, its index and HEAD are unchanged                                   |
 
+The Git client window now offers the detached commit as well: on a detached HEAD its New branch
+dialog proposes "Current commit" first, and during a merge, rebase, cherry-pick or revert it keeps
+the conflicted files listed under the notice. A named start point stays a Chat function.
+
 The Chat walk below holds the receipts for each access mode. The Git client window stays in Release 2; its retirement is #4646, gated on this table being green and no open Chat Git defect.
 
 ### Chat Git parity walk (#4615)
