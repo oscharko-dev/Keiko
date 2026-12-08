@@ -380,22 +380,18 @@ function isGitHubPullNumber(value: unknown): boolean {
   );
 }
 
+/** Absent, or bounded text without bidi, zero-width or control characters. */
+function isOptionalThreadText(value: unknown, maxChars: number): boolean {
+  return value === undefined || validateUntrustedDisplayText(value, maxChars);
+}
+
 function isNativeGitHubThreadDetail(thread: Record<string, unknown>): boolean {
   const { path, line, author, excerpt, excerptTruncated } = thread;
   return (
-    (path === undefined ||
-      validateUntrustedDisplayText(path, CODING_WORKBENCH_NATIVE_GITHUB_THREAD_PATH_MAX_CHARS)) &&
+    isOptionalThreadText(path, CODING_WORKBENCH_NATIVE_GITHUB_THREAD_PATH_MAX_CHARS) &&
     (line === undefined || line === null || isGitHubPullNumber(line)) &&
-    (author === undefined ||
-      validateUntrustedDisplayText(
-        author,
-        CODING_WORKBENCH_NATIVE_GITHUB_THREAD_AUTHOR_MAX_CHARS,
-      )) &&
-    (excerpt === undefined ||
-      validateUntrustedDisplayText(
-        excerpt,
-        CODING_WORKBENCH_NATIVE_GITHUB_THREAD_EXCERPT_MAX_CHARS,
-      )) &&
+    isOptionalThreadText(author, CODING_WORKBENCH_NATIVE_GITHUB_THREAD_AUTHOR_MAX_CHARS) &&
+    isOptionalThreadText(excerpt, CODING_WORKBENCH_NATIVE_GITHUB_THREAD_EXCERPT_MAX_CHARS) &&
     (excerptTruncated === undefined || (excerptTruncated === true && excerpt !== undefined))
   );
 }
