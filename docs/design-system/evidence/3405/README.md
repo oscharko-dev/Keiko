@@ -1188,3 +1188,11 @@ audit result texts changed both optional catalogs. The nine Chromium cases passe
 image with Node 26.13.1, including real BFF outage recovery. Only the three records were renewed;
 they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3 budgets passed
 with the committed, byte-identical bundle record.
+
+## GitHub Release 3 second review round — 2026-12-08 (#4617)
+
+The release publication card now writes its file sizes in the person's language, and the result
+card's audit and failed-checks texts name unjudged reviews and incomplete check details. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1, including real BFF outage
+recovery. Only the three records were renewed; they bind the revised sources and pass the freshness
+gate. The Editor B1, B2 and B3 budgets passed with the committed, byte-identical bundle record.
