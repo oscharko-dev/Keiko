@@ -115,6 +115,7 @@ import {
   refreshGitChangeScope,
   fetchGitDeliveryCommitDraft,
   fetchGitDeliveryCommitApprove,
+  fetchGitDeliveryLocalBranchCreate,
   fetchGitDeliveryPushApprove,
   fetchGitDeliveryPrApprove,
   fetchGitDeliveryPrMarkReadyApprove,
@@ -2173,6 +2174,36 @@ describe("files API helpers", () => {
         }),
       }),
     );
+  });
+
+  it("sends a detached HEAD's commit as a revision start, and a branch start without one", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async () =>
+        jsonResponse({ schemaVersion: "1", actionKind: "branch-create", status: "succeeded" }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+
+    await fetchGitDeliveryLocalBranchCreate({
+      projectId: "/repo",
+      branchName: "keep-work",
+      baseBranchName: "HEAD",
+      startPointRefHash: commit,
+      startPointKind: "revision",
+    });
+    await fetchGitDeliveryLocalBranchCreate({
+      projectId: "/repo",
+      branchName: "feature/x",
+      baseBranchName: "main",
+      startPointRefHash: commit,
+    });
+
+    const bodies = fetchMock.mock.calls.map(
+      ([, init]) => JSON.parse((init as RequestInit).body as string) as Record<string, unknown>,
+    );
+    expect(bodies[0]).toMatchObject({ baseBranchName: "HEAD", startPointKind: "revision" });
+    expect(bodies[1]).not.toHaveProperty("startPointKind");
   });
 });
 

@@ -115,12 +115,19 @@ function localMutationAuthorityTarget(command: GitMutationCommand): GitDeliveryA
 const BRANCH_CREATE_SPEC: LocalMutationSpec = {
   pattern: "/api/git-delivery/local-branch/create",
   operation: "branch-create",
-  allowedKeys: new Set([...sharedKeys, "branchName", "baseBranchName", "startPointRefHash"]),
+  allowedKeys: new Set([
+    ...sharedKeys,
+    "branchName",
+    "baseBranchName",
+    "startPointRefHash",
+    "startPointKind",
+  ]),
   parse: (obj) => {
     if (
       isNonEmptyString(obj.branchName) &&
       isNonEmptyString(obj.baseBranchName) &&
-      isNonEmptyString(obj.startPointRefHash)
+      isNonEmptyString(obj.startPointRefHash) &&
+      (obj.startPointKind === undefined || obj.startPointKind === "revision")
     ) {
       return {
         ok: true,
@@ -129,6 +136,8 @@ const BRANCH_CREATE_SPEC: LocalMutationSpec = {
           branchName: obj.branchName,
           baseBranchName: obj.baseBranchName,
           startPointRefHash: obj.startPointRefHash,
+          // A detached HEAD's commit names no local base branch; `baseBranchName` only labels it.
+          ...(obj.startPointKind === "revision" ? { startPointKind: "revision" as const } : {}),
         },
       };
     }

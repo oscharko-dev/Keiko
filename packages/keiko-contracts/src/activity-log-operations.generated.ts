@@ -31145,6 +31145,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      startPointKind: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["revision"],
+      },
       blockReason: {
         type: "string",
         dataClass: "closed-enum",

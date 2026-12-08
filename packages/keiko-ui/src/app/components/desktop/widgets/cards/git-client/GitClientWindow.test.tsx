@@ -2939,6 +2939,49 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.getByRole("menuitemradio", { name: /main/ })).toHaveFocus();
   });
 
+  it("creates a branch at a detached HEAD's commit so the work on it stays", async () => {
+    const user = userEvent.setup();
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const detached = { detached: true, branch: undefined, headCommit: commit } as const;
+    const client = makeClient({
+      getStatus: vi.fn(async () => makeStatus({ ...makeStatusWithChanges(), ...detached })),
+      getSummary: vi.fn(async () => makeSummary(detached)),
+      listBranches: vi.fn(async () =>
+        makeBranchList({
+          branches: [
+            { name: "main", headRefHash: "aaa", current: false },
+            { name: "feat/x", headRefHash: "bbb", current: false },
+          ],
+        }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "New branch" }));
+    const dialog = screen.getByRole("dialog", { name: "New branch" });
+    expect(within(dialog).getByRole("combobox", { name: "Base branch" })).toHaveTextContent(
+      "Current commit 0123456",
+    );
+    expect(dialog).toHaveTextContent("The branch starts at this commit");
+    await user.type(within(dialog).getByLabelText("Branch name"), "keep-work");
+    await user.click(within(dialog).getByRole("button", { name: "Create branch" }));
+
+    await waitFor(() =>
+      expect(client.branchCreate).toHaveBeenCalledWith({
+        projectId: REPO_A.path,
+        branchName: "keep-work",
+        baseBranchName: "HEAD",
+        startPointRefHash: commit,
+        startPointKind: "revision",
+      }),
+    );
+    expect(client.branchSwitch).toHaveBeenCalledWith({
+      projectId: REPO_A.path,
+      branchName: "keep-work",
+    });
+  });
+
   it("restores focus to the branch trigger when the popup is dismissed", async () => {
     const user = userEvent.setup();
     render(<GitClientWindow projectId={REPO_A.path} client={makeClient()} />);
@@ -3864,6 +3907,36 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       expect(screen.getByRole("alert")).toHaveTextContent("Resolve conflicted files"),
     );
     expect(screen.getByRole("button", { name: "Run sync: Resolve conflicts" })).toBeDisabled();
+  });
+
+  it("keeps the conflicted files listed while the person's merge is in progress", async () => {
+    const client = makeClient({
+      getStatus: vi.fn(async () =>
+        makeStatus({ ...makeStatusRich(true), operationInProgress: "merge" }),
+      ),
+      getSummary: vi.fn(async () =>
+        makeSummary({ conflictedCount: 1, clean: false, operationInProgress: "merge" }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const files = await screen.findByRole("navigation", { name: "Changed files" });
+    expect(within(files).getByText("merge.ts")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("A merge is in progress");
+  });
+
+  it("lists the work on a detached HEAD so a branch can keep it", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const detached = { detached: true, branch: undefined, headCommit: commit } as const;
+    const client = makeClient({
+      getStatus: vi.fn(async () => makeStatus({ ...makeStatusWithChanges(), ...detached })),
+      getSummary: vi.fn(async () => makeSummary(detached)),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const files = await screen.findByRole("navigation", { name: "Changed files" });
+    expect(within(files).getByText("README.md")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Detached HEAD at 0123456");
   });
 });
 

@@ -271,7 +271,12 @@ reason naming the operation even when that operation left changed files behind
 beside unresolved conflicts (`unresolved-conflicts`), because such an index has no single tree a
 card could bind; a pull checks this again when it runs, and a fetch leaves the working tree alone
 and stays possible. The Git window and the Chat's status and summary reads carry the same facts: the
-`headCommit` a detached HEAD names and the `operationInProgress` the repository waits in.
+`headCommit` a detached HEAD names and the `operationInProgress` the repository waits in. The Git
+window shows that notice above the changed files, never in their place, so the conflicted files stay
+listed during an operation and the work on a detached HEAD stays visible. Its New branch dialog
+offers the detached HEAD's own commit as the start, sent as `startPointKind: "revision"` on the
+local branch-create route (which accepts no other start kind), and its commit gate names a detached
+HEAD as having no branch checked out rather than calling it a protected branch.
 `git.pr-checkout` fetches `refs/pull/<n>/head` from a named remote (default `origin`) through the
 same reviewed, pinned destination as a fetch and switches to a new local branch (default
 `pull/<n>`) at the fetched commit; it is refused before anyone is asked on a dirty tree, a detached

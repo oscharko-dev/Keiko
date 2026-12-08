@@ -4362,7 +4362,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.preview.protectedBranchTitle": "Aktueller Branch ist geschützt",
   "commitComposer.preview.protectedBranchDetail":
     "Erstellen Sie einen Branch von {branch}, committen Sie dort und öffnen Sie danach einen Pull Request.",
-  "commitComposer.preview.currentBranch": "dem aktuellen Branch",
+  "commitComposer.preview.noBranchTitle": "Kein Branch ausgecheckt",
+  "commitComposer.preview.noBranchDetail":
+    "Erstellen Sie hier einen Branch, committen Sie dort und öffnen Sie danach einen Pull Request.",
   "commitComposer.preview.policyBlocked":
     "Dieser Commit wird durch die Repository-Richtlinie blockiert.",
   "commitComposer.preview.summary":
@@ -7027,6 +7029,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.current": "aktuell",
   "gitClientWindow.ui.branchHint":
     "Der Branch beginnt beim ausgewählten Basis-Branch. Commit-Hashes bleiben intern.",
+  "gitClientWindow.ui.currentCommit": "Aktueller Commit {commit}",
+  "gitClientWindow.ui.branchHintCommit":
+    "Der Branch beginnt bei diesem Commit und behält die Arbeit darauf.",
   "gitClientWindow.ui.createBranch": "Branch erstellen",
   "gitClientWindow.ui.searchBranches": "Branches suchen",
   "gitClientWindow.ui.branches": "Branches",

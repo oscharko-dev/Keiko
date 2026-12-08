@@ -3258,6 +3258,8 @@ export interface GitDeliveryLocalBranchCreateInput {
   readonly branchName: string;
   readonly baseBranchName: string;
   readonly startPointRefHash: string;
+  /** `revision`: the branch starts at a detached HEAD's commit; `baseBranchName` only labels it. */
+  readonly startPointKind?: "revision";
   readonly approval?: GitDeliveryApprovalClaim;
 }
 

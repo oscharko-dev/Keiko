@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "787da0d6483daabc49294ec796c95d31a8cfbdf3c9636af715b7fbde9d01ba46",
+    "catalogDigest": "91bffbc25d79aa1c39763aeabe199faf0ed57d41a33bb3103047d1656fd79932",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -32321,8 +32321,8 @@
         "failureClasses": ["git-delivery-authority-continuity"],
         "proofIds": ["git.delivery.dispatch.no-spawn.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:125",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:818"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:126",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:826"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32410,6 +32410,12 @@
             "type": "integer",
             "dataClass": "count",
             "required": true
+          },
+          "startPointKind": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["revision"]
           },
           "blockReason": {
             "type": "string",
@@ -32549,8 +32555,8 @@
         "failureClasses": ["git-delivery-mutation"],
         "proofIds": ["git.delivery.mutation.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:186",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1699"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:187",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1716"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32629,8 +32635,8 @@
         "failureClasses": ["git-delivery-precondition"],
         "proofIds": ["git.delivery.mutation.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:353",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1782"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:361",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:1800"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -33147,8 +33153,8 @@
         "failureClasses": ["git-upstream-tracking"],
         "proofIds": ["git.delivery.push.upstream-tracking-failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:148",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:843"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:149",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:851"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -111269,6 +111275,12 @@
                   "required": false
                 },
                 {
+                  "name": "startPointKind",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "status",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -141577,19 +141589,19 @@
     {
       "op": "git.delivery.dispatch.no-spawn",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:128",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:129",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.mutation.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:189",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:190",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.mutation.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:356",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:364",
       "package": "keiko-server"
     },
     {
@@ -141685,7 +141697,7 @@
     {
       "op": "git.delivery.push.upstream-tracking-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:151",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:152",
       "package": "keiko-server"
     },
     {

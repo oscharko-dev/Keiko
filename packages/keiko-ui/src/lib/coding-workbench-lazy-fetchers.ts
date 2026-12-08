@@ -622,6 +622,7 @@ export const fetchGitDeliveryLocalBranchCreate = gitDeliveryPost<
     branchName: input.branchName,
     baseBranchName: input.baseBranchName,
     startPointRefHash: input.startPointRefHash,
+    ...(input.startPointKind === undefined ? {} : { startPointKind: input.startPointKind }),
   }),
 );
 

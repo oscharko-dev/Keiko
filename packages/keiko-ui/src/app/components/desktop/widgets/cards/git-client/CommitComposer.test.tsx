@@ -876,9 +876,32 @@ describe("CommitComposer — commit action", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it("names a detached HEAD, not a protected branch, and still routes to branch creation", async () => {
+    const user = userEvent.setup();
+    const onCreateBranch = vi.fn();
+    const { onCommit } = renderComposer({
+      branchName: undefined,
+      onCreateBranch,
+      preview: makePreview({
+        policyOutcome: "blocked",
+        policyBlockReason: "protected-branch",
+      }),
+      previewDraft: "feat: x",
+    });
+
+    await user.type(screen.getByLabelText("Summary"), "feat: x");
+    expect(screen.getByText(/No branch is checked out/)).toBeInTheDocument();
+    expect(screen.queryByText(/Current branch is protected/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create branch first" }));
+
+    expect(onCreateBranch).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
   it("hides the redundant remote-protection finding on a protected current branch", async () => {
     const user = userEvent.setup();
     renderComposer({
+      branchName: "main",
       onCreateBranch: vi.fn(),
       preview: makePreview({
         policyOutcome: "blocked",

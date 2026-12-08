@@ -86,7 +86,7 @@ import { ChangesPane } from "./ChangesPane";
 import type { ChangesTab } from "./ChangesPane";
 import { CommitComposer, useCommitDraftController } from "./CommitComposer";
 import { DiffPane } from "./DiffPane";
-import { NewBranchDialog } from "./NewBranchDialog";
+import { DETACHED_HEAD_START, NewBranchDialog } from "./NewBranchDialog";
 import {
   WorktreeMutationConfirmDialog,
   type WorktreeMutationConfirmation,
@@ -291,6 +291,25 @@ function inferBaseBranch(
     distinctUpstreamBranch(currentBranch, upstreamBranch) ??
     preferredIntegrationBranch(currentBranch, branches)
   );
+}
+
+/**
+ * Where a new branch starts: a local branch's tip, or a detached HEAD's own commit, which names no
+ * local branch and so travels as a revision start.
+ */
+function branchStartOf(
+  baseBranchName: string,
+  branches: readonly GitBranchListEntry[],
+  status: GitRepositoryStatusResponse | null,
+): { readonly startPointRefHash: string; readonly startPointKind?: "revision" } | undefined {
+  if (baseBranchName === DETACHED_HEAD_START) {
+    const commit = status?.detached === true ? status.headCommit : undefined;
+    return commit === undefined
+      ? undefined
+      : { startPointRefHash: commit, startPointKind: "revision" };
+  }
+  const base = branches.find((branch) => branch.name === baseBranchName);
+  return base === undefined ? undefined : { startPointRefHash: base.headRefHash };
 }
 
 function useRightPaneFocus(
@@ -2287,14 +2306,14 @@ export function GitClientWindow({
       readonly baseBranchName: string;
     }): void => {
       if (selectedPath === null) return;
-      const baseBranch = activeBranches.find((branch) => branch.name === baseBranchName);
-      if (baseBranch === undefined) return;
+      const start = branchStartOf(baseBranchName, activeBranches, activeStatus);
+      if (start === undefined) return;
       branchActions.runMutation(async () => {
         const created = await client.branchCreate({
           projectId: selectedPath,
           branchName,
           baseBranchName,
-          startPointRefHash: baseBranch.headRefHash,
+          ...start,
         });
         if (created.status !== "succeeded") return created;
         // #3645: the branch is durably created from this point on regardless of what the
@@ -2328,6 +2347,7 @@ export function GitClientWindow({
     },
     [
       activeBranches,
+      activeStatus,
       branchActions,
       client,
       mutationRepositoryRoot,
@@ -2661,6 +2681,7 @@ export function GitClientWindow({
           currentBranch={
             activeStatus?.branch ?? activeBranches.find((branch) => branch.current)?.name ?? ""
           }
+          detachedCommit={activeStatus?.detached === true ? activeStatus.headCommit : undefined}
           busy={branchActions.flow.busy}
           outcome={branchOutcome}
           error={branchActions.flow.error}

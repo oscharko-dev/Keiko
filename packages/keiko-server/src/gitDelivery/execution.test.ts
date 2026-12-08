@@ -274,6 +274,7 @@ function expectCompletedMutationEvent(event: ServerLogEvent | undefined): void {
   expect(extra.preflightFindingCount).toBe(0);
   expect(extra.preflightBlockingCount).toBe(0);
   expect(extra.requiredApproverCount).toBe(0);
+  expect(extra.startPointKind).toBeUndefined();
   const persisted = expectActivityLogProof(
     "git.delivery.mutation.completed.emitted-line",
     formatActivityLogProofLine(event),
@@ -338,6 +339,37 @@ describe("executeGovernedMutation — real git through the default seams", () =>
     expectCompletedMutationEvent(activity.events[0]);
     expect(JSON.stringify(activity.events)).not.toContain("feature/x");
     expect(invalidatedSummaryDeps).toContain(deps);
+  });
+
+  it("creates a branch at a detached HEAD's commit and names the revision start in the log", async () => {
+    const activity = captureActivityLog();
+    git(["checkout", "-q", "--detach"]);
+    const commit = git(["rev-parse", "HEAD"]).trim();
+    const result = await executeGovernedMutation(
+      {
+        kind: "branch-create",
+        branchName: "feature/kept",
+        baseBranchName: "HEAD",
+        startPointRefHash: commit,
+        startPointKind: "revision",
+      },
+      { required: false },
+      workspaceInfo(root),
+      { evidenceStore: captureStore().store, redactor: buildRedactor({}) },
+      { ...REAL_SEAMS, activityLog: activity.sink },
+      "request-correlation-1",
+    );
+
+    expect(result.outcome.status).toBe("succeeded");
+    expect(git(["rev-parse", "feature/kept"]).trim()).toBe(commit);
+    const event = activity.events.find((entry) => entry.op === "git.delivery.mutation.completed");
+    expect(event?.extra).toMatchObject({ actionKind: "branch-create", startPointKind: "revision" });
+    const persisted = expectActivityLogProof(
+      "git.delivery.mutation.completed.emitted-line",
+      formatActivityLogProofLine(event as ServerLogEvent),
+    );
+    expect(persisted).toMatchObject({ startPointKind: "revision" });
+    expect(JSON.stringify(activity.events)).not.toContain(commit);
   });
 
   it("switches branch, stages a file, and commits — all through the kernel", async () => {

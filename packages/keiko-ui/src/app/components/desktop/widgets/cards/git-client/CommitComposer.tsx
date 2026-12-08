@@ -548,6 +548,27 @@ function GenerateCommitDraftAction({
   );
 }
 
+/**
+ * The commit policy fails closed on a target it cannot name, so a detached HEAD meets the same
+ * protected-branch block as a protected branch. The person reads what is actually true: no branch is
+ * checked out here, and a new branch keeps the commit.
+ */
+function branchBlockCopy(
+  branchName: string | undefined,
+  t: OptionalWidgetTranslate,
+): { readonly title: string; readonly detail: string } {
+  if (branchName === undefined || branchName === "") {
+    return {
+      title: t("commitComposer.preview.noBranchTitle"),
+      detail: t("commitComposer.preview.noBranchDetail"),
+    };
+  }
+  return {
+    title: t("commitComposer.preview.protectedBranchTitle"),
+    detail: t("commitComposer.preview.protectedBranchDetail", { branch: branchName }),
+  };
+}
+
 function PolicyBlockNotice({
   preview,
   branchName,
@@ -559,16 +580,13 @@ function PolicyBlockNotice({
 }): ReactNode {
   if (!isPolicyBlock(preview)) return null;
   if (preview.policyBlockReason === "protected-branch") {
+    const copy = branchBlockCopy(branchName, t);
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <StatusPill tone="warning">
-          <BranchIcon size={11} /> {t("commitComposer.preview.protectedBranchTitle")}
+          <BranchIcon size={11} /> {copy.title}
         </StatusPill>
-        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>
-          {t("commitComposer.preview.protectedBranchDetail", {
-            branch: branchName ?? t("commitComposer.preview.currentBranch"),
-          })}
-        </p>
+        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>{copy.detail}</p>
       </div>
     );
   }
@@ -591,6 +609,7 @@ function CommitGateNotice({
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
   if (!isProtectedBranchBlock(preview)) return null;
+  const copy = branchBlockCopy(branchName, t);
   return (
     <div
       id={id}
@@ -608,10 +627,7 @@ function CommitGateNotice({
         <BranchIcon size={14} />
       </span>
       <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)", margin: 0 }}>
-        <strong>{t("commitComposer.preview.protectedBranchTitle")}.</strong>{" "}
-        {t("commitComposer.preview.protectedBranchDetail", {
-          branch: branchName ?? t("commitComposer.preview.currentBranch"),
-        })}
+        <strong>{copy.title}.</strong> {copy.detail}
       </p>
     </div>
   );

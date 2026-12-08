@@ -767,6 +767,59 @@ describe("local mutation routes — real specs through the route group (direct h
     expect(adapter.calls()).toEqual(["createBranch"]);
   });
 
+  it("creates a branch at a detached HEAD's commit when the person starts it from the Git window", async () => {
+    const adapter = recordingAdapter();
+    const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+      ctxFor(CREATE, {
+        schemaVersion: "1",
+        projectId,
+        branchName: "keep-work",
+        baseBranchName: "HEAD",
+        startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
+        startPointKind: "revision",
+        userInitiated: true,
+      }),
+      deps(),
+    );
+    expect((res.body as { status: string }).status).toBe("succeeded");
+    expect(adapter.calls()).toEqual(["createBranch"]);
+  });
+
+  it("keeps a run's branch envelope closed to a revision start it did not accept", async () => {
+    const adapter = recordingAdapter();
+    const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+      ctxFor(CREATE, {
+        schemaVersion: "1",
+        projectId,
+        branchName: "feature/x",
+        baseBranchName: "HEAD",
+        startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
+        startPointKind: "revision",
+      }),
+      deps(),
+    );
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: { code: "GIT_DELIVERY_AUTHORITY_DENIED" } });
+    expect(adapter.calls()).toEqual([]);
+  });
+
+  it("refuses a start kind other than a revision before Git runs", async () => {
+    const adapter = recordingAdapter();
+    const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+      ctxFor(CREATE, {
+        schemaVersion: "1",
+        projectId,
+        branchName: "feature/new",
+        baseBranchName: "HEAD",
+        startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
+        startPointKind: "branch",
+      }),
+      deps({}, { ...LOCAL_BRANCH_AUTHORITY, headRef: "feature/new" }),
+    );
+    expect(res.status).toBe(400);
+    expect(adapter.calls()).toEqual([]);
+  });
+
   it("denies branch creation outside the accepted run head and allowed prefix", async () => {
     const adapter = recordingAdapter();
     const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
