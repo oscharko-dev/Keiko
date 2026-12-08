@@ -477,7 +477,8 @@ async function removePinScratch(directory: string, scope: SyncDestinationPinScop
 // remote or the model supplied.
 const PULL_STRATEGY_FLAGS = {
   "fast-forward": ["--ff-only", "--no-edit"],
-  merge: ["--no-rebase", "--no-edit"],
+  // `--ff` overrides a configured `pull.ff=only`, which older Git applies even to `--no-rebase`.
+  merge: ["--no-rebase", "--ff", "--no-edit"],
   rebase: ["--rebase", "--no-autostash"],
 } as const;
 

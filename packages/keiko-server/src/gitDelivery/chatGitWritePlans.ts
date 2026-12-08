@@ -91,6 +91,7 @@ import {
   type InitializationOutcome,
 } from "./repositoryInitializationRoutes.js";
 import { plannedUpstream, readPullUpstream, type ReviewedUpstream } from "./syncDestinationPin.js";
+import { fetchedPullRequestHead } from "./pullRequestFetchHead.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
   buildSyncPreview,
@@ -1305,6 +1306,7 @@ const PULL_REQUEST_CHECKOUT_TIMEOUT_MS = 30_000;
 function switchToFetchedBranch(
   context: ChatGitWriteContext,
   branch: string,
+  number: number,
 ): (approval: GitWriteApproval) => Promise<ChatGitWriteResult> {
   return async (approval) => {
     const root = context.workspace.root;
@@ -1321,12 +1323,9 @@ function switchToFetchedBranch(
         abortSignal: context.signal,
         expectedExitCodes,
       });
-    const fetched = await run(
-      ["rev-parse", "--verify", "--quiet", "--end-of-options", "FETCH_HEAD^{commit}"],
-      [1],
-    );
-    const sha = fetched.exitCode === 0 ? fetched.stdout.trim() : "";
-    if (!isGitObjectId(sha)) return { outcome: "failed", reason: "git-error" };
+    // The fetch's own record, so a fetch run by anything else meanwhile cannot supply the commit.
+    const sha = await fetchedPullRequestHead(root, (args) => run(args, []), number);
+    if (sha === undefined) return CHANGED_SINCE_REVIEW;
     const state = await planningSnapshot(context);
     if (isRefusal(state)) return { outcome: "blocked", reason: state.reason ?? "unavailable" };
     if (hasLocalChanges(state) || state.existingLocalBranchNames.includes(branch))
@@ -1413,7 +1412,7 @@ async function planPullRequestCheckout(context: ChatGitWriteContext, args: Args)
     destination: review.destination,
     upstream: undefined,
     fetchRefspec: `refs/pull/${String(number)}/head`,
-    afterFetch: switchToFetchedBranch(context, branch),
+    afterFetch: switchToFetchedBranch(context, branch, number),
   };
   return {
     bindings: [
