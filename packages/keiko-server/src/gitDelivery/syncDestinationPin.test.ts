@@ -214,10 +214,11 @@ describe("a fetch pinned to the reviewed address", () => {
       ]);
       // The pull joins the remote-tracking branch the fetch updated, never the remote again, and
       // never overwrites a file Git ignores.
-      expect(run.args.slice(-5)).toEqual([
+      expect(run.args.slice(-6)).toEqual([
         "merge",
         "--no-overwrite-ignore",
         "--ff-only",
+        "--no-stat",
         "--end-of-options",
         "refs/remotes/origin/main",
       ]);

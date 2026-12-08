@@ -185,6 +185,7 @@ const REASON_GROUPS = {
   "chat.git.reason.signIn": ["auth-failed", "not-authorized"],
   "chat.git.reason.githubConnection": ["github-connection-required"],
   "chat.git.reason.hostKey": ["untrusted-host-key"],
+  "chat.git.reason.certificate": ["certificate-not-trusted"],
   "chat.git.reason.repositoryNotFound": ["repository-not-found"],
   "chat.git.reason.remoteUnreachable": [
     "remote-unavailable",

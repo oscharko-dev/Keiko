@@ -18,14 +18,24 @@ import {
   gitFileOnlySyncRunner,
   gitWorktreeWriteRunner,
   type GitProcessOptions,
+  type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../../tests/support/property-testing.js";
+import {
   ignoredFileCheckUnavailable,
+  ignoredFileWouldBeWritten,
   integrateTracking,
+  meetIncoming,
   UNTRACKED_OVERWRITE_PHRASE,
   type PullIntegration,
 } from "./syncIntegration.js";
 import { BRANCH_UPSTREAM, pullInTwoSteps } from "./syncUnreviewedPull.js";
+import { createPullJoinWitness } from "./syncPullRecovery.js";
+import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
 // How a pull joins what its fetch brought in, on real Git and real temporary repositories: never
 // over a file Git ignores, never through a hook the incoming commits bring along.
@@ -75,13 +85,7 @@ interface Fixture {
 
 function fixture(files: Readonly<Record<string, string>> = { "README.md": "base\n" }): Fixture {
   const state = scratch();
-  const home = join(state, "home");
-  mkdirSync(join(home, "xdg"), { recursive: true });
-  writeFileSync(join(home, ".gitconfig"), "");
-  vi.stubEnv("HOME", home);
-  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
+  isolateGitConfiguration(join(state, "home"));
   const seed = join(state, "seed");
   git(state, "init", "--quiet", "--initial-branch=main", seed);
   for (const [file, content] of Object.entries(files)) write(seed, file, content);
@@ -119,9 +123,13 @@ async function integrate(
   cwd = root,
 ): ReturnType<typeof gitWorktreeWriteRunner> {
   git(root, "fetch", "--quiet", "origin");
-  return integrateTracking(gitWorktreeWriteRunner, integration, "refs/remotes/origin/main", {
-    ...options(cwd),
-  });
+  return integrateTracking(
+    gitWorktreeWriteRunner,
+    integration,
+    "refs/remotes/origin/main",
+    { ...options(cwd) },
+    { read: defaultGitProcessRunner },
+  );
 }
 
 describe("a pull no card reviewed", () => {
@@ -264,9 +272,118 @@ describe("the check for an ignored file in the way of a merge or rebase", () => 
         integration,
         "refs/remotes/origin/main",
         options(f.root),
+        { read: defaultGitProcessRunner },
       );
       expect(result.exitCode).not.toBe(0);
       expect(ignoredFileCheckUnavailable(result)).toBe(true);
+    },
+  );
+
+  it("refuses a rebase that replays a commit adding a file Git now ignores and no longer tracks", async () => {
+    const f = fixture({ ".gitignore": "local.env\n", "README.md": "base\n" });
+    commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+    publish(f.incoming);
+    commit(f.root, "local.env", "tracked for a moment\n", "Add local.env");
+    git(f.root, "rm", "--quiet", "--cached", "local.env");
+    git(f.root, "commit", "--quiet", "-m", "Stop tracking local.env");
+    write(f.root, "local.env", "the person's own settings\n");
+    const result = await integrate(f.root, "rebase");
+    expect(result.stderr.toLowerCase()).toContain(UNTRACKED_OVERWRITE_PHRASE);
+    expect(readFileSync(join(f.root, "local.env"), "utf8")).toBe("the person's own settings\n");
+    expect(existsSync(join(f.root, ".git", "rebase-merge"))).toBe(false);
+  });
+
+  it.each(["merge", "rebase"] as const)(
+    "refuses a %s whose incoming file differs from an ignored one only in case when Git ignores case",
+    async (integration) => {
+      const f = fixture({ ".gitignore": "*.cfg\n", "README.md": "base\n" });
+      commit(f.incoming, "local.cfg", "from the remote\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      git(f.root, "config", "core.ignorecase", "true");
+      write(f.root, "Local.cfg", "the person's own settings\n");
+      const result = await integrate(f.root, integration);
+      expect(result.stderr.toLowerCase()).toContain(UNTRACKED_OVERWRITE_PHRASE);
+      expect(readFileSync(join(f.root, "Local.cfg"), "utf8")).toBe("the person's own settings\n");
+    },
+  );
+
+  it.each(["merge", "rebase"] as const)(
+    "joins a %s whose incoming file sits in an ignored directory that does not hold that file",
+    async (integration) => {
+      const f = fixture({ ".gitignore": ".idea/\n", "README.md": "base\n" });
+      commit(f.incoming, ".idea/shared.xml", "from the remote\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      write(f.root, ".idea/workspace.xml", "the person's own settings\n");
+      const result = await integrate(f.root, integration);
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(join(f.root, ".idea", "workspace.xml"), "utf8")).toBe(
+        "the person's own settings\n",
+      );
+      expect(readFileSync(join(f.root, ".idea", "shared.xml"), "utf8")).toBe("from the remote\n");
+    },
+  );
+
+  it.each(["merge", "rebase"] as const)(
+    "refuses a %s whose incoming file is the very file an ignored directory holds",
+    async (integration) => {
+      const f = fixture({ ".gitignore": ".idea/\n", "README.md": "base\n" });
+      commit(f.incoming, ".idea/shared.xml", "from the remote\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      write(f.root, ".idea/shared.xml", "the person's own settings\n");
+      const result = await integrate(f.root, integration);
+      expect(result.stderr.toLowerCase()).toContain(UNTRACKED_OVERWRITE_PHRASE);
+      expect(readFileSync(join(f.root, ".idea", "shared.xml"), "utf8")).toBe(
+        "the person's own settings\n",
+      );
+    },
+  );
+
+  it("meets thousands of incoming paths with thousands of ignored entries in linear time", () => {
+    const scaling = measureScaling({
+      size: 1_500,
+      maximumSize: 24_000,
+      build: (size: number) => ({
+        incoming: Array.from(
+          { length: size },
+          (_unused, at) => `src/d${String(at % 97)}/f${String(at)}.ts`,
+        ),
+        listing: Array.from(
+          { length: size },
+          (_unused, at) => `cache/d${String(at % 89)}/g${String(at)}`,
+        )
+          .map((entry) => `${entry}\0`)
+          .join(""),
+      }),
+      run: (input) => meetIncoming(input.incoming, input.listing, false),
+    });
+    expect(scalingRatio(scaling)).toBeLessThanOrEqual(LINEAR_RATIO_MAX);
+  });
+
+  it.each(["merge", "rebase"] as const)(
+    "gives the %s join its own time, not what is left of the pull's fetch",
+    async (integration) => {
+      const f = fixture();
+      commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      git(f.root, "fetch", "--quiet", "origin");
+      const seen: number[] = [];
+      const recording: typeof gitWorktreeWriteRunner = (args, runOptions) => {
+        if (args.includes(integration)) seen.push(runOptions.timeoutMs);
+        return gitWorktreeWriteRunner(args, runOptions);
+      };
+      await integrateTracking(
+        recording,
+        integration,
+        "refs/remotes/origin/main",
+        { ...options(f.root), timeoutMs: 30_000 },
+        { read: defaultGitProcessRunner },
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toBeGreaterThan(30_000);
     },
   );
 
@@ -281,6 +398,74 @@ describe("the check for an ignored file in the way of a merge or rebase", () => 
       3,
     );
   });
+});
+
+// A pull request checkout switches to the fetched commit with `--no-overwrite-ignore`, and Git says the
+// same words for an ignored and an untracked file in the way; this check tells them apart.
+describe("the check whether a switch writes over an ignored file", () => {
+  it("is true for an ignored file the target adds, false for an untracked one", async () => {
+    const f = fixture({ ".gitignore": "secret.env\n", "README.md": "base\n" });
+    write(f.incoming, "secret.env", "tracked there\n");
+    write(f.incoming, "notes.txt", "incoming\n");
+    git(f.incoming, "add", "--force", "secret.env", "notes.txt");
+    git(f.incoming, "commit", "--quiet", "-m", "Adds both");
+    publish(f.incoming);
+    git(f.root, "fetch", "--quiet", "origin");
+    const target = "refs/remotes/origin/main";
+    write(f.root, "notes.txt", "mine\n");
+    expect(await ignoredFileWouldBeWritten(defaultGitProcessRunner, target, options(f.root))).toBe(
+      false,
+    );
+    write(f.root, "secret.env", "mine\n");
+    expect(await ignoredFileWouldBeWritten(defaultGitProcessRunner, target, options(f.root))).toBe(
+      true,
+    );
+  });
+});
+
+// The person may begin their own merge or rebase of the same branch after Keiko checked that none is
+// in progress and before Keiko's join runs. Git then refuses Keiko's join, and the witness must not
+// claim the person's operation as Keiko's, or a recovery would abort it.
+describe("a join Git refuses to start because the person began one first", () => {
+  it.each(["merge", "rebase"] as const)(
+    "leaves the person's %s to them and records no join of Keiko's",
+    async (integration) => {
+      const f = fixture({ "shared.txt": "base\n" });
+      commit(f.incoming, "shared.txt", "theirs\n", "Theirs");
+      publish(f.incoming);
+      commit(f.root, "shared.txt", "ours\n", "Ours");
+      git(f.root, "fetch", "--quiet", "origin");
+      const persons = (): void => {
+        try {
+          git(f.root, integration, "refs/remotes/origin/main");
+        } catch {
+          // The person's own join stops in the conflict, as it should.
+        }
+      };
+      let raced = false;
+      const racing: GitProcessRunner = (args, runOptions) => {
+        const join_ = args.includes("--no-overwrite-ignore") || args.includes("--fork-point");
+        if (join_ && !raced) {
+          raced = true;
+          persons();
+        }
+        return gitWorktreeWriteRunner(args, runOptions);
+      };
+      const witness = createPullJoinWitness();
+      const result = await integrateTracking(
+        racing,
+        integration,
+        "refs/remotes/origin/main",
+        options(f.root),
+        { read: defaultGitProcessRunner, witness },
+      );
+      expect(raced).toBe(true);
+      expect(result.exitCode).toBe(128);
+      expect(witness.started()).toBe(false);
+      const state = integration === "merge" ? "MERGE_HEAD" : "rebase-merge";
+      expect(existsSync(join(f.root, ".git", state))).toBe(true);
+    },
+  );
 });
 
 // A hook the incoming commits bring along (a tracked hooks directory the repository points to) never

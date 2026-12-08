@@ -3,7 +3,16 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  defaultGitNetworkProcessRunner,
+  defaultGitProcessRunner,
+  gitSubcommand,
+  gitWorktreeWriteRunner,
+  type GitProcessRunner,
+} from "@oscharko-dev/keiko-git";
+import { openNativeWriteGateEntries } from "../coding-runtime/nativeWriteGate.js";
 import { runSyncExecute } from "./syncExecution.js";
+import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
 // A merge or rebase pull that moved the branch is reported as it ended, never as a failure its
 // output only resembles (#4659 review). Real Git on real temporary repositories.
@@ -39,13 +48,7 @@ function repositories(): Repositories {
   cleanup.push(() => {
     rmSync(state, { recursive: true, force: true });
   });
-  const home = join(state, "home");
-  mkdirSync(join(home, "xdg"), { recursive: true });
-  writeFileSync(join(home, ".gitconfig"), "");
-  vi.stubEnv("HOME", home);
-  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
+  isolateGitConfiguration(join(state, "home"));
   const seed = join(state, "seed");
   git(state, "init", "--quiet", "--initial-branch=main", seed);
   write(seed, "README.md", "base\n");
@@ -150,5 +153,78 @@ describe("a merge or rebase pull that joined", () => {
     const result = await runSyncExecute("pull", f.root, undefined, pin(f, "merge"));
     expect(result.outcome).not.toBe("succeeded");
     expect(git(f.root, "rev-parse", "HEAD")).toBe(before);
+  });
+});
+
+// The undo of a strategy pull that stopped in the middle of a merge runs inside the hold the pull
+// took, so a runtime write never starts between the stop and the undo (#4659 review).
+describe("the undo of a stopped pull", () => {
+  it("runs inside the workspace write gate the pull holds", async () => {
+    const f = repositories();
+    write(f.incoming, "conflict.txt", "theirs\n");
+    git(f.incoming, "add", "--all");
+    git(f.incoming, "commit", "--quiet", "-m", "Incoming");
+    git(f.incoming, "push", "--quiet", "origin", "main");
+    write(f.root, "conflict.txt", "ours\n");
+    git(f.root, "add", "--all");
+    git(f.root, "commit", "--quiet", "-m", "Local");
+    const gateOpenDuring: Record<string, boolean> = {};
+    const runner: GitProcessRunner = (args, options) => {
+      const command = gitSubcommand(args) ?? "";
+      if (args.includes("--abort")) gateOpenDuring.abort = openNativeWriteGateEntries() > 0;
+      if (["merge", "rebase", "diff", "ls-files", "update-ref"].includes(command))
+        return gitWorktreeWriteRunner(args, options);
+      return ["fetch", "ls-remote"].includes(command)
+        ? defaultGitNetworkProcessRunner(args, options)
+        : defaultGitProcessRunner(args, options);
+    };
+    const result = await runSyncExecute("pull", f.root, undefined, { ...pin(f, "merge"), runner });
+    expect(result.conflict).toMatchObject({ restored: true, files: ["conflict.txt"] });
+    expect(gateOpenDuring).toEqual({ abort: true });
+  });
+});
+
+describe("a pull no card reviewed", () => {
+  it("is a success when the diffstat of a fast-forward would fill the output cap", async () => {
+    const f = repositories();
+    const files = Object.fromEntries(
+      Array.from({ length: 400 }, (_unused, at) => [
+        `generated/a-rather-long-directory-name/and-a-long-file-name-number-${String(at)}.txt`,
+        `${String(at)}\n`,
+      ]),
+    );
+    for (const [file, content] of Object.entries(files)) write(f.incoming, file, content);
+    git(f.incoming, "add", "--all");
+    git(f.incoming, "commit", "--quiet", "-m", "Incoming");
+    git(f.incoming, "push", "--quiet", "origin", "main");
+    const result = await runSyncExecute("pull", f.root, undefined, { maxBytes: 4096 });
+    expect(result.outcome).toBe("succeeded");
+    expect(git(f.root, "log", "--format=%s", "-1")).toBe("Incoming");
+  });
+
+  it("names an ordinary untracked file in the way as such, never as a file Git ignores", async () => {
+    const f = repositories();
+    write(f.incoming, "notes.txt", "from the remote\n");
+    git(f.incoming, "add", "--all");
+    git(f.incoming, "commit", "--quiet", "-m", "Incoming");
+    git(f.incoming, "push", "--quiet", "origin", "main");
+    // What a pull killed half-way leaves behind: a file of the incoming commit, untracked.
+    write(f.root, "notes.txt", "left by the killed pull\n");
+    const result = await runSyncExecute("pull", f.root, undefined, {});
+    expect(result.outcome).toBe("dirty-worktree");
+    expect(git(f.root, "log", "--format=%s", "-1")).toBe("Base");
+  });
+
+  it("refuses a remote that is not the branch's upstream, without fetching it or moving the branch", async () => {
+    const f = repositories();
+    const other = join(dirname(f.root), "other.git");
+    git(dirname(f.root), "clone", "--quiet", "--bare", f.remote, other);
+    git(f.root, "remote", "add", "other", other);
+    const before = git(f.root, "rev-parse", "HEAD");
+    const result = await runSyncExecute("pull", f.root, "other", {});
+    expect(result.outcome).not.toBe("up-to-date");
+    expect(result.outcome).not.toBe("succeeded");
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(before);
+    expect(git(f.root, "for-each-ref", "refs/remotes/other")).toBe("");
   });
 });

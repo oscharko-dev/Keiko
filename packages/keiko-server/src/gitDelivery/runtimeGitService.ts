@@ -265,6 +265,7 @@ const RUNTIME_GIT_OPERATION = defineActivityLogOperation({
         "auth-failed",
         "github-connection-required",
         "untrusted-host-key",
+        "certificate-not-trusted",
         "remote-unavailable",
         "timeout",
         "output-truncated",

@@ -25,7 +25,12 @@ import { UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
 export const PULL_REQUEST_SWITCH_TIMEOUT_MS = 30 * 60_000;
 
 type SwitchStatus = "succeeded" | "blocked" | "failed";
-type SwitchReason = "ignored-file-overwrite" | "timeout" | "git-refused" | "write-gate-timeout";
+type SwitchReason =
+  | "ignored-file-overwrite"
+  | "untracked-file-overwrite"
+  | "timeout"
+  | "git-refused"
+  | "write-gate-timeout";
 
 const SWITCH_SETTLED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -45,7 +50,13 @@ const SWITCH_SETTLED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["ignored-file-overwrite", "timeout", "git-refused", "write-gate-timeout"],
+      values: [
+        "ignored-file-overwrite",
+        "untracked-file-overwrite",
+        "timeout",
+        "git-refused",
+        "write-gate-timeout",
+      ],
     },
     exitCode: { type: "integer", dataClass: "count", required: false },
     durationMs: { type: "integer", dataClass: "duration", required: true },
@@ -60,6 +71,7 @@ const SWITCH_SETTLED = defineActivityLogOperation({
 
 const REASON_ERROR_KIND = {
   "ignored-file-overwrite": "conflict",
+  "untracked-file-overwrite": "conflict",
   timeout: "timeout",
   "git-refused": "unknown",
   "write-gate-timeout": "timeout",
@@ -95,12 +107,34 @@ function recordSwitch(
   );
 }
 
-/** What the switch's Git run says about how it ended. */
-function settled(result: GitProcessResult): {
+interface Settled {
   readonly status: SwitchStatus;
   readonly reason?: SwitchReason;
   readonly result: ChatGitWriteResult;
-} {
+}
+
+const IGNORED_IN_THE_WAY: Settled = {
+  status: "blocked",
+  reason: "ignored-file-overwrite",
+  result: { outcome: "blocked", reason: "ignored-file-overwrite" },
+};
+
+const UNTRACKED_IN_THE_WAY: Settled = {
+  status: "blocked",
+  reason: "untracked-file-overwrite",
+  result: { outcome: "blocked", reason: "dirty-worktree" },
+};
+
+/**
+ * With `--no-overwrite-ignore` Git says the same words for a file it does not track and for one it
+ * ignores; only Keiko's own check of the ignored files names the stop as one.
+ */
+async function overwriteStop(request: PullRequestSwitch): Promise<Settled> {
+  return (await request.ignoredInTheWay()) === true ? IGNORED_IN_THE_WAY : UNTRACKED_IN_THE_WAY;
+}
+
+/** What the switch's Git run says about how it ended. */
+async function settled(result: GitProcessResult, request: PullRequestSwitch): Promise<Settled> {
   if (result.exitCode === 0 && result.timedOut !== true)
     return { status: "succeeded", result: { outcome: "completed" } };
   if (result.timedOut === true)
@@ -111,11 +145,7 @@ function settled(result: GitProcessResult): {
       result: { outcome: "failed", reason: "checkout-timed-out" },
     };
   if (result.stderr.toLowerCase().includes(UNTRACKED_OVERWRITE_PHRASE))
-    return {
-      status: "blocked",
-      reason: "ignored-file-overwrite",
-      result: { outcome: "blocked", reason: "ignored-file-overwrite" },
-    };
+    return overwriteStop(request);
   return {
     status: "failed",
     reason: "git-refused",
@@ -131,6 +161,8 @@ export interface PullRequestSwitch {
   readonly correlationId: string | undefined;
   /** Runs Git with the arguments, as the person's own Git would, hooks off. */
   readonly run: (args: readonly string[]) => Promise<GitProcessResult>;
+  /** Whether the switch would write over an ignored file present now; undefined when unreadable. */
+  readonly ignoredInTheWay: () => Promise<boolean | undefined>;
 }
 
 /**
@@ -164,7 +196,7 @@ export async function switchToPullRequestBranch(
         },
       },
     );
-    const outcome = settled(ran);
+    const outcome = await settled(ran, request);
     recordSwitch(activityLog, correlationId, {
       status: outcome.status,
       ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),

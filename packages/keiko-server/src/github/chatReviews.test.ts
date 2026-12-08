@@ -38,6 +38,12 @@ it.each([
   "Wiederhole die fehlgeschlagenen Jobs im PR #12",
   "Führe die fehlgeschlagenen Jobs von PR #12 erneut aus.",
   "Kannst du die fehlgeschlagenen Jobs von PR #12 neu starten?",
+  "Starte die fehlgeschlagenen Jobs von PR #5 neu",
+  "Rerun the failed jobs of PR #5",
+  "Run the failed checks of PR #5 again",
+  "Wiederhole die fehlgeschlagenen Checks von PR #5",
+  "Starte mir bitte die fehlgeschlagenen Jobs von PR #5 neu",
+  "Rerun the failed jobs of PR #5 for us",
 ])("offers the write catalog for a re-run request in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(true);
 });
@@ -57,6 +63,14 @@ it.each([
   "Show the re-run history of PR #12",
   "Zeige die Wiederholungen der Jobs von PR #12",
   "Explain the example ‘Re-run the failed jobs on PR #12’.",
+  "Starte keine Jobs von PR #5 neu",
+  "Rerun no jobs on PR #5",
+  "Starten die Jobs von PR #5 automatisch neu?",
+  "Run me through PR #5 again",
+  "Run me through the failed jobs of PR #5 again",
+  "Walk us through the failed checks of PR #5 again",
+  "Retry reading PR #5",
+  "Wiederhole die Zusammenfassung von PR #5",
 ])("keeps a negated, conditional or question re-run out of the write catalog in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(false);
 });

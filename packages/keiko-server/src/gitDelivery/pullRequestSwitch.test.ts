@@ -40,6 +40,7 @@ function git(partial: Partial<GitProcessResult>): GitProcessResult {
 
 function request(
   run: (args: readonly string[]) => Promise<GitProcessResult>,
+  ignoredInTheWay: () => Promise<boolean | undefined> = () => Promise.resolve(true),
 ): Parameters<typeof switchToPullRequestBranch>[0] {
   return {
     root: "/work/repository",
@@ -48,8 +49,14 @@ function request(
     activityLog: sink,
     correlationId: "corr-switch",
     run,
+    ignoredInTheWay,
   };
 }
+
+const OVERWRITE_STOP = git({
+  exitCode: 128,
+  stderr: "error: The following untracked working tree files would be overwritten by checkout",
+});
 
 function settledLine(): Record<string, unknown> | undefined {
   const event = sink.events
@@ -101,6 +108,26 @@ describe("the pull request switch", () => {
     expect(result).toEqual({ outcome: "blocked", reason: "ignored-file-overwrite" });
     expect(settledLine()).toMatchObject({ status: "blocked", reason: "ignored-file-overwrite" });
   });
+
+  it.each([
+    ["an ordinary untracked file", false],
+    ["an unreadable check", undefined],
+  ] as const)(
+    "reports Git's overwrite stop as an untracked file in the way, never an ignored one, for %s",
+    async (_case, ignored) => {
+      const result = await switchToPullRequestBranch(
+        request(
+          () => Promise.resolve(OVERWRITE_STOP),
+          () => Promise.resolve(ignored),
+        ),
+      );
+      expect(result).toEqual({ outcome: "blocked", reason: "dirty-worktree" });
+      expect(settledLine()).toMatchObject({
+        status: "blocked",
+        reason: "untracked-file-overwrite",
+      });
+    },
+  );
 
   it("keeps every other refusal of Git a precondition failure", async () => {
     const result = await switchToPullRequestBranch(

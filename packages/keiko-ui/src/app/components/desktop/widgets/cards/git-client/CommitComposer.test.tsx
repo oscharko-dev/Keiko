@@ -940,6 +940,25 @@ describe("CommitComposer — commit action", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it("describes the disabled Commit button by the operation in progress, not by a commit", async () => {
+    const user = userEvent.setup();
+    renderComposer({
+      branchName: "feature/x",
+      operationInProgress: "merge",
+      preview: makePreview(),
+      previewDraft: "feat: x",
+    });
+
+    await user.type(screen.getByLabelText("Summary"), "feat: x");
+
+    const commit = screen.getByRole("button", { name: /^Commit/ });
+    const hint = commit.getAttribute("aria-describedby");
+    expect(hint).not.toBeNull();
+    const described = document.getElementById(hint ?? "")?.textContent ?? "";
+    expect(described).toMatch(/Keiko does not commit/u);
+    expect(described).not.toMatch(/Commits the staged changes/u);
+  });
+
   it("hides the redundant remote-protection finding on a protected current branch", async () => {
     const user = userEvent.setup();
     renderComposer({

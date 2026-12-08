@@ -29,8 +29,8 @@ interface Script {
 
 const TIP = "c".repeat(40);
 const TRACKING = "refs/remotes/origin/main";
-const MERGE = { strategy: "merge", tracking: TRACKING } as const;
-const REBASE = { strategy: "rebase", tracking: TRACKING } as const;
+const MERGE = { strategy: "merge", tracking: TRACKING, joinStarted: true } as const;
+const REBASE = { strategy: "rebase", tracking: TRACKING, joinStarted: true } as const;
 
 function ports(script: Script): { readonly ports: PullRecoveryPorts; readonly ran: string[][] } {
   const ran: string[][] = [];
@@ -109,10 +109,18 @@ describe("recoverStoppedPull", () => {
     });
   });
 
+  it("never aborts an operation when the pull's own join never started", async () => {
+    // The fetch failed first: a merge of the tracking tip is the person's, however alike it looks.
+    const { ports: p, ran } = ports({ states: ["merge"] });
+    const recovery = await recoverStoppedPull(p, BEFORE, { ...MERGE, joinStarted: false });
+    expect(recovery).toMatchObject({ foreign: true, restored: false });
+    expect(ran.map((args) => args[0])).not.toContain("merge");
+  });
+
   it("never aborts when the pull's branch is unknown", async () => {
     const { ports: p } = ports({ states: ["merge"] });
     await expect(
-      recoverStoppedPull(p, BEFORE, { strategy: "merge", tracking: undefined }),
+      recoverStoppedPull(p, BEFORE, { ...MERGE, tracking: undefined }),
     ).resolves.toMatchObject({ foreign: true });
   });
 

@@ -24,6 +24,7 @@ import {
   type ChatGitWritePlan,
   type ChatGitWriteResult,
 } from "./chatGitWritePlans.js";
+import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
 // What a Chat Git write does to the person's checkout: a pull request switch and the undo of a pull
 // that stopped run with hooks off and with the person's own Git configuration, never overwrite a
@@ -31,22 +32,6 @@ import {
 // branch the person said (#4659 review). Every test runs real Git on real temporary repositories.
 
 const cleanup: (() => Promise<void> | void)[] = [];
-
-const FIXTURE_GIT_CONFIG =
-  "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n";
-
-/**
- * Git runs with a configuration of this test's own, never the developer's: a real `~/.gitconfig`
- * with commit signing would call their signer with their key (#4659 review).
- */
-function isolateGitConfiguration(home: string, extra = ""): void {
-  mkdirSync(join(home, "xdg"), { recursive: true });
-  writeFileSync(join(home, ".gitconfig"), FIXTURE_GIT_CONFIG + extra);
-  vi.stubEnv("HOME", home);
-  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-}
 
 beforeEach(() => {
   isolateGitConfiguration(scratch("keiko-worktree-git-home-"));
@@ -371,6 +356,56 @@ describe("a pull that stops while the person has a merge of their own going", ()
   });
 });
 
+describe("a failed fetch while the person joins the branch they already fetched", () => {
+  /** The remote's upload-pack, wrapped: the person joins `origin/main` by hand, then the fetch fails. */
+  function personJoinsThenFetchFails(fixture: Repositories, command: "merge" | "rebase"): void {
+    write(
+      fixture.state,
+      "failing-upload-pack.sh",
+      [
+        "#!/bin/sh",
+        `cd '${fixture.root}' || exit 1`,
+        "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX",
+        `git -c user.name=Person -c user.email=person@example.invalid ${command} origin/main >/dev/null 2>&1`,
+        "printf 'resolved by the person\\n' > shared.txt",
+        "git add shared.txt",
+        "exit 1",
+        "",
+      ].join("\n"),
+      0o755,
+    );
+    git(
+      fixture.root,
+      "config",
+      "remote.origin.uploadpack",
+      join(fixture.state, "failing-upload-pack.sh"),
+    );
+  }
+
+  it.each(["merge", "rebase"] as const)(
+    "keeps the person's own %s of the tracking branch and their hand resolution",
+    async (command) => {
+      const fixture = repositories({ "README.md": "base\n", "shared.txt": "base\n" });
+      personalConfig(fixture.state, "");
+      const incoming = incomingClone(fixture);
+      commitFile(incoming, "shared.txt", "theirs\n", "Incoming");
+      git(incoming, "push", "--quiet", "origin", "main");
+      commitFile(fixture.root, "shared.txt", "ours\n", "Local");
+      // origin/main is already ahead when the person starts their own join during Keiko's fetch.
+      git(fixture.root, "fetch", "--quiet", "origin");
+      personJoinsThenFetchFails(fixture, command);
+      const result = await chat(fixture, "git.pull", { strategy: command });
+      expect(result).toMatchObject({ outcome: "blocked", reason: "operation-in-progress" });
+      const state = command === "merge" ? "MERGE_HEAD" : "rebase-merge";
+      expect(existsSync(join(fixture.root, ".git", state))).toBe(true);
+      expect(readFileSync(join(fixture.root, "shared.txt"), "utf8")).toBe(
+        "resolved by the person\n",
+      );
+      expect(git(fixture.root, "diff", "--cached", "--name-only")).toBe("shared.txt");
+    },
+  );
+});
+
 describe("a pull whose upstream branch the remote deleted", () => {
   it("stops with its own reason and leaves the branch where it was", async () => {
     const fixture = repositories();
@@ -458,5 +493,34 @@ describe("a start point", () => {
       startPoint: "release",
     });
     expect(planned.preview.revision).toBe(branchHead);
+  });
+
+  it("starts at a commit named by a short id", async () => {
+    const fixture = repositories();
+    personalConfig(fixture.state, "");
+    const commit = commitFile(fixture.root, "next.txt", "next\n", "Next");
+    git(fixture.root, "switch", "--quiet", "--detach", "HEAD~1");
+    const planned = await plan(fixture, "git.branch-create", {
+      branch: "feature/from-short-id",
+      startPoint: commit.slice(0, 9),
+    });
+    expect(planned.preview.revision).toBe(commit);
+  });
+
+  it("starts at the commit a tag names, annotated or not", async () => {
+    const fixture = repositories();
+    personalConfig(fixture.state, "");
+    const first = git(fixture.root, "rev-parse", "HEAD");
+    git(fixture.root, "tag", "v1");
+    commitFile(fixture.root, "next.txt", "next\n", "Next");
+    git(fixture.root, "tag", "--annotate", "--message", "Second", "v2", "HEAD");
+    const second = git(fixture.root, "rev-parse", "HEAD");
+    const light = await plan(fixture, "git.branch-create", { branch: "from-v1", startPoint: "v1" });
+    const annotated = await plan(fixture, "git.branch-create", {
+      branch: "from-v2",
+      startPoint: "v2",
+    });
+    expect(light.preview.revision).toBe(first);
+    expect(annotated.preview.revision).toBe(second);
   });
 });

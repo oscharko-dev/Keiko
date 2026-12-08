@@ -7,6 +7,7 @@ import {
   GIT_BASE_ARGS,
   gitSubcommand,
   type GitProcessOptions,
+  type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { readGitHubFetchRefspecs } from "./githubFetchRefspecs.js";
@@ -54,15 +55,30 @@ async function readNamedUpstream(
   args: readonly string[],
   branch: string,
   options: GitProcessOptions,
-): Promise<{ remote: string; ref: string; tracking: string } | undefined> {
+): Promise<{ remote: string; ref: string; tracking: string } | typeof OTHER_REMOTE | undefined> {
   const upstream = await readPullUpstream(read, "", branch, readOptions(options));
   const { remote, ref } = upstream ?? {};
   const tracking = trackingRef(upstream?.name);
   if (remote === undefined || remote === "." || ref === undefined || tracking === undefined)
     return undefined;
   const named = args.slice(args.indexOf("pull") + 1).filter((arg) => !arg.startsWith("-"));
-  return named.length > 0 && named[0] !== remote ? undefined : { remote, ref, tracking };
+  return named.length > 0 && named[0] !== remote ? OTHER_REMOTE : { remote, ref, tracking };
 }
+
+/** The pull names a remote that is not the one the branch tracks. */
+const OTHER_REMOTE = "other-remote";
+
+/**
+ * Stops a pull that names another remote than the branch's upstream before it fetches anything:
+ * joining the upstream would then fast-forward a branch Keiko never refreshed and report it current.
+ */
+const OTHER_REMOTE_REFUSAL: GitProcessResult = {
+  exitCode: 1,
+  signal: null,
+  stdout: "",
+  stderr: "error: the remote named is not the upstream remote of this branch; nothing was fetched",
+  truncated: false,
+};
 
 /**
  * The fetch a plain pull would make for the checkout's branch, with the upstream branch named, or
@@ -72,11 +88,11 @@ async function pullFetch(
   read: GitProcessRunner,
   args: readonly string[],
   options: GitProcessOptions,
-): Promise<PullFetch | undefined> {
+): Promise<PullFetch | typeof OTHER_REMOTE | undefined> {
   const branch = await currentBranch(read, options);
   if (branch === undefined) return undefined;
   const upstream = await readNamedUpstream(read, args, branch, options);
-  if (upstream === undefined) return undefined;
+  if (upstream === undefined || upstream === OTHER_REMOTE) return upstream;
   const { remote, ref, tracking } = upstream;
   const plan = await readGitHubFetchRefspecs(read, remote, args, readOptions(options));
   if (plan === undefined) return undefined;
@@ -110,6 +126,7 @@ export function pullInTwoSteps(
     const index = args.indexOf("pull");
     if (gitSubcommand(args) !== "pull" || index < 0) return network(args, options);
     const named = await pullFetch(read, args, options);
+    if (named === OTHER_REMOTE) return OTHER_REMOTE_REFUSAL;
     const fetchArgs =
       named === undefined
         ? plainFetch(args, index)
@@ -117,10 +134,12 @@ export function pullInTwoSteps(
     const fetched = await network(fetchArgs, options);
     if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
     // The join reaches no remote: nothing of the fetch's credential handling travels with it.
-    return integrateTracking(worktree, "fast-forward", named?.tracking ?? BRANCH_UPSTREAM, {
-      ...options,
-      githubCredentialWebUrls: undefined,
-      withoutCredentialHelpers: undefined,
-    });
+    return integrateTracking(
+      worktree,
+      "fast-forward",
+      named?.tracking ?? BRANCH_UPSTREAM,
+      { ...options, githubCredentialWebUrls: undefined, withoutCredentialHelpers: undefined },
+      { read },
+    );
   };
 }

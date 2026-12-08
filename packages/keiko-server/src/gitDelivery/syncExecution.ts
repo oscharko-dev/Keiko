@@ -67,10 +67,12 @@ import { isDenied } from "@oscharko-dev/keiko-workspace";
 import {
   readHeadCommit,
   recoverStoppedPull,
+  createPullJoinWitness,
+  type PullJoinWitness,
   type PullConflictRecovery,
   type PullRecoveryPorts,
 } from "./syncPullRecovery.js";
-import { trackingRef, UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
+import { IGNORED_FILE_IN_THE_WAY, trackingRef } from "./syncIntegration.js";
 import { pullInTwoSteps } from "./syncUnreviewedPull.js";
 import {
   pinSyncDestination,
@@ -148,6 +150,7 @@ function syncPin(
   readRunner: GitProcessRunner,
   observe: (runner: GitProcessRunner) => GitProcessRunner,
   sink: ServerLogSink,
+  joinWitness: PullJoinWitness | undefined,
 ): PinnedSyncDestination | undefined {
   if (seams.destinationPin === undefined) return undefined;
   return pinSyncDestination(seams.destinationPin, {
@@ -155,6 +158,7 @@ function syncPin(
       seams.runner === undefined ? observe(createGitProcessRunner(networkGitEnv)) : readRunner,
     activityLog: sink,
     correlationId: seams.correlationId,
+    joinWitness,
   });
 }
 
@@ -165,6 +169,7 @@ function normalizeSeams(
   seams: GitDeliverySyncSeams,
   beforeNetworkDispatch?: () => boolean,
   preview?: GitSyncPreview,
+  joinWitness?: PullJoinWitness,
 ): NormalizedSyncSeams {
   // Both runners are observed here, at the one place they are resolved, so every git run this
   // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
@@ -174,7 +179,7 @@ function normalizeSeams(
   const observe = (runner: GitProcessRunner): GitProcessRunner =>
     observedGitRunner(runner, sink, seams.correlationId);
   const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
-  const pin = syncPin(seams, readRunner, observe, sink);
+  const pin = syncPin(seams, readRunner, observe, sink, joinWitness);
   // A pull with a card runs through the pin; any other pull fetches and then fast-forwards, so a
   // file Git ignores is never replaced (`git pull` itself has no flag that keeps it).
   const joinRunner = seams.runner === undefined ? observe(gitWorktreeWriteRunner) : readRunner;
@@ -453,6 +458,7 @@ const SYNC_OUTCOME_FOR_REMOTE_FAILURE: Readonly<
   timeout: "timeout",
   "unsafe-repository": "unsafe-repository",
   "untrusted-host-key": "untrusted-host-key",
+  "certificate-not-trusted": "certificate-not-trusted",
   "auth-failed": "auth-failed",
   // Sync has no separate authorization member; an authorization denial is still a credential problem
   // the user must fix, and this preserves the pre-existing mapping for "permission denied".
@@ -485,8 +491,10 @@ function classifyPullStderr(stderr: string): GitSyncOutcome | undefined {
   if (text.includes("not possible to fast-forward")) return "not-fast-forward";
   // The pull names its upstream branch, and the remote no longer has it (merged, then deleted).
   if (text.includes("couldn't find remote ref")) return "upstream-branch-missing";
-  // Before the general case: a file Git does not track, or ignores, is in the way.
-  if (text.includes(UNTRACKED_OVERWRITE_PHRASE)) return "ignored-file-overwrite";
+  // Only Keiko's own read of the ignored files says an ignored one is in the way; a file Git does
+  // not track at all (what a pull killed half-way leaves behind) is Git's own stop and falls to
+  // the general case below.
+  if (text.includes(IGNORED_FILE_IN_THE_WAY)) return "ignored-file-overwrite";
   if (text.includes("local changes") || text.includes("would be overwritten")) {
     return "dirty-worktree";
   }
@@ -709,6 +717,7 @@ async function pullRecovery(
   repoRoot: string,
   seams: NormalizedSyncSeams,
   requested: GitDeliverySyncSeams,
+  witness: PullJoinWitness,
 ): Promise<PullWatch | undefined> {
   const pin = requested.destinationPin;
   if (operation !== "pull" || pin?.pullStrategy === undefined) return undefined;
@@ -716,10 +725,17 @@ async function pullRecovery(
   // An operation already in progress is the person's: the recovery never aborts it.
   if ((await ports.operationInProgress()) !== undefined) return undefined;
   const headBefore = await readHeadCommit(ports.run);
-  const pull = { strategy: pin.pullStrategy, tracking: trackingRef(pin.upstream?.name) };
+  const tracking = trackingRef(pin.upstream?.name);
+  const strategy = pin.pullStrategy;
   return {
-    recover: () => recoverStoppedPull(ports, headBefore, pull),
-    joined: () => pullJoined(ports, headBefore, pull.tracking),
+    // Only a join that started in this run, with nothing in progress before it, is ever undone.
+    recover: () =>
+      recoverStoppedPull(ports, headBefore, {
+        strategy,
+        tracking,
+        joinStarted: witness.started(),
+      }),
+    joined: () => pullJoined(ports, headBefore, tracking),
   };
 }
 
@@ -800,8 +816,9 @@ export async function runSyncExecute(
     authority.denied ||= seams.beforeRemoteDispatch?.() === false;
     return !authority.denied;
   };
-  const normalized = normalizeSeams(seams, checkAuthority, preview);
-  const watch = await pullRecovery(operation, repoRoot, normalized, seams);
+  const witness = createPullJoinWitness();
+  const normalized = normalizeSeams(seams, checkAuthority, preview, witness);
+  const watch = await pullRecovery(operation, repoRoot, normalized, seams, witness);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below
   // stays on the hardened local read runner.
   const ran = await runSyncNetworkGit(

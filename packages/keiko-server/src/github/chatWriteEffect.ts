@@ -289,7 +289,28 @@ function exactReleaseDraft(command: string, fields: CatalogJsonObject): boolean 
   return RELEASE_WORDS.some((w) => follows(command, w.prefix, releaseForms(w, tag, title, body)));
 }
 
+/** A re-run names the workflow run and the pull request in the person's own sentence. */
+function exactRerun(command: string, fields: CatalogJsonObject): boolean {
+  const { number, runId } = fields;
+  if (typeof number !== "number" || typeof runId !== "number") return false;
+  if (!isDeepStrictEqual(fields, { number, runId })) return false;
+  const run = String(runId);
+  const text = command.toLowerCase();
+  return numberTargets(number)
+    .slice(1)
+    .some((target) => {
+      const pull = target.toLowerCase();
+      return [
+        `run the failed jobs of workflow run ${run} of ${pull} again`,
+        `rerun the failed jobs of workflow run ${run} of ${pull}`,
+        `re-run the failed jobs of workflow run ${run} of ${pull}`,
+        `starte die fehlgeschlagenen jobs von workflow-lauf ${run} von ${pull} neu`,
+      ].includes(text);
+    });
+}
+
 function proseEffect(command: string, operation: Operation, fields: CatalogJsonObject): boolean {
+  if (operation === "github.rerun-failed-jobs") return exactRerun(command, fields);
   if (operation === "github.create-release") return exactReleaseDraft(command, fields);
   if (operation === "github.create-issue") return exactIssueCreation(command, fields);
   if (operation === "github.create-pull-request") return exactPullCreation(command, fields);

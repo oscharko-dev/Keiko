@@ -28,6 +28,12 @@ export interface PullConflictRecovery {
 /** What the pull that stopped was asked to create: the strategy and the branch it fetched. */
 export interface StoppedPullKind {
   readonly strategy: "merge" | "rebase";
+  /**
+   * Whether Keiko's own join (the `git merge` or `git rebase` after the fetch) actually started: it
+   * found no operation in progress immediately before it ran. A pull whose fetch failed never
+   * started one, so whatever operation is there is the person's.
+   */
+  readonly joinStarted: boolean;
   /** The remote-tracking ref the pull joined, whose tip its merge or rebase names. */
   readonly tracking: string | undefined;
 }
@@ -44,6 +50,40 @@ export interface PullRecoveryPorts {
   readonly operationTarget: (kind: GitOperationInProgressKind) => Promise<string | undefined>;
   /** Whether a path is one Keiko may show a person. */
   readonly nameable: (path: string) => boolean;
+}
+
+/**
+ * What one pull's join reports about itself, written by the join inside the pinned run and read by
+ * the recovery after the run ends.
+ */
+export interface PullJoinWitness {
+  /**
+   * Asked immediately before the join runs: whether it may start. False when an operation is
+   * already in progress (the person's own); the join then does not run and is not recorded.
+   */
+  readonly beforeJoin: (operationInProgress: () => Promise<boolean>) => Promise<boolean>;
+  /**
+   * Told after the join ran: Git refused to start it (exit 128, for example because the person
+   * began a merge or rebase after the check), so no operation in progress is the join's.
+   */
+  readonly refusedToStart: () => void;
+  /** Whether a join was started by this pull. */
+  readonly started: () => boolean;
+}
+
+export function createPullJoinWitness(): PullJoinWitness {
+  let started = false;
+  return {
+    beforeJoin: async (operationInProgress): Promise<boolean> => {
+      if (await operationInProgress()) return false;
+      started = true;
+      return true;
+    },
+    refusedToStart: (): void => {
+      started = false;
+    },
+    started: () => started,
+  };
 }
 
 /** The commit HEAD names now, or undefined on an unborn branch or an unreadable answer. */
@@ -107,7 +147,8 @@ export async function recoverStoppedPull(
 ): Promise<PullConflictRecovery | undefined> {
   const kind = await ports.operationInProgress();
   if (kind === undefined) return undefined;
-  if (!(await startedByThisPull(ports, kind, pull)))
+  // A join that never started (the fetch failed first) left nothing of Keiko's to undo.
+  if (!pull.joinStarted || !(await startedByThisPull(ports, kind, pull)))
     return { files: [], fileCount: 0, restored: false, foreign: true };
   const conflicts = await conflictedFiles(ports);
   const aborted = await (ports.abort ?? ports.run)(ABORT_ARGS[kind]);

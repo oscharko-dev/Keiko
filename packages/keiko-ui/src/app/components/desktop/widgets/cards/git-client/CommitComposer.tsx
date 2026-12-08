@@ -156,6 +156,8 @@ function commitHint(
   preview: CommitComposerPreviewState,
 ): string {
   const { t } = input;
+  if (input.operationInProgress !== undefined)
+    return t(`gitClientWindow.ui.operation.${input.operationInProgress}`);
   if (input.hasConflicts) return t("gitClientWindow.ui.resolveConflicts");
   if (input.stagingBusy) return t("commitComposer.hint.waitStaging");
   if (!hasRepository) return t("commitComposer.hint.selectRepository");
@@ -668,6 +670,7 @@ interface CommitComposerStateInput {
   readonly branchName: string | undefined;
   readonly stagedFileCount: number;
   readonly hasConflicts?: boolean;
+  readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly busy: boolean;
   readonly stagingBusy: boolean;
   readonly preview: GitDeliveryCommitPreviewResponse | null;
@@ -1464,6 +1467,7 @@ function useCommitComposerController(
     branchName: props.branchName,
     stagedFileCount: props.stagedFileCount,
     hasConflicts: props.hasConflicts ?? false,
+    operationInProgress: props.operationInProgress,
     busy: props.busy,
     stagingBusy: props.stagingBusy === true,
     preview: props.preview,

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
-import { explicitPull, foreignPullLink } from "./chatTurn.js";
+import {
+  explicitPull,
+  foreignLinkBesideOwnGuidance,
+  foreignPullLink,
+  foreignPullLinkBesideOwn,
+} from "./chatTurn.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 
 const endpoints = githubConnectionEndpoints("https://github.com");
@@ -183,6 +188,29 @@ describe("a pull request link that belongs to another GitHub than the Pod's", ()
     const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7";
     expect(foreignPullLink(`${own} and ${foreign}`, pod)).toBeUndefined();
     expect(foreignPullLink(`${foreign} and ${own}`, pod)).toBeUndefined();
+  });
+
+  it("still names the foreign link beside the Pod's own one so it is explained as not covered", () => {
+    const own = "https://github.com/upstream-organization/primary/pull/7";
+    const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7";
+    const expected = { podHost: "github.com", linkHost: "octo.ghe.com" };
+    expect(foreignPullLinkBesideOwn(`${own} and ${foreign}`, pod)).toEqual(expected);
+    expect(foreignPullLinkBesideOwn(`${foreign} and ${own}`, pod)).toEqual(expected);
+    expect(foreignPullLinkBesideOwn(`Only ${foreign}`, pod)).toBeUndefined();
+    expect(foreignPullLinkBesideOwn(`Only ${own}`, pod)).toBeUndefined();
+  });
+
+  it("tells the model the foreign link is not covered, only when the Pod's own link is beside it", () => {
+    const own = "https://github.com/upstream-organization/primary/pull/7";
+    const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7";
+    const context = { pod } as unknown as Parameters<typeof foreignLinkBesideOwnGuidance>[0];
+    const said = (content: string): string | undefined =>
+      foreignLinkBesideOwnGuidance(context, { content } as Parameters<
+        typeof foreignLinkBesideOwnGuidance
+      >[1]);
+    expect(said(`${own} and ${foreign}`)).toMatch(/octo\.ghe\.com.*not covered/u);
+    expect(said(`Only ${foreign}`)).toBeUndefined();
+    expect(said(`Only ${own}`)).toBeUndefined();
   });
 
   it.each(["https://www.github.com", "https://redirect.github.com"])(

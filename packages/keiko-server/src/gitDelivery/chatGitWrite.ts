@@ -56,6 +56,12 @@ export interface ChatGitWriteSession {
   readonly chatId: string;
   readonly authority: EditorAgentGovernedAuthorityReference;
   readonly wait: WaitForChatGitApproval;
+  /**
+   * The folders whose plain pull Git refused as not-fast-forward in this turn. Fetching or pulling
+   * again does not change a diverged branch, so a repeat gets that answer without another card
+   * (#4615); a pull with a strategy, or any other completed write, ends it.
+   */
+  readonly divergedRoots?: Set<string> | undefined;
 }
 
 const LOG = defineActivityLogOperation({
@@ -138,6 +144,7 @@ const LOG = defineActivityLogOperation({
         "permission-denied",
         "protected-ref",
         "untrusted-host-key",
+        "certificate-not-trusted",
         "remote-unavailable",
         "repository-not-found",
         "timeout",
@@ -289,6 +296,7 @@ const REASON_ERROR_KIND: Partial<Readonly<Record<Reason, ActivityLogErrorKind>>>
   "destination-not-allowed": "unsafe-target",
   "unsafe-repository": "unsafe-target",
   "untrusted-host-key": "unsafe-target",
+  "certificate-not-trusted": "unsafe-target",
 };
 
 type KernelReason = (typeof LOG.fields.kernelReason.values)[number];
@@ -477,6 +485,34 @@ function finished(
   });
 }
 
+function plainSync(operation: ChatGitWriteOperation, args: CatalogJsonObject): boolean {
+  return operation === "git.fetch" || (operation === "git.pull" && args.strategy === undefined);
+}
+
+function repeatsDivergedPull(
+  session: ChatGitWriteSession,
+  root: string,
+  operation: ChatGitWriteOperation,
+  args: CatalogJsonObject,
+): boolean {
+  return plainSync(operation, args) && session.divergedRoots?.has(root) === true;
+}
+
+function noteDivergence(
+  session: ChatGitWriteSession,
+  root: string,
+  write: { readonly operation: ChatGitWriteOperation; readonly args: CatalogJsonObject },
+  outcome: ChatGitWriteResult,
+): void {
+  const diverged = session.divergedRoots;
+  if (diverged === undefined) return;
+  if (write.operation === "git.pull" && plainSync(write.operation, write.args)) {
+    if (outcome.reason === "not-fast-forward") diverged.add(root);
+  } else if (outcome.outcome === "completed" && write.operation !== "git.fetch") {
+    diverged.delete(root);
+  }
+}
+
 /** Whether the approved change has started: from then on, Git may have changed the repository. */
 interface WriteProgress {
   started: boolean;
@@ -493,6 +529,9 @@ async function applyWrite(
     return result(attempt, "refused", { reason: "session-unavailable" });
   const bound = await writeContext(attempt, session);
   if (typeof bound === "string") return result(attempt, "refused", { reason: bound });
+  const root = context.connectedFolder?.scope.workspace.selectedRoot ?? "";
+  if (repeatsDivergedPull(session, root, operation, args))
+    return result(attempt, "blocked", { reason: "not-fast-forward" });
   const planned = await planChatGitWrite(bound.plan, operation, args);
   if (isChatGitWriteRefusal(planned))
     return planned.refused === "invalid"
@@ -517,7 +556,9 @@ async function applyWrite(
   if (!decision.current())
     return result(attempt, "approval-refused", { pathCount, reason: "authority-denied" });
   progress.started = true;
-  return finished(attempt, await planned.run(decision), planned.preview);
+  const outcome = await planned.run(decision);
+  noteDivergence(session, root, { operation, args }, outcome);
+  return finished(attempt, outcome, planned.preview);
 }
 
 async function execute(

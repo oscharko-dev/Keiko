@@ -95,6 +95,7 @@ import {
 } from "./pullRequestFetchHead.js";
 import { PULL_REQUEST_SWITCH_TIMEOUT_MS, switchToPullRequestBranch } from "./pullRequestSwitch.js";
 import { stoppedPullReport } from "./syncPullRecovery.js";
+import { ignoredFileWouldBeWritten } from "./syncIntegration.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
   buildSyncPreview,
@@ -538,11 +539,13 @@ async function resolveCommit(
   return isGitObjectId(sha) ? sha : undefined;
 }
 
+const ABBREVIATED_OBJECT_ID = /^[0-9a-f]{4,64}$/iu;
+
 /**
  * The commit a start point names, or undefined when it names none. The name was admitted as a safe
  * branch, remote-tracking branch or commit name and is read as the branch it says first, then as a
- * remote-tracking branch, then as an object id, so a tag of the same name never stands in for the
- * branch the person named.
+ * remote-tracking branch, then as a tag, then as a commit id (full or abbreviated), so a tag of the
+ * same name never stands in for the branch the person named.
  */
 async function resolveStartPoint(
   context: ChatGitWriteContext,
@@ -551,7 +554,9 @@ async function resolveStartPoint(
   const candidates = [
     `refs/heads/${startPoint}`,
     `refs/remotes/${startPoint}`,
-    ...(isGitObjectId(startPoint) ? [startPoint] : []),
+    `refs/tags/${startPoint}`,
+    // A full or abbreviated commit id; Git refuses an abbreviation that names several objects.
+    ...(ABBREVIATED_OBJECT_ID.test(startPoint) ? [startPoint] : []),
   ];
   return await firstResolved(context, candidates);
 }
@@ -1441,8 +1446,17 @@ async function switchFetched(
     correlationId: context.correlationId,
     run: (args) =>
       runWith(observe(gitWorktreeWriteRunner), args, [], PULL_REQUEST_SWITCH_TIMEOUT_MS),
+    ignoredInTheWay: () =>
+      ignoredFileWouldBeWritten(observe(defaultGitProcessRunner), sha, {
+        cwd: context.workspace.root,
+        maxBytes: 1_048_576,
+        timeoutMs: SWITCH_CHECK_TIMEOUT_MS,
+      }),
   });
 }
+
+/** The reads that tell an ignored file in the switch's way from an untracked one. */
+const SWITCH_CHECK_TIMEOUT_MS = 60_000;
 
 interface PullRequestRequest {
   readonly number: number;

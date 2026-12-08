@@ -269,13 +269,35 @@ export function foreignPullLink(
   content: string,
   pod: ResolvedGitHubPod,
 ): GitHubCatalogContext["foreignLink"] {
+  const { foreign, ownSeen } = scanPullLinkHosts(content, pod);
+  return ownSeen ? undefined : foreign;
+}
+
+/**
+ * The first foreign pull request link of a message that also links one of the Pod's own GitHub.
+ * The turn is answered from the own link, so this link is never read; it is named to the model
+ * so Pod data is not presented as that other host's.
+ */
+export function foreignPullLinkBesideOwn(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  const { foreign, ownSeen } = scanPullLinkHosts(content, pod);
+  return ownSeen ? foreign : undefined;
+}
+
+function scanPullLinkHosts(
+  content: string,
+  pod: ResolvedGitHubPod,
+): { foreign: GitHubCatalogContext["foreignLink"]; ownSeen: boolean } {
   let foreign: GitHubCatalogContext["foreignLink"];
+  let ownSeen = false;
   for (const [link] of content.matchAll(URL_TEXT)) {
     const text = withoutTrailingMarks(link);
-    if (parseGitHubPullLink(text, pod.binding.endpoints) !== undefined) return undefined;
-    foreign ??= foreignGitHubPullLink(text, pod.binding.endpoints);
+    if (parseGitHubPullLink(text, pod.binding.endpoints) !== undefined) ownSeen = true;
+    else foreign ??= foreignGitHubPullLink(text, pod.binding.endpoints);
   }
-  return foreign;
+  return { foreign, ownSeen };
 }
 
 /** A message links at most this many distinct pull requests that are held as its targets. */
@@ -834,6 +856,17 @@ function foreignLinkGuidance(context: GitHubCatalogContext): string | undefined 
     : `The person linked a pull request that belongs to a different GitHub than the one this Pod is bound to (${context.foreignLink.podHost}); the link is on ${context.foreignLink.linkHost}. Every GitHub read and change is refused. Tell the person this in their language, name only the hosts ${context.foreignLink.linkHost} and ${context.foreignLink.podHost}, and do not read any pull request number in the Pod's repositories.`;
 }
 
+/** The message also links a pull request of another GitHub; that link is not covered by the Pod. */
+export function foreignLinkBesideOwnGuidance(
+  context: GitHubCatalogContext,
+  message: ChatMessage,
+): string | undefined {
+  const foreign = foreignPullLinkBesideOwn(message.content, context.pod);
+  return foreign === undefined
+    ? undefined
+    : `The person also linked a pull request on ${foreign.linkHost}, a different GitHub than the one this Pod is bound to (${foreign.podHost}). That link is not covered: it is never read, and nothing you read from this Pod describes it. Say so in the person's language and never present data of the Pod's repositories as belonging to ${foreign.linkHost}.`;
+}
+
 export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
   constructor(
     private readonly github: ActiveGitHubSource,
@@ -852,6 +885,7 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       guidance: [
         gitHubChatGuidance(context.reviewLanguage ?? "en"),
         foreignLinkGuidance(context),
+        foreignLinkBesideOwnGuidance(context, message),
         context.reviews?.guidance(),
       ]
         .filter(Boolean)

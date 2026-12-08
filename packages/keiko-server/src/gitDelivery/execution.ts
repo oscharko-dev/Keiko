@@ -282,6 +282,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "destination-changed",
         "protected-ref",
         "untrusted-host-key",
+        "certificate-not-trusted",
         "repository-not-found",
         "remote-unavailable",
         "not-mergeable",

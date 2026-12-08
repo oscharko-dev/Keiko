@@ -3,12 +3,14 @@
 // the person's own Git configuration and hooks off, never overwrites a file Git ignores, and a
 // rebase keeps Git's fork-point detection, so a commit the remote removed after the branch pulled it
 // is not replayed (#4659 review).
+import { gitOperationInProgressKind } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import {
   GIT_BASE_ARGS,
   type GitProcessOptions,
   type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
+import type { PullJoinWitness } from "./syncPullRecovery.js";
 
 /** How a pull joins the branch: a fast-forward only, a merge commit, or a rebase of the commits. */
 export type PullIntegration = "fast-forward" | "merge" | "rebase";
@@ -31,10 +33,15 @@ export const UNTRACKED_OVERWRITE_PHRASE = "untracked working tree files would be
 
 /** The flags of a merge; its commit message is Git's own wording for a remote-tracking branch. */
 function mergeFlags(integration: "fast-forward" | "merge", tracking: string): readonly string[] {
-  if (integration === "fast-forward") return ["--ff-only"];
+  // `--no-stat`: the diffstat of a large join would fill the output cap and turn a finished join
+  // into a stop that only looks like a failure.
+  if (integration === "fast-forward") return ["--ff-only", "--no-stat"];
   const name = tracking.startsWith(REMOTES) ? tracking.slice(REMOTES.length) : tracking;
-  return ["--ff", "--no-edit", "-m", `Merge remote-tracking branch '${name}'`];
+  return ["--ff", "--no-edit", "--no-stat", "-m", `Merge remote-tracking branch '${name}'`];
 }
+
+// What a join says when a merge or rebase of the person's is already in progress: Keiko starts none.
+const OPERATION_REFUSAL = "error: a merge or rebase is already in progress";
 
 function refusal(stderr: string): GitProcessResult {
   return { exitCode: 1, signal: null, stdout: "", stderr, truncated: false };
@@ -78,30 +85,108 @@ const IGNORED_LISTING = [
   ":/",
 ];
 
-/**
- * Whether an incoming `path` meets an ignored file or directory the listing names: the same path,
- * an ignored file where a directory of the path is to be written, or an ignored directory or
- * ignored files below where a file is to be written.
- */
-function isListed(path: string, ignored: ReadonlySet<string>): boolean {
-  const parts = path.split("/");
-  for (let depth = 1; depth <= parts.length; depth += 1) {
-    const prefix = parts.slice(0, depth).join("/");
-    if (ignored.has(prefix) || ignored.has(`${prefix}/`)) return true;
+/** What the ignored-file listing holds, indexed so each incoming path is met by lookups alone. */
+interface IgnoredIndex {
+  /** Ignored files, and ignored directories listed whole, as paths without a trailing slash. */
+  readonly entries: ReadonlySet<string>;
+  /** The ignored directories listed whole (`.idea/`): their content is not read one by one. */
+  readonly wholeDirectories: ReadonlySet<string>;
+  /** Every directory that has an ignored file or directory somewhere below it. */
+  readonly parents: ReadonlySet<string>;
+}
+
+function indexIgnored(listing: string, fold: (path: string) => string): IgnoredIndex {
+  const entries = new Set<string>();
+  const wholeDirectories = new Set<string>();
+  const parents = new Set<string>();
+  for (const raw of listing.split("\0")) {
+    if (raw.length === 0) continue;
+    const whole = raw.endsWith("/");
+    const entry = fold(whole ? raw.slice(0, -1) : raw);
+    entries.add(entry);
+    if (whole) wholeDirectories.add(entry);
+    for (let cut = entry.lastIndexOf("/"); cut > 0; cut = entry.lastIndexOf("/", cut - 1))
+      parents.add(entry.slice(0, cut));
   }
-  return [...ignored].some((entry) => entry.startsWith(`${path}/`));
+  return { entries, wholeDirectories, parents };
+}
+
+/** How an incoming path meets what is ignored: not at all, for certain, or only if a file exists. */
+type Meeting = "clear" | "in-the-way" | "inside-ignored-directory";
+
+/**
+ * Where an incoming file would be written: an ignored file or directory at that path, ignored files
+ * below it (a directory the file would replace) or an ignored file at one of its parents (which a
+ * directory would replace) are in the way. An ignored directory that merely contains it is not: the
+ * file is written into it, and only an ignored file of that very name would be overwritten.
+ */
+function meetIgnored(path: string, ignored: IgnoredIndex): Meeting {
+  if (ignored.entries.has(path) || ignored.parents.has(path)) return "in-the-way";
+  let inside = false;
+  for (let cut = path.indexOf("/"); cut > 0; cut = path.indexOf("/", cut + 1)) {
+    const parent = path.slice(0, cut);
+    if (ignored.entries.has(parent)) {
+      if (!ignored.wholeDirectories.has(parent)) return "in-the-way";
+      inside = true;
+    }
+  }
+  return inside ? "inside-ignored-directory" : "clear";
+}
+
+/** How many paths one exact existence check names; Git's argument list stays far below its limit. */
+const EXACT_CHECK_CHUNK = 200;
+
+/**
+ * Whether an ignored file exists at any of these exact paths, each below an ignored directory that
+ * was listed whole. Undefined when a read is not whole.
+ */
+async function ignoredFileExists(
+  run: GitProcessRunner,
+  paths: readonly string[],
+  ignoreCase: boolean,
+  options: GitProcessOptions,
+): Promise<boolean | undefined> {
+  const magic = ignoreCase ? ":(top,literal,icase)" : ":(top,literal)";
+  for (let from = 0; from < paths.length; from += EXACT_CHECK_CHUNK) {
+    const chunk = paths.slice(from, from + EXACT_CHECK_CHUNK).map((path) => `${magic}${path}`);
+    // The chunks are read one after another: the first hit ends the check.
+    const found = await run(
+      git(
+        options,
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--full-name",
+        "--",
+        ...chunk,
+      ),
+      bounded(options),
+    );
+    if (found.exitCode !== 0 || found.truncated) return undefined;
+    if (found.stdout.length > 0) return true;
+  }
+  return false;
 }
 
 /**
- * A rebase cannot be told to keep ignored files, so what it would write is read first: the files
- * the tracking branch has that HEAD has not, against the ignored files present. Undefined when
- * either read is not whole; the rebase then does not run.
+ * What a join may need beyond the runner that writes the checkout: the pull's own witness, and a
+ * read runner for the two reads the write runner does not allow (`config`, `log`).
  */
-async function ignoredFileInTheWay(
+export interface JoinContext {
+  readonly witness?: PullJoinWitness | undefined;
+  readonly read?: GitProcessRunner | undefined;
+}
+
+/** The files a rebase writes that HEAD does not hold: the upstream's additions and the replayed commits'. */
+async function incomingPaths(
   run: GitProcessRunner,
   tracking: string,
+  replayed: boolean,
   options: GitProcessOptions,
-): Promise<boolean | undefined> {
+  read: GitProcessRunner,
+): Promise<readonly string[] | undefined> {
   const added = await run(
     git(
       options,
@@ -117,28 +202,166 @@ async function ignoredFileInTheWay(
     bounded(options),
   );
   if (added.exitCode !== 0 || added.truncated) return undefined;
-  const incoming = added.stdout.split("\0").filter((path) => path.length > 0);
-  if (incoming.length === 0) return false;
-  const listing = await run(git(options, ...IGNORED_LISTING), bounded(options));
-  if (listing.exitCode !== 0 || listing.truncated) return undefined;
-  const ignored = new Set(listing.stdout.split("\0").filter((path) => path.length > 0));
-  return incoming.some((path) => isListed(path, ignored));
+  const paths = added.stdout.split("\0").filter((path) => path.length > 0);
+  if (!replayed) return paths;
+  // Each commit the rebase replays writes what it adds again, also a file a later commit stopped
+  // tracking: HEAD no longer lists it, yet an ignored file of that name is overwritten or removed.
+  const own = await read(
+    git(
+      options,
+      "log",
+      "--no-renames",
+      "--no-merges",
+      "--diff-filter=A",
+      "--name-only",
+      "-z",
+      "--format=",
+      "--end-of-options",
+      `${tracking}..HEAD`,
+    ),
+    bounded(options),
+  );
+  if (own.exitCode !== 0 || own.truncated) return undefined;
+  return [...paths, ...own.stdout.split("\0").filter((path) => path.length > 0)];
 }
 
-async function rebaseOnto(
+/** Whether `core.ignorecase` is on, so a path differing only in case is the same file. */
+async function ignoresCase(
+  read: GitProcessRunner,
+  options: GitProcessOptions,
+): Promise<boolean | undefined> {
+  const result = await read(
+    git(options, "config", "--type=bool", "--get", "core.ignorecase"),
+    bounded(options),
+  );
+  if (result.truncated || result.exitCode === null || result.exitCode > 1) return undefined;
+  return result.exitCode === 0 && result.stdout.trim() === "true";
+}
+
+/** What the incoming files meet in an ignored-file listing: a certain collision, or paths to check. */
+export interface IncomingMeeting {
+  readonly inTheWay: boolean;
+  /** Incoming paths below an ignored directory listed whole: in the way only if that file exists. */
+  readonly inside: readonly string[];
+}
+
+/** Meets every incoming path with the listing by lookups, so the work grows with their sum. */
+export function meetIncoming(
+  incoming: readonly string[],
+  listing: string,
+  ignoreCase: boolean,
+): IncomingMeeting {
+  const fold = (path: string): string => (ignoreCase ? path.toLowerCase() : path);
+  const ignored = indexIgnored(listing, fold);
+  const inside: string[] = [];
+  for (const path of incoming) {
+    const meeting = meetIgnored(fold(path), ignored);
+    if (meeting === "in-the-way") return { inTheWay: true, inside: [] };
+    if (meeting === "inside-ignored-directory") inside.push(path);
+  }
+  return { inTheWay: false, inside };
+}
+
+/**
+ * A rebase or merge cannot be told to keep ignored files, so what it would write is read first: the
+ * files the tracking branch has that HEAD has not (and, for a rebase, the files the replayed commits
+ * add), against the ignored files present. Undefined when a read is not whole; the join then does
+ * not run.
+ */
+async function ignoredFileInTheWay(
+  run: GitProcessRunner,
+  tracking: string,
+  replayed: boolean,
+  options: GitProcessOptions,
+  read: GitProcessRunner,
+): Promise<boolean | undefined> {
+  const incoming = await incomingPaths(run, tracking, replayed, options, read);
+  if (incoming === undefined) return undefined;
+  if (incoming.length === 0) return false;
+  const ignoreCase = await ignoresCase(read, options);
+  if (ignoreCase === undefined) return undefined;
+  const listing = await run(git(options, ...IGNORED_LISTING), bounded(options));
+  if (listing.exitCode !== 0 || listing.truncated) return undefined;
+  const meeting = meetIncoming(incoming, listing.stdout, ignoreCase);
+  if (meeting.inTheWay) return true;
+  if (meeting.inside.length === 0) return false;
+  return ignoredFileExists(run, meeting.inside, ignoreCase, options);
+}
+
+/**
+ * Whether moving the checkout to `target` (a switch or a fast-forward) writes a file over an ignored
+ * file present now. Undefined when a read is not whole.
+ */
+export function ignoredFileWouldBeWritten(
+  run: GitProcessRunner,
+  target: string,
+  options: GitProcessOptions,
+): Promise<boolean | undefined> {
+  return ignoredFileInTheWay(run, target, false, options, run);
+}
+
+/**
+ * Whether the join may start now: no merge, rebase, cherry-pick or revert is in progress. Recorded
+ * on the witness, so a recovery undoes only what a join that started here created.
+ */
+async function mayJoin(
+  options: GitProcessOptions,
+  witness: PullJoinWitness | undefined,
+): Promise<boolean> {
+  if (witness === undefined) return true;
+  return witness.beforeJoin(
+    async () => (await gitOperationInProgressKind(options.cwd)) !== undefined,
+  );
+}
+
+/**
+ * The time a join gets, whatever is left of the pull's own bound: a merge or rebase killed while it
+ * writes the checkout leaves half the incoming files untracked behind it. A hung Git still ends.
+ */
+export const JOIN_TIMEOUT_MS = 600_000;
+
+/** What a join says when an ignored file is in the way: only Keiko's own check says it. */
+export const IGNORED_FILE_IN_THE_WAY = "an ignored file is in the way";
+
+function ignoredRefusal(what: "merge" | "rebase"): GitProcessResult {
+  return refusal(
+    `error: ${IGNORED_FILE_IN_THE_WAY}: the following ${UNTRACKED_OVERWRITE_PHRASE} by ${what}`,
+  );
+}
+
+/**
+ * Reads what a merge or rebase would write against the ignored files present, and that no operation
+ * of the person's is in progress. A refusal result stops the join; undefined lets it run.
+ */
+async function joinRefusal(
+  run: GitProcessRunner,
+  integration: "merge" | "rebase",
+  tracking: string,
+  options: GitProcessOptions,
+  context: JoinContext,
+): Promise<GitProcessResult | undefined> {
+  const replayed = integration === "rebase";
+  const inTheWay = await ignoredFileInTheWay(run, tracking, replayed, options, context.read ?? run);
+  if (inTheWay === undefined) return UNREADABLE;
+  if (inTheWay) return ignoredRefusal(integration);
+  return (await mayJoin(options, context.witness)) ? undefined : refusal(OPERATION_REFUSAL);
+}
+
+/**
+ * What Git's own refusal of a fast-forward means. With `--no-overwrite-ignore` Git stops for a file
+ * it does not track as well as for one it ignores, and says the same words; only when an ignored
+ * file is among what comes in is the stop reported as one.
+ */
+async function toldApart(
   run: GitProcessRunner,
   tracking: string,
   options: GitProcessOptions,
+  context: JoinContext,
+  stopped: GitProcessResult,
 ): Promise<GitProcessResult> {
-  const inTheWay = await ignoredFileInTheWay(run, tracking, options);
-  if (inTheWay === undefined) return UNREADABLE;
-  if (inTheWay) return refusal(`error: The following ${UNTRACKED_OVERWRITE_PHRASE} by rebase`);
-  // Git's own pull rebases from the fork point of the tracking branch's reflog, so a commit the
-  // remote removed after this branch pulled it is not replayed.
-  return run(
-    git(options, "rebase", "--fork-point", "--no-autostash", "--end-of-options", tracking),
-    options,
-  );
+  if (!stopped.stderr.toLowerCase().includes(UNTRACKED_OVERWRITE_PHRASE)) return stopped;
+  const inTheWay = await ignoredFileInTheWay(run, tracking, false, options, context.read ?? run);
+  return inTheWay === true ? ignoredRefusal("merge") : stopped;
 }
 
 /**
@@ -150,24 +373,34 @@ export async function integrateTracking(
   integration: PullIntegration,
   tracking: string,
   options: GitProcessOptions,
+  context: JoinContext = {},
 ): Promise<GitProcessResult> {
-  if (integration === "rebase") return rebaseOnto(run, tracking, options);
-  // The merge strategy has no safe flag: Git's merge machinery replaces an ignored file when it
-  // merges rather than fast-forwards, so what it would write is read first, as for a rebase.
-  if (integration === "merge") {
-    const inTheWay = await ignoredFileInTheWay(run, tracking, options);
-    if (inTheWay === undefined) return UNREADABLE;
-    if (inTheWay) return refusal(`error: The following ${UNTRACKED_OVERWRITE_PHRASE} by merge`);
+  const joinOptions = { ...options, timeoutMs: Math.max(options.timeoutMs, JOIN_TIMEOUT_MS) };
+  if (integration !== "fast-forward") {
+    // Git's merge machinery replaces an ignored file when it merges rather than fast-forwards, and a
+    // rebase cannot be told to keep one, so what the join would write is read first.
+    const refused = await joinRefusal(run, integration, tracking, joinOptions, context);
+    if (refused !== undefined) return refused;
   }
-  return run(
-    git(
-      options,
-      "merge",
-      "--no-overwrite-ignore",
-      ...mergeFlags(integration, tracking),
-      "--end-of-options",
-      tracking,
-    ),
-    options,
-  );
+  // Git's own pull rebases from the fork point of the tracking branch's reflog, so a commit the
+  // remote removed after this branch pulled it is not replayed.
+  const args =
+    integration === "rebase"
+      ? ["rebase", "--fork-point", "--no-autostash", "--end-of-options", tracking]
+      : [
+          "merge",
+          "--no-overwrite-ignore",
+          ...mergeFlags(integration, tracking),
+          "--end-of-options",
+          tracking,
+        ];
+  const joined = await run(git(joinOptions, ...args), joinOptions);
+  if (integration === "fast-forward") return toldApart(run, tracking, joinOptions, context, joined);
+  // Git refuses to start a merge or rebase while another is in progress (exit 128). One the person
+  // began between the check and this join is theirs, so the recovery must not undo it.
+  if (joined.exitCode === GIT_REFUSED_TO_START) context.witness?.refusedToStart();
+  return joined;
 }
+
+/** The exit code of a Git command that stopped before doing anything (`die()`). */
+const GIT_REFUSED_TO_START = 128;

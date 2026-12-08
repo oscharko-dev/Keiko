@@ -73,6 +73,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { isolateGitConfiguration } from "./gitDelivery/gitFixtureConfiguration.test-support.js";
 
 const MODEL = "folder-chat-model";
 const SELECTED = "folder.files.turn-selected";
@@ -1273,13 +1274,7 @@ function git(root: string, args: readonly string[]): string {
  * that creates a commit never reaches a real signing key.
  */
 function isolatedGitConfiguration(): void {
-  const home = tempDir("keiko-folder-turn-home-");
-  mkdirSync(join(home, "xdg"), { recursive: true });
-  writeFileSync(join(home, ".gitconfig"), "");
-  vi.stubEnv("HOME", home);
-  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
+  isolateGitConfiguration(tempDir("keiko-folder-turn-home-"));
   cleanup.push(() => {
     vi.unstubAllEnvs();
   });
@@ -1335,6 +1330,56 @@ async function writeTurn(
   }
   await calling;
   return pending;
+}
+
+/** A model that asks for one Git write per step, in order, and then answers. */
+function gitWriteSequenceModel(steps: readonly Record<string, unknown>[]): ModelPort {
+  let calls = 0;
+  return {
+    call: (request): Promise<NormalizedResponse> => {
+      const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+      const answer = response(++calls);
+      admission?.settle(answer.usage, true, "observed");
+      const args = steps[calls - 1];
+      if (args === undefined) return Promise.resolve(answer);
+      if (request.toolCatalog?.kind !== "bound") throw new Error("Expected a bound tool catalog");
+      const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
+      const id = `repository-write-${String(calls)}`;
+      return Promise.resolve({
+        ...answer,
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [bridge.bind({ id, name: "git_write", arguments: args })],
+      });
+    },
+  };
+}
+
+/** One turn of several Git writes; approves every card it shows and returns how many it showed. */
+async function sequenceTurn(
+  f: Fixture,
+  steps: readonly Record<string, unknown>[],
+): Promise<number> {
+  writeTurns += 1;
+  const turn = await f.createTurn(`repository-write-proof-${String(writeTurns)}`);
+  if (turn === undefined) throw new Error("Expected a repository turn");
+  const cards = new Set<string>();
+  const decisions: Promise<void>[] = [];
+  turn.onTranscript((message) => {
+    for (const { approval } of message.toolTranscript?.exchanges ?? []) {
+      if (approval?.kind !== "mcp-chat-write" || approval.state !== "pending") continue;
+      if (cards.has(approval.approvalId)) continue;
+      cards.add(approval.approvalId);
+      decisions.push(approveIndex(f, approval));
+    }
+  });
+  await turn.call(
+    turn.meter(gitWriteSequenceModel(steps)),
+    { modelId: MODEL, messages: [{ role: "user", content: "Please take care of it." }] },
+    new AbortController().signal,
+  );
+  await Promise.all(decisions);
+  return cards.size;
 }
 
 /** The closed reason the last Chat Git write recorded, from either owner's vocabulary. */
@@ -2240,6 +2285,44 @@ describe("Chat Git write refusals and drift", () => {
     expect(git(f.root, ["rev-parse", "HEAD~1"])).toBe(local);
     expect(lastWrite()?.outcome).toBe("failed");
     expect(lastReason()).toBe("not-fast-forward");
+  });
+
+  it("answers a repeated fetch or plain pull after a diverged pull without another card", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    await remoteCommit(bare, "# Plan\n\nRemote\n");
+    git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
+    const diverged = git(f.root, ["rev-parse", "HEAD"]);
+    const steps = [
+      { operation: "git.pull" },
+      { operation: "git.fetch" },
+      { operation: "git.pull" },
+    ];
+    expect(await sequenceTurn(f, steps)).toBe(1);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(diverged);
+    const writes = sink.events.filter((entry) => entry.op === "chat.git.write").slice(-3);
+    expect(
+      writes.map(({ extra }) => [extra?.operation, extra?.outcome, extra?.syncOutcome]),
+    ).toEqual([
+      ["git.pull", "failed", "not-fast-forward"],
+      ["git.fetch", "blocked", "not-fast-forward"],
+      ["git.pull", "blocked", "not-fast-forward"],
+    ]);
+  });
+
+  it("still asks for a pull with a strategy after a diverged pull, and joins the branches", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare, "# Plan\n\nRemote\n");
+    git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
+    const diverged = git(f.root, ["rev-parse", "HEAD"]);
+    const steps = [{ operation: "git.pull" }, { operation: "git.pull", strategy: "merge" }];
+    expect(await sequenceTurn(f, steps)).toBe(2);
+    expect(git(f.root, ["rev-parse", "HEAD^1"])).toBe(diverged);
+    expect(git(f.root, ["rev-parse", "HEAD^2"])).toBe(remoteHead);
+    expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
   });
 
   /**

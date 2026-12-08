@@ -171,6 +171,7 @@ function gitWriteConsent(
         if (waitForDecision === undefined) throw new Error("chat-git-consent-unavailable");
         return waitForDecision(view, signal);
       },
+      divergedRoots: new Set<string>(),
     },
     setWait: (wait): void => {
       waitForDecision = wait;

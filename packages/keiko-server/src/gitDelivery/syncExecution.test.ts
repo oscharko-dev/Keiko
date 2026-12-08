@@ -6,9 +6,6 @@
 // comment on SYNC_OUTCOME_FOR_REMOTE_FAILURE in syncExecution.ts), so a future reader must not "fix"
 // an aborted sync into `timeout` or a new outcome. Hermetic: no real git, an injected fake runner.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // Load-bearing side-effect import, keep it: this is the only test file in the package that enters
 // the module graph through gitDelivery/syncExecution.ts before anything has loaded routes.ts. Doing
@@ -25,7 +22,6 @@ import "../routes.js";
 import {
   HUMAN_WRITE_WAIT_MS,
   nativeWriteGateWaiters,
-  openNativeWriteGateEntries,
   runNativeWorkspaceWrite,
 } from "../coding-runtime/nativeWriteGate.js";
 import type { GitProcessResult, GitProcessRunner } from "../gitRoutes.js";
@@ -299,49 +295,5 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
     expect(seen).toContain("fetch");
     expect(result.outcome).not.toBe("git-error");
     await native.release();
-  });
-});
-
-// The undo of a strategy pull that stopped in the middle of a merge runs inside the hold the pull
-// took, so a runtime write never starts between the stop and the undo (#4659 review).
-const TIP = "c".repeat(40);
-
-describe("the undo of a stopped pull", () => {
-  it("runs inside the workspace write gate the pull holds", async () => {
-    const root = mkdtempSync(join(tmpdir(), "keiko-sync-undo-"));
-    mkdirSync(join(root, ".git"));
-    writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
-    const gateOpenDuring: Record<string, boolean> = {};
-    const runner: GitProcessRunner = (args): Promise<GitProcessResult> => {
-      const cmd = subcommand(args);
-      if (cmd === "status") return Promise.resolve(ok(readyPorcelain()));
-      if (cmd === "remote") return Promise.resolve(ok("origin\n"));
-      // The pull's own merge names the tip of the branch it fetched, as Git writes MERGE_HEAD.
-      if (args.includes("--git-path")) return Promise.resolve(ok(`.git/${args.at(-1) ?? ""}\n`));
-      if (args.some((arg) => arg.endsWith("^{commit}"))) return Promise.resolve(ok(`${TIP}\n`));
-      // The pull starts reading the remote's settings: it leaves a merge in progress.
-      if (args.includes("config")) writeFileSync(join(root, ".git", "MERGE_HEAD"), `${TIP}\n`);
-      if (args.includes("--abort")) {
-        gateOpenDuring.abort = openNativeWriteGateEntries() > 0;
-        rmSync(join(root, ".git", "MERGE_HEAD"), { force: true });
-      }
-      return Promise.resolve(ok(""));
-    };
-    try {
-      const result = await runSyncExecute("pull", root, undefined, {
-        runner,
-        destinationPin: {
-          remoteAlias: "origin",
-          url: "https://git.example.invalid/team/project.git",
-          upstream: { name: "origin/main", ref: "refs/heads/main" },
-          pullStrategy: "merge",
-          onChanged: () => undefined,
-        },
-      });
-      expect(result.conflict).toMatchObject({ restored: false });
-      expect(gateOpenDuring).toEqual({ abort: true });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });

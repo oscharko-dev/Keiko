@@ -7,6 +7,7 @@
 // private one (its refspecs, tag option and pruning, and its transport: proxy, upload-pack command,
 // helper, partial-clone filter, server options), and a pull merges exactly the upstream branch its
 // card showed, named to Git.
+import type { PullJoinWitness } from "./syncPullRecovery.js";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +35,7 @@ import {
   ignoredFileCheckUnavailable,
   integrateTracking,
   trackingRef,
-  UNTRACKED_OVERWRITE_PHRASE,
+  IGNORED_FILE_IN_THE_WAY,
 } from "./syncIntegration.js";
 
 /** How a pull joins a diverged branch: rebasing onto or merging the card's upstream branch. */
@@ -76,6 +77,8 @@ export interface SyncDestinationPinScope {
   readonly removeScratch?: typeof rm | undefined;
   readonly activityLog: ServerLogSink;
   readonly correlationId: string | undefined;
+  /** Told when the pull's own join starts, so only an operation it created is ever undone. */
+  readonly joinWitness?: PullJoinWitness | undefined;
 }
 
 /** The upstream a pull's card showed: its name (`origin/main`) and the remote branch it names. */
@@ -112,6 +115,8 @@ export interface PinnedSyncDestination {
   readonly explicitRefspec: string | undefined;
   /** How the card said a pull joins a diverged branch; a fast-forward only when absent. */
   readonly pullStrategy: PullJoinStrategy | undefined;
+  /** Told when the pull's own join starts; see {@link SyncDestinationPinScope.joinWitness}. */
+  readonly joinWitness: PullJoinWitness | undefined;
   /** The remote branch a pull of `branch` merges, read now and held to the card's upstream. */
   readonly pullMerge: (branch: string, options: GitProcessOptions) => Promise<PullMerge>;
 }
@@ -596,8 +601,9 @@ async function joinFetched(
     target.strategy ?? "fast-forward",
     target.tracking,
     options,
+    { witness: scope.joinWitness, read: scope.resolve },
   );
-  if (joined.stderr.includes(UNTRACKED_OVERWRITE_PHRASE))
+  if (joined.stderr.includes(IGNORED_FILE_IN_THE_WAY))
     recordPinStop(scope, "ignored-file-overwrite");
   // The read of the ignored files was not whole, so Git did not run: not a refusal by Git.
   if (ignoredFileCheckUnavailable(joined)) recordPinStop(scope, "ignored-file-check-unavailable");
@@ -750,6 +756,7 @@ export function pinSyncDestination(
     pullMerge: (branch, options) => pullMerge(pin, scope, branch, options),
     explicitRefspec: pin.fetchRefspec,
     pullStrategy: pin.pullStrategy,
+    joinWitness: scope.joinWitness,
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {

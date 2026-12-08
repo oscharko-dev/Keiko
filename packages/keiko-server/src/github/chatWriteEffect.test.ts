@@ -117,6 +117,12 @@ it.each<[Operation, string, Fields, Fields]>([
     { branch: "team/work" },
     { branch: "team/other" },
   ],
+  [
+    "github.rerun-failed-jobs",
+    "Run the failed jobs of workflow run 55 of pull request #7 again.",
+    { number: 7, runId: 55 },
+    { runId: 56 },
+  ],
   ["github.mark-ready", "Mark pull request #7 ready for review", { number: 7 }, { number: 8 }],
   [
     "github.resolve-thread",
@@ -164,6 +170,21 @@ it.each<[Operation, string, Fields, Fields]>([
   expect(requestsGitHubChange(text)).toBe(true);
   expect(exactGitHubWriteEffect(text, write(operation, fields))).toBe(true);
   expect(exactGitHubWriteEffect(text, write(operation, { ...fields, ...altered }))).toBe(false);
+});
+
+it("keeps a vague, prohibited or questioned re-run subject to a decision", () => {
+  const rerun = write("github.rerun-failed-jobs", { number: 7, runId: 55 });
+  for (const text of [
+    "Rerun the failed jobs",
+    "Rerun the failed jobs of pull request #7",
+    "Run the failed jobs of workflow run 55 again",
+  ])
+    expect(exactGitHubWriteEffect(text, rerun)).toBe(false);
+  for (const text of [
+    "Do not run the failed jobs of workflow run 55 of pull request #7 again.",
+    "Run the failed jobs of workflow run 55 of pull request #7 again?",
+  ])
+    expect(requestsGitHubChange(text)).toBe(false);
 });
 
 it("keeps descriptive and underspecified effects subject to a decision", () => {
