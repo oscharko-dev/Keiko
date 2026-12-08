@@ -453,6 +453,12 @@ async function runPinned(
     const path = await writePinConfiguration(scope, directory, configuration);
     // `writePinConfiguration` has recorded why it could not write the file.
     if (path === undefined) return NOT_STARTED;
+    // A pull names the remote branch it merges, which limits its own fetch to that branch. Every
+    // refspec of the remote is fetched first, as a plain pull does, so the other remote-tracking
+    // branches move and pruning applies; then the pull merges the card's upstream by name.
+    const fetch = { ...target, merge: undefined };
+    const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, fetch), options);
+    if (target.merge === undefined || fetched.exitCode !== 0) return fetched;
     return await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
   } finally {
     await removePinScratch(directory, scope);

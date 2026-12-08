@@ -180,9 +180,14 @@ describe("a fetch pinned to the reviewed address", () => {
         correlationId: "pin-unit",
       });
       await pinned.wrap(transport.runner)(["pull", "--ff-only", "--no-edit"], options(root));
-      const [run] = transport.runs;
+      // Every refspec of the remote is fetched first, as a plain pull does; then the pull merges the
+      // card's upstream by name.
+      const [fetch, run] = transport.runs;
+      expect(transport.runs).toHaveLength(2);
       const remote = run?.args.at(-2) ?? "";
       expect(remote).toMatch(/^keiko-sync-[0-9a-f]{24}$/u);
+      expect(fetch?.args.slice(-4)).toEqual(["fetch", "--no-tags", "--", remote]);
+      expect(fetch?.configuration).toBe(run?.configuration);
       expect(run?.args.slice(-7)).toEqual([
         "pull",
         "--ff-only",
@@ -198,6 +203,24 @@ describe("a fetch pinned to the reviewed address", () => {
       expect(run?.configuration).toContain("\tskipfetchall\n");
     },
   );
+
+  it("keeps a failed fetch's result and never merges after it", async () => {
+    const root = tracking("refs/heads/main", true);
+    const runs: (readonly string[])[] = [];
+    const failed = answer("", 1);
+    const pinned = pinSyncDestination(pullPin(), {
+      resolve: resolveTo(PLAIN),
+      activityLog: captureActivityLog().sink,
+      correlationId: "pin-unit",
+    });
+    const result = await pinned.wrap((args) => {
+      runs.push(args);
+      return Promise.resolve(failed);
+    })(["pull", "--ff-only", "--no-edit"], options(root));
+    expect(result).toBe(failed);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toContain("fetch");
+  });
 
   it.each(BRANCH_STATES)(
     "stops a pull into %s, and says so, when it tracks another upstream than the card",
@@ -575,7 +598,13 @@ describe("a pinned fetch against real remotes", () => {
 
   it("merges the reviewed upstream although the branch's merge setting changes after the check", async () => {
     const live = liveRemotes();
+    // A branch the clone tracks, then deleted on the remote, and a branch the clone has not seen:
+    // a plain pull prunes the first and fetches the second, and so does the pinned one.
+    git(live.reviewed, "branch", "gone", "main");
+    git(live.root, "fetch", "--quiet", "origin");
     const otherHead = withOtherBranch(live);
+    git(live.reviewed, "branch", "-D", "gone");
+    git(live.root, "config", "remote.origin.prune", "true");
     const network = createGitProcessRunner(networkGitEnv);
     // Written once the upstream was checked, right before Git reads its configuration.
     const racing: GitProcessRunner = (args, invocation) => {
@@ -596,6 +625,10 @@ describe("a pinned fetch against real remotes", () => {
     expect(gitOut(live.root, "rev-parse", "HEAD")).toBe(live.reviewedHead);
     expect(gitOut(live.root, "rev-parse", "HEAD")).not.toBe(otherHead);
     expect(gitOut(live.root, "rev-parse", "refs/remotes/origin/main")).toBe(live.reviewedHead);
+    expect(gitOut(live.root, "rev-parse", "refs/remotes/origin/other")).toBe(otherHead);
+    expect(
+      gitOut(live.root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/gone"),
+    ).toBe("");
   });
 
   it("pulls the reviewed upstream into a clone of an empty repository despite a later merge setting", async () => {

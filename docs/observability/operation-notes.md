@@ -770,9 +770,10 @@ but `cleanup` ends the run before Git contacts the network; `cleanup` runs after
 the remote's effective address once, compares it with the address its card showed and hands Git a
 private remote pinned to that address, carrying every other setting of the remote (refspecs, tag
 option, pruning, proxy, upload-pack command, partial-clone filter and the rest; never a setting of
-another remote whose name continues it with a dot). A pull names to Git the remote branch it merges:
-the one its branch tracks when the run reads it once more, which must be the upstream the card
-showed (a branch with no commit yet is read from its settings, under the default refspec only), so
+another remote whose name continues it with a dot). A pull first fetches every refspec of the remote
+through that private remote, as a plain pull does, so the other remote-tracking branches move and
+pruning applies; it then names to Git the remote branch it merges: the one its branch tracks when the
+run reads it once more, which must be the upstream the card showed (a branch with no commit yet is read from its settings, under the default refspec only), so
 a branch setting written afterwards is never followed. The private remote's URL is a random
 placeholder only the run's own rewrite rule maps to that address, so a remote or rewrite rule
 pointed elsewhere after the last check is never read. The stage is `destination-changed` (the
