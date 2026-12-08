@@ -4092,7 +4092,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.confirm.pull.action": "Änderungen übernehmen",
   "gitClientWindow.confirm.cancel": "Abbrechen",
   "gitClientWindow.branch.createdPendingSwitch":
-    "Der Branch {branch} wurde erstellt, aber der Wechsel dorthin ist fehlgeschlagen. Beheben Sie das Problem und wechseln Sie anschließend über die Branch-Liste dorthin.",
+    "Der Branch {branch} wurde erstellt, aber der Wechsel dorthin ist fehlgeschlagen. Behebe das Problem und wechsle anschließend über die Branch-Liste dorthin.",
   "gitClientWindow.addRepository.title": "Repository hinzufügen",
   "gitClientWindow.addRepository.close": "Schließen",
   "gitClientWindow.addRepository.mode": "Hinzufügemodus",
@@ -4178,9 +4178,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.repository.reconnectFailed":
     "Die Repository-Verbindung ist fehlgeschlagen: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
-    "Dieses Repository ist derzeit mit keinem Workspace verbunden. Verbinden Sie es erneut, um fortzufahren.",
+    "Dieses Repository ist derzeit mit keinem Workspace verbunden. Verbinde es erneut, um fortzufahren.",
   "gitClientWindow.repository.unavailable":
-    "Dieses lokale Repository ist nicht verfügbar. Wählen Sie ein anderes Repository aus.",
+    "Dieses lokale Repository ist nicht verfügbar. Wähle ein anderes Repository aus.",
   "gitClientWindow.history.commitUnavailable":
     "Der angeforderte Commit ist im begrenzten Verlauf nicht verfügbar.",
   "gitClientWindow.history.loadFailed": "Der Commit-Verlauf konnte nicht geladen werden.",
@@ -4202,7 +4202,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.panel.mergeOpened": "Merge-Panel geöffnet.",
   "gitClientWindow.panel.diffOpened": "Änderungsansicht geöffnet.",
   "gitClientWindow.sync.editorReconciliationFailed":
-    "Der Pull wurde abgeschlossen, aber Editor-Puffer müssen wiederhergestellt werden. Prüfen Sie offene Dateien, bevor Sie fortfahren.",
+    "Der Pull wurde abgeschlossen, aber Editor-Puffer müssen wiederhergestellt werden. Prüfe offene Dateien, bevor du fortfährst.",
   "chat.turn.failed": "Beitrag fehlgeschlagen",
   "chat.turn.cancelled": "Beitrag abgebrochen",
   "chat.claimNotice.label": "Hinweis von Keiko",
@@ -4411,16 +4411,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "terminalWidget.action.cancel": "Abbrechen",
   "terminalWidget.limits": "Grenzen: {output} Ausgabe · {timeout} Zeitlimit",
   "terminalWidget.log.ariaLabel": "Letzte Terminalereignisse",
-  "commitComposer.hint.selectRepository": "Wählen Sie ein Repository zum Committen.",
+  "commitComposer.hint.selectRepository": "Wähle ein Repository zum Committen.",
   "commitComposer.hint.stageChanges":
     "Änderungen bereitstellen, um einen Commit-Entwurf vorzubereiten.",
-  "commitComposer.hint.enterSummary": "Geben Sie eine Commit-Zusammenfassung ein.",
-  "commitComposer.hint.waitPreview": "Warten Sie auf die Commit-Richtlinienvorschau.",
-  "commitComposer.hint.waitStaging": "Warten Sie, bis das Staging abgeschlossen ist.",
+  "commitComposer.hint.enterSummary": "Gib eine Commit-Zusammenfassung ein.",
+  "commitComposer.hint.waitPreview": "Warte auf die Commit-Richtlinienvorschau.",
+  "commitComposer.hint.waitStaging": "Warte, bis das Staging abgeschlossen ist.",
   "commitComposer.hint.createBranchForProtected":
-    "Erstellen Sie vor dem Committen einen Arbeitsbranch für diesen geschützten Branch.",
+    "Erstelle vor dem Committen einen Arbeitsbranch für diesen geschützten Branch.",
   "commitComposer.hint.resolvePolicy":
-    "Beheben Sie die nachfolgenden Commit-Richtlinienprobleme, um zu committen.",
+    "Behebe die nachfolgenden Commit-Richtlinienprobleme, um zu committen.",
   "commitComposer.hint.commitsStaged":
     "Committet die bereitgestellten Änderungen in den aktuellen Branch.",
   "commitComposer.action.createPullRequest": "Pull Request erstellen",
@@ -4458,40 +4458,40 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.preview.touchesTestsSuffix": " · betrifft Tests",
   "commitComposer.preview.suggestedPrefix": "Empfohlenes Präfix:",
   "commitComposer.draft.title": "Commit-Entwurf",
-  "commitComposer.draft.detail": "Prüfen oder bearbeiten Sie diese Nachricht vor dem Commit.",
+  "commitComposer.draft.detail": "Prüfe oder bearbeite diese Nachricht vor dem Commit.",
   "commitComposer.draft.subject": "Betreff",
   "commitComposer.draft.body": "Textkörper",
   "commitComposer.draft.stagedChanged":
-    "Die vorgemerkten Änderungen haben sich geändert. Erzeugen Sie einen Entwurf für die aktuelle Auswahl.",
+    "Die vorgemerkten Änderungen haben sich geändert. Erzeuge einen Entwurf für die aktuelle Auswahl.",
   "commitComposer.draft.editsKept":
-    "Ihre Eingaben wurden beibehalten. Der erzeugte Entwurf wurde verworfen.",
+    "Deine Eingaben wurden beibehalten. Der erzeugte Entwurf wurde verworfen.",
   "commitComposer.draft.applied":
     "Der Commit-Entwurf wurde in Zusammenfassung und Beschreibung eingefügt.",
   "commitComposer.error.draftRepositoryRoot":
-    "Öffnen Sie das Hauptverzeichnis des Repositorys in Git, um einen Entwurf für alle vorgemerkten Änderungen zu erzeugen.",
+    "Öffne das Hauptverzeichnis des Repositorys in Git, um einen Entwurf für alle vorgemerkten Änderungen zu erzeugen.",
   "commitComposer.error.draftWorktreeUnavailable":
-    "Keiko konnte nicht alle vorgemerkten Änderungen für den Entwurf lesen. Sie können die Commit-Nachricht manuell eingeben.",
+    "Keiko konnte nicht alle vorgemerkten Änderungen für den Entwurf lesen. Du kannst die Commit-Nachricht manuell eingeben.",
   "commitComposer.draft.generateHint":
-    "Keiko liest den ausgewählten staged Diff erst, wenn Sie diesen Button klicken.",
+    "Keiko liest den ausgewählten staged Diff erst, wenn du diesen Button klickst.",
   "commitComposer.draft.unavailable":
     "Diese Repository-Richtlinie benötigt Angaben, die Keiko nicht sicher entwerfen kann.",
   "commitComposer.error.draftFailed": "Keiko konnte keinen Commit-Entwurf erzeugen.",
   "commitComposer.error.draftPathDenied":
-    "Eine vorgemerkte Datei ist geschützt, deshalb sendet Keiko keine der vorgemerkten Änderungen an ein Modell. Entfernen Sie die geschützte Datei aus den vorgemerkten Änderungen oder schreiben Sie die Nachricht selbst.",
+    "Eine vorgemerkte Datei ist geschützt, deshalb sendet Keiko keine der vorgemerkten Änderungen an ein Modell. Entferne die geschützte Datei aus den vorgemerkten Änderungen oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftNoChanges":
-    "Merken Sie mindestens eine Änderung vor, bevor Keiko eine Commit-Nachricht entwerfen soll.",
+    "Merke mindestens eine Änderung vor, bevor Keiko eine Commit-Nachricht entwerfen soll.",
   "commitComposer.error.draftModelUnavailable":
-    "Für einen Commit-Entwurf ist kein passendes Modell verfügbar. Aktivieren Sie ein Modell unter Einstellungen > Modelle oder schreiben Sie die Nachricht selbst.",
+    "Für einen Commit-Entwurf ist kein passendes Modell verfügbar. Aktiviere ein Modell unter Einstellungen > Modelle oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftContextTooLarge":
-    "Die ausgewählten Änderungen sind zu groß für das Kontextfenster dieses Modells. Wählen Sie ein Modell mit größerem Kontextfenster oder merken Sie weniger Änderungen vor.",
+    "Die ausgewählten Änderungen sind zu groß für das Kontextfenster dieses Modells. Wähle ein Modell mit größerem Kontextfenster oder merke weniger Änderungen vor.",
   "commitComposer.error.draftInvalidOutput":
-    "Der Entwurf von Keiko hat die Prüfung nicht bestanden. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+    "Der Entwurf von Keiko hat die Prüfung nicht bestanden. Versuche es erneut oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftAuthorityRevoked":
     "Keiko hat keinen Zugriff mehr auf diesen Arbeitsbereich, deshalb wurde kein Entwurf erzeugt.",
   "commitComposer.error.draftTimedOut":
-    "Das Gateway hat nicht rechtzeitig geantwortet; der Entwurf wurde nicht erstellt. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+    "Das Gateway hat nicht rechtzeitig geantwortet; der Entwurf wurde nicht erstellt. Versuche es erneut oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftOutputExhausted":
-    "Das Modell von Keiko hat sein gesamtes Ausgabebudget mit dem Nachdenken über die Änderung verbraucht und keinen Entwurf erzeugt. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+    "Das Modell von Keiko hat sein gesamtes Ausgabebudget mit dem Nachdenken über die Änderung verbraucht und keinen Entwurf erzeugt. Versuche es erneut oder schreibe die Nachricht selbst.",
   "commitComposer.copy.copied": "Kopiert",
   "commitComposer.copy.failed": "Kopieren fehlgeschlagen",
   "commitComposer.preview.messageViolations": "Verstöße gegen Nachrichtenrichtlinie",
@@ -4515,7 +4515,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.violation.missing-signoff": "Der Signed-off-by-Trailer fehlt",
   "commitComposer.violation.message-too-large":
     "Die Commit-Nachricht ist zu groß (mehr als 64 KiB)",
-  "gitClientWindow.error.noRepository": "Wählen Sie zuerst ein Repository aus.",
+  "gitClientWindow.error.noRepository": "Wähle zuerst ein Repository aus.",
   "promptEnhancer.error.cancelled": "Anfrage abgebrochen.",
   "promptEnhancer.error.failed":
     "Die Prompt-Verbesserung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
@@ -7015,20 +7015,19 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.protectedRef": "der Ziel-Branch ist geschützt",
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
-  "gitClientWindow.sync.hint.retry": "Versuchen Sie es erneut.",
-  "gitClientWindow.sync.hint.stageChanges": "Merken Sie die Änderungen zuerst vor.",
-  "gitClientWindow.sync.hint.configureUpstream": "Konfigurieren Sie zuerst einen Upstream-Branch.",
-  "gitClientWindow.sync.hint.configureSigning": "Konfigurieren Sie zuerst die Commit-Signierung.",
-  "gitClientWindow.sync.hint.resolveConflicts":
-    "Pullen Sie zuerst und lösen Sie den Unterschied auf.",
+  "gitClientWindow.sync.hint.retry": "Versuche es erneut.",
+  "gitClientWindow.sync.hint.stageChanges": "Merke die Änderungen zuerst vor.",
+  "gitClientWindow.sync.hint.configureUpstream": "Konfiguriere zuerst einen Upstream-Branch.",
+  "gitClientWindow.sync.hint.configureSigning": "Konfiguriere zuerst die Commit-Signierung.",
+  "gitClientWindow.sync.hint.resolveConflicts": "Pulle zuerst und löse den Unterschied auf.",
   "gitClientWindow.sync.hint.abortInProgress":
-    "Beenden oder brechen Sie den laufenden Vorgang zuerst ab.",
-  "gitClientWindow.sync.hint.requestApproval": "Fordern Sie zuerst eine Freigabe an.",
+    "Beende den laufenden Vorgang zuerst oder brich ihn ab.",
+  "gitClientWindow.sync.hint.requestApproval": "Fordere zuerst eine Freigabe an.",
   "gitClientWindow.sync.hint.adjustPolicyTarget":
-    "Wählen Sie einen Ziel-Branch, den die Richtlinie erlaubt.",
+    "Wähle einen Ziel-Branch, den die Richtlinie erlaubt.",
   "gitClientWindow.sync.hint.recoverViaStrategy":
-    "Stellen Sie zuerst das Arbeitsverzeichnis wieder her.",
-  "gitClientWindow.sync.hint.waitForProvider": "Warten Sie, bis der Anbieter verfügbar ist.",
+    "Stelle zuerst das Arbeitsverzeichnis wieder her.",
+  "gitClientWindow.sync.hint.waitForProvider": "Warte, bis der Anbieter verfügbar ist.",
   "gitClientWindow.panel.pullRequest": "Pull Request",
   "gitClientWindow.panel.merge": "Merge",
   "gitClientWindow.action.backToDiff": "Zurück zu Änderungen",
@@ -7074,13 +7073,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.detachedHeadAt":
     "Detached HEAD bei {commit}. Erstelle hier einen Branch, um deine Arbeit zu sichern, oder wechsle zu einem vorhandenen Branch, bevor du committest oder synchronisierst.",
   "gitClientWindow.ui.operation.merge":
-    "Ein Merge läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet, wechselt keine Branches und legt keine an, bis er beendet ist.",
+    "Ein Merge läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
   "gitClientWindow.ui.operation.rebase":
-    "Ein Rebase läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet, wechselt keine Branches und legt keine an, bis er beendet ist.",
+    "Ein Rebase läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
   "gitClientWindow.ui.operation.cherry-pick":
-    "Ein Cherry-Pick läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet, wechselt keine Branches und legt keine an, bis er beendet ist.",
+    "Ein Cherry-Pick läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
   "gitClientWindow.ui.operation.revert":
-    "Ein Revert läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet, wechselt keine Branches und legt keine an, bis er beendet ist.",
+    "Ein Revert läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
   "gitClientWindow.sync.detachedAt": "Detached HEAD bei {commit}",
   "gitClientWindow.sync.operationInProgress": "Unfertige Git-Operation",
   "gitClientWindow.ui.loadingRepos": "Repositories werden geladen…",
@@ -7131,32 +7130,32 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.repoToolbar": "Repository-Werkzeugleiste",
   "gitClientWindow.sync.sync": "Sync",
   "gitClientWindow.sync.checking": "Synchronisierungsstatus wird geprüft.",
-  "gitClientWindow.sync.selectRepo": "Wählen Sie ein Repository zum Synchronisieren.",
-  "gitClientWindow.sync.openRepo": "Öffnen Sie ein Git-Repository, bevor Sie synchronisieren.",
+  "gitClientWindow.sync.selectRepo": "Wähle ein Repository zum Synchronisieren.",
+  "gitClientWindow.sync.openRepo": "Öffne ein Git-Repository, bevor du synchronisierst.",
   "gitClientWindow.sync.detached": "Detached HEAD",
   "gitClientWindow.sync.switchBranch":
-    "Wechseln Sie zu einem Branch oder erstellen Sie einen, bevor Sie synchronisieren.",
+    "Wechsle zu einem Branch oder erstelle einen, bevor du synchronisierst.",
   "gitClientWindow.sync.conflicts": "Konflikte lösen",
   "gitClientWindow.sync.resolveConflicts":
-    "Lösen Sie Konfliktdateien unter Änderungen, bevor Sie synchronisieren.",
+    "Löse Konfliktdateien unter Änderungen, bevor du synchronisierst.",
   "gitClientWindow.sync.noBranch": "Kein Branch",
   "gitClientWindow.sync.createBranch":
-    "Erstellen Sie einen Branch oder wechseln Sie zu einem, bevor Sie synchronisieren.",
+    "Erstelle einen Branch oder wechsle zu einem, bevor du synchronisierst.",
   "gitClientWindow.sync.noRemote": "Kein Remote",
   "gitClientWindow.sync.addRemote":
-    "Fügen Sie ein Git-Remote hinzu, bevor Sie fetchen, pullen oder pushen.",
+    "Füge ein Git-Remote hinzu, bevor du fetchst, pullst oder pushst.",
   "gitClientWindow.sync.publish": "Upstream veröffentlichen",
   "gitClientWindow.sync.publishDesc":
-    "Veröffentlichen Sie {branch} auf {remote} und richten Sie das Upstream-Tracking ein.",
+    "Veröffentliche {branch} auf {remote} und richte das Upstream-Tracking ein.",
   "gitClientWindow.sync.divergedDesc":
-    "Abgewichen: {ahead} voraus, {behind} zurück. Fetchen Sie den neuesten Stand und gleichen Sie ihn dann mit Merge ab.",
+    "Abgewichen: {ahead} voraus, {behind} zurück. Fetche den neuesten Stand und gleiche ihn dann mit Merge ab.",
   "gitClientWindow.sync.behindDesc":
-    "{behind} hinter {ref}. Holen Sie die Fast-Forward-Änderungen per Pull.",
-  "gitClientWindow.sync.aheadDesc": "{ahead} vor {ref}. Pushen Sie die lokalen Commits.",
+    "{behind} hinter {ref}. Hole die Fast-Forward-Änderungen per Pull.",
+  "gitClientWindow.sync.aheadDesc": "{ahead} vor {ref}. Pushe die lokalen Commits.",
   "gitClientWindow.sync.upToDateDesc":
     "Auf dem Stand von {ref}. Fetch prüft auf Remote-Aktualisierungen.",
   "gitClientWindow.sync.mergeHint":
-    "Nutzen Sie nach dem Fetch den Merge-Einstieg, um abgewichene Branches abzugleichen.",
+    "Nutze nach dem Fetch den Merge-Einstieg, um abgewichene Branches abzugleichen.",
   "governedDelivery.ui.prNumber": "Pull-Request-Nummer",
   "governedDelivery.ui.prNumberHint":
     "Geben Sie die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
