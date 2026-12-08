@@ -749,6 +749,22 @@ function sameSyncTarget(reviewed: GitSyncPreview, now: GitSyncPreview): boolean 
   );
 }
 
+/** Why a pull may not start now: the person's own operation first, then a dirty tree. */
+async function pullStartRefusal(
+  context: ChatGitWriteContext,
+  sync: SyncRun,
+  dirty: boolean,
+): Promise<ChatGitWriteResult | undefined> {
+  if (sync.kind !== "pull") return undefined;
+  // Only a merge or rebase this pull starts is undone; one the person started stays theirs.
+  const inProgress = await operationRefusal(context);
+  if (inProgress !== undefined) return { outcome: "blocked", reason: inProgress };
+  // A pull that joins a diverged branch starts from a clean tree, so an abort restores it exactly.
+  return sync.pullStrategy !== undefined && dirty
+    ? { outcome: "blocked", reason: "dirty-worktree" }
+    : undefined;
+}
+
 async function runSync(
   context: ChatGitWriteContext,
   sync: SyncRun,
@@ -760,13 +776,8 @@ async function runSync(
   const before = await buildSyncPreview(kind, root, remote, seams);
   if (!before.executable)
     return { outcome: "blocked", reason: before.blockReason ?? "unavailable" };
-  // A pull that joins a diverged branch starts from a clean tree, so an abort restores it exactly.
-  if (sync.pullStrategy !== undefined) {
-    if (before.dirty) return { outcome: "blocked", reason: "dirty-worktree" };
-    // Only a merge or rebase this pull starts is undone; one the person started stays theirs.
-    const inProgress = await operationRefusal(context);
-    if (inProgress !== undefined) return { outcome: "blocked", reason: inProgress };
-  }
+  const startRefusal = await pullStartRefusal(context, sync, before.dirty);
+  if (startRefusal !== undefined) return startRefusal;
   // A remote re-pointed while the card was open is refused before the network, never fetched from.
   if (!sameSyncTarget(reviewed, before) || !(await sameFetchDestination(context, sync, before)))
     return CHANGED_SINCE_REVIEW;
@@ -895,11 +906,13 @@ async function syncReview(
   },
 ): Promise<SyncReview | ChatGitWriteRefusal> {
   const { kind, strategy, reviewed, remoteAlias, seams } = sync;
+  // A pull during the person's own merge, rebase, cherry-pick or revert names that operation, even
+  // when it left changed files behind; a fetch leaves the working tree alone and stays possible.
+  const inProgress = kind === "pull" ? await operationRefusal(context) : undefined;
+  if (inProgress !== undefined) return { refused: "blocked", reason: inProgress };
   // Joining a diverged branch starts from a clean tree: a conflict is then undone exactly.
   if (strategy !== undefined && reviewed.dirty)
     return { refused: "blocked", reason: "dirty-worktree" };
-  const inProgress = strategy === undefined ? undefined : await operationRefusal(context);
-  if (inProgress !== undefined) return { refused: "blocked", reason: inProgress };
   const upstream =
     kind === "pull" ? await reviewedPullUpstream(context, reviewed, remoteAlias) : undefined;
   if (kind === "pull" && upstream === undefined)

@@ -2324,6 +2324,52 @@ describe("Chat Git write refusals and drift", () => {
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
   });
 
+  it("refuses a plain pull during the person's own merge before anyone is asked", async () => {
+    const f = repositoryFixture("governed-assist");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    expect(await writeTurn(f, { operation: "git.pull" })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("names the person's merge, not the changes it left, when a strategy pull meets it", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    // A merge that stopped on a conflict leaves both the marker and changed files behind.
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    writeFileSync(
+      join(f.root, "docs/plan.md"),
+      "<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs\n",
+    );
+    expect(await writeTurn(f, { operation: "git.pull", strategy: "merge" })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("refuses an approved plain pull when the person started a merge while the card was open", async () => {
+    const f = repositoryFixture("governed-assist");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    const pending = await writeTurn(f, { operation: "git.pull" }, "approve", () => {
+      writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    });
+    expect(pending?.gitWrite).toMatchObject({ operation: "git.pull" });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("still fetches during the person's own merge, which leaves the working tree alone", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const { remote } = await divergedBranch(f, undefined, undefined);
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    await writeTurn(f, { operation: "git.fetch" });
+    expect(lastWrite()).toMatchObject({ operation: "git.fetch", outcome: "completed" });
+    expect(git(f.root, ["rev-parse", "refs/remotes/origin/topic/plan"])).toBe(remote);
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+  });
+
   it("does not call a plain pull's missing upstream branch a missing pull request", async () => {
     const f = repositoryFixture("autonomous-delivery");
     const bare = await withHttpRemote(f);

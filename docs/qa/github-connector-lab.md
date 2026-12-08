@@ -1136,6 +1136,16 @@ the actual UI result and the independent Git observation. A write needs a receip
 | Review or deliver a change on GitHub          | Use the connected GitHub Pod's compare, PR and merge actions in Chat                                    | The existing #4613 and #4614 native checks match the chosen comparison, PR and head                                |
 | Clone a repository or open a new local folder | Add the folder using the available repository dialog, connect it in Chat and ask for the branch         | The registered folder and Git branch match Chat. Repeat folder admission through the Workbench composer in #4616   |
 
+Chat also goes beyond the window. These rows are walked in a clean checkout of a bare non-GitHub
+remote that serves one pull request head, in each access mode:
+
+| Function                                     | Ordinary Chat path                                                                          | Independent observation                                                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Check out a pull request                     | Ask to check out pull request #N from a remote into a named new branch                      | The branch exists at the remote's `refs/pull/N/head` commit, HEAD is on it and the other branches are unchanged                      |
+| Branch from a start point or a detached HEAD | Ask for a branch that starts at a named branch, or at the detached commit, and switch to it | HEAD names the new branch at the requested commit; a status read names the detached commit                                           |
+| Pull with rebase or merge                    | Ask to pull a diverged branch and rebase onto it, or merge it                               | Rebase: the local commit sits on the upstream commit. A conflict: HEAD unchanged, no operation in progress, the reply names the file |
+| Pull during the person's own merge           | Ask to pull while a merge the person started waits                                          | Refused before anyone is asked as `merge-in-progress`; the merge, its index and HEAD are unchanged                                   |
+
 The Chat walk below holds the receipts for each access mode. The Git client window stays in Release 2; its retirement is #4646, gated on this table being green and no open Chat Git defect.
 
 ### Chat Git parity walk (#4615)

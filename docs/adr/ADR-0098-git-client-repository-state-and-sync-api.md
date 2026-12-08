@@ -264,11 +264,13 @@ detached HEAD (the way to save work done there) and, with an optional `startPoin
 branch, a remote-tracking branch or a commit: the start point is validated against option and
 revision-expression forms and resolved with `rev-parse --verify --end-of-options <name>^{commit}`,
 and the kernel's `base-branch-missing` preflight does not apply to such a start
-(`startPointKind: "revision"`). A commit, stage, unstage or branch write is also refused during a
-merge, rebase, cherry-pick or revert, each with a reason naming the operation
+(`startPointKind: "revision"`). A commit, stage, unstage, branch, pull or pull request checkout is
+also refused before anyone is asked during a merge, rebase, cherry-pick or revert, each with a
+reason naming the operation even when that operation left changed files behind
 (`merge-in-progress`, `rebase-in-progress`, `cherry-pick-in-progress`, `revert-in-progress`), and
 beside unresolved conflicts (`unresolved-conflicts`), because such an index has no single tree a
-card could bind. The Git window and the Chat's status and summary reads carry the same facts: the
+card could bind; a pull checks this again when it runs, and a fetch leaves the working tree alone
+and stays possible. The Git window and the Chat's status and summary reads carry the same facts: the
 `headCommit` a detached HEAD names and the `operationInProgress` the repository waits in.
 `git.pr-checkout` fetches `refs/pull/<n>/head` from a named remote (default `origin`) through the
 same reviewed, pinned destination as a fetch and switches to a new local branch (default
