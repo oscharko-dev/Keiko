@@ -73,6 +73,7 @@ import {
 } from "./reviewSummaryTool.js";
 import {
   gitHubJsonObject,
+  gitHubRefusalTiming,
   type GitHubReviewRead,
   type GitHubReviewReadTool,
 } from "./reviewPull.js";
@@ -710,7 +711,7 @@ async function executeCheckFailures<Context extends ManagedMcpInvocationContext>
   if ("result" in scoped) return scoped.result;
   const { read, repository } = scoped;
   const failures = await readGitHubCheckFailures(read, repository, args.number);
-  if ("reason" in failures) return refusal(failures.reason);
+  if ("reason" in failures) return refusal(failures.reason, gitHubRefusalTiming(failures));
   return checkFailuresResult(failures, {
     maxTextBytes: budget(options.maxTextBytes(context)),
     maxResultBytes: operation.declaration.descriptor.bounds.maxResultBytes,

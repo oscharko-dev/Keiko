@@ -23,7 +23,12 @@ import { githubPullSnapshot } from "./fileListSnapshot.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubRestReadRequest } from "./requests.js";
 import type { GitHubRepository } from "./repositoryScope.js";
-import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
+import {
+  gitHubJsonObject,
+  gitHubReviewReadReply,
+  type GitHubReviewRead,
+  type GitHubReviewReadRefusal,
+} from "./reviewPull.js";
 
 /** The failure context of a pull request's head, read from GitHub and bounded like Git Delivery's. */
 export interface GitHubCheckFailures {
@@ -53,8 +58,7 @@ interface GitHubFailedStatus {
   /** Where GitHub says the details are, as host and path only. Untrusted text, never a link. */
   readonly details?: string;
 }
-export type GitHubCheckFailureOutcome =
-  GitHubCheckFailures | { readonly reason: GitHubReadRefusal };
+export type GitHubCheckFailureOutcome = GitHubCheckFailures | GitHubReviewReadRefusal;
 
 const BAD = { reason: "github-response-unavailable" } as const;
 const STATUS_LIMIT = 100;
@@ -80,6 +84,17 @@ const DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
   "access-forbidden",
   "missing-permission",
   "repository-unavailable",
+]);
+// What concerns only a job's log or its storage: the rest of the context still answers. A rate
+// limit, a reflected credential or a changed connection refuse the whole read with their reason.
+const LOG_DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
+  ...DEGRADABLE,
+  "github-response-unavailable",
+  "github-unavailable",
+  "redirect-refused",
+  "target-refused",
+  "tls-untrusted",
+  "unreachable",
 ]);
 
 /**
@@ -362,25 +377,38 @@ function logRead(repository: GitHubRepository, job: number): GitHubRestReadReque
   };
 }
 
-/** Reads a failed job's log end. A log that cannot be read leaves the rest of the context intact. */
+/**
+ * Reads a failed job's log end. A log that cannot be read, or whose storage cannot, leaves the rest
+ * of the context intact; any other refusal ends the read with its own reason.
+ */
 async function readJobLog(
   session: Session,
   job: { readonly id: number; readonly name: unknown },
   source: GitCiFailureSourceRef,
-): Promise<void> {
+): Promise<GitHubReviewReadRefusal | undefined> {
   if (session.logsRead >= LOG_EXCERPTS || session.calls >= CONTENT_CALLS) {
     session.logUnavailable = true;
-    return;
+    return undefined;
   }
   session.calls += 1;
   session.logsRead += 1;
   const reply = gitHubReviewReadReply(await session.read(logRead(session.repository, job.id)));
+  if ("reason" in reply && !LOG_DEGRADABLE.has(reply.reason)) return reply;
   if ("reason" in reply || typeof reply.body !== "string") {
     session.logUnavailable = true;
-    return;
+    return undefined;
   }
   if (reply.exposesCredential !== undefined) session.floors.add(reply.exposesCredential);
-  const excerpt = gitHubJobLogExcerpt(reply.body);
+  keepLogExcerpt(session, gitHubJobLogExcerpt(reply.body), job, source);
+  return undefined;
+}
+
+function keepLogExcerpt(
+  session: Session,
+  excerpt: string,
+  job: { readonly id: number; readonly name: unknown },
+  source: GitCiFailureSourceRef,
+): void {
   if (excerpt === "") return;
   if (!chargeKept(session, excerpt)) {
     session.collection.truncated = true;
@@ -426,9 +454,9 @@ async function readJob(
   session.sources.add(key);
   const source = { kind: "workflow-run", id: job.run_id } as const;
   appendGitCiJob(job, source, textPolicy(session), session.collection);
-  if (isGitCiFailedCompletion(job))
-    await readJobLog(session, { id: run.id, name: job.name }, source);
-  return undefined;
+  return isGitCiFailedCompletion(job)
+    ? readJobLog(session, { id: run.id, name: job.name }, source)
+    : undefined;
 }
 
 async function readRun(

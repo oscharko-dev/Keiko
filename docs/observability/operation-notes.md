@@ -1811,11 +1811,15 @@ upstream response, credential or endpoint.
 `read`, `no-redirect` (GitHub answered without the documented redirect), `redirect-refused` (an
 address that is not absolute HTTPS, carries user information, is too long, names a host that is not
 GitHub's log storage for a hosted connection, or a second redirect), `storage-refused` (the storage
-did not serve the log), `too-large` (past 16 MiB) or `credential-reflected` (the address or the log's
-end spells the credential). It adds the storage class (`github-storage` or `other`), the bytes read
-and the bytes kept. It shares the read's correlation id and carries no address, host, signature or
-log text. A gateway failure on the second hop is recorded as `github.transport.failed` with phase
-`read`.
+did not serve the log), `too-large` (past 16 MiB), `credential-reflected` (the address or the log's
+end spells the credential) or `unreachable` (the storage could not be reached, the egress policy
+refused it, the read ran out of time or the answer broke off). It adds the storage class
+(`github-storage` or `other`), the bytes read and the bytes kept. It shares the read's correlation id
+and carries no address, host, signature or log text. A gateway failure on the second hop is also
+recorded as `github.transport.failed` with phase `read`, which keeps the failure's own reason. When
+only the log or its storage fails, the failed checks answer without that excerpt and say so; a rate
+limit, a reflected credential or a changed connection refuse the whole read with their own reason,
+and a rate limit's `resetAt` or `retryAfterSeconds` reaches the model.
 
 `github.connection.activity` records every refusal of a connection request, also the ones that
 never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,

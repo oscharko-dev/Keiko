@@ -35525,6 +35525,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "storage-refused",
           "too-large",
           "credential-reflected",
+          "unreachable",
         ],
       },
       storage: {

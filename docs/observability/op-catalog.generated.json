@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "07a31dca221ba5dcf2db05310777d910d6a54557bd30c74a9256882adfdb9620",
+    "catalogDigest": "a82ced0a5ce5820ae9a27242f9d29a458ef238e14d5d7d94afd55ca2761ddb34",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36926,7 +36926,8 @@
               "redirect-refused",
               "storage-refused",
               "too-large",
-              "credential-reflected"
+              "credential-reflected",
+              "unreachable"
             ]
           },
           "storage": {
@@ -36952,8 +36953,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.check-log.read.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubJobLog.ts:39",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubJobLog.ts:93"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubJobLog.ts:40",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubJobLog.ts:94"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -136603,7 +136604,7 @@
     {
       "op": "github.check-log.read",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubJobLog.ts:42",
+      "site": "packages/keiko-connector-runtime/src/githubJobLog.ts:43",
       "package": "keiko-connector-runtime"
     },
     {

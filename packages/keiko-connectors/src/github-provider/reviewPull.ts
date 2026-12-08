@@ -1,4 +1,7 @@
-import { githubResponseFailure } from "../github-connection-verification.js";
+import {
+  githubResponseFailure,
+  type GitHubConnectionFailure,
+} from "../github-connection-verification.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
@@ -50,13 +53,40 @@ export function gitHubJsonObject(value: unknown): Readonly<Record<string, unknow
     : undefined;
 }
 
+/** A refused read and, for a rate limit, when GitHub allows the next one. */
+export interface GitHubReviewReadRefusal {
+  readonly reason: GitHubReadRefusal;
+  readonly resetAt?: number;
+  readonly retryAfterSeconds?: number;
+}
+
 type GitHubReviewReadReply =
-  Extract<GitHubHttpReadResult, { kind: "response" }> | { readonly reason: GitHubReadRefusal };
+  Extract<GitHubHttpReadResult, { kind: "response" }> | GitHubReviewReadRefusal;
+
+function refusedRead(failure: GitHubConnectionFailure): GitHubReviewReadRefusal {
+  const resetAt = "resetAt" in failure ? failure.resetAt : undefined;
+  const retryAfterSeconds = "retryAfterSeconds" in failure ? failure.retryAfterSeconds : undefined;
+  return {
+    reason: failure.reason,
+    ...(resetAt === undefined ? {} : { resetAt }),
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+  };
+}
+
+/** A refusal's timing facts for the model, so it does not retry before GitHub allows it. */
+export function gitHubRefusalTiming(refusal: GitHubReviewReadRefusal): CatalogJsonObject {
+  return {
+    ...(refusal.resetAt === undefined ? {} : { resetAt: refusal.resetAt }),
+    ...(refusal.retryAfterSeconds === undefined
+      ? {}
+      : { retryAfterSeconds: refusal.retryAfterSeconds }),
+  };
+}
 
 export function gitHubReviewReadReply(response: GitHubHttpReadResult): GitHubReviewReadReply {
   if (response.kind === "stale-connection") return { reason: "connection-changed" };
   const failure = githubResponseFailure(response);
-  if (failure !== undefined) return { reason: failure.reason };
+  if (failure !== undefined) return refusedRead(failure);
   return response.kind !== "response" || response.truncated === true
     ? { reason: "github-response-unavailable" }
     : response;

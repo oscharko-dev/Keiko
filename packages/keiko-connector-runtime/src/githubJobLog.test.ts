@@ -129,6 +129,39 @@ describe("a failed job's log through GitHub's one redirect (owner decision 2026-
     });
   });
 
+  it.each([
+    [
+      "a storage that cannot be reached",
+      (): Response => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+    [
+      "a storage whose answer breaks off",
+      (): Response =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller): void {
+              controller.enqueue(new TextEncoder().encode("##[group]Run npm test\n"));
+              controller.error(new TypeError("connection reset"));
+            },
+          }),
+        ),
+    ],
+  ])("records %s and keeps the transport's own reason", async (_case, storage) => {
+    const { write, options } = wire(redirect(STORAGE), storage);
+    const result = await requestGatewayGitHubRead(options, hosted(), LOG_ROUTE);
+    expect(result).toMatchObject({ kind: "transport-failure", reason: "unreachable" });
+    const line = checkLog(write);
+    expect(expectActivityLogProof("github.check-log.read.body-free", line)).toMatchObject({
+      outcome: "unreachable",
+      storage: "github-storage",
+    });
+    for (const secret of [TOKEN, "productionresultssa1", "signed-fixture"])
+      expect(line).not.toContain(secret);
+    expect(line).toContain("corr-log");
+  });
+
   it("follows exactly one redirect: a second one from the storage is refused", async () => {
     const { fetchImpl, write, options } = wire(redirect(STORAGE), () => redirect(STORAGE));
     await expect(requestGatewayGitHubRead(options, hosted(), LOG_ROUTE)).resolves.toEqual({

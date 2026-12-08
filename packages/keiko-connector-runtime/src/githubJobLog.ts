@@ -33,6 +33,7 @@ const OUTCOMES = [
   "storage-refused",
   "too-large",
   "credential-reflected",
+  "unreachable",
 ] as const;
 type JobLogOutcome = (typeof OUTCOMES)[number];
 
@@ -148,18 +149,29 @@ function unavailable(truncated: boolean): GitHubHttpReadResult {
   return { kind: "response", status: 200, headers: new Headers(), body: undefined, truncated };
 }
 
-async function storageResponse(hop: GitHubJobLogHop, url: URL): Promise<Response> {
-  return fetchGovernedConnector(url.toString(), {
-    method: "GET",
-    // The signed address carries the access. No GitHub credential and no GitHub header goes there.
-    prepareHeaders: () => new Headers({ Accept: "text/plain" }),
-    signal: hop.signal,
-    egress: connectorEgressPolicy(hop.egress, hop.addressClass),
-    maxResponseBytes: GITHUB_JOB_LOG_LIMIT_BYTES + 65_536,
-    log: hop.gatewayLog(),
-    correlationId: hop.correlationId,
-    fetchImpl: hop.fetchImpl,
-  });
+async function storageResponse(
+  hop: GitHubJobLogHop,
+  url: URL,
+  storage: "github-storage" | "other",
+): Promise<Response> {
+  try {
+    return await fetchGovernedConnector(url.toString(), {
+      method: "GET",
+      // The signed address carries the access. No GitHub credential and no GitHub header goes there.
+      prepareHeaders: () => new Headers({ Accept: "text/plain" }),
+      signal: hop.signal,
+      egress: connectorEgressPolicy(hop.egress, hop.addressClass),
+      maxResponseBytes: GITHUB_JOB_LOG_LIMIT_BYTES + 65_536,
+      log: hop.gatewayLog(),
+      correlationId: hop.correlationId,
+      fetchImpl: hop.fetchImpl,
+    });
+  } catch (error) {
+    // Unreachable, refused by the egress policy or out of time: the outcome is recorded here and
+    // the transport keeps classifying the error, so the refusal keeps its own reason.
+    recordCheckLog(hop, "unreachable", { storage });
+    throw error;
+  }
 }
 
 async function readStoredLog(
@@ -174,6 +186,8 @@ async function readStoredLog(
   ).catch((error: unknown) => {
     if (error instanceof GatewayResponseBodyValidationError && error.validation === "size-exceeded")
       return undefined;
+    // The storage's answer broke off before its end; the transport classifies the error.
+    recordCheckLog(hop, "unreachable", { storage });
     throw error;
   });
   if (read === undefined || read.overLimit) {
@@ -235,7 +249,7 @@ export async function followGitHubJobLogRedirect(
   const admitted = admittedStorage(hop);
   if ("kind" in admitted) return admitted;
   const { url, storage } = admitted;
-  const response = await storageResponse(hop, url);
+  const response = await storageResponse(hop, url, storage);
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch(() => undefined);
     recordCheckLog(hop, "redirect-refused", { storage });

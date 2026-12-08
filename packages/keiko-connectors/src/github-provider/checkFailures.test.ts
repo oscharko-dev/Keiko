@@ -403,10 +403,10 @@ describe("the end of a failed job's log", () => {
     ],
     ["a log the storage would not serve", ok(undefined)],
     [
-      "a log that spells the credential",
-      { kind: "transport-failure", reason: "credential-reflected" },
+      "a log storage the network policy refuses",
+      { kind: "transport-failure", reason: "target-refused" },
     ],
-    ["an unreachable log storage", { kind: "transport-failure", reason: "target-refused" }],
+    ["an unreachable log storage", { kind: "transport-failure", reason: "unreachable" }],
   ] satisfies readonly [string, GitHubHttpReadResult][])(
     "keeps the rest of the context and says so for %s",
     async (_case, answer) => {
@@ -421,6 +421,35 @@ describe("the end of a failed job's log", () => {
         "step",
       ]);
       expect(result.context.completeness.complete).toBe(true);
+    },
+  );
+
+  it.each([
+    [
+      "a primary rate limit, with its reset time",
+      {
+        kind: "response",
+        status: 403,
+        headers: new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1765200000" }),
+        body: { message: "API rate limit exceeded" },
+      },
+      { reason: "primary-rate-limit", resetAt: 1765200000 },
+    ],
+    [
+      "a secondary rate limit, with its wait",
+      { kind: "response", status: 429, headers: new Headers({ "retry-after": "60" }), body: {} },
+      { reason: "secondary-rate-limit", retryAfterSeconds: 60 },
+    ],
+    [
+      "a log that spells the credential",
+      { kind: "transport-failure", reason: "credential-reflected" },
+      { reason: "credential-reflected" },
+    ],
+  ] satisfies readonly [string, GitHubHttpReadResult, Record<string, unknown>][])(
+    "refuses the whole read with GitHub's own reason for %s",
+    async (_case, answer, refusal) => {
+      const { read } = reader({ ...BASE_ROUTES, "/logs": answer });
+      await expect(readGitHubCheckFailures(read, repository, 7)).resolves.toEqual(refusal);
     },
   );
 
@@ -898,6 +927,23 @@ describe("check failures through the provider", () => {
       "github.check-failures",
       expect.objectContaining({ outcome: "refused", reason: "repository-outside-scope" }),
     );
+  });
+
+  it("tells the model when GitHub allows the next read after a rate limit on a job's log", async () => {
+    const { tool } = provider({
+      ...BASE_ROUTES,
+      "/logs": {
+        kind: "response",
+        status: 403,
+        headers: new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1765200000" }),
+        body: {},
+      },
+    });
+    const result = await tool.execute({ number: 7 }, context);
+    expect(result).toMatchObject({
+      isError: true,
+      data: { reason: "primary-rate-limit", resetAt: 1765200000 },
+    });
   });
 
   it("refuses arguments outside the declared schema", async () => {
