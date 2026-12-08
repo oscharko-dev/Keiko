@@ -16,6 +16,7 @@ import {
   type GitHubReviewFactGaps,
   type GitHubReviewFacts,
 } from "./reviewFacts.js";
+import type { GitHubReviewDelta } from "./reviewSince.js";
 import {
   GITHUB_REVIEW_RISKS_INPUT,
   readGitHubReviewRisks,
@@ -68,6 +69,11 @@ const COUNTS = object(
     resolved: NUMBER,
     approved: NUMBER,
     changesRequested: NUMBER,
+    approvedEarlier: NUMBER,
+    changesRequestedEarlier: NUMBER,
+    sinceCommits: NUMBER,
+    sinceFiles: NUMBER,
+    sinceFilesAtLeast: { type: "boolean" },
     passed: NUMBER,
     failed: NUMBER,
     pending: NUMBER,
@@ -178,6 +184,16 @@ function sourceGaps(facts: GitHubReviewFacts): number {
   ).length;
 }
 
+function sinceCounts(delta: GitHubReviewDelta | undefined): CatalogJsonObject {
+  return delta === undefined
+    ? {}
+    : {
+        sinceCommits: delta.commits,
+        sinceFiles: delta.files,
+        ...(delta.filesAtLeast ? { sinceFilesAtLeast: true } : {}),
+      };
+}
+
 function counts(facts: GitHubReviewFacts): CatalogJsonObject {
   return {
     files: facts.fileCount,
@@ -187,6 +203,7 @@ function counts(facts: GitHubReviewFacts): CatalogJsonObject {
     ...facts.checkCounts,
     ...facts.threads,
     ...facts.decisions,
+    ...sinceCounts(facts.sinceReview?.delta),
   };
 }
 

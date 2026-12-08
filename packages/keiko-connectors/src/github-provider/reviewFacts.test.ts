@@ -498,6 +498,119 @@ describe("GitHub review facts", () => {
     expect(renderGitHubReviewFacts(facts, "de")).toContain("Prüfungen sind fehlgeschlagen");
   });
 
+  it("names decisions on earlier revisions instead of dropping them", async () => {
+    const facts = await readGitHubReviewFacts(upstream(), binding, pull);
+    expect(facts).toMatchObject({
+      decisions: {
+        approved: 1,
+        changesRequested: 0,
+        approvedEarlier: 0,
+        changesRequestedEarlier: 1,
+      },
+    });
+    if ("reason" in facts) throw new Error("Fact block unavailable");
+    expect(renderGitHubReviewFacts(facts, "en")).toContain(
+      "On an earlier revision, not counted above: approvals 0, requests for changes 1.",
+    );
+    expect(renderGitHubReviewFacts(facts, "de")).toContain("Für einen früheren Stand");
+    expect(renderGitHubReviewFacts(facts, "en")).toContain(
+      "Readiness: failing checks 1, approvals on this revision 1, open review conversations 1.",
+    );
+    expect(renderGitHubReviewFacts(facts, "en")).not.toContain("Changed since your last review");
+  });
+
+  describe("changes since the viewing person's last review", () => {
+    const earlier = "c".repeat(40);
+    function withReview(
+      reviews: readonly unknown[],
+      compare: (page: number) => Promise<GitHubHttpReadResult>,
+    ): GitHubReviewRead {
+      return (operation) => {
+        if (operation.kind === "rest" && operation.path.endsWith("/reviews")) return reply(reviews);
+        if (operation.kind === "rest" && operation.path.includes("/compare/"))
+          return compare(Number(operation.query.get("page")));
+        return upstream()(operation);
+      };
+    }
+    const mine = { commit_id: earlier, user: { id: 15 }, state: "APPROVED" };
+    const names = (from: number, count: number): { filename: string }[] =>
+      Array.from({ length: count }, (_, index) => ({ filename: `f${String(from + index)}.ts` }));
+
+    it("counts commits and files since that review in both languages", async () => {
+      const read = vi.fn(
+        withReview([mine], () => reply({ total_commits: 3, behind_by: 0, files: names(0, 4) })),
+      );
+      const facts = await readGitHubReviewFacts(read, binding, pull);
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.sinceReview).toEqual({
+        commit: earlier,
+        delta: { commits: 3, files: 4, filesAtLeast: false, rewritten: false },
+      });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain(
+        "Changed since your last review at commit ccccccc: commits 3, files 4.",
+      );
+      expect(renderGitHubReviewFacts(facts, "de")).toContain("Commits 3, Dateien 4.");
+      const compare = read.mock.calls
+        .map(([operation]) => operation)
+        .filter((operation) => operation.kind === "rest" && operation.path.includes("/compare/"));
+      expect(compare).toHaveLength(1);
+    });
+
+    it("shows nothing without an earlier review, for a pending one, or one on the head", async () => {
+      for (const reviews of [
+        [],
+        [{ ...mine, state: "PENDING" }],
+        [mine, { commit_id: head, user: { id: 15 }, state: "COMMENTED" }],
+        [{ ...mine, user: { id: 99 } }],
+      ]) {
+        const read = vi.fn(withReview(reviews, () => reply({ total_commits: 1, files: [] })));
+        const facts = await readGitHubReviewFacts(read, binding, pull);
+        if ("reason" in facts) throw new Error("Fact block unavailable");
+        expect(facts).not.toHaveProperty("sinceReview");
+        expect(
+          read.mock.calls.some(
+            ([operation]) => operation.kind === "rest" && operation.path.includes("/compare/"),
+          ),
+        ).toBe(false);
+      }
+    });
+
+    it("reports a lower bound at GitHub's file cap and bounds the reads", async () => {
+      const read = vi.fn(
+        withReview([mine], (page) =>
+          reply({ total_commits: 9, behind_by: 0, files: names((page - 1) * 100, 100) }),
+        ),
+      );
+      const facts = await readGitHubReviewFacts(read, binding, pull);
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.sinceReview?.delta).toMatchObject({ files: 300, filesAtLeast: true });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain("files at least 300.");
+      expect(
+        read.mock.calls.filter(
+          ([operation]) => operation.kind === "rest" && operation.path.includes("/compare/"),
+        ),
+      ).toHaveLength(3);
+    });
+
+    it("names a rewritten history and an unreadable comparison", async () => {
+      const rewritten = await readGitHubReviewFacts(
+        withReview([mine], () => reply({ total_commits: 2, behind_by: 1, files: names(0, 1) })),
+        binding,
+        pull,
+      );
+      if ("reason" in rewritten) throw new Error("Fact block unavailable");
+      expect(renderGitHubReviewFacts(rewritten, "en")).toContain("History was rewritten");
+      const hostile = await readGitHubReviewFacts(
+        withReview([mine], () => reply({ total_commits: "many", files: "none" })),
+        binding,
+        pull,
+      );
+      if ("reason" in hostile) throw new Error("Fact block unavailable");
+      expect(hostile.sinceReview).toEqual({ commit: earlier });
+      expect(renderGitHubReviewFacts(hostile, "en")).toContain("could not be read");
+    });
+  });
+
   it("refuses facts if the pull request head moved while reading", async () => {
     const reader = upstream({ ...upstreamPull, head: { sha: "e".repeat(40) } });
     await expect(readGitHubReviewFacts(reader, binding, pull)).resolves.toEqual({

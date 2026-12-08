@@ -23,7 +23,7 @@ import {
   gitHubReplyConfirmation,
   publishGitHubReview,
   publishGitHubReviewReply,
-  validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
   validateGitHubReviewReplyPublication,
   type GitHubEverydayWriteInput,
   type GitHubReviewDraft,
@@ -384,11 +384,11 @@ async function submitReview(
   const key = gitHubReviewEffectKey(draft, event);
   if (ports.journal.state(key) !== "fresh")
     return observeReview(options, drafts, ports, draft, event, key);
-  const invalid =
-    checkGitHubReviewJournal(ports, key) ??
-    (await validateGitHubReviewPublication(ports.read, draft, event));
-  if (invalid !== undefined)
-    return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
+  const journal = checkGitHubReviewJournal(ports, key);
+  if (journal !== undefined)
+    return reportWorkflow(options, "confirm", { outcome: "refused", reason: journal });
+  const invalid = await validateGitHubReviewPublicationResult(ports.read, draft, event);
+  if (invalid !== undefined) return reportWorkflow(options, "confirm", invalid);
   const guard = await submitGuard(options, draft, event, invocationId, signal, argumentsDigest);
   if ("reason" in guard)
     return reportWorkflow(options, "confirm", { outcome: "refused", reason: guard.reason });

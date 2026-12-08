@@ -12,7 +12,7 @@ import {
   gitHubReviewReplyTargetKey,
   publishGitHubReview,
   publishGitHubReviewReply,
-  validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
   validateGitHubReviewReplyPublication,
   type GitHubReadProviderOptions,
   type GitHubReviewSubmitFailure,
@@ -120,10 +120,10 @@ function submit(
     });
     const key = gitHubReviewEffectKey(draft, event);
     if (ports.journal.state(key) !== "fresh") return publishGitHubReview(ports, draft, event);
-    const invalid =
-      checkGitHubReviewJournal(ports, key) ??
-      (await validateGitHubReviewPublication(ports.read, draft, event));
-    if (invalid !== undefined) return refused(invalid);
+    const journal = checkGitHubReviewJournal(ports, key);
+    if (journal !== undefined) return refused(journal);
+    const invalid = await validateGitHubReviewPublicationResult(ports.read, draft, event);
+    if (invalid !== undefined) return invalid;
     const guard = await reviewGuard(
       context,
       GITHUB_SUBMIT_REVIEW,

@@ -327,6 +327,8 @@ const TEXT_FIELDS = [
   "author",
   "authorAssociation",
   "commit",
+  "reviewCommit",
+  "submittedAt",
   "blobSha",
   "base",
   "head",
