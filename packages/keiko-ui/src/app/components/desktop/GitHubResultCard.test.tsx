@@ -2193,7 +2193,7 @@ describe("operations Keiko does not support yet", () => {
         why: "internal ledger text",
       }),
     );
-    const card = within(screen.getByRole("region", { name: "Not supported yet" }));
+    const card = within(screen.getByRole("region", { name: "Not supported" }));
     expect(card.getByText(new RegExp(text, "u"))).toBeVisible();
     expect(screen.queryByText("internal ledger text")).toBeNull();
   });
