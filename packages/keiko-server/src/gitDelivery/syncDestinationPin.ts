@@ -41,6 +41,17 @@ export interface SyncDestinationPin {
    * stops when the branch tracks another one by the time it runs.
    */
   readonly upstream?: ReviewedUpstream | undefined;
+  /**
+   * How a pull joins a diverged branch. Absent, a pull only fast-forwards; set, it rebases onto or
+   * merges the card's upstream branch, and the caller undoes a run that stops on a conflict.
+   */
+  readonly pullStrategy?: "rebase" | "merge" | undefined;
+  /**
+   * A fetch of this one explicit refspec (a pull request's head) instead of the remote's configured
+   * ones. The connected GitHub transport fetches only configured refspecs, so such a fetch goes
+   * through Git.
+   */
+  readonly fetchRefspec?: string | undefined;
   /** Told when the remote no longer reaches that address: the run stops before the network. */
   readonly onChanged: () => void;
 }
@@ -81,6 +92,8 @@ export interface PinnedSyncDestination {
   readonly stop: () => GitProcessResult;
   /** Runs `runner`'s fetch or pull against the reviewed address only. */
   readonly wrap: (runner: GitProcessRunner) => GitProcessRunner;
+  /** Whether the run fetches an explicit refspec, which only Git's own transport carries. */
+  readonly explicitFetch: boolean;
   /** The remote branch a pull of `branch` merges, read now and held to the card's upstream. */
   readonly pullMerge: (branch: string, options: GitProcessOptions) => Promise<PullMerge>;
 }
@@ -460,13 +473,24 @@ async function removePinScratch(directory: string, scope: SyncDestinationPinScop
   }
 }
 
+// What a pull's strategy asks of Git. Only the card's strategy reaches the argv, never a value the
+// remote or the model supplied.
+const PULL_STRATEGY_FLAGS = {
+  "fast-forward": ["--ff-only", "--no-edit"],
+  merge: ["--no-rebase", "--no-edit"],
+  rebase: ["--rebase", "--no-autostash"],
+} as const;
+
 function pinnedArgs(
   cwd: string,
   configuration: string,
   privateRemote: string,
   target: PinnedTarget,
 ): readonly string[] {
-  const command = target.merge === undefined ? ["fetch"] : ["pull", "--ff-only", "--no-edit"];
+  const command =
+    target.merge === undefined
+      ? ["fetch"]
+      : ["pull", ...PULL_STRATEGY_FLAGS[target.strategy ?? "fast-forward"]];
   return [
     ...GIT_BASE_ARGS,
     "-C",
@@ -478,6 +502,7 @@ function pinnedArgs(
     "--",
     privateRemote,
     ...(target.merge === undefined ? [] : [target.merge]),
+    ...(target.merge === undefined && target.refspec !== undefined ? [target.refspec] : []),
   ];
 }
 
@@ -493,6 +518,10 @@ interface PinnedTarget {
   readonly alias: string;
   /** The remote branch a pull merges, as the card showed it; none for a fetch. */
   readonly merge: string | undefined;
+  /** How a pull joins the branch; a fast-forward when absent. */
+  readonly strategy?: "rebase" | "merge" | undefined;
+  /** The one refspec a fetch is limited to; the remote's configured ones when absent. */
+  readonly refspec?: string | undefined;
 }
 
 async function runPinned(
@@ -641,10 +670,11 @@ async function readPinnedTarget(
   const settings = await remoteSettings(scope, pin.remoteAlias, options);
   if (settings === undefined) return undefined;
   const alias = pin.remoteAlias;
-  if (plan.branch === undefined) return { plan, settings, address, alias, merge: undefined };
+  if (plan.branch === undefined)
+    return { plan, settings, address, alias, merge: undefined, refspec: pin.fetchRefspec };
   const merge = await pullMerge(pin, scope, plan.branch, options);
   if (merge === undefined || merge === "changed") return merge;
-  return { plan, settings, address, alias, merge: merge.ref };
+  return { plan, settings, address, alias, merge: merge.ref, strategy: pin.pullStrategy };
 }
 
 /** A fetch or pull bound to the remote and the address the person approved on its card. */
@@ -660,6 +690,7 @@ export function pinSyncDestination(
     admits: (remoteAlias, url) => remoteAlias === pin.remoteAlias && reviewedAddress(url, pin.url),
     stop,
     pullMerge: (branch, options) => pullMerge(pin, scope, branch, options),
+    explicitFetch: pin.fetchRefspec !== undefined,
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {

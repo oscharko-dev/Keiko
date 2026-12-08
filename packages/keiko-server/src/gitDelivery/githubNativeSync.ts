@@ -134,7 +134,8 @@ interface SyncInvocation {
   readonly read: GitProcessRunner;
   readonly fallback: GitProcessRunner;
   /** The destination the person approved; a connected fetch from any other repository stops. */
-  readonly reviewed?: Pick<PinnedSyncDestination, "admits" | "stop" | "pullMerge"> | undefined;
+  readonly reviewed?:
+    Pick<PinnedSyncDestination, "admits" | "stop" | "pullMerge" | "explicitFetch"> | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
 }
@@ -351,6 +352,21 @@ export async function connectedSyncDestination(
   return route.kind === "connected" ? connectedFetchUrl(route.binding) : undefined;
 }
 
+async function connectedSync(
+  deps: GitHubNativeSyncDeps,
+  invocation: SyncInvocation,
+  route: Extract<SyncRoute, { readonly kind: "connected" }>,
+): Promise<GitHubSyncTransportResult> {
+  const { reviewed } = invocation;
+  // The connected transport fetches only the remote's configured refspecs: a fetch of one explicit
+  // refspec is carried by Git, which reaches the same reviewed address.
+  if (reviewed?.explicitFetch === true) return fetchWithoutConnection(invocation, "not-in-scope");
+  return reviewed === undefined ||
+    reviewed.admits(route.target.alias, connectedFetchUrl(route.binding))
+    ? scopedFetch(deps, invocation, route.target, route.binding)
+    : reviewed.stop();
+}
+
 async function dispatchSync(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
@@ -360,13 +376,8 @@ async function dispatchSync(
   const route = await syncRoute(deps, invocation);
   if (options.abortSignal?.aborted === true) return unavailableSync(false);
   switch (route.kind) {
-    case "connected": {
-      const { reviewed } = invocation;
-      return reviewed === undefined ||
-        reviewed.admits(route.target.alias, connectedFetchUrl(route.binding))
-        ? scopedFetch(deps, invocation, route.target, route.binding)
-        : reviewed.stop();
-    }
+    case "connected":
+      return connectedSync(deps, invocation, route);
     case "without-connection":
       return fetchWithoutConnection(invocation, route.reason);
     case "git":

@@ -156,7 +156,8 @@ function preflightBranchCreate(
   if (branchExists(snapshot, inputs.branchName)) {
     findings.push(blocking("branch-already-exists"));
   }
-  if (!branchExists(snapshot, inputs.baseBranchName)) {
+  // A start at a commit, a remote-tracking branch or a detached HEAD names no local base branch.
+  if (inputs.startPointKind !== "revision" && !branchExists(snapshot, inputs.baseBranchName)) {
     findings.push(blocking("base-branch-missing"));
   }
   if (snapshot.headDetached) {

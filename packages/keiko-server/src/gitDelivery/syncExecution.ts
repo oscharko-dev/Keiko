@@ -55,6 +55,14 @@ import {
   type GitHubNativeSyncDeps,
   type GitHubSyncTransportResult,
 } from "./githubNativeSync.js";
+import { gitOperationInProgressKind } from "@oscharko-dev/keiko-workspace/internal/git-index";
+import { isDenied } from "@oscharko-dev/keiko-workspace";
+import {
+  readHeadCommit,
+  recoverStoppedPull,
+  type PullConflictRecovery,
+  type PullRecoveryPorts,
+} from "./syncPullRecovery.js";
 import {
   pinSyncDestination,
   type PinnedSyncDestination,
@@ -393,6 +401,10 @@ export interface SyncExecuteResult {
   readonly ahead?: number | undefined;
   readonly behind?: number | undefined;
   readonly truncated: boolean;
+  /** A strategy pull that stopped on a conflict: the files, and whether Keiko undid it. */
+  readonly conflict?: PullConflictRecovery | undefined;
+  /** A fetch of an explicit refspec found no such ref on the remote. */
+  readonly remoteRefMissing?: true | undefined;
 }
 
 function syncArgs(operation: GitSyncOperation, remote: string | undefined): readonly string[] {
@@ -573,6 +585,47 @@ async function runSyncNetworkGit(
   }
 }
 
+function recoveryPorts(repoRoot: string, seams: NormalizedSyncSeams): PullRecoveryPorts {
+  return {
+    run: (args) => runGit(repoRoot, seams, args),
+    operationInProgress: () => gitOperationInProgressKind(repoRoot),
+    nameable: (path) => !isDenied(path),
+  };
+}
+
+const REMOTE_REF_MISSING = /couldn't find remote ref/iu;
+
+/**
+ * For a pull with a strategy: the head before it runs, and the undo of a merge or rebase it stops
+ * in the middle of. Undefined for every other run.
+ */
+async function pullRecovery(
+  operation: GitSyncOperation,
+  repoRoot: string,
+  seams: NormalizedSyncSeams,
+  requested: GitDeliverySyncSeams,
+): Promise<(() => Promise<PullConflictRecovery | undefined>) | undefined> {
+  if (operation !== "pull" || requested.destinationPin?.pullStrategy === undefined)
+    return undefined;
+  const ports = recoveryPorts(repoRoot, seams);
+  const headBefore = await readHeadCommit(ports.run);
+  return () => recoverStoppedPull(ports, headBefore);
+}
+
+function stoppedResult(
+  outcome: GitSyncOutcome,
+  result: GitProcessResult,
+  conflict: PullConflictRecovery | undefined,
+): SyncExecuteResult {
+  return {
+    outcome,
+    truncated: result.truncated,
+    // A strategy pull stopped in the middle of a merge or rebase was undone before this report.
+    ...(conflict === undefined ? {} : { conflict }),
+    ...(REMOTE_REF_MISSING.test(result.stderr) ? { remoteRefMissing: true as const } : {}),
+  };
+}
+
 /**
  * Runs ONE bounded fetch/pull and classifies the outcome. Never governs (no kernel, no policy) — the
  * control surface is the fixed argv + hardened env of the reused runner. After a settled op the
@@ -593,6 +646,7 @@ export async function runSyncExecute(
     return !authority.denied;
   };
   const normalized = normalizeSeams(seams, checkAuthority, preview);
+  const recovery = await pullRecovery(operation, repoRoot, normalized, seams);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below
   // stays on the hardened local read runner.
   const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, {
@@ -604,9 +658,7 @@ export async function runSyncExecute(
   if (result === "busy") return { outcome: "git-error", truncated: false };
   if (result === "github-connection-required") return { outcome: result, truncated: false };
   const outcome = classifyOutcome(operation, result);
-  if (!isSettledOk(outcome)) {
-    return { outcome, truncated: result.truncated };
-  }
+  if (!isSettledOk(outcome)) return stoppedResult(outcome, result, await recovery?.());
   const post = await readPostState(repoRoot, normalized);
   return { outcome, ...post, truncated: result.truncated };
 }

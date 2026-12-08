@@ -375,6 +375,62 @@ describe("Jira Chat write approvals", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
   it.each([
+    [
+      "git.pr-checkout",
+      "Check out a pull request",
+      { branch: "pull/7", pullRequest: 7 },
+      ["pull/7", "7"],
+    ],
+    [
+      "git.pull",
+      "Pull from the remote",
+      { branch: "feature/report", strategy: "rebase" },
+      ["Rebase onto the remote branch"],
+    ],
+    [
+      "git.branch-create",
+      "Create and switch to a branch",
+      { branch: "feature/saved", startPoint: "origin/main", revision: "b".repeat(40) },
+      ["origin/main", "Starts at"],
+    ],
+  ] as const)("shows what a %s card binds", async (operation, title, extra, shown) => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-x",
+      approvalId: "approval-x",
+      operation,
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      gitWrite: {
+        operation,
+        paths: [],
+        pathCount: 0,
+        ...extra,
+        ...(operation === "git.branch-create"
+          ? {}
+          : { remote: "origin", destination: "git.example.invalid/team/report.git" }),
+        effectDigest: "d".repeat(64),
+      },
+    };
+    const { container } = render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-x", name: "git_write", arguments: { operation } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    expect(screen.getByText(title)).toBeInTheDocument();
+    for (const text of shown) expect(screen.getByText(text)).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+  it.each([
     ["git.fetch", "Fetch from the remote", {}],
     ["git.pull", "Pull from the remote", { branch: "feature/report" }],
   ] as const)(

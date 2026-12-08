@@ -453,6 +453,37 @@ export async function gitSequencerOperationInProgress(
   }
 }
 
+/** The operation that leaves a repository half-finished until the person ends it. */
+export type GitOperationInProgressKind = "merge" | "rebase" | "cherry-pick" | "revert";
+
+// Git's own marker for each: a head file of the sequencer, or the rebase state folder of either
+// backend (`rebase-merge` for the merge backend and interactive rebases, `rebase-apply` for `am`).
+const OPERATION_MARKERS: readonly (readonly [GitOperationInProgressKind, string])[] = [
+  ["merge", "MERGE_HEAD"],
+  ["cherry-pick", "CHERRY_PICK_HEAD"],
+  ["revert", "REVERT_HEAD"],
+  ["rebase", "rebase-merge"],
+  ["rebase", "rebase-apply"],
+];
+
+/**
+ * Which operation is in progress in this worktree, read from Git's own state files in its gitdir:
+ * a merge, rebase, cherry-pick or revert, or undefined when none is. A gitdir or entry that cannot
+ * be examined throws, so an unreadable state is never reported as "none".
+ */
+export async function gitOperationInProgressKind(
+  workspaceRoot: string,
+  fs: WorkspaceFs = nodeWorkspaceFs,
+): Promise<GitOperationInProgressKind | undefined> {
+  try {
+    const base = await resolveGitdir(fs, workspaceRoot);
+    if (base === undefined) throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE);
+    return OPERATION_MARKERS.find(([, name]) => entryPresent(fs, join(base.path, name)))?.[0];
+  } catch (error) {
+    throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE, { cause: error });
+  }
+}
+
 const COMMIT_MESSAGE_STATE_FILES = ["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG"] as const;
 
 /**

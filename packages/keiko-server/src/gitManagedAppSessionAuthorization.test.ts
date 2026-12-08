@@ -314,8 +314,9 @@ describe("managed task-worktree Git read authorization (#2482)", () => {
         },
       });
     }
-    // Two reads per variant, plus the staged-digest listing for the folder-scoped subfolder view.
-    expect(runner).toHaveBeenCalledTimes(7);
+    // Three reads per variant (membership, status, head commit), plus the staged-digest listing for
+    // the folder-scoped subfolder view.
+    expect(runner).toHaveBeenCalledTimes(10);
     expect(
       runner.mock.calls.filter(([args]) => args.includes("--cached") && args.includes("--raw")),
     ).toHaveLength(1);
@@ -496,7 +497,8 @@ describe("managed task-worktree Git read authorization (#2482)", () => {
     const runner = vi
       .fn<GitProcessRunner>()
       .mockResolvedValueOnce(ok(`${ordinaryRoot}\n`))
-      .mockResolvedValueOnce(ok("## main\0 M src/value.ts\0"));
+      .mockResolvedValueOnce(ok("## main\0 M src/value.ts\0"))
+      .mockResolvedValueOnce(ok(`${"a".repeat(40)}\n`));
     const result = await handleGitStatus(
       route(`/api/git/status?root=${encodeURIComponent(ordinaryRoot)}`),
       deps(runner),

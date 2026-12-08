@@ -66,6 +66,8 @@ export interface GitBranchCreateCommand {
   readonly branchName: string;
   readonly baseBranchName: string;
   readonly startPointRefHash: string;
+  /** `revision`: the start is a commit, remote-tracking branch or detached HEAD, not a local branch. */
+  readonly startPointKind?: "revision";
 }
 
 export interface GitBranchSwitchCommand {
@@ -211,6 +213,7 @@ function deriveResolvedInputs(
         branchName: command.branchName,
         baseBranchName: command.baseBranchName,
         startPointRefHash: command.startPointRefHash,
+        ...(command.startPointKind === undefined ? {} : { startPointKind: command.startPointKind }),
       };
     case "branch-switch":
       return { kind: "branch-switch", branchName: command.branchName };

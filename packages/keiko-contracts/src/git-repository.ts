@@ -54,6 +54,14 @@ export function isSafeGitRefName(value: string): boolean {
   return !/[~^:?*[\\ ]/u.test(value);
 }
 
+/** The Git operations that leave a repository half-finished until the person ends them. */
+export const GIT_OPERATIONS_IN_PROGRESS = ["merge", "rebase", "cherry-pick", "revert"] as const;
+export type GitOperationInProgress = (typeof GIT_OPERATIONS_IN_PROGRESS)[number];
+
+export function isGitOperationInProgress(value: unknown): value is GitOperationInProgress {
+  return GIT_OPERATIONS_IN_PROGRESS.includes(value as GitOperationInProgress);
+}
+
 /** A complete immutable Git object identity, never a ref, abbreviation or revision expression. */
 export function isGitObjectId(value: unknown): value is string {
   return typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value);
@@ -149,6 +157,10 @@ export interface GitRepositoryStatusResponse {
   readonly message?: string | undefined;
   readonly branch?: string | undefined;
   readonly detached: boolean;
+  /** The commit HEAD names; absent on an unborn branch. A detached HEAD is named by it. */
+  readonly headCommit?: string | undefined;
+  /** The merge, rebase, cherry-pick or revert the repository is in the middle of, if any. */
+  readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly clean: boolean;
   readonly stagedCount: number;
   readonly unstagedCount: number;
@@ -285,6 +297,23 @@ function validateStatusCounters(input: Readonly<Record<string, unknown>>, reason
     if (!isNonNegativeInteger(input[key])) reasons.push(`${key} must be a non-negative integer`);
   }
   if (!isBoolean(input.truncated)) reasons.push("truncated must be a boolean");
+  validateHeadState(input, reasons);
+}
+
+/** Shared by the status and summary validators: the head commit and the operation in progress. */
+export function validateHeadState(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+): void {
+  if (input.headCommit !== undefined && !isGitObjectId(input.headCommit)) {
+    reasons.push("headCommit must be a complete commit id when present");
+  }
+  if (
+    input.operationInProgress !== undefined &&
+    !isGitOperationInProgress(input.operationInProgress)
+  ) {
+    reasons.push("operationInProgress invalid");
+  }
 }
 
 // The producer (keiko-server gitRoutes.ts collectStatusChanges) never pushes past maxChanges --

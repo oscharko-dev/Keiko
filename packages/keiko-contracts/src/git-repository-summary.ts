@@ -3,6 +3,7 @@
 // Reuses GitRepositoryState / GitUnavailableReason / GitRepositoryValidation from git-repository.
 
 import type {
+  GitOperationInProgress,
   GitRepositoryState,
   GitUnavailableReason,
   GitRepositoryValidation,
@@ -11,6 +12,7 @@ import {
   GIT_REPOSITORY_STATES,
   isBoundedGitMessage,
   isGitWireUnavailableReason,
+  validateHeadState,
 } from "./git-repository.js";
 
 export const GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION = "1" as const;
@@ -45,6 +47,10 @@ export interface GitRepositorySummary {
   readonly message?: string | undefined;
   readonly branch?: string | undefined;
   readonly detached: boolean;
+  /** The commit HEAD names; absent on an unborn branch. A detached HEAD is named by it. */
+  readonly headCommit?: string | undefined;
+  /** The merge, rebase, cherry-pick or revert the repository is in the middle of, if any. */
+  readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly upstream?: GitUpstreamSummary | undefined;
   readonly ahead: number;
   readonly behind: number;
@@ -249,6 +255,7 @@ function validateSummaryCounters(
   ] as const) {
     if (!isNonNegativeInteger(input[key])) reasons.push(`${key} must be a non-negative integer`);
   }
+  validateHeadState(input, reasons);
 }
 
 // The summary is a compact wire envelope with required counters, ahead/behind, and a remotes

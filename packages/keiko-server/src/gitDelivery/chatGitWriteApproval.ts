@@ -57,6 +57,7 @@ const MODE_SCOPE: Readonly<
   "git.init": ["workspace-contained", "medium"],
   "git.fetch": ["internet", "medium"],
   "git.pull": ["internet", "medium"],
+  "git.pr-checkout": ["internet", "medium"],
   "git.commit": ["delivery", "high"],
   "git.push": ["delivery", "high"],
 };

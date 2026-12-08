@@ -1,6 +1,8 @@
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
 import {
   CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS,
+  CHAT_GIT_PULL_REQUEST_MAX,
+  CHAT_GIT_PULL_STRATEGIES,
   CHAT_GIT_WRITE_OPERATIONS,
   isChatGitWriteOperation,
   type ChatGitWriteOperation,
@@ -76,6 +78,7 @@ const LOG = defineActivityLogOperation({
         "git.branch-switch",
         "git.fetch",
         "git.pull",
+        "git.pr-checkout",
         "git.push",
         "git.init",
         "invalid",
@@ -113,6 +116,14 @@ const LOG = defineActivityLogOperation({
         "detached-head",
         "branch-exists",
         "branch-created-switch-failed",
+        "start-point-not-found",
+        "merge-in-progress",
+        "rebase-in-progress",
+        "cherry-pick-in-progress",
+        "revert-in-progress",
+        "pull-conflicts",
+        "pull-abort-failed",
+        "pull-request-not-found",
         "no-remote",
         "already-initialized",
         "changed-since-review",
@@ -258,6 +269,13 @@ const REASON_ERROR_KIND: Partial<Readonly<Record<Reason, ActivityLogErrorKind>>>
   "timed-out": "timeout",
   "changed-since-review": "target-mutated",
   "branch-exists": "target-exists",
+  "start-point-not-found": "invalid-request",
+  "pull-request-not-found": "unavailable",
+  "merge-in-progress": "conflict",
+  "rebase-in-progress": "conflict",
+  "cherry-pick-in-progress": "conflict",
+  "revert-in-progress": "conflict",
+  "pull-conflicts": "conflict",
   "destination-ambiguous": "unsafe-target",
   "destination-not-allowed": "unsafe-target",
   "unsafe-repository": "unsafe-target",
@@ -311,6 +329,21 @@ interface WriteAttempt {
 
 const MAX_REASON_CHARS = 64;
 
+/**
+ * What the model reads back. A refusal that names files (the files of a pull conflict) lets the
+ * answer say which; a completed change names the files it took, so the model's next step rests on
+ * what Git did, not on a count. The Activity Log line stays path-free.
+ */
+function resultData(
+  data: Readonly<Record<string, string | number>>,
+  detail: { readonly paths?: readonly string[]; readonly reportedPaths?: readonly string[] },
+  completed: boolean,
+): ManagedMcpToolResult {
+  const listed = resultPathsWithin(data, (completed ? detail.paths : detail.reportedPaths) ?? []);
+  const body = listed.length === 0 ? data : { ...data, paths: listed };
+  return completed ? { data: body } : { data: body, isError: true };
+}
+
 function result(
   { deps, context, operation, startedAt }: WriteAttempt,
   outcome: Outcome,
@@ -318,6 +351,7 @@ function result(
     readonly pathCount?: number;
     readonly reason?: string | undefined;
     readonly paths?: readonly string[];
+    readonly reportedPaths?: readonly string[];
   } = {},
 ): ManagedMcpToolResult {
   const pathCount = detail.pathCount ?? 0;
@@ -337,11 +371,7 @@ function result(
     ),
   );
   const data = { operation, outcome, pathCount, ...(reason === undefined ? {} : { reason }) };
-  if (outcome !== "completed") return { data, isError: true };
-  // Which files a change took, so the model's next step rests on what Git did, not on a count; the
-  // Activity Log line above stays path-free.
-  const paths = resultPathsWithin(data, detail.paths ?? []);
-  return { data: paths.length === 0 ? data : { ...data, paths } };
+  return resultData(data, detail, outcome === "completed");
 }
 
 /** Every write but initialization needs the connected folder to be its repository's own root. */
@@ -416,7 +446,12 @@ function finished(
   preview: { readonly pathCount: number; readonly paths: readonly string[] },
 ): ManagedMcpToolResult {
   const { pathCount, paths } = preview;
-  return result(attempt, outcome.outcome, { pathCount, reason: outcome.reason, paths });
+  return result(attempt, outcome.outcome, {
+    pathCount,
+    reason: outcome.reason,
+    paths,
+    ...(outcome.paths === undefined ? {} : { reportedPaths: outcome.paths }),
+  });
 }
 
 /** Whether the approved change has started: from then on, Git may have changed the repository. */
@@ -501,9 +536,10 @@ const DESCRIPTION = [
   "Change the registered repository connected to this Chat, on any Git remote.",
   "git.stage and git.unstage take exact relative file `paths`, or `all: true` for every change; unstaging keeps worktree changes.",
   "git.commit commits the staged changes with `message`.",
-  "git.branch-create creates `branch` at the current commit and switches to it; git.branch-switch switches to `branch`.",
-  "git.fetch and git.pull take an optional `remote`; pull only fast-forwards the current branch.",
-  "A pull refused as not-fast-forward means the branches have diverged: fetching or pulling again does not change that, and this tool does not merge or rebase, so tell the person instead of retrying.",
+  "git.branch-create creates `branch` and switches to it; it starts at the current commit, also on a detached HEAD, or at an optional `startPoint` (a local branch, a remote-tracking branch such as origin/main, or a commit); git.branch-switch switches to `branch`.",
+  "git.fetch and git.pull take an optional `remote`; a pull fast-forwards the current branch unless it names a `strategy`.",
+  "A pull refused as not-fast-forward means the branches have diverged: fetching or pulling again does not change that. Ask the person whether to pull with `strategy` rebase or merge; on a conflict Keiko undoes the pull, changes nothing and returns the conflicted files in `paths`.",
+  "git.pr-checkout takes a pull request `number`, an optional `remote` (default origin) and an optional new local `branch` (default pull/<number>); it fetches the pull request and switches to that new branch, and needs a clean working tree.",
   "git.push pushes the current commit of the current branch to an optional `remote` without force and tracks it when it had no upstream.",
   "git.init initializes the connected folder with branch main.",
   "A commit or push on a protected branch such as main is refused before anyone is asked; create a branch first.",
@@ -522,6 +558,9 @@ const WRITE_INPUT = object(
     all: { type: "boolean" },
     message: text(CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS),
     branch: text(255),
+    startPoint: text(255),
+    strategy: { type: "string", enum: [...CHAT_GIT_PULL_STRATEGIES] },
+    number: { type: "integer", minimum: 1, maximum: CHAT_GIT_PULL_REQUEST_MAX },
     remote: text(100),
   },
   ["operation"],

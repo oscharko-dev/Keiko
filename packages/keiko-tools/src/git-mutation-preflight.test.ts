@@ -64,6 +64,15 @@ describe("preflight — branch-create", () => {
     );
   });
 
+  it("does not require a local base branch when the start point is a revision", () => {
+    const report = evaluateGitPreflight(
+      { ...base, baseBranchName: "origin/feature", startPointKind: "revision" },
+      snapshot({ headDetached: true, currentBranchName: undefined }),
+    );
+    expect(report.ok).toBe(true);
+    expect(report.blocking).toEqual([]);
+  });
+
   it("advises (not blocks) when HEAD is detached", () => {
     const report = evaluateGitPreflight(
       base,

@@ -343,6 +343,26 @@ describe("repository-bound Chat Git write approval", () => {
       message: "Move the start\n\nWhy.",
     },
     { operation: "git.branch-create", branch: "feature/april", revision: "b".repeat(40) },
+    {
+      operation: "git.branch-create",
+      branch: "feature/saved",
+      revision: "b".repeat(40),
+      startPoint: "origin/main",
+    },
+    {
+      operation: "git.pull",
+      branch: "topic/plan",
+      remote: "origin",
+      destination: "git.example.invalid/project.git",
+      strategy: "rebase",
+    },
+    {
+      operation: "git.pr-checkout",
+      branch: "pull/7",
+      remote: "origin",
+      destination: "git.example.invalid/project.git",
+      pullRequest: 7,
+    },
     { operation: "git.branch-switch", branch: "main" },
     { operation: "git.fetch", remote: "origin", destination: "git.example.invalid/project.git" },
     {
@@ -527,6 +547,36 @@ describe("repository-bound Chat Git write approval", () => {
     // A fetch or pull card names where it goes, as a push card does.
     ["a fetch without its destination", { operation: "git.fetch", remote: "origin" }],
     ["a pull without its destination", { operation: "git.pull", branch: "main", remote: "origin" }],
+    ["a start point that is an option", { operation: "git.branch-create", startPoint: "-x" }],
+    [
+      "a start point that is a revision expression",
+      { operation: "git.branch-create", startPoint: "HEAD~1" },
+    ],
+    [
+      "a strategy that is not offered",
+      { operation: "git.pull", destination: "a.invalid/r", strategy: "squash" },
+    ],
+    [
+      "a strategy on a fetch",
+      { operation: "git.fetch", destination: "a.invalid/r", strategy: "merge" },
+    ],
+    [
+      "a pull request checkout without its number",
+      { operation: "git.pr-checkout", branch: "pull/7", destination: "a.invalid/r" },
+    ],
+    [
+      "a pull request number that is not positive",
+      {
+        operation: "git.pr-checkout",
+        branch: "pull/0",
+        destination: "a.invalid/r",
+        pullRequest: 0,
+      },
+    ],
+    [
+      "a pull request number on a pull",
+      { operation: "git.pull", destination: "a.invalid/r", pullRequest: 7 },
+    ],
     ["an empty destination", { operation: "git.push", destination: "" }],
     ["a destination with a line break", { operation: "git.push", destination: "a\nb" }],
     [
