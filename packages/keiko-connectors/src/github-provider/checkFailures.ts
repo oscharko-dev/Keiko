@@ -409,7 +409,8 @@ async function readStatuses(
   }
   const rows = rowsOf(gitHubJsonObject(result.body)?.statuses);
   if (rows === undefined) return BAD;
-  const failed = rows.flatMap((row) => failedStatus(row) ?? []);
+  const policy = textPolicy(session);
+  const failed = rows.flatMap((row) => failedStatus(row, policy) ?? []);
   // A status read before the list stopped is kept; the rest is stated as unread.
   const kept = failed.filter((entry) => chargeKept(session, entry));
   session.failedStatuses.push(...kept);
@@ -417,11 +418,20 @@ async function readStatuses(
   return undefined;
 }
 
-function failedStatus(row: Record<string, unknown>): GitHubFailedStatus | undefined {
+/**
+ * A legacy status's context and description are provider text like a check run's: terminal
+ * sequences are stripped, the whole value is tested for the connection's credential and redacted
+ * with the same policy before anything bounds it.
+ */
+function failedStatus(
+  row: Record<string, unknown>,
+  policy: GitCiFailureTextPolicy,
+): GitHubFailedStatus | undefined {
   if (!FAILED_STATES.has(row.state) || typeof row.context !== "string" || row.context === "")
     return undefined;
   const description = typeof row.description === "string" ? row.description : "";
-  return { context: row.context, description };
+  const clean = (text: string): string => policy.redact(policy.stripTerminal(text));
+  return { context: clean(row.context), description: clean(description) };
 }
 
 async function collectRuns(

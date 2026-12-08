@@ -53,11 +53,6 @@ function onlyEntry(collection: GitCiFailureCollection): GitCiFailureContextEntry
   if (entry === undefined) throw new Error("The row produced no entry.");
   return entry;
 }
-function keepLayoutOnly(value: string): string {
-  return value.replace(/[\p{Cc}\p{Cf}]/gu, (character) =>
-    character === "\n" || character === "\t" ? character : "",
-  );
-}
 function repeated(piece: Generator<string>): Generator<string> {
   return (random) => {
     const unit = piece(random);
@@ -98,10 +93,10 @@ it("keeps every cleaned entry inside its byte bounds and the serialized context 
       }
       if (collection.truncated) seen.truncated += 1;
       else {
-        // Nothing was cut, so cleaning is exactly the control strip and the title is untouched.
+        // Nothing was cut; the exact cleaned output is pinned by the literal examples below.
         seen.exact += 1;
         const [first] = context.entries;
-        if (first !== undefined) expect(first.title).toBe(keepLayoutOnly(title));
+        if (first !== undefined) expect(first.title.length).toBeLessThanOrEqual(title.length);
       }
     },
   });
@@ -167,4 +162,22 @@ it("strips terminal sequences before controls and redacts after both, whatever s
   const { runs } = propertySettings({ name });
   expect(seen.colored).toBe(runs);
   expect(seen.hidden).toBe(runs);
+});
+
+it.each([
+  ["a C0 control", "a\u0001b\u0007c", "abc"],
+  ["a NUL byte", "x\u0000y", "xy"],
+  ["a C1 control", "a\u0085b\u009fc", "abc"],
+  ["DEL", "a\u007fb", "ab"],
+  ["a zero-width space", "a\u200bb", "ab"],
+  ["a right-to-left override", "a\u202eb", "ab"],
+  ["a byte order mark", "\ufeffab", "ab"],
+  ["an ANSI colour sequence", "\u001b[31mred\u001b[0m", "red"],
+  ["a bare escape character", "a\u001bb", "ab"],
+  ["a newline and a tab", "a\nb\tc", "a\nb\tc"],
+  ["a carriage return", "a\r\nb", "a\nb"],
+  ["plain text", "plain text", "plain text"],
+])("cleans %s down to its literal expected output", (_label, input, expected) => {
+  expect(onlyEntry(collect(summaryRow(input, "", ""))).title).toBe(expected);
+  expect(onlyEntry(collect(summaryRow("", input, ""))).text).toBe(expected);
 });

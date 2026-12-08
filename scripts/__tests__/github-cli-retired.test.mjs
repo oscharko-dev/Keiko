@@ -11,10 +11,13 @@ import { describe, expect, it } from "vitest";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+// Executable-plus-argv APIs: the first argument is the executable itself.
 const GH_PROCESS = [
   /\b(?:command|executable|program)\s*:\s*["'`]gh(?:\.exe)?["'`]/u,
-  /\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|fork|resolveExecutable|resolver)\s*\(\s*["'`]gh(?:\.exe)?["'`]/u,
+  /\b(?:spawn|spawnSync|execFile|execFileSync|fork|resolveExecutable|resolver)\s*\(\s*["'`]gh(?:\.exe)?["'`]/u,
 ];
+// Shell command strings: `gh` as the first word, alone or followed by arguments.
+const GH_SHELL = /\b(?:exec|execSync)\s*\(\s*["'`]\s*gh(?:\.exe)?(?=\s|["'`])/u;
 const FIXTURE_IMPORT =
   /\bfrom\s+["'][^"']*cli-regression[^"']*["']|\bimport\(\s*["'][^"']*cli-regression/u;
 
@@ -51,7 +54,7 @@ function productSources() {
 }
 
 function startsGh(text) {
-  return GH_PROCESS.some((pattern) => pattern.test(text));
+  return GH_SHELL.test(text) || GH_PROCESS.some((pattern) => pattern.test(text));
 }
 
 function offenders(files, matches) {
@@ -88,6 +91,21 @@ describe("GitHub CLI retirement (#4614)", () => {
     }
     expect(startsGh('if (request.executable === "gh") return true;')).toBe(false);
     expect(startsGh('const GIT_FAMILY = new Set(["git", "gh"]);')).toBe(false);
+    for (const call of ["exec", "execSync"]) {
+      for (const quote of ['"', "'", "`"]) {
+        for (const command of ["gh api repos/owner/repo", "gh pr view 1", "gh", " gh\tpr list"]) {
+          const source = `${call}(${quote}${command}${quote})`;
+          expect(startsGh(source), source).toBe(true);
+        }
+        const source = `${call}(${quote}ghost story${quote})`;
+        expect(startsGh(source), source).toBe(false);
+      }
+    }
+    expect(startsGh('execSync("git status && echo gh")')).toBe(false);
+    expect(startsGh('const hint = "run gh api to see";')).toBe(false);
+    expect(startsGh('exec("ghp_token")')).toBe(false);
+    expect(startsGh('spawn("gh", ["pr", "view"])')).toBe(true);
+    expect(startsGh('spawn("ghost", [])')).toBe(false);
     expect(FIXTURE_IMPORT.test('import { x } from "./git-push-cli-regression/_support.js";')).toBe(
       true,
     );

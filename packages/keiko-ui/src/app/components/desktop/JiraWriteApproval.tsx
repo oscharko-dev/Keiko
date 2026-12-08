@@ -26,6 +26,7 @@ import {
   type WidgetMessageKey,
 } from "@/lib/optional-widget-i18n";
 import { formatBytes } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { followAfterRowInLiveRegion, revealRowInLiveRegion } from "@/lib/useFollowNewest";
 import { jiraApprovalDispatch, type JiraApprovalDispatch } from "./jira-approval-dispatch";
 import { jiraCallLabel } from "./jira-tool-presentation";
@@ -343,9 +344,12 @@ function readableGitHubFact(
 function releaseAssetsText(
   release: GitHubReleaseConfirmation,
   t: ReturnType<typeof useTranslate>,
+  locale: string,
 ): string {
   if (release.assetCount === 0) return t("githubChange.value.noAssets");
-  const names = release.assets.map(({ name, size }) => `${name} (${formatBytes(size)})`).join(", ");
+  const names = release.assets
+    .map(({ name, size }) => `${name} (${formatBytes(size, locale)})`)
+    .join(", ");
   const more = release.assetCount - release.assets.length;
   return more > 0 ? t("githubChange.value.assetsMore", { names, count: more }) : names;
 }
@@ -354,10 +358,11 @@ function releaseAssetsText(
 function releaseFacts(
   release: GitHubReleaseConfirmation | undefined,
   t: ReturnType<typeof useTranslate>,
+  locale: string,
 ): Record<string, unknown> {
   if (release === undefined) return {};
   const { assets: _assets, assetCount: _count, ...facts } = release;
-  return { ...facts, assets: releaseAssetsText(release, t) };
+  return { ...facts, assets: releaseAssetsText(release, t, locale) };
 }
 
 function GitHubChangeDetails({
@@ -370,6 +375,7 @@ function GitHubChangeDetails({
   readonly args: unknown;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   const values = args !== null && typeof args === "object" ? Object.entries(args) : [];
   const fields = Object.fromEntries(
     values.filter(([key]) => key !== "repository" && key !== "operation"),
@@ -380,7 +386,7 @@ function GitHubChangeDetails({
     ...approval.branchDeletion,
     ...approval.issueRemovals,
     ...approval.merge,
-    ...releaseFacts(approval.release, t),
+    ...releaseFacts(approval.release, t, locale),
   };
   const named = Object.fromEntries(
     Object.entries(proposed)

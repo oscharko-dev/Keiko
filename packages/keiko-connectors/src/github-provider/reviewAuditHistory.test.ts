@@ -33,11 +33,11 @@ const FACTS: GitHubReviewFacts = {
   gaps: {},
 };
 
-function source(version: number, headings: readonly string[]): string {
+function source(version: number, headings: readonly string[], name = "Change Review"): string {
   return [
     "---",
     "keiko: github-review-template",
-    "name: Change Review",
+    `name: ${name}`,
     `version: ${String(version)}`,
     "language: en",
     "---",
@@ -199,6 +199,31 @@ describe("review audit of a review recorded at an older commit", () => {
     expect(firstReview(data)).toMatchObject({ status: "none", reason: "revision-unavailable" });
     // A commit that does not exist is a fact about the review, not an incomplete audit.
     expect(data).toMatchObject({ outcome: "succeeded", truncated: false });
+  });
+
+  it("finds a template whose name changed since the review at the commit it recorded", async () => {
+    const reads: string[] = [];
+    const renamed = source(1, ["Summary", "Risks", "Decision"], "Updated Review");
+    const data = await auditOf({
+      templates: { [NOW]: renamed, [OLD]: V1 },
+      reviews: () => [reviewAt(OLD, V1, ["Risks", "Decision"])],
+      reads,
+    });
+    expect(firstReview(data)).toMatchObject({
+      status: "follows",
+      template: { name: "Change Review", version: 1 },
+    });
+    expect(reads).toContain(OLD);
+  });
+
+  it("leaves a review unknown when no catalog file carried its template at that commit", async () => {
+    const ghost = source(1, ["Summary", "Risks", "Decision"], "Ghost Review");
+    const data = await auditOf({
+      templates: { [NOW]: V1, [OLD]: V1 },
+      reviews: () => [reviewAt(OLD, ghost, ["Risks", "Decision"])],
+      reads: [],
+    });
+    expect(firstReview(data)).toMatchObject({ status: "none", reason: "unknown-template" });
   });
 
   it("reads one commit and path once for any number of reviews recorded there", async () => {

@@ -476,6 +476,35 @@ describe("check list size and commit statuses", () => {
     ).toMatchObject({ isError: true, data: { reason: "credential-reflected" } });
   });
 
+  it("strips terminal sequences from a status and redacts a credential it carries", async () => {
+    // A credential unrelated to the connection's token, built so no literal looks like one.
+    const value = ["hunter2", "synthetic"].join("-");
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [PASSED] }),
+      [STATUS_ROUTE]: ok({
+        statuses: [
+          status(
+            "failure",
+            "\u001b[1mci/deploy\u001b[0m",
+            `\u001b[31mDeploy failed\u001b[0m with password=${value}`,
+          ),
+        ],
+      }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const [entry] = result.failedStatuses;
+    expect(entry?.context).toBe("ci/deploy");
+    expect(entry?.description).toMatch(/^Deploy failed with password=/u);
+    const kept = JSON.stringify(result.failedStatuses);
+    expect(kept).not.toContain(value);
+    expect(kept).not.toContain("\\u001b");
+    const { data } = checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 });
+    expect(JSON.stringify(data)).not.toContain(value);
+    expect(JSON.stringify(data)).not.toContain("\\u001b");
+  });
+
   it("still refuses when the head moves while the statuses are read", async () => {
     let reads = 0;
     const { read } = reader({

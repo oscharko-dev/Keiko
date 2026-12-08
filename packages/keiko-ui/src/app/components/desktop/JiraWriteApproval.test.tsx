@@ -259,6 +259,34 @@ describe("Jira Chat write approvals", () => {
     expect(details).toHaveTextContent("Becomes the latest release");
     expect(within(details).getAllByText("Yes")).toHaveLength(1);
   });
+  it("writes the file sizes of a publication in the person's language", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const view = publishReleaseApproval({
+      prerelease: false,
+      assets: [{ name: "keiko-1.2.0.tgz", size: 1_048_576 }],
+      assetCount: 1,
+    });
+    try {
+      render(
+        <I18nProvider>
+          <JiraWriteApproval
+            approval={view}
+            call={{ id: "call-1", name: "github_write", arguments: { releaseId: 501 } }}
+            turnState="pending"
+            observe={vi.fn().mockResolvedValue(view)}
+            decide={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await waitFor(() =>
+        expect(screen.getByLabelText("Details der vorgeschlagenen Aktion")).toHaveTextContent(
+          "keiko-1.2.0.tgz (1,0 MB)",
+        ),
+      );
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
   it("shows the files bound by the Git write preview before accepting a decision", async () => {
     const view: ChatToolWriteApprovalView = {
       kind: "mcp-chat-write",

@@ -207,6 +207,19 @@ function draftReleaseMatches(row: Row, args: CatalogJsonObject): boolean {
   return args.target === undefined || row.target_commitish === args.target;
 }
 
+/** The published release carries exactly the approved files, in any order. */
+function publishedAssetsMatch(row: Row, approved: GitHubApprovedRelease): boolean {
+  if (!Array.isArray(row.assets)) return false;
+  const published = new Set<unknown>();
+  for (const asset of row.assets as readonly unknown[]) {
+    const id = gitHubJsonObject(asset)?.id;
+    if (!nativeNumber(id) || published.has(id)) return false;
+    published.add(id);
+  }
+  const wanted = new Set(approved.assets.map(({ id }) => id));
+  return published.size === wanted.size && [...wanted].every((id) => published.has(id));
+}
+
 /** A published release carries exactly the content the person approved. */
 function publishedReleaseMatches(row: Row, approved: GitHubApprovedRelease | undefined): boolean {
   if (approved === undefined || row.draft !== false || typeof row.published_at !== "string")
@@ -215,7 +228,8 @@ function publishedReleaseMatches(row: Row, approved: GitHubApprovedRelease | und
     row.tag_name === approved.tag &&
     matchesTitle(approved.title, row.name ?? "") &&
     matchesBody(approved.body, row.body) &&
-    row.prerelease === approved.prerelease
+    row.prerelease === approved.prerelease &&
+    publishedAssetsMatch(row, approved)
   );
 }
 

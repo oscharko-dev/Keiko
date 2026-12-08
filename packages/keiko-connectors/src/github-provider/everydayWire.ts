@@ -27,6 +27,8 @@ export interface GitHubApprovedRelease {
   readonly commit: string;
   /** The tag exists already, so publishing leaves it where it is. */
   readonly tagExists: boolean;
+  /** The files the draft carried when approved: the published release carries exactly these. */
+  readonly assets: readonly { readonly id: number }[];
 }
 
 export interface GitHubMergeWrite {

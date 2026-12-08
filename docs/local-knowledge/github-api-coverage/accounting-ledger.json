@@ -4,12 +4,12 @@
   "rulesSha256": "95d8bf6364333521caf1e476f4e6f7bad13adf35980f0ddf67679d57a8fbe25a",
   "grades": ["executable", "deferred", "unavailable", "not-planned"],
   "counts": {
-    "api.github.com": { "executable": 38, "deferred": 943, "unavailable": 440, "not-planned": 288 },
-    "ghec": { "executable": 38, "deferred": 1053, "unavailable": 143, "not-planned": 475 },
-    "ghes-3.20": { "executable": 38, "deferred": 604, "unavailable": 647, "not-planned": 420 },
-    "ghes-3.21": { "executable": 38, "deferred": 609, "unavailable": 638, "not-planned": 424 },
-    "ghes-3.22": { "executable": 38, "deferred": 609, "unavailable": 634, "not-planned": 428 },
-    "ghes-3.23": { "executable": 38, "deferred": 623, "unavailable": 604, "not-planned": 444 }
+    "api.github.com": { "executable": 42, "deferred": 939, "unavailable": 440, "not-planned": 288 },
+    "ghec": { "executable": 42, "deferred": 1049, "unavailable": 143, "not-planned": 475 },
+    "ghes-3.20": { "executable": 42, "deferred": 600, "unavailable": 647, "not-planned": 420 },
+    "ghes-3.21": { "executable": 42, "deferred": 605, "unavailable": 638, "not-planned": 424 },
+    "ghes-3.22": { "executable": 42, "deferred": 605, "unavailable": 634, "not-planned": 428 },
+    "ghes-3.23": { "executable": 42, "deferred": 619, "unavailable": 604, "not-planned": 444 }
   },
   "reasons": {
     "absent-from-description": "The deployment's official description does not contain this operation.",
@@ -75,9 +75,12 @@
     "keiko:github.commits": "Registered Keiko operation github.commits.",
     "keiko:github.compare": "Registered Keiko operation github.compare.",
     "keiko:github.content": "Registered Keiko operation github.content.",
+    "keiko:github.delete-branch+github.merge-pull-request": "Registered Keiko operation github.delete-branch, github.merge-pull-request.",
     "keiko:github.issue": "Registered Keiko operation github.issue.",
     "keiko:github.issue-comments": "Registered Keiko operation github.issue-comments.",
+    "keiko:github.merge-pull-request": "Registered Keiko operation github.merge-pull-request.",
     "keiko:github.pending-review+github.reviews": "Registered Keiko operation github.pending-review, github.reviews.",
+    "keiko:github.publish-release": "Registered Keiko operation github.publish-release.",
     "keiko:github.pull-request-commits": "Registered Keiko operation github.pull-request-commits.",
     "keiko:github.pull-request-files": "Registered Keiko operation github.pull-request-files.",
     "keiko:github.pull-requests": "Registered Keiko operation github.pull-requests.",
@@ -6325,12 +6328,12 @@
       "ghes-3.23": "executable|keiko:github.branches"
     },
     "GET /repos/{owner}/{repo}/branches/{branch}": {
-      "api.github.com": "deferred|family:repos",
-      "ghec": "deferred|family:repos",
-      "ghes-3.20": "deferred|family:repos",
-      "ghes-3.21": "deferred|family:repos",
-      "ghes-3.22": "deferred|family:repos",
-      "ghes-3.23": "deferred|family:repos"
+      "api.github.com": "executable|keiko:github.delete-branch+github.merge-pull-request",
+      "ghec": "executable|keiko:github.delete-branch+github.merge-pull-request",
+      "ghes-3.20": "executable|keiko:github.delete-branch+github.merge-pull-request",
+      "ghes-3.21": "executable|keiko:github.delete-branch+github.merge-pull-request",
+      "ghes-3.22": "executable|keiko:github.delete-branch+github.merge-pull-request",
+      "ghes-3.23": "executable|keiko:github.delete-branch+github.merge-pull-request"
     },
     "GET /repos/{owner}/{repo}/branches/{branch}/protection": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -7149,20 +7152,20 @@
       "ghes-3.23": "deferred|family:git"
     },
     "GET /repos/{owner}/{repo}/git/ref/{ref}": {
-      "api.github.com": "deferred|family:git",
-      "ghec": "deferred|family:git",
-      "ghes-3.20": "deferred|family:git",
-      "ghes-3.21": "deferred|family:git",
-      "ghes-3.22": "deferred|family:git",
-      "ghes-3.23": "deferred|family:git"
+      "api.github.com": "executable|keiko:github.publish-release",
+      "ghec": "executable|keiko:github.publish-release",
+      "ghes-3.20": "executable|keiko:github.publish-release",
+      "ghes-3.21": "executable|keiko:github.publish-release",
+      "ghes-3.22": "executable|keiko:github.publish-release",
+      "ghes-3.23": "executable|keiko:github.publish-release"
     },
     "GET /repos/{owner}/{repo}/git/tags/{tag_sha}": {
-      "api.github.com": "deferred|family:git",
-      "ghec": "deferred|family:git",
-      "ghes-3.20": "deferred|family:git",
-      "ghes-3.21": "deferred|family:git",
-      "ghes-3.22": "deferred|family:git",
-      "ghes-3.23": "deferred|family:git"
+      "api.github.com": "executable|keiko:github.publish-release",
+      "ghec": "executable|keiko:github.publish-release",
+      "ghes-3.20": "executable|keiko:github.publish-release",
+      "ghes-3.21": "executable|keiko:github.publish-release",
+      "ghes-3.22": "executable|keiko:github.publish-release",
+      "ghes-3.23": "executable|keiko:github.publish-release"
     },
     "GET /repos/{owner}/{repo}/git/trees/{tree_sha}": {
       "api.github.com": "deferred|family:git",
@@ -7837,12 +7840,12 @@
       "ghes-3.23": "deferred|family:repos"
     },
     "GET /repos/{owner}/{repo}/rules/branches/{branch}": {
-      "api.github.com": "deferred|family:repos",
-      "ghec": "deferred|family:repos",
-      "ghes-3.20": "deferred|family:repos",
-      "ghes-3.21": "deferred|family:repos",
-      "ghes-3.22": "deferred|family:repos",
-      "ghes-3.23": "deferred|family:repos"
+      "api.github.com": "executable|keiko:github.merge-pull-request",
+      "ghec": "executable|keiko:github.merge-pull-request",
+      "ghes-3.20": "executable|keiko:github.merge-pull-request",
+      "ghes-3.21": "executable|keiko:github.merge-pull-request",
+      "ghes-3.22": "executable|keiko:github.merge-pull-request",
+      "ghes-3.23": "executable|keiko:github.merge-pull-request"
     },
     "GET /repos/{owner}/{repo}/rulesets": {
       "api.github.com": "not-planned|path:repository-administration",

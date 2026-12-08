@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkedLabEvidence } from "../testing/github-chat-lab/lab-evidence.mjs";
 import {
+  AUDIT_HISTORY_READS_MAX,
+  AUDIT_PULLS_MAX,
   NONE_REASONS,
   auditMismatch,
   auditPull,
@@ -144,6 +146,58 @@ describe("independent audit of a review recorded at an older commit", () => {
   it("asks for each recorded commit and file once and only when the catalogue lacks it", () => {
     expect(recordedTemplateReads(pulls, current)).toEqual([
       { commit: OLD, path: ".github/review-templates/team.md" },
+    ]);
+  });
+
+  it("reads in the product's order and stops at the product's bound", () => {
+    const commitOf = (pull, index) => `${String(pull)}f${String(index)}`.padStart(40, "a");
+    const many = Array.from({ length: AUDIT_PULLS_MAX }, (_, p) => ({
+      number: p + 1,
+      reviews: [0, 1, 2].map((index) => ({
+        id: index + 1,
+        state: "COMMENTED",
+        body: review(FULL, trailer("Team review", 1, commitOf(p + 1, index))),
+      })),
+    }));
+    const reads = recordedTemplateReads(many, current);
+    expect(reads).toHaveLength(AUDIT_HISTORY_READS_MAX);
+    // The newest review of every pull request is read before an older one of any.
+    expect(reads.slice(0, AUDIT_PULLS_MAX).map(({ commit }) => commit)).toEqual(
+      many.map(({ number }) => commitOf(number, 2)),
+    );
+    expect(reads.map(({ commit }) => commit)).not.toContain(commitOf(1, 0));
+  });
+
+  it("searches every catalogue file for a renamed template, after every named one", () => {
+    const RENAMED = "f".repeat(40);
+    const two = parseTemplateFiles(
+      [
+        { path: ".github/review-templates/team.md", text: templateText("Team review", 1, ["A"]) },
+        { path: ".github/review-templates/risk.md", text: templateText("Risk review", 1, ["B"]) },
+      ],
+      COMMIT,
+    );
+    const reads = recordedTemplateReads(
+      [
+        {
+          number: 1,
+          reviews: [
+            { id: 1, state: "COMMENTED", body: review(FULL, trailer("Old name", 1, RENAMED)) },
+          ],
+        },
+        {
+          number: 2,
+          reviews: [
+            { id: 1, state: "COMMENTED", body: review(FULL, trailer("Team review", 1, OLD)) },
+          ],
+        },
+      ],
+      two,
+    );
+    expect(reads).toEqual([
+      { commit: OLD, path: ".github/review-templates/team.md" },
+      { commit: RENAMED, path: ".github/review-templates/team.md" },
+      { commit: RENAMED, path: ".github/review-templates/risk.md" },
     ]);
   });
 

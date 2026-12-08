@@ -29,6 +29,8 @@ interface Need {
   readonly commit: string;
   readonly version: number;
   readonly entries: readonly GitHubAuditTemplate[];
+  /** No current template carries the recorded name: any catalog file may have, at that commit. */
+  readonly renamed: boolean;
 }
 
 /** A review that needs its recorded template, by the index of its pull request. */
@@ -49,7 +51,8 @@ interface History {
 
 /**
  * The commit a review recorded, when it differs from every template the catalog holds under the
- * recorded name and version and a repository file of that name could be read there.
+ * recorded name and version, with the repository files to read there: the files of that name, or,
+ * when the template was renamed since and no current file carries the name, every catalog file.
  */
 function need(body: string, templates: readonly GitHubAuditTemplate[]): Need | undefined {
   const provenance = readGitHubReviewProvenance(body);
@@ -61,10 +64,11 @@ function need(body: string, templates: readonly GitHubAuditTemplate[]): Need | u
     ({ template, revision }) =>
       template.version === provenance.version && sameRevision(provenance.revision, revision),
   );
-  const entries = named.filter(({ origin }) => origin !== undefined);
+  const renamed = named.length === 0;
+  const entries = (renamed ? templates : named).filter(({ origin }) => origin !== undefined);
   return settled || entries.length === 0
     ? undefined
-    : { commit: provenance.revision.toLowerCase(), version: provenance.version, entries };
+    : { commit: provenance.revision.toLowerCase(), version: provenance.version, entries, renamed };
 }
 
 /** True when the file is read or cached; false when the bound or a refused read stopped it. */
@@ -112,23 +116,30 @@ function needs(pull: GitHubAuditPull, templates: readonly GitHubAuditTemplate[])
     });
 }
 
+/** The newest need of every pull request first, then the second newest of every one, and so on. */
+function rounds(perPull: readonly (readonly Need[])[]): readonly Wanted[] {
+  const depth = Math.max(0, ...perPull.map(({ length }) => length));
+  return Array.from({ length: depth }, (_, round) =>
+    perPull.flatMap((wanted, pull) => {
+      const found = wanted[round];
+      return found === undefined ? [] : [{ pull, need: found }];
+    }),
+  ).flat();
+}
+
 /**
- * The reviews to read, the newest review of every pull request first, then the second newest of
- * every pull request, and so on: a verdict needs one judged review, so one busy pull request must
- * not spend the bound the others need.
+ * The reviews to read: a verdict needs one judged review, so one busy pull request must not spend
+ * the bound the others need. A renamed template's search reads every catalog file, so those
+ * reviews come after every review whose template still carries its name.
  */
 function queue(
   pulls: readonly GitHubAuditPull[],
   templates: readonly GitHubAuditTemplate[],
 ): readonly Wanted[] {
   const perPull = pulls.map((pull) => needs(pull, templates));
-  const rounds = Math.max(0, ...perPull.map(({ length }) => length));
-  return Array.from({ length: rounds }, (_, round) =>
-    perPull.flatMap((wanted, pull) => {
-      const found = wanted[round];
-      return found === undefined ? [] : [{ pull, need: found }];
-    }),
-  ).flat();
+  const named = perPull.map((wanted) => wanted.filter(({ renamed }) => !renamed));
+  const renamed = perPull.map((wanted) => wanted.filter(({ renamed: moved }) => moved));
+  return [...rounds(named), ...rounds(renamed)];
 }
 
 /** Resolve the queue in order and collect the pull requests it left short. */

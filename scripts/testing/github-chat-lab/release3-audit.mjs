@@ -207,33 +207,63 @@ export function parseTemplateFiles(files, revision) {
   return templates;
 }
 
+/** Distinct template reads one audit makes at recorded commits, as the product bounds them. */
+export const AUDIT_HISTORY_READS_MAX = 2 * AUDIT_PULLS_MAX;
+
 /**
- * The template files the audited reviews need at the commit they recorded: a review names a
- * template of the catalogue, records a commit that is not the one the catalogue was read at, and
- * no catalogue entry has that name, version and commit. One entry per distinct commit and path,
- * in the order the reviews are met.
+ * The files one review needs at the commit it recorded: none when the catalogue holds its name,
+ * version and commit; the files of that name; or, when no file carries the name any longer (the
+ * template was renamed since), every catalogue file.
+ */
+function recordedNeed(body, templates) {
+  const provenance = readGitHubReviewProvenance(body);
+  if (provenance.kind !== "template" || !/^[0-9a-f]{40}$/iu.test(provenance.revision))
+    return undefined;
+  const named = templates.filter(({ template }) => template.name === provenance.name);
+  const settled = named.some(
+    ({ template, revision }) =>
+      template.version === provenance.version && sameRevision(provenance.revision, revision),
+  );
+  const renamed = named.length === 0;
+  const paths = (renamed ? templates : named).flatMap(({ path }) =>
+    path === undefined ? [] : [path],
+  );
+  return settled || paths.length === 0
+    ? undefined
+    : { commit: provenance.revision.toLowerCase(), paths, renamed };
+}
+
+/** The newest need of every pull request first, then the second newest of every one, and so on. */
+function roundRobin(perPull) {
+  const depth = Math.max(0, ...perPull.map(({ length }) => length));
+  return Array.from({ length: depth }, (_, round) =>
+    perPull.flatMap((needs) => (needs[round] === undefined ? [] : [needs[round]])),
+  ).flat();
+}
+
+/**
+ * The template files the audited reviews need at the commit they recorded, in the order the
+ * product reads them: newest review of every pull request first, renamed templates last, one
+ * entry per distinct commit and path, and no more than the product's read bound.
  */
 export function recordedTemplateReads(pulls, templates) {
+  const perPull = pulls.slice(0, AUDIT_PULLS_MAX).map((pull) =>
+    pull.reviews
+      .filter(({ state }) => state !== "PENDING")
+      .slice(-AUDIT_REVIEWS_MAX)
+      .reverse()
+      .flatMap(({ body }) => recordedNeed(body, templates) ?? []),
+  );
+  const order = [
+    ...roundRobin(perPull.map((needs) => needs.filter(({ renamed }) => !renamed))),
+    ...roundRobin(perPull.map((needs) => needs.filter(({ renamed }) => renamed))),
+  ];
   const reads = new Map();
-  for (const pull of pulls.slice(0, AUDIT_PULLS_MAX)) {
-    const considered = pull.reviews.filter(({ state }) => state !== "PENDING");
-    for (const { body } of considered.slice(-AUDIT_REVIEWS_MAX)) {
-      const provenance = readGitHubReviewProvenance(body);
-      if (provenance.kind !== "template" || !/^[0-9a-f]{40}$/iu.test(provenance.revision)) continue;
-      const named = templates.filter(({ template }) => template.name === provenance.name);
-      const settled = named.some(
-        ({ template, revision }) =>
-          template.version === provenance.version && sameRevision(provenance.revision, revision),
-      );
-      if (settled) continue;
-      for (const { path } of named)
-        if (path !== undefined)
-          reads.set(`${provenance.revision.toLowerCase()}|${path}`, {
-            commit: provenance.revision.toLowerCase(),
-            path,
-          });
+  for (const { commit, paths } of order)
+    for (const path of paths) {
+      const key = `${commit}|${path}`;
+      if (!reads.has(key) && reads.size < AUDIT_HISTORY_READS_MAX) reads.set(key, { commit, path });
     }
-  }
   return [...reads.values()];
 }
 

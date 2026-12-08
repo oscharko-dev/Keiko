@@ -153,7 +153,11 @@ function pinnedRelease(
 ): GitHubEverydayWrite {
   if (request.tool !== "github.publish-release" || approved === undefined) return request;
   const { tag, title, body, prerelease, commit, tagExists } = approved;
-  return { ...request, approvedRelease: { tag, title, body, prerelease, commit, tagExists } };
+  const assets = approved.assets.map(({ id }) => ({ id }));
+  return {
+    ...request,
+    approvedRelease: { tag, title, body, prerelease, commit, tagExists, assets },
+  };
 }
 
 /** A change the person approved against a read target dispatches only if that target is unchanged. */

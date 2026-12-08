@@ -50,12 +50,22 @@ const CONNECTION_READS = new Set(["GET /meta", "GET /user", "GET /repos/{owner}/
 const REST_WRITES = productionRestWrites();
 // Reads a registered tool makes beyond its primary route. github.check-failures reads the check
 // runs of the pull request's head, the annotations of a failing run and, for an Actions-backed run,
-// its job. checkFailures.test.ts pins the routes a full analysis reads to this list.
+// its job. checkFailures.test.ts, release.test.ts, branchDeletion.test.ts and mergePull.test.ts pin
+// the routes each tool reads to this list.
 export const SECONDARY_READS = new Map([
   ["GET /repos/{owner}/{repo}/commits/{ref}/check-runs", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/commits/{ref}/status", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}", ["github.check-failures"]],
+  // Publication pins the tag's commit (a branch target's head when the tag is new) and peels an
+  // annotated tag; branch deletion and the merge preflight read the branch and its protection.
+  ["GET /repos/{owner}/{repo}/git/ref/{ref}", ["github.publish-release"]],
+  ["GET /repos/{owner}/{repo}/git/tags/{tag_sha}", ["github.publish-release"]],
+  [
+    "GET /repos/{owner}/{repo}/branches/{branch}",
+    ["github.delete-branch", "github.merge-pull-request"],
+  ],
+  ["GET /repos/{owner}/{repo}/rules/branches/{branch}", ["github.merge-pull-request"]],
 ]);
 
 function digest(value) {

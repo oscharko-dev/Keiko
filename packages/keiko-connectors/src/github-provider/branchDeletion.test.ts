@@ -165,3 +165,16 @@ it("caps source-PR native pages even when every supplied cursor is new", async (
   expect(pages).toBe(10);
   expect(f.write).not.toHaveBeenCalled();
 });
+
+// The REST accounting grades this route for github.delete-branch (SECONDARY_READS in
+// scripts/testing/github-chat-lab/openapi-inventory.mjs): a new read changes both lists (#4617).
+it("reads the branch route the REST accounting grades for it", async () => {
+  const f = fixture();
+  const paths: string[] = [];
+  const read: GitHubReviewSubmitPorts["read"] = (request) => {
+    if (request.kind === "rest") paths.push(request.path);
+    return f.read(request);
+  };
+  await previewGitHubBranchDeletion(binding, args, read);
+  expect(paths).toContain("/repositories/8/branches/team%2Fwork");
+});

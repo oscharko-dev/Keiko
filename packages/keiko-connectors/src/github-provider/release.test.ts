@@ -135,6 +135,7 @@ describe("release writes", () => {
       prerelease: true,
       commit: HEAD,
       tagExists: false,
+      assets: [{ id: 7001 }],
     };
     const content = {
       draft: false,
@@ -330,6 +331,52 @@ describe("release writes", () => {
         approvedRelease: pin,
       }),
     ).resolves.toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+  });
+
+  it.each([
+    ["an extra file", [ASSET, { ...ASSET, id: 7002, name: "x.bin" }], "outcome-unknown"],
+    ["a removed file", [], "outcome-unknown"],
+    ["a replaced file", [{ ...ASSET, id: 7003 }], "outcome-unknown"],
+  ])("reports an unknown outcome when the published release has %s", async (_name, assets) => {
+    const p = ports();
+    const routes = { [RELEASE]: response(DRAFT), [TAG_REF]: commitRef(MOVED) };
+    const pin = await approvedPin(routes);
+    p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
+    p.read.mockImplementation(
+      github({ ...routes, [RELEASE]: [response(DRAFT), response({ ...PUBLISHED, assets })] }),
+    );
+    await expect(
+      executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
+        ...p,
+        approvedRelease: pin,
+      }),
+    ).resolves.toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+  });
+
+  it("completes when the published release carries the approved files in another order", async () => {
+    const p = ports();
+    const second = { ...ASSET, id: 7002, name: "x.bin" };
+    const routes = {
+      [RELEASE]: response({ ...DRAFT, assets: [ASSET, second] }),
+      [TAG_REF]: commitRef(MOVED),
+    };
+    const pin = await approvedPin(routes);
+    p.write.mockResolvedValue(response({ ...DRAFT, draft: false }));
+    p.read.mockImplementation(
+      github({
+        ...routes,
+        [RELEASE]: [
+          response({ ...DRAFT, assets: [ASSET, second] }),
+          response({ ...PUBLISHED, assets: [second, ASSET] }),
+        ],
+      }),
+    );
+    await expect(
+      executeGitHubMutation("github.publish-release", { releaseId: 501 }, binding, {
+        ...p,
+        approvedRelease: pin,
+      }),
+    ).resolves.toMatchObject({ outcome: "completed" });
   });
 
   it("reports an unknown outcome when an existing tag moved after the approval", async () => {
@@ -564,5 +611,35 @@ describe("release reads", () => {
       run.execute({ releaseId: 501, repository: "other/x" }, context),
     ).resolves.toMatchObject({ isError: true, data: { reason: "repository-outside-scope" } });
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+// The REST accounting grades these routes for github.publish-release (SECONDARY_READS in
+// scripts/testing/github-chat-lab/openapi-inventory.mjs): a new read changes both lists (#4617).
+const PUBLICATION_ROUTES = [
+  "GET /repos/{owner}/{repo}/git/ref/{ref}",
+  "GET /repos/{owner}/{repo}/git/tags/{tag_sha}",
+];
+
+function publicationRoute(path: string): string | undefined {
+  return path.startsWith("/repositories/17/git/ref/")
+    ? PUBLICATION_ROUTES[0]
+    : path.startsWith("/repositories/17/git/tags/")
+      ? PUBLICATION_ROUTES[1]
+      : undefined;
+}
+
+describe("the routes a publication reads", () => {
+  it("reads only the git routes the REST accounting grades for it", async () => {
+    const annotated = {
+      [RELEASE]: response(DRAFT),
+      [TAG_REF]: response({ object: { type: "tag", sha: TAG_OBJECT } }),
+      [`/repositories/17/git/tags/${TAG_OBJECT}`]: commitRef(MOVED),
+    };
+    const read = github(annotated);
+    await previewGitHubRelease(binding, { releaseId: 501 }, read);
+    const paths = read.mock.calls.map(([request]) => (request as { path: string }).path);
+    const routes = paths.map(publicationRoute).filter((route) => route !== undefined);
+    expect([...new Set(routes)].sort()).toEqual(PUBLICATION_ROUTES);
   });
 });

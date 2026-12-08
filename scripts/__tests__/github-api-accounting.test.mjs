@@ -96,6 +96,21 @@ describe("GitHub API accounting grades", () => {
         expect(entry).toMatch(/^executable\|keiko:(?:[a-z.-]+\+)*github\.check-failures(?:\+|$)/u);
   });
 
+  // The routes the release publication, branch deletion and merge preflight read beyond their
+  // primary route; release.test.ts, branchDeletion.test.ts and mergePull.test.ts pin the reads.
+  it.each([
+    ["GET /repos/{owner}/{repo}/git/ref/{ref}", ["github.publish-release"]],
+    ["GET /repos/{owner}/{repo}/git/tags/{tag_sha}", ["github.publish-release"]],
+    [
+      "GET /repos/{owner}/{repo}/branches/{branch}",
+      ["github.delete-branch", "github.merge-pull-request"],
+    ],
+    ["GET /repos/{owner}/{repo}/rules/branches/{branch}", ["github.merge-pull-request"]],
+  ])("names the tools that read %s", (identity, tools) => {
+    for (const entry of Object.values(ledgerOnDisk.operations[identity]))
+      expect(entry).toBe(`executable|keiko:${tools.join("+")}`);
+  });
+
   it("rejects a stale tracked ledger count and stale README totals", async () => {
     const tracked = await checkTrackedManifest();
     const recorded = await readTrackedAccounting();
