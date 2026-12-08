@@ -503,6 +503,7 @@
   "github.remove-reviewers": "bff",
   "github.reopen-thread": "bff",
   "github.request-reviewers": "bff",
+  "github.rerun-failed-jobs": "bff",
   "github.resolve-thread": "bff",
   "github.review-audit": "bff",
   "github.review.facts": "bff",
