@@ -1083,23 +1083,44 @@ function assetItem(item: GitHubResultRecord): GitHubResultRecord {
   return digest === undefined ? item : { ...item, assetDigest: digest.slice(0, 19) };
 }
 
+/** The further pages, the scope a failed read could add, and the release and audit extras. */
+function resultExtras(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+): Pick<GitHubResultView, "more" | "scopeAdd" | "notesPreview" | "audit"> {
+  const audit = auditSummary(data);
+  return {
+    more:
+      gitHubResultCount(data.nextPage) !== undefined ||
+      gitHubResultText(data.nextCursor) !== undefined,
+    scopeAdd: exchange.result?.status === "failed" ? scopeAddOf(data) : undefined,
+    ...(data.operation === "github.release-notes" ? { notesPreview: true } : {}),
+    ...(audit === undefined ? {} : { audit }),
+  };
+}
+
+function refusalHintOf(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+  reason: string | undefined,
+): WidgetMessageKey | undefined {
+  return notSupportedHint(data) ?? rerunPermissionHint(data) ?? resultRefusalHint(exchange, reason);
+}
+
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
-  const result = exchange.result;
-  const data = record(result?.data);
+  const data = record(exchange.result?.data);
   if (data === undefined) return undefined;
   const title = operationTitle(exchange, data);
   if (title === undefined) return undefined;
   const items = resultItems(data);
   const repository = gitHubRepositoryName(data.repository);
   const reason = gitHubResultText(data.reason);
-  const audit = auditSummary(data);
   return {
     title,
     items,
     repository,
     reason,
-    refusalHint:
-      notSupportedHint(data) ?? rerunPermissionHint(data) ?? resultRefusalHint(exchange, reason),
+    refusalHint: refusalHintOf(exchange, data, reason),
     ...otherGitHub(data, reason),
     issue: ISSUE_READS.has(data.operation),
     ...searchStatus(data),
@@ -1110,14 +1131,9 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     incompleteReason: incompleteReason(data.incompleteReason),
     nativeRefused: data.nativeRefused === true,
     hiddenContentCount: gitHubResultCount(data.hiddenContentCount) ?? 0,
-    more:
-      gitHubResultCount(data.nextPage) !== undefined ||
-      gitHubResultText(data.nextCursor) !== undefined,
     continuation: readContinuation(exchange, data, repository),
-    scopeAdd: result?.status === "failed" ? scopeAddOf(data) : undefined,
     review: reviewResult(data, repository),
-    ...(data.operation === "github.release-notes" ? { notesPreview: true } : {}),
-    ...(audit === undefined ? {} : { audit }),
+    ...resultExtras(exchange, data),
   };
 }
 

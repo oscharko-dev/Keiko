@@ -363,10 +363,11 @@ describe("executeGovernedMutation — real git through the default seams", () =>
     expect(result.outcome.status).toBe("succeeded");
     expect(git(["rev-parse", "feature/kept"]).trim()).toBe(commit);
     const event = activity.events.find((entry) => entry.op === "git.delivery.mutation.completed");
-    expect(event?.extra).toMatchObject({ actionKind: "branch-create", startPointKind: "revision" });
+    if (event === undefined) throw new Error("mutation activity event missing");
+    expect(event.extra).toMatchObject({ actionKind: "branch-create", startPointKind: "revision" });
     const persisted = expectActivityLogProof(
       "git.delivery.mutation.completed.emitted-line",
-      formatActivityLogProofLine(event as ServerLogEvent),
+      formatActivityLogProofLine(event),
     );
     expect(persisted).toMatchObject({ startPointKind: "revision" });
     expect(JSON.stringify(activity.events)).not.toContain(commit);
