@@ -740,24 +740,57 @@ function validProxyUrl(value: string): boolean {
 export function gitConnectorTransportSettings(
   transport: GitConnectorTransport | undefined,
 ): GitConnectorTransportSettings | undefined {
-  const configArgs: string[] = [];
-  const env: Record<string, string> = {};
   const { httpsProxy, noProxy, caBundlePath } = transport ?? {};
-  if (httpsProxy !== undefined) {
-    if (!validProxyUrl(httpsProxy)) return undefined;
-    configArgs.push("-c", `http.proxy=${httpsProxy}`);
-  }
-  if (caBundlePath !== undefined) {
-    if (caBundlePath.length === 0 || hasControlCharacter(caBundlePath)) return undefined;
-    configArgs.push("-c", `http.sslCAInfo=${caBundlePath}`);
-  }
-  if (noProxy !== undefined && noProxy.length > 0) {
-    const joined = noProxy.join(",");
-    if (hasControlCharacter(joined)) return undefined;
-    env.NO_PROXY = joined;
-    env.no_proxy = joined;
-  }
-  return { configArgs, env };
+  const trust = caConfigArgs(caBundlePath);
+  const proxy = proxyConfigArgs(httpsProxy, caBundlePath);
+  const env = noProxyEnv(noProxy);
+  if (trust === undefined || proxy === undefined || env === undefined) return undefined;
+  return { configArgs: [...proxy, ...trust], env };
+}
+
+function caConfigArgs(caBundlePath: string | undefined): readonly string[] | undefined {
+  if (caBundlePath === undefined) return [];
+  if (caBundlePath.length === 0 || hasControlCharacter(caBundlePath)) return undefined;
+  return ["-c", `http.sslCAInfo=${caBundlePath}`];
+}
+
+function proxyConfigArgs(
+  httpsProxy: string | undefined,
+  caBundlePath: string | undefined,
+): readonly string[] | undefined {
+  if (httpsProxy === undefined) return [];
+  if (!validProxyUrl(httpsProxy)) return undefined;
+  const args = ["-c", `http.proxy=${httpsProxy}`];
+  // An HTTPS proxy presents its own certificate, which Git checks against `http.proxySSLCAInfo`,
+  // never against `http.sslCAInfo`: the governed bundle must reach both.
+  if (caBundlePath !== undefined && new URL(httpsProxy).protocol === "https:")
+    args.push("-c", `http.proxySSLCAInfo=${caBundlePath}`);
+  return args;
+}
+
+// curl reads NO_PROXY itself and knows no port in an entry, so `host:port` would never match and Git
+// would send a host the gateway reaches directly through the proxy. Each entry is given without its
+// port, and a list that holds `*` is `*` alone, which is how curl reads "every host".
+function noProxyEnv(
+  noProxy: readonly string[] | undefined,
+): Readonly<Record<string, string>> | undefined {
+  const entries = curlNoProxyEntries(noProxy ?? []);
+  if (entries.length === 0) return {};
+  const joined = entries.join(",");
+  if (hasControlCharacter(joined)) return undefined;
+  return { NO_PROXY: joined, no_proxy: joined };
+}
+
+function curlNoProxyEntries(noProxy: readonly string[]): readonly string[] {
+  const entries = noProxy.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+  if (entries.includes("*")) return ["*"];
+  return [...new Set(entries.map(withoutPort))];
+}
+
+function withoutPort(entry: string): string {
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/u.exec(entry);
+  if (bracketed !== null) return bracketed[1] ?? entry;
+  return entry.replace(/^([^:]+):\d+$/u, "$1");
 }
 
 /**

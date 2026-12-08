@@ -210,6 +210,9 @@ async function incomingPaths(
     git(
       options,
       "log",
+      // A person's `log.showSignature` would print each signed commit's verification ahead of its
+      // paths, and the list would no longer name the files the rebase writes.
+      "--no-show-signature",
       "--no-renames",
       "--no-merges",
       "--diff-filter=A",
@@ -396,11 +399,29 @@ export async function integrateTracking(
         ];
   const joined = await run(git(joinOptions, ...args), joinOptions);
   if (integration === "fast-forward") return toldApart(run, tracking, joinOptions, context, joined);
-  // Git refuses to start a merge or rebase while another is in progress (exit 128). One the person
-  // began between the check and this join is theirs, so the recovery must not undo it.
-  if (joined.exitCode === GIT_REFUSED_TO_START) context.witness?.refusedToStart();
+  // Git refuses to start a merge or rebase while another is in progress. One the person began
+  // between the check and this join is theirs, so the recovery must not undo it.
+  if (refusedToStart(joined)) context.witness?.refusedToStart();
   return joined;
 }
 
-/** The exit code of a Git command that stopped before doing anything (`die()`). */
-const GIT_REFUSED_TO_START = 128;
+/** The exit code of a Git command that stopped with `die()`. */
+const GIT_DIED = 128;
+
+// Git's own words (LC_ALL=C) when it refuses to start a merge or rebase because another operation is
+// in progress. Exit 128 alone proves nothing: a merge whose commit cannot be signed also ends with
+// 128, after it wrote the index, and that merge is Keiko's to undo.
+const OPERATION_IN_PROGRESS_REFUSALS = [
+  "Exiting because of an unresolved conflict.",
+  "(MERGE_HEAD exists)",
+  "(CHERRY_PICK_HEAD exists)",
+  "there is already a rebase-merge directory",
+  "there is already a rebase-apply directory",
+] as const;
+
+function refusedToStart(joined: GitProcessResult): boolean {
+  return (
+    joined.exitCode === GIT_DIED &&
+    OPERATION_IN_PROGRESS_REFUSALS.some((phrase) => joined.stderr.includes(phrase))
+  );
+}

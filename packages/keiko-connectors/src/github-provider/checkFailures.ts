@@ -130,17 +130,29 @@ function textPolicy(session: Session): GitCiFailureTextPolicy {
 /**
  * A job log, an annotation and a status are plain text that may still hold key-value data. GitHub
  * writes "***" for a step's masked secret, which read as YAML is an alias that does not parse: the
- * refused projection would mask the rest of the excerpt, the error mark included. The mark is
- * replaced first, then the value is projected as usual, so a block scalar's value (`password: |`)
- * is masked too.
+ * refused projection would mask the rest of the excerpt, the error mark included. A value that is
+ * only the mark is shown as redacted; every other "***" (`make: *** [test] Error 1`) is held out of
+ * the projection and given back unchanged, so a block scalar's value (`password: |`) is masked too
+ * and an ordinary failure line keeps its words.
  */
 function logTextPolicy(session: Session): GitCiFailureTextPolicy {
-  return policyWith(session, (value) => value.replaceAll("***", "[REDACTED]"));
+  return policyWith(session, projectLogText);
+}
+
+// A value YAML would read as an alias: GitHub's mark alone after `key: ` or `- `, or on a line.
+const MASKED_VALUE = /(^|:[ \t]+|-[ \t]+)\*\*\*(?=[ \t]*$)/gmu;
+const GITHUB_MASK = "***";
+const HELD_MASK = "KEIKOHELDGITHUBMASK";
+
+/** Projects plain log text: GitHub's mask is never read as YAML, and is kept where it is not a value. */
+function projectLogText(value: string): string {
+  const held = value.replace(MASKED_VALUE, "$1[REDACTED]").replaceAll(GITHUB_MASK, HELD_MASK);
+  return redact(held, []).replaceAll(HELD_MASK, GITHUB_MASK);
 }
 
 function policyWith(
   session: Session,
-  neutralise: (value: string) => string = (value) => value,
+  project: (value: string) => string = (value) => redact(value, []),
 ): GitCiFailureTextPolicy {
   return {
     stripTerminal: stripVTControlCharacters,
@@ -148,7 +160,7 @@ function policyWith(
       const floors = [...session.floors];
       if (floors.some((floor) => spellsGitHubCredential(floor, value)))
         session.credentialSeen = true;
-      return redact(neutralise(value), []);
+      return project(value);
     },
   };
 }
@@ -398,9 +410,18 @@ async function annotationPages(
 /**
  * The end of a failed job's log that explains it: the last lines up to GitHub's last `##[error]`
  * mark, or the log's last lines when it has none. Line times are dropped; the text stays untrusted.
+ * `project` sees the whole log before it is cut: a key above the window (`password: |`) still
+ * makes the value inside the window a secret.
  */
-export function gitHubJobLogExcerpt(log: string): string {
-  const lines = log.split("\n").map((line) => line.replace(/\r$/u, "").replace(LOG_LINE_TIME, ""));
+export function gitHubJobLogExcerpt(
+  log: string,
+  project: (text: string) => string = (text) => text,
+): string {
+  const timeless = log
+    .split("\n")
+    .map((line) => line.replace(/\r$/u, "").replace(LOG_LINE_TIME, ""))
+    .join("\n");
+  const lines = project(timeless).split("\n");
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
   let end = lines.length;
   while (end > 0 && !(lines[end - 1] ?? "").startsWith("##[error]")) end -= 1;
@@ -439,7 +460,10 @@ async function readJobLog(
     return undefined;
   }
   if (reply.exposesCredential !== undefined) session.floors.add(reply.exposesCredential);
-  keepLogExcerpt(session, gitHubJobLogExcerpt(reply.body), job, source);
+  const excerpt = gitHubJobLogExcerpt(reply.body, (text) =>
+    projectLogText(stripVTControlCharacters(text)),
+  );
+  keepLogExcerpt(session, excerpt, job, source);
   return undefined;
 }
 

@@ -2,7 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, renameSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
-import { gatewayTrustedCaCertificates } from "@oscharko-dev/keiko-model-gateway/internal/http";
+import {
+  gatewayTrustedCaCertificates,
+  gatewayTrustsAddedCaCertificates,
+} from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   classifyWorkspaceRemoteHost,
   createGitConnectorCheckoutRunner,
@@ -102,7 +105,7 @@ const GIT_TRUST_DIRECTORY = "git-trust";
  */
 function writeCombinedCaFile(
   stateDir: string,
-  caBundlePath: string,
+  caBundlePath: string | undefined,
   report: TransportReport,
 ): string | undefined {
   try {
@@ -176,11 +179,15 @@ function transportOf(
   stateDir: string,
   report: TransportReport,
 ): GitConnectorTransport | undefined {
-  const { httpsProxy, noProxy, caBundlePath } = egress;
-  const ca =
-    caBundlePath === undefined
-      ? undefined
-      : (writeCombinedCaFile(stateDir, caBundlePath, report) ?? "");
+  const { noProxy, caBundlePath } = egress;
+  // Git's target is always HTTPS, and the gateway sends an HTTPS target through the HTTPS proxy, or
+  // through the HTTP proxy when only that one is configured.
+  const httpsProxy = egress.httpsProxy ?? egress.httpProxy;
+  // Git trusts what the gateway trusts: a configured bundle, and the authorities
+  // `NODE_EXTRA_CA_CERTS` added, which Git would not read by itself.
+  const ca = gatewayTrustsAddedCaCertificates(caBundlePath)
+    ? (writeCombinedCaFile(stateDir, caBundlePath, report) ?? "")
+    : undefined;
   if (httpsProxy === undefined && ca === undefined) return undefined;
   return {
     ...(httpsProxy === undefined ? {} : { httpsProxy }),

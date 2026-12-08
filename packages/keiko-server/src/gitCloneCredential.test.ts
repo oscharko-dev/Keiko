@@ -20,6 +20,23 @@ vi.mock("@oscharko-dev/keiko-git", async (importOriginal) => {
   };
 });
 
+// The authorities `NODE_EXTRA_CA_CERTS` adds are read once at process start, so a test stands in for
+// them here; everything else is the gateway's own code.
+const addedCa = vi.hoisted(() => ({ pem: undefined as string | undefined }));
+vi.mock("@oscharko-dev/keiko-model-gateway/internal/http", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@oscharko-dev/keiko-model-gateway/internal/http")>();
+  return {
+    ...actual,
+    gatewayTrustsAddedCaCertificates: (path?: string): boolean =>
+      addedCa.pem !== undefined || actual.gatewayTrustsAddedCaCertificates(path),
+    gatewayTrustedCaCertificates: (path?: string): readonly string[] => [
+      ...actual.gatewayTrustedCaCertificates(path),
+      ...(addedCa.pem === undefined ? [] : [addedCa.pem]),
+    ],
+  };
+});
+
 const inspection = vi.hoisted(() => ({ inspect: vi.fn() }));
 vi.mock("./github/workspaceBinding.js", () => ({
   inspectGitHubWorkspaceRemote: inspection.inspect,
@@ -170,6 +187,38 @@ describe("governed transport for the connected clone", () => {
       httpsProxy: "http://proxy.corp.test:3128",
       noProxy: ["internal.test"],
     });
+  });
+
+  // #4659 review: the gateway sends an HTTPS target through the HTTP proxy when only that one is
+  // configured; Git went direct, past the corporate proxy.
+  it("sends Git through the HTTP proxy when no HTTPS proxy is configured, as the gateway does", () => {
+    const transport = gitConnectorTransport(
+      egressDeps({ httpProxy: "http://proxy.corp.test:3128" }, scratch()),
+    );
+    expect(transport).toEqual({ httpsProxy: "http://proxy.corp.test:3128" });
+    expect(
+      gitConnectorTransport(
+        egressDeps(
+          { httpProxy: "http://plain.corp.test:3128", httpsProxy: "http://tls.corp.test:3129" },
+          scratch(),
+        ),
+      ),
+    ).toEqual({ httpsProxy: "http://tls.corp.test:3129" });
+  });
+
+  // #4659 review: a company CA only in NODE_EXTRA_CA_CERTS was trusted by the API and not by Git.
+  it("hands Git the authorities NODE_EXTRA_CA_CERTS added when no bundle is configured", () => {
+    addedCa.pem = EXTRA_CERTIFICATE.trim();
+    try {
+      const state = scratch();
+      const transport = gitConnectorTransport(egressDeps({}, state));
+      const written = transport?.caBundlePath;
+      if (written === undefined) throw new Error("no CA file was written");
+      expect(written.startsWith(state)).toBe(true);
+      expect(readFileSync(written, "utf8")).toContain(EXTRA_CERTIFICATE.trim());
+    } finally {
+      addedCa.pem = undefined;
+    }
   });
 
   it("hands Git ONE combined file of Node's roots plus the extra CA, private and reused", () => {

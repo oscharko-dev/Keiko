@@ -444,6 +444,14 @@ function nodeCaCertificates(source: CaCertificateSource): readonly string[] {
   }
 }
 
+/**
+ * Whether the gateway trusts certificate authorities beyond the roots every TLS client has: a
+ * configured bundle, or the ones `NODE_EXTRA_CA_CERTS` added to this process.
+ */
+export function gatewayTrustsAddedCaCertificates(caBundlePath?: string): boolean {
+  return caBundlePath !== undefined || nodeCaCertificates("extra").length > 0;
+}
+
 export function gatewayTrustedCaCertificates(caBundlePath?: string): readonly string[] {
   const cacheKey = caBundlePath ?? "";
   const cached = trustedCaCertificateCache.get(cacheKey);

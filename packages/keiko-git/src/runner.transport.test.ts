@@ -11,7 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyGitRemoteFailure } from "./classify.js";
-import { createGitConnectorCloneRunner, createGitConnectorFetchRunner } from "./runner.js";
+import {
+  createGitConnectorCloneRunner,
+  createGitConnectorFetchRunner,
+  gitConnectorTransportSettings,
+} from "./runner.js";
 import type { GitProcessResult } from "./types.js";
 
 let root: string;
@@ -180,5 +184,48 @@ describe("connected transfer transport", () => {
       expect(result).toMatchObject({ exitCode: 128, refusal: "config-override" });
     }
     expect(spawned).toBe(0);
+  });
+});
+
+describe("the transport settings Git is given", () => {
+  // #4659 review: Git checks an HTTPS proxy's own certificate against `http.proxySSLCAInfo`, so a
+  // proxy signed by the company CA failed with "SSL certificate problem" and received nothing.
+  it("trusts the governed CA for an HTTPS proxy's own certificate, and only for an HTTPS proxy", () => {
+    const ca = join(tmpdir(), "governed-ca.pem");
+    const https = gitConnectorTransportSettings({
+      httpsProxy: "https://proxy.corp.test:3129",
+      caBundlePath: ca,
+    });
+    expect(https?.configArgs).toEqual([
+      ...["-c", "http.proxy=https://proxy.corp.test:3129"],
+      ...["-c", `http.proxySSLCAInfo=${ca}`],
+      ...["-c", `http.sslCAInfo=${ca}`],
+    ]);
+    const http = gitConnectorTransportSettings({
+      httpsProxy: "http://proxy.corp.test:3128",
+      caBundlePath: ca,
+    });
+    expect(http?.configArgs).not.toContain(`http.proxySSLCAInfo=${ca}`);
+  });
+
+  // #4659 review: curl knows no port in a NO_PROXY entry, so `host:port` never matched and Git sent a
+  // host the gateway reaches directly through the proxy.
+  it.each([
+    [
+      ["internal.test:8443", ".corp.test", "[::1]:8080", "10.0.0.0/8"],
+      "internal.test,.corp.test,::1,10.0.0.0/8",
+    ],
+    [["internal.test", "internal.test:443"], "internal.test"],
+    [["internal.test", "*"], "*"],
+  ])("gives curl the bypass list %j as %s", (noProxy, expected) => {
+    expect(gitConnectorTransportSettings({ noProxy })?.env).toEqual({
+      NO_PROXY: expected,
+      no_proxy: expected,
+    });
+  });
+
+  it("sets no bypass for an empty list and refuses a control character", () => {
+    expect(gitConnectorTransportSettings({ noProxy: [" ", ""] })?.env).toEqual({});
+    expect(gitConnectorTransportSettings({ noProxy: ["a\nb"] })).toBeUndefined();
   });
 });

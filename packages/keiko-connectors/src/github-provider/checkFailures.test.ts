@@ -449,6 +449,51 @@ describe("the end of a failed job's log", () => {
     expect(entry?.text).not.toContain(folded);
   });
 
+  // #4659 review: the excerpt was cut first and redacted afterwards, so the redactor never saw the
+  // `password: |` above the 40-line window that makes the lines inside it a secret.
+  it("masks a block scalar's value whose key is above the excerpt's window", async () => {
+    const secret = ["block", "value", "below", "the", "window"].join("-");
+    const log = [
+      "config:",
+      "  password: |",
+      ...Array.from({ length: 44 }, (_, index) => `    filler-${String(index)}`),
+      `    ${secret}`,
+      "##[error]Process completed with exit code 1.",
+    ]
+      .map((line) => `2026-12-08T10:00:00.0000000Z ${line}`)
+      .join("\n");
+    const { read } = reader({ ...BASE_ROUTES, "/logs": ok(log) });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const entry = result.context.entries.at(-1);
+    expect(entry?.kind).toBe("log");
+    expect(entry?.text).not.toContain("password");
+    expect(entry?.text).not.toContain(secret);
+    expect(entry?.text).toMatch(/\n##\[error\]Process completed with exit code 1\.$/u);
+  });
+
+  // #4659 review: replacing every "***" turned the one line that names the failure into a hidden
+  // secret. Only a value that is GitHub's mark alone is shown as redacted.
+  it("keeps the asterisks of an ordinary failure line and still masks a masked value", async () => {
+    const log = [
+      "env:",
+      "  GH_TOKEN: ***",
+      "make: *** [Makefile:3: test] Error 1",
+      "*** 3 tests failed ***",
+      "##[error]Process completed with exit code 2.",
+    ]
+      .map((line) => `2026-12-08T10:00:00.0000000Z ${line}`)
+      .join("\n");
+    const { read } = reader({ ...BASE_ROUTES, "/logs": ok(log) });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const text = result.context.entries.at(-1)?.text ?? "";
+    expect(text).toContain("GH_TOKEN: [REDACTED]");
+    expect(text).toContain("make: *** [Makefile:3: test] Error 1");
+    expect(text).toContain("*** 3 tests failed ***");
+    expect(text).toMatch(/\n##\[error\]Process completed with exit code 2\.$/u);
+  });
+
   it("masks a block scalar's value in an annotation and a status", async () => {
     const block = ["block", "fixture", "value"].join("-");
     const message = `config:\n  password: |\n    ${block}\n  retries: 1`;

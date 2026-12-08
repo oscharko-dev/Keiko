@@ -453,6 +453,81 @@ describe("a pull that would overwrite a file Git ignores", () => {
   );
 });
 
+describe("a pull under the person's signing configuration", () => {
+  /** A stand-in signer: it signs anything and verifies anything, like a configured GnuPG. */
+  function signer(state: string): string {
+    write(
+      state,
+      "signer.sh",
+      [
+        "#!/bin/sh",
+        "cat >/dev/null",
+        'for argument in "$@"; do',
+        '  if [ "$argument" = "--verify" ]; then',
+        "    echo '[GNUPG:] GOODSIG 0123456789ABCDEF Fixture'",
+        "    echo 'gpg: Good signature from \"Fixture\"' >&2",
+        "    exit 0",
+        "  fi",
+        "done",
+        "printf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n' >&2",
+        "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZml4dHVyZQ==\\n-----END PGP SIGNATURE-----\\n'",
+        "",
+      ].join("\n"),
+      0o755,
+    );
+    return join(state, "signer.sh");
+  }
+
+  // #4659 review: with `log.showSignature` the read of what the replayed commits add carried each
+  // commit's verification text, so the replay overwrote and then deleted the person's ignored file.
+  it("a rebase stops before replaying a signed commit that adds a file the person keeps ignored", async () => {
+    const fixture = repositories({ ".gitignore": "local.env\n", "README.md": "base\n" });
+    const gpg = signer(fixture.state);
+    personalConfig(fixture.state, `[log]\n\tshowSignature = true\n[gpg]\n\tprogram = ${gpg}\n`);
+    const incoming = incomingClone(fixture);
+    commitFile(incoming, "incoming.txt", "incoming\n", "Incoming");
+    git(incoming, "push", "--quiet", "origin", "main");
+    write(fixture.root, "local.env", "committed once\n");
+    git(fixture.root, "add", "--force", "local.env");
+    git(fixture.root, "commit", "--quiet", "-S", "-m", "Add local.env");
+    git(fixture.root, "rm", "--quiet", "--cached", "local.env");
+    git(fixture.root, "commit", "--quiet", "-S", "-m", "Stop tracking local.env");
+    write(fixture.root, "local.env", "the person's own settings\n");
+    // Positive control: the person's own log shows the signature lines the read must not parse.
+    expect(git(fixture.root, "log", "-1")).toContain("Good signature");
+    const before = git(fixture.root, "rev-parse", "HEAD");
+    const result = await chat(fixture, "git.pull", { strategy: "rebase" });
+    expect(result).toEqual({ outcome: "failed", reason: "ignored-file-overwrite" });
+    expect(readFileSync(join(fixture.root, "local.env"), "utf8")).toBe(
+      "the person's own settings\n",
+    );
+    expect(git(fixture.root, "rev-parse", "HEAD")).toBe(before);
+  });
+
+  // #4659 review: a merge whose commit cannot be signed ends with exit 128 after it wrote the
+  // index. That merge is Keiko's: it is undone, never left behind as the person's own.
+  it("undoes a merge whose commit cannot be signed and leaves no merge in progress", async () => {
+    const fixture = repositories({ "README.md": "base\n" });
+    personalConfig(fixture.state, "");
+    const incoming = incomingClone(fixture);
+    commitFile(incoming, "incoming.txt", "incoming\n", "Incoming");
+    git(incoming, "push", "--quiet", "origin", "main");
+    git(fixture.root, "commit", "--quiet", "--allow-empty", "-m", "Local");
+    write(fixture.state, "no-signer.sh", "#!/bin/sh\ncat >/dev/null\nexit 1\n", 0o755);
+    personalConfig(
+      fixture.state,
+      `[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = ${join(fixture.state, "no-signer.sh")}\n`,
+    );
+    const before = git(fixture.root, "rev-parse", "HEAD");
+    const result = await chat(fixture, "git.pull", { strategy: "merge" });
+    expect(result).not.toMatchObject({ reason: "operation-in-progress" });
+    expect(result.outcome).toBe("failed");
+    expect(existsSync(join(fixture.root, ".git", "MERGE_HEAD"))).toBe(false);
+    expect(git(fixture.root, "rev-parse", "HEAD")).toBe(before);
+    expect(git(fixture.root, "status", "--porcelain")).toBe("");
+  });
+});
+
 describe("a rebase pull", () => {
   it("does not bring back a commit the remote removed after the branch pulled it", async () => {
     const fixture = repositories();
