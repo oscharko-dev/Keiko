@@ -2254,6 +2254,7 @@ describe("GitClientWindow — add-repository dialog", () => {
           destinationPath: "/tmp/repo",
         },
         expect.any(String),
+        { onProgress: expect.any(Function), signal: expect.any(AbortSignal) },
       ),
     );
     await waitFor(() => expect(client.reconnectRepository).toHaveBeenCalledWith(REPO_A.path));

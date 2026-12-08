@@ -514,17 +514,35 @@ function persistDraft(
   };
 }
 
+function counted(count: number, noun: string): string {
+  return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function headMovedMessage(delta: GitHubReviewDelta): string {
+  const files = `${delta.filesAtLeast ? "at least " : ""}${counted(delta.files, "file")}`;
+  const history = delta.rewritten ? " The branch history was rewritten." : "";
+  return `${READ_MESSAGES["pull-request-changed"] ?? ""} Since the staged revision: ${counted(delta.commits, "commit")} and ${files} changed.${history}`;
+}
+
 /** Keiko-computed counts since the staged head; the message names them so the person knows what
  * to look at before preparing a fresh draft. */
 function headMovedFacts(delta: GitHubReviewDelta): CatalogJsonObject {
-  const files = `${delta.filesAtLeast ? "at least " : ""}${String(delta.files)}`;
-  const history = delta.rewritten ? " The branch history was rewritten." : "";
   return {
     changedCommits: delta.commits,
     changedFiles: delta.files,
     ...(delta.filesAtLeast ? { changedFilesAtLeast: true } : {}),
-    message: `${READ_MESSAGES["pull-request-changed"] ?? ""} Since the staged revision: ${String(delta.commits)} commits and ${files} files changed.${history}`,
+    message: headMovedMessage(delta),
   };
+}
+
+/** A refused review as a person reads it: with the head-moved counts when Keiko computed them. */
+export function gitHubReviewRefusalMessage(
+  reason: GitHubReviewSubmitFailure,
+  headDelta?: GitHubReviewDelta,
+): string {
+  return headDelta === undefined
+    ? gitHubReviewWorkflowMessage(reason)
+    : headMovedMessage(headDelta);
 }
 
 function submissionResult(

@@ -1,6 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  createGitHubRepositoryScope,
+  gitHubReviewRefusalMessage,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -109,9 +112,9 @@ function response(
 function transportFixture(): {
   readonly transport: GitHubConnectionRuntime;
   readonly write: ReturnType<typeof vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>>;
-  readonly beforeReviews: { callback?: () => void; baseRef?: string };
+  readonly beforeReviews: { callback?: () => void; baseRef?: string; head?: string };
 } {
-  const beforeReviews: { callback?: () => void; baseRef?: string } = {};
+  const beforeReviews: { callback?: () => void; baseRef?: string; head?: string } = {};
   const write = vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>(() =>
     Promise.resolve(
       response({ message: "Forbidden", documentation_url: "https://docs.github.com/rest" }, 403),
@@ -137,11 +140,15 @@ function transportFixture(): {
         beforeReviews.callback?.();
         return Promise.resolve(response([]));
       }
+      if (query.kind === "rest" && query.path.includes("/compare/"))
+        return Promise.resolve(
+          response({ total_commits: 2, behind_by: 0, files: [{ filename: "src/moved.ts" }] }),
+        );
       return Promise.resolve(
         response({
           number: 7,
           state: "open",
-          head: { sha: HEAD },
+          head: { sha: beforeReviews.head ?? HEAD },
           base: { sha: "d".repeat(40), ref: beforeReviews.baseRef ?? "main" },
           user: { id: 5 },
           changed_files: 0,
@@ -326,6 +333,23 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
     expect(f.write).toHaveBeenCalledTimes(1);
   },
 );
+
+it("keeps the commits and files that arrived when the head moved before the card", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  f.beforeReviews.head = "f".repeat(40);
+  const headDelta = { commits: 2, files: 1, filesAtLeast: false, rewritten: false };
+  await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
+    reason: "pull-request-changed",
+    headDelta,
+  });
+  expect(gitHubReviewRefusalMessage("pull-request-changed", headDelta)).toMatch(
+    /Since the staged revision: 2 commits and 1 file changed\.$/u,
+  );
+  expect(f.write).not.toHaveBeenCalled();
+});
 
 it("expires an unclaimed approval before the longer task authority ends", async ({
   onTestFinished,

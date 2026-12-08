@@ -56,6 +56,7 @@ export {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   gitHubReviewReplyFromAccess,
   gitHubReviewWorkflowMessage,
+  gitHubReviewRefusalMessage,
   gitHubReviewEvent,
   type GitHubReviewToolSession,
 } from "./github-provider/reviewTools.js";
@@ -77,6 +78,7 @@ export {
   checkGitHubReviewJournal,
   nativeRefusalStatus,
   gitHubReviewConfirmation,
+  type GitHubReviewDelta,
   type GitHubReviewDraft,
   type GitHubReviewSubmitFailure,
   type GitHubReviewJournal,

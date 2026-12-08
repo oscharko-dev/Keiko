@@ -22,13 +22,14 @@ import {
   publishGitHubReviewReply,
   readGitHubReviewReplyTarget,
   resolveGitHubReviewAccess,
-  validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
   validateGitHubReviewReplyPublication,
   type GitHubReadBinding,
   type GitHubReviewSubmitPorts,
   type GitHubReviewDraft,
   type StagedGitHubReview,
   type GitHubReviewSubmitResult,
+  type GitHubReviewDelta,
   type GitHubReviewSubmitFailure,
   type GitHubReviewToolSession,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -77,8 +78,7 @@ export interface CodingGitHubReviewAdmission {
     args: CatalogJsonObject,
     signal?: AbortSignal,
   ) => Promise<
-    | { readonly confirmation: GitHubReviewConfirmation; readonly turnRef: string }
-    | { readonly reason: GitHubReviewSubmitFailure }
+    { readonly confirmation: GitHubReviewConfirmation; readonly turnRef: string } | PreviewRefusal
   >;
   readonly authorize: (request: CodingGitHubNativeWrite) => boolean;
 }
@@ -161,7 +161,12 @@ function previewTransport(
   };
 }
 
-type PreviewTarget = GitHubReviewConfirmation | { readonly reason: GitHubReviewSubmitFailure };
+/** A refusal keeps the counts Keiko computed when the pull request's head moved. */
+interface PreviewRefusal {
+  readonly reason: GitHubReviewSubmitFailure;
+  readonly headDelta?: GitHubReviewDelta;
+}
+type PreviewTarget = GitHubReviewConfirmation | PreviewRefusal;
 
 function codingReviewJournal(
   options: Options,
@@ -276,15 +281,18 @@ async function previewSubmission(
 ): Promise<PreviewTarget> {
   const preview = previewTransport(options, signal);
   const event = gitHubReviewEvent(args.event) ?? "COMMENT";
-  const refusal =
-    (await nativeJournalRefusal(
-      options,
-      GITHUB_SUBMIT_REVIEW,
-      gitHubReviewEffectKey(draft, event),
-      preview,
-      (readOnly) => publishGitHubReview(readOnly, draft, event),
-    )) ?? (await validateGitHubReviewPublication(preview.read, draft, event));
-  return refusal === undefined ? gitHubReviewConfirmation(draft, event) : { reason: refusal };
+  const journalRefusal = await nativeJournalRefusal(
+    options,
+    GITHUB_SUBMIT_REVIEW,
+    gitHubReviewEffectKey(draft, event),
+    preview,
+    (readOnly) => publishGitHubReview(readOnly, draft, event),
+  );
+  if (journalRefusal !== undefined) return { reason: journalRefusal };
+  const refused = await validateGitHubReviewPublicationResult(preview.read, draft, event);
+  if (refused === undefined) return gitHubReviewConfirmation(draft, event);
+  const { reason, headDelta } = refused;
+  return headDelta === undefined ? { reason } : { reason, headDelta };
 }
 
 function journalFor(

@@ -9,7 +9,8 @@ import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   GITHUB_SUBMIT_REVIEW,
-  gitHubReviewWorkflowMessage,
+  gitHubReviewRefusalMessage,
+  type GitHubReviewDelta,
   type GitHubReviewSubmitFailure,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
@@ -5026,7 +5027,7 @@ export function withJiraWriteReview(
 type Ask = Extract<OpenCodeNativePolicyDecision, { readonly effect: "ask" }>;
 type ReviewedAsk =
   | { readonly decision: Ask; readonly proof?: CodingGitHubReviewProof }
-  | { readonly reason: GitHubReviewSubmitFailure };
+  | { readonly reason: GitHubReviewSubmitFailure; readonly headDelta?: GitHubReviewDelta };
 
 function githubWriteAsk(
   decision: Ask,
@@ -5140,7 +5141,7 @@ async function humanDecidedOutcome(
     if ("reason" in ask)
       return {
         outcome: "authority-refused",
-        refusal: gitHubReviewWorkflowMessage(ask.reason),
+        refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
       };
     githubReviewProof = ask.proof;
     outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
