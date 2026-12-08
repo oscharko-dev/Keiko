@@ -115,6 +115,11 @@ export {
 } from "./github-provider/writeDispatcher.js";
 export { previewGitHubIssueRemovals } from "./github-provider/issueRemovals.js";
 export {
+  previewGitHubPullTemplate,
+  readGitHubPullRequestTemplate,
+  type GitHubPullTemplateRead,
+} from "./github-provider/pullTemplate.js";
+export {
   executeGitHubMutation,
   gitHubCreationReceipt,
   verifyGitHubCreationReceipt,

@@ -3016,6 +3016,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.value.yes": "Ja",
   "githubChange.value.no": "Nein",
   "githubChange.field.assets": "Angehängte Dateien",
+  "githubChange.field.pullTemplate": "Pull-Request-Vorlage",
+  "githubChange.value.pullTemplate.kept":
+    "Die Beschreibung enthält jede Abschnittsüberschrift der Vorlage des Repositorys.",
+  "githubChange.value.pullTemplate.missing":
+    "In der Beschreibung fehlen {count} Abschnittsüberschrift(en) der Vorlage des Repositorys. Sie können den Pull Request trotzdem erstellen.",
+  "githubChange.value.pullTemplate.none": "Das Repository hat keine Pull-Request-Vorlage.",
+  "githubChange.value.pullTemplate.unavailable":
+    "Keiko konnte die Pull-Request-Vorlage des Repositorys nicht lesen.",
   "githubChange.field.becomesLatest": "Wird das neueste Release",
   "githubChange.value.noAssets": "Keine",
   "githubChange.value.assetsMore": "{names} und {count} weitere",

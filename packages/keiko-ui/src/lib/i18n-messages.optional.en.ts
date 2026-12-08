@@ -2843,6 +2843,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.value.yes": "Yes",
   "githubChange.value.no": "No",
   "githubChange.field.assets": "Attached files",
+  "githubChange.field.pullTemplate": "Pull request template",
+  "githubChange.value.pullTemplate.kept":
+    "The description keeps every section heading of the repository's template.",
+  "githubChange.value.pullTemplate.missing":
+    "The description is missing {count} section heading(s) of the repository's template. You can still create the pull request.",
+  "githubChange.value.pullTemplate.none": "The repository has no pull request template.",
+  "githubChange.value.pullTemplate.unavailable":
+    "Keiko could not read the repository's pull request template.",
   "githubChange.field.becomesLatest": "Becomes the latest release",
   "githubChange.value.noAssets": "None",
   "githubChange.value.assetsMore": "{names} and {count} more",

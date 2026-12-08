@@ -2287,7 +2287,11 @@ it("routes creation of a draft pull request from slash-qualified branches throug
     if (entry?.approval.kind !== "mcp-chat-write")
       throw new Error("Missing pending draft pull request approval");
     expect(entry.approval.githubMutation?.operation).toBe(operation);
-    expect(f.github).not.toHaveBeenCalled();
+    // Before the person decides only the template is read; nothing is created or changed.
+    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+      "/repositories/101/contents/",
+    ]);
+    expect(f.github.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
     await Promise.resolve();
     expect(
       registry.acceptChatWriteApproval(
@@ -2307,6 +2311,7 @@ it("routes creation of a draft pull request from slash-qualified branches throug
   expect(result).toMatchObject({ data: { operation, outcome: "completed", number: 7 } });
   expect(decision).toHaveBeenCalledOnce();
   expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+    "/repositories/101/contents/",
     "/repositories/101/pulls",
     "/repositories/101/pulls/7",
   ]);

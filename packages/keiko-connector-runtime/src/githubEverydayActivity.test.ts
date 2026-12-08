@@ -24,6 +24,8 @@ const PROOFS = {
     expectActivityLogProof("github.create-release.body-free", line),
   "github.publish-release": (line: string) =>
     expectActivityLogProof("github.publish-release.body-free", line),
+  "github.pull-request-template": (line: string) =>
+    expectActivityLogProof("github.pull-request-template.body-free", line),
   "github.release": (line: string) => expectActivityLogProof("github.release.body-free", line),
   "github.releases": (line: string) => expectActivityLogProof("github.releases.body-free", line),
   "github.comment-issue": (line: string) =>

@@ -106,6 +106,11 @@ const CHECK_FAILURES = defineActivityLogOperation({
   op: "github.check-failures",
   proofIds: ["github.check-failures.body-free"],
 });
+const PULL_REQUEST_TEMPLATE = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.pull-request-template",
+  proofIds: ["github.pull-request-template.body-free"],
+});
 const COMMENT_ISSUE = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.comment-issue",
@@ -284,6 +289,7 @@ const REPOSITORY_READ = {
 } as const satisfies Readonly<Record<string, Emit>>;
 const CHECK_AND_RELEASE_READ = {
   "github.check-failures": (e, f) => activityLogEvent(CHECK_FAILURES, e, f),
+  "github.pull-request-template": (e, f) => activityLogEvent(PULL_REQUEST_TEMPLATE, e, f),
   "github.releases": (e, f) => activityLogEvent(RELEASES, e, f),
   "github.release": (e, f) => activityLogEvent(RELEASE, e, f),
 } as const satisfies Readonly<Record<string, Emit>>;

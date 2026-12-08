@@ -165,7 +165,7 @@ async function templatePaths(
     : files(result.body, directory);
 }
 
-function decodedBody(
+export function decodedBody(
   value: unknown,
   path: string,
 ): string | { readonly oversized: true } | undefined {

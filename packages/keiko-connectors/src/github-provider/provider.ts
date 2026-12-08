@@ -28,6 +28,8 @@ import { githubChangedFileRevisions, projectGitHubOperation } from "./projection
 import { createGitHubSearchWindow } from "./searchWindow.js";
 import { readGitHubCheckFailures } from "./checkFailures.js";
 import { checkFailuresResult } from "./checkFailureResult.js";
+import { pullTemplateResult, readGitHubPullRequestTemplate } from "./pullTemplate.js";
+import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { searchGitHubPod } from "./podSearch.js";
 import { fitGitHubResult } from "./resultFit.js";
 import {
@@ -635,6 +637,32 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     : read(repository, args);
 }
 
+/** The repository's pull request template on one branch, found through the same connection. */
+async function executePullTemplate<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  input: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+): Promise<ManagedMcpToolResult> {
+  const args = selectedArguments(options, operation, input, context);
+  if (args === undefined || !isGitHubBranchName(args.branch)) return refusal("invalid-arguments");
+  const binding = options.binding(context);
+  if (binding === undefined) return refusal("connector-scope-missing");
+  const repository = resolveGitHubRepository(binding.scope, args.repository);
+  if (repository === undefined) return outsideScope(options, args.repository, context);
+  const read: GitHubReviewRead = (request) => {
+    context.signal.throwIfAborted();
+    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
+    return requestEffect(() => options.request(binding, request, context));
+  };
+  const template = await readGitHubPullRequestTemplate(read, repository, args.branch);
+  return pullTemplateResult(repository, args.branch, template, {
+    maxTextBytes: budget(options.maxTextBytes(context)),
+    maxResultBytes: operation.declaration.descriptor.bounds.maxResultBytes,
+  });
+}
+
 /** Several bounded reads of one pull request's checks, assembled by the shared failure-context rules. */
 async function executeCheckFailures<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
@@ -712,6 +740,21 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
   }
 }
 
+function readExecutor<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  args: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+  quota: ReturnType<typeof createGitHubSearchWindow>,
+): Promise<ManagedMcpToolResult> {
+  if (operation.tool === "github.check-failures")
+    return executeCheckFailures(options, operation, args, context, requestEffect);
+  if (operation.tool === "github.pull-request-template")
+    return executePullTemplate(options, operation, args, context, requestEffect);
+  return execute(options, operation, args, context, requestEffect, quota);
+}
+
 /** Stable managed declarations without a server or a configured connection at startup. */
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
@@ -722,9 +765,7 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
       ...operation.declaration,
       execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
         return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-          operation.tool === "github.check-failures"
-            ? executeCheckFailures(options, operation, args, context, requestEffect)
-            : execute(options, operation, args, context, requestEffect, quota),
+          readExecutor(options, operation, args, context, requestEffect, quota),
         );
       },
     }),
