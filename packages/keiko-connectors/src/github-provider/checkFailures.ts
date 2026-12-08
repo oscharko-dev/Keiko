@@ -496,7 +496,7 @@ async function readChangedFiles(
 }
 
 /** Where a status's details are: host and path only, no scheme, credentials, query or fragment. */
-export function statusDetailsPlace(value: unknown): string | undefined {
+function statusDetailsPlace(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return undefined;
   const url = new URL(value);
   if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;

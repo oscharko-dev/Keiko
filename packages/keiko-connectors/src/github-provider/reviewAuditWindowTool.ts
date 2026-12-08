@@ -37,14 +37,7 @@ import {
 } from "./reviewAuditWindowRun.js";
 import type { GitHubReviewRead } from "./reviewPull.js";
 
-export const WINDOW_KEYS = [
-  "since",
-  "until",
-  "mergedOnly",
-  "author",
-  "reviewer",
-  "cursor",
-] as const;
+const WINDOW_KEYS = ["since", "until", "mergedOnly", "author", "reviewer", "cursor"] as const;
 
 export function windowed(args: CatalogJsonObject): boolean {
   return WINDOW_KEYS.some((key) => args[key] !== undefined);

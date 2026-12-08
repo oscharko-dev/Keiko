@@ -4,6 +4,7 @@
 // declare (docs/guides/connecting-github.md carries the same table).
 import type { ReactNode } from "react";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
+import styles from "./connectors.module.css";
 import { githubTokenCreationUrl } from "./githubTokenUrl";
 
 const READ_PERMISSIONS = [
@@ -30,8 +31,8 @@ function PermissionList({
   const t = useOptionalWidgetTranslate();
   return (
     <>
-      <p className="acx-guide-heading">{t(heading)}</p>
-      <ul className="acx-guide-list">
+      <p className={styles.cmpTokenGuideHeading}>{t(heading)}</p>
+      <ul className={styles.cmpTokenGuideList}>
         {keys.map((key) => (
           <li key={key}>{t(key)}</li>
         ))}
@@ -44,7 +45,7 @@ export function GitHubTokenGuidance({ baseUrl }: { readonly baseUrl: string }): 
   const t = useOptionalWidgetTranslate();
   const href = githubTokenCreationUrl(baseUrl);
   return (
-    <details className="acx-hint acx-guide">
+    <details className={`acx-hint ${styles.cmpTokenGuide}`}>
       <summary>{t("githubPods.tokenGuide.summary")}</summary>
       <p>{t("githubPods.tokenGuide.type")}</p>
       <PermissionList heading="githubPods.tokenGuide.readHeading" keys={READ_PERMISSIONS} />

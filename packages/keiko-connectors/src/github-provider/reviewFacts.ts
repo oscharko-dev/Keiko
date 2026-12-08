@@ -47,7 +47,7 @@ export interface GitHubReviewFacts {
   readonly partial?: readonly ReviewPartialCount[];
 }
 
-export interface GitHubReviewDecisions {
+interface GitHubReviewDecisions {
   readonly approved: number;
   readonly changesRequested: number;
   /** People whose latest decision is on an earlier revision and who did not decide on this one. */
@@ -55,7 +55,7 @@ export interface GitHubReviewDecisions {
   readonly changesRequestedEarlier: number;
 }
 
-export interface GitHubReviewSince {
+interface GitHubReviewSince {
   /** The revision the viewing person last reviewed. */
   readonly commit: string;
   /** Absent when the comparison could not be read. */

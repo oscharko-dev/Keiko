@@ -8,7 +8,7 @@ import type { GitHubDeployment } from "@oscharko-dev/keiko-contracts/runtime/git
 
 /** How far Keiko is from running a route, weakest first. `executable` never reaches the model as a refusal. */
 const GRADE_ORDER = ["unavailable", "not-planned", "deferred", "executable"] as const;
-export type GitHubAccountingGrade = (typeof GRADE_ORDER)[number];
+type GitHubAccountingGrade = (typeof GRADE_ORDER)[number];
 
 /** What the accounting ledger says about a GitHub route Keiko does not run. */
 export interface GitHubUnsupportedOperation {

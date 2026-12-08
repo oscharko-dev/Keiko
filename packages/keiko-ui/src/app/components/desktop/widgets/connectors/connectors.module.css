@@ -235,22 +235,22 @@
   line-height: 1.4;
 }
 
-.scope :global(.acx-guide) summary {
+.cmpTokenGuide summary {
   cursor: pointer;
   color: var(--text-secondary);
 }
 
-.scope :global(.acx-guide) p,
-.scope :global(.acx-guide) ul {
-  margin: 4px 0;
+.cmpTokenGuide p,
+.cmpTokenGuide ul {
+  margin: var(--space-2) 0;
 }
 
-.scope :global(.acx-guide-heading) {
+.cmpTokenGuideHeading {
   font-weight: 600;
 }
 
-.scope :global(.acx-guide-list) {
-  padding-left: 18px;
+.cmpTokenGuideList {
+  padding-left: var(--space-7);
 }
 
 .scope :global(.acx-error) {

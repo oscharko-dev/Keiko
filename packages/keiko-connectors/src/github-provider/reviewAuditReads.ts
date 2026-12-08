@@ -16,13 +16,13 @@ import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "
 import { listGitHubReviewTemplateCatalog } from "./reviewTemplates.js";
 import type { GitHubTemplateSourceOptions } from "./reviewTemplateTool.js";
 
-export const REVIEWS_PAGE_SIZE = 100;
+const REVIEWS_PAGE_SIZE = 100;
 /**
  * GitHub lists reviews oldest first, so the newest are on the last page. A pull request with more
  * reviews than these pages hold is audited on the ones read and marked truncated.
  */
 const REVIEWS_PAGES_MAX = 3;
-export const REVIEW_STATES: readonly GitHubAuditReview["state"][] = [
+const REVIEW_STATES: readonly GitHubAuditReview["state"][] = [
   ...GITHUB_REVIEW_AUDIT_STATES,
   "PENDING",
 ];

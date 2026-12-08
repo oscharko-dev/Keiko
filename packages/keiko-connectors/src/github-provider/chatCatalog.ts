@@ -230,7 +230,7 @@ function discover(): ManagedMcpToolResult {
 }
 
 /** The refusal for a name Keiko does not run: the ledger's "not supported yet" when it knows the route. */
-export function unlistedOperationRefusal(
+function unlistedOperationRefusal(
   name: unknown,
   deployment: GitHubDeployment | undefined,
 ): ManagedMcpToolResult {

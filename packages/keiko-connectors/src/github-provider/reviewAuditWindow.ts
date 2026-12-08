@@ -286,7 +286,7 @@ function lastDecision(pull: GitHubAuditPull, login: string): "approved" | "chang
 }
 
 /** Everyone who wrote a (non-draft) review on the pull request, once each. */
-export function reviewersOf(pull: GitHubAuditPull): readonly string[] {
+function reviewersOf(pull: GitHubAuditPull): readonly string[] {
   return [
     ...new Set(
       pull.reviews.flatMap(({ login, state }) =>

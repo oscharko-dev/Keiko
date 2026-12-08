@@ -34,7 +34,7 @@ export interface Refused {
 }
 
 /** One page of GitHub's pull request list. */
-export interface ListPage {
+interface ListPage {
   readonly rows: readonly Readonly<Record<string, unknown>>[];
   readonly more: boolean;
 }
@@ -87,7 +87,7 @@ export function windowFingerprint(
   return sha256Hex(canonicalise({ scope, window })).slice(0, 32);
 }
 
-export function windowCursor(fingerprint: string, position: WindowPosition): string {
+function windowCursor(fingerprint: string, position: WindowPosition): string {
   return `aw-${fingerprint}-${String(position.page)}-${String(position.index)}`;
 }
 
@@ -133,7 +133,7 @@ export function startOfWindow(startedAt: number, question: string): WindowProgre
  * Pull requests updated this long before a question started still count as updated since: the
  * list is GitHub's clock, the start is Keiko's.
  */
-export const GITHUB_AUDIT_CLOCK_MARGIN_MS = 600_000;
+const GITHUB_AUDIT_CLOCK_MARGIN_MS = 600_000;
 
 function stopped(walk: Walk, next: WindowPosition | undefined): WindowChunk {
   return { entries: walk.entries, scanned: walk.scanned, evaluated: walk.evaluated, next };

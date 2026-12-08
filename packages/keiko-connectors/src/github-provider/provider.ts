@@ -652,6 +652,30 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     : read(repository, args);
 }
 
+/**
+ * The repository a multi-read operation addresses and a read bound to this call's connection, or
+ * the refusal: every read checks the turn's signal and the connection before it is sent.
+ */
+function scopedRead<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  args: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+):
+  | { readonly read: GitHubReviewRead; readonly repository: GitHubRepository }
+  | { readonly result: ManagedMcpToolResult } {
+  const binding = options.binding(context);
+  if (binding === undefined) return { result: refusal("connector-scope-missing") };
+  const repository = resolveGitHubRepository(binding.scope, args.repository);
+  if (repository === undefined) return { result: outsideScope(options, args.repository, context) };
+  const read: GitHubReviewRead = (request) => {
+    context.signal.throwIfAborted();
+    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
+    return requestEffect(() => options.request(binding, request, context));
+  };
+  return { read, repository };
+}
+
 /** The repository's pull request template on one branch, found through the same connection. */
 async function executePullTemplate<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
@@ -662,15 +686,9 @@ async function executePullTemplate<Context extends ManagedMcpInvocationContext>(
 ): Promise<ManagedMcpToolResult> {
   const args = selectedArguments(options, operation, input, context);
   if (args === undefined || !isGitHubBranchName(args.branch)) return refusal("invalid-arguments");
-  const binding = options.binding(context);
-  if (binding === undefined) return refusal("connector-scope-missing");
-  const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return outsideScope(options, args.repository, context);
-  const read: GitHubReviewRead = (request) => {
-    context.signal.throwIfAborted();
-    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
-    return requestEffect(() => options.request(binding, request, context));
-  };
+  const scoped = scopedRead(options, args, context, requestEffect);
+  if ("result" in scoped) return scoped.result;
+  const { read, repository } = scoped;
   const template = await readGitHubPullRequestTemplate(read, repository, args.branch);
   return pullTemplateResult(repository, args.branch, template, {
     maxTextBytes: budget(options.maxTextBytes(context)),
@@ -688,15 +706,9 @@ async function executeCheckFailures<Context extends ManagedMcpInvocationContext>
 ): Promise<ManagedMcpToolResult> {
   const args = selectedArguments(options, operation, input, context);
   if (args === undefined || typeof args.number !== "number") return refusal("invalid-arguments");
-  const binding = options.binding(context);
-  if (binding === undefined) return refusal("connector-scope-missing");
-  const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return outsideScope(options, args.repository, context);
-  const read: GitHubReviewRead = (request) => {
-    context.signal.throwIfAborted();
-    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
-    return requestEffect(() => options.request(binding, request, context));
-  };
+  const scoped = scopedRead(options, args, context, requestEffect);
+  if ("result" in scoped) return scoped.result;
+  const { read, repository } = scoped;
   const failures = await readGitHubCheckFailures(read, repository, args.number);
   if ("reason" in failures) return refusal(failures.reason);
   return checkFailuresResult(failures, {

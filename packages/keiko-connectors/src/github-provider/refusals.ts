@@ -126,7 +126,7 @@ export function isGitHubReadRefusal(reason: unknown): reason is GitHubReadRefusa
 }
 
 /** The closed grades a not-supported answer can carry. */
-export const GITHUB_NOT_SUPPORTED_GRADES = ["deferred", "unavailable", "not-planned"] as const;
+const GITHUB_NOT_SUPPORTED_GRADES = ["deferred", "unavailable", "not-planned"] as const;
 
 /** The facts a not-supported answer adds to the refusal: the route, its grade and the ledger's reason. */
 export const GITHUB_NOT_SUPPORTED_FIELDS = {
