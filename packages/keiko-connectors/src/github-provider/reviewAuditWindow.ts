@@ -221,6 +221,12 @@ function lastDecisive(
  * stand when the code was merged. A pull request whose reviews were not all read, or whose merged
  * commit, merge time, a reviewer or a relevant review's time is unknown, is unverified, never
  * guessed.
+ *
+ * Only owners, members and collaborators decide. GitHub shows that relationship
+ * (`author_association`) only as far as the reading account may see it, so a member whose
+ * organization membership is private can read as a contributor. A decision of an account it does
+ * not show as a writer therefore never decides the verdict, and when counting it would change the
+ * verdict, the pull request is unverified rather than reported as not approved or approved.
  */
 export function mergedDecision(
   pull: GitHubAuditPull,
@@ -232,16 +238,19 @@ export function mergedDecision(
   // A review without a time cannot be placed before or after the merge; it is not guessed.
   if (placed.some((review) => unplaceable(review) && matters(review, placed, head)))
     return "unverified";
-  const standingAtMerge = placed.filter(
-    ({ submittedAt, writer }) => writer === true && (submittedAt ?? 0) <= mergedAt,
+  const standingAtMerge = placed.filter(({ submittedAt }) => (submittedAt ?? 0) <= mergedAt);
+  const byWriters = decisionOf(
+    standingAtMerge.filter(({ writer }) => writer === true),
+    head,
   );
-  return decisionOf(standingAtMerge, head);
+  return decisionOf(standingAtMerge, head) === byWriters ? byWriters : "unverified";
 }
 
 /**
  * Whether a reviewer without a recorded write relationship to the repository (GitHub's
  * `author_association` is not owner, member or collaborator) wrote a decision that stood at the
- * merge. Such decisions never decide the verdict; this says that some were set aside.
+ * merge. Such decisions never decide the verdict (one that would change it leaves the pull request
+ * unverified); this says that some were set aside.
  */
 export function hasOutsideDecision(pull: GitHubAuditPull, mergedAt: number): boolean {
   return pull.reviews.some(

@@ -231,11 +231,11 @@ function countOf(decided: ReadonlyMap<number, Decision>, state: Decision): numbe
   return [...decided.values()].filter((value) => value === state).length;
 }
 
-/** The viewing person's latest submitted review, when it is on a revision other than the head. */
 /**
- * A comment on one line, or a reply in a thread, is a review row with the state `COMMENTED` and no
- * text. It says nothing about the pull request as a whole, so it does not become the point the
- * person last reviewed.
+ * A review row with the state `COMMENTED` and no text holds only line comments: those of a
+ * "Comment" review, a one-off "Add single comment", or a reply in an existing thread. Its text says
+ * nothing about the pull request as a whole, so the row alone does not make it the point the person
+ * last reviewed; what it holds decides (`reviewedCommit`).
  */
 function isLineCommentOnly(row: Readonly<Record<string, unknown>>): boolean {
   return row.state === "COMMENTED" && (typeof row.body !== "string" || row.body.trim() === "");
@@ -248,8 +248,10 @@ function reviewedCommit(
   authored: ReadonlySet<number>,
 ): string | undefined {
   if (gitHubJsonObject(row.user)?.id !== accountId || row.state === "PENDING") return undefined;
-  // A "Comment" review made of line comments of its own is a review of the pull request; a bare
-  // single comment or a thread reply (no top-level line comment under this review) is not.
+  // A comment-only row counts when a top-level line comment was written under it: a "Comment"
+  // review made of line comments, and a one-off "Add single comment" too, which GitHub records as
+  // the same kind of review and no read can tell apart; both comment on the code of that revision.
+  // A row holding only replies in existing threads comments on a conversation, not the revision.
   if (isLineCommentOnly(row) && !(typeof row.id === "number" && authored.has(row.id)))
     return undefined;
   return typeof row.commit_id === "string" && isGitObjectId(row.commit_id)

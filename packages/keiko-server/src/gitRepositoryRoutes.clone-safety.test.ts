@@ -338,9 +338,13 @@ describe("finding 23: the destination is claimed, and only this run's own folder
         status: 409,
         body: { error: { code: "GIT_CLONE_PUBLISH_FAILED", correlationId: "corr-clone-rename-1" } },
       });
-      const message = (answer.body as { error: { message: string } }).error.message;
+      const { message, keptClone } = (
+        answer.body as { error: { message: string; keptClone?: unknown } }
+      ).error;
       expect(message).toContain(join(tmp, kept ?? ""));
+      expect(message).toContain("the folder is in use");
       expect(message).not.toMatch(/already exists/u);
+      expect(keptClone).toEqual({ folder: join(tmp, kept ?? ""), reason: "busy" });
       const line = activity.withOp("git.clone.outcome")[0];
       expect(line).toMatchObject({
         correlationId: "corr-clone-rename-1",
@@ -375,10 +379,38 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       status: 409,
       body: { error: { code: "GIT_CLONE_PUBLISH_FAILED", correlationId: "corr-clone-probe-1" } },
     });
+    const { message, keptClone } = (
+      answer.body as { error: { message: string; keptClone?: unknown } }
+    ).error;
+    // Nothing showed the folder is in use, so the answer does not say so.
+    expect(message).not.toContain("in use");
+    expect(keptClone).toEqual({ folder: join(tmp, kept ?? ""), reason: "other" });
     expect(activity.withOp("git.clone.outcome")[0]).toMatchObject({
       correlationId: "corr-clone-probe-1",
       extra: { outcome: "publish-failed", removed: false, publishAttempts: 1 },
     });
+    expect(renaming.calls).toBe(1);
+  });
+
+  it("says the move failed, not that the folder is in use, for a refusal no retry clears", async () => {
+    renaming.failWith = "EINVAL";
+    renaming.failures = Number.POSITIVE_INFINITY;
+    const runner: CloneRepositoryRunner = (_url, staging) => {
+      mkdirSync(join(staging, ".git"));
+      writeFileSync(join(staging, "README.md"), "complete");
+      return Promise.resolve(null);
+    };
+    const answer = await handler(runner, captureActivityLog().sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    const [kept] = entries();
+    const { code, message, keptClone } = (
+      answer.body as { error: { code: string; message: string; keptClone?: unknown } }
+    ).error;
+    expect(code).toBe("GIT_CLONE_PUBLISH_FAILED");
+    expect(message).not.toContain("in use");
+    expect(keptClone).toEqual({ folder: join(tmp, kept ?? ""), reason: "other" });
     expect(renaming.calls).toBe(1);
   });
 

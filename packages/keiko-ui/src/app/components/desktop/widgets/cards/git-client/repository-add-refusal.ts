@@ -1,5 +1,6 @@
 import { ApiError } from "@/lib/api";
 import type { MessageValues } from "@/lib/i18n";
+import { isGitCloneKept, type GitCloneKept } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import {
   GIT_CLIENT_CLONE_REFUSAL_BY_CODE,
   GIT_CLIENT_OPEN_REFUSAL_BY_CODE,
@@ -41,6 +42,7 @@ type CodeMessageKey =
       | "connectionUnavailable"
       | "registrationFailed"
       | "publishFailed"
+      | "publishFailedOther"
       | "publishFailedElsewhere"
       | "certificateNotTrusted"
       | "podAmbiguous"
@@ -84,11 +86,8 @@ const CODE_MESSAGE_KEYS: Readonly<Record<string, CodeMessageKey>> = {
 export function repositoryAddFailureKey(error: unknown, mode: RepositoryAddMode): CodeMessageKey {
   if (error instanceof ApiError && Object.hasOwn(CODE_MESSAGE_KEYS, error.code)) {
     const key = CODE_MESSAGE_KEYS[error.code];
-    if (
-      key === "gitClientWindow.addRepository.code.publishFailed" &&
-      keptLocation(error) === undefined
-    )
-      return "gitClientWindow.addRepository.code.publishFailedElsewhere";
+    if (key === "gitClientWindow.addRepository.code.publishFailed")
+      return publishFailureKey(keptCloneOf(error));
     if (key !== undefined) return key;
   }
   return (
@@ -97,20 +96,38 @@ export function repositoryAddFailureKey(error: unknown, mode: RepositoryAddMode)
   );
 }
 
-// The server names where it kept a finished clone it could not move: "... is kept at <folder>."
-// That folder is a fact about the person's own disk, so it is shown as it is; the rest of the
-// server's sentence never reaches the person.
-const KEPT_AT = /is kept at (?<folder>\S.*)\.$/su;
-const KEPT_LOCATION_MAX_CHARS = 1024;
+// A kept clone's sentence says why it could not be moved only when the server said so: the folder
+// was in use, or the move failed otherwise. Without the folder, the sentence says where to look.
+function publishFailureKey(kept: GitCloneKept | undefined): CodeMessageKey {
+  if (kept === undefined) return "gitClientWindow.addRepository.code.publishFailedElsewhere";
+  return kept.reason === "busy"
+    ? "gitClientWindow.addRepository.code.publishFailed"
+    : "gitClientWindow.addRepository.code.publishFailedOther";
+}
 
-function keptLocation(error: ApiError): string | undefined {
-  if (error.code !== "GIT_CLONE_PUBLISH_FAILED") return undefined;
-  const folder = KEPT_AT.exec(error.message)?.groups?.folder;
-  return folder === undefined || folder.length > KEPT_LOCATION_MAX_CHARS ? undefined : folder;
+/**
+ * Where the server kept a finished clone it could not move, sent as a typed field of the failure,
+ * never read out of its English message (#4659). That folder is a fact about the person's own disk,
+ * so it is shown as it is.
+ */
+function keptCloneOf(error: unknown): GitCloneKept | undefined {
+  if (!(error instanceof ApiError) || error.code !== "GIT_CLONE_PUBLISH_FAILED") return undefined;
+  return isGitCloneKept(error.keptClone) ? error.keptClone : undefined;
+}
+
+/**
+ * Whether a failure leaves a finished clone on disk that the person adds with Open local
+ * repository: its sentence must stay in sight on that tab.
+ */
+export function keepsClone(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === "GIT_CLONE_PUBLISH_FAILED" || error.code === "GIT_CLONE_REGISTRATION_FAILED")
+  );
 }
 
 /** The values a failure's sentence names (the folder a kept clone sits in), if it has any. */
 export function repositoryAddFailureValues(error: unknown): MessageValues | undefined {
-  const folder = error instanceof ApiError ? keptLocation(error) : undefined;
-  return folder === undefined ? undefined : { location: folder };
+  const kept = keptCloneOf(error);
+  return kept === undefined ? undefined : { location: kept.folder };
 }

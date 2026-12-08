@@ -163,9 +163,20 @@ describe("the decision on the merged commit", () => {
       ...review(login, state),
       writer: false,
     });
-    expect(decide(pull([outsider("eve", "APPROVED")]), HEAD)).toBe("no-approval");
+    // An account GitHub does not show as a writer may be a member whose membership is private: its
+    // decision never decides, and one that would change the verdict leaves it unverified.
+    expect(decide(pull([outsider("eve", "APPROVED")]), HEAD)).toBe("unverified");
+    expect(decide(pull([outsider("eve", "CHANGES_REQUESTED")]), HEAD)).toBe("unverified");
     const blocked = [review("ada", "APPROVED"), outsider("eve", "CHANGES_REQUESTED")];
-    expect(decide(pull(blocked), HEAD)).toBe("approved");
+    expect(decide(pull(blocked), HEAD)).toBe("unverified");
+    // One that agrees with the writers changes nothing, and neither does a comment.
+    expect(decide(pull([review("ada", "APPROVED"), outsider("eve", "APPROVED")]), HEAD)).toBe(
+      "approved",
+    );
+    expect(decide(pull([outsider("eve", "COMMENTED")]), HEAD)).toBe("no-approval");
+    expect(
+      decide(pull([review("ada", "CHANGES_REQUESTED"), outsider("eve", "APPROVED")]), HEAD),
+    ).toBe("changes-requested");
     expect(hasOutsideDecision(pull(blocked), MERGED_MS)).toBe(true);
     expect(hasOutsideDecision(pull([review("ada", "APPROVED")]), MERGED_MS)).toBe(false);
     // A review without a recorded association is not known to come from a writer.
@@ -176,7 +187,7 @@ describe("the decision on the merged commit", () => {
       login: "eve",
       commit: HEAD,
     };
-    expect(decide(pull([{ ...unknown, submittedAt: MERGED_MS - 1 }]), HEAD)).toBe("no-approval");
+    expect(decide(pull([{ ...unknown, submittedAt: MERGED_MS - 1 }]), HEAD)).toBe("unverified");
   });
 
   it("keeps a reviewer's request for changes on an earlier commit standing", () => {
@@ -1389,7 +1400,7 @@ describe("windowed review audit", () => {
     const result = await tool.execute(NOVEMBER, context);
     expect(result.data).toMatchObject({
       window: {
-        decisions: { approved: 0, changesRequested: 0, noApproval: 1 },
+        decisions: { approved: 0, changesRequested: 0, noApproval: 0, unverified: 1 },
         outsideDecisions: 1,
       },
     });

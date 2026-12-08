@@ -341,6 +341,46 @@ describe("the check for an ignored file in the way of a merge or rebase", () => 
     },
   );
 
+  /** Adds, in one local commit, more files than one listing of their names holds within 1 MiB. */
+  function commitManyFiles(root: string): void {
+    const stem = "a".repeat(200);
+    const names: string[] = [];
+    for (let index = 0; index < 6000; index += 1) {
+      const name = `many/${stem}-${String(index).padStart(5, "0")}.txt`;
+      names.push(name);
+      write(root, name, "x\n");
+    }
+    // Positive control: the names alone no longer fit the byte bound of one read.
+    expect(names.reduce((bytes, name) => bytes + name.length + 1, 0)).toBeGreaterThan(1_048_576);
+    git(root, "add", "--all");
+    git(root, "commit", "--quiet", "-m", "Many files");
+  }
+
+  it("rebases a branch whose unpushed commits add more files than one listing holds", async () => {
+    const f = fixture({ ".gitignore": ".env\n", "README.md": "base\n" });
+    commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+    publish(f.incoming);
+    commitManyFiles(f.root);
+    write(f.root, ".env", "the person's own settings\n");
+    const result = await integrate(f.root, "rebase");
+    expect(result.exitCode).toBe(0);
+    expect(git(f.root, "log", "--format=%s", "-2").split("\n")).toEqual(["Many files", "Incoming"]);
+    expect(readFileSync(join(f.root, ".env"), "utf8")).toBe("the person's own settings\n");
+  });
+
+  it("still refuses that rebase when one incoming file meets an ignored file", async () => {
+    const f = fixture({ ".gitignore": ".env\n", "README.md": "base\n" });
+    commit(f.incoming, ".env", "from the remote\n", "Incoming");
+    publish(f.incoming);
+    commitManyFiles(f.root);
+    write(f.root, ".env", "the person's own settings\n");
+    const before = git(f.root, "rev-parse", "HEAD");
+    const result = await integrate(f.root, "rebase");
+    expect(result.stderr.toLowerCase()).toContain(UNTRACKED_OVERWRITE_PHRASE);
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(before);
+    expect(readFileSync(join(f.root, ".env"), "utf8")).toBe("the person's own settings\n");
+  });
+
   it("meets thousands of incoming paths with thousands of ignored entries in linear time", () => {
     const scaling = measureScaling({
       size: 1_500,

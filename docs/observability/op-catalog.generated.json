@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ff4ac0256e1074a1cea486dad2b7a98ed7e4a72e38fb9e7149170e58dfee1f53",
+    "catalogDigest": "855eeb0df5d472823d487d7fbf12a01a11093cb128e014999686425ca94ed990",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3481,8 +3481,8 @@
         "failureClasses": ["connected-folder-tool"],
         "proofIds": ["chat.git.write.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:67",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:393"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:68",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:394"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139451,7 +139451,7 @@
     {
       "op": "POST /api/repositories/clone",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:208",
+      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:209",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -139814,14 +139814,14 @@
     {
       "op": "chat.git.write",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:589",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:598",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "chat.git.write",
       "category": "process",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:70",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:71",
       "package": "keiko-server"
     },
     {

@@ -2311,6 +2311,28 @@ describe("Chat Git write refusals and drift", () => {
     ]);
   });
 
+  it("still asks for a fetch from another remote after a diverged pull", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    git(f.root, ["remote", "add", "mirror", git(f.root, ["remote", "get-url", "origin"])]);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare, "# Plan\n\nRemote\n");
+    git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
+    const steps = [
+      { operation: "git.pull" },
+      { operation: "git.fetch", remote: "mirror" },
+      { operation: "git.pull" },
+    ];
+    expect(await sequenceTurn(f, steps)).toBe(2);
+    expect(git(f.root, ["rev-parse", "refs/remotes/mirror/topic/plan"])).toBe(remoteHead);
+    const writes = sink.events.filter((entry) => entry.op === "chat.git.write").slice(-3);
+    expect(writes.map(({ extra }) => [extra?.operation, extra?.outcome])).toEqual([
+      ["git.pull", "failed"],
+      ["git.fetch", "completed"],
+      ["git.pull", "blocked"],
+    ]);
+  });
+
   it("still asks for a pull with a strategy after a diverged pull, and joins the branches", async () => {
     const f = repositoryFixture("supervised-coding");
     const bare = await withHttpRemote(f);

@@ -2051,7 +2051,9 @@ count, and a review without a time that could change the outcome is `unverified`
 author, never their logins), `reviewsIncomplete` (pull requests whose reviews were not all read),
 `reviewerUnknown` (of those, the ones a reviewer filter could not place), `outsideDecisions` (merged
 pull requests whose standing decision includes a review by an account GitHub does not list as an
-owner, member or collaborator; such a review is not counted) and `complete`.
+owner, member or collaborator; such a review is not counted, and when counting it would change the
+verdict the pull request is `unverified`, because GitHub shows a private organization membership
+only to accounts that may see it) and `complete`.
 `complete=false` means the call ended on its read budget and a cursor continues it; the same line
 carries `truncated=true`, which stays true on every later call once a pull request was read in
 part. A call refused because its continuation is no longer held (`invalid-arguments`) tells the

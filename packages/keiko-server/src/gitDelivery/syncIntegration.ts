@@ -95,6 +95,10 @@ interface IgnoredIndex {
   readonly parents: ReadonlySet<string>;
 }
 
+/** How a path is compared when `core.ignorecase` is on, and when it is off. */
+const foldCase = (path: string): string => path.toLowerCase();
+const samePath = (path: string): string => path;
+
 function indexIgnored(listing: string, fold: (path: string) => string): IgnoredIndex {
   const entries = new Set<string>();
   const wholeDirectories = new Set<string>();
@@ -179,13 +183,44 @@ export interface JoinContext {
   readonly read?: GitProcessRunner | undefined;
 }
 
-/** The files a rebase writes that HEAD does not hold: the upstream's additions and the replayed commits'. */
+/**
+ * The pathspecs, in groups Git is handed one at a time, that select among the incoming files only
+ * those that can meet what is ignored: a path at or below an ignored entry, and a path that is
+ * exactly a directory holding one (its own pathspec, everything below it excluded). The parents
+ * are grouped by depth, so no exclusion of one parent hides another. The reads then grow with what
+ * meets the ignored files, never with how many files arrive (#4659 review).
+ */
+function meetingPathspecs(ignored: IgnoredIndex, ignoreCase: boolean): readonly string[][] {
+  const literal = ignoreCase ? ":(top,literal,icase)" : ":(top,literal)";
+  const below = ignoreCase ? ":(top,exclude,literal,icase)" : ":(top,exclude,literal)";
+  const groups: string[][] = [];
+  const entries = [...ignored.entries].map((entry) => `${literal}${entry}`);
+  for (let from = 0; from < entries.length; from += EXACT_CHECK_CHUNK)
+    groups.push(entries.slice(from, from + EXACT_CHECK_CHUNK));
+  const byDepth = new Map<number, string[]>();
+  for (const parent of ignored.parents) {
+    const depth = parent.split("/").length;
+    const specs = byDepth.get(depth) ?? [];
+    byDepth.set(depth, specs);
+    specs.push(`${literal}${parent}`, `${below}${parent}/`);
+  }
+  for (const specs of byDepth.values())
+    for (let from = 0; from < specs.length; from += EXACT_CHECK_CHUNK)
+      groups.push(specs.slice(from, from + EXACT_CHECK_CHUNK));
+  return groups;
+}
+
+/**
+ * The files a rebase writes that HEAD does not hold, among those the pathspecs select: the
+ * upstream's additions and the replayed commits'.
+ */
 async function incomingPaths(
   run: GitProcessRunner,
   tracking: string,
   replayed: boolean,
   options: GitProcessOptions,
   read: GitProcessRunner,
+  pathspecs: readonly string[],
 ): Promise<readonly string[] | undefined> {
   const added = await run(
     git(
@@ -198,6 +233,7 @@ async function incomingPaths(
       "HEAD",
       tracking,
       "--",
+      ...pathspecs,
     ),
     bounded(options),
   );
@@ -221,11 +257,32 @@ async function incomingPaths(
       "--format=",
       "--end-of-options",
       `${tracking}..HEAD`,
+      "--",
+      ...pathspecs,
     ),
     bounded(options),
   );
   if (own.exitCode !== 0 || own.truncated) return undefined;
   return [...paths, ...own.stdout.split("\0").filter((path) => path.length > 0)];
+}
+
+/** The incoming files that can meet an ignored one, read group by group; undefined when one is not whole. */
+async function meetingIncoming(
+  run: GitProcessRunner,
+  tracking: string,
+  replayed: boolean,
+  options: GitProcessOptions,
+  read: GitProcessRunner,
+  groups: readonly string[][],
+): Promise<readonly string[] | undefined> {
+  const incoming: string[] = [];
+  // One group after another: each read stays small, and the processes never pile up.
+  for (const pathspecs of groups) {
+    const paths = await incomingPaths(run, tracking, replayed, options, read, pathspecs);
+    if (paths === undefined) return undefined;
+    incoming.push(...paths);
+  }
+  return incoming;
 }
 
 /** Whether `core.ignorecase` is on, so a path differing only in case is the same file. */
@@ -254,8 +311,19 @@ export function meetIncoming(
   listing: string,
   ignoreCase: boolean,
 ): IncomingMeeting {
-  const fold = (path: string): string => (ignoreCase ? path.toLowerCase() : path);
-  const ignored = indexIgnored(listing, fold);
+  return meetIgnoredIndex(
+    incoming,
+    indexIgnored(listing, ignoreCase ? foldCase : samePath),
+    ignoreCase,
+  );
+}
+
+function meetIgnoredIndex(
+  incoming: readonly string[],
+  ignored: IgnoredIndex,
+  ignoreCase: boolean,
+): IncomingMeeting {
+  const fold = ignoreCase ? foldCase : samePath;
   const inside: string[] = [];
   for (const path of incoming) {
     const meeting = meetIgnored(fold(path), ignored);
@@ -278,14 +346,16 @@ async function ignoredFileInTheWay(
   options: GitProcessOptions,
   read: GitProcessRunner,
 ): Promise<boolean | undefined> {
-  const incoming = await incomingPaths(run, tracking, replayed, options, read);
-  if (incoming === undefined) return undefined;
-  if (incoming.length === 0) return false;
   const ignoreCase = await ignoresCase(read, options);
   if (ignoreCase === undefined) return undefined;
   const listing = await run(git(options, ...IGNORED_LISTING), bounded(options));
   if (listing.exitCode !== 0 || listing.truncated) return undefined;
-  const meeting = meetIncoming(incoming, listing.stdout, ignoreCase);
+  const ignored = indexIgnored(listing.stdout, ignoreCase ? foldCase : samePath);
+  if (ignored.entries.size === 0) return false;
+  const groups = meetingPathspecs(ignored, ignoreCase);
+  const incoming = await meetingIncoming(run, tracking, replayed, options, read, groups);
+  if (incoming === undefined) return undefined;
+  const meeting = meetIgnoredIndex(incoming, ignored, ignoreCase);
   if (meeting.inTheWay) return true;
   if (meeting.inside.length === 0) return false;
   return ignoredFileExists(run, meeting.inside, ignoreCase, options);

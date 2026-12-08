@@ -337,6 +337,21 @@ function exactIssueEdit(
   return pulls.some((target) => replaceList(command, target.toLowerCase(), field, fields[field]));
 }
 
+/**
+ * One sentence lifts the card for one re-run of one workflow run in one turn: a run that fails again
+ * and is re-run again in the same turn asks. Returns whether `input` may still go without a card.
+ */
+export function createCardlessRerunLimit(): (input: GitHubEverydayWriteInput) => boolean {
+  const used = new Set<string>();
+  return (input) => {
+    if (input.operation !== "github.rerun-failed-jobs") return true;
+    const key = JSON.stringify([input.repository.id, input.arguments.runId]);
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  };
+}
+
 /** An unconfirmed write must match the person's full request, including every proposed field. */
 export function exactGitHubWriteEffect(text: string, input: GitHubEverydayWriteInput): boolean {
   const raw = text.trim().replace(POLITE, "");

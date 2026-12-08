@@ -102,8 +102,31 @@ const RERUN_TRAILING =
 // a workflow or checks as its object; prohibitions, questions and "tell me" forms are not.
 const RERUN_WORD = /^(?:rerun|re-run|restart|retry|wiederhole|wiederholen)\b/u;
 const RERUN_OBJECT =
-  /\b(?:jobs?|runs?|workflows?|checks?|prüfungen|prüfung|läufe|lauf|workflow-läufe|workflow-lauf)\b/u;
+  /\b(?:jobs?|runs?|workflows?|checks?|ci|tests?|pipelines?|builds?|prüfungen|prüfung|läufe|lauf|workflow-läufe|workflow-lauf)\b/u;
 const RERUN_NEGATION = /\b(?:no|without|ohne|kein\p{L}*)\b/u;
+// "Without asking" waives the card; it does not negate the request.
+const NO_CONFIRMATION =
+  /\b(?:without (?:asking|confirmation)(?: me| first)?|ohne (?:zu fragen|nachzufragen|rückfrage|nachfrage|bestätigung))\b/gu;
+// The verbs that only say "again": another write verb in the clause names what is repeated.
+const RERUN_VERBS = new Set(
+  "rerun re-run restart retry run wiederhole wiederholen starte starten führe fuehre".split(" "),
+);
+const WRITE_GERUNDS = new Set(
+  "closing reopening opening merging deleting creating updating editing labeling labelling assigning publishing posting commenting resolving linking renaming".split(
+    " ",
+  ),
+);
+
+/** Whether the clause names a write besides the re-run verb ("retry the merge", "retry closing"). */
+function namesOtherWrite(request: string): boolean {
+  // "Pull request" names the target, not a write ("request" is also a write verb).
+  const words = request.replace(/\b(?:pull|merge)[ -]requests?\b/gu, " ");
+  for (const [word] of words.matchAll(/\p{L}[\p{L}-]*/gu)) {
+    if (RERUN_VERBS.has(word)) continue;
+    if (CHANGE_VERBS.has(word) || WRITE_GERUNDS.has(word)) return true;
+  }
+  return false;
+}
 // "Run me through", "tell us about", "erkläre mir": the person asks to be told, not for a re-run.
 const RERUN_TELL_ME_EN =
   /\b(?:(?:run|walk|take|talk) (?:me|us) through|(?:tell|show) (?:me|us))\b/u;
@@ -120,7 +143,7 @@ function rerunShaped(request: string, addressed: boolean): boolean {
 
 function rerunRequested(request: string, addressed: boolean, question: boolean): boolean {
   if (question && !addressed) return false;
-  if (RERUN_NEGATION.test(request)) return false;
+  if (RERUN_NEGATION.test(request.replace(NO_CONFIRMATION, " "))) return false;
   if (RERUN_TELL_ME_EN.test(request) || RERUN_TELL_ME_DE.test(request)) return false;
   return RERUN_OBJECT.test(request);
 }
@@ -169,19 +192,26 @@ function affirmativeGitHubClause(request: string): boolean {
   );
 }
 
+/** The part of a clause that names its action: an issue's creation, not the content it quotes. */
+function clauseAction(request: string): string {
+  const creation = ISSUE_CREATION.exec(request)?.[0];
+  return creation !== undefined && ISSUE_CONTENT.test(request.slice(creation.length))
+    ? creation
+    : request;
+}
+
+function leadingChange(request: string): boolean {
+  const [first] = request.split(" ", 1);
+  return CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request);
+}
+
 function changeClause(clause: string, question: boolean): boolean {
   const request = removeRequestPrefixes(clause);
-  const creation = ISSUE_CREATION.exec(request)?.[0];
-  const action =
-    creation !== undefined && ISSUE_CONTENT.test(request.slice(creation.length))
-      ? creation
-      : request;
-  if (!affirmativeGitHubClause(action)) return false;
+  if (!affirmativeGitHubClause(clauseAction(request))) return false;
   const addressed = request !== clause;
-  if (rerunShaped(request, addressed)) return rerunRequested(request, addressed, question);
-  const [first] = request.split(" ", 1);
-  if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
-  if (separableChange(request)) return true;
+  if (rerunShaped(request, addressed) && !namesOtherWrite(request))
+    return rerunRequested(request, addressed, question);
+  if (leadingChange(request) || separableChange(request)) return true;
   return finalChangeRequested(request, addressed);
 }
 

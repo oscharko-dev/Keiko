@@ -9,6 +9,8 @@
  * `api.ts` (review finding on the same audit). This file imports from neither sibling, by design.
  */
 
+import type { GitCloneKept } from "@oscharko-dev/keiko-contracts/bff-wire";
+
 export class ApiError extends Error {
   // RB-6 (GEN-OBS-CORRELATION-103/601): the server-issued request correlation id for this failure,
   // when the response carried one (X-Keiko-Correlation-Id header or `error.correlationId`). Optional
@@ -16,6 +18,8 @@ export class ApiError extends Error {
   // unchanged; error surfaces can show it as a copyable support id that ties the UI failure to exactly
   // one server-side diagnostic record.
   public correlationId?: string;
+  /** Where the server kept a finished clone it could not move (`GIT_CLONE_PUBLISH_FAILED`). */
+  public keptClone?: GitCloneKept;
 
   constructor(
     public readonly code: string,

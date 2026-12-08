@@ -181,6 +181,43 @@ describe("connector checkout", () => {
     expect(result.skippedFilterDrivers).toBe(1);
   });
 
+  /** More files than one plain listing holds within the checkout's 1 MiB listing bound. */
+  function manyFiles(extra: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+    const files: Record<string, string> = { ...extra };
+    const stem = "a".repeat(200);
+    for (let index = 0; index < 6000; index += 1)
+      files[`${stem}-${String(index).padStart(5, "0")}.txt`] = "x\n";
+    return files;
+  }
+
+  it("reports no skipped driver for a large repository that uses none", async () => {
+    writePersonConfiguration('[filter "lfs"]\n\tsmudge = exit 1\n\trequired = true');
+    const files = manyFiles({});
+    // Positive control: the plain listing alone no longer fits the bound.
+    const listed = Object.keys(files).reduce((bytes, name) => bytes + name.length + 1, 0);
+    expect(listed).toBeGreaterThan(1024 * 1024);
+    const dest = transferredFiles(files);
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(dest));
+    expect(result.exitCode).toBe(0);
+    expect(result.skippedFilterDrivers).toBe(0);
+  });
+
+  it("reports a skipped driver in a large repository when one path names it", async () => {
+    writePersonConfiguration('[filter "lfs"]\n\tsmudge = exit 1\n\trequired = true');
+    const files = manyFiles({ ".gitattributes": "*.bin filter=lfs\n", "z.bin": "x\n" });
+    const dest = transferredFiles(files);
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(dest));
+    expect(result.exitCode).toBe(0);
+    expect(result.skippedFilterDrivers).toBe(1);
+  });
+
+  it("reads a driver name no pathspec can hold path by path", async () => {
+    writePersonConfiguration('[filter "stand.v2"]\n\tsmudge = exit 1\n\trequired = true');
+    const used = transferredFiles({ ".gitattributes": "*.bin filter=stand.v2\n", "a.bin": "x\n" });
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(used));
+    expect(result).toMatchObject({ exitCode: 0, skippedFilterDrivers: 1 });
+  });
+
   it("succeeds without a checkout when the remote HEAD names a branch it does not have", async () => {
     const dest = transferredFiles({ "readme.md": "hello\n" }, "refs/heads/gone");
     // Positive control: plain Git's own checkout of such a clone is the failure being repaired.

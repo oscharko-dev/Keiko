@@ -1114,7 +1114,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieses Remote braucht eine GitHub-Verbindung. GitHub in den Knowledge Pods verbinden.",
   "chat.git.reason.hostKey": "Keiko vertraut dem Host-Schlüssel dieses Remotes nicht.",
   "chat.git.reason.certificate":
-    "Dieser Computer vertraut dem Zertifikat des Remote-Servers nicht. Prüft die Firma den Netzwerkverkehr, muss ihr Zertifikat im CA-Bundle von Keiko liegen.",
+    "Dieser Computer vertraut dem Zertifikat des Remote-Servers nicht. Prüft die Firma den Netzwerkverkehr, muss dieser Computer ihrem Zertifikat vertrauen (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git).",
   "chat.git.reason.remoteUnreachable": "Das Remote war nicht erreichbar.",
   "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
   "chat.git.reason.checkoutTimedOut":
@@ -4151,10 +4151,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Repository wurde geklont und bleibt in seinem Ordner, aber Keiko konnte es nicht hinzufügen. Füge den Ordner über „Lokales Repository öffnen“ hinzu.",
   "gitClientWindow.addRepository.code.publishFailed":
     "Das Repository wurde geklont, aber Keiko konnte es nicht in den gewählten Ordner verschieben, weil der Ordner in Benutzung ist. Der fertige Klon wurde hier behalten: {location}. Beende, was ihn benutzt, oder verschiebe den Ordner selbst und füge ihn dann über „Lokales Repository öffnen“ hinzu.",
+  "gitClientWindow.addRepository.code.publishFailedOther":
+    "Das Repository wurde geklont, aber Keiko konnte es nicht in den gewählten Ordner verschieben. Der fertige Klon wurde hier behalten: {location}. Verschiebe den Ordner selbst und füge ihn dann über „Lokales Repository öffnen“ hinzu.",
   "gitClientWindow.addRepository.code.publishFailedElsewhere":
-    "Das Repository wurde geklont, aber Keiko konnte es nicht in den gewählten Ordner verschieben, weil der Ordner in Benutzung ist. Der fertige Klon wurde neben dem gewählten Ordner behalten, in einem Ordner, dessen Name mit .keiko-clone- beginnt. Verschiebe ihn selbst und füge ihn dann über „Lokales Repository öffnen“ hinzu.",
+    "Das Repository wurde geklont, aber Keiko konnte es nicht in den gewählten Ordner verschieben. Der fertige Klon wurde neben dem gewählten Ordner behalten, in einem Ordner, dessen Name mit .keiko-clone- beginnt. Verschiebe ihn selbst und füge ihn dann über „Lokales Repository öffnen“ hinzu.",
   "gitClientWindow.addRepository.code.certificateNotTrusted":
-    "Dieser Computer vertraut dem Sicherheitszertifikat des Servers nicht. Prüft die Firma den Netzwerkverkehr, muss das Firmenzertifikat zu den vertrauten Zertifikaten von Keiko (CA-Bundle) gehören. Bei der Administration nachfragen und noch einmal versuchen.",
+    "Dieser Computer vertraut dem Sicherheitszertifikat des Servers nicht. Prüft die Firma den Netzwerkverkehr, muss ihrem Zertifikat vertraut werden: bei einem Repository über einen GitHub-Pod in den vertrauten Zertifikaten von Keiko (CA-Bundle), bei jedem anderen auf diesem Computer (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git). Bei der Administration nachfragen und noch einmal versuchen.",
   "gitClientWindow.addRepository.code.podAmbiguous":
     "Zwei GitHub-Pods enthalten dieses Repository, deshalb kann Keiko nicht wählen, welche Verbindung gilt. Das Repository in den Knowledge Pods nur einem Pod zuordnen und noch einmal versuchen.",
   "gitClientWindow.addRepository.notice.filtersSkipped":

@@ -4,7 +4,11 @@
  * Never logs response bodies.
  */
 
-import { isInconclusiveReadinessProbe } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  isGitCloneKept,
+  isInconclusiveReadinessProbe,
+  type GitCloneKept,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 
@@ -371,18 +375,21 @@ async function bffFailure(res: Response, method = "GET", path?: string): Promise
   let code = "INTERNAL";
   let message = `HTTP ${res.status.toString()}`;
   let envelopeCorrelationId: string | undefined;
+  let keptClone: GitCloneKept | undefined;
   try {
     const envelope = (await res.json()) as BffError & {
-      readonly error: { readonly correlationId?: unknown };
+      readonly error: { readonly correlationId?: unknown; readonly keptClone?: unknown };
     };
     code = envelope.error.code;
     message = envelope.error.message;
     envelopeCorrelationId =
       typeof envelope.error.correlationId === "string" ? envelope.error.correlationId : undefined;
+    keptClone = isGitCloneKept(envelope.error.keptClone) ? envelope.error.keptClone : undefined;
   } catch {
     // parse failure — keep generic message, never log body
   }
   const error = new ApiError(code, message, res.status);
+  if (keptClone !== undefined) error.keptClone = keptClone;
   const correlationId = res.headers.get(CORRELATION_HEADER) ?? envelopeCorrelationId;
   if (correlationId !== undefined) error.correlationId = correlationId;
   await reinspectSessionAfterMutationRefusal(error, method, path);
@@ -1182,16 +1189,27 @@ function cloneStreamEnded(): ApiError {
   return new ApiError("GIT_CLONE_STREAM_ENDED", "The clone answer ended early.", 502);
 }
 
+interface CloneFailureBody {
+  readonly code?: unknown;
+  readonly message?: unknown;
+  readonly correlationId?: unknown;
+  readonly keptClone?: unknown;
+}
+
 function cloneFailureOf(data: { status?: unknown; body?: unknown }): ApiError {
-  const { error } = (data.body ?? {}) as {
-    error?: { code?: unknown; message?: unknown; correlationId?: unknown };
-  };
+  const { error = {} } = (data.body ?? {}) as { error?: CloneFailureBody };
   const failure = new ApiError(
-    typeof error?.code === "string" ? error.code : "INTERNAL",
-    typeof error?.message === "string" ? error.message : "The clone failed.",
+    typeof error.code === "string" ? error.code : "INTERNAL",
+    typeof error.message === "string" ? error.message : "The clone failed.",
     typeof data.status === "number" ? data.status : 500,
   );
-  if (typeof error?.correlationId === "string") failure.correlationId = error.correlationId;
+  return withFailureFacts(failure, error);
+}
+
+/** The failure's correlation id and, for a kept clone, its typed folder, when the body has them. */
+function withFailureFacts(failure: ApiError, error: CloneFailureBody): ApiError {
+  if (typeof error.correlationId === "string") failure.correlationId = error.correlationId;
+  if (isGitCloneKept(error.keptClone)) failure.keptClone = error.keptClone;
   return failure;
 }
 

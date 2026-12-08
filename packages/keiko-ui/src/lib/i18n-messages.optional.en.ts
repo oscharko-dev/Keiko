@@ -1056,7 +1056,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This remote needs a GitHub connection. Connect GitHub in Knowledge Pods.",
   "chat.git.reason.hostKey": "Keiko does not trust this remote's host key.",
   "chat.git.reason.certificate":
-    "This computer does not trust the remote server's certificate. If the company inspects network traffic, its certificate must be in Keiko's CA bundle.",
+    "This computer does not trust the remote server's certificate. If the company inspects network traffic, this computer must trust its certificate (the system's certificate store or Git's own settings).",
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
   "chat.git.reason.checkoutTimedOut":
@@ -3938,10 +3938,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The repository was cloned and kept in its folder, but Keiko could not add it. Use Open local repository to add that folder.",
   "gitClientWindow.addRepository.code.publishFailed":
     "The repository was cloned, but Keiko could not move it into the chosen folder because the folder is in use. The finished clone was kept at {location}. Close whatever uses it, or move that folder yourself, then add it with Open local repository.",
+  "gitClientWindow.addRepository.code.publishFailedOther":
+    "The repository was cloned, but Keiko could not move it into the chosen folder. The finished clone was kept at {location}. Move that folder yourself, then add it with Open local repository.",
   "gitClientWindow.addRepository.code.publishFailedElsewhere":
-    "The repository was cloned, but Keiko could not move it into the chosen folder because the folder is in use. The finished clone was kept next to the chosen folder, in a folder whose name starts with .keiko-clone-. Move it yourself, then add it with Open local repository.",
+    "The repository was cloned, but Keiko could not move it into the chosen folder. The finished clone was kept next to the chosen folder, in a folder whose name starts with .keiko-clone-. Move it yourself, then add it with Open local repository.",
   "gitClientWindow.addRepository.code.certificateNotTrusted":
-    "This computer does not trust the server's security certificate. If your company inspects network traffic, the company certificate must be part of Keiko's trusted certificates (CA bundle). Ask your administrator, then try again.",
+    "This computer does not trust the server's security certificate. If your company inspects network traffic, its certificate must be trusted: for a repository cloned through a GitHub Pod, in Keiko's trusted certificates (CA bundle); for any other repository, by this computer (the system's certificate store or Git's own settings). Ask your administrator, then try again.",
   "gitClientWindow.addRepository.code.podAmbiguous":
     "Two GitHub Pods hold this repository, so Keiko cannot tell which connection to use. Keep the repository in one Pod in Knowledge Pods and try again.",
   "gitClientWindow.addRepository.notice.filtersSkipped":

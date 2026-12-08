@@ -981,13 +981,37 @@ function attributeValues(output: string): readonly string[] {
   return values;
 }
 
+// The characters Git accepts in an `attr:` pathspec value; another driver name is read path by path.
+const PATHSPEC_ATTRIBUTE_VALUE = /^[A-Za-z0-9_-]+$/u;
+
 /**
  * How many of the neutralised drivers a checked-out path actually names in its `filter` attribute.
  * A repository that uses no filter reports 0 however many drivers the person configured (a global
- * `git lfs install`). When the paths cannot be read in bounds the answer stays the configured count,
- * so a possible pointer file is still announced.
+ * `git lfs install`) and however many files it holds: Git itself selects the paths carrying each
+ * driver (`:(attr:filter=<name>)`), so one listed path, or more than fit, means the driver is used.
+ * When Git cannot answer, the answer stays the configured count, so a possible pointer file is
+ * still announced.
  */
 async function usedFilterDrivers(
+  run: GitProcessRunner,
+  args: readonly string[],
+  options: GitProcessOptions,
+  names: readonly string[],
+): Promise<number> {
+  if (!names.every((name) => PATHSPEC_ATTRIBUTE_VALUE.test(name)))
+    return checkedFilterDrivers(run, args, options, names);
+  const listings = await Promise.all(
+    names.map((name) =>
+      run(configQueryArgs(args, ["ls-files", "-z", "--", `:(attr:filter=${name})`]), options),
+    ),
+  );
+  if (listings.some((listing) => listing.exitCode !== 0)) return names.length;
+  return listings.filter((listing) => listing.truncated || listing.stdout.length > 0).length;
+}
+
+// A driver name Git cannot match in a pathspec: each checked-out path's attribute is read instead,
+// in bounds; past them the configured count stands.
+async function checkedFilterDrivers(
   run: GitProcessRunner,
   args: readonly string[],
   options: GitProcessOptions,

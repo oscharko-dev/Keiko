@@ -258,9 +258,47 @@ function cleanText(
   // Strip controls and redact the complete value BEFORE truncation can split a credential.
   return boundedText(policy.redact(clean), cap, collection);
 }
+/**
+ * Which entries give way first when the context is full: an annotation repeats what a log or a
+ * check says, so it goes before a check's summary, a step, a job's log and the failed job itself,
+ * which names the run. Whatever order the entries arrive in, a full context keeps the job, step
+ * and log rows (#4659 review).
+ */
+const GIVES_WAY_FIRST: Readonly<Record<GitCiFailureContextEntry["kind"], number>> = {
+  annotation: 4,
+  "check-summary": 3,
+  step: 2,
+  log: 1,
+  job: 0,
+};
+
+/** The last entry that gives way before an entry of `kind`, if any does. */
+function yieldingEntry(
+  entries: readonly GitCiFailureContextEntry[],
+  kind?: GitCiFailureContextEntry["kind"],
+): number | undefined {
+  let found: number | undefined;
+  let rank = kind === undefined ? -1 : GIVES_WAY_FIRST[kind];
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entryRank = GIVES_WAY_FIRST[entries[index]?.kind ?? "job"];
+    if (entryRank > rank) {
+      found = index;
+      rank = entryRank;
+    }
+  }
+  return found;
+}
+
 function append(collection: GitCiFailureCollection, item: GitCiFailureContextEntry): void {
-  if (collection.entries.length >= GIT_CI_FAILURE_MAX_ENTRIES) collection.truncated = true;
-  else collection.entries.push(item);
+  if (collection.entries.length < GIT_CI_FAILURE_MAX_ENTRIES) {
+    collection.entries.push(item);
+    return;
+  }
+  collection.truncated = true;
+  const yielding = yieldingEntry(collection.entries, item.kind);
+  if (yielding === undefined) return;
+  collection.entries.splice(yielding, 1);
+  collection.entries.push(item);
 }
 export function appendGitCiCheckSummary(
   value: Record<string, unknown>,
@@ -463,7 +501,10 @@ export interface GitCiFailureContextFacts {
   readonly pages: number;
   readonly bytes: number;
 }
-/** Builds the context and drops trailing entries until it fits the serialized byte bound. */
+/**
+ * Builds the context and drops entries, those that give way first and the latest of them first,
+ * until it fits the serialized byte bound.
+ */
 export function boundGitCiFailureContext(
   facts: GitCiFailureContextFacts,
   collection: GitCiFailureCollection,
@@ -489,7 +530,9 @@ export function boundGitCiFailureContext(
   });
   let result = make();
   while (utf8Length(JSON.stringify(result)) > GIT_CI_FAILURE_MAX_BYTES) {
-    collection.entries.pop();
+    const yielding = yieldingEntry(collection.entries);
+    if (yielding === undefined) break;
+    collection.entries.splice(yielding, 1);
     collection.truncated = true;
     result = make();
   }

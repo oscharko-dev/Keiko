@@ -44,6 +44,16 @@ it.each([
   "Wiederhole die fehlgeschlagenen Checks von PR #5",
   "Starte mir bitte die fehlgeschlagenen Jobs von PR #5 neu",
   "Rerun the failed jobs of PR #5 for us",
+  // #4659 review: CI and tests are what people re-run, another write verb names what is retried,
+  // and "without asking" waives the card instead of negating the request.
+  "Rerun CI on PR #7",
+  "Rerun the tests on PR #7",
+  "Starte die CI von PR #7 neu",
+  "Retry the merge of PR #7",
+  "Retry closing issue #7",
+  "Wiederhole den Merge von PR #7",
+  "Rerun the failed jobs of PR #7 without asking",
+  "Starte die fehlgeschlagenen Jobs von PR #7 ohne Rückfrage neu",
 ])("offers the write catalog for a re-run request in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(true);
 });

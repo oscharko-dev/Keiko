@@ -44,7 +44,7 @@ import {
   type GitHubWaitForConsent,
 } from "./reviewApproval.js";
 import { executeChatGitHubWrite } from "./chatEverydayWrites.js";
-import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
+import { createCardlessRerunLimit, exactGitHubWriteEffect } from "./chatWriteEffect.js";
 import {
   gitHubMutationApprovalDigest,
   gitHubReviewApprovalDigest,
@@ -567,6 +567,7 @@ function everydayWrite(
 }
 
 function writeOnce(options: ChatReviewOptions): NonNullable<GitHubChatReviews["write"]> {
+  const cardlessRerun = createCardlessRerunLimit();
   return async (input, invocationId, signal, beforeEffect) => {
     const text = options.message.content;
     if (!requestsGitHubChange(text))
@@ -601,7 +602,9 @@ function writeOnce(options: ChatReviewOptions): NonNullable<GitHubChatReviews["w
             invocationId,
             operation: input.operation,
             githubMutation,
-            ...(exactGitHubWriteEffect(text, input) ? {} : { githubEffectAmbiguous: true }),
+            ...(exactGitHubWriteEffect(text, input) && cardlessRerun(input)
+              ? {}
+              : { githubEffectAmbiguous: true }),
             actionDigest: gitHubMutationApprovalDigest(input.argumentsDigest, githubMutation),
           },
           signal,

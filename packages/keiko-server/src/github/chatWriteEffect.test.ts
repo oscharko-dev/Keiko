@@ -6,7 +6,7 @@ import {
   type GitHubEverydayWriteInput,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { validateToolArguments } from "@oscharko-dev/keiko-tool-catalog";
-import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
+import { createCardlessRerunLimit, exactGitHubWriteEffect } from "./chatWriteEffect.js";
 import { requestsGitHubChange } from "./reviewIntent.js";
 
 type Operation = GitHubEverydayWriteInput["operation"];
@@ -185,6 +185,21 @@ it("keeps a vague, prohibited or questioned re-run subject to a decision", () =>
     "Run the failed jobs of workflow run 55 of pull request #7 again?",
   ])
     expect(requestsGitHubChange(text)).toBe(false);
+});
+
+// #4659 review: one exact sentence re-ran the same run again and again without a card when the run
+// kept failing inside the turn.
+it("lets one sentence lift the card for one re-run of each run in a turn", () => {
+  const limit = createCardlessRerunLimit();
+  const first = write("github.rerun-failed-jobs", { number: 7, runId: 55 });
+  const other = write("github.rerun-failed-jobs", { number: 7, runId: 56 });
+  expect(limit(first)).toBe(true);
+  expect(limit(first)).toBe(false);
+  expect(limit(first)).toBe(false);
+  expect(limit(other)).toBe(true);
+  expect(limit(write("github.update-issue", { number: 7, state: "closed" }))).toBe(true);
+  expect(limit(write("github.update-issue", { number: 7, state: "closed" }))).toBe(true);
+  expect(createCardlessRerunLimit()(first)).toBe(true);
 });
 
 it("keeps descriptive and underspecified effects subject to a decision", () => {

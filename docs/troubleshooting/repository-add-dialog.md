@@ -71,9 +71,13 @@ Three codes carry their own sentence inside a class: `GIT_CLONE_POD_AMBIGUOUS`
 (`repository-access-refused`) means two GitHub Pods hold the repository, so Keiko cannot tell which
 connection to use; `GIT_CLONE_CERTIFICATE_NOT_TRUSTED` (`repository-clone-failed`) means the
 server's certificate is not trusted on this computer, usually because a company proxy inspects the
-traffic and its certificate is missing from Keiko's CA bundle; `GIT_CLONE_PUBLISH_FAILED`
-(`repository-clone-failed`) means the clone finished but could not be moved into the destination
-because the folder was in use, and the finished clone was kept.
+traffic and its certificate is missing from the trust the clone uses: Keiko's CA bundle for a clone
+through a GitHub Pod, the system's certificate store or Git's own settings for any other;
+`GIT_CLONE_PUBLISH_FAILED` (`repository-clone-failed`) means the clone finished but could not be
+moved into the destination, and the finished clone was kept. Its `keptClone` field names the kept
+folder and why: `busy` when something held the folder, `other` for any other refusal (a disk
+error, a name the system refuses). The dialog keeps that sentence in sight on the Open local
+repository tab, where the person adds the kept folder.
 
 **Diagnostic Steps**
 
@@ -92,11 +96,12 @@ Follow the sentence shown. For a refused sign-in, check the GitHub connection in
 the sign-in for that server. For a clone that took too long, try again or clone a smaller
 repository. For a destination that belongs to another user, choose another destination. For
 `folder-denied`, choose a folder outside the denied locations or enter its path by hand. For two
-Pods holding one repository, keep it in one Pod in Knowledge Pods. For an untrusted certificate,
-add the company certificate to Keiko's CA bundle (`caBundlePath`) and clone again; the connected
-clone uses the same proxy and CA bundle as Keiko's own GitHub requests. For a kept clone, close
-whatever holds the folder or move the kept folder the dialog names, then add it with Open local
-repository. If the
+Pods holding one repository, keep it in one Pod in Knowledge Pods. For an untrusted certificate
+on a clone through a GitHub Pod, add the company certificate to Keiko's CA bundle (`caBundlePath`)
+and clone again; the connected clone uses the same proxy and CA bundle as Keiko's own GitHub
+requests. Any other clone uses Git on this computer, so the certificate goes into the system's
+certificate store or Git's own settings. For a kept clone, close whatever holds the folder or move
+the kept folder the dialog names, then add it with Open local repository. If the
 folder button reports that the chooser is not available, enter the folder path instead; the button
 asks the server before it says so. The mode tabs are disabled while a request is pending, so a
 result always lands in the tab that sent it.

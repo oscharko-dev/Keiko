@@ -57,11 +57,12 @@ export interface ChatGitWriteSession {
   readonly authority: EditorAgentGovernedAuthorityReference;
   readonly wait: WaitForChatGitApproval;
   /**
-   * The folders whose plain pull Git refused as not-fast-forward in this turn. Fetching or pulling
-   * again does not change a diverged branch, so a repeat gets that answer without another card
-   * (#4615); a pull with a strategy, or any other completed write, ends it.
+   * The folder and remote pairs whose plain pull Git refused as not-fast-forward in this turn.
+   * Fetching or pulling that remote again does not change a diverged branch, so a repeat gets that
+   * answer without another card (#4615); another remote is asked about as usual, and a pull with a
+   * strategy, or any other completed write in that folder, ends it.
    */
-  readonly divergedRoots?: Set<string> | undefined;
+  readonly divergedSyncs?: Map<string, Set<string>> | undefined;
 }
 
 const LOG = defineActivityLogOperation({
@@ -489,13 +490,19 @@ function plainSync(operation: ChatGitWriteOperation, args: CatalogJsonObject): b
   return operation === "git.fetch" || (operation === "git.pull" && args.strategy === undefined);
 }
 
+/** The remote a sync names; "" when it names none and so reads the branch's own remote. */
+function syncRemoteName(args: CatalogJsonObject): string {
+  return typeof args.remote === "string" ? args.remote : "";
+}
+
 function repeatsDivergedPull(
   session: ChatGitWriteSession,
   root: string,
   operation: ChatGitWriteOperation,
   args: CatalogJsonObject,
 ): boolean {
-  return plainSync(operation, args) && session.divergedRoots?.has(root) === true;
+  const remotes = session.divergedSyncs?.get(root);
+  return plainSync(operation, args) && remotes?.has(syncRemoteName(args)) === true;
 }
 
 function noteDivergence(
@@ -504,10 +511,12 @@ function noteDivergence(
   write: { readonly operation: ChatGitWriteOperation; readonly args: CatalogJsonObject },
   outcome: ChatGitWriteResult,
 ): void {
-  const diverged = session.divergedRoots;
+  const diverged = session.divergedSyncs;
   if (diverged === undefined) return;
   if (write.operation === "git.pull" && plainSync(write.operation, write.args)) {
-    if (outcome.reason === "not-fast-forward") diverged.add(root);
+    if (outcome.reason !== "not-fast-forward") return;
+    const remotes = diverged.get(root) ?? new Set<string>();
+    diverged.set(root, remotes.add(syncRemoteName(write.args)));
   } else if (outcome.outcome === "completed" && write.operation !== "git.fetch") {
     diverged.delete(root);
   }

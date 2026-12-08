@@ -36,6 +36,7 @@ import {
   hasOwnGitDirectory,
   nothingIsAt,
   publishStagedClone,
+  type PublishFailureReason,
   withoutTrailingSeparators,
 } from "./gitClonePublish.js";
 import { recordCloneOutcome, type CloneOutcome as CloneEnd } from "./gitCloneActivity.js";
@@ -913,8 +914,11 @@ async function runClone(
   };
 }
 
-const PUBLISH_FAILED_MESSAGE =
-  "The repository was cloned, but Keiko could not move it to its destination because the folder is in use. The finished clone is kept at";
+const PUBLISH_FAILED_MESSAGES: Readonly<Record<PublishFailureReason, string>> = {
+  busy: "The repository was cloned, but Keiko could not move it to its destination because the folder is in use. The finished clone is kept at",
+  other:
+    "The repository was cloned, but Keiko could not move it to its destination. The finished clone is kept at",
+};
 
 interface PublishOutcome {
   readonly failed: RouteResult | null;
@@ -943,14 +947,16 @@ async function publishClone(
       attempts,
     };
   const correlationId = reportCloneFailure(ctx, deps, published.error);
+  const { reason } = published;
+  const failure = errorBody(
+    "GIT_CLONE_PUBLISH_FAILED",
+    `${PUBLISH_FAILED_MESSAGES[reason]} ${staging}.`,
+    correlationId,
+  );
   return {
     failed: {
       status: 409,
-      body: errorBody(
-        "GIT_CLONE_PUBLISH_FAILED",
-        `${PUBLISH_FAILED_MESSAGE} ${staging}.`,
-        correlationId,
-      ),
+      body: { error: { ...failure.error, keptClone: { folder: staging, reason } } },
     },
     end: "publish-failed",
     keep: true,

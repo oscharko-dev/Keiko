@@ -131,24 +131,29 @@ describe.each([
 
   it("says that the clone was kept and where, as a fact and not as raw text", async () => {
     const kept = "/work/.keiko-clone-abc123";
+    const failure = new ApiError(
+      "GIT_CLONE_PUBLISH_FAILED",
+      `English server text. The finished clone is kept at ${kept}.`,
+      409,
+    );
+    failure.keptClone = { folder: kept, reason: "busy" };
     await cloneWith(
-      vi.fn(() =>
-        Promise.reject(
-          new ApiError(
-            "GIT_CLONE_PUBLISH_FAILED",
-            `English server text. The finished clone is kept at ${kept}.`,
-            409,
-          ),
-        ),
-      ),
+      vi.fn(() => Promise.reject(failure)),
       labels,
     );
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      catalog["gitClientWindow.addRepository.code.publishFailed"].replace("{location}", kept),
+    const sentence = catalog["gitClientWindow.addRepository.code.publishFailed"].replace(
+      "{location}",
+      kept,
     );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(sentence);
     expect(alert).not.toHaveTextContent("English server text");
     expect(alert).not.toHaveTextContent("GIT_CLONE_PUBLISH_FAILED");
+    // The tab the sentence sends the person to still shows where the clone is.
+    await userEvent.click(
+      screen.getByRole("button", { name: catalog["gitClientWindow.addRepository.openLocal"] }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(sentence);
   });
 });
 

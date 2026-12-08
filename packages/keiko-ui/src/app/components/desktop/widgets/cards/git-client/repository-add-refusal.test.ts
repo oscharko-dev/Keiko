@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { GitCloneKept } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
 import { CLIENT_GIT_CLIENT_ADDITION_REFUSALS } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
+  keepsClone,
   repositoryAddFailureKey,
   repositoryAddFailureValues,
   repositoryAddRefusal,
@@ -105,24 +107,58 @@ describe("the sentences of the clone codes that name a finer cause", () => {
     expect(de[ambiguous]).toMatch(/Zwei GitHub-Pods/u);
   });
 
-  it("names where a kept clone sits, from the server's own sentence", () => {
-    const kept = new ApiError(
+  function publishFailure(keptClone?: unknown): ApiError {
+    const failure = new ApiError(
       "GIT_CLONE_PUBLISH_FAILED",
-      "The repository was cloned, but Keiko could not move it. The finished clone is kept at /work/.keiko-clone-ab.",
+      "The repository was cloned. The finished clone is kept at /work/.keiko-clone-from-text.",
       409,
     );
-    expect(repositoryAddFailureKey(kept, "clone")).toBe(
+    if (keptClone !== undefined) failure.keptClone = keptClone as GitCloneKept;
+    return failure;
+  }
+
+  it("names where a kept clone sits, and why, from the failure's typed field", () => {
+    const busy = publishFailure({ folder: "/work/.keiko-clone-ab", reason: "busy" });
+    expect(repositoryAddFailureKey(busy, "clone")).toBe(
       "gitClientWindow.addRepository.code.publishFailed",
     );
-    expect(repositoryAddFailureValues(kept)).toEqual({ location: "/work/.keiko-clone-ab" });
+    expect(repositoryAddFailureValues(busy)).toEqual({ location: "/work/.keiko-clone-ab" });
+    const other = publishFailure({ folder: "/work/.keiko-clone-ab", reason: "other" });
+    expect(repositoryAddFailureKey(other, "clone")).toBe(
+      "gitClientWindow.addRepository.code.publishFailedOther",
+    );
+    expect(en["gitClientWindow.addRepository.code.publishFailedOther"]).not.toMatch(/in use/u);
+    expect(de["gitClientWindow.addRepository.code.publishFailedOther"]).not.toMatch(
+      /in Benutzung/u,
+    );
   });
 
-  it("says honestly that the location is unknown when the server did not name one", () => {
-    const bare = new ApiError("GIT_CLONE_PUBLISH_FAILED", "No location here", 409);
-    expect(repositoryAddFailureKey(bare, "clone")).toBe(
+  it("never reads the folder out of the server's English sentence", () => {
+    const fromText = publishFailure();
+    expect(repositoryAddFailureKey(fromText, "clone")).toBe(
       "gitClientWindow.addRepository.code.publishFailedElsewhere",
     );
-    expect(repositoryAddFailureValues(bare)).toBeUndefined();
+    expect(repositoryAddFailureValues(fromText)).toBeUndefined();
+  });
+
+  it.each([
+    ["an empty folder", { folder: "", reason: "busy" }],
+    ["a folder with a control character", { folder: "/work/a\nb", reason: "busy" }],
+    ["an unknown reason", { folder: "/work/a", reason: "locked" }],
+    ["an overlong folder", { folder: `/${"a".repeat(5000)}`, reason: "busy" }],
+  ])("says honestly that the location is unknown for %s", (_case, keptClone) => {
+    const failure = publishFailure(keptClone);
+    expect(repositoryAddFailureKey(failure, "clone")).toBe(
+      "gitClientWindow.addRepository.code.publishFailedElsewhere",
+    );
+    expect(repositoryAddFailureValues(failure)).toBeUndefined();
     expect(repositoryAddFailureValues(new Error("x"))).toBeUndefined();
+  });
+
+  it("keeps in sight only the failures that leave a finished clone on disk", () => {
+    expect(keepsClone(publishFailure())).toBe(true);
+    expect(keepsClone(new ApiError("GIT_CLONE_REGISTRATION_FAILED", "x", 500))).toBe(true);
+    expect(keepsClone(new ApiError("GIT_CLONE_TIMEOUT", "x", 504))).toBe(false);
+    expect(keepsClone(new Error("x"))).toBe(false);
   });
 });

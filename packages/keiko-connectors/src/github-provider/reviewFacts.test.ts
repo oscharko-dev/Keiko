@@ -645,7 +645,7 @@ describe("GitHub review facts", () => {
       expect(compare).toHaveLength(1);
     });
 
-    it("does not move the baseline for a one-off line comment or a reply", async () => {
+    it("does not move the baseline for a comment-only row with no line comment of its own", async () => {
       const middle = "e".repeat(40);
       const lineComment = { commit_id: middle, user: { id: 15 }, state: "COMMENTED", body: "" };
       const read = vi.fn(
@@ -669,7 +669,7 @@ describe("GitHub review facts", () => {
       expect(moved.sinceReview?.commit).toBe(middle);
     });
 
-    it("moves the baseline for a Comment review made of line comments, not for a reply", async () => {
+    it("moves the baseline for line comments of a Comment review or a single comment, not for replies", async () => {
       const middle = "e".repeat(40);
       const bare = { id: 77, commit_id: middle, user: { id: 15 }, state: "COMMENTED", body: "" };
       const since = async (comments: readonly unknown[]): Promise<string | undefined> => {
@@ -683,10 +683,20 @@ describe("GitHub review facts", () => {
         if ("reason" in facts) throw new Error("Fact block unavailable");
         return facts.sinceReview?.commit;
       };
+      // A "Comment" review of several line comments, and a one-off "Add single comment": GitHub
+      // records both as a comment-only review holding top-level line comments.
+      await expect(
+        since([
+          { id: 1, pull_request_review_id: 77 },
+          { id: 3, pull_request_review_id: 77 },
+        ]),
+      ).resolves.toBe(middle);
       await expect(since([{ id: 1, pull_request_review_id: 77 }])).resolves.toBe(middle);
       await expect(since([{ id: 2, pull_request_review_id: 77, in_reply_to_id: 1 }])).resolves.toBe(
         earlier,
       );
+      // A line comment under another review does not classify this one.
+      await expect(since([{ id: 4, pull_request_review_id: 78 }])).resolves.toBe(earlier);
       await expect(since([])).resolves.toBe(earlier);
     });
 

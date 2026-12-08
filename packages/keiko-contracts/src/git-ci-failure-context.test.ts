@@ -14,6 +14,7 @@ import {
   type GitCiFailureTextPolicy,
 } from "./git-ci-failure-context.js";
 
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).byteLength;
 const policy: GitCiFailureTextPolicy = {
   stripTerminal: (value) => value.replaceAll("\u001b[31m", ""),
   redact: (value) => value.replaceAll("SECRET", "[redacted]"),
@@ -199,6 +200,41 @@ describe("shared CI failure context assembly", () => {
       appendGitCiCheckSummary({ title: "t" + String(id) }, source, policy, collection);
     const context = boundGitCiFailureContext(identity, collection);
     expect(context.entries).toHaveLength(GIT_CI_FAILURE_MAX_ENTRIES);
+    expect(context.completeness.complete).toBe(false);
+    expect(isGitCiFailureContextResult({ status: "observed", context })).toBe(true);
+  });
+
+  /** A failed job of run 4 with one failed step, then its log excerpt. */
+  function appendFailedJob(collection: ReturnType<typeof createGitCiFailureCollection>): void {
+    const run = { kind: "workflow-run", id: 4 } as const;
+    const step = { number: 1, name: "test", status: "completed", conclusion: "failure" };
+    const job = { id: 9, name: "build", status: "completed", conclusion: "failure" };
+    appendGitCiJob({ ...job, steps: [step] }, run, policy, collection);
+    appendGitCiLog("Error: the last line", { id: 9, name: "build" }, run, policy, collection);
+  }
+
+  function annotation(message: string): Record<string, unknown> {
+    return { path: "src/a.ts", startLine: 1, endLine: 1, level: "failure", message };
+  }
+
+  it.each([
+    ["many short annotations", 40, "x"],
+    ["a few long annotations", 8, "y".repeat(2_000)],
+  ])("keeps the job, step and log rows after %s", (_case, count, message) => {
+    const collection = createGitCiFailureCollection();
+    for (let index = 0; index < count; index += 1)
+      appendGitCiAnnotation(annotation(message), source, policy, collection);
+    appendFailedJob(collection);
+    // Two sources: the check run holding the annotations and the workflow run of the job.
+    const context = boundGitCiFailureContext({ ...identity, sourceCount: 2 }, collection);
+    const kinds = context.entries.map((entry) => entry.kind);
+    expect(kinds).toEqual(expect.arrayContaining(["job", "step", "log"]));
+    expect(context.entries.find((entry) => entry.kind === "job")).toMatchObject({
+      sourceId: 4,
+      jobId: 9,
+    });
+    expect(kinds.filter((kind) => kind === "annotation").length).toBeLessThan(count);
+    expect(utf8Bytes(JSON.stringify(context))).toBeLessThanOrEqual(GIT_CI_FAILURE_MAX_BYTES);
     expect(context.completeness.complete).toBe(false);
     expect(isGitCiFailureContextResult({ status: "observed", context })).toBe(true);
   });

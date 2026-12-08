@@ -31,6 +31,7 @@ import { useModalInteractionLock } from "../../../hooks/useModalInteractionLock"
 import { reportGitClientOperationDiagnostic } from "./git-client-operation-diagnostics";
 import type { GitClientSeam } from "./git-client-seam";
 import {
+  keepsClone,
   repositoryAddFailureKey,
   repositoryAddFailureValues,
   repositoryAddRefusal,
@@ -476,6 +477,9 @@ export function AddRepositoryDialog({
   const [error, setError] = useState<string | null>(() =>
     initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
   );
+  // A clone that finished but was not added stays named on both tabs: the person adds it with Open
+  // local repository, so switching there must not erase the only place its folder is shown.
+  const [keptNotice, setKeptNotice] = useState<string | null>(null);
   useChooserRefusalDiagnostic(initialPickerOutcome);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
@@ -542,6 +546,7 @@ export function AddRepositoryDialog({
     keepFocusInDialog(dialogRef.current);
     setBusy(true);
     setError(null);
+    if (mode === "clone") setKeptNotice(null);
     setProgress(null);
     const operation = gitClientAddOperation(mode);
     const correlationId = newClientCorrelationId();
@@ -580,7 +585,7 @@ export function AddRepositoryDialog({
         );
         if (closedRef.current) return;
         setBusy(false);
-        setError(addFailureMessage(err, mode, t));
+        (keepsClone(err) ? setKeptNotice : setError)(addFailureMessage(err, mode, t));
       },
     );
   };
@@ -769,6 +774,12 @@ export function AddRepositoryDialog({
                   <span aria-hidden="true">{cloneProgressText(progress, t)}</span>
                   <span className="sr-only">{cloneProgressAnnouncement(progress, t)}</span>
                 </output>
+              ) : null}
+
+              {keptNotice !== null ? (
+                <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>
+                  {keptNotice}
+                </p>
               ) : null}
 
               {error !== null ? (
