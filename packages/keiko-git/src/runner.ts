@@ -715,7 +715,8 @@ export interface GitConnectorTransportSettings {
 
 function hasControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
+    // A code point at or above U+10000 (a surrogate pair) is never a control character.
+    const code = value.codePointAt(index) ?? 0;
     if (code < 0x20 || code === 0x7f) return true;
   }
   return false;

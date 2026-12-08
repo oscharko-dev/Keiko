@@ -395,6 +395,46 @@ function addTarget(input: AddTargetInput): {
   return { shownDestination, canSubmit };
 }
 
+type AddedRepository = Awaited<ReturnType<GitClientSeam["registerRepository"]>>;
+
+interface AddedNotice {
+  readonly addedNotice: boolean;
+  readonly doneButtonRef: RefObject<HTMLButtonElement | null>;
+  /** Hands the repository over at once, or holds it back behind its notice. */
+  readonly settleAdded: (res: AddedRepository) => void;
+  /** Hands a held repository over and closes; nothing without a notice. */
+  readonly dismissNotice: () => void;
+}
+
+// A clone that finished with a notice stays open until the person has read it. The consumer hears
+// of the repository only when the notice is dismissed: activating it earlier remounts the window
+// that owns this dialog and the notice would vanish unread. The notice replaces the form, so focus
+// moves to Done.
+function useAddedNotice(
+  onAdded: AddRepositoryDialogProps["onAdded"],
+  onClose: AddRepositoryDialogProps["onClose"],
+): AddedNotice {
+  const [pendingAdded, setPendingAdded] = useState<ProjectWithAvailability | null>(null);
+  const doneButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (pendingAdded !== null) doneButtonRef.current?.focus();
+  }, [pendingAdded]);
+  const settleAdded = (res: AddedRepository): void => {
+    if (res.notice === "filters-skipped") {
+      setPendingAdded(res.project);
+      return;
+    }
+    onAdded(res.project);
+    onClose();
+  };
+  const dismissNotice = (): void => {
+    if (pendingAdded === null) return;
+    onAdded(pendingAdded);
+    onClose();
+  };
+  return { addedNotice: pendingAdded !== null, doneButtonRef, settleAdded, dismissNotice };
+}
+
 // The progress line is an <output> (it owns role="status"); a <p> was a block, an <output> is not.
 const CLONE_PROGRESS_STYLE: CSSProperties = { ...SUBTLE_TEXT_STYLE, display: "block" };
 
@@ -417,12 +457,10 @@ export function AddRepositoryDialog({
   const [cloneParent, setCloneParent] = useState<string | null>(null);
   const [destinationFollowsUrl, setDestinationFollowsUrl] = useState(true);
   const [busy, setBusy] = useState(false);
-  // A clone that finished with a notice stays open until the person has read it. The consumer
-  // hears of the repository only when the notice is dismissed: activating it earlier remounts the
-  // window that owns this dialog and the notice would vanish unread.
-  const [pendingAdded, setPendingAdded] = useState<Parameters<typeof onAdded>[0] | null>(null);
-  const addedNotice = pendingAdded !== null;
-  const doneButtonRef = useRef<HTMLButtonElement | null>(null);
+  const { addedNotice, doneButtonRef, settleAdded, dismissNotice } = useAddedNotice(
+    onAdded,
+    onClose,
+  );
   const [error, setError] = useState<string | null>(() =>
     initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
   );
@@ -492,16 +530,6 @@ export function AddRepositoryDialog({
     const dialog = dialogRef.current;
     const focused = dialog?.ownerDocument.activeElement;
     if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
-  };
-
-  // A notice keeps the dialog open and holds the repository back until it is dismissed.
-  const settleAdded = (res: Awaited<ReturnType<GitClientSeam["registerRepository"]>>): void => {
-    if (res.notice === "filters-skipped") {
-      setPendingAdded(res.project);
-      return;
-    }
-    onAdded(res.project);
-    onClose();
   };
 
   const submit = (): void => {
@@ -593,16 +621,8 @@ export function AddRepositoryDialog({
     setError(null);
   };
 
-  // The notice replaces the form, so focus moves to Done; every way out of the notice (Done, the
-  // close button, Escape, the backdrop) hands the repository over first and then closes.
-  useEffect(() => {
-    if (pendingAdded !== null) doneButtonRef.current?.focus();
-  }, [pendingAdded]);
-  const dismissNotice = (): void => {
-    if (pendingAdded === null) return;
-    onAdded(pendingAdded);
-    onClose();
-  };
+  // Every way out of the notice (Done, the close button, Escape, the backdrop) hands the repository
+  // over first and then closes.
   const leave = addedNotice ? dismissNotice : onClose;
 
   const chooserUnavailable = busy || chooser.picking || !chooser.supported;

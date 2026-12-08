@@ -67,29 +67,39 @@ function probeDestination(ports: PublishPorts, destination: string): Promise<Des
   );
 }
 
-export async function publishStagedClone(
+export function publishStagedClone(
   staging: string,
   destination: string,
   ports: PublishPorts = DEFAULT_PORTS,
 ): Promise<PublishResult> {
-  for (let attempts = 1; ; attempts += 1) {
-    // A refused move is carried, unchanged, in the result: `publishClone` records it with the
-    // clone's correlation id and keeps the staged clone.
-    const moved = await ports.rename(staging, destination).then(
-      () => ({ ok: true as const }),
-      (error: unknown) => ({ ok: false as const, error }),
-    );
-    if (moved.ok) return { kind: "published", attempts };
-    const there = await probeDestination(ports, destination);
-    if (there.kind === "present") return { kind: "destination-taken", attempts };
-    if (there.kind === "unreadable")
-      return { kind: "failed", reason: "other", attempts, error: there.error };
-    const code = errorCode(moved.error);
-    const retryable = code !== undefined && RETRYABLE_CODES.has(code);
-    if (!retryable || attempts >= PUBLISH_MAX_ATTEMPTS)
-      return { kind: "failed", reason: retryable ? "busy" : "other", attempts, error: moved.error };
-    await ports.sleep(PUBLISH_BASE_DELAY_MS * 2 ** (attempts - 1));
-  }
+  return publishAttempt(staging, destination, ports, 1);
+}
+
+// One move. A transient refusal waits with a growing backoff and tries again as a tail call, so the
+// attempts stay strictly one after another.
+async function publishAttempt(
+  staging: string,
+  destination: string,
+  ports: PublishPorts,
+  attempts: number,
+): Promise<PublishResult> {
+  // A refused move is carried, unchanged, in the result: `publishClone` records it with the clone's
+  // correlation id and keeps the staged clone.
+  const moved = await ports.rename(staging, destination).then(
+    () => ({ ok: true as const }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  if (moved.ok) return { kind: "published", attempts };
+  const there = await probeDestination(ports, destination);
+  if (there.kind === "present") return { kind: "destination-taken", attempts };
+  if (there.kind === "unreadable")
+    return { kind: "failed", reason: "other", attempts, error: there.error };
+  const code = errorCode(moved.error);
+  const retryable = code !== undefined && RETRYABLE_CODES.has(code);
+  if (!retryable || attempts >= PUBLISH_MAX_ATTEMPTS)
+    return { kind: "failed", reason: retryable ? "busy" : "other", attempts, error: moved.error };
+  await ports.sleep(PUBLISH_BASE_DELAY_MS * 2 ** (attempts - 1));
+  return publishAttempt(staging, destination, ports, attempts + 1);
 }
 
 /**

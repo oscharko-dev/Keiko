@@ -258,7 +258,9 @@ export function checkFailuresResult(
     index,
     item: rowItem(row, budget, failures),
   }));
-  const entries = built.sort((left, right) => left.index - right.index).map(({ item }) => item);
+  // Back into the order GitHub listed the rows; the array is this function's own.
+  built.sort((left, right) => left.index - right.index);
+  const entries = built.map(({ item }) => item);
   const leftOut = dropped > 0 || budget.trimmed;
   const countKnown = countIsKnown(failures);
   const summary = summaryItem(failures, countKnown, leftOut);
