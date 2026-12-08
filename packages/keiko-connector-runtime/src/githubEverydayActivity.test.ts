@@ -48,6 +48,8 @@ const PROOFS = {
     expectActivityLogProof("github.reopen-thread.body-free", line),
   "github.request-reviewers": (line: string) =>
     expectActivityLogProof("github.request-reviewers.body-free", line),
+  "github.rerun-failed-jobs": (line: string) =>
+    expectActivityLogProof("github.rerun-failed-jobs.body-free", line),
   "github.resolve-thread": (line: string) =>
     expectActivityLogProof("github.resolve-thread.body-free", line),
   "github.search-code": (line: string) =>

@@ -2849,6 +2849,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.field.releaseId": "Release ID",
   "githubChange.create-release": "Create draft release",
   "githubChange.publish-release": "Publish release (public)",
+  "githubChange.rerun-failed-jobs": "Re-run failed jobs",
+  "githubChange.rerunPermission":
+    "GitHub refused the re-run. The connection token needs the Actions permission set to Read and write.",
   "githubResults.releases": "GitHub releases",
   "githubResults.release": "GitHub release",
   "githubResults.checkFailures": "Failed checks",
@@ -2939,6 +2942,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.checksIncomplete": "Incomplete: more checks may have failed",
   "githubResults.checkDetailsIncomplete": "Details are incomplete",
   "githubResults.commitShort": "Commit {value}",
+  "githubResults.notSupported": "Not supported",
+  "githubResults.notSupportedDeferred":
+    "Keiko does not support this GitHub operation yet. It is planned for a later release.",
+  "githubResults.notSupportedNotPlanned": "Keiko does not plan to support this GitHub operation.",
+  "githubResults.notSupportedUnavailable":
+    "This GitHub operation is not available on this GitHub deployment.",
+  "githubResults.changeInside": "In this pull request's changes",
+  "githubResults.changeOutside": "Not in this pull request's changes",
+  "githubResults.changeUnknown": "Not known whether this file is in the pull request's changes",
+  "githubResults.statusDetails": "Details at {value}",
   "githubResults.releaseId": "Release ID {value}",
   "githubResults.auditFollows": "Follows {template}",
   "githubResults.auditLacks": "Follows {template} but lacks: {sections}",

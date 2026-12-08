@@ -31,6 +31,7 @@ const VALUES = {
   target: "target",
   prerelease: false,
   releaseId: 4101,
+  runId: 9101,
 };
 
 function declaredArguments(schema, keys) {
@@ -54,6 +55,7 @@ const APPROVED_RELEASE = {
 };
 
 function approvals(tool) {
+  if (tool === "github.rerun-failed-jobs") return [{ rerun: { head, attempt: 1 } }];
   if (tool !== "github.publish-release") return [{}];
   return [false, true].map((tagExists) => ({
     approvedRelease: { ...APPROVED_RELEASE, tagExists },
@@ -92,7 +94,8 @@ function nativeIdentity(wire) {
     .replace(`/pulls/${String(number)}`, "/pulls/{pull_number}")
     .replace("/comments/211/replies", "/comments/{comment_id}/replies")
     .replace(`/git/refs/heads/${branch}`, "/git/refs/{ref}")
-    .replace(`/releases/${String(VALUES.releaseId)}`, "/releases/{release_id}");
+    .replace(`/releases/${String(VALUES.releaseId)}`, "/releases/{release_id}")
+    .replace(`/actions/runs/${String(VALUES.runId)}/`, "/actions/runs/{run_id}/");
   return `${wire.method} /repos/{owner}/{repo}${tail}`;
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   GIT_CI_FAILURE_MAX_INPUT_BYTES,
+  GIT_CI_FAILURE_MAX_PAGES,
   isGitCiFailureContextResult,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
@@ -79,6 +80,7 @@ function reader(routes: Routes): {
 }
 const BASE_ROUTES: Routes = {
   "/pulls/7": ok(PULL),
+  "/pulls/7/files": ok([{ filename: "src/a.ts" }]),
   [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [FAILED, PASSED] }),
   "/check-runs/301/annotations": ok([ANNOTATION]),
   "/actions/jobs/301": ok(JOB),
@@ -104,12 +106,13 @@ const DOCUMENTED_ROUTES = [
   "GET /repos/{owner}/{repo}/commits/{ref}/check-runs",
   "GET /repos/{owner}/{repo}/commits/{ref}/status",
   "GET /repos/{owner}/{repo}/pulls/{pull_number}",
+  "GET /repos/{owner}/{repo}/pulls/{pull_number}/files",
 ];
 
 function documentedRoute(path: string): string {
   return path
     .replace(/^\/repositories\/\d+/u, "GET /repos/{owner}/{repo}")
-    .replace(/\/pulls\/\d+$/u, "/pulls/{pull_number}")
+    .replace(/\/pulls\/\d+(\/files)?$/u, "/pulls/{pull_number}$1")
     .replace(/\/commits\/[0-9a-f]{40}\//u, "/commits/{ref}/")
     .replace(/\/check-runs\/\d+\//u, "/check-runs/{check_run_id}/")
     .replace(/\/actions\/jobs\/\d+$/u, "/actions/jobs/{job_id}");
@@ -141,34 +144,65 @@ describe("check failure analysis", () => {
     expect(result.context.completeness.complete).toBe(true);
   });
 
-  it("stops after three pages of check runs and marks the context incomplete", async () => {
+  it("reads check-run pages up to its share of the call budget, then marks the context incomplete", async () => {
     const { read, paths } = reader({
       ...BASE_ROUTES,
-      [`/commits/${HEAD}/check-runs`]: paged(
-        [{ check_runs: [FAILED] }, { check_runs: [PASSED] }, { check_runs: [PASSED] }],
-        true,
-      ),
+      [`/commits/${HEAD}/check-runs`]: () => ok({ check_runs: [PASSED] }, true),
     });
     const result = await readGitHubCheckFailures(read, repository, 7);
     if ("reason" in result) throw new Error(result.reason);
-    expect(pagesRead(paths, `/commits/${HEAD}/check-runs`)).toBe(3);
-    expect(result.failedCheckCount).toBe(1);
+    // Half of the content calls, more than the fixed three the list used to stop at.
+    expect(pagesRead(paths, `/commits/${HEAD}/check-runs`)).toBe(
+      Math.floor((GIT_CI_FAILURE_MAX_PAGES - 1) / 2),
+    );
+    expect(result.checkCountKnown).toBe(false);
     expect(result.context.completeness.complete).toBe(false);
   });
 
-  it("reads annotations across two pages, then marks the context incomplete", async () => {
-    const second = { ...ANNOTATION, message: "Second error" };
+  it("splits what is left of the call budget between annotations, then marks the context incomplete", async () => {
     const { read, paths } = reader({
       ...BASE_ROUTES,
-      "/check-runs/301/annotations": paged([[ANNOTATION], [second]], true),
+      "/check-runs/301/annotations": () => ok([ANNOTATION], true),
     });
     const result = await readGitHubCheckFailures(read, repository, 7);
     if ("reason" in result) throw new Error(result.reason);
-    expect(pagesRead(paths, "/check-runs/301/annotations")).toBe(2);
+    const pages = pagesRead(paths, "/check-runs/301/annotations");
+    // One failed run with a job: every remaining content call but the job read, never a fixed two.
+    expect(pages).toBeGreaterThan(2);
+    expect(pages + pagesRead(paths, "/actions/jobs/301")).toBeLessThanOrEqual(
+      GIT_CI_FAILURE_MAX_PAGES - 1,
+    );
+    expect(result.context.completeness.complete).toBe(false);
+  });
+
+  it("leaves other failed runs their share of the calls when one has endless annotations", async () => {
+    const second = { ...FAILED, id: 305, output: { ...FAILED.output, annotations_count: 1 } };
+    const { read, paths } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [FAILED, second] }),
+      "/check-runs/301/annotations": () => ok([ANNOTATION], true),
+      "/check-runs/305/annotations": ok([{ ...ANNOTATION, message: "Second run" }]),
+      "/actions/jobs/305": ok({ ...JOB, id: 305 }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(pagesRead(paths, "/check-runs/305/annotations")).toBe(1);
+    expect(pagesRead(paths, "/check-runs/301/annotations")).toBeLessThan(
+      GIT_CI_FAILURE_MAX_PAGES - 1,
+    );
+  });
+
+  it("reads annotations across several pages in order", async () => {
+    const second = { ...ANNOTATION, message: "Second error" };
+    const { read } = reader({
+      ...BASE_ROUTES,
+      "/check-runs/301/annotations": paged([[ANNOTATION], [second]]),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
     expect(
       result.context.entries.flatMap((entry) => (entry.kind === "annotation" ? [entry.text] : [])),
     ).toEqual(["Type error", "Second error"]);
-    expect(result.context.completeness.complete).toBe(false);
   });
 
   it("refuses a malformed check-run page that follows a readable one", async () => {
@@ -391,10 +425,8 @@ describe("check list size and commit statuses", () => {
   it("states no check count when the list was not read to its end", async () => {
     const { read } = reader({
       ...BASE_ROUTES,
-      [`/commits/${HEAD}/check-runs`]: paged(
-        [{ check_runs: [FAILED] }, { check_runs: [PASSED] }, { check_runs: [PASSED] }],
-        true,
-      ),
+      [`/commits/${HEAD}/check-runs`]: (request) =>
+        ok({ check_runs: [request.query.get("page") === "1" ? FAILED : PASSED] }, true),
     });
     const result = await readGitHubCheckFailures(read, repository, 7);
     if ("reason" in result) throw new Error(result.reason);
@@ -661,5 +693,108 @@ describe("check failures through the provider", () => {
   it("refuses arguments outside the declared schema", async () => {
     const { tool } = provider({});
     await expect(tool.execute({}, context)).resolves.toMatchObject({ isError: true });
+  });
+});
+
+describe("annotations related to the pull request's changes", () => {
+  const ELSEWHERE = { ...ANNOTATION, path: "docs/other.md", message: "Elsewhere" };
+  const relations = async (routes: Routes): Promise<Record<string, unknown>> => {
+    const { read } = reader(routes);
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const data = checkFailuresResult(result, { maxTextBytes: 8192, maxResultBytes: 65536 }).data;
+    const items = Array.isArray(data.items)
+      ? (data.items as readonly Record<string, unknown>[])
+      : [];
+    return Object.fromEntries(
+      items
+        .filter((item) => item.type === "annotation")
+        .map((item): [string, unknown] => [String(item.path), item.inChange]),
+    );
+  };
+
+  it("marks a file the pull request changes as inside and any other as outside", async () => {
+    await expect(
+      relations({ ...BASE_ROUTES, "/check-runs/301/annotations": ok([ANNOTATION, ELSEWHERE]) }),
+    ).resolves.toEqual({ "src/a.ts": "inside", "docs/other.md": "outside" });
+  });
+
+  it("counts the previous name of a renamed file as part of the change", async () => {
+    await expect(
+      relations({
+        ...BASE_ROUTES,
+        "/pulls/7/files": ok([{ filename: "src/new.ts", previous_filename: "src/a.ts" }]),
+      }),
+    ).resolves.toEqual({ "src/a.ts": "inside" });
+  });
+
+  it("says unknown, never outside, when the file list is not read to its end", async () => {
+    await expect(
+      relations({
+        ...BASE_ROUTES,
+        "/pulls/7/files": () => ok([{ filename: "src/x.ts" }], true),
+        "/check-runs/301/annotations": ok([ANNOTATION]),
+      }),
+    ).resolves.toEqual({ "src/a.ts": "unknown" });
+  });
+
+  it("says unknown when the file list is refused for permissions", async () => {
+    await expect(
+      relations({
+        ...BASE_ROUTES,
+        "/pulls/7/files": { kind: "response", status: 403, headers: new Headers(), body: {} },
+      }),
+    ).resolves.toEqual({ "src/a.ts": "unknown" });
+  });
+
+  it("stops reading the file list at its share of the call budget", async () => {
+    const { read, paths } = reader({ ...BASE_ROUTES, "/pulls/7/files": () => ok([], true) });
+    await readGitHubCheckFailures(read, repository, 7);
+    expect(pagesRead(paths, "/pulls/7/files")).toBe(Math.floor((GIT_CI_FAILURE_MAX_PAGES - 1) / 4));
+  });
+
+  it("refuses a malformed file list", async () => {
+    const { read } = reader({ ...BASE_ROUTES, "/pulls/7/files": ok("x") });
+    await expect(readGitHubCheckFailures(read, repository, 7)).resolves.toEqual({
+      reason: "github-response-unavailable",
+    });
+  });
+});
+
+describe("where a commit status says its details are", () => {
+  const status = (target_url: unknown): Routes => ({
+    ...BASE_ROUTES,
+    [`/commits/${HEAD}/status`]: ok({
+      state: "failure",
+      statuses: [{ state: "failure", context: "ci/legacy", description: "red", target_url }],
+    }),
+  });
+  const details = async (routes: Routes): Promise<unknown> => {
+    const { read } = reader(routes);
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    return result.failedStatuses[0]?.details;
+  };
+
+  it("keeps host and path only, as plain text without scheme, query, fragment or credentials", async () => {
+    await expect(
+      details(status("https://user:secret@ci.example.test:8443/build/42?token=abc#frag")),
+    ).resolves.toBe("ci.example.test/build/42");
+  });
+
+  it.each([["javascript:alert(1)"], ["not a url"], [42], [null], ["x://"], ["a".repeat(3000)]])(
+    "shows nothing for %j",
+    async (value) => {
+      await expect(details(status(value))).resolves.toBeUndefined();
+    },
+  );
+
+  it("shows the place in the Chat result, as untrusted text", async () => {
+    const { read } = reader(status("https://ci.example.test/build/42?x=1"));
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const { data } = checkFailuresResult(result, { maxTextBytes: 8192, maxResultBytes: 65536 });
+    expect(JSON.stringify(data)).toContain('"details":"ci.example.test/build/42"');
+    expect(JSON.stringify(data)).not.toContain("x=1");
   });
 });

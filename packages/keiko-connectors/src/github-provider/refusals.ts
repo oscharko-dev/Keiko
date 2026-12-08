@@ -9,6 +9,7 @@ type LocalRefusal =
   | "connector-scope-missing"
   | "github-diff-unavailable"
   | "github-response-unavailable"
+  | "operation-not-supported"
   | "pull-request-changed"
   | "repository-outside-scope"
   | "search-window-limit"
@@ -17,6 +18,14 @@ type LocalRefusal =
 
 type SupportedReadRefusal =
   GitHubConnectionFailureReason | GitHubRepositoryPageRefusal | LocalRefusal;
+
+/**
+ * What a model is told when it asks for a GitHub operation Keiko knows from the official inventory
+ * but does not run yet. The grade and the reason travel with it, so the answer neither claims the
+ * operation is absent from GitHub nor invents a way to do it.
+ */
+export const GITHUB_NOT_SUPPORTED_RULE =
+  "Keiko does not support this GitHub operation yet. Tell the person so and give the grade and the reason. Do not say GitHub lacks it and do not try another operation in its place.";
 
 // Runtime catalog and Activity Log share one closed vocabulary. The rules below verify that
 // the list also covers every native and local refusal accepted by the read provider.
@@ -32,6 +41,7 @@ export const GITHUB_READ_REFUSAL_REASONS = [
   "invalid-or-expired-token",
   "missing-permission",
   "not-github-api",
+  "operation-not-supported",
   "pull-request-changed",
   "primary-rate-limit",
   "redirect-refused",
@@ -67,6 +77,7 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "missing-permission":
     "Ask the person to grant the required read permission and verify the connection.",
   "not-github-api": "Use a verified GitHub API connection.",
+  "operation-not-supported": GITHUB_NOT_SUPPORTED_RULE,
   "pull-request-changed":
     "The pull request changed after the first page was read. Tell the person so and read the list again from its first page.",
   "primary-rate-limit":
@@ -107,6 +118,16 @@ export const GITHUB_READ_REFUSAL_SCHEMA = {
 export function isGitHubReadRefusal(reason: unknown): reason is GitHubReadRefusal {
   return typeof reason === "string" && Object.hasOwn(GITHUB_READ_REFUSAL_RULES, reason);
 }
+
+/** The closed grades a not-supported answer can carry. */
+export const GITHUB_NOT_SUPPORTED_GRADES = ["deferred", "unavailable", "not-planned"] as const;
+
+/** The facts a not-supported answer adds to the refusal: the route, its grade and the ledger's reason. */
+export const GITHUB_NOT_SUPPORTED_FIELDS = {
+  route: { type: "string", maxLength: 200 },
+  grade: { type: "string", enum: GITHUB_NOT_SUPPORTED_GRADES },
+  why: { type: "string", maxLength: 400 },
+} as const;
 
 export function githubReadRefusal(
   reason: GitHubReadRefusal,

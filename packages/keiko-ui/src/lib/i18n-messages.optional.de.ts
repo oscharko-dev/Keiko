@@ -3022,6 +3022,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.field.releaseId": "Release-ID",
   "githubChange.create-release": "Release-Entwurf erstellen",
   "githubChange.publish-release": "Release veröffentlichen (öffentlich)",
+  "githubChange.rerun-failed-jobs": "Fehlgeschlagene Jobs erneut ausführen",
+  "githubChange.rerunPermission":
+    "GitHub hat das erneute Ausführen abgelehnt. Das Token der Verbindung braucht die Berechtigung „Actions“ mit Lesen und Schreiben.",
   "githubResults.releases": "GitHub-Releases",
   "githubResults.release": "GitHub-Release",
   "githubResults.checkFailures": "Fehlgeschlagene Checks",
@@ -3110,6 +3113,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.noFailedChecks": "Keine fehlgeschlagenen Checks",
   "githubResults.checksIncomplete": "Unvollständig: Weitere Checks könnten fehlgeschlagen sein",
   "githubResults.checkDetailsIncomplete": "Details sind unvollständig",
+  "githubResults.notSupported": "Nicht unterstützt",
+  "githubResults.notSupportedDeferred":
+    "Keiko unterstützt diese GitHub-Funktion noch nicht. Sie ist für eine spätere Version vorgesehen.",
+  "githubResults.notSupportedNotPlanned":
+    "Keiko plant keine Unterstützung für diese GitHub-Funktion.",
+  "githubResults.notSupportedUnavailable":
+    "Diese GitHub-Funktion ist in dieser GitHub-Umgebung nicht verfügbar.",
+  "githubResults.changeInside": "In den Änderungen dieses Pull Requests",
+  "githubResults.changeOutside": "Nicht in den Änderungen dieses Pull Requests",
+  "githubResults.changeUnknown":
+    "Unbekannt, ob diese Datei zu den Änderungen des Pull Requests gehört",
+  "githubResults.statusDetails": "Details unter {value}",
   "githubResults.commitShort": "Commit {value}",
   "githubResults.releaseId": "Release-ID {value}",
   "githubResults.auditFollows": "Folgt {template}",

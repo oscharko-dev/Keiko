@@ -11,6 +11,7 @@ import {
 } from "./everydayWire.js";
 import { gitHubTagCommit } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
+import { gitHubRerunAdvanced } from "./rerunFailedJobs.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -260,6 +261,13 @@ async function releaseMatches(target: ReadbackTarget): Promise<boolean> {
 /** Mutations whose target is a release or a ref, not an issue or pull request number. */
 function unnumberedMutation(target: ReadbackTarget): Promise<boolean> | undefined {
   const { tool } = target.request;
+  if (tool === "github.rerun-failed-jobs")
+    return gitHubRerunAdvanced(
+      target.read,
+      target.repository.id,
+      target.request.args,
+      target.request.rerun,
+    );
   if (tool === "github.create-release" || tool === "github.publish-release")
     return releaseMatches(target);
   return tool === "github.create-branch" || tool === "github.delete-branch"

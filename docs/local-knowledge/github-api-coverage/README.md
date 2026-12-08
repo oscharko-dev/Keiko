@@ -56,22 +56,30 @@ adds or removes a REST route, or alters a write's shape, first stops that comman
 `--write` and update the pinned manifest digest as described above, then run `--write-ledger`.
 
 Routes a registered tool reads beyond its primary one (the head's check runs and combined commit
-status, the check-run annotations and the Actions job that `github.check-failures` reads) are listed
+status, the pull request's changed files, the check-run annotations and the Actions job that
+`github.check-failures` reads) are listed
 as secondary reads in
 `openapi-inventory.mjs` and graded `executable` with that tool's name; they are accounting input,
 not manifest request records. `checkFailures.test.ts` pins that list to the routes a full analysis
 reads.
 
+The ledger is also embedded in `packages/keiko-connectors/src/github-provider/accountingLedger.generated.ts`
+(written by `--write-ledger`, compared byte for byte by the check). `github_describe`, `github_read` and
+`github_write` use it to answer an operation they do not run with the closed refusal
+`operation-not-supported`, carrying the route, its grade and the ledger's reason, instead of
+`unknown-operation`. Workflow logs are graded `deferred` by the `workflow-logs` path rule: GitHub
+redirects them to another host, which waits for an owner decision on that egress.
+
 <!-- accounting:begin -->
 
 | Deployment     | executable | deferred | unavailable | not-planned | total |
 | -------------- | ---------: | -------: | ----------: | ----------: | ----: |
-| api.github.com |         42 |      939 |         440 |         288 |  1709 |
-| ghec           |         42 |     1049 |         143 |         475 |  1709 |
-| ghes-3.20      |         42 |      600 |         647 |         420 |  1709 |
-| ghes-3.21      |         42 |      605 |         638 |         424 |  1709 |
-| ghes-3.22      |         42 |      605 |         634 |         428 |  1709 |
-| ghes-3.23      |         42 |      619 |         604 |         444 |  1709 |
+| api.github.com |         43 |      938 |         440 |         288 |  1709 |
+| ghec           |         43 |     1048 |         143 |         475 |  1709 |
+| ghes-3.20      |         43 |      599 |         647 |         420 |  1709 |
+| ghes-3.21      |         43 |      604 |         638 |         424 |  1709 |
+| ghes-3.22      |         43 |      604 |         634 |         428 |  1709 |
+| ghes-3.23      |         43 |      618 |         604 |         444 |  1709 |
 
 <!-- accounting:end -->
 

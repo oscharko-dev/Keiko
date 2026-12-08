@@ -1,4 +1,7 @@
-import type { GitHubEverydayWriteOperation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubDeployment,
+  GitHubEverydayWriteOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
@@ -18,6 +21,8 @@ import {
   githubWriteOperations,
   type GitHubWriteOperation,
 } from "./registry.js";
+import { unsupportedGitHubOperation } from "./accountingAnswer.js";
+import { GITHUB_NOT_SUPPORTED_RULE } from "./refusals.js";
 import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
 
 export interface GitHubEverydayWriteInput {
@@ -44,6 +49,30 @@ export const GITHUB_WRITE = gitHubWriteDeclaration(
 
 function refused(operation: string, reason: string): ManagedMcpToolResult {
   return { isError: true, data: { outcome: "refused", operation, reason } };
+}
+
+/** An unlisted write: the ledger's "not supported yet" when it knows the route, else unknown. */
+function unlistedWrite(
+  wire: CatalogJsonObject,
+  deployment: GitHubDeployment | undefined,
+): ManagedMcpToolResult {
+  const known =
+    typeof wire.operation === "string"
+      ? unsupportedGitHubOperation(wire.operation, deployment ?? "github-com")
+      : undefined;
+  if (known === undefined) return refused(GITHUB_WRITE.name, "unknown-operation");
+  return {
+    isError: true,
+    data: {
+      outcome: "refused",
+      operation: GITHUB_WRITE.name,
+      reason: "operation-not-supported",
+      rule: GITHUB_NOT_SUPPORTED_RULE,
+      route: known.route,
+      grade: known.grade,
+      why: known.why,
+    },
+  };
 }
 
 function prepare<Context extends ManagedMcpInvocationContext>(
@@ -114,7 +143,7 @@ export function createGitHubWriteDispatcher<Context extends ManagedMcpInvocation
           ? resolveNamedOperation(githubWriteOperations, wire.operation)
           : undefined;
       if (entry === undefined)
-        return Promise.resolve(refused(GITHUB_WRITE.name, "unknown-operation"));
+        return Promise.resolve(unlistedWrite(wire, options.binding(context)?.endpoints.deployment));
       return observeWrite(options, entry, wire, context);
     },
   };
