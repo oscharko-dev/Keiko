@@ -1,5 +1,5 @@
 import type { GitHubReviewInlineComment } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { gitHubPublicationPages } from "./reviewFactsReads.js";
+import { gitHubPublicationPages, type FactRow } from "./reviewFactsReads.js";
 import type { GitHubReviewPull, GitHubReviewRead } from "./reviewPull.js";
 import type { GitHubReviewSubmitFailure } from "./reviewPublication.js";
 
@@ -78,6 +78,21 @@ function anchorInPatch(comment: GitHubReviewInlineComment, patch: string): boole
   });
 }
 
+/** Settles the comments whose file is on this page; a failure ends the validation. */
+function checkPageAnchors(
+  files: readonly FactRow[],
+  remaining: Set<GitHubReviewInlineComment>,
+): GitHubReviewSubmitFailure | undefined {
+  for (const comment of remaining) {
+    const file = files.find(({ filename }) => filename === comment.path);
+    if (file === undefined) continue;
+    if (typeof file.patch !== "string") return "inline-file-without-diff";
+    if (!anchorInPatch(comment, file.patch)) return "inline-anchor-invalid";
+    remaining.delete(comment);
+  }
+  return undefined;
+}
+
 export async function validateGitHubReviewAnchors(
   read: GitHubReviewRead,
   comments: readonly GitHubReviewInlineComment[],
@@ -87,13 +102,8 @@ export async function validateGitHubReviewAnchors(
   const remaining = new Set(comments);
   for await (const files of gitHubPublicationPages(read, pull, "github.pull-request-files")) {
     if ("reason" in files) return files.reason;
-    for (const comment of remaining) {
-      const file = files.find(({ filename }) => filename === comment.path);
-      if (file === undefined) continue;
-      if (typeof file.patch !== "string") return "inline-file-without-diff";
-      if (!anchorInPatch(comment, file.patch)) return "inline-anchor-invalid";
-      remaining.delete(comment);
-    }
+    const failure = checkPageAnchors(files, remaining);
+    if (failure !== undefined) return failure;
     if (remaining.size === 0) return undefined;
   }
   return "inline-anchor-invalid";

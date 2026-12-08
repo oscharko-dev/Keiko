@@ -66,6 +66,11 @@ describe("the ledger's answer for an operation Keiko does not run", () => {
     expect(unsupportedGitHubOperation("x".repeat(500), "github-com")).toBeUndefined();
     expect(unsupportedGitHubOperation("GET /user", "github-com")).toBeUndefined();
     expect(unsupportedGitHubOperation("__proto__", "github-com")).toBeUndefined();
+    expect(unsupportedGitHubOperation("GET ", "github-com")).toBeUndefined();
+    expect(
+      unsupportedGitHubOperation("GET \n/repos/{owner}/{repo}/x\ny", "github-com"),
+    ).toBeUndefined();
+    expect(unsupportedGitHubOperation(`GET ${"/".repeat(50_000)}x`, "github-com")).toBeUndefined();
   });
 
   it("embeds exactly the tracked ledger", () => {

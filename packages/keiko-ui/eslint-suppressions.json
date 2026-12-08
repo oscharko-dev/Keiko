@@ -1039,7 +1039,7 @@
       "count": 2
     },
     "max-lines-per-function": {
-      "count": 2
+      "count": 1
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/WorktreeMutationConfirmDialog.tsx": {

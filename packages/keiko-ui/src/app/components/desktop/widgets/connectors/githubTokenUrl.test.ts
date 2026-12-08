@@ -34,4 +34,11 @@ describe("githubTokenCreationUrl", () => {
   ])("gives no link for %j", (input) => {
     expect(githubTokenCreationUrl(input)).toBeUndefined();
   });
+
+  it("trims a very long run of trailing slashes without backtracking", () => {
+    const url = githubTokenCreationUrl(`https://ghe.example.com/git${"/".repeat(50_000)}x`);
+    expect(url).toBe(
+      "https://ghe.example.com/git" + "/".repeat(50_000) + "x/settings/personal-access-tokens/new",
+    );
+  });
 });

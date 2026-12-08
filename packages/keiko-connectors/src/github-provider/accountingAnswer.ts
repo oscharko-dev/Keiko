@@ -56,11 +56,25 @@ function buildIndex(): Index {
 
 let index: Index | undefined;
 
+const METHOD_HEAD = /^(GET|POST|PUT|PATCH|DELETE|HEAD)\s/iu;
+const LINE_BREAK = /[\n\r\u2028\u2029]/u;
+
+/** Splits `METHOD /path` in linear time; a path of only slashes stays a single slash. */
+function splitMethod(text: string): { method: string; rest: string } | undefined {
+  const head = METHOD_HEAD.exec(text);
+  if (head === null) return undefined;
+  const remainder = text.slice(head[0].length).trimStart();
+  if (remainder === "") return undefined;
+  const path = remainder.replace(/^\/+/u, "");
+  const rest = path === "" ? "/" : path;
+  return LINE_BREAK.test(rest) ? undefined : { method: (head[1] ?? "").toUpperCase(), rest };
+}
+
 /** The index keys a name can stand for: the route with a method, or a path or full path without. */
 function lookupKeys(text: string): readonly string[] {
-  const parsed = /^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+\/*(.+)$/iu.exec(text);
-  const method = parsed?.[1]?.toUpperCase();
-  const rest = parsed?.[2] ?? text.replace(/^\/+/u, "");
+  const parsed = splitMethod(text);
+  const method = parsed?.method;
+  const rest = parsed?.rest ?? text.replace(/^\/+/u, "");
   if (method === undefined) return [rest];
   const short = rest.startsWith(REPOSITORY_PREFIX) ? rest.slice(REPOSITORY_PREFIX.length) : rest;
   return [`${method} /${rest}`, `${method} ${short}`];
@@ -86,10 +100,10 @@ function entryFor(
   const variant = GITHUB_ACCOUNTING_VARIANTS[GITHUB_ACCOUNTING_ROUTES[route] ?? -1];
   if (variant === undefined) return undefined;
   const entries = variant.split(";");
-  const wanted = (id: string): boolean =>
-    deployment === "enterprise-server"
-      ? id.startsWith("ghes-")
-      : id === (deployment === "github-com" ? "api.github.com" : "ghec");
+  const wanted = (id: string): boolean => {
+    if (deployment === "enterprise-server") return id.startsWith("ghes-");
+    return id === (deployment === "github-com" ? "api.github.com" : "ghec");
+  };
   const weight = (entry: readonly [string, string]): number =>
     GRADE_ORDER.indexOf(entry[0] as GitHubAccountingGrade);
   const picked = GITHUB_ACCOUNTING_DEPLOYMENTS.flatMap((id, position) =>

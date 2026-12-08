@@ -67,22 +67,25 @@ async function resolveRepositories(
   app: ApplicationPorts,
 ): Promise<readonly GitHubRepository[]> {
   const correlationId = randomUUID();
-  const resolved: GitHubRepository[] = [];
-  for (const ref of setup.repositories) {
-    if (ref.id !== undefined) {
-      resolved.push({ id: ref.id, owner: ref.owner, name: ref.name });
-      continue;
-    }
-    const found = await lookupGitHubRepository(
-      link,
-      ref.owner,
-      ref.name,
-      AbortSignal.timeout(LOOKUP_DEADLINE_MS),
-      correlationId,
-    ).catch(() => undefined);
+  const found = await Promise.all(
+    setup.repositories.map((ref) =>
+      ref.id === undefined
+        ? lookupGitHubRepository(
+            link,
+            ref.owner,
+            ref.name,
+            AbortSignal.timeout(LOOKUP_DEADLINE_MS),
+            correlationId,
+          ).catch(() => undefined)
+        : Promise.resolve(undefined),
+    ),
+  );
+  return setup.repositories.map((ref, position) => {
+    if (ref.id !== undefined) return { id: ref.id, owner: ref.owner, name: ref.name };
+    const match = found[position];
     if (
-      found?.owner.toLowerCase() !== ref.owner.toLowerCase() ||
-      found.name.toLowerCase() !== ref.name.toLowerCase()
+      match?.owner.toLowerCase() !== ref.owner.toLowerCase() ||
+      match.name.toLowerCase() !== ref.name.toLowerCase()
     ) {
       recordStandalone(app.state.log, "github", correlationId, "target-admission", "refused", {
         targetFailure: "invalid-identity",
@@ -91,9 +94,8 @@ async function resolveRepositories(
         `Could not look up the repository ${ref.owner}/${ref.name}. Check its name and that the token can read it.`,
       );
     }
-    resolved.push(found);
-  }
-  return resolved;
+    return match;
+  });
 }
 
 /** Starts from the parsed configuration: verifies the connection, then resolves repository slugs. */

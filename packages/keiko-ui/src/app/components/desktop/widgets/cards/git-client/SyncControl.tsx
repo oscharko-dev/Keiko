@@ -42,13 +42,23 @@ function englishSyncTranslate(
   return template.replace(/\{(\w+)\}/gu, (_m, name: string) => String(values?.[name] ?? ""));
 }
 
+function blockedView(label: string, description: string): GitSyncView {
+  return { action: "blocked", label, description, disabled: true };
+}
+
+function detachedView(summary: GitRepositorySummary, t: OptionalWidgetTranslate): GitSyncView {
+  const label =
+    summary.headCommit === undefined
+      ? t("gitClientWindow.sync.detached")
+      : t("gitClientWindow.sync.detachedAt", { commit: summary.headCommit.slice(0, 7) });
+  return blockedView(label, t("gitClientWindow.sync.switchBranch"));
+}
+
 function conflictedSyncView(t: OptionalWidgetTranslate): GitSyncView {
-  return {
-    action: "blocked",
-    label: t("gitClientWindow.sync.conflicts"),
-    description: t("gitClientWindow.sync.resolveConflicts"),
-    disabled: true,
-  };
+  return blockedView(
+    t("gitClientWindow.sync.conflicts"),
+    t("gitClientWindow.sync.resolveConflicts"),
+  );
 }
 
 export function deriveSyncView(
@@ -59,95 +69,82 @@ export function deriveSyncView(
 ): GitSyncView {
   if (hasActiveConflicts) return conflictedSyncView(t);
   if (loading && summary === null) {
-    return {
-      action: "blocked",
-      label: t("gitClientWindow.sync.sync"),
-      description: t("gitClientWindow.sync.checking"),
-      disabled: true,
-    };
+    return blockedView(t("gitClientWindow.sync.sync"), t("gitClientWindow.sync.checking"));
   }
   if (summary === null) {
-    return {
-      action: "blocked",
-      label: t("gitClientWindow.sync.sync"),
-      description: t("gitClientWindow.sync.selectRepo"),
-      disabled: true,
-    };
+    return blockedView(t("gitClientWindow.sync.sync"), t("gitClientWindow.sync.selectRepo"));
   }
   if (!summary.available) {
-    return {
-      action: "blocked",
-      label: t("gitClientWindow.sync.unavailable"),
-      description: t("gitClientWindow.sync.openRepo"),
-      disabled: true,
-    };
+    return blockedView(t("gitClientWindow.sync.unavailable"), t("gitClientWindow.sync.openRepo"));
   }
-  if (summary.detached) {
-    return {
-      action: "blocked",
-      label:
-        summary.headCommit === undefined
-          ? t("gitClientWindow.sync.detached")
-          : t("gitClientWindow.sync.detachedAt", { commit: summary.headCommit.slice(0, 7) }),
-      description: t("gitClientWindow.sync.switchBranch"),
-      disabled: true,
-    };
-  }
+  if (summary.detached) return detachedView(summary, t);
   if (summary.conflictedCount > 0) {
     return conflictedSyncView(t);
   }
   const branch = summary.branch ?? "";
   if (branch.length === 0) {
-    return {
-      action: "blocked",
-      label: t("gitClientWindow.sync.noBranch"),
-      description: t("gitClientWindow.sync.createBranch"),
-      disabled: true,
-    };
+    return blockedView(t("gitClientWindow.sync.noBranch"), t("gitClientWindow.sync.createBranch"));
   }
   const remote = preferredRemote(summary);
   if (remote === undefined) {
-    return {
-      action: "blocked",
-      label: t("gitClientWindow.sync.noRemote"),
-      description: t("gitClientWindow.sync.addRemote"),
-      disabled: true,
-    };
+    return blockedView(t("gitClientWindow.sync.noRemote"), t("gitClientWindow.sync.addRemote"));
   }
-  if (summary.upstream === undefined) {
-    return {
-      action: "publish-upstream",
-      label: t("gitClientWindow.sync.publish"),
-      description: t("gitClientWindow.sync.publishDesc", { branch, remote: remote.name }),
-      disabled: false,
-      remoteAlias: remote.name,
-      remoteBranchName: branch,
-      sourceBranchName: branch,
-      setUpstreamTracking: true,
-    };
-  }
-  const remoteAlias = summary.upstream.remote ?? remote.name;
-  const remoteBranchName = summary.upstream.branch ?? branch;
-  if (summary.ahead > 0 && summary.behind > 0) {
-    return {
-      action: "fetch",
-      label: t("gitClientWindow.sync.fetch"),
-      diverged: true,
-      description: t("gitClientWindow.sync.divergedDesc", {
-        ahead: summary.ahead.toString(),
-        behind: summary.behind.toString(),
-      }),
-      disabled: false,
-      remoteAlias,
-    };
-  }
+  if (summary.upstream === undefined) return publishView(branch, remote, t);
+  return trackedSyncView(summary, summary.upstream, branch, remote, t);
+}
+
+function publishView(
+  branch: string,
+  remote: GitRepositorySummaryRemote,
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  return {
+    action: "publish-upstream",
+    label: t("gitClientWindow.sync.publish"),
+    description: t("gitClientWindow.sync.publishDesc", { branch, remote: remote.name }),
+    disabled: false,
+    remoteAlias: remote.name,
+    remoteBranchName: branch,
+    sourceBranchName: branch,
+    setUpstreamTracking: true,
+  };
+}
+
+function divergedView(
+  summary: GitRepositorySummary,
+  remoteAlias: string,
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  return {
+    action: "fetch",
+    label: t("gitClientWindow.sync.fetch"),
+    diverged: true,
+    description: t("gitClientWindow.sync.divergedDesc", {
+      ahead: summary.ahead.toString(),
+      behind: summary.behind.toString(),
+    }),
+    disabled: false,
+    remoteAlias,
+  };
+}
+
+function trackedSyncView(
+  summary: GitRepositorySummary,
+  upstream: NonNullable<GitRepositorySummary["upstream"]>,
+  branch: string,
+  remote: GitRepositorySummaryRemote,
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  const remoteAlias = upstream.remote ?? remote.name;
+  const remoteBranchName = upstream.branch ?? branch;
+  if (summary.ahead > 0 && summary.behind > 0) return divergedView(summary, remoteAlias, t);
   if (summary.behind > 0) {
     return {
       action: "pull",
       label: t("gitClientWindow.sync.pull"),
       description: t("gitClientWindow.sync.behindDesc", {
         behind: summary.behind.toString(),
-        ref: summary.upstream.ref,
+        ref: upstream.ref,
       }),
       disabled: false,
       remoteAlias,
@@ -159,7 +156,7 @@ export function deriveSyncView(
       label: t("gitClientWindow.sync.push"),
       description: t("gitClientWindow.sync.aheadDesc", {
         ahead: summary.ahead.toString(),
-        ref: summary.upstream.ref,
+        ref: upstream.ref,
       }),
       disabled: false,
       remoteAlias,
@@ -171,7 +168,7 @@ export function deriveSyncView(
   return {
     action: "fetch",
     label: t("gitClientWindow.sync.fetch"),
-    description: t("gitClientWindow.sync.upToDateDesc", { ref: summary.upstream.ref }),
+    description: t("gitClientWindow.sync.upToDateDesc", { ref: upstream.ref }),
     disabled: false,
     remoteAlias,
   };

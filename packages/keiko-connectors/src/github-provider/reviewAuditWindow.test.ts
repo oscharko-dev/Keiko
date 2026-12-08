@@ -372,7 +372,7 @@ describe("windowed review audit", () => {
       truncated: false,
     });
     expect(second.data.nextCursor).toBeUndefined();
-    expect((second.data.pulls as unknown[]).length).toBe(12);
+    expect(second.data.pulls as unknown[]).toHaveLength(12);
   });
 
   it("ends a call on the read budget, reports the rest as left out and skips no pull request", async () => {

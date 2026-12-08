@@ -66,12 +66,14 @@ function confirmationText(review: GitHubReviewConfirmation): string {
     "Exact text to publish",
     review.body,
   ];
-  for (const comment of review.comments)
+  for (const comment of review.comments) {
+    const span = comment.startLine === undefined ? "line" : `lines ${String(comment.startLine)} to`;
     body.push(
       "",
-      `${comment.path} · ${comment.side} ${comment.startLine === undefined ? "line" : `lines ${String(comment.startLine)} to`} ${String(comment.line)}`,
+      `${comment.path} · ${comment.side} ${span} ${String(comment.line)}`,
       comment.body,
     );
+  }
   return body.join("\n");
 }
 

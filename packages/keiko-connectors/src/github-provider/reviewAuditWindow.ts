@@ -12,9 +12,8 @@ const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/u;
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/u;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/u;
 /** The accepted shape of `since` and `until`: a day, or an instant with its offset. */
-export const GITHUB_AUDIT_DATE_PATTERN =
-  "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2}))?$";
-export const GITHUB_AUDIT_LOGIN_PATTERN = "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?$";
+export const GITHUB_AUDIT_DATE_PATTERN = String.raw`^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$`;
+export const GITHUB_AUDIT_LOGIN_PATTERN = String.raw`^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$`;
 
 export interface GitHubAuditWindow {
   /** Milliseconds since the epoch, inclusive. */
@@ -216,9 +215,9 @@ export function mergedDecision(
     .filter((review) => review.commit === head);
   if (onHead.some((review) => review.login === undefined)) return "unverified";
   const logins = new Set(onHead.flatMap(({ login }) => (login === undefined ? [] : [login])));
-  const states = [...logins].map((login) => standing(onHead, login));
-  if (states.includes("CHANGES_REQUESTED")) return "changes-requested";
-  return states.includes("APPROVED") ? "approved" : "no-approval";
+  const states = new Set([...logins].map((login) => standing(onHead, login)));
+  if (states.has("CHANGES_REQUESTED")) return "changes-requested";
+  return states.has("APPROVED") ? "approved" : "no-approval";
 }
 
 export interface GitHubAuditReviewerCount {

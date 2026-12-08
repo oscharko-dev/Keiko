@@ -493,7 +493,8 @@ function sinceText(since: GitHubReviewSince, copy: Copy): string {
   const commit = since.commit.slice(0, 7);
   const { delta } = since;
   if (delta === undefined) return `${copy.sinceUnavailable} ${commit}.`;
-  const files = `${delta.filesAtLeast ? `${copy.atLeast.toLowerCase()} ` : ""}${String(delta.files)}`;
+  const prefix = delta.filesAtLeast ? `${copy.atLeast.toLowerCase()} ` : "";
+  const files = `${prefix}${String(delta.files)}`;
   const label = delta.rewritten ? copy.sinceRewritten : copy.since;
   return `${label} ${commit}: ${copy.sinceCommits} ${String(delta.commits)}, ${copy.sinceFiles} ${files}.`;
 }

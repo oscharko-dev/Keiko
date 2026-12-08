@@ -1,9 +1,7 @@
-import type {
-  ChatGitChangeKind,
-  ChatGitWriteApprovalPreview,
-  ChatGitWriteOperation,
-} from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import {
+  type ChatGitChangeKind,
+  type ChatGitWriteApprovalPreview,
+  type ChatGitWriteOperation,
   CHAT_GIT_DESTINATION_MAX_CHARS,
   isChatGitBranchName,
   isChatGitPullRequestNumber,

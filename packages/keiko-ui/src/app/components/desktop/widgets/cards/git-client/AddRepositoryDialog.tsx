@@ -357,6 +357,9 @@ function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTransl
   return label;
 }
 
+// The progress line is an <output> (it owns role="status"); a <p> was a block, an <output> is not.
+const CLONE_PROGRESS_STYLE: CSSProperties = { ...SUBTLE_TEXT_STYLE, display: "block" };
+
 export function AddRepositoryDialog({
   client,
   onAdded,
@@ -656,9 +659,7 @@ export function AddRepositoryDialog({
           )}
 
           {busy && mode === "clone" ? (
-            <p role="status" style={SUBTLE_TEXT_STYLE}>
-              {cloneProgressText(progress, t)}
-            </p>
+            <output style={CLONE_PROGRESS_STYLE}>{cloneProgressText(progress, t)}</output>
           ) : null}
 
           {error !== null ? (

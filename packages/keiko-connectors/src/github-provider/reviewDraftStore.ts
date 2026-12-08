@@ -52,7 +52,8 @@ export function createGitHubReviewDrafts(
       const staged = drafts.append(owner, undefined, fingerprint, [{ review, ref: "review" }]);
       const stored = staged.ok ? extract(staged.draft) : undefined;
       if (stored === undefined) return undefined;
-      const replaced = earlier.filter(({ id }) => drafts.discard(id, owner)).at(-1);
+      let replaced: (typeof earlier)[number] | undefined;
+      for (const draft of earlier) if (drafts.discard(draft.id, owner)) replaced = draft;
       return replaced === undefined ? stored : { ...stored, replacedDraftId: replaced.id };
     },
     discard: (id): boolean => {
