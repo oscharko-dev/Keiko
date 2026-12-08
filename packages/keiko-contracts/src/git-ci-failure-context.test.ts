@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  GIT_CI_FAILURE_LOG_EXCERPT_BYTES,
   GIT_CI_FAILURE_MAX_BYTES,
   GIT_CI_FAILURE_MAX_ENTRIES,
   appendGitCiAnnotation,
   appendGitCiCheckSummary,
   appendGitCiJob,
+  appendGitCiLog,
+  gitCiTailText,
   boundGitCiFailureContext,
   createGitCiFailureCollection,
   isGitCiFailureContextResult,
@@ -107,6 +110,87 @@ describe("shared CI failure context assembly", () => {
     expect(() => {
       appendGitCiJob({ ...job, steps: [job.steps[0], job.steps[0]] }, source, policy, collection);
     }).toThrow(TypeError);
+  });
+
+  it("keeps a failed job's log excerpt cleaned and redacted, and its end when it is too long", () => {
+    const collection = createGitCiFailureCollection();
+    const run = { kind: "workflow-run", id: 4 } as const;
+    appendGitCiLog(
+      "\u001b[31mnpm ERR! SECRET\u0007\nexit 1",
+      { id: 9, name: "build" },
+      run,
+      policy,
+      collection,
+    );
+    expect(collection.entries).toEqual([
+      {
+        kind: "log",
+        sourceKind: "workflow-run",
+        sourceId: 4,
+        jobId: 9,
+        title: "build",
+        text: "npm ERR! [redacted]\nexit 1",
+      },
+    ]);
+    expect(collection.truncated).toBe(false);
+    const long = `${"ä".repeat(GIT_CI_FAILURE_LOG_EXCERPT_BYTES)}\nError: the last line`;
+    appendGitCiLog(long, { id: 9, name: "build" }, run, policy, collection);
+    const kept = collection.entries[1]?.text ?? "";
+    expect(new TextEncoder().encode(kept).byteLength).toBeLessThanOrEqual(
+      GIT_CI_FAILURE_LOG_EXCERPT_BYTES,
+    );
+    expect(kept.startsWith("…")).toBe(true);
+    expect(kept.endsWith("Error: the last line")).toBe(true);
+    // Keeping an excerpt's end is its design: a cut excerpt leaves the context complete.
+    expect(collection.truncated).toBe(false);
+    const context = boundGitCiFailureContext({ ...identity, sourceCount: 1 }, collection);
+    expect(isGitCiFailureContextResult({ status: "observed", context })).toBe(true);
+  });
+
+  it("keeps the end of a text within its byte bound and whole characters", () => {
+    expect(gitCiTailText("short", 5)).toBe("short");
+    expect(gitCiTailText("abcdef", 5)).toBe("…ef");
+    expect(gitCiTailText("abcdef", 3)).toBe("…");
+    expect(gitCiTailText("abcdef", 2)).toBe("");
+    expect(gitCiTailText("abcdef", 0)).toBe("");
+    // "€" takes three bytes: a bound inside it keeps it out rather than splitting it.
+    expect(gitCiTailText("x€€", 7)).toBe("x€€");
+    expect(gitCiTailText("x€€", 6)).toBe("…€");
+    expect(gitCiTailText("x€€", 5)).toBe("…");
+    expect(gitCiTailText("x😀", 4)).toBe("…");
+  });
+
+  it("refuses a log excerpt without a workflow run and job, and a log entry shaped like an annotation", () => {
+    const collection = createGitCiFailureCollection();
+    expect(() => {
+      appendGitCiLog("x", { id: 9, name: "build" }, source, policy, collection);
+    }).toThrow(TypeError);
+    expect(() => {
+      appendGitCiLog(
+        "x",
+        { id: 0, name: "build" },
+        { kind: "workflow-run", id: 4 },
+        policy,
+        collection,
+      );
+    }).toThrow(TypeError);
+    const hostile = {
+      kind: "log",
+      sourceKind: "check-run",
+      sourceId: 5,
+      title: "t",
+      text: "x",
+      path: "a.ts",
+      startLine: 1,
+      endLine: 1,
+    };
+    const context = { ...boundGitCiFailureContext(identity, collection), entries: [hostile] };
+    expect(
+      isGitCiFailureContextResult({
+        status: "observed",
+        context: { ...context, completeness: { ...context.completeness, entries: 1 } },
+      }),
+    ).toBe(false);
   });
 
   it("caps entries and marks the context incomplete", () => {

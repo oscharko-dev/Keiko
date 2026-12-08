@@ -6,11 +6,13 @@ import {
   shrinkString,
   unicodeString,
   type Generator,
+  type Random,
 } from "../../../tests/support/property-testing.js";
 import {
   appendGitCiCheckSummary,
   boundGitCiFailureContext,
   createGitCiFailureCollection,
+  gitCiTailText,
   isGitCiFailureContextResult,
   type GitCiFailureCollection,
   type GitCiFailureContextEntry,
@@ -233,4 +235,66 @@ it.each([
 ])("cleans %s down to its literal expected output", (_label, input, expected) => {
   expect(onlyEntry(collect(summaryRow(input, "", ""))).title).toBe(expected);
   expect(onlyEntry(collect(summaryRow("", input, ""))).text).toBe(expected);
+});
+
+const MARK = "…";
+
+// One-, two-, three- and four-byte characters and a line break.
+const TAIL_CHARACTERS = ["a", "Z", "ä", "€", "😀", "\n", " ", "#"] as const;
+
+interface TailCase {
+  readonly text: string;
+  readonly bound: number;
+}
+
+function tailCase(random: Random): TailCase {
+  const text = Array.from({ length: random.integer(0, 60) }, () =>
+    random.pick(TAIL_CHARACTERS),
+  ).join("");
+  const size = bytesOf(text);
+  // Bounds below the mark, around the text's own size, and far below it.
+  const bound = random.pick([
+    random.integer(0, 4),
+    size,
+    Math.max(0, size - random.integer(1, 8)),
+    size + random.integer(0, 8),
+    random.integer(0, Math.max(0, size)),
+  ]);
+  return { text, bound };
+}
+
+it("gitCiTailText keeps a whole-character end of the text within the bound, after the mark when cut", async () => {
+  const name = "a CI log tail stays within its bound and is the text's own end";
+  const settings = propertySettings({ name });
+  const seen = { whole: 0, cut: 0, empty: 0 };
+  await checkProperty<TailCase>({
+    name,
+    generate: tailCase,
+    property: ({ text, bound }) => {
+      const kept = gitCiTailText(text, bound);
+      if (bytesOf(text) <= bound) {
+        seen.whole += 1;
+        expect(kept).toBe(text);
+        return;
+      }
+      expect(bytesOf(kept)).toBeLessThanOrEqual(bound);
+      if (kept === "") {
+        seen.empty += 1;
+        expect(bound).toBeLessThan(bytesOf(MARK));
+        return;
+      }
+      seen.cut += 1;
+      expect(kept.startsWith(MARK)).toBe(true);
+      const end = kept.slice(MARK.length);
+      expect(text.endsWith(end)).toBe(true);
+      // No lone surrogate: the end starts on a character boundary.
+      expect(end).toBe(Array.from(end).join(""));
+      expect(wellFormed(end)).toBe(true);
+      // Maximal: one more character from the text would not have fitted.
+      const before = Array.from(text.slice(0, text.length - end.length)).at(-1);
+      if (before !== undefined) expect(bytesOf(MARK + before + end)).toBeGreaterThan(bound);
+    },
+  });
+  for (const [what, count] of Object.entries(seen))
+    assertFrequencyFloor({ what, count, runs: settings.runs, share: 0.02, validatedRuns: 200 });
 });

@@ -16,7 +16,8 @@ export const GIT_CI_FAILURE_MAX_SOURCES = 4;
 export const GIT_CI_FAILURE_MAX_PAGES = 20;
 
 export interface GitCiFailureContextEntry {
-  readonly kind: "check-summary" | "annotation" | "job" | "step";
+  /** `log` is an excerpt of a failed workflow job's own log, read from GitHub's log storage. */
+  readonly kind: "check-summary" | "annotation" | "job" | "step" | "log";
   readonly sourceKind: "check-run" | "workflow-run";
   readonly sourceId: number;
   readonly jobId?: number;
@@ -99,6 +100,7 @@ function entryShape(value: Record<string, unknown>): boolean {
       return annotationShape(value);
     case "job":
     case "step":
+    case "log":
       return jobShape(value);
     default:
       return false;
@@ -404,6 +406,53 @@ export function appendGitCiJob(
         text: name,
       });
   }
+}
+/** The most an excerpt of one job's log may hold, after cleaning and redaction. */
+export const GIT_CI_FAILURE_LOG_EXCERPT_BYTES = 2_048;
+
+/**
+ * An excerpt of a failed job's log: untrusted provider text, cleaned and redacted over the complete
+ * excerpt like every other entry, then bounded. The caller chooses the lines; this keeps their end,
+ * where a failure is reported, when the cleaned text still exceeds the bound.
+ */
+export function appendGitCiLog(
+  excerpt: string,
+  job: { readonly id: number; readonly name: unknown },
+  source: GitCiFailureSourceRef,
+  policy: GitCiFailureTextPolicy,
+  collection: GitCiFailureCollection,
+): void {
+  if (source.kind !== "workflow-run" || !isGitCiPositive(job.id))
+    throw new TypeError("Malformed CI log identity");
+  const title = cleanText(job.name, policy, collection, 256);
+  const text = cleanText(excerpt, policy, collection, Number.MAX_SAFE_INTEGER);
+  append(collection, {
+    kind: "log",
+    sourceKind: source.kind,
+    sourceId: source.id,
+    jobId: job.id,
+    title,
+    // Keeping the excerpt's end is its design, so a cut excerpt does not make the context partial.
+    text: gitCiTailText(text, GIT_CI_FAILURE_LOG_EXCERPT_BYTES),
+  });
+}
+/**
+ * The end of `text` within `bytes` of UTF-8, after a leading "…" when its start was cut: the part
+ * of a log where a failure is reported. A bound below the mark's own size leaves nothing.
+ */
+export function gitCiTailText(text: string, bytes: number): string {
+  if (utf8Length(text) <= bytes) return text;
+  if (bytes < utf8Length("…")) return "";
+  const characters = Array.from(text);
+  let size = utf8Length("…");
+  let start = characters.length;
+  while (start > 0) {
+    const next = utf8Length(characters[start - 1] ?? "");
+    if (size + next > bytes) break;
+    size += next;
+    start -= 1;
+  }
+  return `…${characters.slice(start).join("")}`;
 }
 export interface GitCiFailureContextFacts {
   readonly repository: string;
