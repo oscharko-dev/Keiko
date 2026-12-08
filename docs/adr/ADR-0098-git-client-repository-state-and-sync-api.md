@@ -258,10 +258,29 @@ branch creation whose switch then fails reports
 `branch-created-switch-failed`, so the model and the person know the branch exists. A write that
 cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a
 stage or unstage whose paths have nothing to change or do not exist (a selection only partly
-stageable is refused whole, with its own reason), a detached or unborn HEAD, an existing branch
-name or an already initialized folder. A commit, stage or unstage is also refused during a merge,
-cherry-pick or revert (`operation-in-progress`) and beside unresolved conflicts
-(`unresolved-conflicts`), because such an index has no single tree a card could bind. A commit
+stageable is refused whole, with its own reason), an unborn HEAD, a commit or push from a detached
+HEAD, an existing branch name or an already initialized folder. A branch may be created from a
+detached HEAD (the way to save work done there) and, with an optional `startPoint`, at a local
+branch, a remote-tracking branch or a commit: the start point is validated against option and
+revision-expression forms and resolved with `rev-parse --verify --end-of-options <name>^{commit}`,
+and the kernel's `base-branch-missing` preflight does not apply to such a start
+(`startPointKind: "revision"`). A commit, stage, unstage or branch write is also refused during a
+merge, rebase, cherry-pick or revert, each with a reason naming the operation
+(`merge-in-progress`, `rebase-in-progress`, `cherry-pick-in-progress`, `revert-in-progress`), and
+beside unresolved conflicts (`unresolved-conflicts`), because such an index has no single tree a
+card could bind. The Git window and the Chat's status and summary reads carry the same facts: the
+`headCommit` a detached HEAD names and the `operationInProgress` the repository waits in.
+`git.pr-checkout` fetches `refs/pull/<n>/head` from a named remote (default `origin`) through the
+same reviewed, pinned destination as a fetch and switches to a new local branch (default
+`pull/<n>`) at the fetched commit; it is refused before anyone is asked on a dirty tree, a detached
+or unborn HEAD or an existing branch name. The connected GitHub transport fetches only a remote's
+configured refspecs, so this one explicit refspec is carried by Git itself (an anonymous or
+credential-helper fetch); a private repository reachable only through the connection reports the
+sign-in sentence. `git.pull` with a `strategy` (`rebase` or `merge`) joins a diverged branch under
+the same card, refused on a dirty tree; when the pull stops in the middle of a merge or rebase, the
+run reads the conflicted files, aborts the operation, proves HEAD and the absence of any operation
+are as before and reports `pull-conflicts` with the files (`pull-abort-failed` when it could not
+prove that). Without a strategy a pull still only fast-forwards. A commit
 whose index holds a staged path Keiko may not show, such as `.env` added with `git add -f`
 outside Keiko, is refused as `protected-paths-staged` instead of being reviewed with a partial
 list, and one beside a path only marked with `git add -N`, which `write-tree` leaves out, as
@@ -535,7 +554,8 @@ the extension grants no new authority and requires no schema-version bump.
   taxonomies structurally separate (D5), mirroring the domain-separation reasoning of ADR-0083.
 - A `pull --ff-only` refuses any non-fast-forward, so a divergent branch reports `not-fast-forward`
   and the user must resolve it through the governed merge gateway. This is intentional: the sync
-  executor never creates a merge commit.
+  executor never creates a merge commit on its own. The Chat's `git.pull` may name a `strategy`
+  (`rebase` or `merge`) under the same approval; that path undoes a conflicting run exactly.
 
 ### Neutral
 

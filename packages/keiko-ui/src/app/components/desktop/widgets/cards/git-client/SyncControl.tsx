@@ -85,7 +85,10 @@ export function deriveSyncView(
   if (summary.detached) {
     return {
       action: "blocked",
-      label: t("gitClientWindow.sync.detached"),
+      label:
+        summary.headCommit === undefined
+          ? t("gitClientWindow.sync.detached")
+          : t("gitClientWindow.sync.detachedAt", { commit: summary.headCommit.slice(0, 7) }),
       description: t("gitClientWindow.sync.switchBranch"),
       disabled: true,
     };

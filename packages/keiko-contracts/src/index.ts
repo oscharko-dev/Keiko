@@ -1720,6 +1720,7 @@ export type {
 // Read-only status/diff contract for the local BFF. The browser receives bounded, redacted
 // repository metadata and unified diff text; all Git process execution stays server-side.
 export type {
+  GitOperationInProgress,
   GitRepositoryState,
   GitUnavailableReason,
   GitStatusCode,

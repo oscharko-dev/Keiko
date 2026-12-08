@@ -460,6 +460,33 @@ function StatusErrorState({
   );
 }
 
+function headStateNotice(
+  status: GitRepositoryStatusResponse,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): ReactNode | null {
+  const message = headStateMessage(status, t);
+  if (message === undefined) return null;
+  return (
+    <div style={EMPTY_STATE_STYLE} role="alert" aria-live="assertive">
+      <BranchIcon size={20} />
+      <p style={SUBTLE_TEXT_STYLE}>{message}</p>
+    </div>
+  );
+}
+
+/** What the repository waits for: an operation to finish, or a branch to be created on a detached HEAD. */
+function headStateMessage(
+  status: GitRepositoryStatusResponse,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): string | undefined {
+  if (status.operationInProgress !== undefined)
+    return t(`gitClientWindow.ui.operation.${status.operationInProgress}`);
+  if (!status.detached) return undefined;
+  return status.headCommit === undefined
+    ? t("gitClientWindow.ui.detachedHead")
+    : t("gitClientWindow.ui.detachedHeadAt", { commit: status.headCommit.slice(0, 7) });
+}
+
 function changesListUnavailableState(
   status: GitRepositoryStatusResponse | null,
   statusLoading: boolean,
@@ -493,15 +520,7 @@ function changesListUnavailableState(
       </div>
     );
   }
-  if (status.detached) {
-    return (
-      <div style={EMPTY_STATE_STYLE} role="alert" aria-live="assertive">
-        <BranchIcon size={20} />
-        <p style={SUBTLE_TEXT_STYLE}>{t("gitClientWindow.ui.detachedHead")}</p>
-      </div>
-    );
-  }
-  return null;
+  return headStateNotice(status, t);
 }
 
 const STAGE_INPUT_STYLE: CSSProperties = {

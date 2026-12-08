@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import type {
   GitChangedFile,
+  GitOperationInProgress,
   GitDiffScope,
   GitEditorBlameRequest,
   GitEditorBlameResponse,
@@ -26,6 +27,7 @@ import {
 import {
   GIT_REPOSITORY_SCHEMA_VERSION,
   isSafeGitRefName,
+  isGitObjectId,
 } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { isRootRelativeFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import {
@@ -38,6 +40,7 @@ import {
   type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
+import { gitOperationInProgressKind } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import { errorBody } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
@@ -1431,8 +1434,10 @@ export async function readGitStatus(
       const untrackedDirectories = includeIgnored
         ? await untrackedDirectoryMetadata(repo, options, body)
         : undefined;
+      const headState = await readHeadState(repo, options);
       const redactedBody = redacted(deps, {
         ...body,
+        ...headState,
         ...(untrackedDirectories === undefined ? {} : { untrackedDirectories }),
       });
       const pathFiltered = path !== undefined;
@@ -1442,6 +1447,52 @@ export async function readGitStatus(
       };
     },
   );
+}
+
+/**
+ * The merge, rebase, cherry-pick or revert the repository is in the middle of. A state Keiko cannot
+ * read is left out: the summary is a read, and the write paths fail closed on the same state.
+ */
+export async function readOperationInProgress(
+  repositoryRoot: string,
+): Promise<GitOperationInProgress | undefined> {
+  try {
+    return await gitOperationInProgressKind(repositoryRoot);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The commit HEAD names and the operation the repository is in the middle of. The v1 status header
+ * carries neither, so they are read apart; a read that fails leaves the field out.
+ */
+async function readHeadState(
+  repo: RepositoryContext,
+  options: NormalizedGitRouteOptions,
+): Promise<{
+  readonly headCommit?: string;
+  readonly operationInProgress?: GitOperationInProgress;
+}> {
+  const [head, operationInProgress] = await Promise.all([
+    options.runner(
+      [...GIT_BASE_ARGS, "-C", repo.repositoryRoot, "rev-parse", "--verify", "--quiet", "HEAD"],
+      {
+        cwd: repo.repositoryRoot,
+        maxBytes: 1024,
+        timeoutMs: options.timeoutMs,
+        // An unborn branch has no commit: exit 1 is the answer, not a failed run.
+        expectedExitCodes: [1],
+        ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
+      },
+    ),
+    readOperationInProgress(repo.repositoryRoot),
+  ]);
+  const headCommit = head.exitCode === 0 ? head.stdout.trim() : "";
+  return {
+    ...(isGitObjectId(headCommit) ? { headCommit } : {}),
+    ...(operationInProgress === undefined ? {} : { operationInProgress }),
+  };
 }
 
 // The identity of what is staged: Git's raw listing of the staged changes names each path with its

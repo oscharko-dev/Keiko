@@ -6,6 +6,34 @@ function porcelain(records: readonly string[]): string {
   return records.join("\0") + "\0";
 }
 
+const OID = "0123456789abcdef0123456789abcdef01234567";
+
+describe("parsePorcelainV2Branch head commit", () => {
+  it("carries the commit of a detached HEAD", () => {
+    const result = parsePorcelainV2Branch(
+      porcelain([`# branch.oid ${OID}`, "# branch.head (detached)"]),
+    );
+    expect(result).toMatchObject({ detached: true, headCommit: OID });
+  });
+
+  it("carries the commit of a branch", () => {
+    expect(
+      parsePorcelainV2Branch(porcelain([`# branch.oid ${OID}`, "# branch.head main"])).headCommit,
+    ).toBe(OID);
+  });
+
+  it.each(["(initial)", "abc123", `${OID}zz`, "-x", OID.toUpperCase()])(
+    "names no commit for the value %s",
+    (value) => {
+      const result = parsePorcelainV2Branch(
+        porcelain([`# branch.oid ${value}`, "# branch.head main"]),
+      );
+      expect(result.headCommit).toBeUndefined();
+      expect("headCommit" in result).toBe(false);
+    },
+  );
+});
+
 describe("parsePorcelainV2Branch", () => {
   it("parses a clean branch with upstream and ahead/behind", () => {
     const result = parsePorcelainV2Branch(

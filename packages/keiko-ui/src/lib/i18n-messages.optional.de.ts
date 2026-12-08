@@ -1017,6 +1017,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.write.git.branch-switch": "Branch wechseln",
   "chat.git.write.git.fetch": "Vom Remote abrufen",
   "chat.git.write.git.pull": "Vom Remote übernehmen",
+  "chat.git.write.git.pr-checkout": "Pull Request auschecken",
   "chat.git.write.git.push": "Zum Remote pushen",
   "chat.git.write.git.init": "Git-Repository anlegen",
   "chat.git.write.files": "Dateien ({count})",
@@ -1030,6 +1031,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.write.remote": "Remote",
   "chat.git.write.destination": "Ziel",
   "chat.git.write.revision": "Commit",
+  "chat.git.write.startPoint": "Beginnt bei",
+  "chat.git.write.strategy": "Zusammenführung",
+  "chat.git.write.strategy.rebase": "Rebase auf den Remote-Branch",
+  "chat.git.write.strategy.merge": "Remote-Branch mergen",
+  "chat.git.write.pullRequest": "Pull Request",
   "chat.git.write.message": "Commit-Nachricht",
   "chat.git.approval.expiredHint":
     "Die Freigabe ist abgelaufen, bevor jemand entschieden hat. Im Repository wurde nichts geändert. Erneut fragen und freigeben, solange die Karte offen ist.",
@@ -1078,6 +1084,22 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Branch hat sich geändert, während Keiko gearbeitet hat. Erneut fragen.",
   "chat.git.reason.gitRefused":
     "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
+  "chat.git.reason.mergeInProgress":
+    "In diesem Repository wartet ein Merge auf seinen Abschluss. Die Konfliktdateien auflösen und committen, um ihn abzuschließen, oder den Merge abbrechen. Es wurde nichts geändert.",
+  "chat.git.reason.rebaseInProgress":
+    "In diesem Repository wartet ein Rebase auf seinen Abschluss. Die Konfliktdateien auflösen und den Rebase fortsetzen, oder ihn abbrechen. Es wurde nichts geändert.",
+  "chat.git.reason.cherryPickInProgress":
+    "In diesem Repository wartet ein Cherry-Pick auf seinen Abschluss. Die Konfliktdateien auflösen und committen, um ihn abzuschließen, oder den Cherry-Pick abbrechen. Es wurde nichts geändert.",
+  "chat.git.reason.revertInProgress":
+    "In diesem Repository wartet ein Revert auf seinen Abschluss. Die Konfliktdateien auflösen und committen, um ihn abzuschließen, oder den Revert abbrechen. Es wurde nichts geändert.",
+  "chat.git.reason.startPointNotFound":
+    "Der Startpunkt ist kein Branch und kein Commit dieses Repositorys. Es wurde nichts geändert.",
+  "chat.git.reason.pullConflicts":
+    "Das Übernehmen würde mit Ihren lokalen Commits kollidieren, daher hat Keiko es rückgängig gemacht. Es wurde nichts geändert. Die Antwort nennt die Konfliktdateien.",
+  "chat.git.reason.pullAbortFailed":
+    "Das Übernehmen ist an einem Konflikt gestoppt, und Keiko konnte es nicht vollständig rückgängig machen. Den Git-Status prüfen, bevor es weitergeht.",
+  "chat.git.reason.pullRequestNotFound":
+    "Auf dem Remote gibt es keinen Pull Request mit dieser Nummer. Es wurde nichts geändert.",
   "chat.git.reason.operationInProgress":
     "In diesem Repository läuft noch ein Merge, Cherry-Pick oder Revert.",
   "chat.git.reason.repositoryNotFound":
@@ -6963,6 +6985,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.notGitRepo": "Dieser Ordner ist kein Git-Repository.",
   "gitClientWindow.ui.detachedHead":
     "Detached HEAD. Wechseln Sie zu einem vorhandenen Branch oder erstellen Sie einen Branch, bevor Sie committen oder synchronisieren.",
+  "gitClientWindow.ui.detachedHeadAt":
+    "Detached HEAD bei {commit}. Erstellen Sie hier einen Branch, um Ihre Arbeit zu sichern, oder wechseln Sie zu einem vorhandenen Branch, bevor Sie committen oder synchronisieren.",
+  "gitClientWindow.ui.operation.merge":
+    "Ein Merge läuft. Lösen Sie die Konfliktdateien auf und committen Sie, um ihn abzuschließen, oder brechen Sie den Merge ab.",
+  "gitClientWindow.ui.operation.rebase":
+    "Ein Rebase läuft. Lösen Sie die Konfliktdateien auf und setzen Sie den Rebase fort, oder brechen Sie ihn ab.",
+  "gitClientWindow.ui.operation.cherry-pick":
+    "Ein Cherry-Pick läuft. Lösen Sie die Konfliktdateien auf und committen Sie, um ihn abzuschließen, oder brechen Sie den Cherry-Pick ab.",
+  "gitClientWindow.ui.operation.revert":
+    "Ein Revert läuft. Lösen Sie die Konfliktdateien auf und committen Sie, um ihn abzuschließen, oder brechen Sie den Revert ab.",
+  "gitClientWindow.sync.detachedAt": "Detached HEAD bei {commit}",
   "gitClientWindow.ui.loadingRepos": "Repositories werden geladen…",
   "gitClientWindow.ui.noReposYet":
     "Noch keine Repositories. Verbinden oder klonen Sie eines, um zu beginnen.",

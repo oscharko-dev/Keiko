@@ -488,15 +488,30 @@ function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPrev
   );
 }
 
-const GIT_WRITE_FACTS = ["branch", "remote", "destination", "revision"] as const;
+const GIT_WRITE_FACTS = [
+  "branch",
+  "remote",
+  "destination",
+  "startPoint",
+  "revision",
+  "strategy",
+  "pullRequest",
+] as const;
 /** Git's own short form of a commit: enough to tell it apart, short enough to read at a glance. */
 const SHORT_REVISION_CHARS = 12;
 
 function gitFactText(
   preview: ChatGitWriteApprovalPreview,
   fact: (typeof GIT_WRITE_FACTS)[number],
+  t: ReturnType<typeof useTranslate>,
 ): string | undefined {
-  return fact === "revision" ? preview.revision?.slice(0, SHORT_REVISION_CHARS) : preview[fact];
+  if (fact === "revision") return preview.revision?.slice(0, SHORT_REVISION_CHARS);
+  if (fact === "pullRequest") return preview.pullRequest?.toString();
+  if (fact === "strategy")
+    return preview.strategy === undefined
+      ? undefined
+      : t(`chat.git.write.strategy.${preview.strategy}`);
+  return preview[fact];
 }
 
 function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
@@ -509,7 +524,7 @@ function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPrev
         <div key={fact}>
           <dt>{t(`chat.git.write.${fact}`)}</dt>
           <dd>
-            <code className={styles.cmpDraftValue}>{gitFactText(preview, fact)}</code>
+            <code className={styles.cmpDraftValue}>{gitFactText(preview, fact, t)}</code>
           </dd>
         </div>
       ))}

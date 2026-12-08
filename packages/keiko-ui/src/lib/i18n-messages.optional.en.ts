@@ -962,6 +962,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.write.git.branch-switch": "Switch branch",
   "chat.git.write.git.fetch": "Fetch from the remote",
   "chat.git.write.git.pull": "Pull from the remote",
+  "chat.git.write.git.pr-checkout": "Check out a pull request",
   "chat.git.write.git.push": "Push to the remote",
   "chat.git.write.git.init": "Initialize a Git repository",
   "chat.git.write.files": "Files ({count})",
@@ -975,6 +976,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.write.remote": "Remote",
   "chat.git.write.destination": "Destination",
   "chat.git.write.revision": "Commit",
+  "chat.git.write.startPoint": "Starts at",
+  "chat.git.write.strategy": "Joined by",
+  "chat.git.write.strategy.rebase": "Rebase onto the remote branch",
+  "chat.git.write.strategy.merge": "Merge the remote branch",
+  "chat.git.write.pullRequest": "Pull request",
   "chat.git.write.message": "Commit message",
   "chat.git.approval.expiredHint":
     "The approval expired before anyone decided, so nothing was changed in the repository. Ask again and approve while the card is open.",
@@ -1020,6 +1026,22 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
   "chat.git.reason.branchChanged": "The branch changed while Keiko was working. Ask again.",
   "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
+  "chat.git.reason.mergeInProgress":
+    "A merge is waiting to be finished in this repository. Resolve the conflicted files and commit to finish it, or abort the merge. Nothing was changed.",
+  "chat.git.reason.rebaseInProgress":
+    "A rebase is waiting to be finished in this repository. Resolve the conflicted files and continue the rebase, or abort it. Nothing was changed.",
+  "chat.git.reason.cherryPickInProgress":
+    "A cherry-pick is waiting to be finished in this repository. Resolve the conflicted files and commit to finish it, or abort the cherry-pick. Nothing was changed.",
+  "chat.git.reason.revertInProgress":
+    "A revert is waiting to be finished in this repository. Resolve the conflicted files and commit to finish it, or abort the revert. Nothing was changed.",
+  "chat.git.reason.startPointNotFound":
+    "The starting point is not a branch or commit of this repository. Nothing was changed.",
+  "chat.git.reason.pullConflicts":
+    "The pull would conflict with your local commits, so Keiko undid it. Nothing was changed. The answer names the conflicting files.",
+  "chat.git.reason.pullAbortFailed":
+    "The pull stopped on a conflict and Keiko could not fully undo it. Check the Git status before you go on.",
+  "chat.git.reason.pullRequestNotFound":
+    "The remote has no pull request with this number. Nothing was changed.",
   "chat.git.reason.operationInProgress":
     "A merge, cherry-pick or revert is still in progress in this repository.",
   "chat.git.reason.repositoryNotFound":
@@ -6628,6 +6650,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.notGitRepo": "This folder is not a Git repository.",
   "gitClientWindow.ui.detachedHead":
     "Detached HEAD. Switch to an existing branch or create a branch before committing or syncing.",
+  "gitClientWindow.ui.detachedHeadAt":
+    "Detached HEAD at {commit}. Create a branch here to keep your work, or switch to an existing branch, before committing or syncing.",
+  "gitClientWindow.ui.operation.merge":
+    "A merge is in progress. Resolve the conflicted files and commit to finish it, or abort the merge.",
+  "gitClientWindow.ui.operation.rebase":
+    "A rebase is in progress. Resolve the conflicted files and continue the rebase, or abort it.",
+  "gitClientWindow.ui.operation.cherry-pick":
+    "A cherry-pick is in progress. Resolve the conflicted files and commit to finish it, or abort the cherry-pick.",
+  "gitClientWindow.ui.operation.revert":
+    "A revert is in progress. Resolve the conflicted files and commit to finish it, or abort the revert.",
+  "gitClientWindow.sync.detachedAt": "Detached HEAD at {commit}",
   "gitClientWindow.ui.loadingRepos": "Loading repositories…",
   "gitClientWindow.ui.noReposYet": "No repositories yet. Connect or clone one to get started.",
   "gitClientWindow.ui.noRepoConnected": "No repository connected",

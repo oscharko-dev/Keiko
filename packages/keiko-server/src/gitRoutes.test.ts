@@ -156,6 +156,25 @@ describe("GET /api/git/status", () => {
     });
   });
 
+  it("names the commit of a detached HEAD and leaves it out when HEAD has no commit", async () => {
+    const oid = "0123456789abcdef0123456789abcdef01234567";
+    const statusOf = async (head: Awaited<ReturnType<GitProcessRunner>>): Promise<unknown> => {
+      const runner = vi
+        .fn<GitProcessRunner>(() => Promise.resolve(ok("")))
+        .mockResolvedValueOnce(ok(`${root}\n`))
+        .mockResolvedValueOnce(ok("## HEAD (no branch)\0"))
+        .mockResolvedValueOnce(head);
+      return (
+        await handleGitStatus(ctx(`/api/git/status?root=${encodeURIComponent(root)}`), deps(runner))
+      ).body;
+    };
+    expect(await statusOf(ok(`${oid}\n`))).toMatchObject({ detached: true, headCommit: oid });
+    const unborn = (await statusOf({ ...ok(""), exitCode: 1 })) as { headCommit?: unknown };
+    expect(unborn.headCommit).toBeUndefined();
+    const hostile = (await statusOf(ok("--upload-pack=x\n"))) as { headCommit?: unknown };
+    expect(hostile.headCommit).toBeUndefined();
+  });
+
   it("strips an ahead/behind tracking-info suffix from the branch name", async () => {
     const runner = vi
       .fn<GitProcessRunner>(() => Promise.resolve(ok("")))

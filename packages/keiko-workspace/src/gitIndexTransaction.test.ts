@@ -25,6 +25,7 @@ import {
   GIT_SEQUENCER_STATE_UNAVAILABLE,
   GIT_HEAD_AUTHORITY_LAPSED,
   assertGitStageFileUnchanged,
+  gitOperationInProgressKind,
   gitSequencerOperationInProgress,
   inspectGitStageFile,
   observeGitIndexTransactions,
@@ -996,6 +997,37 @@ describe("gitSequencerOperationInProgress", () => {
       },
     };
     await expect(gitSequencerOperationInProgress(root, unreadable)).rejects.toThrow(
+      GIT_SEQUENCER_STATE_UNAVAILABLE,
+    );
+  });
+});
+
+describe("gitOperationInProgressKind", () => {
+  it.each([
+    ["MERGE_HEAD", "merge"],
+    ["CHERRY_PICK_HEAD", "cherry-pick"],
+    ["REVERT_HEAD", "revert"],
+  ])("names %s as a %s in progress", async (name, kind) => {
+    await expect(gitOperationInProgressKind(root)).resolves.toBeUndefined();
+    writeFileSync(join(root, ".git", name), "not a commit id\n");
+    await expect(gitOperationInProgressKind(root)).resolves.toBe(kind);
+  });
+
+  it.each(["rebase-merge", "rebase-apply"])("names a %s folder as a rebase", async (name) => {
+    mkdirSync(join(root, ".git", name));
+    await expect(gitOperationInProgressKind(root)).resolves.toBe("rebase");
+  });
+
+  it("fails closed when the entry cannot be examined", async () => {
+    const statFails = {
+      ...nodeWorkspaceFs,
+      stat: (path: string): ReturnType<typeof nodeWorkspaceFs.stat> => {
+        if (path.endsWith("MERGE_HEAD"))
+          throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+        return nodeWorkspaceFs.stat(path);
+      },
+    };
+    await expect(gitOperationInProgressKind(root, statFails)).rejects.toThrow(
       GIT_SEQUENCER_STATE_UNAVAILABLE,
     );
   });

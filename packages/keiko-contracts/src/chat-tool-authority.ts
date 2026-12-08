@@ -478,6 +478,7 @@ export const CHAT_GIT_WRITE_OPERATIONS = [
   "git.branch-switch",
   "git.fetch",
   "git.pull",
+  "git.pr-checkout",
   "git.push",
   "git.init",
 ] as const;
@@ -506,8 +507,50 @@ export interface ChatGitWriteApprovalPreview {
   /** Where a push, fetch or pull goes: each URL's host and path, never a user name or password. */
   readonly destination?: string;
   readonly revision?: string;
+  /** What a new branch starts at, as the person named it: a branch, remote-tracking branch or commit. */
+  readonly startPoint?: string;
+  /** How a pull joins a diverged branch; absent for a pull that only fast-forwards. */
+  readonly strategy?: ChatGitPullStrategy;
+  /** The pull request a `git.pr-checkout` brings into a local branch. */
+  readonly pullRequest?: number;
   readonly message?: string;
   readonly effectDigest: string;
+}
+
+/** How `git.pull` joins a branch that has diverged from its upstream. */
+export const CHAT_GIT_PULL_STRATEGIES = ["rebase", "merge"] as const;
+export type ChatGitPullStrategy = (typeof CHAT_GIT_PULL_STRATEGIES)[number];
+
+export function isChatGitPullStrategy(value: unknown): value is ChatGitPullStrategy {
+  return CHAT_GIT_PULL_STRATEGIES.includes(value as ChatGitPullStrategy);
+}
+
+/** The largest pull request number a Chat may name: a signed 32-bit integer, as hosts number them. */
+export const CHAT_GIT_PULL_REQUEST_MAX = 2_147_483_647;
+
+export function isChatGitPullRequestNumber(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= CHAT_GIT_PULL_REQUEST_MAX
+  );
+}
+
+/**
+ * A start point a Chat may name for a new branch: a branch, a remote-tracking branch or a commit,
+ * never an option, a full ref, a revision expression or a range.
+ */
+export function isChatGitStartPoint(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 255 &&
+    // HEAD and Git's other pseudo-refs (FETCH_HEAD, ORIG_HEAD, MERGE_HEAD, …) name no branch.
+    !/^[A-Z_]*HEAD$/u.test(value) &&
+    !value.startsWith("refs/") &&
+    !value.startsWith("-") &&
+    isSafeGitRefName(value)
+  );
 }
 
 /** The longest push destination a Git write preview shows. */
@@ -725,7 +768,16 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
 }
 
 type GitWritePreviewDetailKey =
-  "branch" | "remote" | "destination" | "revision" | "message" | "changeKinds" | "deletedCount";
+  | "branch"
+  | "remote"
+  | "destination"
+  | "revision"
+  | "startPoint"
+  | "strategy"
+  | "pullRequest"
+  | "message"
+  | "changeKinds"
+  | "deletedCount";
 
 const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
   Record<ChatGitWriteOperation, readonly GitWritePreviewDetailKey[]>
@@ -733,10 +785,11 @@ const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
   "git.stage": [],
   "git.unstage": [],
   "git.commit": ["branch", "message", "changeKinds", "deletedCount"],
-  "git.branch-create": ["branch", "revision"],
+  "git.branch-create": ["branch", "revision", "startPoint"],
   "git.branch-switch": ["branch"],
   "git.fetch": ["remote", "destination"],
-  "git.pull": ["branch", "remote", "destination"],
+  "git.pull": ["branch", "remote", "destination", "strategy"],
+  "git.pr-checkout": ["branch", "remote", "destination", "pullRequest"],
   "git.push": ["branch", "remote", "destination", "revision"],
   "git.init": ["branch"],
 };
@@ -779,6 +832,7 @@ const GIT_WRITE_PREVIEW_REQUIRED_KEYS: Partial<Record<ChatGitWriteOperation, rea
   "git.commit": ["message", "changeKinds", "deletedCount"],
   "git.fetch": ["destination"],
   "git.pull": ["destination"],
+  "git.pr-checkout": ["destination", "branch", "pullRequest"],
   "git.push": ["destination"],
 };
 
@@ -825,6 +879,9 @@ const GIT_WRITE_PREVIEW_DETAIL_CHECKS: Readonly<
   remote: isChatGitRemoteName,
   destination: isPushDestination,
   revision: (value) => typeof value === "string" && /^[a-f0-9]{40,64}$/u.test(value),
+  startPoint: isChatGitStartPoint,
+  strategy: isChatGitPullStrategy,
+  pullRequest: isChatGitPullRequestNumber,
   message: isPreviewCommitMessage,
   // Checked together with the paths they describe by `isCommitPreviewChanges`.
   changeKinds: () => true,
