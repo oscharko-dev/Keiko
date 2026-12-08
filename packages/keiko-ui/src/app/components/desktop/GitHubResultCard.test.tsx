@@ -608,6 +608,98 @@ it("shows the same literal folder name in the confirmation preview", () => {
   expect(screen.getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
 });
 
+it("shows a multi-line inline comment as a range of lines in the confirmation preview", () => {
+  render(
+    <I18nProvider>
+      <GitHubReviewConfirmation
+        review={{
+          repository: "fixture/project",
+          repositoryId: 1,
+          number: 33,
+          head: "a".repeat(40),
+          digest: "b".repeat(64),
+          event: "COMMENT",
+          body: "Two remarks.",
+          comments: [
+            { path: "src/a.ts", line: 9, side: "RIGHT", body: "One line." },
+            {
+              path: "src/b.ts",
+              line: 12,
+              side: "RIGHT",
+              startLine: 8,
+              startSide: "RIGHT",
+              body: "A whole block.",
+            },
+          ],
+        }}
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getAllByText("Comment on line 9 in src/a.ts (new version)")[0]).toBeVisible();
+  expect(
+    screen.getAllByText("Comment on lines 8 to 12 in src/b.ts (new version)")[0],
+  ).toBeVisible();
+});
+
+it("says that a restaged draft replaces the earlier one", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "staged",
+      body: "Review draft.",
+      replacedDraftId: "earlier-draft",
+      ...DRAFT_BINDING,
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText(/replaces your earlier draft for this pull request/u)).toBeVisible();
+});
+
+it("does not claim a replacement for a first draft", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "staged",
+      body: "Review draft.",
+      ...DRAFT_BINDING,
+    }),
+    POD_ID,
+  );
+  expect(screen.queryByText(/replaces your earlier draft/u)).toBeNull();
+});
+
+it("explains that a file without a diff cannot take an inline comment", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "refused",
+      reason: "inline-file-without-diff",
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText(/binary or too large/u)).toBeVisible();
+  expect(screen.getByText(/Put the remark in the review text/u)).toBeVisible();
+});
+
+it("names the other GitHub when a linked pull request belongs to it, and offers no add action", () => {
+  renderTranscript(
+    refusalExchange({
+      operation: OUTSIDE_SCOPE.operation,
+      reason: OUTSIDE_SCOPE.reason,
+      podHost: "github.com",
+    }),
+    POD_ID,
+  );
+  const card = within(screen.getByRole("region", { name: "GitHub pull request" }));
+  expect(
+    card.getByText(
+      /belongs to a different GitHub than the one this Pod is bound to \(github\.com\)/u,
+    ),
+  ).toBeVisible();
+  expect(card.queryByText("This repository is outside the GitHub Pod's scope.")).toBeNull();
+  expect(card.queryByRole("button")).toBeNull();
+});
+
 it("keeps unavailable template sources visible and offers a retry", () => {
   renderTranscript(
     readExchange({

@@ -105,7 +105,11 @@ export function gitHubReviewWriteWire(
       body: operation.body,
       commit_id: operation.head,
       event: operation.event,
-      comments: operation.comments,
+      comments: operation.comments.map(({ startLine, startSide, ...comment }) =>
+        startLine === undefined
+          ? comment
+          : { ...comment, start_line: startLine, start_side: startSide },
+      ),
     }),
   };
 }

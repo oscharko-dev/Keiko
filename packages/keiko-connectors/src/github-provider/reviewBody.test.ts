@@ -6,7 +6,7 @@ import {
   isGitHubReviewConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { checkGitHubReviewTemplate } from "./reviewTemplateCheck.js";
-import { gitHubReviewReplyBody, reviewDraftBody } from "./reviewBody.js";
+import { gitHubReviewContentDigest, gitHubReviewReplyBody, reviewDraftBody } from "./reviewBody.js";
 import type { GitHubReviewFacts } from "./reviewFacts.js";
 
 const REPOSITORY = { id: 8, owner: "team", name: "product" };
@@ -228,4 +228,18 @@ it("refuses a document supplied only with escaped breaks and preserves the fixed
       input: { ...INPUT, summary: "x".repeat(65_537) },
     }),
   ).toEqual({ reason: "too-long" });
+});
+
+it("commits to the start of a multi-line comment in the content digest", () => {
+  const single = { path: "a.ts", line: 9, side: "RIGHT", body: "Remark." } as const;
+  const ranged = { ...single, startLine: 4, startSide: "RIGHT" } as const;
+  const moved = { ...single, startLine: 5, startSide: "RIGHT" } as const;
+  const otherSide = { ...single, startLine: 4, startSide: "LEFT" } as const;
+  const digests = [single, ranged, moved, otherSide].map((comment) =>
+    gitHubReviewContentDigest("Body.", [comment]),
+  );
+  expect(new Set(digests).size).toBe(4);
+  expect(gitHubReviewContentDigest("Body.", [single])).toBe(
+    gitHubReviewContentDigest("Body.", [{ ...single }]),
+  );
 });

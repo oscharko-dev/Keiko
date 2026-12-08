@@ -114,6 +114,7 @@ function Draft({
   const { body, provenance } = splitGitHubReviewProvenance(review.body);
   return (
     <>
+      {review.replacesEarlierDraft ? <p>{t("githubReview.replacesEarlierDraft")}</p> : null}
       <SafeMarkdown source={body} />
       {provenance === undefined ? null : (
         <details className={styles.cmpResultMore}>

@@ -2880,6 +2880,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Text enthält {count} unsichtbare Zeichen. Sie sind unten als ‹U+…› markiert.",
   "githubReview.digest": "Prüfsumme des Inhalts",
   "githubReview.inline": "Kommentar zu Zeile {line} in {path} ({side})",
+  "githubReview.inlineRange": "Kommentar zu den Zeilen {start} bis {line} in {path} ({side})",
+  "githubReview.replacesEarlierDraft":
+    "Dieser Entwurf ersetzt deinen früheren Entwurf für diesen Pull Request. Der frühere kann nicht mehr veröffentlicht werden.",
+  "githubReview.inlineFileWithoutDiff":
+    "GitHub zeigt für eine der kommentierten Dateien keine Änderungen an (sie ist binär oder zu groß), deshalb lässt sich kein Kommentar an eine Zeile setzen. Schreibe die Anmerkung stattdessen in den Review-Text und bereite das Review erneut vor.",
   "githubReview.left": "alte Fassung",
   "githubReview.right": "neue Fassung",
   "githubReview.findings": "Checkliste der Vorlage",
@@ -3142,6 +3147,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.showFullText": "Vollständigen Text anzeigen",
   "githubResults.patchOmitted": "GitHub hat für diese Datei keinen Patch geliefert.",
   "githubResults.fileOmitted": "GitHub hat für diese Datei keinen lesbaren Text geliefert.",
+  "githubResults.otherGitHub":
+    "Dieser Pull-Request-Link gehört zu einem anderen GitHub als dem, an das dieser Pod gebunden ist ({host}). Keiko hat ihn nicht gelesen. Öffne ihn in einem Pod, der an dieses GitHub gebunden ist.",
   "githubResults.outsideScope": "Dieses Repository liegt außerhalb des Bereichs des GitHub-Pods.",
   "githubResults.scopeMissing": "Verbinde einen aktiven GitHub-Pod und versuche es erneut.",
   "githubResults.patchTrimmed":

@@ -218,6 +218,8 @@ export interface GitHubResultView {
   readonly searchCoverage?: { readonly searched: number; readonly total: number };
   readonly searchRetrySeconds?: number;
   readonly refusalHint?: WidgetMessageKey | undefined;
+  /** The host of the GitHub the Pod is bound to, for a link that belongs to another GitHub. */
+  readonly otherGitHubHost?: string;
   readonly issue?: boolean;
   readonly blockers?: readonly GitMergeReadinessBlockerCode[];
   readonly writeReceipt?: { readonly number?: number; readonly mergeCommit?: string };
@@ -259,6 +261,7 @@ export type GitHubReviewResult =
       readonly kind: "draft";
       readonly body: string;
       readonly binding?: Omit<GitHubReviewPublicationChoice, "event">;
+      readonly replacesEarlierDraft: boolean;
       readonly findings: readonly string[];
       readonly omissions: readonly { label: WidgetMessageKey; count: number }[];
     }
@@ -448,6 +451,7 @@ const REVIEW_REFUSAL_GROUPS = [
   ["githubReview.ownReview", ["own-pull-request"]],
   ["githubReview.closedPull", ["closed-pull-request"]],
   ["githubReview.adjustInlineAnchor", ["inline-anchor-invalid"]],
+  ["githubReview.inlineFileWithoutDiff", ["inline-file-without-diff"]],
   ["githubReview.movedHead", ["pull-request-changed"]],
   ["githubReview.publicationOutcomeUnknown", ["outcome-unknown"]],
   ["githubReview.alreadyPublished", ["review-already-published", "reply-already-published"]],
@@ -516,6 +520,7 @@ function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefine
     ...(isGitHubReviewPublicationChoice(binding)
       ? { binding: { draftId: binding.draftId, digest: binding.digest } }
       : {}),
+    replacesEarlierDraft: typeof data.replacedDraftId === "string",
     findings,
     omissions: draftOmissions(data.omitted),
   };
@@ -903,6 +908,18 @@ function resultItems(data: GitHubResultRecord): GitHubResultRecord[] {
   return RELEASE_READS.has(data.operation) ? items.map(releaseItem) : items;
 }
 
+function otherGitHub(
+  data: GitHubResultRecord,
+  reason: string | undefined,
+): { readonly otherGitHubHost: string } | undefined {
+  const host = gitHubResultText(data.podHost);
+  return reason === "repository-outside-scope" &&
+    host !== undefined &&
+    /^[\w.:-]{1,255}$/u.test(host)
+    ? { otherGitHubHost: host }
+    : undefined;
+}
+
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
   const result = exchange.result;
   const data = record(result?.data);
@@ -918,6 +935,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     repository,
     reason,
     refusalHint: resultRefusalHint(exchange, reason),
+    ...otherGitHub(data, reason),
     issue: ISSUE_READS.has(data.operation),
     ...searchStatus(data),
     ...mergeBlockers(data),

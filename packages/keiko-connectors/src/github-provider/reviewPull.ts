@@ -164,20 +164,26 @@ export interface GitHubReviewAccess {
   readonly args: CatalogJsonObject;
 }
 
+function positivePullNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
 export async function resolveGitHubReviewAccess<Context extends ManagedMcpInvocationContext>(
-  options: Pick<GitHubReadProviderOptions<Context>, "binding" | "selectArguments" | "request">,
+  options: Pick<
+    GitHubReadProviderOptions<Context>,
+    "binding" | "selectArguments" | "request" | "foreignTarget"
+  >,
   operation: GitHubReviewReadTool,
   requested: CatalogJsonObject,
   context: Context,
 ): Promise<GitHubReviewAccess | { readonly reason: GitHubReadRefusal }> {
+  if (options.foreignTarget?.(context) !== undefined) return { reason: "repository-outside-scope" };
   const binding = options.binding(context);
   if (binding === undefined) return { reason: "connector-scope-missing" };
   const selected = options.selectArguments?.(requested, context, operation);
-  if (selected === null) return { reason: "invalid-arguments" };
   const args = selected ?? requested;
   const { number } = args;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
-    return { reason: "invalid-arguments" };
+  if (selected === null || !positivePullNumber(number)) return { reason: "invalid-arguments" };
   const target = resolveGitHubRepository(binding.scope, args.repository);
   if (target === undefined) return { reason: "repository-outside-scope" };
   const read: GitHubReviewRead = (query) => {

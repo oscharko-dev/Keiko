@@ -8,13 +8,37 @@ function extract(draft: ReturnType<ConnectorDraftStore["peek"]>): GitHubReviewDr
   return { ...review, id: draft.id };
 }
 
+/** A stored draft; `replacedDraftId` names the earlier open draft this one replaced, when any. */
+export type StagedGitHubReview = GitHubReviewDraft & { readonly replacedDraftId?: string };
+
+type Held = NonNullable<ReturnType<ConnectorDraftStore["peek"]>>;
+
+/** Open drafts of the same person for the same pull request: a new stage replaces them. */
+function supersededBy(
+  held: readonly Held[],
+  review: Omit<GitHubReviewDraft, "id">,
+  fingerprint: string,
+): readonly Held[] {
+  return held.filter((draft) => {
+    const earlier = draft.fingerprint === fingerprint ? extract(draft) : undefined;
+    return (
+      earlier?.repository.id === review.repository.id &&
+      earlier.number === review.number &&
+      earlier.accountId === review.accountId
+    );
+  });
+}
+
 export function createGitHubReviewDrafts(
   drafts: ConnectorDraftStore,
   owner: string,
   fingerprint: string,
 ): {
   readonly latest: () => GitHubReviewDraft | undefined;
-  readonly stage: (review: Omit<GitHubReviewDraft, "id">) => GitHubReviewDraft | undefined;
+  /** Stores the draft and explicitly replaces the person's earlier open draft of this pull request. */
+  readonly stage: (review: Omit<GitHubReviewDraft, "id">) => StagedGitHubReview | undefined;
+  /** Removes one open draft of this connection, so its digest can no longer be confirmed. */
+  readonly discard: (id: string) => boolean;
   readonly read: (id: string, digest: string) => GitHubReviewDraft | undefined;
   readonly complete: (id: string) => void;
 } {
@@ -23,9 +47,17 @@ export function createGitHubReviewDrafts(
       const current = drafts.latest(owner);
       return current?.fingerprint === fingerprint ? extract(current) : undefined;
     },
-    stage: (review): GitHubReviewDraft | undefined => {
+    stage: (review): StagedGitHubReview | undefined => {
+      const earlier = supersededBy(drafts.open(owner), review, fingerprint);
       const staged = drafts.append(owner, undefined, fingerprint, [{ review, ref: "review" }]);
-      return staged.ok ? extract(staged.draft) : undefined;
+      const stored = staged.ok ? extract(staged.draft) : undefined;
+      if (stored === undefined) return undefined;
+      const replaced = earlier.filter(({ id }) => drafts.discard(id, owner)).at(-1);
+      return replaced === undefined ? stored : { ...stored, replacedDraftId: replaced.id };
+    },
+    discard: (id): boolean => {
+      const draft = drafts.peek(id, owner);
+      return draft?.fingerprint === fingerprint ? drafts.discard(id, owner) : false;
     },
     read: (id, digest): GitHubReviewDraft | undefined => {
       const current = drafts.get(id, owner);

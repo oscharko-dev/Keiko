@@ -102,6 +102,33 @@ describe("GitHub merge and draft writes", () => {
     expect(gitHubReviewWriteWire(request)).toBeUndefined();
   });
 
+  it("sends a multi-line comment with GitHub's start fields and keeps a single line unchanged", () => {
+    const wire = gitHubReviewWriteWire({
+      kind: "create-review",
+      repositoryId: 21,
+      number: 23,
+      head: "a".repeat(40),
+      body: "Review.",
+      event: "COMMENT",
+      comments: [
+        { path: "a.ts", line: 9, side: "RIGHT", body: "Single." },
+        { path: "b.ts", line: 9, side: "RIGHT", body: "Range.", startLine: 4, startSide: "LEFT" },
+      ],
+    });
+    const sent = JSON.parse(wire?.body ?? "null") as { comments: unknown };
+    expect(sent.comments).toEqual([
+      { path: "a.ts", line: 9, side: "RIGHT", body: "Single." },
+      {
+        path: "b.ts",
+        line: 9,
+        side: "RIGHT",
+        body: "Range.",
+        start_line: 4,
+        start_side: "LEFT",
+      },
+    ]);
+  });
+
   it("converts only the named pull request to a draft", () => {
     const wire = gitHubReviewWriteWire({
       kind: "delivery-convert-draft",

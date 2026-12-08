@@ -43,6 +43,7 @@ export type GitHubReviewSubmitFailure =
   | "own-pull-request"
   | "closed-pull-request"
   | "inline-anchor-invalid"
+  | "inline-file-without-diff"
   | "outcome-unknown"
   | "review-rejected"
   | "review-already-published"

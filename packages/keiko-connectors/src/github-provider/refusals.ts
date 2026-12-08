@@ -59,7 +59,7 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "credential-reflected":
     "The connection is unavailable because the response reflected a credential.",
   "github-diff-unavailable":
-    "GitHub refused the combined diff. Tell the person so, and read one page of changed files or one file's patch instead of retrying it.",
+    "GitHub refused the combined diff. Tell the person, then read one page of changed files or one file's patch.",
   "github-response-unavailable": "No usable response was available. Report the missing data.",
   "invalid-arguments": "Use the declared arguments and types for this operation.",
   "invalid-or-expired-token":
@@ -68,7 +68,7 @@ export const GITHUB_READ_REFUSAL_RULES = {
     "Ask the person to grant the required read permission and verify the connection.",
   "not-github-api": "Use a verified GitHub API connection.",
   "pull-request-changed":
-    "The pull request changed after the first page was read. Tell the person so and read the list again from its first page.",
+    "The pull request changed after page one. Tell the person and read the list again from its first page.",
   "primary-rate-limit":
     "Do not retry before resetAt when present. Otherwise report the rate limit.",
   "redirect-refused": "Use the verified GitHub API endpoint without following a redirect.",

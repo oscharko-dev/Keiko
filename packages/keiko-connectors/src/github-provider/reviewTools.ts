@@ -45,6 +45,7 @@ import type {
   GitHubReviewSubmitFailure,
   GitHubReviewSubmitResult,
 } from "./reviewPublication.js";
+import type { StagedGitHubReview } from "./reviewDraftStore.js";
 import { effectiveReviewLanguage, GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
 import {
   GITHUB_TEMPLATE_NAME_INPUT,
@@ -70,7 +71,7 @@ type DraftBodyRefusal = Extract<ReturnType<typeof reviewDraftBody>, { readonly r
 type GitHubReviewStageRefusal =
   GitHubReviewSubmitFailure | "template-not-selected" | DraftBodyRefusal["reason"];
 export interface GitHubReviewToolSession {
-  readonly stage: (review: Stage, body: GitHubReviewDraftBody) => GitHubReviewDraft | undefined;
+  readonly stage: (review: Stage, body: GitHubReviewDraftBody) => StagedGitHubReview | undefined;
   /** Reports a refused stage request; `count` is the inline comment count it carried. */
   readonly stageRefused?: (reason: GitHubReviewStageRefusal, count: number) => void;
   readonly submit: (
@@ -103,6 +104,8 @@ const COMMENT = object(
     line: { ...COUNT, minimum: 1 },
     side: { type: "string", enum: ["LEFT", "RIGHT"] },
     body: TEXT,
+    startLine: { ...COUNT, minimum: 1 },
+    startSide: { type: "string", enum: ["LEFT", "RIGHT"] },
   },
   ["path", "line", "side", "body"],
 );
@@ -156,6 +159,7 @@ const RESULT = object(
     journalStatus: { type: "string", enum: ["unavailable"] },
     matchingEffectObserved: { type: "boolean" },
     draftId: ID,
+    replacedDraftId: ID,
     digest: ID,
     repository: GITHUB_READ_REPOSITORY,
     number: COUNT,
@@ -259,6 +263,8 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
     "GitHub closed this pull request. Open it again before submitting a review.",
   "inline-anchor-invalid":
     "An inline comment cannot be placed on this revision. Update its file or line and stage the review again.",
+  "inline-file-without-diff":
+    "GitHub has no diff for this file (it is binary or too large), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
   "pull-request-changed":
     "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft for your confirmation.",
   "outcome-unknown":
@@ -315,18 +321,28 @@ function rows(value: CatalogJsonValue | undefined): readonly Readonly<Record<str
     : [];
 }
 
+/** A range needs both ends; a lone half is dropped so the comment stays a single-line one. */
+function inlineRange(
+  startLine: unknown,
+  startSide: unknown,
+): Pick<GitHubReviewInlineComment, "startLine" | "startSide"> {
+  return typeof startLine === "number" && (startSide === "LEFT" || startSide === "RIGHT")
+    ? { startLine, startSide }
+    : {};
+}
+
 function content(args: CatalogJsonObject): GitHubReviewContent {
   const sections = rows(args.sections).flatMap(({ heading, text }) =>
     typeof heading === "string" && typeof text === "string" ? [{ heading, text }] : [],
   );
   const risks = readGitHubReviewRisks(args.risks);
   const comments: GitHubReviewInlineComment[] = rows(args.comments).flatMap(
-    ({ path, line, side, body }) =>
+    ({ path, line, side, body, startLine, startSide }) =>
       typeof path === "string" &&
       typeof line === "number" &&
       (side === "LEFT" || side === "RIGHT") &&
       typeof body === "string"
-        ? [{ path, line, side, body }]
+        ? [{ path, line, side, body, ...inlineRange(startLine, startSide) }]
         : [],
   );
   return {
@@ -480,6 +496,7 @@ function persistDraft(
       operation: GITHUB_STAGE_REVIEW,
       outcome: "staged",
       draftId: stored.id,
+      ...(stored.replacedDraftId === undefined ? {} : { replacedDraftId: stored.replacedDraftId }),
       digest: stored.digest,
       body: stored.body,
       number: stored.number,

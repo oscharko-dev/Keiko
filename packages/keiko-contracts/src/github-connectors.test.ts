@@ -70,6 +70,13 @@ describe("the GitHub review confirmation shown before publication", () => {
     ).toBe(true);
   });
 
+  it("accepts a multi-line comment, also across the two sides of the diff", () => {
+    const range = { ...INLINE, startLine: 3, startSide: "RIGHT" } as const;
+    expect(isGitHubReviewConfirmation({ ...REVIEW, comments: [range] })).toBe(true);
+    const across = { ...INLINE, side: "RIGHT", line: 4, startLine: 9, startSide: "LEFT" } as const;
+    expect(isGitHubReviewConfirmation({ ...REVIEW, comments: [across, INLINE] })).toBe(true);
+  });
+
   it("accepts a legacy review and both forms of a native reply preview", () => {
     expect(isGitHubReviewConfirmation(REVIEW)).toBe(true);
     expect(isGitHubReviewConfirmation({ ...REVIEW, replyTo: REPLY })).toBe(true);
@@ -111,6 +118,15 @@ describe("the GitHub review confirmation shown before publication", () => {
     ["a fractional line", { ...INLINE, line: 1.5 }],
     ["an unknown side", { ...INLINE, side: "CENTRE" }],
     ["an empty comment", { ...INLINE, body: "" }],
+    ["a start line without its side", { ...INLINE, startLine: 3 }],
+    ["a start side without its line", { ...INLINE, startSide: "RIGHT" }],
+    ["a start line that is not before the end", { ...INLINE, startLine: 12, startSide: "RIGHT" }],
+    ["a start line after the end", { ...INLINE, startLine: 13, startSide: "RIGHT" }],
+    ["a fractional start line", { ...INLINE, startLine: 1.5, startSide: "RIGHT" }],
+    ["a zero start line", { ...INLINE, startLine: 0, startSide: "RIGHT" }],
+    ["an unknown start side", { ...INLINE, startLine: 3, startSide: "CENTRE" }],
+    ["a start line that is explicitly undefined", { ...INLINE, startLine: undefined }],
+    ["a range with an extra field", { ...INLINE, startLine: 3, startSide: "RIGHT", extra: 1 }],
   ] as const)("rejects an inline review that contains %s", (_label, comment) => {
     expect(isGitHubReviewConfirmation({ ...REVIEW, comments: [comment] })).toBe(false);
   });

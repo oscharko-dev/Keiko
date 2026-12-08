@@ -335,6 +335,14 @@ function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
   return trimmed ? null : <p>{t("githubResults.empty")}</p>;
 }
 
+function RefusalHint({ view }: { readonly view: GitHubResultView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (view.otherGitHubHost !== undefined)
+    return <p>{t("githubResults.otherGitHub", { host: view.otherGitHubHost })}</p>;
+  if (view.refusalHint === undefined || view.searchRetrySeconds !== undefined) return null;
+  return <p>{t(view.refusalHint)}</p>;
+}
+
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
@@ -345,9 +353,7 @@ function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode
       {view.searchRetrySeconds === undefined ? null : (
         <p>{t("githubResults.searchWait", { seconds: view.searchRetrySeconds })}</p>
       )}
-      {view.refusalHint === undefined || view.searchRetrySeconds !== undefined ? null : (
-        <p>{t(view.refusalHint)}</p>
-      )}
+      <RefusalHint view={view} />
       {view.blockers === undefined ? null : (
         <ul>
           {view.blockers.map((code) => (

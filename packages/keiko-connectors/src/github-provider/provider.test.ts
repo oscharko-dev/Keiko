@@ -1488,3 +1488,36 @@ describe("GitHub managed result byte budget", () => {
     })();
   });
 });
+
+describe("a linked pull request that belongs to another GitHub", () => {
+  it("refuses every read before any request and names only the Pod's host", async () => {
+    const f = fixture();
+    const request = vi.fn<TestOptions["request"]>();
+    const read = createGitHubReadProvider<ManagedMcpInvocationContext>({
+      binding: f.binding,
+      request,
+      activity: f.activity,
+      maxTextBytes: () => 2048,
+      foreignTarget: () => ({ podHost: "github.com" }),
+    });
+    for (const tool of read.tools()) {
+      f.binding.mockClear();
+      const result = await tool.execute({ number: 42 }, context);
+      expect(result.isError, tool.name).toBe(true);
+      expect(result.data, tool.name).toMatchObject({
+        outcome: "refused",
+        reason: "repository-outside-scope",
+        podHost: "github.com",
+      });
+      expect(f.binding, tool.name).not.toHaveBeenCalled();
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("reads normally when no link is foreign", async () => {
+    const f = fixture();
+    await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({
+      data: { outcome: "succeeded" },
+    });
+  });
+});

@@ -138,6 +138,7 @@ const WORKFLOW = defineActivityLogOperation({
     count: { type: "integer", dataClass: "count", required: true },
     reconciled: { type: "boolean", dataClass: "closed-enum", required: false },
     omitted: { type: "integer", dataClass: "count", required: false },
+    replaced: { type: "integer", dataClass: "count", required: false },
     reason: {
       type: "string",
       dataClass: "closed-enum",
@@ -171,6 +172,7 @@ const WORKFLOW = defineActivityLogOperation({
         "own-pull-request",
         "closed-pull-request",
         "inline-anchor-invalid",
+        "inline-file-without-diff",
         "outcome-unknown",
         "review-rejected",
         "reply-target-unavailable",
@@ -214,6 +216,7 @@ interface WorkflowFacts {
   readonly count: number;
   readonly reconciled?: boolean;
   readonly omitted?: number;
+  readonly replaced?: number;
   readonly reason?: (typeof WORKFLOW.fields.reason.values)[number];
 }
 
@@ -251,6 +254,7 @@ export function recordGitHubReviewStage(
     Parameters<GitHubReviewToolSession["stage"]>[1],
     "findings" | "omitted" | "omittedRisks"
   >,
+  replaced = 0,
 ): void {
   const { untemplatedSections, templatedDetails, unknownSections, duplicateSections } =
     body.omitted;
@@ -265,6 +269,7 @@ export function recordGitHubReviewStage(
     outcome: stored ? "completed" : "refused",
     count: stored ? 1 : 0,
     omitted,
+    ...(replaced > 0 ? { replaced } : {}),
   });
   recordGitHubReviewWorkflow(log, correlationId, {
     phase: "check",

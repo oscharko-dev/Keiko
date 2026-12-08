@@ -150,3 +150,28 @@ describe("the owner's latest draft", () => {
     expect(store.latest("chat-1")?.id).toBe("draft-2");
   });
 });
+
+describe("open and discarded drafts", () => {
+  it("lists only the owner's drafts that are not completed, oldest first", () => {
+    let clock = 0;
+    const store = createJiraDraftStore({ now: () => (clock += 1) });
+    const first = store.append("owner", undefined, "connection", [ITEM]);
+    const second = store.append("owner", undefined, "connection", [{ ...ITEM, ref: "two" }]);
+    store.append("other", undefined, "connection", [ITEM]);
+    if (!first.ok || !second.ok) throw new Error("expected staged drafts");
+    expect(store.open("owner").map(({ id }) => id)).toEqual([first.draft.id, second.draft.id]);
+    store.complete(first.draft.id, "owner", first.draft.digest);
+    expect(store.open("owner").map(({ id }) => id)).toEqual([second.draft.id]);
+    expect(store.open("nobody")).toEqual([]);
+  });
+
+  it("discards a draft only for its owner and only once", () => {
+    const store = createJiraDraftStore();
+    const staged = store.append("owner", undefined, "connection", [ITEM]);
+    if (!staged.ok) throw new Error("expected a staged draft");
+    expect(store.discard(staged.draft.id, "other")).toBe(false);
+    expect(store.discard(staged.draft.id, "owner")).toBe(true);
+    expect(store.get(staged.draft.id, "owner")).toBeUndefined();
+    expect(store.discard(staged.draft.id, "owner")).toBe(false);
+  });
+});
