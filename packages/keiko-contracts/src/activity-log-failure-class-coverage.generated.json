@@ -43093,15 +43093,19 @@
       "failureClass": "github-transport",
       "requirementContract": "github-transport",
       "productSurfaces": ["keiko-connector-runtime"],
-      "lifecycleTransitions": ["failure", "start"],
+      "lifecycleTransitions": ["end", "failure", "start"],
       "lifecycleOperations": {
         "start": ["github.transport.write"],
         "state": [],
-        "end": [],
+        "end": ["github.check-log.read"],
         "failure": ["github.transport.failed"],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "github.check-log.read",
+          "mode": "correlation"
+        },
         {
           "op": "github.transport.failed",
           "mode": "correlation"
@@ -43112,9 +43116,51 @@
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["github.transport.write"],
+      "resourceSignals": ["github.check-log.read", "github.transport.write"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "github.check-log.read",
+          "owner": "keiko-connector-runtime",
+          "category": "http",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "bytes",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "storage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "tailBytes",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.check-log.read.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "github.transport.failed",
           "owner": "keiko-connector-runtime",

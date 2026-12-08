@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e9d9b2ba71b9889e59507f449cf02f92f5d3a0d693733f388f946c817a36ba1c"
+    "catalogDigest": "07a31dca221ba5dcf2db05310777d910d6a54557bd30c74a9256882adfdb9620"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 800,
-    "proofCount": 826,
-    "resolvedProofCount": 826,
+    "operationCount": 801,
+    "proofCount": 827,
+    "resolvedProofCount": 827,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -160,6 +160,7 @@
         "git-change.chat.description-target.denied",
         "github.branches",
         "github.check-failures",
+        "github.check-log.read",
         "github.comment-issue",
         "github.commits",
         "github.connection.activity",
@@ -2896,6 +2897,9 @@
     ],
     "github.check-failures.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.check-log.read.body-free": [
+      "packages/keiko-connector-runtime/src/githubJobLog.test.ts"
     ],
     "github.comment-issue.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"

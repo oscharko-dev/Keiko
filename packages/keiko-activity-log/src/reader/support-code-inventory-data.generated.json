@@ -145,6 +145,7 @@
     "keiko-connector-runtime/connectorEgress",
     "keiko-connector-runtime/githubEverydayActivity",
     "keiko-connector-runtime/githubHttpProbe",
+    "keiko-connector-runtime/githubJobLog",
     "keiko-connector-runtime/httpAuthenticationFailure",
     "keiko-connector-runtime/httpAvatarSession",
     "keiko-connector-runtime/httpDirectoryAccess",

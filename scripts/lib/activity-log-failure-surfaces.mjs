@@ -66,6 +66,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-cli", emitterPrefix: "uninstall", surface: "runtime-packages" },
   { owner: "keiko-connector-runtime", emitterPrefix: "githubEverydayActivity", surface: "bff" },
   { owner: "keiko-connector-runtime", emitterPrefix: "githubHttpProbe", surface: "bff" },
+  { owner: "keiko-connector-runtime", emitterPrefix: "githubJobLog", surface: "bff" },
   { owner: "keiko-connector-mcp", emitterPrefix: "activity", surface: "tools-workflows" },
   { owner: "keiko-local-knowledge", emitterPrefix: "", surface: "memory-knowledge" },
   { owner: "keiko-memory-consolidation", emitterPrefix: "", surface: "memory-knowledge" },

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e9d9b2ba71b9889e59507f449cf02f92f5d3a0d693733f388f946c817a36ba1c",
+    "catalogDigest": "07a31dca221ba5dcf2db05310777d910d6a54557bd30c74a9256882adfdb9620",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36901,6 +36901,63 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "github.check-log.read",
+        "category": "http",
+        "owner": "keiko-connector-runtime",
+        "emitter": "githubJobLog.recordCheckLog",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "read",
+              "no-redirect",
+              "redirect-refused",
+              "storage-refused",
+              "too-large",
+              "credential-reflected"
+            ]
+          },
+          "storage": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["github-storage", "other"]
+          },
+          "bytes": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "tailBytes": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-transport"],
+        "proofIds": ["github.check-log.read.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-connector-runtime/src/githubJobLog.ts:39",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubJobLog.ts:93"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "category": "gateway",
         "owner": "keiko-connector-runtime",
         "emitter": "githubEverydayActivity.record",
@@ -41675,8 +41732,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.failed.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:80",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:540"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:85",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:616"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41709,8 +41766,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.transport.write.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:62",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:553"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:67",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:629"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -62965,16 +63022,24 @@
         "requiredLifecycleOperations": {
           "start": ["github.transport.write"],
           "state": [],
-          "end": [],
+          "end": ["github.check-log.read"],
           "failure": ["github.transport.failed"],
           "loss": []
         },
-        "requiredCausalOperations": ["github.transport.failed", "github.transport.write"],
+        "requiredCausalOperations": [
+          "github.check-log.read",
+          "github.transport.failed",
+          "github.transport.write"
+        ],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["github.transport.failed", "github.transport.write"],
+        "requiredProofOperations": [
+          "github.check-log.read",
+          "github.transport.failed",
+          "github.transport.write"
+        ],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["github.transport.write"],
-        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredResourceOperations": ["github.check-log.read", "github.transport.write"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
       },
@@ -117722,15 +117787,19 @@
           "failureClass": "github-transport",
           "requirementContract": "github-transport",
           "productSurfaces": ["keiko-connector-runtime"],
-          "lifecycleTransitions": ["failure", "start"],
+          "lifecycleTransitions": ["end", "failure", "start"],
           "lifecycleOperations": {
             "start": ["github.transport.write"],
             "state": [],
-            "end": [],
+            "end": ["github.check-log.read"],
             "failure": ["github.transport.failed"],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "github.check-log.read",
+              "mode": "correlation"
+            },
             {
               "op": "github.transport.failed",
               "mode": "correlation"
@@ -117741,9 +117810,51 @@
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["github.transport.write"],
+          "resourceSignals": ["github.check-log.read", "github.transport.write"],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "github.check-log.read",
+              "owner": "keiko-connector-runtime",
+              "category": "http",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "bytes",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "storage",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "tailBytes",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.check-log.read.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "github.transport.failed",
               "owner": "keiko-connector-runtime",
@@ -136490,6 +136601,12 @@
       "package": "keiko-connector-runtime"
     },
     {
+      "op": "github.check-log.read",
+      "category": "http",
+      "site": "packages/keiko-connector-runtime/src/githubJobLog.ts:42",
+      "package": "keiko-connector-runtime"
+    },
+    {
       "op": "github.comment-issue",
       "category": "gateway",
       "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:119",
@@ -136648,13 +136765,13 @@
     {
       "op": "github.transport.failed",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:83",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:88",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.transport.write",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:65",
+      "site": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:70",
       "package": "keiko-connector-runtime"
     },
     {
@@ -144345,6 +144462,7 @@
     "github.branches",
     "github.chat.binding",
     "github.check-failures",
+    "github.check-log.read",
     "github.comment-issue",
     "github.commits",
     "github.connection.activity",

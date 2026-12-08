@@ -480,6 +480,7 @@
   "git.verified-commit.authority": "tools-workflows",
   "github.branches": "bff",
   "github.check-failures": "bff",
+  "github.check-log.read": "bff",
   "github.comment-issue": "bff",
   "github.commits": "bff",
   "github.connection.activity": "bff",
