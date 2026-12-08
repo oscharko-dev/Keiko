@@ -1196,3 +1196,12 @@ card's audit and failed-checks texts name unjudged reviews and incomplete check 
 Chromium cases passed in the Linux gates image with Node 26.13.1, including real BFF outage
 recovery. Only the three records were renewed; they bind the revised sources and pass the freshness
 gate. The Editor B1, B2 and B3 budgets passed with the committed, byte-identical bundle record.
+
+## GitHub connector story completion — 2026-12-08 (#4612, #4615)
+
+The Git window keeps the changed files below an operation or detached-HEAD notice, its New branch
+dialog offers a detached HEAD's commit, the commit gate names a missing branch, and the result card
+views and the token guide changed with the story's gaps. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1, including real BFF outage recovery. The three records and the Editor
+bundle record were renewed from a clean export of `2fdd72a28`; the B1, B2 and B3 budgets passed and
+`check:package-surface:assembled` passed in the same container.
