@@ -1,6 +1,7 @@
 import { URL } from "node:url";
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { turnResultCard } from "../testing/github-chat-lab/everyday-browser-context.mjs";
 import { checkedLabEvidence } from "../testing/github-chat-lab/lab-evidence.mjs";
 import {
   AUDIT_HISTORY_READS_MAX,
@@ -351,5 +352,40 @@ describe("Release 3 receipts", () => {
       passed: true,
     };
     expect(checkedLabEvidence(receipt)).toBe(receipt);
+  });
+});
+
+/** A Chat region that has rendered `count` result cards of the asked operation. */
+function cardRegion(count) {
+  const asked = [];
+  const region = {
+    getByRole: (role, options) => {
+      asked.push([role, options]);
+      return {
+        count: () => Promise.resolve(count),
+        nth: (index) => ({
+          index,
+          waitFor: () =>
+            index < count ? Promise.resolve() : Promise.reject(new Error("Timeout exceeded")),
+        }),
+      };
+    },
+  };
+  return { region, asked };
+}
+
+describe("the result card a walked turn is bound to", () => {
+  it("is the first card after the ones earlier turns of the same operation left", async () => {
+    const { region, asked } = cardRegion(3);
+    const card = await turnResultCard(region, "github.create-release", 2, 1);
+    expect(card.index).toBe(2);
+    expect(asked).toEqual([["region", { name: "Create draft release", exact: true }]]);
+  });
+
+  it("fails when the turn rendered no card of its own, rather than keeping an older one", async () => {
+    const { region } = cardRegion(2);
+    await expect(turnResultCard(region, "github.create-release", 2, 1)).rejects.toMatchObject({
+      code: "turn-result-card-missing",
+    });
   });
 });

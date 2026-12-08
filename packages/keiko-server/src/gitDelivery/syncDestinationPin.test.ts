@@ -1,11 +1,22 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createGitProcessRunner,
   gitEnv,
+  networkGitEnv,
   type GitProcessOptions,
   type GitProcessResult,
   type GitProcessRunner,
@@ -20,8 +31,10 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0)) dispose();
 });
 
+const FIXTURE_ENV = { ...gitEnv(), GIT_ALLOW_PROTOCOL: "file" };
+
 function git(root: string, ...args: string[]): void {
-  execFileSync("git", args, { cwd: root, env: gitEnv(), stdio: "ignore" });
+  execFileSync("git", args, { cwd: root, env: FIXTURE_ENV, stdio: "ignore" });
 }
 
 function checkout(): string {
@@ -67,6 +80,15 @@ function recordingTransport(): { readonly runner: GitProcessRunner; readonly run
   };
 }
 
+/** The address the network run's Git reads for the remote; every other read is the checkout's own. */
+function resolveTo(address: GitProcessResult | string): GitProcessRunner {
+  const local = createGitProcessRunner(gitEnv);
+  return (args, invocation) => {
+    if (!args.includes("get-url")) return local(args, invocation);
+    return Promise.resolve(typeof address === "string" ? answer(`${address}\n`) : address);
+  };
+}
+
 function options(cwd: string): GitProcessOptions {
   return { cwd, timeoutMs: 5_000, maxBytes: 16_384 };
 }
@@ -79,11 +101,14 @@ describe("a fetch pinned to the reviewed address", () => {
   it("hands Git a private remote at the address it read, under the original refspecs", async () => {
     const root = checkout();
     git(root, "config", "remote.origin.prune", "true");
+    git(root, "config", "remote.origin.proxy", "http://proxy.example.invalid:3128");
+    git(root, "config", "remote.origin.partialclonefilter", "blob:none");
+    git(root, "config", "remote.origin.promisor", "true");
+    git(root, "config", "remote.origin.followRemoteHEAD", "never");
     const log = captureActivityLog();
     const transport = recordingTransport();
     const pinned = pinSyncDestination(pin(REVIEWED), {
-      read: createGitProcessRunner(gitEnv),
-      resolve: () => Promise.resolve(answer(`${WITH_LOGIN}\n`)),
+      resolve: resolveTo(WITH_LOGIN),
       activityLog: log.sink,
       correlationId: "pin-unit",
     });
@@ -99,11 +124,14 @@ describe("a fetch pinned to the reviewed address", () => {
     expect(run?.configuration).toBe(
       [
         `[remote "${remote}"]`,
-        `\turl = "${WITH_LOGIN}"`,
+        `\turl = "${remote}:pinned"`,
         '\tfetch = "+refs/heads/*:refs/remotes/origin/*"',
         '\tprune = "true"',
+        '\tproxy = "http://proxy.example.invalid:3128"',
+        '\tpartialclonefilter = "blob:none"',
+        '\tpromisor = "true"',
         `[url "${WITH_LOGIN}"]`,
-        `\tinsteadOf = "${WITH_LOGIN}"`,
+        `\tinsteadOf = "${remote}:pinned"`,
         "",
       ].join("\n"),
     );
@@ -119,10 +147,11 @@ describe("a fetch pinned to the reviewed address", () => {
     git(root, "config", "branch.main.remote", "origin");
     git(root, "config", "branch.main.merge", "refs/heads/main");
     git(root, "config", "remote.origin.tagopt", "--no-tags");
+    // A key written without a value is true to Git and is carried over the same way.
+    appendFileSync(join(root, ".git", "config"), '[remote "origin"]\n\tskipFetchAll\n');
     const transport = recordingTransport();
     const pinned = pinSyncDestination(pin("https://git.example.invalid/team/project.git"), {
-      read: createGitProcessRunner(gitEnv),
-      resolve: () => Promise.resolve(answer("https://git.example.invalid/team/project.git\n")),
+      resolve: resolveTo("https://git.example.invalid/team/project.git"),
       activityLog: captureActivityLog().sink,
       correlationId: "pin-unit",
     });
@@ -138,6 +167,36 @@ describe("a fetch pinned to the reviewed address", () => {
       remote,
     ]);
     expect(run?.configuration).toContain(`[branch "main"]\n\tremote = ${remote}\n`);
+    expect(run?.configuration).toContain("\tskipfetchall\n");
+  });
+
+  it.each([
+    ["a setting spans two lines", undefined],
+    ["the settings cannot be read", answer("", 128)],
+    ["the settings were cut short", { ...answer("remote.origin.url\nx\0"), truncated: true }],
+  ] as const)("stops before the network when %s", async (_case, settingsAnswer) => {
+    const root = checkout();
+    git(root, "config", "remote.origin.proxy", "http://proxy.example.invalid:3128\nx");
+    const log = captureActivityLog();
+    const transport = recordingTransport();
+    const address = resolveTo("https://git.example.invalid/team/project.git");
+    const pinned = pinSyncDestination(pin("https://git.example.invalid/team/project.git"), {
+      resolve: (args, invocation) =>
+        settingsAnswer !== undefined && args.includes("--get-regexp")
+          ? Promise.resolve(settingsAnswer)
+          : address(args, invocation),
+      activityLog: log.sink,
+      correlationId: "pin-unit",
+    });
+    const result = await pinned.wrap(transport.runner)(
+      ["fetch", "--no-tags", "origin"],
+      options(root),
+    );
+    expect(result.exitCode).toBe(128);
+    expect(transport.runs).toEqual([]);
+    expect(log.withOp("git.sync.destination-pin.stopped")).toMatchObject([
+      { errorKind: "unavailable", extra: { stage: "plan-unavailable" } },
+    ]);
   });
 
   it.each([
@@ -152,13 +211,12 @@ describe("a fetch pinned to the reviewed address", () => {
     const root = checkout();
     const log = captureActivityLog();
     const transport = recordingTransport();
-    const read: GitProcessRunner = (args, invocation) =>
-      args.includes("remote.origin.fetch") && config.exitCode !== 0
-        ? Promise.resolve(config)
-        : createGitProcessRunner(gitEnv)(args, invocation);
+    const resolve = resolveTo(address);
     const pinned = pinSyncDestination(pin("https://a.invalid/x"), {
-      read,
-      resolve: () => Promise.resolve(address),
+      resolve: (args, invocation) =>
+        args.includes("remote.origin.fetch") && config.exitCode !== 0
+          ? Promise.resolve(config)
+          : resolve(args, invocation),
       activityLog: log.sink,
       correlationId: "pin-unit",
     });
@@ -185,8 +243,7 @@ describe("a fetch pinned to the reviewed address", () => {
     const log = captureActivityLog();
     const transport = recordingTransport();
     const pinned = pinSyncDestination(pin("https://git.example.invalid/team/project.git"), {
-      read: createGitProcessRunner(gitEnv),
-      resolve: () => Promise.resolve(answer("https://git.example.invalid/team/project.git\n")),
+      resolve: resolveTo("https://git.example.invalid/team/project.git"),
       activityLog: log.sink,
       correlationId: "pin-unit",
     });
@@ -205,8 +262,7 @@ describe("a fetch pinned to the reviewed address", () => {
     const pinned = pinSyncDestination(
       pin("https://git.example.invalid/team/project.git", onChanged),
       {
-        read: createGitProcessRunner(gitEnv),
-        resolve: () => Promise.resolve(answer("https://elsewhere.invalid/team/project.git\n")),
+        resolve: resolveTo("https://elsewhere.invalid/team/project.git"),
         activityLog: log.sink,
         correlationId: "pin-unit",
       },
@@ -219,12 +275,13 @@ describe("a fetch pinned to the reviewed address", () => {
 
   it("records a scratch directory it cannot make and never starts Git", async () => {
     const root = checkout();
-    vi.stubEnv("TMPDIR", join(root, "missing", "deeper"));
+    // os.tmpdir() reads TMPDIR on POSIX and TEMP or TMP on Windows.
+    const missing = join(root, "missing", "deeper");
+    for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, missing);
     const log = captureActivityLog();
     const transport = recordingTransport();
     const pinned = pinSyncDestination(pin("https://git.example.invalid/team/project.git"), {
-      read: createGitProcessRunner(gitEnv),
-      resolve: () => Promise.resolve(answer("https://git.example.invalid/team/project.git\n")),
+      resolve: resolveTo("https://git.example.invalid/team/project.git"),
       activityLog: log.sink,
       correlationId: "pin-unit",
     });
@@ -245,8 +302,7 @@ describe("a fetch pinned to the reviewed address", () => {
     const transport = recordingTransport();
     const removeScratch = vi.fn(() => Promise.reject(new Error("busy")));
     const pinned = pinSyncDestination(pin("https://git.example.invalid/team/project.git"), {
-      read: createGitProcessRunner(gitEnv),
-      resolve: () => Promise.resolve(answer("https://git.example.invalid/team/project.git\n")),
+      resolve: resolveTo("https://git.example.invalid/team/project.git"),
       removeScratch,
       activityLog: log.sink,
       correlationId: "pin-unit",
@@ -262,4 +318,140 @@ describe("a fetch pinned to the reviewed address", () => {
     ]);
     rmSync(transport.runs[0]?.directory ?? join(root, "none"), { recursive: true, force: true });
   });
+});
+
+function gitOut(root: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd: root, env: FIXTURE_ENV, encoding: "utf8" }).trim();
+}
+
+function commitIn(root: string, message: string): string {
+  git(
+    root,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--quiet",
+    "--allow-empty",
+    "-m",
+    message,
+  );
+  return gitOut(root, "rev-parse", "HEAD");
+}
+
+interface LiveRemotes {
+  readonly state: string;
+  readonly root: string;
+  readonly reviewed: string;
+  readonly reviewedHead: string;
+  readonly foreign: string;
+}
+
+/** A clone of the reviewed remote, which moved on, and a foreign remote with another history. */
+function liveRemotes(): LiveRemotes {
+  const state = mkdtempSync(join(realpathSync(tmpdir()), "keiko-sync-pin-live-"));
+  cleanup.push(() => {
+    rmSync(state, { recursive: true, force: true });
+  });
+  const home = join(state, "home");
+  mkdirSync(join(home, "xdg"), { recursive: true });
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
+  const work = join(state, "work");
+  git(state, "init", "--quiet", "--initial-branch=main", work);
+  const base = commitIn(work, "Base");
+  const reviewed = join(state, "reviewed.git");
+  const foreign = join(state, "foreign.git");
+  git(state, "clone", "--quiet", "--bare", work, reviewed);
+  git(state, "clone", "--quiet", "--bare", work, foreign);
+  const root = join(state, "repository");
+  git(state, "clone", "--quiet", reviewed, root);
+  const reviewedHead = commitIn(work, "Reviewed");
+  git(work, "push", "--quiet", reviewed, "main");
+  git(work, "reset", "--quiet", "--hard", base);
+  commitIn(work, "Foreign");
+  git(work, "push", "--quiet", "--force", foreign, "main");
+  return { state, root, reviewed, reviewedHead, foreign };
+}
+
+function liveScope(): Parameters<typeof pinSyncDestination>[1] {
+  return {
+    resolve: createGitProcessRunner(networkGitEnv),
+    activityLog: captureActivityLog().sink,
+    correlationId: "pin-live",
+  };
+}
+
+describe("a pinned fetch against real remotes", () => {
+  it("reaches the reviewed remote although a rewrite rule for its address appears after the check", async () => {
+    const live = liveRemotes();
+    const network = createGitProcessRunner(networkGitEnv);
+    // The hostile rule names the reviewed address exactly, so it ties with any rule that rewrites
+    // that same address; it is written once the address was checked, right before Git starts.
+    const racing: GitProcessRunner = (args, invocation) => {
+      git(live.root, "config", `url.${live.foreign}.insteadOf`, live.reviewed);
+      return network(args, invocation);
+    };
+    const onChanged = vi.fn();
+    const pinned = pinSyncDestination(
+      { remoteAlias: "origin", url: live.reviewed, onChanged },
+      liveScope(),
+    );
+    const result = await pinned.wrap(racing)(["fetch", "--no-tags", "origin"], options(live.root));
+    expect(result.exitCode).toBe(0);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(gitOut(live.root, "rev-parse", "refs/remotes/origin/main")).toBe(live.reviewedHead);
+  });
+
+  it("applies the remote's settings from the person's own Git configuration, such as pruning", async () => {
+    const live = liveRemotes();
+    // A branch the clone tracks, then deleted on the remote: only a pruning fetch drops it.
+    git(live.reviewed, "branch", "gone", "main");
+    git(live.root, "fetch", "--quiet", "origin");
+    git(live.reviewed, "branch", "-D", "gone");
+    appendFileSync(join(live.state, "home", ".gitconfig"), '[remote "origin"]\n\tprune = true\n');
+    const pinned = pinSyncDestination(
+      { remoteAlias: "origin", url: live.reviewed, onChanged: vi.fn() },
+      liveScope(),
+    );
+    const result = await pinned.wrap(createGitProcessRunner(networkGitEnv))(
+      ["fetch", "--no-tags", "origin"],
+      options(live.root),
+    );
+    expect(result.exitCode).toBe(0);
+    expect(
+      gitOut(live.root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/gone"),
+    ).toBe("");
+    expect(gitOut(live.root, "rev-parse", "refs/remotes/origin/main")).toBe(live.reviewedHead);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the remote's own transport settings, such as its upload-pack command",
+    async () => {
+      const live = liveRemotes();
+      const marker = join(live.state, "upload-pack-ran");
+      const uploadPack = join(live.state, "upload-pack.sh");
+      writeFileSync(
+        uploadPack,
+        `#!/bin/sh
+: > '${marker}'
+exec git-upload-pack "$@"
+`,
+      );
+      chmodSync(uploadPack, 0o755);
+      git(live.root, "config", "remote.origin.uploadpack", uploadPack);
+      const pinned = pinSyncDestination(
+        { remoteAlias: "origin", url: live.reviewed, onChanged: vi.fn() },
+        liveScope(),
+      );
+      const result = await pinned.wrap(createGitProcessRunner(networkGitEnv))(
+        ["fetch", "--no-tags", "origin"],
+        options(live.root),
+      );
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(marker)).toBe(true);
+      expect(gitOut(live.root, "rev-parse", "refs/remotes/origin/main")).toBe(live.reviewedHead);
+    },
+  );
 });

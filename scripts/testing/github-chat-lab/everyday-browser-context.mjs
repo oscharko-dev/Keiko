@@ -192,6 +192,25 @@ const CARD_HEADINGS = {
   "github.publish-release": "Publish release (public)",
 };
 
+/** The result cards one operation has rendered in the Chat so far, oldest first. */
+function resultCards(region, operation) {
+  return region.getByRole("region", { name: CARD_HEADINGS[operation], exact: true });
+}
+
+/**
+ * The card this turn rendered: the first after the `cardsBefore` an earlier turn of the same
+ * operation left in the Chat. A turn whose card never appears fails, never reads an older card.
+ */
+export async function turnResultCard(region, operation, cardsBefore, timeout = 30_000) {
+  const card = resultCards(region, operation).nth(cardsBefore);
+  try {
+    await card.waitFor({ timeout });
+  } catch {
+    throw new LabError("turn-result-card-missing");
+  }
+  return card;
+}
+
 /** With `LAB_CAPTURE_DIR` set, every result card is kept for the visual check of the walk. */
 async function captureCard(card, operation) {
   const directory = process.env.LAB_CAPTURE_DIR;
@@ -199,7 +218,8 @@ async function captureCard(card, operation) {
     await card.screenshot({ path: join(directory, `${operation}-${String(Date.now())}.png`) });
 }
 
-async function observe(run, scenario, prior, timeoutMs, signal) {
+async function observe(run, scenario, turn, timeoutMs, signal) {
+  const { prior, cardsBefore } = turn;
   const deadline = Date.now() + timeoutMs;
   const decided = new Set();
   while (Date.now() < deadline) {
@@ -210,10 +230,7 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
     await decidePending(run, scenario, exchanges, decided);
     if (user && ["completed", "failed", "cancelled"].includes(user.turnState)) {
       const data = completedResult(exchanges, scenario, decided.size);
-      const card = run.region
-        .getByRole("region", { name: CARD_HEADINGS[scenario.operation], exact: true })
-        .last();
-      await card.waitFor();
+      const card = await turnResultCard(run.region, scenario.operation, cardsBefore);
       await captureCard(card, scenario.operation);
       if (scenario.refusalText)
         requireLab(
@@ -230,6 +247,7 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
 export async function walkGitHubTurn(run, scenario, signal) {
   const before = await chatMessages(run.page, run.context, run.chat.id);
   const prior = new Set(before.map(({ id }) => id));
+  const cardsBefore = await resultCards(run.region, scenario.operation).count();
   const prompt = scenario.prompt;
   if (run.modelTurns && !run.modelTurns.has(prompt)) {
     run.modelTurns.set(prompt, {
@@ -251,7 +269,7 @@ export async function walkGitHubTurn(run, scenario, signal) {
   const request = run.page.waitForRequest(isChatSendRequest);
   await run.region.getByRole("button", { name: "Send message", exact: true }).click();
   requireLab((await request).postDataJSON().chatId === run.chat.id, "everyday-turn-wrong-chat");
-  return observe(run, scenario, prior, 240000, signal);
+  return observe(run, scenario, { prior, cardsBefore }, 240000, signal);
 }
 
 async function decidePending(run, scenario, exchanges, decided) {

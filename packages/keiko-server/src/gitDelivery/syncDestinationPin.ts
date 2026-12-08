@@ -3,8 +3,10 @@
 // check that it still names the reviewed address and the moment Git contacts the network: a pull
 // waits for the workspace write gate, Git waits for its credential helpers. The run therefore reads
 // the remote's effective address once, compares it with the reviewed one, and hands Git a private
-// remote pinned to exactly that address. The remote's own refspecs, tag option and pruning still
-// apply, and a pull still merges its branch's configured upstream branch.
+// remote pinned to exactly that address. Every other setting of the remote carries over to the
+// private one (its refspecs, tag option and pruning, and its transport: proxy, upload-pack command,
+// helper, partial-clone filter, server options), and a pull still merges its branch's configured
+// upstream branch.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,9 +42,10 @@ export interface SyncDestinationPin {
 
 /** What a pinned run reads the checkout with and where it reports why it stopped. */
 export interface SyncDestinationPinScope {
-  /** The config-isolated local read of the remote's refspecs, tag option and pruning. */
-  readonly read: GitProcessRunner;
-  /** A local read with the network run's own configuration scope: the address Git would reach. */
+  /**
+   * A local read with the network run's own configuration scope, the person's own Git
+   * configuration included: the address Git would reach and every setting of the remote.
+   */
   readonly resolve: GitProcessRunner;
   readonly removeScratch?: typeof rm | undefined;
   readonly activityLog: ServerLogSink;
@@ -123,6 +126,71 @@ function stopped(
   return NOT_STARTED;
 }
 
+/** The remote's settings Git would apply, beside the ones the private remote sets itself. */
+type RemoteSetting = readonly [key: string, value: string | undefined];
+
+// The private remote sets its own address; refspecs, tag option and pruning come from the plan, and
+// whether Git follows the remote's HEAD concerns the remote-tracking refs of the remote's own name.
+const PLANNED_REMOTE_KEYS: ReadonlySet<string> = new Set([
+  "url",
+  "fetch",
+  "tagopt",
+  "prune",
+  "prunetags",
+  "followremotehead",
+]);
+const REMOTE_KEY = /^[a-z][a-z0-9-]*$/u;
+const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/gu;
+const ESCAPED_MATCH = String.raw`\$&`;
+
+function remoteSetting(entry: string, prefix: string): RemoteSetting | undefined {
+  const separator = entry.indexOf("\n");
+  const name = separator < 0 ? entry : entry.slice(0, separator);
+  const key = name.startsWith(prefix) ? name.slice(prefix.length) : "";
+  const value = separator < 0 ? undefined : entry.slice(separator + 1);
+  if (!REMOTE_KEY.test(key) || (value !== undefined && UNSAFE_VALUE.test(value))) return undefined;
+  return [key, value];
+}
+
+/** Every `remote.<alias>.*` setting the network run's Git reads, or none when one cannot be carried. */
+async function remoteSettings(
+  scope: SyncDestinationPinScope,
+  remoteAlias: string,
+  options: GitProcessOptions,
+): Promise<readonly RemoteSetting[] | undefined> {
+  const prefix = `remote.${remoteAlias}.`;
+  const result = await scope.resolve(
+    [
+      ...GIT_BASE_ARGS,
+      "-C",
+      options.cwd,
+      "config",
+      "--null",
+      "--get-regexp",
+      `^${prefix.replaceAll(REGEXP_SPECIAL, ESCAPED_MATCH)}`,
+    ],
+    {
+      cwd: options.cwd,
+      expectedExitCodes: [0, 1],
+      maxBytes: 65_536,
+      timeoutMs: Math.min(options.timeoutMs, 5_000),
+      abortSignal: options.abortSignal,
+    },
+  );
+  if (result.truncated || result.timedOut === true || result.aborted === true) return undefined;
+  if (result.exitCode === 1 && result.stdout === "") return [];
+  if (result.exitCode !== 0 || !result.stdout.endsWith("\0")) return undefined;
+  const settings = result.stdout
+    .slice(0, -1)
+    .split("\0")
+    .map((entry) => remoteSetting(entry, prefix));
+  if (settings.includes(undefined)) return undefined;
+  return settings.filter(
+    (setting): setting is RemoteSetting =>
+      setting !== undefined && !PLANNED_REMOTE_KEYS.has(setting[0]),
+  );
+}
+
 /** The address a fetch from this remote reaches now, as the network run's own Git reads it. */
 async function effectiveAddress(
   scope: SyncDestinationPinScope,
@@ -155,27 +223,44 @@ function quoted(value: string): string {
   return `"${escaped}"`;
 }
 
+/** The private remote's name and the address placeholder only its own rewrite rule knows. */
+interface PrivateRemote {
+  readonly name: string;
+  readonly placeholder: string;
+}
+
+function privateRemote(): PrivateRemote {
+  const token = randomBytes(12).toString("hex");
+  return { name: `keiko-sync-${token}`, placeholder: `keiko-sync-${token}:pinned` };
+}
+
 /**
- * A private remote reaching exactly `address` with the original remote's refspecs and pruning; a
- * rewrite rule of the address to itself outranks every user rule that matches a shorter prefix.
+ * A private remote reaching exactly `address` with the original remote's settings. Its URL is a
+ * random placeholder that one rewrite rule maps to the address: Git rewrites a URL once, by the
+ * longest matching rule, so no rule of the user's, written before or during the run, can match the
+ * placeholder as long or redirect the address it yields.
  */
 function pinConfiguration(
-  privateRemote: string,
+  remote: PrivateRemote,
   address: string,
   plan: FetchRefspecs,
+  settings: readonly RemoteSetting[],
 ): string | undefined {
   const values = [...plan.refspecs, ...plan.pruning.map(([, value]) => value), plan.branch ?? ""];
   if (values.some((value) => UNSAFE_VALUE.test(value))) return undefined;
   const lines = [
-    `[remote "${privateRemote}"]`,
-    `\turl = ${quoted(address)}`,
+    `[remote "${remote.name}"]`,
+    `\turl = ${quoted(remote.placeholder)}`,
     ...plan.refspecs.map((refspec) => `\tfetch = ${quoted(refspec)}`),
     ...plan.pruning.map(([key, value]) => `\t${key} = ${quoted(value)}`),
+    ...settings.map(([key, value]) =>
+      value === undefined ? `\t${key}` : `\t${key} = ${quoted(value)}`,
+    ),
     `[url ${quoted(address)}]`,
-    `\tinsteadOf = ${quoted(address)}`,
+    `\tinsteadOf = ${quoted(remote.placeholder)}`,
     ...(plan.branch === undefined
       ? []
-      : [`[branch ${quoted(plan.branch)}]`, `\tremote = ${privateRemote}`]),
+      : [`[branch ${quoted(plan.branch)}]`, `\tremote = ${remote.name}`]),
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -232,15 +317,21 @@ function pinnedArgs(
   ];
 }
 
+/** What the pinned run is handed: the remote's plan and settings, and the reviewed address. */
+interface PinnedTarget {
+  readonly plan: FetchRefspecs;
+  readonly settings: readonly RemoteSetting[];
+  readonly address: string;
+}
+
 async function runPinned(
   runner: GitProcessRunner,
   scope: SyncDestinationPinScope,
-  plan: FetchRefspecs,
-  address: string,
+  target: PinnedTarget,
   options: GitProcessOptions,
 ): Promise<GitProcessResult> {
-  const privateRemote = `keiko-sync-${randomBytes(12).toString("hex")}`;
-  const configuration = pinConfiguration(privateRemote, address, plan);
+  const remote = privateRemote();
+  const configuration = pinConfiguration(remote, target.address, target.plan, target.settings);
   if (configuration === undefined) return stopped(scope, "plan-unavailable");
   const directory = await pinScratch(scope);
   // `pinScratch` has recorded why it could not make the directory.
@@ -249,7 +340,7 @@ async function runPinned(
     const path = await writePinConfiguration(scope, directory, configuration);
     // `writePinConfiguration` has recorded why it could not write the file.
     if (path === undefined) return NOT_STARTED;
-    return await runner(pinnedArgs(options.cwd, path, privateRemote, plan), options);
+    return await runner(pinnedArgs(options.cwd, path, remote.name, target.plan), options);
   } finally {
     await removePinScratch(directory, scope);
   }
@@ -275,12 +366,14 @@ export function pinSyncDestination(
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {
-        const plan = await readGitHubFetchRefspecs(scope.read, pin.remoteAlias, args, options);
+        const plan = await readGitHubFetchRefspecs(scope.resolve, pin.remoteAlias, args, options);
         if (plan === undefined) return stopped(scope, "plan-unavailable");
         const address = await effectiveAddress(scope, pin.remoteAlias, options);
         if (address === undefined) return stopped(scope, "plan-unavailable");
         if (!reviewedAddress(address, pin.url)) return stop();
-        return runPinned(runner, scope, plan, address, options);
+        const settings = await remoteSettings(scope, pin.remoteAlias, options);
+        if (settings === undefined) return stopped(scope, "plan-unavailable");
+        return runPinned(runner, scope, { plan, settings, address }, options);
       },
   };
 }

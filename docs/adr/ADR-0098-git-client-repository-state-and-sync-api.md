@@ -230,10 +230,14 @@ resolves the remote and its address again after the decision and refuses with
 `changed-since-review`, fetching nothing, when the remote or the branch's remote was re-pointed
 while the card was open. Git then never resolves the remote again: the run reads the remote's
 effective address once in the network run's own config scope, compares it with the reviewed one
-and hands Git a private remote pinned to exactly that address (an include file carrying the
-remote's refspecs, tag option, pruning and, for a pull, the branch's upstream), so a remote
-re-pointed during a pull's write gate or Git's credential discovery is never fetched from; one that
-no longer reaches the reviewed address stops before the network as `changed-since-review`. The
+and hands Git a private remote pinned to exactly that address (an include file carrying every
+other setting of the remote, from its refspecs, tag option and pruning to its proxy, upload-pack
+command and partial-clone filter, and, for a pull, the branch's upstream). The private remote's URL
+is a random placeholder that one rewrite rule maps to the address; Git rewrites a URL once, by the
+longest matching rule, so no rewrite rule of the user's, even one written during the run, can
+redirect it. A remote re-pointed during a pull's write gate or Git's credential discovery is
+therefore never fetched from; one that no longer reaches the reviewed address stops before the
+network as `changed-since-review`, and a setting that cannot be carried over stops it unread. The
 connected GitHub transport fetches only when the repository its Pod binds is the reviewed one. A
 branch creation whose switch then fails reports
 `branch-created-switch-failed`, so the model and the person know the branch exists. A write that

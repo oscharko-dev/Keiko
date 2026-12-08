@@ -109,6 +109,59 @@ it("keeps every cleaned entry inside its byte bounds and the serialized context 
     assertFrequencyFloor({ what, count, runs, share: 0.1, validatedRuns: 200 });
 });
 
+// Printable characters, ASCII or not, that cleaning keeps, and characters it removes or keeps as
+// layout. Each generated input is built from them, so its expected output is known by construction.
+const PRINTABLE = Array.from("aZ7-é ßüΩ漢字—😀");
+const REMOVED = ["\u0000", "\u0001", "\u0007", "\u007f", "\u0085", "\u009f", "\u200b", "\u202e"];
+const LAYOUT = ["\n", "\t"];
+
+interface CleaningCase {
+  readonly input: string;
+  readonly expected: string;
+  readonly removed: number;
+}
+
+function cleaningCase(random: Parameters<Generator<string>>[0]): CleaningCase {
+  const pieces = Array.from({ length: random.integer(0, 40) }, () => {
+    const kind = random.pick(["printable", "printable", "removed", "layout"] as const);
+    if (kind === "removed") return { raw: random.pick(REMOVED), kept: "" };
+    const character = random.pick(kind === "layout" ? LAYOUT : PRINTABLE);
+    return { raw: character, kept: character };
+  });
+  // At least one printable non-ASCII character, so the row always yields an entry.
+  const anchor = random.pick(["é", "漢", "😀", "Ω"]);
+  pieces.splice(random.integer(0, pieces.length), 0, { raw: anchor, kept: anchor });
+  return {
+    input: pieces.map(({ raw }) => raw).join(""),
+    expected: pieces.map(({ kept }) => kept).join(""),
+    removed: pieces.filter(({ raw, kept }) => raw !== kept).length,
+  };
+}
+
+it("keeps every printable character, ASCII or not, and removes only controls and invisibles", async () => {
+  const name = "cleaning keeps printable Unicode and removes controls";
+  const seen = { removed: 0, cases: 0 };
+  await checkProperty({
+    name,
+    generate: cleaningCase,
+    property: ({ input, expected, removed }) => {
+      seen.cases += 1;
+      if (removed > 0) seen.removed += 1;
+      expect(onlyEntry(collect(summaryRow(input, "", ""))).title).toBe(expected);
+      expect(onlyEntry(collect(summaryRow("", input, ""))).text).toBe(expected);
+    },
+  });
+  const { runs } = propertySettings({ name });
+  expect(seen.cases).toBe(runs);
+  assertFrequencyFloor({
+    what: "case with a removed character",
+    count: seen.removed,
+    runs,
+    share: 0.5,
+    validatedRuns: 200,
+  });
+});
+
 it("redacts a credential the cap would cut, so no fragment of it survives", async () => {
   const name = "a credential straddling the cap is redacted before truncation";
   let straddling = 0;

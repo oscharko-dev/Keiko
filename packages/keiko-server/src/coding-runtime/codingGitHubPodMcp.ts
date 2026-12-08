@@ -106,6 +106,7 @@ const TOOLS = Object.freeze(
     ...GITHUB_REVIEW_WORKFLOW.map(({ name, risk }) => [name, risk] as const),
     ["github.review-templates", "read"] as const,
     ["github.review-summary", "read"] as const,
+    ["github.review-audit", "read"] as const,
   ]),
 );
 

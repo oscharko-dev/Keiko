@@ -767,12 +767,14 @@ names, filesystem paths, remote identifiers or credential data.
 
 `git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped before Git
 contacted the network. The run reads the remote's effective address once, compares it with the
-address its card showed and hands Git a private remote pinned to that address, carrying the
-remote's own refspecs, tag option, pruning and, for a pull, the branch's upstream; a remote pointed
-elsewhere after its last check is never read again. The stage is `destination-changed` (the remote
-no longer reaches the reviewed address, recorded beside `chat.git.write` with
-`changed-since-review`), `plan-unavailable` (its refspecs or address could not be read, or a value
-spans a line), `scratch-unavailable` (the private configuration could not be written) or `cleanup`
+address its card showed and hands Git a private remote pinned to that address, carrying every
+other setting of the remote (refspecs, tag option, pruning, proxy, upload-pack command,
+partial-clone filter and the rest) and, for a pull, the branch's upstream. Its URL is a random
+placeholder only the run's own rewrite rule maps to that address, so a remote or rewrite rule
+pointed elsewhere after the last check is never read. The stage is `destination-changed` (the
+remote no longer reaches the reviewed address, recorded beside `chat.git.write` with
+`changed-since-review`), `plan-unavailable` (its refspecs, settings or address could not be read,
+or a value spans a line), `scratch-unavailable` (the private configuration could not be written) or `cleanup`
 (it could not be removed afterwards, the run's own result kept). A stage a throw ended also carries
 the error's `failureKind`, `frames` and `causeChain`. The record contains no address, ref name,
 filesystem path or credential data.

@@ -119,9 +119,10 @@ function syncGitHubWebUrls(seams: GitDeliverySyncSeams): readonly string[] | nul
 }
 
 /**
- * The reviewed destination a fetch or pull is bound to. Its address is read with the network run's
- * own configuration scope (an injected test runner reads it itself), so the comparison sees the
- * user's URL rewrites exactly as the fetch would.
+ * The reviewed destination a fetch or pull is bound to. Its address and the remote's settings are
+ * read with the network run's own configuration scope (an injected test runner reads them itself),
+ * so the comparison sees the user's URL rewrites, and the private remote the user's settings for
+ * the remote, exactly as a plain fetch would. The local status reads stay config-isolated.
  */
 function syncPin(
   seams: GitDeliverySyncSeams,
@@ -131,7 +132,6 @@ function syncPin(
 ): PinnedSyncDestination | undefined {
   if (seams.destinationPin === undefined) return undefined;
   return pinSyncDestination(seams.destinationPin, {
-    read: readRunner,
     resolve:
       seams.runner === undefined ? observe(createGitProcessRunner(networkGitEnv)) : readRunner,
     activityLog: sink,
