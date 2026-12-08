@@ -814,7 +814,11 @@ function noProxyTarget(target: string | undefined): HostPort | undefined {
   if (target === undefined || !URL.canParse(target)) return undefined;
   const url = new URL(target);
   const host = url.hostname.toLowerCase().replace(/^\[/u, "").replace(/\]$/u, "");
-  return { host, port: url.port === "" ? (url.protocol === "https:" ? "443" : "80") : url.port };
+  return { host, port: url.port === "" ? defaultPort(url.protocol) : url.port };
+}
+
+function defaultPort(protocol: string): string {
+  return protocol === "https:" ? "443" : "80";
 }
 
 // A rule that names a port: `host:port` or `[ipv6]:port`. A bare IPv6 address has several colons.

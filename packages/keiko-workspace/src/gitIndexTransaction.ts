@@ -444,13 +444,12 @@ export function gitSequencerOperationInProgress(
   workspaceRoot: string,
   fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<boolean> {
-  return new Promise((settle) => {
-    settle(
-      readGitState(fs, workspaceRoot, (base) =>
-        SEQUENCER_HEAD_FILES.some((name) => entryPresent(fs, join(base, name))),
-      ),
-    );
-  });
+  // Read after the current task, so an unreadable state rejects the promise instead of throwing.
+  return Promise.resolve().then(() =>
+    readGitState(fs, workspaceRoot, (base) =>
+      SEQUENCER_HEAD_FILES.some((name) => entryPresent(fs, join(base, name))),
+    ),
+  );
 }
 
 /**
@@ -492,15 +491,13 @@ export function gitOperationInProgressKind(
   workspaceRoot: string,
   fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<GitOperationInProgressKind | undefined> {
-  return new Promise((settle) => {
-    settle(
-      readGitState(
-        fs,
-        workspaceRoot,
-        (base) => OPERATION_MARKERS.find(([, name]) => entryPresent(fs, join(base, name)))?.[0],
-      ),
-    );
-  });
+  return Promise.resolve().then(() =>
+    readGitState(
+      fs,
+      workspaceRoot,
+      (base) => OPERATION_MARKERS.find(([, name]) => entryPresent(fs, join(base, name)))?.[0],
+    ),
+  );
 }
 
 const COMMIT_MESSAGE_STATE_FILES = ["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG"] as const;

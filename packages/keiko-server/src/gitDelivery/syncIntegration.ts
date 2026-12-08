@@ -403,19 +403,43 @@ export function meetIncoming(
   listing: string,
   ignoreCase: boolean,
 ): IncomingMeeting {
-  return meetIgnoredIndex(
-    incoming,
-    indexIgnored(listing, ignoreCase ? foldCase : samePath),
-    ignoreCase,
-  );
+  const fold = ignoreCase ? foldCase : samePath;
+  return meetIgnoredIndex(incoming, indexIgnored(listing, fold), fold);
 }
+
+/**
+ * How names are met: byte for byte, or, with `core.ignorecase`, folded as a case-insensitive file
+ * system stores them. Each way also says which incoming paths to read and how to find a file inside
+ * an ignored directory listed whole.
+ */
+interface NameComparison {
+  readonly fold: (path: string) => string;
+  readonly incomingGroups: (ignored: IgnoredIndex) => readonly string[][];
+  readonly insideExists: (
+    run: GitProcessRunner,
+    inside: readonly string[],
+    ignored: IgnoredIndex,
+    options: GitProcessOptions,
+  ) => Promise<boolean | undefined>;
+}
+
+const BYTE_EXACT_NAMES: NameComparison = {
+  fold: samePath,
+  incomingGroups: meetingPathspecs,
+  insideExists: (run, inside, _ignored, options) => ignoredFileExists(run, inside, options),
+};
+
+const CASE_FOLDED_NAMES: NameComparison = {
+  fold: foldCase,
+  incomingGroups: () => EVERY_INCOMING_PATH,
+  insideExists: ignoredFileExistsFolded,
+};
 
 function meetIgnoredIndex(
   incoming: readonly string[],
   ignored: IgnoredIndex,
-  ignoreCase: boolean,
+  fold: (path: string) => string,
 ): IncomingMeeting {
-  const fold = ignoreCase ? foldCase : samePath;
   const inside: string[] = [];
   for (const path of incoming) {
     const meeting = meetIgnored(fold(path), ignored);
@@ -442,28 +466,16 @@ async function ignoredFileInTheWay(
   if (ignoreCase === undefined) return undefined;
   const listing = await run(git(options, ...IGNORED_LISTING), listed(options));
   if (listing.exitCode !== 0 || listing.truncated) return undefined;
-  const ignored = indexIgnored(listing.stdout, ignoreCase ? foldCase : samePath);
+  const names = ignoreCase ? CASE_FOLDED_NAMES : BYTE_EXACT_NAMES;
+  const ignored = indexIgnored(listing.stdout, names.fold);
   if (ignored.entries.size === 0) return false;
-  const groups = ignoreCase ? EVERY_INCOMING_PATH : meetingPathspecs(ignored);
+  const groups = names.incomingGroups(ignored);
   const incoming = await meetingIncoming(run, tracking, replayed, options, read, groups);
   if (incoming === undefined) return undefined;
-  const meeting = meetIgnoredIndex(incoming, ignored, ignoreCase);
+  const meeting = meetIgnoredIndex(incoming, ignored, names.fold);
   if (meeting.inTheWay) return true;
   if (meeting.inside.length === 0) return false;
-  return insideIgnoredFileExists(run, meeting.inside, ignored, ignoreCase, options);
-}
-
-/** Whether an ignored file exists at an incoming path below an ignored directory listed whole. */
-function insideIgnoredFileExists(
-  run: GitProcessRunner,
-  inside: readonly string[],
-  ignored: IgnoredIndex,
-  ignoreCase: boolean,
-  options: GitProcessOptions,
-): Promise<boolean | undefined> {
-  return ignoreCase
-    ? ignoredFileExistsFolded(run, inside, ignored, options)
-    : ignoredFileExists(run, inside, options);
+  return names.insideExists(run, meeting.inside, ignored, options);
 }
 
 /**

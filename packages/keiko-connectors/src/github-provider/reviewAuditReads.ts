@@ -248,6 +248,21 @@ function eventsRequest(
   };
 }
 
+/** A rate limit ends the audit call; any other refused events read leaves the pull request marked. */
+function dismissalsRefused(list: Refused, pull: GitHubAuditPull): GitHubAuditPull | Refused {
+  return list.refused === "primary-rate-limit" || list.refused === "secondary-rate-limit"
+    ? list
+    : { ...pull, dismissalsUnavailable: true };
+}
+
+/** Keeps the first dismissal event read for each review. */
+function addDismissals(found: Map<number, GitHubReviewDismissal>, rows: Rows["rows"]): void {
+  for (const row of rows) {
+    const entry = dismissalEvent(row);
+    if (entry !== undefined && !found.has(entry[0])) found.set(entry[0], entry[1]);
+  }
+}
+
 /**
  * The dismissals of a pull request's reviews, read from its issue events, one page after another.
  * A rate limit ends the audit call with GitHub's reset time; any other failure, a page GitHub
@@ -268,14 +283,8 @@ export async function readDismissals(
       GITHUB_AUDIT_EVENTS_PART_SIZES,
       true,
     );
-    if ("refused" in list)
-      return list.refused === "primary-rate-limit" || list.refused === "secondary-rate-limit"
-        ? list
-        : { ...pull, dismissalsUnavailable: true };
-    for (const row of list.rows) {
-      const entry = dismissalEvent(row);
-      if (entry !== undefined && !found.has(entry[0])) found.set(entry[0], entry[1]);
-    }
+    if ("refused" in list) return dismissalsRefused(list, pull);
+    addDismissals(found, list.rows);
     if (list.unreadable > 0) return { ...pull, dismissalsUnavailable: true };
     if (!list.more) return { ...pull, dismissals: found };
   }

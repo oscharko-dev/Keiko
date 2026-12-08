@@ -132,7 +132,11 @@ const WRITE_GERUNDS = new Set(
 function namesOtherWrite(request: string): boolean {
   // "Pull request" names the target, not a write ("request" is also a write verb), and so does a
   // repository, branch or link: `fixture/merge` and `team/auto_merge` are names, not verbs.
-  const words = request.replace(/\b(?:pull|merge)[ -]requests?\b|\S*\/\S*/gu, " ");
+  const words = request
+    .replace(/\b(?:pull|merge)[ -]requests?\b/gu, " ")
+    .split(" ")
+    .filter((token) => !token.includes("/"))
+    .join(" ");
   for (const [word] of words.matchAll(/\p{L}[\p{L}-]*/gu)) {
     if (RERUN_VERBS.has(word)) continue;
     if (CHANGE_VERBS.has(word) || WRITE_GERUNDS.has(word)) return true;
