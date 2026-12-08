@@ -5,9 +5,11 @@ import {
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
-import type {
-  GitHubReadBinding,
-  GitHubReviewSubmitPorts,
+import {
+  parseGitHubRepositoryIdentity,
+  type GitHubReadBinding,
+  type GitHubRepository,
+  type GitHubReviewSubmitPorts,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-mcp";
 import { InputError, type GitHubConfig } from "./config.js";
@@ -22,11 +24,68 @@ export interface GitHubHttp {
   readonly write: (context: ManagedMcpInvocationContext, current: () => boolean) => Write;
 }
 
+/** One verified connection. The repository scope is attached once it is known. */
+export interface GitHubLink {
+  readonly source: GitHubGatewayHttpOptions;
+  readonly target: GitHubTarget;
+  readonly accountId: GitHubReadBinding["accountId"];
+}
+
+type GitHubTarget = Parameters<typeof requestGatewayGitHubRead>[1];
+
 export async function gitHubHttp(
   config: GitHubConfig,
   ports: ApplicationPorts,
   fetchImpl?: typeof fetch,
 ): Promise<GitHubHttp> {
+  return scopedGitHubHttp(config, await connectGitHub(config, ports, fetchImpl));
+}
+
+export function scopedGitHubHttp(config: GitHubConfig, link: GitHubLink): GitHubHttp {
+  const { source, target, accountId } = link;
+  return {
+    binding: { endpoints: target.endpoints, scope: config.scope, accountId },
+    ...scopedTransport(config, source, target),
+  };
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? Object.getOwnPropertyDescriptor(value, key)?.value
+    : undefined;
+}
+
+/** Resolves an `owner/name` pair to the repository GitHub reports for it, or `undefined`. */
+export async function lookupGitHubRepository(
+  link: GitHubLink,
+  owner: string,
+  name: string,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<GitHubRepository | undefined> {
+  const response = await requestGatewayGitHubRead(
+    { ...link.source, signal, correlationId },
+    link.target,
+    {
+      kind: "rest",
+      path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+      query: new URLSearchParams(),
+      accept: "json",
+    },
+  );
+  if (response.kind !== "response" || response.truncated === true) return undefined;
+  return parseGitHubRepositoryIdentity(
+    field(response.body, "id"),
+    field(field(response.body, "owner"), "login"),
+    field(response.body, "name"),
+  );
+}
+
+export async function connectGitHub(
+  config: Pick<GitHubConfig, "url" | "caBundle">,
+  ports: ApplicationPorts,
+  fetchImpl?: typeof fetch,
+): Promise<GitHubLink> {
   const { log } = ports.state;
   const setup = randomUUID();
   const source: GitHubGatewayHttpOptions = {
@@ -50,16 +109,13 @@ export async function gitHubHttp(
   }
   const { target, account } = checked;
   recordStandalone(log, "github", setup, "target-admission", "ready");
-  return {
-    binding: { endpoints: target.endpoints, scope: config.scope, accountId: account.id },
-    ...scopedTransport(config, source, target),
-  };
+  return { source, target, accountId: account.id };
 }
 
 function scopedTransport(
   config: GitHubConfig,
   source: GitHubGatewayHttpOptions,
-  target: Parameters<typeof requestGatewayGitHubRead>[1],
+  target: GitHubTarget,
 ): Pick<GitHubHttp, "read" | "write"> {
   return {
     read:

@@ -12,8 +12,8 @@ import {
   type ConnectorMcpInvocation,
 } from "@oscharko-dev/keiko-mcp";
 import type { ConnectorApplication } from "./application.js";
-import { composeGitHub } from "./github-provider.js";
-import { gitHubConfig } from "./config.js";
+import { composeGitHub, composeGitHubSetup } from "./github-provider.js";
+import { gitHubConfig, gitHubSetup } from "./config.js";
 import { openConnectorState } from "./state.js";
 
 const REPO = { id: 8, owner: "team", name: "project" };
@@ -63,6 +63,8 @@ function fixtureBody(path: string): unknown {
     ["/status", { statuses: [] }],
     ["/files", []],
     ["/comments", []],
+    ["/repos/team/project", { id: 8, name: "project", owner: { login: "team" } }],
+    ["/repos/team/moved", { id: 5, name: "elsewhere", owner: { login: "other" } }],
     ["/8", { id: 8, full_name: "team/project", node_id: "SYN_NODE", default_branch: "main" }],
     ["/9", { id: 9, full_name: "team/unavailable", node_id: "SYN_DOWN", default_branch: "main" }],
   ]);
@@ -595,6 +597,9 @@ it("requires confirmation of the exact assembled review and returns its native r
       operation(app, "keiko.github.submit.review", request, context, "write");
     expect(await publish(call(noConfirmation))).toMatchObject({
       reason: "confirmation-unavailable",
+      guidance: expect.stringMatching(
+        /client cannot ask the person to confirm[\s\S]*publish it directly in GitHub/u,
+      ) as unknown,
     });
     confirm.mockResolvedValueOnce({ decision: "declined" });
     expect(await publish(call(confirm))).toMatchObject({ reason: "confirmation-declined" });
@@ -787,3 +792,61 @@ it("withholds unverified native merge, refuses foreign repositories before any f
     reader.close();
   }
 });
+
+function slugSetup(path: string, repositories: unknown[]): ReturnType<typeof gitHubSetup> {
+  return gitHubSetup(
+    {
+      url: "https://github.com",
+      repositories,
+      defaultRepository: "team/project",
+      stateDirectory: join(path, "state"),
+      credential: { kind: "environment", name: "SYN_GITHUB_PAT" },
+    },
+    path,
+  );
+}
+
+it("resolves a repository slug once at startup through the verified connection", async () => {
+  const path = mkdtempSync(join(realpathSync(tmpdir()), "keiko-standalone-slug-"));
+  const state = openConnectorState(join(path, "state"), "github");
+  const credential = { resolve: (): string => "synthetic-github-pat", assertNoCredential: vi.fn() };
+  const remote = fixtureRemote();
+  try {
+    const app = await composeGitHubSetup(
+      slugSetup(path, ["team/project"]),
+      { state, credential },
+      remote.fetchImpl,
+    );
+    expect(app.provider.tools().length).toBeGreaterThan(0);
+    expect(remote.remoteReads.filter((read) => read.startsWith("/repos/"))).toEqual([
+      "/repos/team/project",
+    ]);
+  } finally {
+    state.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+it.each([["team/missing"], ["team/moved"]])(
+  "fails closed when %s cannot be resolved to that repository",
+  async (slug) => {
+    const path = mkdtempSync(join(realpathSync(tmpdir()), "keiko-standalone-slug-"));
+    const state = openConnectorState(join(path, "state"), "github");
+    const credential = {
+      resolve: (): string => "synthetic-github-pat",
+      assertNoCredential: vi.fn(),
+    };
+    try {
+      await expect(
+        composeGitHubSetup(
+          slugSetup(path, ["team/project", slug]),
+          { state, credential },
+          fixtureRemote().fetchImpl,
+        ),
+      ).rejects.toThrow(/Could not look up the repository/u);
+    } finally {
+      state.close();
+      rmSync(path, { recursive: true, force: true });
+    }
+  },
+);

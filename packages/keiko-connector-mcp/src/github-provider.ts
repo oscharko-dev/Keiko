@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   isEverydayGitHubRead,
   recordEverydayGitHubRead,
@@ -7,13 +8,21 @@ import {
 import {
   createGitHubReadProvider,
   type GitHubReadProviderOptions,
+  type GitHubRepository,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
 import type { ApplicationPorts, ConnectorApplication } from "./application.js";
-import type { GitHubConfig } from "./config.js";
+import { InputError, settleGitHubSetup, type GitHubConfig, type GitHubSetup } from "./config.js";
 import { recordStandalone } from "./activity.js";
 import { standaloneCatalog } from "./catalog.js";
-import { gitHubHttp } from "./github-http.js";
+import {
+  connectGitHub,
+  gitHubHttp,
+  lookupGitHubRepository,
+  scopedGitHubHttp,
+  type GitHubHttp,
+  type GitHubLink,
+} from "./github-http.js";
 import { gitHubPublications } from "./github-reviews.js";
 import { gitHubTemplateCatalog, gitHubTemplateOptions } from "./github-templates.js";
 
@@ -49,12 +58,68 @@ function scopedActivity(
   };
 }
 
+const LOOKUP_DEADLINE_MS = 30_000;
+
+/** Resolves each configured `owner/name` once through the verified connection, or fails closed. */
+async function resolveRepositories(
+  setup: GitHubSetup,
+  link: GitHubLink,
+  app: ApplicationPorts,
+): Promise<readonly GitHubRepository[]> {
+  const correlationId = randomUUID();
+  const resolved: GitHubRepository[] = [];
+  for (const ref of setup.repositories) {
+    if (ref.id !== undefined) {
+      resolved.push({ id: ref.id, owner: ref.owner, name: ref.name });
+      continue;
+    }
+    const found = await lookupGitHubRepository(
+      link,
+      ref.owner,
+      ref.name,
+      AbortSignal.timeout(LOOKUP_DEADLINE_MS),
+      correlationId,
+    ).catch(() => undefined);
+    if (
+      found?.owner.toLowerCase() !== ref.owner.toLowerCase() ||
+      found.name.toLowerCase() !== ref.name.toLowerCase()
+    ) {
+      recordStandalone(app.state.log, "github", correlationId, "target-admission", "refused", {
+        targetFailure: "invalid-identity",
+      });
+      throw new InputError(
+        `Could not look up the repository ${ref.owner}/${ref.name}. Check its name and that the token can read it.`,
+      );
+    }
+    resolved.push(found);
+  }
+  return resolved;
+}
+
+/** Starts from the parsed configuration: verifies the connection, then resolves repository slugs. */
+export async function composeGitHubSetup(
+  setup: GitHubSetup,
+  app: ApplicationPorts,
+  fetchImpl?: typeof fetch,
+): Promise<ConnectorApplication> {
+  const link = await connectGitHub(setup, app, fetchImpl);
+  const config = settleGitHubSetup(setup, await resolveRepositories(setup, link, app));
+  return composeWith(config, app, scopedGitHubHttp(config, link));
+}
+
 export async function composeGitHub(
   config: GitHubConfig,
   app: ApplicationPorts,
   fetchImpl?: typeof fetch,
 ): Promise<ConnectorApplication> {
-  const http = await gitHubHttp(config, app, fetchImpl);
+  return composeWith(config, app, await gitHubHttp(config, app, fetchImpl));
+}
+
+function composeWith(
+  config: GitHubConfig,
+  app: ApplicationPorts,
+  http: GitHubHttp,
+): ConnectorApplication {
   const { log } = app.state;
   const publications = gitHubPublications(config, app, http);
   const provider = createGitHubReadProvider<ConnectorMcpInvocation>({

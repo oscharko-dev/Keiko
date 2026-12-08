@@ -6,6 +6,7 @@ import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import {
   createGitHubRepositoryScope,
   parseGitHubRepositoryIdentity,
+  type GitHubRepository,
   type GitHubRepositoryScope,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { nullSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
@@ -148,47 +149,179 @@ export function jiraConfig(value: unknown, base: string): JiraConfig {
   return { ...resolved, unconfirmedWrites: unconfirmedWrites === true };
 }
 
-function repositoryScope(config: Record<string, unknown>): GitHubRepositoryScope {
-  if (!Array.isArray(config.repositories) || typeof config.defaultRepositoryId !== "number")
-    throw new InputError("Provide the scoped repositories and their default repository ID.");
-  const repositories = (config.repositories as readonly unknown[]).map((value) => {
-    const repository = record(value);
-    exact(repository, ["id", "owner", "name"]);
-    const accepted = parseGitHubRepositoryIdentity(
-      repository.id,
-      repository.owner,
-      repository.name,
-    );
-    if (accepted === undefined)
-      throw new InputError("Provide the repository ID, owner and name for each scope member.");
-    return accepted;
-  });
-  return createGitHubRepositoryScope(repositories, config.defaultRepositoryId, 1);
+/** A configured repository: a numeric ID is optional because startup can resolve a slug. */
+export interface RepositoryRef {
+  readonly id?: number;
+  readonly owner: string;
+  readonly name: string;
 }
 
-export function gitHubConfig(value: unknown, base: string): GitHubConfig {
+/** Names a scope member by its numeric ID or by its `owner/name` slug. */
+export type RepositoryChoice =
+  { readonly id: number } | { readonly slug: string } | { readonly kind: "single" };
+
+/** The parsed GitHub configuration. Slugs are resolved at startup into a `GitHubConfig`. */
+export interface GitHubSetup extends Configuration {
+  readonly language: "en" | "de";
+  readonly repositories: readonly RepositoryRef[];
+  readonly defaultRepository: RepositoryChoice;
+  readonly organizationTemplateRepository?: RepositoryChoice;
+}
+
+const SLUG = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/u;
+
+function slugParts(value: unknown): { owner: string; name: string } | undefined {
+  const match = typeof value === "string" ? SLUG.exec(value) : null;
+  const [, owner, name] = match ?? [];
+  return owner === undefined || name === undefined ? undefined : { owner, name };
+}
+
+function repositoryRef(value: unknown): RepositoryRef {
+  const failure = new InputError(
+    'Write each repository as "owner/name" or give its owner, name and optional numeric ID.',
+  );
+  const parts = slugParts(value);
+  if (parts !== undefined) return parts;
+  if (typeof value === "string") throw failure;
+  const repository = record(value);
+  exact(repository, ["id", "owner", "name"]);
+  if (repository.id === undefined) {
+    const named =
+      typeof repository.owner === "string" && typeof repository.name === "string"
+        ? slugParts(`${repository.owner}/${repository.name}`)
+        : undefined;
+    if (named === undefined) throw failure;
+    return named;
+  }
+  const accepted = parseGitHubRepositoryIdentity(repository.id, repository.owner, repository.name);
+  if (accepted === undefined)
+    throw new InputError("Provide the repository ID, owner and name for each scope member.");
+  return accepted;
+}
+
+function repositoryChoice(
+  config: Record<string, unknown>,
+  idKey: string,
+  slugKey: string,
+): RepositoryChoice | undefined {
+  const id = config[idKey];
+  const slug = config[slugKey];
+  if (id !== undefined && slug !== undefined)
+    throw new InputError(`Set either ${idKey} or ${slugKey}, not both.`);
+  if (id !== undefined) {
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
+      throw new InputError(`Set ${idKey} to the numeric ID of one of the scoped repositories.`);
+    return { id };
+  }
+  if (slug === undefined) return undefined;
+  const parts = slugParts(slug);
+  if (parts === undefined) throw new InputError(`Set ${slugKey} to "owner/name".`);
+  return { slug: `${parts.owner}/${parts.name}` };
+}
+
+function repositoryList(config: Record<string, unknown>): readonly RepositoryRef[] {
+  if (!Array.isArray(config.repositories))
+    throw new InputError("Provide the scoped repositories and their default repository.");
+  const refs = (config.repositories as readonly unknown[]).map(repositoryRef);
+  if (refs.length === 0)
+    throw new InputError("Provide the scoped repositories and their default repository.");
+  return refs;
+}
+
+function defaultChoice(config: Record<string, unknown>): RepositoryChoice {
+  const choice = repositoryChoice(config, "defaultRepositoryId", "defaultRepository");
+  if (choice !== undefined) return choice;
+  if (Array.isArray(config.repositories) && config.repositories.length === 1)
+    return { kind: "single" };
+  throw new InputError("Provide the scoped repositories and their default repository.");
+}
+
+export function gitHubSetup(value: unknown, base: string): GitHubSetup {
   const config = record(value);
   exact(config, [
     ...COMMON,
     "repositories",
     "defaultRepositoryId",
+    "defaultRepository",
     "language",
     "organizationTemplateRepositoryId",
+    "organizationTemplateRepository",
   ]);
   const endpoints = githubConnectionEndpoints(config.url);
   const language = config.language ?? "en";
   if (endpoints === undefined || (language !== "en" && language !== "de"))
     throw new InputError("Provide a supported GitHub URL and language en or de.");
-  const scope = repositoryScope(config);
-  const organization = config.organizationTemplateRepositoryId;
-  if (organization !== undefined && !scope.repositories.some(({ id }) => id === organization))
-    throw new InputError("Include the organization template repository in the configured scope.");
+  const organization = repositoryChoice(
+    config,
+    "organizationTemplateRepositoryId",
+    "organizationTemplateRepository",
+  );
   return {
     ...common(config, base, endpoints.webUrl, "review"),
-    scope,
     language,
-    ...(typeof organization === "number" ? { organizationTemplateRepositoryId: organization } : {}),
+    repositories: repositoryList(config),
+    defaultRepository: defaultChoice(config),
+    ...(organization === undefined ? {} : { organizationTemplateRepository: organization }),
   };
+}
+
+function chosen(
+  choice: RepositoryChoice,
+  repositories: readonly GitHubRepository[],
+): GitHubRepository | undefined {
+  if ("kind" in choice) return repositories[0];
+  if ("id" in choice) return repositories.find(({ id }) => id === choice.id);
+  const slug = choice.slug.toLowerCase();
+  return repositories.find(({ owner, name }) => `${owner}/${name}`.toLowerCase() === slug);
+}
+
+/** Builds the scoped configuration once every repository has its numeric ID. */
+export function settleGitHubSetup(
+  setup: GitHubSetup,
+  repositories: readonly GitHubRepository[],
+): GitHubConfig {
+  const { defaultRepository, organizationTemplateRepository } = setup;
+  const fallback = chosen(defaultRepository, repositories);
+  if (fallback === undefined)
+    throw new InputError("Choose a default repository from the configured scope.");
+  const organization =
+    organizationTemplateRepository === undefined
+      ? undefined
+      : chosen(organizationTemplateRepository, repositories);
+  if (organizationTemplateRepository !== undefined && organization === undefined)
+    throw new InputError("Include the organization template repository in the configured scope.");
+  let scope: GitHubRepositoryScope;
+  try {
+    scope = createGitHubRepositoryScope(repositories, fallback.id, 1);
+  } catch {
+    throw new InputError(
+      "List each scoped repository once and keep the scope to 100 repositories.",
+    );
+  }
+  return {
+    url: setup.url,
+    stateDirectory: setup.stateDirectory,
+    credential: setup.credential,
+    writesEnabled: setup.writesEnabled,
+    language: setup.language,
+    scope,
+    ...(setup.templateDirectory === undefined
+      ? {}
+      : { templateDirectory: setup.templateDirectory }),
+    ...(setup.caBundle === undefined ? {} : { caBundle: setup.caBundle }),
+    ...(organization === undefined ? {} : { organizationTemplateRepositoryId: organization.id }),
+  };
+}
+
+/** The setup resolved without any lookup: every repository already carries its numeric ID. */
+export function gitHubConfig(value: unknown, base: string): GitHubConfig {
+  const setup = gitHubSetup(value, base);
+  const known = setup.repositories.flatMap((ref) =>
+    ref.id === undefined ? [] : [{ id: ref.id, owner: ref.owner, name: ref.name }],
+  );
+  if (known.length !== setup.repositories.length)
+    throw new InputError("Provide the numeric repository ID for each scope member.");
+  return settleGitHubSetup(setup, known);
 }
 
 export function readBoundedFile(descriptor: number, limit: number): string {

@@ -131,6 +131,17 @@ function describe(operations: Operations, args: CatalogJsonObject): ManagedMcpTo
   };
 }
 
+const NO_CONFIRMATION_GUIDANCE =
+  "This MCP client cannot ask the person to confirm the change, so nothing was published. Copy the staged review text and publish it directly in GitHub.";
+
+/** Names the cause and the fallback when a client without confirmation support is refused. */
+function explainMissingConfirmation(result: ManagedMcpToolResult): ManagedMcpToolResult {
+  const { data } = result;
+  if (typeof data !== "object" || Array.isArray(data)) return result;
+  if (data.reason !== "confirmation-unavailable" || data.guidance !== undefined) return result;
+  return { ...result, data: { ...data, guidance: NO_CONFIRMATION_GUIDANCE } };
+}
+
 function dispatch(
   operations: Operations,
   effect: Effect,
@@ -147,15 +158,15 @@ function dispatch(
     return Promise.resolve(refused("The operation is no longer authorized."));
   const writeKey = args.writeKey;
   const scoped = typeof writeKey === "string" ? { ...context, writeKey } : context;
-  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped).catch(
-    (error: unknown) => {
+  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped)
+    .then(explainMissingConfirmation)
+    .catch((error: unknown) => {
       if (!(error instanceof StandaloneWriteRefusal)) throw error;
       return {
         isError: true,
         data: { outcome: "not-dispatched", ...error.refusal },
       };
-    },
-  );
+    });
 }
 
 function execTool(
