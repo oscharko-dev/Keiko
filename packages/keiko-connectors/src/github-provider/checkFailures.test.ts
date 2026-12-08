@@ -393,6 +393,35 @@ describe("the end of a failed job's log", () => {
     expect(result.context.completeness.complete).toBe(true);
   });
 
+  // The Release 3 lab walk on 5e42006ce: GitHub masks a step's secret as "***" in its env block,
+  // and the projection read that block as YAML, refused the alias "***" and masked everything
+  // after it, so the excerpt lost the error mark it exists to show. A job log is plain text.
+  it("keeps the error mark after a step's masked secret and still masks credentials", async () => {
+    const secret = ["hunter2", "synthetic"].join("-");
+    const log = [
+      "##[group]Run node check.mjs",
+      "shell: /usr/bin/bash -e {0}",
+      "env:",
+      "  FIXTURE_HEAD: keiko-lab-log-fixture",
+      "  GH_TOKEN: ***",
+      "##[endgroup]",
+      `Error: Synthetic fixture identity required (password=${secret})`,
+      "##[error]Process completed with exit code 1.",
+      "Cleaning up orphan processes",
+    ]
+      .map((line) => `2026-12-08T10:00:00.0000000Z ${line}`)
+      .join("\n");
+    const { read } = reader({ ...BASE_ROUTES, "/logs": ok(log) });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const entry = result.context.entries.at(-1);
+    expect(entry?.kind).toBe("log");
+    expect(entry?.text).toMatch(/\n##\[error\]Process completed with exit code 1\.$/u);
+    expect(entry?.text).toContain("Error: Synthetic fixture identity required (password=");
+    expect(entry?.text).toContain("GH_TOKEN: [REDACTED]");
+    expect(entry?.text).not.toContain(secret);
+  });
+
   it("reads no log for a job that did not fail", async () => {
     const { read, paths } = reader({
       ...BASE_ROUTES,

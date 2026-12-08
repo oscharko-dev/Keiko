@@ -124,13 +124,29 @@ export function spellsGitHubCredential(floor: (text: string) => boolean, value: 
  * credential and redacted, before any truncation can split a credential and hide it from a test.
  */
 function textPolicy(session: Session): GitCiFailureTextPolicy {
+  return policyWith(session, {});
+}
+
+/**
+ * A job log is plain text, not source: read as code, GitHub's "***" mask of a step's secret in its
+ * env block is a YAML alias that does not parse, and the refused projection would mask the rest of
+ * the excerpt with the error mark it exists to show. Credentials are masked either way.
+ */
+function logTextPolicy(session: Session): GitCiFailureTextPolicy {
+  return policyWith(session, { inferSourceLanguage: false });
+}
+
+function policyWith(
+  session: Session,
+  options: { readonly inferSourceLanguage?: boolean },
+): GitCiFailureTextPolicy {
   return {
     stripTerminal: stripVTControlCharacters,
     redact: (value): string => {
       const floors = [...session.floors];
       if (floors.some((floor) => spellsGitHubCredential(floor, value)))
         session.credentialSeen = true;
-      return redact(value);
+      return redact(value, [], options);
     },
   };
 }
@@ -426,7 +442,7 @@ function keepLogExcerpt(
     session.collection.truncated = true;
     return;
   }
-  appendGitCiLog(excerpt, job, source, textPolicy(session), session.collection);
+  appendGitCiLog(excerpt, job, source, logTextPolicy(session), session.collection);
 }
 
 function jobOf(body: unknown, run: FailedRun, head: string): Record<string, unknown> | undefined {
