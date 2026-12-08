@@ -2,6 +2,7 @@
 // what it added and names a refusal in plain language, without the Git window.
 
 import { render, screen, waitFor } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
@@ -221,5 +222,101 @@ describe("Coding Workbench composer adds a repository (#4616)", () => {
     await user.click(screen.getByRole("option", { name: "Open folder…" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/may not use this folder/u);
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["REPOSITORY_URL_INVALID", 400, /HTTPS or SSH address/u],
+    ["DESTINATION_EXISTS", 409, /already exists there/u],
+  ] as const)(
+    "names a refused clone (%s) in plain language and keeps the run's repository",
+    async (code, status, sentence) => {
+      cloneRepository.mockRejectedValue(new ApiError(code, "server sentence", status));
+      const { user, onSelect } = await openMenu();
+      await user.click(screen.getByRole("option", { name: "Clone repository…" }));
+      await user.type(screen.getByLabelText("Repository URL"), "https://example.test/o/r.git");
+      await user.type(screen.getByLabelText("Clone to folder"), "/work/cloned{Enter}");
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(sentence);
+      expect(alert).not.toHaveTextContent("server sentence");
+      expect(alert).not.toHaveTextContent(code);
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveTextContent(
+        "app",
+      );
+    },
+  );
+
+  it("keeps the run's repository when a refused folder is shown", async () => {
+    nativeFileDialogSupported.mockResolvedValue(true);
+    pickWithNativeDialog.mockResolvedValue({ kind: "picked", paths: ["/work/refused"] });
+    registerRepository.mockRejectedValue(new ApiError("DENIED", "server sentence", 403));
+    const { user, onSelect } = await openMenu();
+    await user.click(screen.getByRole("option", { name: "Open folder…" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/may not use this folder/u);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveTextContent(
+      "app",
+    );
+  });
+});
+
+function Composer(): ReactNode {
+  const [root, setRoot] = useState<string | null>("/work/app");
+  const [branch, setBranch] = useState<string | null>(null);
+  return (
+    <CodingWorkbenchRepositorySelector
+      root={root}
+      branch={branch}
+      location="local"
+      locked={false}
+      onSelect={(next) => {
+        setRoot(next);
+        setBranch(null);
+      }}
+      onSelectBranch={setBranch}
+      onSelectLocation={vi.fn()}
+      onOpenGit={vi.fn()}
+      placement="composer"
+    />
+  );
+}
+
+describe("Coding Workbench composer lists the branches of an added repository (#4616)", () => {
+  it("selects the clone for the run and offers its branches", async () => {
+    const user = userEvent.setup();
+    selectableRepositories.mockResolvedValue([project("/work/app")]);
+    listBranches.mockImplementation((root: string) =>
+      Promise.resolve({
+        schemaVersion: "1",
+        root,
+        state: "available",
+        available: true,
+        branches:
+          root === "/work/cloned"
+            ? [
+                { name: "trunk", headRefHash: "b".repeat(40), current: true },
+                { name: "release", headRefHash: "c".repeat(40), current: false },
+              ]
+            : [{ name: "main", headRefHash: "a".repeat(40), current: true }],
+        truncated: false,
+      }),
+    );
+    cloneRepository.mockImplementation(() => {
+      selectableRepositories.mockResolvedValue([project("/work/app"), project("/work/cloned")]);
+      return Promise.resolve({ project: project("/work/cloned") });
+    });
+    render(<Composer />);
+    const repository = screen.getByRole("combobox", { name: "Choose coding repository" });
+    await waitFor(() => expect(repository).toBeEnabled());
+    await user.click(repository);
+    await user.click(screen.getByRole("option", { name: "Clone repository…" }));
+    await user.type(screen.getByLabelText("Repository URL"), "https://example.test/o/r.git");
+    await user.type(screen.getByLabelText("Clone to folder"), "/work/cloned{Enter}");
+    await waitFor(() => expect(listBranches).toHaveBeenCalledWith("/work/cloned"));
+    const branches = screen.getByRole("combobox", { name: "Choose coding branch" });
+    await waitFor(() => expect(branches).toBeEnabled());
+    await user.click(branches);
+    const names = screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"));
+    expect(names).toEqual(expect.arrayContaining(["trunk", "release"]));
   });
 });

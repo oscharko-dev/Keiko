@@ -33,15 +33,30 @@ vi.mock("./gitCloneCredential.js", () => ({
   planCloneCredential: (): unknown => planned.current,
 }));
 
-const renaming = vi.hoisted((): { failWith: string | undefined } => ({ failWith: undefined }));
+const renaming = vi.hoisted(
+  (): { failWith: string | undefined; failures: number; calls: number } => ({
+    failWith: undefined,
+    failures: 0,
+    calls: 0,
+  }),
+);
+// The publish backoff never really sleeps in a test.
+vi.mock("node:timers/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:timers/promises")>()),
+  setTimeout: (): Promise<void> => Promise.resolve(),
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
-    rename: (from: string, to: string): Promise<void> =>
-      renaming.failWith === undefined
-        ? actual.rename(from, to)
-        : Promise.reject(Object.assign(new Error("rename refused"), { code: renaming.failWith })),
+    rename: (from: string, to: string): Promise<void> => {
+      renaming.calls += 1;
+      if (renaming.failWith === undefined || renaming.failures <= 0) return actual.rename(from, to);
+      renaming.failures -= 1;
+      return Promise.reject(
+        Object.assign(new Error("rename refused"), { code: renaming.failWith }),
+      );
+    },
   };
 });
 
@@ -123,6 +138,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   renaming.failWith = undefined;
+  renaming.failures = 0;
+  renaming.calls = 0;
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -259,12 +276,77 @@ describe("finding 23: the destination is claimed, and only this run's own folder
     expect(entries()).toEqual(["app"]);
   });
 
-  it("reads EPERM, which Windows answers for a rename over an existing folder, as a taken destination", async () => {
+  it("retries a rename that Windows refuses once for a held handle, and publishes the clone", async () => {
     renaming.failWith = "EPERM";
+    renaming.failures = 1;
     const activity = captureActivityLog();
-    const runner: CloneRepositoryRunner = () => Promise.resolve(null);
+    const destination = join(tmp, "app");
+    const runner: CloneRepositoryRunner = (_url, staging) => {
+      writeFileSync(join(staging, "README.md"), "complete");
+      return Promise.resolve(null);
+    };
     const answer = await handler(runner, activity.sink)(
-      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }),
+      ctx({ repositoryUrl: URL_, destinationPath: destination }),
+      deps(),
+    );
+    expect(answer.status).toBe(201);
+    expect(renaming.calls).toBe(2);
+    expect(readdirSync(destination)).toEqual(["README.md"]);
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "cloned",
+      publishAttempts: 2,
+    });
+    expect(entries()).toEqual(["app"]);
+  });
+
+  it.each(["EPERM", "EACCES", "EBUSY"])(
+    "keeps the complete staged clone and says where it is when %s never clears",
+    async (code) => {
+      renaming.failWith = code;
+      renaming.failures = Number.POSITIVE_INFINITY;
+      const activity = captureActivityLog();
+      const runner: CloneRepositoryRunner = (_url, staging) => {
+        writeFileSync(join(staging, "README.md"), "complete");
+        return Promise.resolve(null);
+      };
+      const answer = await handler(runner, activity.sink)(
+        ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }, "corr-clone-rename-1"),
+        deps(),
+      );
+      const [kept] = entries();
+      expect(entries()).toHaveLength(1);
+      expect(kept).toMatch(/^\.keiko-clone-/u);
+      expect(readdirSync(join(tmp, kept ?? ""))).toEqual(["README.md"]);
+      expect(answer).toMatchObject({
+        status: 409,
+        body: { error: { code: "GIT_CLONE_PUBLISH_FAILED", correlationId: "corr-clone-rename-1" } },
+      });
+      const message = (answer.body as { error: { message: string } }).error.message;
+      expect(message).toContain(join(tmp, kept ?? ""));
+      expect(message).not.toMatch(/already exists/u);
+      const line = activity.withOp("git.clone.outcome")[0];
+      expect(line).toMatchObject({
+        correlationId: "corr-clone-rename-1",
+        extra: { outcome: "publish-failed", removed: false, publishAttempts: renaming.calls },
+      });
+      expect(JSON.stringify(line)).not.toContain(tmp);
+      expect(renaming.calls).toBeGreaterThan(1);
+    },
+  );
+
+  it("reads a rename failure as a taken destination only when something is really there", async () => {
+    renaming.failWith = "EPERM";
+    renaming.failures = Number.POSITIVE_INFINITY;
+    const destination = join(tmp, "app");
+    const runner: CloneRepositoryRunner = (_url, staging) => {
+      mkdirSync(staging, { recursive: true });
+      mkdirSync(destination);
+      writeFileSync(join(destination, "mine.txt"), "keep");
+      return Promise.resolve(null);
+    };
+    const activity = captureActivityLog();
+    const answer = await handler(runner, activity.sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: destination }),
       deps(),
     );
     expect(answer).toMatchObject({ status: 409, body: { error: { code: "DESTINATION_EXISTS" } } });
@@ -272,26 +354,40 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       outcome: "destination-taken",
       removed: true,
     });
-    expect(entries()).toEqual([]);
+    expect(renaming.calls).toBe(1);
+    expect(entries()).toEqual(["app"]);
   });
 
-  it("answers a rename that fails for another reason as a failed clone and removes its staging folder", async () => {
-    renaming.failWith = "EACCES";
-    const activity = captureActivityLog();
-    const runner: CloneRepositoryRunner = () => Promise.resolve(null);
-    const answer = await handler(runner, activity.sink)(
-      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }, "corr-clone-rename-1"),
+  it("refuses a destination that is a dangling symbolic link, with or without a trailing slash", async () => {
+    const destination = join(tmp, "app");
+    symlinkSync(join(tmp, "nowhere"), destination);
+    const runner = vi.fn<CloneRepositoryRunner>(() => Promise.resolve(null));
+    for (const candidate of [destination, `${destination}/`, `${destination}//`]) {
+      const answer = await handler(runner)(
+        ctx({ repositoryUrl: URL_, destinationPath: candidate }),
+        deps(),
+      );
+      expect(answer).toMatchObject({
+        status: 400,
+        body: { error: { code: "DESTINATION_INVALID" } },
+      });
+    }
+    expect(runner).not.toHaveBeenCalled();
+    expect((await lstat(destination)).isSymbolicLink()).toBe(true);
+    expect(entries()).toEqual(["app"]);
+  });
+
+  it("clones to a destination written with a trailing slash under its plain name", async () => {
+    const runner: CloneRepositoryRunner = (_url, staging) => {
+      mkdirSync(staging, { recursive: true });
+      return Promise.resolve(null);
+    };
+    const answer = await handler(runner)(
+      ctx({ repositoryUrl: URL_, destinationPath: `${join(tmp, "app")}/` }),
       deps(),
     );
-    expect(answer).toMatchObject({
-      status: 409,
-      body: { error: { code: "GIT_CLONE_FAILED", correlationId: "corr-clone-rename-1" } },
-    });
-    expect(activity.withOp("git.clone.outcome")[0]).toMatchObject({
-      correlationId: "corr-clone-rename-1",
-      extra: { outcome: "failed", removed: true },
-    });
-    expect(entries()).toEqual([]);
+    expect(answer.status).toBe(201);
+    expect(entries()).toEqual(["app"]);
   });
 
   it("removes its own staging folder when the clone fails", async () => {

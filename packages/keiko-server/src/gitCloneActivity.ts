@@ -16,6 +16,7 @@ export type CloneOutcome =
   | "cancelled"
   | "failed"
   | "destination-taken"
+  | "publish-failed"
   | "registration-failed"
   | "connection-unavailable";
 
@@ -36,6 +37,7 @@ const GIT_CLONE_OUTCOME_OPERATION = defineActivityLogOperation({
         "cancelled",
         "failed",
         "destination-taken",
+        "publish-failed",
         "registration-failed",
         "connection-unavailable",
       ],
@@ -43,6 +45,7 @@ const GIT_CLONE_OUTCOME_OPERATION = defineActivityLogOperation({
     removed: { type: "boolean", dataClass: "closed-enum", required: true },
     connected: { type: "boolean", dataClass: "closed-enum", required: true },
     filtersSkipped: { type: "boolean", dataClass: "closed-enum", required: true },
+    publishAttempts: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -57,6 +60,7 @@ const OUTCOME_ERROR_KIND: Readonly<Record<CloneOutcome, ActivityLogErrorKind | u
   cancelled: "cancelled",
   failed: "unavailable",
   "destination-taken": "target-exists",
+  "publish-failed": "write-failed",
   "registration-failed": "write-failed",
   "connection-unavailable": "unavailable",
 };
@@ -70,6 +74,8 @@ export interface CloneOutcomeFacts {
   readonly connected: boolean;
   /** Configured checkout filters were skipped, so large-file content may be pointers. */
   readonly filtersSkipped: boolean;
+  /** Rename attempts the publish made (a count, never a path); absent before the publish ran. */
+  readonly publishAttempts?: number;
 }
 
 export function recordCloneOutcome(
@@ -92,6 +98,7 @@ export function recordCloneOutcome(
         removed: facts.removed,
         connected: facts.connected,
         filtersSkipped: facts.filtersSkipped,
+        ...(facts.publishAttempts === undefined ? {} : { publishAttempts: facts.publishAttempts }),
       },
     ),
   );

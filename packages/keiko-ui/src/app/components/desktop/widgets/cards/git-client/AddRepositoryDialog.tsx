@@ -32,6 +32,7 @@ import { reportGitClientOperationDiagnostic } from "./git-client-operation-diagn
 import type { GitClientSeam } from "./git-client-seam";
 import {
   repositoryAddFailureKey,
+  repositoryAddFailureValues,
   repositoryAddRefusal,
   type RepositoryAddMode,
 } from "./repository-add-refusal";
@@ -298,7 +299,7 @@ function gitClientAddOperation(mode: AddMode): ClientGitClientOperationKind {
 // Every failure reads as a localized sentence: its own, its class's, or a generic one. The server's
 // English message and its internal code never reach the person (#4616).
 function addFailureMessage(err: unknown, mode: AddMode, t: OptionalWidgetTranslate): string {
-  return t(repositoryAddFailureKey(err, mode));
+  return t(repositoryAddFailureKey(err, mode), repositoryAddFailureValues(err));
 }
 
 function pickerProblem(
@@ -416,8 +417,12 @@ export function AddRepositoryDialog({
   const [cloneParent, setCloneParent] = useState<string | null>(null);
   const [destinationFollowsUrl, setDestinationFollowsUrl] = useState(true);
   const [busy, setBusy] = useState(false);
-  // A clone that finished with a notice stays open until the person has read it.
-  const [addedNotice, setAddedNotice] = useState(false);
+  // A clone that finished with a notice stays open until the person has read it. The consumer
+  // hears of the repository only when the notice is dismissed: activating it earlier remounts the
+  // window that owns this dialog and the notice would vanish unread.
+  const [pendingAdded, setPendingAdded] = useState<Parameters<typeof onAdded>[0] | null>(null);
+  const addedNotice = pendingAdded !== null;
+  const doneButtonRef = useRef<HTMLButtonElement | null>(null);
   const [error, setError] = useState<string | null>(() =>
     initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
   );
@@ -489,6 +494,16 @@ export function AddRepositoryDialog({
     if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
   };
 
+  // A notice keeps the dialog open and holds the repository back until it is dismissed.
+  const settleAdded = (res: Awaited<ReturnType<GitClientSeam["registerRepository"]>>): void => {
+    if (res.notice === "filters-skipped") {
+      setPendingAdded(res.project);
+      return;
+    }
+    onAdded(res.project);
+    onClose();
+  };
+
   const submit = (): void => {
     if (busy || !canSubmit) return;
     keepFocusInDialog();
@@ -513,9 +528,7 @@ export function AddRepositoryDialog({
         );
         if (closedRef.current) return;
         setBusy(false);
-        onAdded(res.project);
-        if (res.notice === "filters-skipped") setAddedNotice(true);
-        else onClose();
+        settleAdded(res);
       },
       (err: unknown) => {
         const outcome = closedRef.current ? "discarded-failed" : "failed";
@@ -580,12 +593,24 @@ export function AddRepositoryDialog({
     setError(null);
   };
 
+  // The notice replaces the form, so focus moves to Done; every way out of the notice (Done, the
+  // close button, Escape, the backdrop) hands the repository over first and then closes.
+  useEffect(() => {
+    if (pendingAdded !== null) doneButtonRef.current?.focus();
+  }, [pendingAdded]);
+  const dismissNotice = (): void => {
+    if (pendingAdded === null) return;
+    onAdded(pendingAdded);
+    onClose();
+  };
+  const leave = addedNotice ? dismissNotice : onClose;
+
   const chooserUnavailable = busy || chooser.picking || !chooser.supported;
 
   // A running clone is stopped only by the person's explicit Cancel or Close: a click on the
   // backdrop or Escape must not abort a long transfer and delete what it fetched.
   const cloning = busy && mode === "clone";
-  const closeUnlessCloning = cloning ? undefined : onClose;
+  const closeUnlessCloning = cloning ? undefined : leave;
   const submitDisabled = busy || !canSubmit;
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
@@ -623,7 +648,7 @@ export function AddRepositoryDialog({
             <button
               type="button"
               style={{ ...SECONDARY_BTN, padding: "0 var(--space-3)" }}
-              onClick={onClose}
+              onClick={leave}
               aria-label={t("gitClientWindow.addRepository.close")}
               title={t("gitClientWindow.addRepository.close")}
             >
@@ -637,7 +662,12 @@ export function AddRepositoryDialog({
                 {t("gitClientWindow.addRepository.notice.filtersSkipped")}
               </output>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button type="button" style={PRIMARY_BTN} onClick={onClose}>
+                <button
+                  type="button"
+                  ref={doneButtonRef}
+                  style={PRIMARY_BTN}
+                  onClick={dismissNotice}
+                >
                   {t("gitClientWindow.addRepository.done")}
                 </button>
               </div>

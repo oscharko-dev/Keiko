@@ -224,9 +224,10 @@ describe("AddRepositoryDialog while a clone runs (#4659 finding 29)", () => {
     });
     submitRepository("clone");
     await screen.findByText(/pointer files/u);
-    expect(view.onAdded).toHaveBeenCalledExactlyOnceWith(PROJECT);
+    expect(view.onAdded).not.toHaveBeenCalled();
     expect(view.onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(view.onAdded).toHaveBeenCalledExactlyOnceWith(PROJECT);
     expect(view.onClose).toHaveBeenCalledOnce();
   });
 });

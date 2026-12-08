@@ -1,0 +1,75 @@
+import { useState, type ReactNode } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { AddRepositoryDialog } from "./AddRepositoryDialog";
+import { DEFAULT_GIT_CLIENT, type GitClientSeam } from "./git-client-seam";
+
+const PROJECT = {
+  path: "/repos/alpha",
+  name: "alpha",
+  favorite: false,
+  createdAt: 0,
+  lastOpenedAt: 0,
+  available: true,
+  workspaceAvailable: true,
+};
+
+const client: GitClientSeam = {
+  ...DEFAULT_GIT_CLIENT,
+  cloneRepository: (() =>
+    Promise.resolve({
+      project: PROJECT,
+      notice: "filters-skipped" as const,
+    })) as unknown as GitClientSeam["cloneRepository"],
+};
+
+// The real consumers act on `onAdded` by remounting the owner of the dialog (the Git window is
+// keyed by the project path, the Workbench first-run view is replaced): the dialog is gone at once.
+function Consumer({ onActivated }: { readonly onActivated: () => void }): ReactNode {
+  const [activated, setActivated] = useState(false);
+  if (activated) return <p>window for the new repository</p>;
+  return (
+    <AddRepositoryDialog
+      client={client}
+      onAdded={() => {
+        onActivated();
+        setActivated(true);
+      }}
+      onClose={vi.fn()}
+    />
+  );
+}
+
+async function cloneWithNotice(onActivated: () => void): Promise<void> {
+  render(<Consumer onActivated={onActivated} />);
+  fireEvent.change(screen.getByLabelText("Repository URL"), {
+    target: { value: "https://example.test/private/repo.git" },
+  });
+  fireEvent.change(screen.getByLabelText("Clone to folder"), { target: { value: PROJECT.path } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Clone repository" }).at(-1)!);
+  await screen.findByText(/pointer files/u);
+}
+
+describe("AddRepositoryDialog notice with a consumer that unmounts it on onAdded", () => {
+  it("keeps the notice readable until it is dismissed, with focus on Done", async () => {
+    const activated = vi.fn();
+    await cloneWithNotice(activated);
+    expect(activated).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+  });
+
+  it("activates the repository when Done is pressed", async () => {
+    const activated = vi.fn();
+    await cloneWithNotice(activated);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(activated).toHaveBeenCalledOnce();
+    expect(screen.getByText("window for the new repository")).toBeInTheDocument();
+  });
+
+  it("dismisses on Escape and then activates the repository", async () => {
+    const activated = vi.fn();
+    await cloneWithNotice(activated);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(activated).toHaveBeenCalledOnce();
+  });
+});

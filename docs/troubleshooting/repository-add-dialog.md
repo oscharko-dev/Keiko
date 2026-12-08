@@ -67,6 +67,13 @@ to a closed class (`repository-url-invalid`, `repository-host-unverified`,
 `repository-host-unverified` covers a host that does not resolve and an address class Keiko does not
 clone from, and `repository-access-refused` covers a missing repository, a refused sign-in and a
 refused permission. `folder-denied` means Keiko's path rules refuse the folder, not that the folder is damaged.
+Three codes carry their own sentence inside a class: `GIT_CLONE_POD_AMBIGUOUS`
+(`repository-access-refused`) means two GitHub Pods hold the repository, so Keiko cannot tell which
+connection to use; `GIT_CLONE_CERTIFICATE_NOT_TRUSTED` (`repository-clone-failed`) means the
+server's certificate is not trusted on this computer, usually because a company proxy inspects the
+traffic and its certificate is missing from Keiko's CA bundle; `GIT_CLONE_PUBLISH_FAILED`
+(`repository-clone-failed`) means the clone finished but could not be moved into the destination
+because the folder was in use, and the finished clone was kept.
 
 **Diagnostic Steps**
 
@@ -74,7 +81,8 @@ Use `keiko support analyze <activity-log-file> --correlation-id <request-id> --j
 `client.git-operation.attempted` and `client.git-operation.settled` pair for the closed refusal. For
 `repository-access-refused` and `repository-unreachable`, join the server's clone line by the same
 correlation id to see its closed failure reason (`auth-failed`, `permission-denied`,
-`repository-not-found`, `remote-unavailable`, `timeout`). A `folder-denied` pair without a server
+`repository-not-found`, `remote-unavailable`, `certificate-not-trusted`, `timeout`); a kept clone
+shows the outcome `publish-failed` with the number of publish attempts. A `folder-denied` pair without a server
 register request comes from the system folder chooser. The log carries no address, path or server
 sentence.
 
@@ -83,7 +91,12 @@ sentence.
 Follow the sentence shown. For a refused sign-in, check the GitHub connection in Knowledge Pods or
 the sign-in for that server. For a clone that took too long, try again or clone a smaller
 repository. For a destination that belongs to another user, choose another destination. For
-`folder-denied`, choose a folder outside the denied locations or enter its path by hand. If the
+`folder-denied`, choose a folder outside the denied locations or enter its path by hand. For two
+Pods holding one repository, keep it in one Pod in Knowledge Pods. For an untrusted certificate,
+add the company certificate to Keiko's CA bundle (`caBundlePath`) and clone again; the connected
+clone uses the same proxy and CA bundle as Keiko's own GitHub requests. For a kept clone, close
+whatever holds the folder or move the kept folder the dialog names, then add it with Open local
+repository. If the
 folder button reports that the chooser is not available, enter the folder path instead; the button
 asks the server before it says so. The mode tabs are disabled while a request is pending, so a
 result always lands in the tab that sent it.
@@ -103,8 +116,9 @@ create. It holds a partial clone.
 
 **Root Cause**
 
-A clone runs in a private staging folder beside the destination and is published by one rename. A
-failed or cancelled clone removes that folder itself. A process that was killed hard (power loss,
+A clone runs in a private staging folder beside the destination and is published by one rename. A failed or cancelled clone removes that folder itself; only a clone that finished but could not be
+renamed into place after several attempts (`publish-failed`, for example a scanner holding the
+folder on Windows) is kept on purpose, and the dialog names where. A process that was killed hard (power loss,
 `kill -9`, a crash of the whole app) cannot clean up, so its staging folder stays. Keiko does not
 sweep such folders: a clone of another Keiko process, or one running for many hours, is
 indistinguishable from an abandoned one by name or age, and a deletion by pattern could remove work

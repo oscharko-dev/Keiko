@@ -13,13 +13,18 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitProcessOptions, GitProcessResult } from "@oscharko-dev/keiko-git";
+import type {
+  GitProcessOptions,
+  GitProcessResult,
+  GitProcessRunner,
+} from "@oscharko-dev/keiko-git";
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
@@ -38,11 +43,22 @@ vi.mock("./github/workspaceBinding.js", () => ({
   inspectGitHubWorkspaceRemote: inspection.inspect,
 }));
 
-const machineGit = vi.hoisted(() => ({ run: vi.fn() }));
-vi.mock("@oscharko-dev/keiko-git", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@oscharko-dev/keiko-git")>()),
-  defaultGitNetworkProcessRunner: machineGit.run,
-}));
+const machineGit = vi.hoisted(() => ({ run: vi.fn(), checkouts: [] as string[][] }));
+vi.mock("@oscharko-dev/keiko-git", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@oscharko-dev/keiko-git")>();
+  return {
+    ...original,
+    defaultGitNetworkProcessRunner: machineGit.run,
+    // The real filter-neutralizing checkout, observed: every checkout it ran is recorded.
+    createGitConnectorCheckoutRunner: (): GitProcessRunner => {
+      const checkout = original.createGitConnectorCheckoutRunner();
+      return (args, options) => {
+        machineGit.checkouts.push([...args]);
+        return checkout(args, options);
+      };
+    },
+  };
+});
 
 const GHE_WEB_URL = "https://ghe.corp.test";
 const GITHUB_URL = "https://github.com/acme/app.git";
@@ -167,6 +183,7 @@ beforeEach(() => {
   inspection.inspect.mockReset();
   inspection.inspect.mockReturnValue({ kind: "unbound", reason: "no-pod" });
   machineGit.run.mockReset();
+  machineGit.checkouts.length = 0;
 });
 
 afterEach(() => {
@@ -234,7 +251,7 @@ describe("a clone without a Pod runs on the machine's Git with its real options"
     );
     expect(answer).toMatchObject({
       status: 409,
-      body: { error: { code: "GIT_CLONE_CONNECTION_UNAVAILABLE" } },
+      body: { error: { code: "GIT_CLONE_POD_AMBIGUOUS" } },
     });
     expect(JSON.stringify(answer.body)).toContain("More than one GitHub Pod");
     expect(JSON.stringify(answer.body)).not.toContain("Add it to a GitHub Pod");
@@ -331,6 +348,111 @@ describe("a clone inside a verified Pod runs on the connection and never on the 
       outcome: "connection-unavailable",
       connected: true,
     });
+  });
+});
+
+// A hermetic Git for the fixtures: no system or global configuration, no signing, C locale.
+function fixtureGit(cwd: string, args: readonly string[]): void {
+  const done = spawnSync("git", [...args], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: tmp,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+      LC_ALL: "C",
+    },
+  });
+  if (done.status !== 0) throw new Error(`fixture git ${args[0] ?? ""} failed: ${done.stderr}`);
+}
+
+const LFS_POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 3\n";
+
+// A repository whose large file is tracked by the `lfs` filter, as Git LFS leaves it.
+function lfsRepository(): string {
+  const source = join(tmp, "source");
+  mkdirSync(source);
+  fixtureGit(source, ["init", "-q", "-b", "main"]);
+  writeFileSync(join(source, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+  writeFileSync(join(source, "big.bin"), LFS_POINTER);
+  writeFileSync(join(source, "README.md"), "hello\n");
+  fixtureGit(source, ["add", "."]);
+  fixtureGit(source, [
+    ...["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"],
+    ...["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"],
+  ]);
+  return source;
+}
+
+// What Git (LC_ALL=C) prints when the transfer finished and the checkout stopped in the filter.
+const STOPPED_IN_FILTER = [
+  "Cloning into '.keiko-clone'...",
+  "Updating files:  50% (1/2)\rfatal: big.bin: smudge filter lfs failed",
+  "warning: Clone succeeded, but checkout failed.",
+  "You can inspect what was checked out with 'git status'",
+  "and retry with 'git restore --source=HEAD :/'",
+  "",
+].join("\n");
+
+describe("a machine clone whose checkout stopped in a filter driver", () => {
+  it("checks the transferred files out again without filters and says so", async () => {
+    const source = lfsRepository();
+    machineGit.run.mockImplementation((args: string[]) => {
+      const staging = args.at(-1) ?? "";
+      // Git transferred everything; the person's `lfs` filter has no program, and is required.
+      fixtureGit(tmp, ["clone", "-q", "--no-checkout", source, staging]);
+      fixtureGit(staging, ["config", "filter.lfs.smudge", "keiko-missing-lfs smudge %f"]);
+      fixtureGit(staging, ["config", "filter.lfs.required", "true"]);
+      return Promise.resolve(gitResult({ exitCode: 128, stderr: STOPPED_IN_FILTER }));
+    });
+    const destination = join(tmp, "app");
+    const activity = captureActivityLog();
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: destination }),
+      deps({ listNativeSyncWebUrls: () => [] }),
+      activity.sink,
+    );
+    expect(answer).toMatchObject({ status: 201, body: { notice: "filters-skipped" } });
+    expect(machineGit.checkouts).toEqual([["checkout", "--progress", "-f"]]);
+    expect(readFileSync(join(destination, "big.bin"), "utf8")).toBe(LFS_POINTER);
+    expect(readFileSync(join(destination, "README.md"), "utf8")).toBe("hello\n");
+    const outcomes = activity.withOp("git.clone.outcome");
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.status).toBe(201);
+    expect(outcomes[0]?.extra).toMatchObject({
+      outcome: "cloned",
+      connected: false,
+      filtersSkipped: true,
+    });
+    expect(store.listProjects()).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a checkout that stopped for another reason",
+      "fatal: cannot create file README.md: Permission denied\nwarning: Clone succeeded, but checkout failed.\n",
+    ],
+    [
+      "a server that only claims a finished transfer",
+      "remote: warning: Clone succeeded, but checkout failed.\nremote: fatal: big.bin: smudge filter lfs failed\nfatal: early EOF\n",
+    ],
+    [
+      "a filter failure without a finished transfer",
+      "fatal: big.bin: smudge filter lfs failed\nfatal: early EOF\n",
+    ],
+  ])("keeps %s a failed clone and checks nothing out", async (_name, stderr) => {
+    machineGit.run.mockResolvedValue(gitResult({ exitCode: 128, stderr }));
+    const destination = join(tmp, "app");
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: destination }),
+      deps({ listNativeSyncWebUrls: () => [] }),
+    );
+    expect(answer.status).toBe(409);
+    expect(answer.body).not.toHaveProperty("notice");
+    expect(machineGit.checkouts).toEqual([]);
+    expect(readdirSync(tmp)).toEqual([]);
+    expect(store.listProjects()).toHaveLength(0);
   });
 });
 

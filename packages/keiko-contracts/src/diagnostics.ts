@@ -1958,6 +1958,12 @@ export const GIT_CLIENT_CLONE_REFUSAL_BY_CODE: Readonly<
   REPOSITORY_URL_INVALID: "repository-url-invalid",
   REPOSITORY_HOST_UNVERIFIED: "repository-host-unverified",
   GIT_CLONE_HOST_KEY_UNTRUSTED: "repository-host-key-untrusted",
+  // The class stays the contract's closed one; the dialog words the certificate case precisely.
+  GIT_CLONE_CERTIFICATE_NOT_TRUSTED: "repository-clone-failed",
+  // The finished clone is kept in its staging folder, and the person is told where.
+  GIT_CLONE_PUBLISH_FAILED: "repository-clone-failed",
+  // Two Pods hold the repository, so no connection was chosen.
+  GIT_CLONE_POD_AMBIGUOUS: "repository-access-refused",
   GIT_CLONE_AUTH_FAILED: "repository-access-refused",
   GIT_CLONE_PERMISSION_DENIED: "repository-access-refused",
   GIT_CLONE_NOT_FOUND: "repository-access-refused",

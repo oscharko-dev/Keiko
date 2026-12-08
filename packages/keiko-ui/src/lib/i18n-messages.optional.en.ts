@@ -1055,6 +1055,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.githubConnection":
     "This remote needs a GitHub connection. Connect GitHub in Knowledge Pods.",
   "chat.git.reason.hostKey": "Keiko does not trust this remote's host key.",
+  "chat.git.reason.certificate":
+    "This computer does not trust the remote server's certificate. If the company inspects network traffic, its certificate must be in Keiko's CA bundle.",
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
   "chat.git.reason.checkoutTimedOut":
@@ -2940,7 +2942,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.rerunPermission":
     "GitHub refused the re-run. The connection token needs the Actions permission set to Read and write.",
   "githubChange.rerunChanged":
-    "The pull request or the run changed after the preview, so Keiko did not re-run any jobs. Ask again to see the current run.",
+    "Keiko did not re-run any jobs because the pull request or the run changed after the preview. Ask again to see the current state.",
+  "githubChange.rerunNotCurrent":
+    "Keiko did not re-run any jobs. This run belongs to an older commit of the pull request, and Keiko re-runs only runs of the pull request's current commit. Ask for the current run instead.",
   "githubChange.rerunNotFailed":
     "Keiko did not re-run any jobs. The run must have finished with a failure, a time-out or a cancellation, and it must belong to this pull request.",
   "githubChange.rerunUnknown":
@@ -3932,6 +3936,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko could not use your GitHub connection for this repository. Check the connection in Knowledge Pods and try again.",
   "gitClientWindow.addRepository.code.registrationFailed":
     "The repository was cloned and kept in its folder, but Keiko could not add it. Use Open local repository to add that folder.",
+  "gitClientWindow.addRepository.code.publishFailed":
+    "The repository was cloned, but Keiko could not move it into the chosen folder because the folder is in use. The finished clone was kept at {location}. Close whatever uses it, or move that folder yourself, then add it with Open local repository.",
+  "gitClientWindow.addRepository.code.publishFailedElsewhere":
+    "The repository was cloned, but Keiko could not move it into the chosen folder because the folder is in use. The finished clone was kept next to the chosen folder, in a folder whose name starts with .keiko-clone-. Move it yourself, then add it with Open local repository.",
+  "gitClientWindow.addRepository.code.certificateNotTrusted":
+    "This computer does not trust the server's security certificate. If your company inspects network traffic, the company certificate must be part of Keiko's trusted certificates (CA bundle). Ask your administrator, then try again.",
+  "gitClientWindow.addRepository.code.podAmbiguous":
+    "Two GitHub Pods hold this repository, so Keiko cannot tell which connection to use. Keep the repository in one Pod in Knowledge Pods and try again.",
   "gitClientWindow.addRepository.notice.filtersSkipped":
     "The repository was cloned. Your Git filters (for example Git LFS) were not run during this clone, so large files may still be pointer files. Fetch them in the folder with git lfs pull.",
   "gitClientWindow.addRepository.done": "Done",
@@ -6663,6 +6675,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.result.notFastForward": "the branches have diverged",
   "gitClientWindow.sync.result.authFailed": "the credentials were rejected",
   "gitClientWindow.sync.result.untrustedHostKey": "the host key is not trusted",
+  "gitClientWindow.sync.result.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.result.remoteUnavailable": "the remote could not be reached",
   "gitClientWindow.sync.result.timeout": "it did not finish in time",
   "gitClientWindow.sync.result.outputTruncated": "it was stopped at the output limit",
@@ -6683,6 +6696,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "a GitHub connection in Knowledge Pods is required",
   "gitClientWindow.sync.rejection.permissionDenied": "access to the remote was refused",
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
+  "gitClientWindow.sync.rejection.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",
   "gitClientWindow.sync.hint.retry": "Try again.",

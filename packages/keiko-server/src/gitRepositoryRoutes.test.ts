@@ -545,6 +545,30 @@ describe("git repository routes", () => {
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["inside Keiko's own data folder", join("app-data", "repo"), join("app-data", "keiko-ui.db")],
+    ["around Keiko's own data", "repo", join("repo", "state", "keiko-ui.db")],
+  ])(
+    "refuses a destination %s as DESTINATION_DENIED before invoking git",
+    async (_name, destination, database) => {
+      mkdirSync(join(tmp, "app-data"));
+      const cloneRunner = vi.fn(() => Promise.resolve(null));
+      const result = await createCloneRepositoryHandler(cloneRunner)(
+        ctx({
+          repositoryUrl: "git@example.test:acme/app.git",
+          destinationPath: join(tmp, destination),
+        }),
+        { ...deps(), uiDbPath: join(tmp, database) },
+      );
+      expect(result).toMatchObject({
+        status: 403,
+        body: { error: { code: "DESTINATION_DENIED" } },
+      });
+      expect(cloneRunner).not.toHaveBeenCalled();
+      expect(store.listProjects()).toHaveLength(0);
+    },
+  );
+
   it("preserves PROJECT_EXISTS after a successful clone", async () => {
     const destination = join(tmp, "registered-app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
@@ -671,6 +695,13 @@ describe("classifyCloneOutcome", () => {
     ["a missing repository", { stderr: "ERROR: Repository not found." }],
     ["an unreachable host", { stderr: "fatal: unable to access 'x': Could not resolve host: x" }],
     ["an untrusted host key", { stderr: "Host key verification failed." }],
+    [
+      "an untrusted certificate",
+      {
+        stderr:
+          "fatal: unable to access 'https://x/': SSL certificate problem: self-signed certificate",
+      },
+    ],
     ["a timeout", { truncated: true, timedOut: true }],
     ["an output cap", { truncated: true }],
     ["an unsafe destination", { stderr: "fatal: detected dubious ownership in repository" }],
@@ -686,6 +717,8 @@ describe("classifyCloneOutcome", () => {
       "GIT_CLONE_PRIVATE_NEEDS_POD",
       "GIT_CLONE_CONNECTION_UNAVAILABLE",
       "GIT_CLONE_REGISTRATION_FAILED",
+      "GIT_CLONE_PUBLISH_FAILED",
+      "GIT_CLONE_POD_AMBIGUOUS",
     ])
       expect(GIT_CLIENT_CLONE_REFUSAL_BY_CODE[code], code).not.toBeUndefined();
   });
@@ -731,6 +764,14 @@ describe("classifyCloneOutcome", () => {
     expect(cloneCode(cloneResult({ stderr: "Host key verification failed." }))).toBe(
       "GIT_CLONE_HOST_KEY_UNTRUSTED",
     );
+    expect(
+      cloneCode(
+        cloneResult({
+          stderr:
+            "fatal: unable to access 'https://x/': SSL certificate problem: self-signed certificate",
+        }),
+      ),
+    ).toBe("GIT_CLONE_CERTIFICATE_NOT_TRUSTED");
   });
 
   it("still falls back to the generic failure for an unrecognized non-zero exit", () => {

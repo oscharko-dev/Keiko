@@ -967,10 +967,11 @@ describe("POST /api/projects", () => {
       body: JSON.stringify({ path: projDir }),
     });
 
-    expect(res.status).toBe(400);
+    // Refused as a folder the person replaces ("Keiko may not use this folder"), never a bad request.
+    expect(res.status).toBe(403);
     const body = (await res.json()) as { error: { code: string; message: string } };
-    expect(body.error.code).toBe("INVALID_REQUEST");
-    expect(body.error.message).toMatch(/UI database path/i);
+    expect(body.error.code).toBe("DENIED");
+    expect(body.error.message).toMatch(/overlaps Keiko's own data/i);
     expect(store.listProjects()).toHaveLength(0);
   });
 
@@ -999,10 +1000,11 @@ describe("POST /api/projects", () => {
       body: JSON.stringify({ path: nestedProject }),
     });
 
-    expect(res.status).toBe(400);
+    // Refused as a folder the person replaces ("Keiko may not use this folder"), never a bad request.
+    expect(res.status).toBe(403);
     const body = (await res.json()) as { error: { code: string; message: string } };
-    expect(body.error.code).toBe("INVALID_REQUEST");
-    expect(body.error.message).toMatch(/UI database directory/i);
+    expect(body.error.code).toBe("DENIED");
+    expect(body.error.message).toMatch(/overlaps Keiko's own data/i);
     expect(store.listProjects()).toHaveLength(0);
   });
 

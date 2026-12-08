@@ -1,7 +1,7 @@
 import { lookup as lookupHost } from "node:dns/promises";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, rm, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { IncomingMessage } from "node:http";
@@ -14,10 +14,11 @@ import { createCloneProgressReader, type CloneProgress } from "./gitCloneProgres
 import { planCloneCredential, type CloneCredentialPlan } from "./gitCloneCredential.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { pathDeniedAsyncRecorded } from "./files-deny.js";
-import { assertUiDbOutsideProject, UiStoreError, validateProjectPath } from "./store/index.js";
+import { uiDbOverlapsProject, UiStoreError, validateProjectPath } from "./store/index.js";
 import { projectWithWorkspaceAvailability } from "./workspace-root-membership.js";
 import {
   classifyGitRemoteFailure,
+  createGitConnectorCheckoutRunner,
   defaultGitNetworkProcessRunner,
   classifyWorkspaceRemoteHost,
   isSafeGitPositional,
@@ -30,6 +31,7 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-l
 import { observedGitRunner } from "./gitProcessActivity.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { publishStagedClone, withoutTrailingSeparators } from "./gitClonePublish.js";
 import { recordCloneOutcome, type CloneOutcome as CloneEnd } from "./gitCloneActivity.js";
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -79,7 +81,7 @@ function readBody(req: IncomingMessage): Promise<string> {
 // the place to fix it (Knowledge Pods).
 const AMBIGUOUS_POD: CloneFailureShape = {
   status: 409,
-  code: "GIT_CLONE_CONNECTION_UNAVAILABLE",
+  code: "GIT_CLONE_POD_AMBIGUOUS",
   message:
     "More than one GitHub Pod holds this repository, so Keiko did not choose a connection. Keep it in one Pod in Knowledge Pods and try again.",
 };
@@ -374,25 +376,35 @@ function containsControlCharacter(input: string): boolean {
   return false;
 }
 
+// A destination that is anything at all is refused, and a symbolic link (dangling or not) is named
+// as one: the clone must never land at a link's target.
+async function destinationTaken(destination: string): Promise<RouteResult | null> {
+  try {
+    const info = await lstat(destination);
+    return info.isSymbolicLink()
+      ? refusedClone("DESTINATION_INVALID", "Destination path must not be a symbolic link.")
+      : refusedClone("DESTINATION_EXISTS", "Destination path already exists.");
+  } catch {
+    return null; // Expected: the finished clone creates the final directory.
+  }
+}
+
 async function assertDestination(
   candidate: string,
   correlationId: string | undefined,
 ): Promise<RouteResult | string> {
   if (!isAbsolute(candidate))
     return refusedClone("DESTINATION_INVALID", "Destination path must be absolute.");
-  const normalized = normalize(candidate);
+  // `app/` names the same entry as `app`: a trailing separator would make the OS follow a link.
+  const normalized = withoutTrailingSeparators(normalize(candidate));
   if (await pathDeniedAsyncRecorded(normalized, correlationId)) {
     return refusedClone(
       "DESTINATION_DENIED",
       "The destination path is excluded from Keiko's safe repository surface.",
     );
   }
-  try {
-    await stat(normalized);
-    return refusedClone("DESTINATION_EXISTS", "Destination path already exists.");
-  } catch {
-    // Expected: git clone creates the final directory.
-  }
+  const taken = await destinationTaken(normalized);
+  if (taken !== null) return taken;
   const parent = dirname(normalized);
   if (await pathDeniedAsyncRecorded(parent, correlationId)) {
     return refusedClone(
@@ -431,6 +443,12 @@ export interface CloneRun {
    * runner, under the person's configuration and with no credential.
    */
   readonly checkoutRunner?: GitProcessRunner | undefined;
+  /**
+   * A machine clone whose transfer finished but whose checkout stopped in a configured filter driver
+   * (Git LFS configured without its program) checks the files out again with this runner, which
+   * neutralizes every filter driver and runs no network: the clone is kept, large files stay pointers.
+   */
+  readonly filterRecoveryRunner?: GitProcessRunner | undefined;
   /** The checkout neutralized configured filter drivers (Git LFS): large files may be pointers. */
   readonly onFiltersSkipped?: (() => void) | undefined;
 }
@@ -485,12 +503,49 @@ const cloneRepository: CloneRepositoryRunner = async function cloneRepository(
       ? {}
       : { githubCredentialWebUrls: run.githubCredentialWebUrls }),
   });
+  return await afterTransfer(destinationPath, result, run, reader);
+};
+
+// What a transfer Git ran leaves: its failure, the checkout of a connected transfer, or a filter-free
+// checkout of a machine clone whose files were all transferred but whose checkout stopped in a filter.
+async function afterTransfer(
+  destinationPath: string,
+  result: GitProcessResult,
+  run: CloneRun,
+  reader: ReturnType<typeof createCloneProgressReader> | undefined,
+): Promise<CloneOutcome> {
   const transferred = classifyCloneOutcome(result, run.connectionHint);
-  if (transferred !== null || run.checkoutRunner === undefined) return transferred;
+  if (transferred !== null) {
+    const recovery = run.filterRecoveryRunner;
+    return recovery !== undefined && checkoutStoppedInFilter(result)
+      ? await checkoutTransferred(destinationPath, recovery, run, reader)
+      : transferred;
+  }
+  if (run.checkoutRunner === undefined) return null;
   // An empty repository has no commit to check out; Git says so on stderr (LC_ALL=C).
   if (result.stderr.includes("cloned an empty repository")) return null;
   return await checkoutTransferred(destinationPath, run.checkoutRunner, run, reader);
-};
+}
+
+// Git's own lines (LC_ALL=C) for a clone whose transfer finished and whose checkout stopped in a filter
+// driver. Only Git's own lines count: a remote's lines start with "remote: ", so a server cannot
+// claim a finished transfer.
+const CLONE_CHECKOUT_FAILED = "warning: Clone succeeded, but checkout failed.";
+
+function checkoutStoppedInFilter(result: GitProcessResult): boolean {
+  if (result.exitCode === 0 || result.truncated || result.aborted === true) return false;
+  const lines = result.stderr.split(/[\r\n]+/u);
+  return lines.includes(CLONE_CHECKOUT_FAILED) && lines.some(filterDriverFailed);
+}
+
+// `fatal: <file>: smudge filter lfs failed`, or `error: external filter '<command>' failed ...`.
+function filterDriverFailed(line: string): boolean {
+  if (!line.startsWith("fatal: ") && !line.startsWith("error: ")) return false;
+  return (
+    (line.includes(" smudge filter ") && line.endsWith(" failed")) ||
+    line.includes(": external filter ")
+  );
+}
 
 // The checkout of a connected clone has no network and writes only its own progress; a very large
 // work tree is healthy work, so the bound is the person's cancel and the work-ending ceiling.
@@ -579,6 +634,12 @@ const CLONE_FAILURE: Readonly<Record<Exclude<GitRemoteFailureReason, "none">, Cl
       status: 409,
       code: "GIT_CLONE_NOT_FOUND",
       message: "The remote repository does not exist or is not visible to the configured identity.",
+    },
+    "certificate-not-trusted": {
+      status: 409,
+      code: "GIT_CLONE_CERTIFICATE_NOT_TRUSTED",
+      message:
+        "The remote server's certificate is not trusted on this machine. Check the company certificate and proxy settings and try again.",
     },
     "untrusted-host-key": {
       status: 409,
@@ -710,7 +771,9 @@ async function validatedCloneRequest(
     return refusedClone("REPOSITORY_HOST_UNVERIFIED", UNVERIFIED_HOST_MESSAGE);
   const destination = await assertDestination(destinationInput, ctx.correlationId);
   if (typeof destination !== "string") return destination;
-  assertUiDbOutsideProject(deps.uiDbPath, destination);
+  // A folder in or around Keiko's own data is a destination the person replaces, never a bad request.
+  if (uiDbOverlapsProject(deps.uiDbPath, destination))
+    return refusedClone("DESTINATION_DENIED", "The destination path overlaps Keiko's own data.");
   return { repositoryUrl, destination, name };
 }
 
@@ -731,6 +794,8 @@ interface GitPhase {
   readonly removed: boolean;
   readonly connected: boolean;
   readonly filtersSkipped: boolean;
+  /** Rename attempts the publish made; absent when the run never reached it. */
+  readonly publishAttempts?: number;
 }
 
 // Clones in this process, by destination: a second request for a path that is being cloned is
@@ -811,17 +876,16 @@ async function runClone(
   const run: CloneRun = {
     signal: effects.signal,
     onProgress: effects.onProgress,
+    onFiltersSkipped: (): void => {
+      filtersSkipped = true;
+    },
     ...(plan.kind === "machine"
       ? {
           githubCredentialWebUrls: plan.githubCredentialWebUrls,
           connectionHint: podHint(plan),
+          filterRecoveryRunner: observe(createGitConnectorCheckoutRunner()),
         }
-      : {
-          checkoutRunner: plan.checkoutRunner(observe),
-          onFiltersSkipped: (): void => {
-            filtersSkipped = true;
-          },
-        }),
+      : { checkoutRunner: plan.checkoutRunner(observe) }),
   };
   const failed = await effects.cloneRunner(
     plan.kind === "connection" ? plan.repositoryUrl : request.repositoryUrl,
@@ -837,35 +901,49 @@ async function runClone(
   };
 }
 
-const DESTINATION_TAKEN_CODES: ReadonlySet<string> = new Set([
-  "EEXIST",
-  "ENOTEMPTY",
-  "ENOTDIR",
-  "EISDIR",
-  // Windows answers EPERM when a directory is renamed over an existing one.
-  "EPERM",
-]);
+const PUBLISH_FAILED_MESSAGE =
+  "The repository was cloned, but Keiko could not move it to its destination because the folder is in use. The finished clone is kept at";
 
-// The finished clone takes its place with ONE rename: an existing non-empty folder, a file or a
-// dangling link at the destination refuses it, so nothing there is replaced or removed.
+interface PublishOutcome {
+  readonly failed: RouteResult | null;
+  readonly end: CloneEnd;
+  readonly keep: boolean;
+  readonly attempts: number;
+}
+
+// The finished clone takes its place with a rename that retries a transient lock: an existing
+// non-empty folder, a file or a dangling link at the destination refuses it, so nothing there is
+// replaced or removed. A clone that could not be moved is KEPT where it is and named to the person.
 async function publishClone(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   staging: string,
   destination: string,
-): Promise<{ readonly failed: RouteResult | null; readonly end: CloneEnd }> {
-  try {
-    await rename(staging, destination);
-    return { failed: null, end: "cloned" };
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== undefined && DESTINATION_TAKEN_CODES.has(code))
-      return {
-        failed: refusedClone("DESTINATION_EXISTS", "Destination path already exists."),
-        end: "destination-taken",
-      };
-    return { failed: reportCloneFailedResult(ctx, deps, error), end: "failed" };
-  }
+): Promise<PublishOutcome> {
+  const published = await publishStagedClone(staging, destination);
+  const { attempts } = published;
+  if (published.kind === "published") return { failed: null, end: "cloned", keep: false, attempts };
+  if (published.kind === "destination-taken")
+    return {
+      failed: refusedClone("DESTINATION_EXISTS", "Destination path already exists."),
+      end: "destination-taken",
+      keep: false,
+      attempts,
+    };
+  const correlationId = reportCloneFailure(ctx, deps, published.error);
+  return {
+    failed: {
+      status: 409,
+      body: errorBody(
+        "GIT_CLONE_PUBLISH_FAILED",
+        `${PUBLISH_FAILED_MESSAGE} ${staging}.`,
+        correlationId,
+      ),
+    },
+    end: "publish-failed",
+    keep: true,
+    attempts,
+  };
 }
 
 // The Git phase: clone into a private staging folder beside the destination, then publish it. A
@@ -878,6 +956,8 @@ async function transferClone(
 ): Promise<GitPhase> {
   const staging = join(dirname(request.destination), `.keiko-clone-${randomUUID()}`);
   let created = false;
+  let keep = false;
+  let publishAttempts: number | undefined;
   let transfer: CloneTransfer = {
     failed: null,
     end: "failed",
@@ -899,12 +979,15 @@ async function transferClone(
     if (transfer.failed === null) {
       const published = await publishClone(ctx, deps, staging, request.destination);
       transfer = { ...transfer, failed: published.failed, end: published.end };
+      keep = published.keep;
+      publishAttempts = published.attempts;
     }
   } catch (error) {
     transfer = { ...transfer, failed: reportGitPhaseError(ctx, deps, error), end: "failed" };
   }
-  const removed = transfer.failed !== null && created && (await removeStaging(ctx, deps, staging));
-  return { ...transfer, removed };
+  const removed =
+    transfer.failed !== null && created && !keep && (await removeStaging(ctx, deps, staging));
+  return { ...transfer, removed, ...(publishAttempts === undefined ? {} : { publishAttempts }) };
 }
 
 // The Git phase can throw only for a failure of this run (the staging folder, the credential
@@ -965,6 +1048,7 @@ async function executeClone(
       removed: phase.removed ?? false,
       connected: phase.connected ?? false,
       filtersSkipped: phase.filtersSkipped ?? false,
+      ...(phase.publishAttempts === undefined ? {} : { publishAttempts: phase.publishAttempts }),
     });
   };
   const key = normalize(request.destination);

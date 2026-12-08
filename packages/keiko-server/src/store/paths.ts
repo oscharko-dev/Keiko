@@ -95,20 +95,33 @@ function checkedUiDbPath(path: string, sink?: ServerLogSink): string {
   return path;
 }
 
-export function assertUiDbOutsideProject(uiDbPath: string | undefined, projectPath: string): void {
-  if (uiDbPath === undefined || uiDbPath.length === 0) {
-    return;
-  }
+// Why a project folder and Keiko's own UI database may not be used together, or undefined when they
+// are apart: a project must not expose the database, and no project lives in the database's folder.
+function uiDbProjectOverlap(uiDbPath: string | undefined, projectPath: string): string | undefined {
+  if (uiDbPath === undefined || uiDbPath.length === 0) return undefined;
   const resolvedDbPath = resolve(uiDbPath);
-  const resolvedDbDir = dirname(resolvedDbPath);
   const resolvedProject = resolve(projectPath);
   if (
     containsPath(resolvedProject, resolvedDbPath) &&
     !isInsideRuntimeStateRoot(resolvedDbPath, resolvedProject)
   ) {
-    throw invalidRequest("UI database path must not be inside a selected project.");
+    return "UI database path must not be inside a selected project.";
   }
-  if (containsPath(resolvedDbDir, resolvedProject)) {
-    throw invalidRequest("Selected projects must not be inside the UI database directory.");
+  if (containsPath(dirname(resolvedDbPath), resolvedProject)) {
+    return "Selected projects must not be inside the UI database directory.";
   }
+  return undefined;
+}
+
+/**
+ * Whether a folder a person chose overlaps Keiko's own data, so the route that registers it refuses
+ * the folder as a denied one the person can replace, never as a malformed request.
+ */
+export function uiDbOverlapsProject(uiDbPath: string | undefined, projectPath: string): boolean {
+  return uiDbProjectOverlap(uiDbPath, projectPath) !== undefined;
+}
+
+export function assertUiDbOutsideProject(uiDbPath: string | undefined, projectPath: string): void {
+  const overlap = uiDbProjectOverlap(uiDbPath, projectPath);
+  if (overlap !== undefined) throw invalidRequest(overlap);
 }

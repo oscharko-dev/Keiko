@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api";
 import { CLIENT_GIT_CLIENT_ADDITION_REFUSALS } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
-import { repositoryAddRefusal, repositoryAddRefusalKey } from "./repository-add-refusal";
+import {
+  repositoryAddFailureKey,
+  repositoryAddFailureValues,
+  repositoryAddRefusal,
+  repositoryAddRefusalKey,
+} from "./repository-add-refusal";
 import { OPTIONAL_WIDGET_EN_MESSAGES as en } from "@/lib/i18n-messages.optional.en";
 import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
 
@@ -21,6 +26,9 @@ describe("repositoryAddRefusal (#4616)", () => {
     ["GIT_CLONE_FAILED", "repository-clone-failed"],
     ["GIT_CLONE_OUTPUT_TRUNCATED", "repository-clone-failed"],
     ["GIT_CLONE_UNSAFE_REPOSITORY", "repository-clone-failed"],
+    ["GIT_CLONE_CERTIFICATE_NOT_TRUSTED", "repository-clone-failed"],
+    ["GIT_CLONE_PUBLISH_FAILED", "repository-clone-failed"],
+    ["GIT_CLONE_POD_AMBIGUOUS", "repository-access-refused"],
     ["GIT_UNAVAILABLE", "git-unavailable"],
     ["GIT_CLONE_CANCELLED", "other"],
   ] as const)("names the clone refusal %s as %s", (code, refusal) => {
@@ -68,5 +76,53 @@ describe("repositoryAddRefusal (#4616)", () => {
       expect(de[key].length).toBeGreaterThan(10);
       expect(de[key]).not.toBe(en[key]);
     }
+  });
+});
+
+describe("the sentences of the clone codes that name a finer cause", () => {
+  it.each([
+    [
+      "GIT_CLONE_CERTIFICATE_NOT_TRUSTED",
+      "gitClientWindow.addRepository.code.certificateNotTrusted",
+    ],
+    ["GIT_CLONE_POD_AMBIGUOUS", "gitClientWindow.addRepository.code.podAmbiguous"],
+  ] as const)("gives %s its own sentence", (code, key) => {
+    expect(repositoryAddFailureKey(new ApiError(code, "x", 409), "clone")).toBe(key);
+    expect(en[key]).not.toBe(de[key]);
+  });
+
+  it("tells two Pods apart from a missing connection", () => {
+    const ambiguous = repositoryAddFailureKey(
+      new ApiError("GIT_CLONE_POD_AMBIGUOUS", "x", 409),
+      "clone",
+    );
+    const missing = repositoryAddFailureKey(
+      new ApiError("GIT_CLONE_CONNECTION_UNAVAILABLE", "x", 409),
+      "clone",
+    );
+    expect(ambiguous).not.toBe(missing);
+    expect(en[ambiguous]).toMatch(/Two GitHub Pods/u);
+    expect(de[ambiguous]).toMatch(/Zwei GitHub-Pods/u);
+  });
+
+  it("names where a kept clone sits, from the server's own sentence", () => {
+    const kept = new ApiError(
+      "GIT_CLONE_PUBLISH_FAILED",
+      "The repository was cloned, but Keiko could not move it. The finished clone is kept at /work/.keiko-clone-ab.",
+      409,
+    );
+    expect(repositoryAddFailureKey(kept, "clone")).toBe(
+      "gitClientWindow.addRepository.code.publishFailed",
+    );
+    expect(repositoryAddFailureValues(kept)).toEqual({ location: "/work/.keiko-clone-ab" });
+  });
+
+  it("says honestly that the location is unknown when the server did not name one", () => {
+    const bare = new ApiError("GIT_CLONE_PUBLISH_FAILED", "No location here", 409);
+    expect(repositoryAddFailureKey(bare, "clone")).toBe(
+      "gitClientWindow.addRepository.code.publishFailedElsewhere",
+    );
+    expect(repositoryAddFailureValues(bare)).toBeUndefined();
+    expect(repositoryAddFailureValues(new Error("x"))).toBeUndefined();
   });
 });
