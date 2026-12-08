@@ -1,16 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
+import type { PullMerge } from "./syncDestinationPin.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
-import { gitEnv } from "@oscharko-dev/keiko-git";
+import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { CommandCancelledError } from "@oscharko-dev/keiko-security/errors/tools";
 
@@ -214,5 +215,182 @@ it("records the cause when the import arguments cannot be prepared", async () =>
     expect(JSON.stringify(event)).not.toContain(cwd);
   } finally {
     await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+const REMOTE_URL = "https://example.invalid/team/project.git";
+
+interface ImportFixture {
+  readonly state: string;
+  readonly root: string;
+  readonly base: string;
+  readonly mainHead: string;
+  readonly otherHead: string;
+  readonly bare: string;
+}
+
+function gitIn(cwd: string, ...args: string[]): string {
+  const env = { ...gitEnv(), GIT_ALLOW_PROTOCOL: "file" };
+  return execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+}
+
+function commitIn(cwd: string, message: string): string {
+  gitIn(
+    cwd,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--quiet",
+    "--allow-empty",
+    "-m",
+    message,
+  );
+  return gitIn(cwd, "rev-parse", "HEAD");
+}
+
+/**
+ * A checkout of the connected repository at its base, whose `main` now tracks the remote's `other`,
+ * and a local stand-in for the repository: `main` and `other` both moved on from the base.
+ */
+async function importFixture(): Promise<ImportFixture> {
+  const state = await mkdtemp(join(realpathSync(tmpdir()), "keiko-native-fetch-merge-"));
+  const home = join(state, "home");
+  mkdirSync(join(home, "xdg"), { recursive: true });
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
+  const work = join(state, "work");
+  gitIn(state, "init", "--quiet", "--initial-branch=main", work);
+  const base = commitIn(work, "Base");
+  const bare = join(state, "connected.git");
+  gitIn(state, "clone", "--quiet", "--bare", work, bare);
+  const root = join(state, "repository");
+  gitIn(state, "clone", "--quiet", bare, root);
+  const mainHead = commitIn(work, "Main");
+  gitIn(work, "push", "--quiet", bare, "main");
+  gitIn(work, "reset", "--quiet", "--hard", base);
+  const otherHead = commitIn(work, "Other");
+  gitIn(work, "push", "--quiet", bare, "HEAD:refs/heads/other");
+  gitIn(root, "remote", "set-url", "origin", REMOTE_URL);
+  gitIn(root, "config", "branch.main.merge", "refs/heads/other");
+  return { state, root, base, mainHead, otherHead, bare };
+}
+
+function stopResult(): GitProcessResult {
+  return { exitCode: 128, signal: null, stdout: "", stderr: "", truncated: false };
+}
+
+/** A connected pull whose transfer reads the local stand-in instead of the connected repository. */
+function connectedPull(
+  fixture: ImportFixture,
+  merge: PullMerge,
+  activityLog: ReturnType<typeof captureActivityLog>,
+): {
+  readonly run: () => Promise<GitProcessResult>;
+  readonly pullMerge: ReturnType<typeof vi.fn>;
+  readonly stop: ReturnType<typeof vi.fn>;
+} {
+  const pullMerge = vi.fn(() => Promise.resolve(merge));
+  const stop = vi.fn(stopResult);
+  const fetch = createGitHubNativeFetch({
+    remoteAlias: "origin",
+    remoteUrl: REMOTE_URL,
+    credential: {
+      configArgs: [],
+      wrapSpawn:
+        (spawn): SpawnFn =>
+        (command, args, options) =>
+          spawn(
+            command,
+            args.map((arg) => (arg === REMOTE_URL ? fixture.bare : arg)),
+            { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
+          ),
+    },
+    fetchIsCurrent: () => true,
+    importIsCurrent: () => Promise.resolve(true),
+    reviewed: { pullMerge, stop },
+    activityLog: activityLog.sink,
+    correlationId: "github-native-fetch-merge",
+  });
+  return {
+    run: () =>
+      fetch(["pull", "--ff-only", "--no-edit"], {
+        cwd: fixture.root,
+        timeoutMs: 30_000,
+        maxBytes: 65_536,
+      }),
+    pullMerge,
+    stop,
+  };
+}
+
+it("imports a connected pull of the card's upstream by name, whatever the branch's merge setting says", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const pull = connectedPull(fixture, { ref: "refs/heads/main" }, activityLog);
+    await expect(pull.run()).resolves.toMatchObject({ exitCode: 0 });
+    expect(pull.pullMerge).toHaveBeenCalledWith(
+      "main",
+      expect.objectContaining({ cwd: fixture.root }),
+    );
+    expect(pull.stop).not.toHaveBeenCalled();
+    expect(gitIn(fixture.root, "rev-parse", "HEAD")).toBe(fixture.mainHead);
+    // Every refspec was imported first, as a plain pull does.
+    expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(fixture.mainHead);
+    expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/other")).toBe(fixture.otherHead);
+    expect(gitIn(fixture.root, "remote")).toBe("origin");
+    // The private remote left no remote-tracking ref of its own, its HEAD included.
+    expect(gitIn(fixture.root, "for-each-ref", "--format=%(refname)", "refs/remotes/")).toBe(
+      ["HEAD", "main", "other"].map((name) => `refs/remotes/origin/${name}`).join("\n"),
+    );
+    expect(gitIn(fixture.root, "config", "--get", "branch.main.remote")).toBe("origin");
+    expect(activityLog.events.filter((line) => line.op === "github.fetch.stage-failed")).toEqual(
+      [],
+    );
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("stops a connected pull before the import when its branch tracks another upstream than the card", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const pull = connectedPull(fixture, "changed", activityLog);
+    await expect(pull.run()).resolves.toMatchObject({ exitCode: 128 });
+    expect(pull.stop).toHaveBeenCalledOnce();
+    expect(gitIn(fixture.root, "rev-parse", "HEAD")).toBe(fixture.base);
+    expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(fixture.base);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("stops a connected pull before the import when its upstream cannot be read", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const pull = connectedPull(fixture, undefined, activityLog);
+    await expect(pull.run()).resolves.toMatchObject({ exitCode: 128 });
+    expect(pull.stop).not.toHaveBeenCalled();
+    expect(gitIn(fixture.root, "rev-parse", "HEAD")).toBe(fixture.base);
+    expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(fixture.base);
+    expect(
+      activityLog.events.filter((line) => line.op === "github.fetch.stage-failed"),
+    ).toMatchObject([
+      {
+        correlationId: "github-native-fetch-merge",
+        errorKind: "unavailable",
+        extra: { stage: "plan-unavailable" },
+      },
+    ]);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
   }
 });

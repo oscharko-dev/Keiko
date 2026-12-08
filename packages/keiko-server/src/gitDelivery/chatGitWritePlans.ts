@@ -29,8 +29,10 @@ import { dirname, join } from "node:path";
 import { domainToASCII } from "node:url";
 import {
   ambiguousRemoteAuthority,
+  createGitProcessRunner,
   defaultGitProcessRunner,
   isAdmittedPushDestination,
+  networkGitEnv,
 } from "@oscharko-dev/keiko-git";
 import {
   GIT_INDEX_UNMERGED,
@@ -74,6 +76,7 @@ import {
   initializeGitRepository,
   type InitializationOutcome,
 } from "./repositoryInitializationRoutes.js";
+import { plannedUpstream, readPullUpstream, type ReviewedUpstream } from "./syncDestinationPin.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
   buildSyncPreview,
@@ -589,6 +592,8 @@ interface SyncRun {
   readonly seams: GitDeliverySyncSeams;
   /** The remote the card named and the fetch address it showed for it. */
   readonly destination: { readonly remoteAlias: string; readonly urls: readonly string[] };
+  /** The upstream a pull's card showed and the remote branch it names; none for a fetch. */
+  readonly upstream: ReviewedUpstream | undefined;
 }
 
 /**
@@ -642,7 +647,7 @@ async function runSync(
   const destinationPin = {
     remoteAlias: sync.destination.remoteAlias,
     url,
-    upstream: reviewed.upstream?.ref,
+    upstream: sync.upstream,
     onChanged: (): void => {
       changed.destination = true;
     },
@@ -718,6 +723,10 @@ async function planSync(
   const target = await syncTarget(context, kind, args.remote, seams);
   if ("refused" in target) return target;
   const { reviewed, remoteAlias, runRemote: remote } = target;
+  const upstream =
+    kind === "pull" ? await reviewedPullUpstream(context, reviewed, remoteAlias) : undefined;
+  if (kind === "pull" && upstream === undefined)
+    return { refused: "blocked", reason: "unavailable" };
   // The person approves a fetch from the address the remote has now, as its transport reaches it.
   const reviewedDestination = reviewDestinations(
     context,
@@ -734,7 +743,8 @@ async function planSync(
       ...syncPreview(operation, reviewed, remoteAlias),
       destination: reviewedDestination.preview,
     },
-    run: (approval) => runSync(context, { kind, remote, reviewed, seams, destination }, approval),
+    run: (approval) =>
+      runSync(context, { kind, remote, reviewed, seams, destination, upstream }, approval),
   };
 }
 
@@ -798,6 +808,27 @@ function readPushDestinationUrls(
   remoteAlias: string,
 ): Promise<readonly string[]> {
   return readGitPushRemoteUrls(remoteReadDeps(context), remoteAlias);
+}
+
+/**
+ * The upstream a pull's card shows and the remote branch it names, read once in the network run's
+ * own configuration scope; the run is held to both, so a custom fetch mapping is kept as it is.
+ */
+async function reviewedPullUpstream(
+  context: ChatGitWriteContext,
+  preview: GitSyncPreview,
+  remoteAlias: string,
+): Promise<ReviewedUpstream | undefined> {
+  if (preview.branch === undefined) return undefined;
+  const log = context.deps.activityLog ?? processServerLogSink();
+  const read = observedGitRunner(createGitProcessRunner(networkGitEnv), log, context.correlationId);
+  const live = await readPullUpstream(read, remoteAlias, preview.branch, {
+    cwd: context.workspace.root,
+    timeoutMs: 5_000,
+    maxBytes: 16_384,
+    abortSignal: context.signal,
+  });
+  return plannedUpstream(live, preview.upstream?.ref, remoteAlias);
 }
 
 /**

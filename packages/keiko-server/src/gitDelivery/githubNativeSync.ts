@@ -134,7 +134,7 @@ interface SyncInvocation {
   readonly read: GitProcessRunner;
   readonly fallback: GitProcessRunner;
   /** The destination the person approved; a connected fetch from any other repository stops. */
-  readonly reviewed?: Pick<PinnedSyncDestination, "admits" | "stop"> | undefined;
+  readonly reviewed?: Pick<PinnedSyncDestination, "admits" | "stop" | "pullMerge"> | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
 }
@@ -265,6 +265,7 @@ async function scopedFetch(
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
       fetchIsCurrent: current,
+      reviewed: invocation.reviewed,
       activityLog: invocation.activityLog,
       correlationId,
       reportNegotiation,

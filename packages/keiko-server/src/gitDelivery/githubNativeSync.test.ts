@@ -207,6 +207,16 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
       expect(result.outcome).toBe(stops ? "git-error" : "succeeded");
       expect(onChanged).toHaveBeenCalledTimes(stops ? 1 : 0);
       expect(createGitHubNativeFetch).toHaveBeenCalledTimes(stops ? 0 : 1);
+      // The import is handed the reviewed card, so a pull merges the upstream it showed by name.
+      if (!stops)
+        expect(createGitHubNativeFetch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            reviewed: expect.objectContaining({
+              pullMerge: expect.any(Function) as unknown,
+              stop: expect.any(Function) as unknown,
+            }) as unknown,
+          }),
+        );
       expect(deps.githubConnections?.prepareFetchCredential).toHaveBeenCalledTimes(stops ? 0 : 1);
       expect(
         activity.events.filter(({ op }) => op === "git.sync.destination-pin.stopped"),

@@ -35,6 +35,7 @@ import {
   readGitHubFetchRefspecs,
   type FetchRefspecs,
 } from "./githubFetchRefspecs.js";
+import type { PinnedSyncDestination } from "./syncDestinationPin.js";
 
 interface GitHubNativeFetchOptions {
   readonly remoteAlias: string;
@@ -43,6 +44,11 @@ interface GitHubNativeFetchOptions {
   readonly scratchRoot?: string | undefined;
   readonly fetchIsCurrent: () => boolean;
   readonly importIsCurrent: () => Promise<boolean>;
+  /**
+   * The card a Chat pull runs under: the import merges exactly the remote branch its upstream
+   * names, given to Git by name, or stops when the branch tracks another one by then.
+   */
+  readonly reviewed?: Pick<PinnedSyncDestination, "pullMerge" | "stop"> | undefined;
   readonly removeScratch?: typeof rm | undefined;
   readonly reportNegotiation?: ((outcome: GitHubFetchNegotiationOutcome) => void) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
@@ -227,18 +233,20 @@ async function pullBranchConfig(
   return ["-c", `include.path=${path}`];
 }
 
-async function importArgs(
+/** The local import: one Git run, or a fetch and then a pull of the card's upstream by name. */
+type ImportRuns = readonly [readonly string[]] | readonly [readonly string[], readonly string[]];
+
+async function importRuns(
   privateRemote: string,
   directory: string,
   plan: FetchRefspecs,
-): Promise<readonly string[]> {
+  merge: string | undefined,
+): Promise<ImportRuns> {
   // Git 2.39 keeps the first URL of a named remote even with a later command-line override.
   // A fresh name has just the isolated local URL, and the original tracking refspecs still apply.
   const privateUrl = pathToFileURL(directory).href.replaceAll("=", "%3D");
   const remoteKey = `remote.${privateRemote}`;
-  const branchConfig = await pullBranchConfig(plan.branch, privateRemote, directory);
-  const command = plan.branch === undefined ? ["fetch"] : ["pull", "--ff-only", "--no-edit"];
-  return [
+  const base = [
     ...GIT_BASE_ARGS,
     ...QUIET_PRIVATE_CONFIG,
     "-c",
@@ -247,24 +255,33 @@ async function importArgs(
     `url.${privateUrl}.insteadOf=${privateUrl}`,
     ...plan.refspecs.flatMap((refspec) => ["-c", `${remoteKey}.fetch=${refspec}`]),
     ...plan.pruning.flatMap(([key, value]) => ["-c", `${remoteKey}.${key}=${value}`]),
-    ...branchConfig,
-    ...command,
-    ...plan.tags,
-    "--",
-    privateRemote,
+  ];
+  const tail = [...plan.tags, "--", privateRemote];
+  const pull = ["pull", "--ff-only", "--no-edit"];
+  if (plan.branch === undefined) return [[...base, "fetch", ...tail]];
+  if (merge === undefined) {
+    const branchConfig = await pullBranchConfig(plan.branch, privateRemote, directory);
+    return [[...base, ...branchConfig, ...pull, ...tail]];
+  }
+  // A pull given its remote branch by name fetches only that branch, so every refspec is imported
+  // first, as a plain pull does; then the pull merges the card's upstream and no branch setting.
+  return [
+    [...base, "fetch", ...tail],
+    [...base, ...pull, ...tail, merge],
   ];
 }
 
 // The import configuration is written into the scratch directory; a failure there stops the fetch
 // as a classified failure that keeps its cause, like the scratch directory itself.
-async function preparedImportArgs(
+async function preparedImportRuns(
   scope: GitHubNativeFetchOptions,
   privateRemote: string,
   directory: string,
   plan: FetchRefspecs,
-): Promise<readonly string[] | undefined> {
+  merge: string | undefined,
+): Promise<ImportRuns | undefined> {
   try {
-    return await importArgs(privateRemote, directory, plan);
+    return await importRuns(privateRemote, directory, plan, merge);
   } catch (error) {
     recordFetchFailure(scope, "scratch-unavailable", error);
     return undefined;
@@ -345,6 +362,68 @@ function nativeTransfer(
   );
 }
 
+/** The remote branch a pull merges: the card's, the branch tracking another one, unread, or none. */
+type ImportMerge = { readonly ref: string } | "changed" | "unread" | "none";
+
+/**
+ * A Chat pull reads, right before the import, which remote branch its branch tracks and holds it to
+ * the card's upstream; a fetch, or a pull without a card, merges as its branch's settings say.
+ */
+async function importMerge(
+  options: GitHubNativeFetchOptions,
+  plan: FetchRefspecs,
+  invocation: GitProcessOptions,
+): Promise<ImportMerge> {
+  if (plan.branch === undefined || options.reviewed === undefined) return "none";
+  const merge = await options.reviewed.pullMerge(plan.branch, invocation);
+  return merge ?? "unread";
+}
+
+interface PrivateImport {
+  readonly privateRemote: string;
+  readonly directory: string;
+  readonly plan: FetchRefspecs;
+  readonly started: number;
+}
+
+async function importPrivately(
+  options: GitHubNativeFetchOptions,
+  importFetched: GitProcessRunner,
+  { privateRemote, directory, plan, started }: PrivateImport,
+  invocation: GitProcessOptions,
+): Promise<GitProcessResult> {
+  const merge = await importMerge(options, plan, invocation);
+  if (merge === "changed") return options.reviewed?.stop() ?? NOT_STARTED;
+  if (merge === "unread") return stoppedFetch(options, "plan-unavailable");
+  const ref = merge === "none" ? undefined : merge.ref;
+  const runs = await preparedImportRuns(options, privateRemote, directory, plan, ref);
+  // `preparedImportRuns` has recorded why it could not prepare the import.
+  if (runs === undefined) return NOT_STARTED;
+  return runImport(options, importFetched, runs, { invocation, started });
+}
+
+/** Runs the import within the fetch's own time, a second run only after the first succeeded. */
+async function runImport(
+  options: GitHubNativeFetchOptions,
+  importFetched: GitProcessRunner,
+  [first, second]: ImportRuns,
+  { invocation, started }: { readonly invocation: GitProcessOptions; readonly started: number },
+): Promise<GitProcessResult> {
+  const within = (): GitProcessOptions | undefined => {
+    const timeoutMs = timeRemaining(invocation.timeoutMs, started);
+    return timeoutMs === 0
+      ? undefined
+      : { ...invocation, timeoutMs, beforeNetworkDispatch: options.fetchIsCurrent };
+  };
+  const firstOptions = within();
+  if (firstOptions === undefined) return stoppedFetch(options, "deadline");
+  const imported = await importFetched(first, firstOptions);
+  if (second === undefined || imported.exitCode !== 0 || imported.truncated) return imported;
+  const secondOptions = within();
+  if (secondOptions === undefined) return stoppedFetch(options, "deadline");
+  return importFetched(second, secondOptions);
+}
+
 /** Use the connector credential only in a fresh bare repository over the verified HTTPS URL. */
 export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitProcessRunner {
   const log = options.activityLog ?? processServerLogSink();
@@ -373,17 +452,13 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
       const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
       if (JSON.stringify(current) !== JSON.stringify(plan))
         return stoppedFetch(options, "plan-drift");
-      const localArgs = await preparedImportArgs(options, privateRemote, directory, plan);
-      // `preparedImportArgs` has recorded why it could not prepare the import.
-      if (localArgs === undefined) return NOT_STARTED;
       if (!(await options.importIsCurrent())) return stoppedFetch(options, "authority-changed");
-      const timeoutMs = timeRemaining(invocation.timeoutMs, started);
-      if (timeoutMs === 0) return stoppedFetch(options, "deadline");
-      return await importFetched(localArgs, {
-        ...invocation,
-        timeoutMs,
-        beforeNetworkDispatch: options.fetchIsCurrent,
-      });
+      return await importPrivately(
+        options,
+        importFetched,
+        { privateRemote, directory, plan, started },
+        invocation,
+      );
     } finally {
       await removeFetchScratch(directory, options);
     }

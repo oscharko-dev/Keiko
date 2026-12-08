@@ -37,10 +37,10 @@ export interface SyncDestinationPin {
   /** The address as the card read it, under the credential floor. */
   readonly url: string;
   /**
-   * The upstream the card showed (`origin/main`): a pull merges exactly that remote branch, named
-   * to Git, and stops when the branch tracks another one by the time it runs.
+   * The upstream a pull's card showed: a pull merges exactly that remote branch, named to Git, and
+   * stops when the branch tracks another one by the time it runs.
    */
-  readonly upstream?: string | undefined;
+  readonly upstream?: ReviewedUpstream | undefined;
   /** Told when the remote no longer reaches that address: the run stops before the network. */
   readonly onChanged: () => void;
 }
@@ -48,14 +48,31 @@ export interface SyncDestinationPin {
 /** What a pinned run reads the checkout with and where it reports why it stopped. */
 export interface SyncDestinationPinScope {
   /**
-   * A local read with the network run's own configuration scope, the person's own Git
-   * configuration included: the address Git would reach and every setting of the remote.
+   * A local Git run with the network run's own configuration scope, the person's own Git
+   * configuration included: it reads the address Git would reach and every setting of the remote,
+   * and records the remote's HEAD as the remote's own fetch would.
    */
   readonly resolve: GitProcessRunner;
   readonly removeScratch?: typeof rm | undefined;
   readonly activityLog: ServerLogSink;
   readonly correlationId: string | undefined;
 }
+
+/** The upstream a pull's card showed: its name (`origin/main`) and the remote branch it names. */
+export interface ReviewedUpstream {
+  readonly name: string;
+  readonly ref: string;
+}
+
+/** A branch's upstream as Git reads it now: its name, its remote and the remote branch it names. */
+export interface PullUpstream {
+  readonly name: string;
+  readonly remote: string | undefined;
+  readonly ref: string | undefined;
+}
+
+/** The remote branch a pull merges: the card's, the branch tracking another one now, or unread. */
+export type PullMerge = { readonly ref: string } | "changed" | undefined;
 
 export interface PinnedSyncDestination {
   /** Whether a fetch from `url` through `remoteAlias` is the one the person approved. */
@@ -64,6 +81,8 @@ export interface PinnedSyncDestination {
   readonly stop: () => GitProcessResult;
   /** Runs `runner`'s fetch or pull against the reviewed address only. */
   readonly wrap: (runner: GitProcessRunner) => GitProcessRunner;
+  /** The remote branch a pull of `branch` merges, read now and held to the card's upstream. */
+  readonly pullMerge: (branch: string, options: GitProcessOptions) => Promise<PullMerge>;
 }
 
 const PIN_STOP_ERROR = {
@@ -164,11 +183,11 @@ function escapedPattern(text: string): string {
 
 /** Every configuration entry whose name matches `pattern`, or none when the answer is not whole. */
 async function configEntries(
-  scope: SyncDestinationPinScope,
+  resolve: GitProcessRunner,
   pattern: string,
   options: GitProcessOptions,
 ): Promise<readonly ConfigEntry[] | undefined> {
-  const result = await scope.resolve(
+  const result = await resolve(
     [...GIT_BASE_ARGS, "-C", options.cwd, "config", "--null", "--get-regexp", pattern],
     {
       cwd: options.cwd,
@@ -194,7 +213,7 @@ async function configEntries(
 
 /**
  * Every `remote.<alias>.<key>` setting the network run's Git reads, or none when one cannot be
- * carried. A variable name never holds a dot, so the pattern ends the name there: the settings of
+ * read. A variable name never holds a dot, so the pattern ends the name there: the settings of
  * a remote whose name continues the alias with a dot (`origin.backup` beside `origin`) are not read.
  */
 async function remoteSettings(
@@ -204,14 +223,11 @@ async function remoteSettings(
 ): Promise<readonly RemoteSetting[] | undefined> {
   const prefix = `remote.${remoteAlias}.`;
   const pattern = `^${escapedPattern(prefix)}${VARIABLE_NAME_END}`;
-  const entries = await configEntries(scope, pattern, options);
+  const entries = await configEntries(scope.resolve, pattern, options);
   if (entries === undefined) return undefined;
   const settings = entries.map((entry) => remoteSetting(entry, prefix));
   if (settings.includes(undefined)) return undefined;
-  return settings.filter(
-    (setting): setting is RemoteSetting =>
-      setting !== undefined && !PLANNED_REMOTE_KEYS.has(setting[0]),
-  );
+  return settings.filter((setting): setting is RemoteSetting => setting !== undefined);
 }
 
 /** The address a fetch from this remote reaches now, as the network run's own Git reads it. */
@@ -245,20 +261,17 @@ const BRANCH_REFS = "refs/heads/";
 const PULL_UPSTREAM_FORMAT =
   "--format=%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)";
 
-/** The remote branch a pull merges: the card's, the branch tracking another one now, or unread. */
-type PullMerge = { readonly ref: string } | "changed" | undefined;
-
 /**
- * Reads, right before Git runs, which remote branch the pull's branch tracks. Git is then given
- * that ref by name, so a `branch.<name>.merge` written after this read is never followed.
+ * Reads, in one Git run, the upstream a pull of `branch` merges: its name, its remote and the
+ * remote branch it names; none when it cannot be read whole.
  */
-async function pullMerge(
-  pin: SyncDestinationPin,
-  scope: SyncDestinationPinScope,
+export async function readPullUpstream(
+  resolve: GitProcessRunner,
+  remoteAlias: string,
   branch: string,
   options: GitProcessOptions,
-): Promise<PullMerge> {
-  const result = await scope.resolve(
+): Promise<PullUpstream | undefined> {
+  const result = await resolve(
     [
       ...GIT_BASE_ARGS,
       "-C",
@@ -276,53 +289,93 @@ async function pullMerge(
   );
   if (result.exitCode !== 0 || result.truncated) return undefined;
   // A branch with no commit yet, as in a clone of an empty repository, is no ref Git can list.
-  if (result.stdout === "") return unbornPullMerge(pin, scope, branch, options);
-  const [upstream, remote, ref, ...rest] = result.stdout.replace(/\r?\n$/u, "").split("\0");
-  if (ref === undefined || rest.length > 0) return undefined;
-  if (upstream !== pin.upstream || remote !== pin.remoteAlias) return "changed";
-  return mergeRef(ref);
+  if (result.stdout === "") return unbornPullUpstream(resolve, remoteAlias, branch, options);
+  const [name = "", remote, ref, ...rest] = result.stdout.replace(/\r?\n$/u, "").split("\0");
+  return ref === undefined || rest.length > 0 ? undefined : { name, remote, ref };
 }
 
-function mergeRef(ref: string | undefined): PullMerge {
-  return ref !== undefined && MERGE_REF.test(ref) && !UNSAFE_VALUE.test(ref) ? { ref } : undefined;
+/** A full ref Git can be given by name as the one source of a pull. */
+function isMergeRef(ref: string | undefined): ref is string {
+  return ref !== undefined && MERGE_REF.test(ref) && !UNSAFE_VALUE.test(ref);
 }
 
 /**
- * The upstream of a branch with no commit yet, read from its settings in one Git run. Only the
- * default refspec says which remote branch the card's upstream names, so any other stops the run.
+ * The upstream a pull's card shows, from the upstream read while planning: the one the branch's
+ * status names, on the remote the card names, merging a remote branch Git can be given by name.
  */
-async function unbornPullMerge(
+export function plannedUpstream(
+  live: PullUpstream | undefined,
+  shown: string | undefined,
+  remoteAlias: string,
+): ReviewedUpstream | undefined {
+  if (
+    live === undefined ||
+    live.name !== shown ||
+    live.remote !== remoteAlias ||
+    !isMergeRef(live.ref)
+  ) {
+    return undefined;
+  }
+  return { name: live.name, ref: live.ref };
+}
+
+/**
+ * Reads, right before Git runs, which remote branch the pull's branch tracks, and holds it to the
+ * card's upstream: its name, its remote and the remote branch it names. Git is then given that ref
+ * by name, so a `branch.<name>.merge` written after this read is never followed.
+ */
+async function pullMerge(
   pin: SyncDestinationPin,
   scope: SyncDestinationPinScope,
   branch: string,
   options: GitProcessOptions,
 ): Promise<PullMerge> {
+  // A pull whose card showed no upstream has nothing to hold the branch to: it is never run.
+  const reviewed = pin.upstream;
+  if (reviewed === undefined) return undefined;
+  const live = await readPullUpstream(scope.resolve, pin.remoteAlias, branch, options);
+  if (live === undefined) return undefined;
+  if (live.name !== reviewed.name || live.remote !== pin.remoteAlias || live.ref !== reviewed.ref) {
+    return "changed";
+  }
+  return isMergeRef(reviewed.ref) ? { ref: reviewed.ref } : undefined;
+}
+
+/**
+ * The upstream of a branch with no commit yet, read from its settings in one Git run. Only the
+ * default refspec says which upstream name a remote branch has, so any other leaves it unread.
+ */
+async function unbornPullUpstream(
+  resolve: GitProcessRunner,
+  remoteAlias: string,
+  branch: string,
+  options: GitProcessOptions,
+): Promise<PullUpstream | undefined> {
   const section = `branch.${branch}.`;
-  const fetch = `remote.${pin.remoteAlias}.fetch`;
+  const fetch = `remote.${remoteAlias}.fetch`;
   const pattern = `^(${escapedPattern(section)}(remote|merge)|${escapedPattern(fetch)})$`;
-  const entries = await configEntries(scope, pattern, options);
+  const entries = await configEntries(resolve, pattern, options);
   if (entries === undefined) return undefined;
   const values = (name: string): readonly (string | undefined)[] =>
     entries.filter(([key]) => key === name).map(([, value]) => value);
   const refspecs = values(fetch);
-  if (refspecs.length !== 1 || refspecs[0] !== `+refs/heads/*:refs/remotes/${pin.remoteAlias}/*`) {
+  if (refspecs.length !== 1 || refspecs[0] !== `+refs/heads/*:refs/remotes/${remoteAlias}/*`) {
     return undefined;
   }
-  const [merge, ...more] = values(`${section}merge`);
+  const merges = values(`${section}merge`);
+  const ref = merges.length === 1 ? merges[0] : undefined;
   const remote = values(`${section}remote`).at(-1);
-  const upstream = defaultUpstream(pin.remoteAlias, merge);
-  if (more.length > 0 || remote !== pin.remoteAlias || upstream !== pin.upstream) return "changed";
-  return mergeRef(merge);
+  return { name: defaultUpstream(remoteAlias, ref), remote, ref };
 }
 
 /**
  * The upstream the default refspec gives a remote branch: `refs/heads/main` of `origin` is
- * `origin/main`.
+ * `origin/main`; none (`""`) for anything else.
  */
-function defaultUpstream(remoteAlias: string, merge: string | undefined): string | null {
+function defaultUpstream(remoteAlias: string, merge: string | undefined): string {
   return merge?.startsWith(BRANCH_REFS) === true
     ? `${remoteAlias}/${merge.slice(BRANCH_REFS.length)}`
-    : null;
+    : "";
 }
 
 const ESCAPED_BACKSLASH = String.raw`\\`;
@@ -363,9 +416,12 @@ function pinConfiguration(
     `\turl = ${quoted(remote.placeholder)}`,
     ...plan.refspecs.map((refspec) => `\tfetch = ${quoted(refspec)}`),
     ...plan.pruning.map(([key, value]) => `\t${key} = ${quoted(value)}`),
-    ...settings.map(([key, value]) =>
-      value === undefined ? `\t${key}` : `\t${key} = ${quoted(value)}`,
-    ),
+    // Git follows a remote's HEAD under the remote's own name; the run records it for the original
+    // remote itself (`followRemoteHead`), so the private remote follows nothing.
+    '\tfollowremotehead = "never"',
+    ...settings
+      .filter(([key]) => !PLANNED_REMOTE_KEYS.has(key))
+      .map(([key, value]) => (value === undefined ? `\t${key}` : `\t${key} = ${quoted(value)}`)),
     `[url ${quoted(address)}]`,
     `\tinsteadOf = ${quoted(remote.placeholder)}`,
   ];
@@ -433,6 +489,8 @@ interface PinnedTarget {
   readonly plan: FetchRefspecs;
   readonly settings: readonly RemoteSetting[];
   readonly address: string;
+  /** The remote the card named, whose remote-tracking refs the run updates. */
+  readonly alias: string;
   /** The remote branch a pull merges, as the card showed it; none for a fetch. */
   readonly merge: string | undefined;
 }
@@ -458,11 +516,106 @@ async function runPinned(
     // branches move and pruning applies; then the pull merges the card's upstream by name.
     const fetch = { ...target, merge: undefined };
     const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, fetch), options);
-    if (target.merge === undefined || fetched.exitCode !== 0) return fetched;
+    if (fetched.exitCode !== 0) return fetched;
+    await followRemoteHead(runner, scope, { path, remote, target }, options);
+    if (target.merge === undefined) return fetched;
     return await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
   } finally {
     await removePinScratch(directory, scope);
   }
+}
+
+/** One pinned run: its include file, its private remote and what it was handed. */
+interface PinnedRun {
+  readonly path: string;
+  readonly remote: PrivateRemote;
+  readonly target: PinnedTarget;
+}
+
+const REMOTE_HEAD_LINE = /^ref: refs\/heads\/(\S+)\tHEAD$/mu;
+
+/** A local ref as it is now: the ref it names, `""` when it is a plain ref, or none when missing. */
+async function localRef(
+  scope: SyncDestinationPinScope,
+  name: string,
+  options: GitProcessOptions,
+): Promise<string | undefined> {
+  const result = await scope.resolve(
+    [...GIT_BASE_ARGS, "-C", options.cwd, "for-each-ref", "--format=%(refname)%00%(symref)", name],
+    localReadOptions(options),
+  );
+  const line = result.stdout.split("\n").find((entry) => entry.startsWith(`${name}\0`));
+  return line?.slice(name.length + 1);
+}
+
+function localReadOptions(options: GitProcessOptions): GitProcessOptions {
+  return {
+    cwd: options.cwd,
+    expectedExitCodes: [0, 1],
+    maxBytes: 16_384,
+    timeoutMs: Math.min(options.timeoutMs, 5_000),
+    abortSignal: options.abortSignal,
+  };
+}
+
+/**
+ * Git (2.48 and later) records `refs/remotes/<remote>/HEAD` on a fetch, under the remote's own
+ * name, as `remote.<name>.followRemoteHEAD` says: `create` (also when unset) and the `warn` forms
+ * record a missing one, `always` also moves it, `never` leaves it alone. The private remote has
+ * another name, so the run asks the reviewed address for its HEAD through the same include file and
+ * records it the same way, naming only a remote-tracking branch that exists.
+ */
+async function followRemoteHead(
+  runner: GitProcessRunner,
+  scope: SyncDestinationPinScope,
+  run: PinnedRun,
+  options: GitProcessOptions,
+): Promise<void> {
+  const mode = followMode(run.target.settings);
+  if (mode === "never") return;
+  const head = `refs/remotes/${run.target.alias}/HEAD`;
+  const current = await localRef(scope, head, options);
+  if (current !== undefined && mode !== "always") return;
+  const tracking = await remoteHeadTracking(runner, run, options);
+  if (tracking === undefined || tracking === current) return;
+  // Only a remote-tracking branch the fetch wrote is named, never one that is missing or symbolic.
+  if ((await localRef(scope, tracking, options)) !== "") return;
+  await scope.resolve(
+    [...GIT_BASE_ARGS, "-C", options.cwd, "symbolic-ref", head, tracking],
+    localReadOptions(options),
+  );
+}
+
+/** The last `followRemoteHEAD` setting wins, as in Git; `create` when there is none. */
+function followMode(settings: readonly RemoteSetting[]): string {
+  let last: RemoteSetting | undefined;
+  for (const setting of settings) if (setting[0] === "followremotehead") last = setting;
+  return last?.[1] ?? "create";
+}
+
+/** The remote-tracking branch of the branch the reviewed address names as its HEAD. */
+async function remoteHeadTracking(
+  runner: GitProcessRunner,
+  { path, remote, target }: PinnedRun,
+  options: GitProcessOptions,
+): Promise<string | undefined> {
+  const listed = await runner(
+    [
+      ...GIT_BASE_ARGS,
+      "-C",
+      options.cwd,
+      "-c",
+      `include.path=${path}`,
+      "ls-remote",
+      "--symref",
+      "--",
+      remote.name,
+      "HEAD",
+    ],
+    options,
+  );
+  const branch = listed.exitCode === 0 ? REMOTE_HEAD_LINE.exec(listed.stdout)?.[1] : undefined;
+  return branch === undefined ? undefined : `refs/remotes/${target.alias}/${branch}`;
 }
 
 /** The reviewed address as the card showed it: the same address, or it under the floor. */
@@ -487,10 +640,11 @@ async function readPinnedTarget(
   if (!reviewedAddress(address, pin.url)) return "changed";
   const settings = await remoteSettings(scope, pin.remoteAlias, options);
   if (settings === undefined) return undefined;
-  if (plan.branch === undefined) return { plan, settings, address, merge: undefined };
+  const alias = pin.remoteAlias;
+  if (plan.branch === undefined) return { plan, settings, address, alias, merge: undefined };
   const merge = await pullMerge(pin, scope, plan.branch, options);
   if (merge === undefined || merge === "changed") return merge;
-  return { plan, settings, address, merge: merge.ref };
+  return { plan, settings, address, alias, merge: merge.ref };
 }
 
 /** A fetch or pull bound to the remote and the address the person approved on its card. */
@@ -505,6 +659,7 @@ export function pinSyncDestination(
   return {
     admits: (remoteAlias, url) => remoteAlias === pin.remoteAlias && reviewedAddress(url, pin.url),
     stop,
+    pullMerge: (branch, options) => pullMerge(pin, scope, branch, options),
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {

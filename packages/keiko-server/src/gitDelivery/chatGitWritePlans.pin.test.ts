@@ -195,3 +195,57 @@ describe("a fetch or pull pointed elsewhere after its last check", () => {
     },
   );
 });
+
+/** The reviewed remote also carries `other`, a fast-forward of the clone the card never showed. */
+function withOther(state: string): string {
+  const other = join(state, "other");
+  git(state, "clone", "--quiet", join(state, "reviewed.git"), other);
+  const otherHead = commit(other, "Other");
+  git(other, "push", "--quiet", "origin", "HEAD:refs/heads/other");
+  return otherHead;
+}
+
+/** `origin/main` names the remote's `other` from now on: the fetch mapping and the merge setting. */
+function mapMainToOther(root: string): void {
+  git(
+    root,
+    "config",
+    "--replace-all",
+    "remote.origin.fetch",
+    "+refs/heads/other:refs/remotes/origin/main",
+  );
+  git(root, "config", "branch.main.merge", "refs/heads/other");
+}
+
+describe("a pull held to the remote branch its card showed", () => {
+  it("stops before the network when its upstream keeps its name but names another remote branch", async () => {
+    const state = scratch("keiko-chat-sync-pin-");
+    isolatedUserConfig(state);
+    const fixture = remotes(state);
+    const otherHead = withOther(state);
+    const log = captureActivityLog();
+    const result = await approvedRun(state, fixture.root, "git.pull", log, (call) => {
+      if (call === 1) mapMainToOther(fixture.root);
+    });
+    expect(result).toEqual({ outcome: "blocked", reason: "changed-since-review" });
+    expect(git(fixture.root, "rev-parse", "HEAD")).toBe(fixture.base);
+    expect(() => git(fixture.root, "cat-file", "-e", `${otherHead}^{commit}`)).toThrow();
+    expect(log.withOp("git.sync.destination-pin.stopped")).toMatchObject([
+      { errorKind: "target-mutated", extra: { stage: "destination-changed" } },
+    ]);
+  });
+
+  it("merges the remote branch a fetch mapping the card already showed names", async () => {
+    const state = scratch("keiko-chat-sync-pin-");
+    isolatedUserConfig(state);
+    const fixture = remotes(state);
+    const otherHead = withOther(state);
+    mapMainToOther(fixture.root);
+    const log = captureActivityLog();
+    const result = await approvedRun(state, fixture.root, "git.pull", log, () => undefined);
+    expect(result).toEqual({ outcome: "completed", reason: "succeeded" });
+    expect(git(fixture.root, "rev-parse", "HEAD")).toBe(otherHead);
+    expect(git(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(otherHead);
+    expect(log.withOp("git.sync.destination-pin.stopped")).toEqual([]);
+  });
+});

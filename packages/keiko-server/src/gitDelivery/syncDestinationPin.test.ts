@@ -22,7 +22,12 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
-import { pinSyncDestination, type SyncDestinationPin } from "./syncDestinationPin.js";
+import {
+  pinSyncDestination,
+  plannedUpstream,
+  type ReviewedUpstream,
+  type SyncDestinationPin,
+} from "./syncDestinationPin.js";
 
 const cleanup: (() => void)[] = [];
 
@@ -99,9 +104,15 @@ function pin(url: string, onChanged = vi.fn()): SyncDestinationPin {
 
 const PLAIN = "https://git.example.invalid/team/project.git";
 
-/** A pull's pin: its card showed `origin/main` as the branch's upstream. */
-function pullPin(onChanged = vi.fn()): SyncDestinationPin {
-  return { remoteAlias: "origin", url: PLAIN, upstream: "origin/main", onChanged };
+/** The upstream a pull's card showed: `origin/main`, merging the remote's `main`. */
+const MAIN_UPSTREAM = { name: "origin/main", ref: "refs/heads/main" } as const;
+
+/** A pull's pin: its card showed `upstream` as the branch's upstream. */
+function pullPin(
+  onChanged = vi.fn(),
+  upstream: ReviewedUpstream = MAIN_UPSTREAM,
+): SyncDestinationPin {
+  return { remoteAlias: "origin", url: PLAIN, upstream, onChanged };
 }
 
 /**
@@ -151,6 +162,7 @@ describe("a fetch pinned to the reviewed address", () => {
         `\turl = "${remote}:pinned"`,
         '\tfetch = "+refs/heads/*:refs/remotes/origin/*"',
         '\tprune = "true"',
+        '\tfollowremotehead = "never"',
         '\tproxy = "http://proxy.example.invalid:3128"',
         '\tpartialclonefilter = "blob:none"',
         '\tpromisor = "true"',
@@ -180,15 +192,16 @@ describe("a fetch pinned to the reviewed address", () => {
         correlationId: "pin-unit",
       });
       await pinned.wrap(transport.runner)(["pull", "--ff-only", "--no-edit"], options(root));
-      // Every refspec of the remote is fetched first, as a plain pull does; then the pull merges the
-      // card's upstream by name.
-      const [fetch, run] = transport.runs;
-      expect(transport.runs).toHaveLength(2);
-      const remote = run?.args.at(-2) ?? "";
+      // Every refspec of the remote is fetched first, as a plain pull does, the remote's HEAD is
+      // asked for, as the remote has none recorded yet; then the pull merges the card's upstream.
+      expect(transport.runs).toHaveLength(3);
+      const [fetch, head, run] = transport.runs as [Run, Run, Run];
+      expect(head.args).toContain("ls-remote");
+      const remote = run.args.at(-2) ?? "";
       expect(remote).toMatch(/^keiko-sync-[0-9a-f]{24}$/u);
-      expect(fetch?.args.slice(-4)).toEqual(["fetch", "--no-tags", "--", remote]);
-      expect(fetch?.configuration).toBe(run?.configuration);
-      expect(run?.args.slice(-7)).toEqual([
+      expect(fetch.args.slice(-4)).toEqual(["fetch", "--no-tags", "--", remote]);
+      expect(fetch.configuration).toBe(run.configuration);
+      expect(run.args.slice(-7)).toEqual([
         "pull",
         "--ff-only",
         "--no-edit",
@@ -198,9 +211,9 @@ describe("a fetch pinned to the reviewed address", () => {
         "refs/heads/main",
       ]);
       // The merge target is on the command line, so no branch setting of the run's own decides it.
-      expect(run?.configuration).not.toContain("[branch");
-      expect(run?.configuration).toContain(`[remote "${remote}"]`);
-      expect(run?.configuration).toContain("\tskipfetchall\n");
+      expect(run.configuration).not.toContain("[branch");
+      expect(run.configuration).toContain(`[remote "${remote}"]`);
+      expect(run.configuration).toContain("\tskipfetchall\n");
     },
   );
 
@@ -254,11 +267,6 @@ describe("a fetch pinned to the reviewed address", () => {
       { ...answer("origin/main\0origin\0refs/heads/ma"), truncated: true },
     ],
     [
-      "the upstream is a refspec with a destination",
-      answer("origin/main\0origin\0refs/heads/a:refs/heads/b\n"),
-    ],
-    ["the upstream is a pattern", answer("origin/main\0origin\0refs/heads/*\n")],
-    [
       "two branches answer",
       answer("origin/main\0origin\0refs/heads/main\norigin/x\0origin\0refs/heads/x\n"),
     ],
@@ -284,6 +292,130 @@ describe("a fetch pinned to the reviewed address", () => {
     expect(log.withOp("git.sync.destination-pin.stopped")).toMatchObject([
       { errorKind: "unavailable", extra: { stage: "plan-unavailable" } },
     ]);
+  });
+
+  it.each([
+    [
+      "names another remote branch under the same upstream",
+      "origin/main\0origin\0refs/heads/trunk\n",
+    ],
+    ["is a refspec with a destination", "origin/main\0origin\0refs/heads/a:refs/heads/b\n"],
+    ["is a pattern", "origin/main\0origin\0refs/heads/*\n"],
+    ["is on another remote", "origin/main\0upstream\0refs/heads/main\n"],
+  ] as const)(
+    "stops a pull before the network, and says so, when its upstream %s",
+    async (_case, upstreamAnswer) => {
+      const root = tracking("refs/heads/main", true);
+      const onChanged = vi.fn();
+      const log = captureActivityLog();
+      const transport = recordingTransport();
+      const address = resolveTo(PLAIN);
+      const pinned = pinSyncDestination(pullPin(onChanged), {
+        resolve: (args, invocation) =>
+          args.includes("for-each-ref")
+            ? Promise.resolve(answer(upstreamAnswer))
+            : address(args, invocation),
+        activityLog: log.sink,
+        correlationId: "pin-unit",
+      });
+      const result = await pinned.wrap(transport.runner)(
+        ["pull", "--ff-only", "--no-edit"],
+        options(root),
+      );
+      expect(result.exitCode).toBe(128);
+      expect(onChanged).toHaveBeenCalledOnce();
+      expect(transport.runs).toEqual([]);
+      expect(log.withOp("git.sync.destination-pin.stopped")).toMatchObject([
+        { errorKind: "target-mutated", extra: { stage: "destination-changed" } },
+      ]);
+    },
+  );
+
+  it.each([
+    ["showed no upstream", undefined],
+    [
+      "showed an upstream Git cannot be given by name",
+      { name: "origin/main", ref: "refs/heads/*" },
+    ],
+  ] as const)("never runs a pull whose card %s", async (_case, upstream) => {
+    const root = tracking("refs/heads/*", true);
+    const onChanged = vi.fn();
+    const log = captureActivityLog();
+    const transport = recordingTransport();
+    const address = resolveTo(PLAIN);
+    // Built in full: a missing upstream must not fall back to the helper's default one.
+    const pinned = pinSyncDestination(
+      { remoteAlias: "origin", url: PLAIN, upstream, onChanged },
+      {
+        resolve: (args, invocation) =>
+          args.includes("for-each-ref")
+            ? Promise.resolve(answer("origin/main\0origin\0refs/heads/*\n"))
+            : address(args, invocation),
+        activityLog: log.sink,
+        correlationId: "pin-unit",
+      },
+    );
+    const result = await pinned.wrap(transport.runner)(
+      ["pull", "--ff-only", "--no-edit"],
+      options(root),
+    );
+    expect(result.exitCode).toBe(128);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(transport.runs).toEqual([]);
+    expect(log.withOp("git.sync.destination-pin.stopped")).toMatchObject([
+      { errorKind: "unavailable", extra: { stage: "plan-unavailable" } },
+    ]);
+  });
+
+  it("keeps a remote's own fetch mapping when its upstream still names the card's remote branch", async () => {
+    // `origin/main` is the remote's `trunk` here: the pull merges `trunk`, as Git itself would.
+    const root = tracking("refs/heads/trunk", true);
+    git(
+      root,
+      "config",
+      "--replace-all",
+      "remote.origin.fetch",
+      "+refs/heads/trunk:refs/remotes/origin/main",
+    );
+    const transport = recordingTransport();
+    const trunk = { name: "origin/main", ref: "refs/heads/trunk" };
+    const pinned = pinSyncDestination(pullPin(vi.fn(), trunk), {
+      resolve: resolveTo(PLAIN),
+      activityLog: captureActivityLog().sink,
+      correlationId: "pin-unit",
+    });
+    await pinned.wrap(transport.runner)(["pull", "--ff-only", "--no-edit"], options(root));
+    const [fetch] = transport.runs;
+    const pull = transport.runs.at(-1);
+    expect(fetch?.configuration).toContain('fetch = "+refs/heads/trunk:refs/remotes/origin/main"');
+    expect(pull?.args.at(-1)).toBe("refs/heads/trunk");
+  });
+
+  it("stops a pull whose upstream keeps its name but now names another remote branch", async () => {
+    // The card showed `origin/main` merging the remote's `main`; the mapping now gives that name to
+    // the remote's `trunk`, which the person never saw.
+    const root = tracking("refs/heads/trunk", true);
+    git(
+      root,
+      "config",
+      "--replace-all",
+      "remote.origin.fetch",
+      "+refs/heads/trunk:refs/remotes/origin/main",
+    );
+    const onChanged = vi.fn();
+    const transport = recordingTransport();
+    const pinned = pinSyncDestination(pullPin(onChanged), {
+      resolve: resolveTo(PLAIN),
+      activityLog: captureActivityLog().sink,
+      correlationId: "pin-unit",
+    });
+    const result = await pinned.wrap(transport.runner)(
+      ["pull", "--ff-only", "--no-edit"],
+      options(root),
+    );
+    expect(result.exitCode).toBe(128);
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(transport.runs).toEqual([]);
   });
 
   it.each([
@@ -613,7 +745,7 @@ describe("a pinned fetch against real remotes", () => {
     };
     const onChanged = vi.fn();
     const pinned = pinSyncDestination(
-      { remoteAlias: "origin", url: live.reviewed, upstream: "origin/main", onChanged },
+      { remoteAlias: "origin", url: live.reviewed, upstream: MAIN_UPSTREAM, onChanged },
       liveScope(),
     );
     const result = await pinned.wrap(racing)(
@@ -650,13 +782,45 @@ describe("a pinned fetch against real remotes", () => {
     };
     const onChanged = vi.fn();
     const pinned = pinSyncDestination(
-      { remoteAlias: "origin", url: reviewed, upstream: "origin/main", onChanged },
+      { remoteAlias: "origin", url: reviewed, upstream: MAIN_UPSTREAM, onChanged },
       liveScope(),
     );
     const result = await pinned.wrap(racing)(["pull", "--ff-only", "--no-edit"], options(root));
     expect(result.exitCode).toBe(0);
     expect(onChanged).not.toHaveBeenCalled();
     expect(gitOut(root, "rev-parse", "HEAD")).toBe(reviewedHead);
+  });
+
+  it("merges the remote branch a custom fetch mapping names, as a plain pull of the card's upstream does", async () => {
+    const live = liveRemotes();
+    const otherHead = withOtherBranch(live);
+    // `origin/main` is the remote's `other` in this clone, and the card showed exactly that.
+    git(
+      live.root,
+      "config",
+      "--replace-all",
+      "remote.origin.fetch",
+      "+refs/heads/other:refs/remotes/origin/main",
+    );
+    git(live.root, "config", "branch.main.merge", "refs/heads/other");
+    const onChanged = vi.fn();
+    const pinned = pinSyncDestination(
+      {
+        remoteAlias: "origin",
+        url: live.reviewed,
+        upstream: { name: "origin/main", ref: "refs/heads/other" },
+        onChanged,
+      },
+      liveScope(),
+    );
+    const result = await pinned.wrap(createGitProcessRunner(networkGitEnv))(
+      ["pull", "--ff-only", "--no-edit"],
+      options(live.root),
+    );
+    expect(result.exitCode).toBe(0);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(gitOut(live.root, "rev-parse", "HEAD")).toBe(otherHead);
+    expect(gitOut(live.root, "rev-parse", "refs/remotes/origin/main")).toBe(otherHead);
   });
 
   it("reads only its own remote's settings beside a remote whose name continues it with a dot", async () => {
@@ -680,6 +844,57 @@ describe("a pinned fetch against real remotes", () => {
     expect(configuration).not.toContain("backup");
     expect(configuration).not.toContain(live.foreign);
   });
+
+  it("records the remote's HEAD a fetch finds missing, as Git does under the remote's own name", async () => {
+    const live = liveRemotes();
+    const fresh = join(live.state, "fresh");
+    git(live.state, "init", "--quiet", "--initial-branch=main", fresh);
+    git(fresh, "remote", "add", "origin", live.reviewed);
+    const pinned = pinSyncDestination(
+      { remoteAlias: "origin", url: live.reviewed, onChanged: vi.fn() },
+      liveScope(),
+    );
+    const result = await pinned.wrap(createGitProcessRunner(networkGitEnv))(
+      ["fetch", "--no-tags", "origin"],
+      options(fresh),
+    );
+    expect(result.exitCode).toBe(0);
+    expect(gitOut(fresh, "symbolic-ref", "refs/remotes/origin/HEAD")).toBe(
+      "refs/remotes/origin/main",
+    );
+    // The private remote leaves no remote-tracking ref of its own behind.
+    expect(gitOut(fresh, "for-each-ref", "--format=%(refname)", "refs/remotes/")).toBe(
+      ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"].join("\n"),
+    );
+  });
+
+  it.each([
+    ["never", undefined, ""],
+    ["create", "refs/remotes/origin/other", "refs/remotes/origin/other"],
+    ["always", "refs/remotes/origin/other", "refs/remotes/origin/main"],
+  ] as const)(
+    "follows the remote's HEAD as followRemoteHEAD %s says",
+    async (mode, before, after) => {
+      const live = liveRemotes();
+      withOtherBranch(live);
+      git(live.root, "fetch", "--quiet", "origin");
+      git(live.root, "config", "remote.origin.followRemoteHEAD", mode);
+      if (before === undefined) git(live.root, "remote", "set-head", "origin", "--delete");
+      else git(live.root, "symbolic-ref", "refs/remotes/origin/HEAD", before);
+      const pinned = pinSyncDestination(
+        { remoteAlias: "origin", url: live.reviewed, onChanged: vi.fn() },
+        liveScope(),
+      );
+      const result = await pinned.wrap(createGitProcessRunner(networkGitEnv))(
+        ["fetch", "--no-tags", "origin"],
+        options(live.root),
+      );
+      expect(result.exitCode).toBe(0);
+      expect(
+        gitOut(live.root, "for-each-ref", "--format=%(symref)", "refs/remotes/origin/HEAD"),
+      ).toBe(after);
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "keeps the remote's own transport settings, such as its upload-pack command",
@@ -709,4 +924,32 @@ exec git-upload-pack "$@"
       expect(gitOut(live.root, "rev-parse", "refs/remotes/origin/main")).toBe(live.reviewedHead);
     },
   );
+});
+
+describe("the upstream a pull's card shows", () => {
+  const live = { name: "origin/main", remote: "origin", ref: "refs/heads/trunk" };
+
+  it("is the one the branch's status names, with the remote branch it names", () => {
+    expect(plannedUpstream(live, "origin/main", "origin")).toEqual({
+      name: "origin/main",
+      ref: "refs/heads/trunk",
+    });
+  });
+
+  it.each([
+    ["the upstream cannot be read", undefined, "origin/main"],
+    ["the status names another upstream", live, "origin/other"],
+    ["the status names none", live, undefined],
+    ["it is on another remote", { ...live, remote: "upstream" }, "origin/main"],
+    ["it has no remote branch", { ...live, ref: undefined }, "origin/main"],
+    ["its remote branch is a pattern", { ...live, ref: "refs/heads/*" }, "origin/main"],
+    [
+      "its remote branch has a destination",
+      { ...live, ref: "refs/heads/a:refs/heads/b" },
+      "origin/main",
+    ],
+    ["its remote branch is a short name", { ...live, ref: "main" }, "origin/main"],
+  ] as const)("is none when %s", (_case, upstream, shown) => {
+    expect(plannedUpstream(upstream, shown, "origin")).toBeUndefined();
+  });
 });

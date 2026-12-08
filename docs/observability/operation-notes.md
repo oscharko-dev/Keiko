@@ -760,7 +760,8 @@ metadata. The record contains no remote, repository identity or credential data.
 pull. A scratch directory that cannot be made (`scratch-unavailable`) or a credential channel that
 cannot attach (`transport-unavailable`) ends the fetch as a classified failure; an authority revoked
 as the channel attaches is `authority-changed` and the fetch stops as cancelled, beside the
-channel's own `authorization-changed` line, and a stage a throw
+channel's own `authorization-changed` line. A Chat pull whose upstream cannot be read once more
+before the local import stops as `plan-unavailable` before anything is imported. A stage a throw
 ended also carries the error's `failureKind`, `frames` and `causeChain`, never its message. A
 cleanup failure after import retains the native operation's result. The record contains no ref
 names, filesystem paths, remote identifiers or credential data.
@@ -768,13 +769,24 @@ names, filesystem paths, remote identifiers or credential data.
 `git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped. Every stage
 but `cleanup` ends the run before Git contacts the network; `cleanup` runs after Git. The run reads
 the remote's effective address once, compares it with the address its card showed and hands Git a
-private remote pinned to that address, carrying every other setting of the remote (refspecs, tag
-option, pruning, proxy, upload-pack command, partial-clone filter and the rest; never a setting of
-another remote whose name continues it with a dot). A pull first fetches every refspec of the remote
-through that private remote, as a plain pull does, so the other remote-tracking branches move and
-pruning applies; it then names to Git the remote branch it merges: the one its branch tracks when the
-run reads it once more, which must be the upstream the card showed (a branch with no commit yet is read from its settings, under the default refspec only), so
-a branch setting written afterwards is never followed. The private remote's URL is a random
+private remote pinned to that address, carrying the remote's other settings (refspecs, tag option,
+pruning, proxy, upload-pack command, partial-clone filter and the rest; never a setting of another
+remote whose name continues it with a dot). `followRemoteHEAD` is the one setting it does not carry:
+Git applies it only under the fetching remote's own name, so the private remote follows nothing and
+the run applies the setting for the original remote itself. A pull first fetches every refspec of
+the remote through that private remote, as a plain pull does, so the other remote-tracking branches
+move and pruning applies; it then names to Git the remote branch it merges. The card captured its
+upstream's name, remote and remote branch; right before Git runs the branch's upstream is read once
+more (a branch with no commit yet from its settings, under the default refspec only) and all three
+must still match, so a branch setting or fetch mapping written afterwards is never followed and a
+custom mapping the card showed is kept. Git records `refs/remotes/<remote>/HEAD` on a fetch only
+under the remote's own name, so after a successful fetch the run asks the reviewed address for its
+HEAD through the same include file and records it for the original remote as `followRemoteHEAD`
+says (`create` when unset: only a missing one; `always` also moves it; `never` leaves it), naming
+only a remote-tracking branch that exists. The connected GitHub transport's local import of a pull
+is held to the same upstream: it imports every refspec, then pulls the card's remote branch by name;
+a branch that tracks another upstream by then stops it as `destination-changed` here, and an
+upstream it cannot read stops it as `github.fetch.stage-failed` with `plan-unavailable`. The private remote's URL is a random
 placeholder only the run's own rewrite rule maps to that address, so a remote or rewrite rule
 pointed elsewhere after the last check is never read. The stage is `destination-changed` (the
 remote no longer reaches the reviewed address, or a pull's branch tracks another upstream than the
