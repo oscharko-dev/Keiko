@@ -337,6 +337,28 @@ then Chat History and Coding History below a gap, then the tool groups. Editor a
 open from their rail entries. Do not bring back a launcher button, a launcher palette or a control
 row under the canvas.
 
+## Failed-check logs follow GitHub's one redirect (2026-12-08)
+
+Keiko explains a failed check from the end of its job's own log. GitHub serves that log by
+redirecting the API request to its log storage, a different host. From 2026-12-08 on, Keiko follows
+that one redirect, and only for a failed job's log route, under these rules (ADR-0128 D3):
+
+- HTTPS only, no user information, a bounded address that does not spell the credential; for
+  GitHub.com and Enterprise Cloud only GitHub's own storage hosts, for an Enterprise Server any host
+  its egress policy admits.
+- No `Authorization` header and no GitHub header go to the storage host; the signed address carries
+  the access.
+- Through the connector's governed egress for the connection's own address class; a second redirect
+  is refused.
+- Only the log's end is read into memory (64 KiB of at most 16 MiB) and only the lines up to the last
+  error mark reach the model (at most 40 lines, 2 KiB, two jobs per read), as untrusted text with the
+  credential floor and redaction applied.
+- The Activity Log records the outcome, the storage class and byte counts, never the address or the
+  log.
+
+A run's log archive (a ZIP of every job's logs) is not read: Keiko does not unpack untrusted
+archives, and the job logs answer the same question.
+
 ## Memory logic stays out of the chat path (2026-12-05)
 
 From 2026-12-05 on, new memory logic is written in the memory packages (`keiko-memory-capture`,

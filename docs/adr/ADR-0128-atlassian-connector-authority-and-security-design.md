@@ -354,7 +354,7 @@ Enterprise Server uses `/api/v3` and `/api/graphql` under the saved HTTPS origin
 Hosted targets are pinned to public addresses. Enterprise Server may use a public or private
 target class bound by verification. Each request applies the same governed connector HTTP, DNS
 and proxy pinning, and custom CA trust as Jira. GitHub rejects loopback, metadata addresses and
-redirects. The Enterprise Server metadata probe carries no token, unless the server answers it
+redirects, with the one exception below. The Enterprise Server metadata probe carries no token, unless the server answers it
 with 401 as one in private mode does; it is then asked again with the token, at the address the
 person entered for it. Otherwise only the authenticated identity probe and scoped API reads
 receive the token, subject to current connection authority. Enterprise Server 3.20, the lowest
@@ -364,6 +364,22 @@ address a person types is kept with `https://` added when no scheme was typed, t
 case and its default port dropped; another scheme, user information, a query, a fragment and an
 ambiguous path are still refused. An on-premises network's NO_PROXY may name address ranges
 (`10.0.0.0/8`); a range bypasses the proxy for a target written as an address in it.
+
+**A failed job's log follows one redirect (owner decision 2026-12-08).** GitHub answers
+`GET /repositories/{id}/actions/jobs/{job_id}/logs` with a redirect to its log storage. Only that
+route, without a query or a body, may follow it, and only once. The storage address must be absolute
+HTTPS without user information and at most 8,192 characters long, and it must not spell the
+connection's credential. For GitHub.com and Enterprise Cloud it must be one of GitHub's own storage
+hosts (`*.blob.core.windows.net`, `*.actions.githubusercontent.com`); an Enterprise Server may name
+the storage its operator chose. The second request goes through the same governed connector egress
+for the connection's own address class, carries no `Authorization` header and no GitHub header,
+and a further redirect is refused. Reading stops past 16 MiB; only the last 64 KiB are kept,
+decoded from a whole character and a line start, and tested for the credential. The provider keeps
+the lines up to GitHub's last `##[error]` mark, at most 40 and 2 KiB, for at most two failed jobs
+per read, as untrusted, redacted text. A log that cannot be read leaves the rest of the analysis
+intact and is named in its summary. `github.check-log.read` records the outcome, the storage class
+(`github-storage` or `other`) and byte counts, never the address or the log. A run's log archive is
+a ZIP of every job's logs and is not read.
 
 **A GitHub read is bound to the approved repository ID.** A Pod stores the ID GitHub reported at
 admission. REST reads address the repository by that ID (`/repositories/{id}/…`), so a slug that

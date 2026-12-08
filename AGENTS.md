@@ -137,6 +137,9 @@ before you change that area.
 - **Second `dev` integrator (2026-12-04):** `HendrikD2005` may merge into `dev` and arm native
   auto-merge under the same preconditions as `oscharko`; releases and review dismissal stay with
   `oscharko`, and no other account integrates (ADR-0135).
+- **Failed-check logs (2026-12-08):** a failed job's log follows GitHub's one redirect to its log
+  storage: HTTPS, no credential, governed egress for the connection's address class, only the log's
+  bounded end; no second redirect, no run log archives (ADR-0128 D3).
 - **Pods are configured in one place (2026-12-03):** Jira and GitHub Pods and their connections
   are created and managed only in the Knowledge Pods hub; Settings has no connections tab and keeps
   MCP servers only (ADR-0128 D2).

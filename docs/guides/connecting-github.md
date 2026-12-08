@@ -32,7 +32,7 @@ GitHub adds **Metadata: Read-only** by itself. Set the others under **Repository
 | Read pull requests, reviews, review threads and comments                                        | Pull requests: Read-only            |
 | Read files, commits, branches, comparisons and releases                                         | Contents: Read-only                 |
 | Read issues and issue comments                                                                  | Issues: Read-only                   |
-| Read commit statuses, workflow runs and jobs (why a check failed)                               | Commit statuses, Actions: Read-only |
+| Read commit statuses, workflow runs, jobs and failed job logs (why a check failed)              | Commit statuses, Actions: Read-only |
 | Publish reviews and comments, open and update pull requests, request reviewers, resolve threads | Pull requests: Read and write       |
 | Create, update and comment on issues                                                            | Issues: Read and write              |
 | Create and delete branches, merge pull requests, create and publish releases                    | Contents: Read and write            |
@@ -42,6 +42,11 @@ Check runs and their annotations are not listed among the permissions of a fine-
 GitHub lists the Checks API as a fine-grained token limitation. When GitHub refuses check results to
 a fine-grained token, use a classic token with the `repo` scope; Keiko shows an unproven check
 permission as not yet verified until GitHub answers.
+
+To explain a failed check, Keiko reads the end of the failed job's log. GitHub serves logs from its
+log storage, a different host; Keiko follows that one redirect without sending your token there and
+keeps only the last lines up to the error. If your network blocks that host, the analysis still
+shows the check results, annotations and failed steps and says that a log could not be read.
 
 Comments on an issue or pull request conversation need Issues: write or Pull requests: write.
 

@@ -1807,6 +1807,16 @@ transport deadline sets `timedOut: true`. Its correlation joins any gateway atte
 DNS admission or response projection fails outside the request. It carries no error message,
 upstream response, credential or endpoint.
 
+`github.check-log.read` records how reading a failed job's log through GitHub's one redirect ended:
+`read`, `no-redirect` (GitHub answered without the documented redirect), `redirect-refused` (an
+address that is not absolute HTTPS, carries user information, is too long, names a host that is not
+GitHub's log storage for a hosted connection, or a second redirect), `storage-refused` (the storage
+did not serve the log), `too-large` (past 16 MiB) or `credential-reflected` (the address or the log's
+end spells the credential). It adds the storage class (`github-storage` or `other`), the bytes read
+and the bytes kept. It shares the read's correlation id and carries no address, host, signature or
+log text. A gateway failure on the second hop is recorded as `github.transport.failed` with phase
+`read`.
+
 `github.connection.activity` records every refusal of a connection request, also the ones that
 never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,
 a request without a paired app session as `authorization-changed`, and a request to remove a
