@@ -240,7 +240,8 @@ export interface GitHubAuditTally {
   readonly decisions: Readonly<Record<GitHubAuditDecision, number>>;
   readonly templates: GitHubReviewAudit["totals"];
   readonly reviewers: ReadonlyMap<string, GitHubAuditReviewerCount>;
-  readonly seen: ReadonlySet<number>;
+  /** Every pull request read for this question, counted or not: none is read or counted twice. */
+  readonly evaluated: ReadonlySet<number>;
 }
 
 const NO_REASONS = {
@@ -270,7 +271,7 @@ export function emptyTally(): GitHubAuditTally {
       byReason: { ...NO_REASONS },
     },
     reviewers: new Map(),
-    seen: new Set(),
+    evaluated: new Set(),
   };
 }
 
@@ -350,6 +351,7 @@ export function addToTally(
   chunk: {
     readonly entries: readonly GitHubWindowEntry[];
     readonly scanned: number;
+    readonly evaluated: readonly number[];
     readonly audit: GitHubReviewAudit;
     /** With a reviewer filter, only that person is counted as a reviewer. */
     readonly reviewer?: string | undefined;
@@ -357,10 +359,9 @@ export function addToTally(
 ): GitHubAuditTally {
   const reviewers = new Map(before.reviewers);
   const decisions = { ...before.decisions };
-  const seen = new Set(before.seen);
+  const evaluated = new Set([...before.evaluated, ...chunk.evaluated]);
   let merged = 0;
   for (const { pull, listed } of chunk.entries) {
-    seen.add(pull.number);
     countReviewers(reviewers, pull, chunk.reviewer);
     if (listed.mergedAt === undefined) continue;
     merged += 1;
@@ -374,7 +375,7 @@ export function addToTally(
     decisions,
     templates: addTemplates(before.templates, chunk.audit.totals),
     reviewers,
-    seen,
+    evaluated,
   };
 }
 

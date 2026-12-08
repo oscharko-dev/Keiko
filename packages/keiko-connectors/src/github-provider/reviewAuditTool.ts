@@ -214,6 +214,8 @@ export interface GitHubReviewAuditOptions<Context extends ManagedMcpInvocationCo
   "binding" | "request" | "reviewTemplates"
 > {
   readonly observe?: (correlationId: string, observation: GitHubReviewAuditObservation) => void;
+  /** The clock a windowed question starts by; milliseconds since the epoch. */
+  readonly now?: () => number;
 }
 
 const REFUSED_FACTS = {
@@ -312,7 +314,11 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   const templates = await readTemplates(read, binding, repository, source);
   if ("refused" in templates) return refuse(templates.refused);
   const done = windowed(args)
-    ? await auditWindow({ repository, binding, read, templates }, args, memo)
+    ? await auditWindow(
+        { repository, binding, read, templates, now: options.now ?? Date.now },
+        args,
+        memo,
+      )
     : await auditedPage(connection, templates);
   return "refused" in done ? refuse(done.refused) : done;
 }

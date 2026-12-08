@@ -138,8 +138,10 @@ describe("windowed review audit", () => {
   interface Row {
     readonly number: number;
     readonly author?: string;
-    readonly merged?: string;
+    readonly merged?: string | undefined;
     readonly updated: string;
+    /** An open pull request is not in a list of closed ones. */
+    readonly open?: boolean;
     readonly head?: string;
   }
 
@@ -154,7 +156,10 @@ describe("windowed review audit", () => {
   }
 
   interface Fixture {
-    readonly rows: readonly Row[];
+    /** The list as GitHub holds it now; a function lets a test change it between reads. */
+    readonly rows: readonly Row[] | (() => readonly Row[]);
+    /** Called before every list page is answered, with the page asked for. */
+    readonly onList?: (page: number) => void;
     readonly reviews?: (number: number, page: number) => GitHubHttpReadResult;
     readonly failList?: boolean;
   }
@@ -163,22 +168,31 @@ describe("windowed review audit", () => {
     { id: 1, state: "APPROVED", body: "", user: { login: "bob" }, commit_id: HEAD },
   ];
 
+  /** One page of the list as GitHub holds it now: newest activity first, open ones only in "all". */
+  function list(options: Fixture, query: URLSearchParams): GitHubHttpReadResult {
+    const page = Number(query.get("page") ?? "1");
+    options.onList?.(page);
+    const size = Number(query.get("per_page") ?? "30");
+    const held = typeof options.rows === "function" ? options.rows() : options.rows;
+    const listed = held
+      .filter((row) => query.get("state") !== "closed" || row.open !== true)
+      .sort((left, right) => Date.parse(right.updated) - Date.parse(left.updated));
+    const slice = listed.slice((page - 1) * size, page * size);
+    return reply(slice.map(listRow), 200, page * size < listed.length);
+  }
+
   /** GitHub as the audit sees it: the list, the reviews of one pull request, the templates. */
   function answer(options: Fixture, path: string, query: URLSearchParams): GitHubHttpReadResult {
     if (path.endsWith("/commits")) return reply([{ sha: "b".repeat(40) }]);
     if (path.endsWith("/review-templates")) return reply([]);
     const page = Number(query.get("page") ?? "1");
-    if (path.endsWith("/pulls")) {
-      if (options.failList === true) return reply({}, 500);
-      const size = Number(query.get("per_page") ?? "30");
-      const slice = options.rows.slice((page - 1) * size, page * size);
-      return reply(slice.map(listRow), 200, page * size < options.rows.length);
-    }
+    if (path.endsWith("/pulls"))
+      return options.failList === true ? reply({}, 500) : list(options, query);
     const number = Number(/\/pulls\/(\d+)\/reviews$/u.exec(path)?.[1]);
     return options.reviews?.(number, page) ?? reply(DEFAULT_REVIEW);
   }
 
-  function setup(options: Fixture): {
+  function setup(options: Fixture & { readonly now?: () => number }): {
     readonly tool: ReturnType<typeof createGitHubReviewAuditTool<ManagedMcpInvocationContext>>;
     readonly observe: ReturnType<
       typeof vi.fn<(id: string, o: GitHubReviewAuditObservation) => void>
@@ -196,6 +210,7 @@ describe("windowed review audit", () => {
       }),
       reviewTemplates: () => ({}),
       observe,
+      ...(options.now === undefined ? {} : { now: options.now }),
       request: (_binding, request) => {
         if (request.kind !== "rest") return Promise.resolve(reply([], 404));
         requested.push(`${request.path}?${request.query.toString()}`);
@@ -259,7 +274,7 @@ describe("windowed review audit", () => {
     const listing = requested.find((path) => path.includes("/pulls?"));
     expect(listing).toEqual(expect.stringContaining("sort=updated"));
     expect(listing).toEqual(expect.stringContaining("direction=desc"));
-    expect(listing).toEqual(expect.stringContaining("state=closed"));
+    expect(listing).toEqual(expect.stringContaining("state=all"));
     expect(listing).toEqual(expect.stringContaining("per_page=100"));
     expect(observe).toHaveBeenCalledExactlyOnceWith(
       "window-correlation",
@@ -413,6 +428,195 @@ describe("windowed review audit", () => {
       { cursor: `aw-${"0".repeat(32)}-1-0` },
     ])
       await expect(tool.execute(args, context)).resolves.toMatchObject(refused);
+  });
+
+  describe("a list that changes while it is walked", () => {
+    const STARTED = Date.UTC(2026, 11, 1, 12);
+    const clock = (): number => STARTED;
+    const later = (minutes: number): string => new Date(STARTED + minutes * 60_000).toISOString();
+
+    /** Merged in November, older the higher the number: a stable, long list. */
+    function oldRow(number: number, extra: Partial<Row> = {}): Row {
+      const updated = new Date(Date.UTC(2026, 10, 20) - number * 60_000).toISOString();
+      return { number, merged: MERGED_AT, updated, ...extra };
+    }
+
+    function oldRows(count: number): readonly Row[] {
+      return Array.from({ length: count }, (_, index) => oldRow(index + 1));
+    }
+
+    function touched(held: readonly Row[], number: number, change: Partial<Row>): readonly Row[] {
+      return held.map((row) => (row.number === number ? { ...row, ...change } : row));
+    }
+
+    interface Pass {
+      readonly data: Record<string, unknown>;
+    }
+
+    /** Calls until the window is read out; each call continues the one before. */
+    async function drain(
+      tool: ReturnType<typeof setup>["tool"],
+      args: Record<string, unknown>,
+      cursor?: string,
+      done: readonly Pass[] = [],
+    ): Promise<readonly Pass[]> {
+      const result = await tool.execute(
+        cursor === undefined ? { ...args } : { ...args, cursor },
+        context,
+      );
+      const passes = [...done, { data: result.data }];
+      const next = result.data.nextCursor;
+      return typeof next === "string" ? drain(tool, args, next, passes) : passes;
+    }
+
+    function windowOf(passes: readonly Pass[]): Record<string, number | boolean> {
+      const last = passes.at(-1)?.data.window;
+      return last as Record<string, number | boolean>;
+    }
+
+    function reviewReads(requested: readonly string[]): readonly string[] {
+      return requested.filter((path) => path.includes("/reviews"));
+    }
+
+    it("skips no merged pull request when a closed one is reopened between two page reads", async () => {
+      let held: readonly Row[] = [
+        ...oldRows(4),
+        oldRow(5, { merged: undefined }),
+        ...oldRows(150).slice(5),
+      ];
+      let fired = false;
+      const { tool, requested } = setup({
+        rows: () => held,
+        now: clock,
+        onList: (page) => {
+          if (page !== 2 || fired) return;
+          fired = true;
+          held = touched(held, 5, { open: true, updated: later(1) });
+        },
+      });
+      const passes = await drain(tool, NOVEMBER);
+      expect(fired).toBe(true);
+      expect(windowOf(passes)).toMatchObject({ pulls: 149, scanned: 149, complete: true });
+      expect(new Set(reviewReads(requested)).size).toBe(149);
+      expect(reviewReads(requested)).toHaveLength(149);
+    });
+
+    it("counts no pull request twice when an unread row is updated between two page reads", async () => {
+      let held: readonly Row[] = [
+        ...oldRows(139),
+        oldRow(140, { merged: undefined }),
+        ...oldRows(150).slice(140),
+      ];
+      let fired = false;
+      const { tool, requested } = setup({
+        rows: () => held,
+        now: clock,
+        onList: (page) => {
+          if (page !== 2 || fired) return;
+          fired = true;
+          held = touched(held, 140, { updated: later(1) });
+        },
+      });
+      const counted = await drain(tool, NOVEMBER);
+      expect(fired).toBe(true);
+      expect(windowOf(counted)).toMatchObject({ pulls: 149, scanned: 149, complete: true });
+      expect(reviewReads(requested)).toHaveLength(149);
+    });
+
+    it("keeps scanned exact under a reviewer filter when an unread row jumps to the front", async () => {
+      let held: readonly Row[] = [
+        ...oldRows(139),
+        oldRow(140, { merged: undefined }),
+        ...oldRows(150).slice(140),
+      ];
+      let fired = false;
+      const { tool, requested } = setup({
+        rows: () => held,
+        now: clock,
+        onList: (page) => {
+          if (page !== 2 || fired) return;
+          fired = true;
+          held = touched(held, 140, { updated: later(1) });
+        },
+      });
+      const scanned = await drain(tool, { ...NOVEMBER, reviewer: "nobody" });
+      expect(fired).toBe(true);
+      expect(windowOf(scanned)).toMatchObject({ pulls: 0, scanned: 149, complete: true });
+      expect(new Set(reviewReads(requested)).size).toBe(reviewReads(requested).length);
+    });
+
+    it("counts a merged pull request updated during one call exactly once", async () => {
+      let held: readonly Row[] = oldRows(150);
+      let fired = false;
+      const { tool, requested } = setup({
+        rows: () => held,
+        now: clock,
+        onList: (page) => {
+          if (page !== 2 || fired) return;
+          fired = true;
+          held = touched(held, 140, { updated: later(1) });
+        },
+      });
+      // No pull request has a reviewer, so no call is capped by what it shows: the budget decides.
+      const passes = await drain(tool, { ...NOVEMBER, reviewer: "nobody" });
+      expect(fired).toBe(true);
+      expect(windowOf(passes)).toMatchObject({ scanned: 150, complete: true });
+      expect(reviewReads(requested)).toHaveLength(150);
+      expect(new Set(reviewReads(requested)).size).toBe(150);
+    });
+
+    it("counts a merged pull request updated between two calls exactly once", async () => {
+      let held: readonly Row[] = oldRows(40);
+      const { tool, requested } = setup({ rows: () => held, now: clock });
+      const first = await tool.execute(NOVEMBER, context);
+      expect(first.data).toMatchObject({ window: { pulls: 30, complete: false } });
+      held = touched(held, 35, { updated: later(1) });
+      const second = await tool.execute({ ...NOVEMBER, cursor: first.data.nextCursor }, context);
+      expect(second.data).toMatchObject({
+        window: { pulls: 40, scanned: 40, merged: 40, complete: true },
+      });
+      const shown = (second.data.pulls as readonly { number: number }[]).map(
+        ({ number }) => number,
+      );
+      expect(shown).toHaveLength(10);
+      expect(new Set(shown).size).toBe(10);
+      expect(reviewReads(requested)).toHaveLength(40);
+    });
+
+    it("parks the cursor at the unchanged position when the budget ends inside the front check", async () => {
+      let held: readonly Row[] = oldRows(150);
+      const { tool, requested } = setup({ rows: () => held, now: clock });
+      const args = { ...NOVEMBER, reviewer: "nobody" };
+      const first = await tool.execute(args, context);
+      expect(first.data).toMatchObject({ window: { complete: false } });
+      const parked = first.data.nextCursor;
+      // 130 pull requests merged in the window while the question was away: all at the front.
+      held = [
+        ...held,
+        ...Array.from({ length: 130 }, (_, index) => ({
+          number: 1000 + index,
+          merged: MERGED_AT,
+          updated: later(index + 1),
+        })),
+      ];
+      const second = await tool.execute({ ...args, cursor: parked }, context);
+      expect(second.data).toMatchObject({ window: { complete: false } });
+      expect(second.data.nextCursor).toBe(parked);
+      const rest = await drain(tool, args, parked);
+      expect(windowOf(rest)).toMatchObject({ scanned: 280, complete: true });
+      expect(reviewReads(requested)).toHaveLength(280);
+      expect(new Set(reviewReads(requested)).size).toBe(280);
+    });
+
+    it("changes nothing when the front check finds nothing", async () => {
+      const { tool, requested } = setup({ rows: oldRows(40), now: clock });
+      const passes = await drain(tool, NOVEMBER);
+      expect(windowOf(passes)).toMatchObject({ pulls: 40, scanned: 40, complete: true });
+      expect(reviewReads(requested)).toHaveLength(40);
+      const listings = requested.filter((path) => path.includes("/pulls?"));
+      // First call: one page, ended by the cap. Second call: front check, walk, closing front check.
+      expect(listings).toHaveLength(4);
+    });
   });
 
   it("refuses closed when the list cannot be read", async () => {
