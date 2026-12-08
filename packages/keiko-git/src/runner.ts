@@ -6,6 +6,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { Buffer } from "node:buffer";
+import { StringDecoder } from "node:string_decoder";
 import {
   gitHubCredentialResetArgs,
   hostCredentialConfigArgs,
@@ -350,6 +351,7 @@ interface RunState {
   aborted: boolean;
   settled: boolean;
   killTimer: NodeJS.Timeout | undefined;
+  stallTimer: NodeJS.Timeout | undefined;
 }
 
 function newRunState(): RunState {
@@ -362,6 +364,7 @@ function newRunState(): RunState {
     aborted: false,
     settled: false,
     killTimer: undefined,
+    stallTimer: undefined,
   };
 }
 
@@ -547,16 +550,24 @@ function gitSpawnPreflight(
   return signalIsAborted(options.abortSignal) ? abortedProcessResult() : undefined;
 }
 
+interface ProcessActivity {
+  /** Called for every chunk, before it is captured: re-arms the stall bound, feeds `onOutput`. */
+  readonly onChunk: (stream: "stdout" | "stderr", chunk: Buffer) => void;
+}
+
 function wireGitProcessEvents(
   child: ChildProcess,
   state: RunState,
   maxBytes: number,
   settle: (result: GitProcessResult) => void,
+  activity: ProcessActivity,
 ): void {
   child.stdout?.on("data", (chunk: Buffer) => {
+    activity.onChunk("stdout", chunk);
     captureChunk(state, child, state.stdout, chunk, maxBytes);
   });
   child.stderr?.on("data", (chunk: Buffer) => {
+    activity.onChunk("stderr", chunk);
     captureChunk(state, child, state.stderr, chunk, maxBytes);
   });
   const settleSpawnError = (): void => {
@@ -598,6 +609,52 @@ const spawnGitProcess: GitProcessSpawn = (command, args, cwd, env) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
+function superviseGitProcess(
+  child: ChildProcess,
+  options: GitProcessOptions,
+  resolveResult: (result: GitProcessResult) => void,
+): void {
+  const state = newRunState();
+  const onAbort = (): void => {
+    state.truncated = true;
+    state.aborted = true;
+    terminateWithEscalation(state, child);
+  };
+  options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+  if (signalIsAborted(options.abortSignal)) onAbort();
+  const expire = (): void => {
+    state.truncated = true;
+    state.timedOut = true;
+    terminateWithEscalation(state, child);
+  };
+  // A run that reports its silence is bounded by that alone; any other run by its total time.
+  const armStall = (): void => {
+    clearTimeout(state.stallTimer);
+    state.stallTimer = setTimeout(expire, options.stallTimeoutMs);
+  };
+  const stalls = options.stallTimeoutMs !== undefined;
+  const timer = stalls ? undefined : setTimeout(expire, options.timeoutMs);
+  if (stalls) armStall();
+  const settle = (result: GitProcessResult): void => {
+    if (state.settled) return;
+    state.settled = true;
+    clearTimeout(timer);
+    clearTimeout(state.stallTimer);
+    if (state.killTimer !== undefined) clearTimeout(state.killTimer);
+    options.abortSignal?.removeEventListener("abort", onAbort);
+    resolveResult(result);
+  };
+  const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
+  const activity: ProcessActivity = {
+    onChunk: (stream, chunk) => {
+      if (stalls && !state.settled && !state.timedOut) armStall();
+      const text = decoders[stream].write(chunk);
+      if (text.length > 0) options.onOutput?.(text);
+    },
+  };
+  wireGitProcessEvents(child, state, options.maxBytes, settle, activity);
+}
+
 function createGitProcessRunnerWithFixedArgs(
   buildEnv: () => NodeJS.ProcessEnv,
   fixedArgs: readonly string[],
@@ -627,28 +684,7 @@ function createGitProcessRunnerWithFixedArgs(
         options.cwd,
         env,
       );
-      const state = newRunState();
-      const onAbort = (): void => {
-        state.truncated = true;
-        state.aborted = true;
-        terminateWithEscalation(state, child);
-      };
-      options.abortSignal?.addEventListener("abort", onAbort, { once: true });
-      if (signalIsAborted(options.abortSignal)) onAbort();
-      const timer = setTimeout(() => {
-        state.truncated = true;
-        state.timedOut = true;
-        terminateWithEscalation(state, child);
-      }, options.timeoutMs);
-      const settle = (result: GitProcessResult): void => {
-        if (state.settled) return;
-        state.settled = true;
-        clearTimeout(timer);
-        if (state.killTimer !== undefined) clearTimeout(state.killTimer);
-        options.abortSignal?.removeEventListener("abort", onAbort);
-        resolveResult(result);
-      };
-      wireGitProcessEvents(child, state, options.maxBytes, settle);
+      superviseGitProcess(child, options, resolveResult);
     });
 }
 
@@ -671,6 +707,27 @@ export function createGitConnectorFetchRunner(
     return command === "fetch"
       ? await run(args, options)
       : refusedOptionResult(command ?? "fetch", "config-override");
+  };
+}
+
+/**
+ * Connector-owned clone of one HTTPS repository. The caller's credential channel supplies the only
+ * helper; the machine's own helpers, hooks and SSH command stay switched off like every network run.
+ */
+export function createGitConnectorCloneRunner(
+  credentialConfig: readonly string[],
+  dispatch: GitProcessSpawn,
+): GitProcessRunner {
+  const run = createGitProcessRunnerWithFixedArgs(
+    () => ({ ...networkGitEnv(), GIT_ALLOW_PROTOCOL: "https" }),
+    [...NETWORK_CONFIG_ARGS, ...credentialConfig],
+    dispatch,
+  );
+  return async (args, options) => {
+    const command = gitSubcommand(args);
+    return command === "clone"
+      ? await run(args, options)
+      : refusedOptionResult(command ?? "clone", "config-override");
   };
 }
 
@@ -952,7 +1009,12 @@ async function runWithHostCredentialConfig(
   const listing = await createGitProcessRunnerWithFixedArgs(
     () => ({ ...env, GIT_CONFIG_NOSYSTEM: "0" }),
     NETWORK_CONFIG_ARGS,
-  )(HOST_CREDENTIAL_CONFIG_QUERY, { ...options, maxBytes: 32 * 1024 });
+  )(HOST_CREDENTIAL_CONFIG_QUERY, {
+    ...options,
+    maxBytes: 32 * 1024,
+    onOutput: undefined,
+    stallTimeoutMs: undefined,
+  });
   const failure = credentialDiscoveryFailure(listing);
   if (failure !== undefined) return failure;
   const helpers = hostCredentialConfigArgs(listing.stdout);

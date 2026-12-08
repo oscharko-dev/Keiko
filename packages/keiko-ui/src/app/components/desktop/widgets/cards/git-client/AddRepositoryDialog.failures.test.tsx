@@ -82,6 +82,12 @@ const CODES: readonly (readonly [string, number, string])[] = [
   ["INVALID_PATH", 400, "gitClientWindow.addRepository.refusal.folder-invalid"],
   ["PATH_NOT_FOUND", 400, "gitClientWindow.addRepository.refusal.folder-not-found"],
   ["GIT_CLONE_AUTH_FAILED", 409, "gitClientWindow.addRepository.code.authFailed"],
+  ["GIT_CLONE_PRIVATE_NEEDS_POD", 409, "gitClientWindow.addRepository.code.needsPod"],
+  [
+    "GIT_CLONE_CONNECTION_UNAVAILABLE",
+    409,
+    "gitClientWindow.addRepository.code.connectionUnavailable",
+  ],
   ["GIT_CLONE_TIMEOUT", 504, "gitClientWindow.addRepository.code.timeout"],
   ["GIT_CLONE_UNSAFE_REPOSITORY", 409, "gitClientWindow.addRepository.code.unsafeRepository"],
   ["SOMETHING_NEW", 500, "gitClientWindow.addRepository.code.generic"],

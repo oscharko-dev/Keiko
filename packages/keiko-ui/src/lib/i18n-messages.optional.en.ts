@@ -3743,7 +3743,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.addRepository.code.authFailed":
     "The server did not accept the sign-in for this repository. Check the GitHub connection in Knowledge Pods, or the sign-in for this server.",
   "gitClientWindow.addRepository.code.timeout":
-    "The clone took too long, so Keiko stopped it. Try again.",
+    "Git reported no progress for 10 minutes, so Keiko stopped the clone. Check the network connection and try again.",
+  "gitClientWindow.addRepository.code.needsPod":
+    "Keiko could not open this repository. If it is private, add it to a GitHub Pod in Knowledge Pods so Keiko can use your GitHub connection.",
+  "gitClientWindow.addRepository.code.connectionUnavailable":
+    "Keiko could not use your GitHub connection for this repository. Check the connection in Knowledge Pods and try again.",
+  "gitClientWindow.addRepository.progress.starting": "Connecting to the repository…",
+  "gitClientWindow.addRepository.progress.preparing":
+    "The server is preparing the files… {percent}%",
+  "gitClientWindow.addRepository.progress.receiving": "Downloading the files… {percent}%",
+  "gitClientWindow.addRepository.progress.resolving": "Putting the history together… {percent}%",
+  "gitClientWindow.addRepository.progress.checkout": "Creating the files in the folder… {percent}%",
   "gitClientWindow.addRepository.code.unsafeRepository":
     "Git refused to work in the destination folder because it belongs to another user. Choose another destination.",
   "gitClientWindow.addRepository.code.cancelled": "The clone was cancelled before it finished.",

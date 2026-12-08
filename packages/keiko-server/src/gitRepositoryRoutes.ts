@@ -1,13 +1,17 @@
 import { lookup as lookupHost } from "node:dns/promises";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { dirname, isAbsolute, normalize } from "node:path";
 import type { IncomingMessage } from "node:http";
-import type { RouteContext, RouteResult } from "./routes.js";
+import type { HandlerOutcome, RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { errorBody } from "./routes.js";
+import { errorBody, STREAMING } from "./routes.js";
+import { openSseResponse, startSseHeartbeat } from "./sse.js";
+import { writeSseFrame } from "./sse-write.js";
+import { createCloneProgressReader, type CloneProgress } from "./gitCloneProgress.js";
+import { planCloneCredential, type CloneCredentialPlan } from "./gitCloneCredential.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { pathDeniedAsyncRecorded } from "./files-deny.js";
 import { assertUiDbOutsideProject, UiStoreError, validateProjectPath } from "./store/index.js";
@@ -17,6 +21,7 @@ import {
   defaultGitNetworkProcessRunner,
   classifyWorkspaceRemoteHost,
   isSafeGitPositional,
+  type GitProcessOptions,
   type GitProcessResult,
   type GitProcessRunner,
   type GitRemoteFailureReason,
@@ -27,8 +32,14 @@ import type { ServerLogSink } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 
 const MAX_BODY_BYTES = 32 * 1024;
-const MAX_OUTPUT_BYTES = 64 * 1024;
-const CLONE_TIMEOUT_MS = 120_000;
+// `clone --progress` writes an update per second for the whole transfer, so the captured output
+// has room for a day of it; the run is never ended by its length, only by its silence.
+const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+// A clone has no total time limit (a large repository is healthy work). Only a git process that
+// writes nothing at all, not even a progress update, for this long is treated as hung.
+export const CLONE_STALL_TIMEOUT_MS = 10 * 60_000;
+// Bounds credential discovery only; the clone itself is bounded by its silence.
+const CLONE_DISCOVERY_TIMEOUT_MS = 120_000;
 
 class BodyTooLargeError extends Error {
   public constructor() {
@@ -379,19 +390,33 @@ async function assertDestination(
 // `defaultGitNetworkProcessRunner` here is what puts a failed clone — and, defence in depth, a
 // spawn-boundary refusal — into the activity log under the request's own correlation id; the
 // existing two-parameter test seams stay assignable because they simply ignore it.
+/** What one clone run receives besides the address: its cancellation, progress and credential scope. */
+export interface CloneRun {
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ((progress: CloneProgress) => void) | undefined;
+  readonly githubCredentialWebUrls?: GitProcessOptions["githubCredentialWebUrls"];
+  /** The host is a GitHub host: a refusal also tells the person how a private repository is reached. */
+  readonly connectionHint?: boolean | undefined;
+}
+
 export type CloneRepositoryRunner = (
   repositoryUrl: string,
   destinationPath: string,
   runner: GitProcessRunner,
-) => Promise<RouteResult | null>;
+  run?: CloneRun,
+) => Promise<CloneOutcome>;
 
-// Clone goes through the shared hardened runner (single spawn path, byte cap, timeout with
+/** `null` is success; a result is the HTTP answer of a clone that did not finish. */
+export type CloneOutcome = RouteResult | null;
+
+// Clone goes through the shared hardened runner (single spawn path, byte cap, stall bound with
 // SIGTERM→SIGKILL escalation) with the credential-capable network env.
 const cloneRepository: CloneRepositoryRunner = async function cloneRepository(
   repositoryUrl: string,
   destinationPath: string,
   runner: GitProcessRunner,
-): Promise<RouteResult | null> {
+  run: CloneRun = {},
+): Promise<CloneOutcome> {
   // Fail closed at the spawn boundary: neither positional may be option-like, so a hostile URL or
   // destination can never be re-read by git as `--upload-pack`/`--exec`/… even though `--` already
   // separates them. The dash checks are written inline (not only via isSafeGitPositional, which
@@ -403,12 +428,20 @@ const cloneRepository: CloneRepositoryRunner = async function cloneRepository(
   if (!isSafeGitPositional(repositoryUrl) || !isSafeGitPositional(destinationPath)) {
     return invalid("The repository URL and destination must be non-empty.");
   }
-  const result = await runner(["clone", "--", repositoryUrl, destinationPath], {
+  const reader =
+    run.onProgress === undefined ? undefined : createCloneProgressReader(run.onProgress);
+  const result = await runner(["clone", "--progress", "--", repositoryUrl, destinationPath], {
     cwd: dirname(destinationPath),
     maxBytes: MAX_OUTPUT_BYTES,
-    timeoutMs: CLONE_TIMEOUT_MS,
+    timeoutMs: CLONE_DISCOVERY_TIMEOUT_MS,
+    stallTimeoutMs: CLONE_STALL_TIMEOUT_MS,
+    ...(reader === undefined ? {} : { onOutput: reader }),
+    ...(run.signal === undefined ? {} : { abortSignal: run.signal }),
+    ...(run.githubCredentialWebUrls === undefined
+      ? {}
+      : { githubCredentialWebUrls: run.githubCredentialWebUrls }),
   });
-  return classifyCloneOutcome(result);
+  return classifyCloneOutcome(result, run.connectionHint === true);
 };
 
 interface CloneFailureShape {
@@ -439,7 +472,8 @@ const CLONE_FAILURE: Readonly<Record<Exclude<GitRemoteFailureReason, "none">, Cl
     timeout: {
       status: 504,
       code: "GIT_CLONE_TIMEOUT",
-      message: "Repository clone did not finish within the bounded execution window.",
+      message:
+        "The clone stopped because git reported no progress for 10 minutes. Check the network connection and try again.",
     },
     cancelled: {
       // The bounded caller aborted the clone (usually because the originating request
@@ -502,12 +536,29 @@ const CLONE_FAILURE: Readonly<Record<Exclude<GitRemoteFailureReason, "none">, Cl
  * Pure projection from ONE bounded clone run to its HTTP outcome; `null` means the clone succeeded.
  * Exported so the mapping is testable without spawning git.
  */
-export function classifyCloneOutcome(result: GitProcessResult): RouteResult | null {
+export function classifyCloneOutcome(
+  result: GitProcessResult,
+  connectionHint = false,
+): RouteResult | null {
   const reason = classifyGitRemoteFailure(result);
   if (reason === "none") return null;
-  const failure = CLONE_FAILURE[reason];
+  const needsPod =
+    connectionHint &&
+    (reason === "auth-failed" ||
+      reason === "permission-denied" ||
+      reason === "repository-not-found");
+  const failure = needsPod ? PRIVATE_NEEDS_POD : CLONE_FAILURE[reason];
   return { status: failure.status, body: errorBody(failure.code, failure.message) };
 }
+
+// A GitHub host answered "no": the repository is private, or not reachable with the machine's own
+// Git sign-in, and Keiko uses the person's GitHub connection only for repositories of their Pods.
+const PRIVATE_NEEDS_POD: CloneFailureShape = {
+  status: 409,
+  code: "GIT_CLONE_PRIVATE_NEEDS_POD",
+  message:
+    "The repository is private or not visible. Add it to a GitHub Pod in Knowledge Pods so Keiko can use your GitHub connection.",
+};
 
 // KEIKO-0341: map each typed body-validation error to its own distinguishable
 // 400-response, so an operator debugging a failed clone can tell "malformed JSON"
@@ -550,48 +601,191 @@ function handleCloneError(ctx: RouteContext, deps: UiHandlerDeps, error: unknown
   };
 }
 
+interface CloneRequest {
+  readonly repositoryUrl: string;
+  readonly destination: string;
+  readonly name: string | undefined;
+}
+
+async function validatedCloneRequest(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  lookup: RepositoryDnsLookup,
+): Promise<CloneRequest | RouteResult> {
+  const body = await readJsonObject(ctx.req);
+  const repositoryUrl = requireString(body, "repositoryUrl");
+  const destinationInput = requireString(body, "destinationPath");
+  const name = optionalString(body, "name");
+  if (!repositoryUrlWellFormed(repositoryUrl)) {
+    return refusedClone(
+      "REPOSITORY_URL_INVALID",
+      "Repository URL must be HTTPS, SSH, or git@host:path without embedded secrets.",
+    );
+  }
+  // A well-formed address refused for its host (a loopback or private literal, or a name that
+  // resolves to one) is named as such, never as a malformed address.
+  if (!(await repositoryDnsAllowed(repositoryUrl, lookup)))
+    return refusedClone("REPOSITORY_HOST_UNVERIFIED", UNVERIFIED_HOST_MESSAGE);
+  const destination = await assertDestination(destinationInput, ctx.correlationId);
+  if (typeof destination !== "string") return destination;
+  assertUiDbOutsideProject(deps.uiDbPath, destination);
+  return { repositoryUrl, destination, name };
+}
+
+interface CloneEffects {
+  readonly cloneRunner: CloneRepositoryRunner;
+  readonly activityLog: ServerLogSink;
+  readonly signal: AbortSignal;
+  readonly onProgress?: ((progress: CloneProgress) => void) | undefined;
+}
+
+const CREDENTIAL_UNAVAILABLE_MESSAGE =
+  "Keiko could not prepare your GitHub connection for this clone. Check the connection in Knowledge Pods and try again.";
+
+// The clone creates the destination folder, which did not exist when the request was admitted, so
+// whatever is there after a clone that did not finish is this clone's partial result and nothing
+// else. A failed removal is reported, never silent.
+async function removePartialClone(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  destination: string,
+): Promise<void> {
+  try {
+    await rm(destination, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    reportCloneFailure(ctx, deps, error);
+  }
+}
+
+async function runClone(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  request: CloneRequest,
+  effects: CloneEffects,
+): Promise<RouteResult | null> {
+  const correlationId = ctx.correlationId ?? randomUUID();
+  const plan: CloneCredentialPlan = planCloneCredential(deps, request.repositoryUrl, {
+    signal: effects.signal,
+    correlationId,
+  });
+  if (plan.kind === "unavailable")
+    return {
+      status: 409,
+      body: errorBody("GIT_CLONE_AUTH_FAILED", CREDENTIAL_UNAVAILABLE_MESSAGE),
+    };
+  const observe = (runner: GitProcessRunner): GitProcessRunner =>
+    observedGitRunner(runner, effects.activityLog, ctx.correlationId);
+  const run: CloneRun = {
+    signal: effects.signal,
+    onProgress: effects.onProgress,
+    ...(plan.kind === "machine"
+      ? {
+          githubCredentialWebUrls: plan.githubCredentialWebUrls,
+          connectionHint: plan.connectionHost,
+        }
+      : {}),
+  };
+  const result = await effects.cloneRunner(
+    plan.kind === "connection" ? plan.repositoryUrl : request.repositoryUrl,
+    request.destination,
+    plan.kind === "connection" ? plan.runner(observe) : observe(defaultGitNetworkProcessRunner),
+    run,
+  );
+  if (result !== null || effects.signal.aborted)
+    await removePartialClone(ctx, deps, request.destination);
+  return result;
+}
+
+async function registerClone(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  request: CloneRequest,
+): Promise<RouteResult> {
+  const normalizedPath = validateProjectPath(request.destination, { mustExist: true });
+  // Registration owns the paired project + single-root manifest transaction. Only after that
+  // durable membership exists do we return the cloned repository to the Git client.
+  const project = deps.store.createProject(normalizedPath, request.name);
+  return {
+    status: 201,
+    body: { project: await projectWithWorkspaceAvailability(deps.store, project, ctx) },
+  };
+}
+
+async function executeClone(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  request: CloneRequest,
+  effects: CloneEffects,
+): Promise<RouteResult> {
+  try {
+    const failed = await runClone(ctx, deps, request, effects);
+    if (failed !== null) return failed;
+    if (effects.signal.aborted)
+      return { status: 499, body: errorBody("GIT_CLONE_CANCELLED", "The clone was cancelled.") };
+    return await registerClone(ctx, deps, request);
+  } catch (error) {
+    await removePartialClone(ctx, deps, request.destination);
+    return handleCloneError(ctx, deps, error);
+  }
+}
+
+function wantsEventStream(ctx: RouteContext): boolean {
+  const accept = ctx.req.headers.accept;
+  return typeof accept === "string" && accept.includes("text/event-stream");
+}
+
+// Closing the stream is the person's Cancel: the same controller that a stalled reader aborts stops
+// git and removes the partial folder.
+async function streamClone(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  request: CloneRequest,
+  base: Pick<CloneEffects, "cloneRunner" | "activityLog">,
+  controller: AbortController,
+): Promise<HandlerOutcome> {
+  const { res } = ctx;
+  openSseResponse(res, { openFrame: false, correlationId: ctx.correlationId });
+  startSseHeartbeat(res);
+  const frame = (event: string, data: unknown): void => {
+    writeSseFrame(res, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`, controller);
+  };
+  const result = await executeClone(ctx, deps, request, {
+    ...base,
+    signal: controller.signal,
+    onProgress: (progress) => {
+      frame("progress", progress);
+    },
+  });
+  if (!res.destroyed) {
+    frame(result.status < 300 ? "result" : "failure", { status: result.status, body: result.body });
+    res.end();
+  }
+  return STREAMING;
+}
+
 export function createCloneRepositoryHandler(
   cloneRunner: CloneRepositoryRunner = cloneRepository,
   activityLog: ServerLogSink = processServerLogSink(),
   lookup: RepositoryDnsLookup = defaultRepositoryDnsLookup,
-): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
-  return async (ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> => {
+): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<HandlerOutcome> {
+  return async (ctx: RouteContext, deps: UiHandlerDeps): Promise<HandlerOutcome> => {
     if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined)
       return forbidden("A paired app session is required.");
     try {
-      const body = await readJsonObject(ctx.req);
-      const repositoryUrl = requireString(body, "repositoryUrl");
-      const destinationInput = requireString(body, "destinationPath");
-      const name = optionalString(body, "name");
-      if (!repositoryUrlWellFormed(repositoryUrl)) {
-        return refusedClone(
-          "REPOSITORY_URL_INVALID",
-          "Repository URL must be HTTPS, SSH, or git@host:path without embedded secrets.",
-        );
-      }
-      // A well-formed address refused for its host (a loopback or private literal, or a name that
-      // resolves to one) is named as such, never as a malformed address.
-      if (!(await repositoryDnsAllowed(repositoryUrl, lookup)))
-        return refusedClone("REPOSITORY_HOST_UNVERIFIED", UNVERIFIED_HOST_MESSAGE);
-      const destination = await assertDestination(destinationInput, ctx.correlationId);
-      if (typeof destination !== "string") return destination;
-      assertUiDbOutsideProject(deps.uiDbPath, destination);
-      const cloneResult = await cloneRunner(
-        repositoryUrl,
-        destination,
-        observedGitRunner(defaultGitNetworkProcessRunner, activityLog, ctx.correlationId),
-      );
-      if (cloneResult !== null) return cloneResult;
-      const normalizedPath = validateProjectPath(destination, { mustExist: true });
-      // Registration owns the paired project + single-root manifest transaction. Only after that
-      // durable membership exists do we return the cloned repository to the Git client.
-      const project = deps.store.createProject(normalizedPath, name);
-      return {
-        status: 201,
-        body: {
-          project: await projectWithWorkspaceAvailability(deps.store, project, ctx),
-        },
-      };
+      const request = await validatedCloneRequest(ctx, deps, lookup);
+      if ("status" in request) return request;
+      // A closed connection before the answer is the person's Cancel (or a lost browser): git stops.
+      const controller = new AbortController();
+      ctx.res.on("close", () => {
+        if (!ctx.res.writableFinished) controller.abort();
+      });
+      if (wantsEventStream(ctx))
+        return await streamClone(ctx, deps, request, { cloneRunner, activityLog }, controller);
+      return await executeClone(ctx, deps, request, {
+        cloneRunner,
+        activityLog,
+        signal: controller.signal,
+      });
     } catch (error) {
       return handleCloneError(ctx, deps, error);
     }

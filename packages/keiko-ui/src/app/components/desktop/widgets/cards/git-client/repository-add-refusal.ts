@@ -36,6 +36,8 @@ export function repositoryAddRefusalKey(
 type CodeMessageKey =
   | `gitClientWindow.addRepository.code.${
       | "authFailed"
+      | "needsPod"
+      | "connectionUnavailable"
       | "timeout"
       | "unsafeRepository"
       | "cancelled"
@@ -51,6 +53,8 @@ type CodeMessageKey =
 // recorded class stays the contract's; only the sentence is finer.
 const CODE_MESSAGE_KEYS: Readonly<Record<string, CodeMessageKey>> = {
   GIT_CLONE_AUTH_FAILED: "gitClientWindow.addRepository.code.authFailed",
+  GIT_CLONE_PRIVATE_NEEDS_POD: "gitClientWindow.addRepository.code.needsPod",
+  GIT_CLONE_CONNECTION_UNAVAILABLE: "gitClientWindow.addRepository.code.connectionUnavailable",
   GIT_CLONE_TIMEOUT: "gitClientWindow.addRepository.code.timeout",
   GIT_CLONE_UNSAFE_REPOSITORY: "gitClientWindow.addRepository.code.unsafeRepository",
   GIT_CLONE_CANCELLED: "gitClientWindow.addRepository.code.cancelled",

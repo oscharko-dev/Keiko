@@ -1961,6 +1961,8 @@ export const GIT_CLIENT_CLONE_REFUSAL_BY_CODE: Readonly<
   GIT_CLONE_AUTH_FAILED: "repository-access-refused",
   GIT_CLONE_PERMISSION_DENIED: "repository-access-refused",
   GIT_CLONE_NOT_FOUND: "repository-access-refused",
+  GIT_CLONE_PRIVATE_NEEDS_POD: "repository-access-refused",
+  GIT_CLONE_CONNECTION_UNAVAILABLE: "repository-access-refused",
   GIT_CLONE_REMOTE_UNAVAILABLE: "repository-unreachable",
   GIT_CLONE_TIMEOUT: "repository-unreachable",
   GIT_CLONE_FAILED: "repository-clone-failed",

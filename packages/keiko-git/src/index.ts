@@ -18,6 +18,7 @@ export {
 } from "./workspace-remote-host.js";
 export {
   GIT_BASE_ARGS,
+  createGitConnectorCloneRunner,
   createGitConnectorFetchRunner,
   createGitProcessRunner,
   defaultGitProcessRunner,

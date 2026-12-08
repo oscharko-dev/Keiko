@@ -2729,6 +2729,79 @@ describe("cloneRepository", () => {
     vi.unstubAllGlobals();
   });
 
+  function streamOf(...frames: string[]): Response {
+    const encoder = new TextEncoder();
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller): void {
+          for (const frame of frames) controller.enqueue(encoder.encode(frame));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "text/event-stream" } },
+    );
+  }
+
+  it("streams git's progress and returns the project of the result frame", async () => {
+    const project = { path: "/work/app", name: "app" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        streamOf(
+          ": open\n\n",
+          'event: progress\ndata: {"phase":"receiving","percent":40}\n\nevent: pro',
+          'gress\ndata: {"phase":"mystery","percent":1}\n\n',
+          `event: result\ndata: ${JSON.stringify({ status: 201, body: { project } })}\n\n`,
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const seen: unknown[] = [];
+    const result = await cloneRepository(
+      { repositoryUrl: "https://h.test/o/r.git", destinationPath: "/work/app" },
+      "corr-clone-stream-1",
+      { signal: new AbortController().signal, onProgress: (progress) => seen.push(progress) },
+    );
+    expect(result).toEqual({ project });
+    expect(seen).toEqual([{ phase: "receiving", percent: 40 }]);
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.headers).toMatchObject({ Accept: "text/event-stream", "X-Keiko-CSRF": "1" });
+  });
+
+  it("throws the failure frame as the server's own code", async () => {
+    const failure = { status: 409, body: { error: { code: "GIT_CLONE_NOT_FOUND", message: "m" } } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(streamOf(`event: failure\ndata: ${JSON.stringify(failure)}\n\n`)),
+    );
+    await expect(
+      cloneRepository({ repositoryUrl: "u", destinationPath: "/d" }, undefined, {}),
+    ).rejects.toMatchObject({ code: "GIT_CLONE_NOT_FOUND", status: 409 });
+  });
+
+  it("reports a stream that ends without an answer", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(streamOf(": open\n\n")));
+    await expect(
+      cloneRepository({ repositoryUrl: "u", destinationPath: "/d" }, undefined, {}),
+    ).rejects.toMatchObject({ code: "GIT_CLONE_STREAM_ENDED" });
+  });
+
+  it("passes the abort signal to the request so cancelling stops the clone", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = cloneRepository({ repositoryUrl: "u", destinationPath: "/d" }, undefined, {
+      signal: controller.signal,
+    });
+    const rejection = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort(new DOMException("Cancelled", "AbortError"));
+    await rejection;
+  });
+
   it("bounds folder registration so a stalled server cannot hold the launcher forever", async () => {
     const controller = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);

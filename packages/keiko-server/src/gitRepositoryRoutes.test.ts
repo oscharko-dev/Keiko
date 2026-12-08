@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitProcessResult } from "@oscharko-dev/keiko-git";
@@ -12,7 +13,7 @@ import {
   createCloneRepositoryHandler as createCloneHandler,
   type CloneRepositoryRunner,
 } from "./gitRepositoryRoutes.js";
-import type { RouteContext } from "./routes.js";
+import { STREAMING, type RouteContext, type RouteResult } from "./routes.js";
 import { createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore, UiStoreError, type UiStore } from "./store/index.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
@@ -22,14 +23,31 @@ import { writeNodeExecutableFixture } from "./editor/lsp/testing/executableFixtu
 
 function createCloneRepositoryHandler(
   ...args: Parameters<typeof createCloneHandler>
-): ReturnType<typeof createCloneHandler> {
-  return createCloneHandler(
+): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
+  const handler = createCloneHandler(
     args[0],
     args[1],
     args[2] ??
       ((): Promise<readonly { readonly address: string }[]> =>
         Promise.resolve([{ address: "203.0.113.4" }])),
   );
+  return async (context, handlerDeps): Promise<RouteResult> => {
+    const outcome = await handler(context, handlerDeps);
+    if (outcome === STREAMING) throw new Error("a JSON clone request must not stream");
+    return outcome;
+  };
+}
+
+// The clone run every handler call hands its runner: at least its cancellation signal.
+function withAbortSignal(): unknown {
+  const signal: unknown = expect.any(AbortSignal);
+  return expect.objectContaining({ signal });
+}
+
+function fakeResponse(): ServerResponse {
+  return Object.assign(new EventEmitter(), {
+    writableFinished: false,
+  }) as unknown as ServerResponse;
 }
 
 // Built at run time so no credential-shaped literal sits in the source.
@@ -64,7 +82,7 @@ function ctx(body: unknown): RouteContext {
   return {
     correlationId: undefined,
     req,
-    res: {} as ServerResponse,
+    res: fakeResponse(),
     params: {},
     url: new URL("http://127.0.0.1/api/repositories/clone"),
   };
@@ -76,7 +94,7 @@ function ctxRaw(rawBody: string): RouteContext {
   return {
     correlationId: undefined,
     req,
-    res: {} as ServerResponse,
+    res: fakeResponse(),
     params: {},
     url: new URL("http://127.0.0.1/api/repositories/clone"),
   };
@@ -241,6 +259,7 @@ describe("git repository routes", () => {
       // The handler now hands the clone the OBSERVED network runner, so a failed clone
       // reports itself on the activity log under this request's correlation id.
       expect.any(Function),
+      withAbortSignal(),
     );
     expect(store.listProjects()).toContainEqual(
       expect.objectContaining({ path: destination, name: "Customer App" }),
@@ -274,6 +293,7 @@ describe("git repository routes", () => {
       // The handler now hands the clone the OBSERVED network runner, so a failed clone
       // reports itself on the activity log under this request's correlation id.
       expect.any(Function),
+      withAbortSignal(),
     );
   });
 
@@ -310,8 +330,9 @@ describe("git repository routes", () => {
         readonly args: readonly string[];
         readonly env: NodeJS.ProcessEnv;
       };
-      expect(capture.args.slice(-4)).toEqual([
+      expect(capture.args.slice(-5)).toEqual([
         "clone",
+        "--progress",
         "--",
         "https://github.com/acme/app.git",
         destination,
@@ -374,7 +395,12 @@ describe("git repository routes", () => {
     );
 
     expect(result.status).toBe(201);
-    expect(cloneRunner).toHaveBeenCalledWith(repositoryUrl, destination, expect.any(Function));
+    expect(cloneRunner).toHaveBeenCalledWith(
+      repositoryUrl,
+      destination,
+      expect.any(Function),
+      withAbortSignal(),
+    );
   });
 
   it("rejects repository URLs that embed credentials", async () => {
@@ -763,5 +789,121 @@ describe("clone route activity log (AGENTS.md §8 Rule 1)", () => {
     // The source path is in the argv the observed runner was handed and in git's own stderr; the
     // line records the subcommand and the exit status, and neither of those.
     expect(JSON.stringify(failures[0])).not.toContain("no-such-source");
+  });
+});
+
+describe("clone route cancellation, cleanup and progress", () => {
+  const url = "https://github.com/acme/app.git";
+
+  it("removes the folder a failed clone left behind, and only that folder", async () => {
+    const sibling = join(tmp, "keep-me");
+    mkdirSync(sibling);
+    const destination = join(tmp, "app");
+    const cloneRunner = vi.fn((_url: string, destinationPath: string) => {
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
+      return Promise.resolve({ status: 409, body: {} });
+    });
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: url, destinationPath: destination }),
+      deps(),
+    );
+    expect(result.status).toBe(409);
+    expect(existsSync(destination)).toBe(false);
+    expect(existsSync(sibling)).toBe(true);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("stops git and removes the partial folder when the connection closes", async () => {
+    const destination = join(tmp, "app");
+    const context = ctx({ repositoryUrl: url, destinationPath: destination });
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
+      mkdirSync(destinationPath);
+      started();
+      return new Promise((resolve) => {
+        run?.signal?.addEventListener("abort", () => {
+          resolve({ status: 499, body: {} });
+        });
+      });
+    };
+    const pending = createCloneRepositoryHandler(cloneRunner)(context, deps());
+    await running;
+    context.res.emit("close");
+    expect((await pending).status).toBe(499);
+    expect(existsSync(destination)).toBe(false);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("does not register a clone that finished only after the person cancelled", async () => {
+    const destination = join(tmp, "app");
+    const context = ctx({ repositoryUrl: url, destinationPath: destination });
+    const cloneRunner: CloneRepositoryRunner = (_url, destinationPath) => {
+      mkdirSync(destinationPath);
+      context.res.emit("close");
+      return Promise.resolve(null);
+    };
+    const result = await createCloneRepositoryHandler(cloneRunner)(context, deps());
+    expect(result.status).toBe(499);
+    expect(existsSync(destination)).toBe(false);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("streams progress and the project when the client asks for an event stream", async () => {
+    const destination = join(tmp, "app");
+    const context = ctx({ repositoryUrl: url, destinationPath: destination });
+    context.req.headers.accept = "text/event-stream";
+    const written: string[] = [];
+    const emitter = new EventEmitter();
+    const res = Object.assign(emitter, {
+      writableFinished: false,
+      destroyed: false,
+      writableEnded: false,
+      writeHead: vi.fn(),
+      flushHeaders: vi.fn(),
+      write: (chunk: string): boolean => {
+        written.push(chunk);
+        return true;
+      },
+      end: (): void => {
+        res.writableFinished = true;
+        res.writableEnded = true;
+      },
+    }) as unknown as ServerResponse;
+    const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
+      mkdirSync(destinationPath);
+      run?.onProgress?.({ phase: "receiving", percent: 7 });
+      return Promise.resolve(null);
+    };
+    const outcome = await createCloneHandler(cloneRunner, undefined, () =>
+      Promise.resolve([{ address: "203.0.113.4" }]),
+    )({ ...context, res }, deps());
+    expect(outcome).toBe(STREAMING);
+    const text = written.join("");
+    expect(text).toContain('event: progress\ndata: {"phase":"receiving","percent":7}');
+    expect(text).toContain("event: result");
+    expect(text).toContain(destination);
+    expect(res.writableEnded).toBe(true);
+  });
+
+  it("answers a GitHub refusal with the Pod hint code, other hosts with the plain one", () => {
+    const refused = cloneResult({ stderr: "ERROR: Repository not found." });
+    expect(classifyCloneOutcome(refused, true)?.body).toMatchObject({
+      error: { code: "GIT_CLONE_PRIVATE_NEEDS_POD" },
+    });
+    expect(classifyCloneOutcome(refused, false)?.body).toMatchObject({
+      error: { code: "GIT_CLONE_NOT_FOUND" },
+    });
+    // A network failure is not an access question, whatever the host.
+    expect(
+      classifyCloneOutcome(cloneResult({ stderr: "Could not resolve host: x" }), true)?.body,
+    ).toMatchObject({ error: { code: "GIT_CLONE_REMOTE_UNAVAILABLE" } });
+  });
+
+  it("names the silence bound, not a total limit, when git goes quiet", () => {
+    const outcome = classifyCloneOutcome(cloneResult({ truncated: true, timedOut: true }));
+    expect(JSON.stringify(outcome?.body)).toContain("no progress");
   });
 });
