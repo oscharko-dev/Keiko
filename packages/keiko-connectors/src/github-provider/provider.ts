@@ -121,6 +121,11 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     context: Context,
     operation: GitHubReadTool | GitHubReviewReadTool,
   ) => CatalogJsonObject | null;
+  /**
+   * Set when the person linked a pull request that lives on another GitHub than the bound one:
+   * every read is then refused before any request, naming the host the Pod is bound to.
+   */
+  readonly foreignTarget?: (context: Context) => { readonly podHost: string } | undefined;
   /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
   readonly fileList?: GitHubFileListBinding<Context>;
   /** A composing Chat may project an add button only for a link the person supplied. */
@@ -764,9 +769,12 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
     Object.freeze({
       ...operation.declaration,
       execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
-        return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-          readExecutor(options, operation, args, context, requestEffect, quota),
-        );
+        return observeRead(options.activity, operation.tool, context, (requestEffect) => {
+          const foreign = options.foreignTarget?.(context);
+          if (foreign !== undefined)
+            return Promise.resolve(refusal("repository-outside-scope", foreign));
+          return readExecutor(options, operation, args, context, requestEffect, quota);
+        });
       },
     }),
   );

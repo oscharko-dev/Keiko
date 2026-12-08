@@ -71,5 +71,7 @@ export function persistedDrafts(db: DatabaseSync): ConnectorDraftStore {
     peek: atomic(db, drafts.peek),
     latest: atomic(db, drafts.latest),
     complete: atomic(db, drafts.complete),
+    open: atomic(db, drafts.open),
+    discard: atomic(db, drafts.discard),
   };
 }

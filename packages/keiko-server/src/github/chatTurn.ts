@@ -6,6 +6,7 @@ import {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   parseGitHubPullLink,
+  foreignGitHubPullLink,
   githubRepositorySlug,
   type GitHubEverydayWriteInput,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -257,6 +258,18 @@ function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly st
 }
 
 type PullLink = NonNullable<ReturnType<typeof parseGitHubPullLink>>;
+
+/** The first pull request link of a message that belongs to another GitHub than the Pod's. */
+export function foreignPullLink(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  for (const [link] of content.matchAll(URL_TEXT)) {
+    const foreign = foreignGitHubPullLink(withoutTrailingMarks(link), pod.binding.endpoints);
+    if (foreign !== undefined) return { podHost: foreign.podHost };
+  }
+  return undefined;
+}
 
 /** A message links at most this many distinct pull requests that are held as its targets. */
 const LINKED_PULLS_MAX = 16;
@@ -722,6 +735,7 @@ function reviewContext(
     observeRead,
     personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
     explicitPull: targets.explicit,
+    foreignLink: foreignPullLink(targets.message.content, pod),
     writeTarget: writeTargetFor(targets.message.content, pod),
     continuation: targets.continuation,
     listSnapshots: new Map(),
@@ -806,6 +820,12 @@ function standaloneActivation(
   };
 }
 
+function foreignLinkGuidance(context: GitHubCatalogContext): string | undefined {
+  return context.foreignLink === undefined
+    ? undefined
+    : `The person linked a pull request that belongs to a different GitHub than the one this Pod is bound to (${context.foreignLink.podHost}). Every GitHub read is refused. Tell the person this in their language, name only the host ${context.foreignLink.podHost}, and do not read any pull request number in the Pod's repositories.`;
+}
+
 export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
   constructor(
     private readonly github: ActiveGitHubSource,
@@ -821,7 +841,11 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       context,
       correlationId: context.correlationId,
       budget: authority.envelope.budget,
-      guidance: [gitHubChatGuidance(context.reviewLanguage ?? "en"), context.reviews?.guidance()]
+      guidance: [
+        gitHubChatGuidance(context.reviewLanguage ?? "en"),
+        foreignLinkGuidance(context),
+        context.reviews?.guidance(),
+      ]
         .filter(Boolean)
         .join(" "),
       setGitHubReviewConsent: github.setReviewConsent,

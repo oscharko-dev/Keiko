@@ -82,6 +82,9 @@ export interface GitHubReviewInlineComment {
   readonly line: number;
   readonly side: "LEFT" | "RIGHT";
   readonly body: string;
+  /** First line of a multi-line comment; `line` is its last. Present only together with `startSide`. */
+  readonly startLine?: number;
+  readonly startSide?: "LEFT" | "RIGHT";
 }
 
 export interface GitHubReviewReplyTarget {
@@ -467,14 +470,26 @@ function validReplyExcerptShape(value: Record<string, unknown>): boolean {
   );
 }
 
+function validInlineRange(value: Record<string, unknown>): boolean {
+  const { startLine, startSide } = value;
+  if (startLine === undefined || startSide === undefined)
+    return startLine === undefined && startSide === undefined;
+  return (
+    positiveReviewCount(startLine) &&
+    (startSide === "LEFT" || startSide === "RIGHT") &&
+    (startSide !== value.side || Number(startLine) < Number(value.line))
+  );
+}
+
 function validInlineComment(value: unknown): boolean {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 4 &&
+    Object.keys(value).length === 4 + (value.startLine === undefined ? 0 : 2) &&
     reviewTextFits(value.path, 1024) &&
     positiveReviewCount(value.line) &&
     (value.side === "LEFT" || value.side === "RIGHT") &&
-    isGitHubReviewBody(value.body)
+    isGitHubReviewBody(value.body) &&
+    validInlineRange(value)
   );
 }
 

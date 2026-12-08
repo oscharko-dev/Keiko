@@ -301,19 +301,36 @@ export async function fetchThreadFacts(
   }
   return { reason: "page-limit", readCount: states.length };
 }
-export type GitHubInlineAnchor = Pick<GitHubReviewInlineComment, "line" | "side">;
+export type GitHubInlineAnchor = Pick<
+  GitHubReviewInlineComment,
+  "line" | "side" | "startLine" | "startSide"
+>;
 
 function originalAnchor(row: FactRow): GitHubInlineAnchor | undefined {
-  const { diffSide, originalLine, originalStartLine } = row;
+  const { diffSide, originalLine, originalStartLine, startDiffSide } = row;
   if (
     (diffSide !== "LEFT" && diffSide !== "RIGHT") ||
     typeof originalLine !== "number" ||
     !Number.isSafeInteger(originalLine) ||
-    originalLine < 1 ||
-    (originalStartLine !== null && originalStartLine !== originalLine)
+    originalLine < 1
   )
     return undefined;
-  return { side: diffSide, line: originalLine };
+  if (originalStartLine === null || originalStartLine === originalLine)
+    return { side: diffSide, line: originalLine };
+  const start = originalRangeStart(originalStartLine, startDiffSide);
+  return start === undefined ? undefined : { side: diffSide, line: originalLine, ...start };
+}
+
+function originalRangeStart(
+  line: unknown,
+  side: unknown,
+): Pick<GitHubReviewInlineComment, "startLine" | "startSide"> | undefined {
+  return typeof line === "number" &&
+    Number.isSafeInteger(line) &&
+    line > 0 &&
+    (side === "LEFT" || side === "RIGHT")
+    ? { startLine: line, startSide: side }
+    : undefined;
 }
 
 function collectAnchors(

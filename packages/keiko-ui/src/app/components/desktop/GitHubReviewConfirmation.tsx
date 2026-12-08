@@ -96,11 +96,16 @@ function InlineReviewComment({
 }): ReactNode {
   const t = useTranslate();
   const path = visibleApprovalText(comment.path);
-  const label = t("githubReview.inline", {
-    path: path.text,
-    side: t(comment.side === "LEFT" ? "githubReview.left" : "githubReview.right"),
-    line: String(comment.line),
-  });
+  const side = t(comment.side === "LEFT" ? "githubReview.left" : "githubReview.right");
+  const label =
+    comment.startLine === undefined
+      ? t("githubReview.inline", { path: path.text, side, line: String(comment.line) })
+      : t("githubReview.inlineRange", {
+          path: path.text,
+          side,
+          start: String(comment.startLine),
+          line: String(comment.line),
+        });
   const body = visibleApprovalText(comment.body, true);
   return (
     <details className={disclosure.cmpResultMore} open={initiallyOpen}>
@@ -235,7 +240,7 @@ function InlineReviewComments({ comments }: { readonly comments: Review["comment
       <p>{t("githubReview.fileComments", { count: String(comments.length) })}</p>
       {comments.map((comment, index) => (
         <InlineReviewComment
-          key={`${comment.path}:${comment.side}:${String(comment.line)}:${String(index)}`}
+          key={`${comment.path}:${comment.side}:${String(comment.startLine ?? comment.line)}:${String(comment.line)}:${String(index)}`}
           comment={comment}
           initiallyOpen={index < 3}
         />

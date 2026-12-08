@@ -27,6 +27,7 @@ import {
   validateGitHubReviewReplyPublication,
   type GitHubEverydayWriteInput,
   type GitHubReviewDraft,
+  type StagedGitHubReview,
   type GitHubReviewSubmitFailure,
   type GitHubReviewSubmitResult,
   type GitHubReviewSubmitPorts,
@@ -631,10 +632,16 @@ function reviewToolSession(
     stageRefused: (reason, count): void => {
       if (log !== undefined) recordGitHubReviewStageRefusal(log, correlationId, reason, count);
     },
-    stage: (review, body): GitHubReviewDraft | undefined => {
+    stage: (review, body): StagedGitHubReview | undefined => {
       const result = drafts.stage(review);
       if (log !== undefined)
-        recordGitHubReviewStage(log, correlationId, result !== undefined, body);
+        recordGitHubReviewStage(
+          log,
+          correlationId,
+          result !== undefined,
+          body,
+          result?.replacedDraftId === undefined ? 0 : 1,
+        );
       return result;
     },
     submit: (id, digest, _event, argumentsDigest): Promise<GitHubReviewSubmitResult> => {

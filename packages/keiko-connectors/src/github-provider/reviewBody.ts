@@ -414,8 +414,14 @@ export function gitHubReviewContentDigest(
   comments: readonly GitHubReviewInlineComment[],
 ): string {
   const normalized = comments
-    .map(({ path, side, line, body }) =>
-      canonicalise({ path, side, line, body: normalizeGitHubReviewText(body) }),
+    .map(({ path, side, line, body, startLine, startSide }) =>
+      canonicalise({
+        path,
+        side,
+        line,
+        body: normalizeGitHubReviewText(body),
+        ...(startLine === undefined ? {} : { startLine, startSide }),
+      }),
     )
     .sort(compareGitHubText);
   return sha256Hex(canonicalise({ body: normalizeGitHubReviewText(body), comments: normalized }));

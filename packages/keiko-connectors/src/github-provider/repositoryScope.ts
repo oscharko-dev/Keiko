@@ -96,6 +96,24 @@ export function parseGitHubPullLink(
   return parsePullPath(link.pathname.slice(prefix.length));
 }
 
+/**
+ * A GitHub-shaped pull request link (`/{owner}/{repo}/pull/{n}`) on another origin than the bound
+ * GitHub. Only hosts are returned: the person is told which GitHub the Pod is bound to, and no
+ * number of the link is ever resolved against the Pod's repositories.
+ */
+export function foreignGitHubPullLink(
+  value: string,
+  endpoints: GitHubConnectionEndpoints,
+): { readonly linkHost: string; readonly podHost: string } | undefined {
+  if (value.length > 2048 || !URL.canParse(value) || /\s|\\|@/u.test(value)) return undefined;
+  const link = new URL(value);
+  const root = new URL(endpoints.webUrl);
+  if (link.origin === root.origin || link.protocol !== "https:") return undefined;
+  return parsePullPath(link.pathname) === undefined
+    ? undefined
+    : { linkHost: link.host, podHost: root.host };
+}
+
 function parsePullPath(path: string): GitHubPullReference | undefined {
   const [, owner = "", repo = "", segment, id = "", tab, extra] = path.split("/");
   if (extra !== undefined || (tab !== undefined && !PULL_TABS.has(tab))) return undefined;

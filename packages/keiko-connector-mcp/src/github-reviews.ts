@@ -67,7 +67,11 @@ function confirmationText(review: GitHubReviewConfirmation): string {
     review.body,
   ];
   for (const comment of review.comments)
-    body.push("", `${comment.path} · ${comment.side} line ${String(comment.line)}`, comment.body);
+    body.push(
+      "",
+      `${comment.path} · ${comment.side} ${comment.startLine === undefined ? "line" : `lines ${String(comment.startLine)} to`} ${String(comment.line)}`,
+      comment.body,
+    );
   return body.join("\n");
 }
 

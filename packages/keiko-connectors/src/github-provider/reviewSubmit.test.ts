@@ -665,6 +665,7 @@ function inlineReadback(
     readonly side: Side;
     readonly original_line: number;
     readonly original_start_line?: number;
+    readonly start_side?: Side;
   },
 ): {
   readonly anchored: GitHubReviewDraft;
@@ -729,6 +730,52 @@ it.each(["RIGHT", "LEFT"] as const)(
     expect(write).toHaveBeenCalledTimes(1);
   },
 );
+
+it("sends a multi-line comment to GitHub and verifies its start and end on readback", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 1,
+    start_side: "RIGHT",
+  });
+  const comments = [
+    {
+      path: "README.md",
+      side: "RIGHT",
+      line: 2,
+      body: "Please clarify.",
+      startLine: 1,
+      startSide: "RIGHT",
+    },
+  ] as const;
+  const ranged = { ...anchored, comments, digest: gitHubReviewContentDigest(draft.body, comments) };
+  await expect(
+    publishGitHubReview({ ...ports, read, write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+  const sent = write.mock.calls[0]?.[0];
+  expect(sent?.kind).toBe("create-review");
+  expect(sent?.kind === "create-review" ? sent.comments : undefined).toEqual(comments);
+});
+
+it("does not verify a ranged draft against a native single-line comment", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+  });
+  const comments = [
+    {
+      path: "README.md",
+      side: "RIGHT",
+      line: 2,
+      body: "Please clarify.",
+      startLine: 1,
+      startSide: "RIGHT",
+    },
+  ] as const;
+  const ranged = { ...anchored, comments, digest: gitHubReviewContentDigest(draft.body, comments) };
+  const result = await publishGitHubReview({ ...ports, read, write }, ranged, "APPROVE");
+  expect(result).toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+});
 
 interface InlineReadbackCase {
   readonly count: number;

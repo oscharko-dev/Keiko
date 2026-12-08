@@ -2735,6 +2735,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The text contains {count} hidden characters. They are marked below as ‹U+…›.",
   "githubReview.digest": "Content digest",
   "githubReview.inline": "Comment on line {line} in {path} ({side})",
+  "githubReview.inlineRange": "Comment on lines {start} to {line} in {path} ({side})",
+  "githubReview.replacesEarlierDraft":
+    "This draft replaces your earlier draft for this pull request. The earlier one can no longer be published.",
+  "githubReview.inlineFileWithoutDiff":
+    "GitHub shows no changes for one of the commented files (it is binary or too large), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
   "githubReview.left": "previous version",
   "githubReview.right": "new version",
   "githubReview.findings": "Template checklist",
@@ -3012,6 +3017,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.showFullText": "Show full text",
   "githubResults.patchOmitted": "GitHub did not supply the patch for this file.",
   "githubResults.fileOmitted": "GitHub did not supply readable text for this file.",
+  "githubResults.otherGitHub":
+    "This pull request link belongs to a different GitHub than the one this Pod is bound to ({host}). Keiko did not read it. Open it in a Pod bound to that GitHub.",
   "githubResults.outsideScope": "This repository is outside the GitHub Pod's scope.",
   "githubResults.scopeMissing": "Connect a current GitHub Pod and try again.",
   "githubResults.patchTrimmed":

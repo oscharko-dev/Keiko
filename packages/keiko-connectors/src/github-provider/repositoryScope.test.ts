@@ -4,6 +4,7 @@ import { githubConnectionEndpoints } from "../github-connection-url.js";
 import {
   createGitHubRepositoryScope,
   githubRepositorySlug,
+  foreignGitHubPullLink,
   parseGitHubPullLink,
   resolveGitHubRepository,
 } from "./repositoryScope.js";
@@ -129,4 +130,60 @@ it.each([
   const fact = projectGitHubAuthoredText(`visible${hidden} text`, "OWNER", 100);
   expect(fact.text).toBe("visible text");
   expect(fact.hiddenContentCount).toBe(Array.from(hidden).length);
+});
+
+describe("a pull request link that belongs to another GitHub", () => {
+  const bound = (url: string): NonNullable<ReturnType<typeof githubConnectionEndpoints>> => {
+    const endpoints = githubConnectionEndpoints(url);
+    if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
+    return endpoints;
+  };
+
+  it.each([
+    [
+      "https://github.com",
+      "https://octo.ghe.com/Fixture/Alpha/pull/42",
+      "octo.ghe.com",
+      "github.com",
+    ],
+    [
+      "https://octo.ghe.com",
+      "https://github.com/Fixture/Alpha/pull/42/files",
+      "github.com",
+      "octo.ghe.com",
+    ],
+    [
+      "https://forge.example.test:8443/github",
+      "https://github.com/Fixture/Alpha/pull/7",
+      "github.com",
+      "forge.example.test:8443",
+    ],
+    [
+      "https://github.com",
+      "https://forge.example.test:8443/Fixture/Alpha/pull/7#discussion",
+      "forge.example.test:8443",
+      "github.com",
+    ],
+  ])("names only the hosts: Pod %s, link %s", (podUrl, link, linkHost, podHost) => {
+    const endpoints = bound(podUrl);
+    expect(foreignGitHubPullLink(link, endpoints)).toEqual({ linkHost, podHost });
+    // The same number is never resolved against the Pod's own repositories.
+    expect(parseGitHubPullLink(link, endpoints)).toBeUndefined();
+  });
+
+  it.each([
+    "https://github.com/Fixture/Alpha/pull/42",
+    "https://github.com/Fixture/Alpha/issues/42",
+    "https://other.example.test/Fixture/Alpha/pulls/42",
+    "https://other.example.test/Fixture/Alpha/pull/042",
+    "https://other.example.test/Fixture/Alpha/pull/42/other",
+    "https://other.example.test/-/merge_requests/42",
+    "http://other.example.test/Fixture/Alpha/pull/42",
+    "https://user@other.example.test/Fixture/Alpha/pull/42",
+    "https://other.example.test/Fixture/Alpha/pull/42 trailing",
+    "not a link",
+    `https://other.example.test/Fixture/Alpha/pull/${"4".repeat(2100)}`,
+  ])("does not treat %s as a foreign pull request link", (link) => {
+    expect(foreignGitHubPullLink(link, bound("https://github.com"))).toBeUndefined();
+  });
 });

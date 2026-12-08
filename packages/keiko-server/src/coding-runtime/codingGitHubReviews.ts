@@ -27,6 +27,7 @@ import {
   type GitHubReadBinding,
   type GitHubReviewSubmitPorts,
   type GitHubReviewDraft,
+  type StagedGitHubReview,
   type GitHubReviewSubmitResult,
   type GitHubReviewSubmitFailure,
   type GitHubReviewToolSession,
@@ -327,9 +328,15 @@ function reviewTools(
     stageRefused: (reason, count): void => {
       recordGitHubReviewStageRefusal(log, runId, reason, count);
     },
-    stage: (review, preview): GitHubReviewDraft | undefined => {
+    stage: (review, preview): StagedGitHubReview | undefined => {
       const draft = drafts.stage(review);
-      recordGitHubReviewStage(log, runId, draft !== undefined, preview);
+      recordGitHubReviewStage(
+        log,
+        runId,
+        draft !== undefined,
+        preview,
+        draft?.replacedDraftId === undefined ? 0 : 1,
+      );
       return draft;
     },
     submit: async (id, digest, event = "COMMENT"): Promise<GitHubReviewSubmitResult> => {

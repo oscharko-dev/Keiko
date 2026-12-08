@@ -372,6 +372,14 @@ function RateLimitTime({ view }: { readonly view: GitHubResultView }): ReactNode
   return <p>{t("githubResults.rateLimitRetry", { seconds: view.rateLimitRetrySeconds })}</p>;
 }
 
+function RefusalHint({ view }: { readonly view: GitHubResultView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (view.otherGitHubHost !== undefined)
+    return <p>{t("githubResults.otherGitHub", { host: view.otherGitHubHost })}</p>;
+  if (view.refusalHint === undefined || view.searchRetrySeconds !== undefined) return null;
+  return <p>{t(view.refusalHint)}</p>;
+}
+
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
@@ -382,9 +390,7 @@ function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode
       {view.searchRetrySeconds === undefined ? null : (
         <p>{t("githubResults.searchWait", { seconds: view.searchRetrySeconds })}</p>
       )}
-      {view.refusalHint === undefined || view.searchRetrySeconds !== undefined ? null : (
-        <p>{t(view.refusalHint)}</p>
-      )}
+      <RefusalHint view={view} />
       <RateLimitTime view={view} />
       {view.blockers === undefined ? null : (
         <ul>

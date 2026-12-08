@@ -97,6 +97,7 @@ export {
   githubRepositorySlug,
   parseGitHubRepositoryIdentity,
   parseGitHubPullLink,
+  foreignGitHubPullLink,
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./github-provider/repositoryScope.js";
@@ -138,7 +139,10 @@ export {
   type GitHubBranchDeletionPin,
 } from "./github-provider/branchDeletion.js";
 
-export { createGitHubReviewDrafts } from "./github-provider/reviewDraftStore.js";
+export {
+  createGitHubReviewDrafts,
+  type StagedGitHubReview,
+} from "./github-provider/reviewDraftStore.js";
 export {
   gitHubNativeReviewDigest,
   gitHubMutationApprovalDigest,

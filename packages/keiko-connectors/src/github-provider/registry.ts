@@ -109,7 +109,7 @@ const REVIEW_THREAD_ANCHORS_QUERY = `query KeikoPullRequestReviewThreadAnchors(
         reviewThreads(last: $last, before: $cursor) {
           pageInfo { startCursor hasPreviousPage }
           nodes {
-            path diffSide originalLine originalStartLine
+            path diffSide startDiffSide originalLine originalStartLine
             comments(first: 1) { nodes { databaseId } }
           }
         }
@@ -398,6 +398,8 @@ export const GITHUB_READ_RESULT = {
       additionalProperties: false,
     },
     ...GITHUB_READ_REFUSAL_SCHEMA,
+    /** Host of the GitHub the Pod is bound to, when a linked pull request belongs to another one. */
+    podHost: { type: "string", maxLength: 255 },
     repository: { type: "string", maxLength: 164 },
     items: { type: "array", maxItems: 60, items: ITEM },
     nextPage: CHANGED_FILES_PAGE,
