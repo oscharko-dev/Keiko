@@ -27,10 +27,10 @@ import {
 } from "./reviewAuditWindow.js";
 import {
   GITHUB_AUDIT_LIST_PAGE_SIZE,
-  cursorPosition,
+  continuationCursor,
+  isWindowCursor,
   readWindowChunk,
   startOfWindow,
-  windowCursor,
   windowFingerprint,
   type createWindowMemo,
   type WindowReads,
@@ -57,19 +57,23 @@ export interface Audited {
   readonly binding: GitHubReadBinding;
   readonly read: GitHubReviewRead;
   readonly templates: readonly GitHubAuditTemplate[];
+  /** Milliseconds since the epoch; where a question's first call started. */
+  readonly now: () => number;
 }
 
-/** One page of GitHub's list, the most recently active first; a merged question lists closed ones. */
+/**
+ * One page of GitHub's list, the most recently active first. Every window lists all states, so a
+ * pull request that is reopened or closed during a walk never leaves the list and shifts its rows.
+ */
 async function listWindowPage(
   read: GitHubReviewRead,
   repository: GitHubRepository,
   page: number,
-  window: GitHubAuditWindow,
 ): Promise<Rows | Refused> {
   const request = operationRequest(
     "github.pull-requests",
     repository,
-    { state: window.mergedOnly ? "closed" : "all", page },
+    { state: "all", page },
     GITHUB_AUDIT_LIST_PAGE_SIZE,
   );
   if (request?.kind === "rest") {
@@ -153,10 +157,12 @@ function windowStart(
   args: CatalogJsonObject,
   fingerprint: string,
   memo: WindowMemo,
+  now: () => number,
 ): ReturnType<typeof startOfWindow> | undefined {
-  if (args.cursor === undefined) return startOfWindow();
-  if (cursorPosition(args.cursor, fingerprint) === undefined) return undefined;
-  return typeof args.cursor === "string" ? memo.find(args.cursor) : undefined;
+  if (args.cursor === undefined) return startOfWindow(now(), fingerprint);
+  if (!isWindowCursor(args.cursor)) return undefined;
+  const progress = memo.find(args.cursor);
+  return progress?.question === fingerprint ? progress : undefined;
 }
 
 interface Collected {
@@ -165,6 +171,7 @@ interface Collected {
   readonly from: ReturnType<typeof startOfWindow>;
   readonly entries: readonly GitHubWindowEntry[];
   readonly scanned: number;
+  readonly evaluated: readonly number[];
   readonly next: ReturnType<typeof startOfWindow>["position"] | undefined;
   readonly audit: GitHubReviewAudit;
 }
@@ -184,7 +191,7 @@ async function collect(
     repositoryId: repository.id,
   };
   const fingerprint = windowFingerprint(scope, window);
-  const from = windowStart(args, fingerprint, memo);
+  const from = windowStart(args, fingerprint, memo, setup.now);
   if (from === undefined) return { refused: "invalid-arguments" };
   let spent = 0;
   const read: GitHubReviewRead = (query) => {
@@ -192,7 +199,7 @@ async function collect(
     return setup.read(query);
   };
   const reads: WindowReads = {
-    listPage: (page) => listWindowPage(read, repository, page, window),
+    listPage: (page) => listWindowPage(read, repository, page),
     readPull: (number) => readPull(read, repository, number),
     spent: () => spent,
   };
@@ -219,12 +226,14 @@ export async function auditWindow(
   const tally = addToTally(from.tally, {
     entries,
     scanned: collected.scanned,
+    evaluated: collected.evaluated,
     audit,
     reviewer: window.reviewer,
   });
   const complete = next === undefined;
-  const cursor = next === undefined ? undefined : windowCursor(fingerprint, next);
-  if (cursor !== undefined && next !== undefined) memo.keep(cursor, { position: next, tally });
+  const cursor = next === undefined ? undefined : continuationCursor(fingerprint, next);
+  if (cursor !== undefined && next !== undefined)
+    memo.keep(cursor, { position: next, tally, startedAt: from.startedAt, question: fingerprint });
   const data = resultData(audit, {
     repository: `${repository.owner}/${repository.name}`,
     page: 1,
