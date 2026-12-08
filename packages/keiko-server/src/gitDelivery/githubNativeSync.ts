@@ -24,6 +24,7 @@ import {
   isHostedGitHubHostname,
   type WorkspaceRemoteHost,
 } from "../github/workspaceRemote.js";
+import { gitConnectorTransport } from "../gitCloneCredential.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
 import {
   GITHUB_FETCH_NEGOTIATION_OUTCOMES,
@@ -32,14 +33,15 @@ import {
 import { processServerLogSink } from "../process-log-sink.js";
 import type { PinnedSyncDestination } from "./syncDestinationPin.js";
 
-export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] & {
-  readonly githubConnections?:
-    | Pick<
-        NonNullable<UiHandlerDeps["githubConnections"]>,
-        "prepareFetchCredential" | "nativeFetchScratch"
-      >
-    | undefined;
-};
+export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] &
+  Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env">> & {
+    readonly githubConnections?:
+      | Pick<
+          NonNullable<UiHandlerDeps["githubConnections"]>,
+          "prepareFetchCredential" | "nativeFetchScratch"
+        >
+      | undefined;
+  };
 
 export type GitHubSyncTransportResult = GitProcessResult | "github-connection-required";
 
@@ -265,6 +267,7 @@ async function scopedFetch(
       remoteUrl: connectedFetchUrl(binding),
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
+      transport: gitConnectorTransport(deps),
       fetchIsCurrent: current,
       reviewed: invocation.reviewed,
       explicitRefspec: invocation.reviewed?.explicitRefspec,

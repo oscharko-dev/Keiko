@@ -1,12 +1,30 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rootCertificates } from "node:tls";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UiHandlerDeps } from "./deps.js";
+
+const keikoGit = vi.hoisted(() => ({ cloneRunner: vi.fn() }));
+vi.mock("@oscharko-dev/keiko-git", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@oscharko-dev/keiko-git")>();
+  return {
+    ...actual,
+    createGitConnectorCloneRunner: (
+      ...args: Parameters<typeof actual.createGitConnectorCloneRunner>
+    ): ReturnType<typeof actual.createGitConnectorCloneRunner> => {
+      keikoGit.cloneRunner(...args);
+      return actual.createGitConnectorCloneRunner(...args);
+    },
+  };
+});
 
 const inspection = vi.hoisted(() => ({ inspect: vi.fn() }));
 vi.mock("./github/workspaceBinding.js", () => ({
   inspectGitHubWorkspaceRemote: inspection.inspect,
 }));
 
-const { planCloneCredential } = await import("./gitCloneCredential.js");
+const { gitConnectorTransport, planCloneCredential } = await import("./gitCloneCredential.js");
 
 const SCOPE = { signal: new AbortController().signal, correlationId: "corr-clone-cred-1" };
 
@@ -92,6 +110,118 @@ describe("clone credential plan", () => {
     });
     expect(planCloneCredential(depsWith({}), "https://github.com/acme/app.git", SCOPE)).toEqual({
       kind: "unavailable",
+    });
+  });
+});
+
+const EXTRA_CERTIFICATE = `-----BEGIN CERTIFICATE-----
+MIIDJTCCAg2gAwIBAgIUQnB9dVzMdmk9GN7vzKBh+XoKWmAwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDYxMDA3MDcyOFoXDTM2MDYw
+NzA3MDcyOFowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAwE91GF/iBaYWjkRqbE/gTtSl0juf264CjXM/gdN8UnQ3
+Rg3VtoEuT7CBGlmlH1ehTdqVtKsRt6aZupq9/CjLi3DOuVVrxNMAAUbRIhHibV8J
+9sIwWB4fgbs4v4LTwPUtba1poa/Wp4zUE+6uaBl8rCAQoCVyEEzF/oYRGaUEphCR
++oA3zKbcfkoG8Lzvmp8dZX1qEEe1hhFSI3g1+xFiTEQrQbN3mAwTWM2oimSEfR8e
+iyAr5FM0CsjF63YLC0YJUhc/LIdS0jNdMXGTSCdpuczOaXiALGVDAGbSPKMzR4JM
+MRb+IglEpZ7D1lmf4Ar51xPu3+JBEhrqnDVhs/n0DQIDAQABo28wbTAdBgNVHQ4E
+FgQUDt8KAqo9QmIwDk0IQLIGvlKb6VQwHwYDVR0jBBgwFoAUDt8KAqo9QmIwDk0I
+QLIGvlKb6VQwDwYDVR0TAQH/BAUwAwEB/zAaBgNVHREEEzARgglsb2NhbGhvc3SH
+BH8AAAEwDQYJKoZIhvcNAQELBQADggEBAG1fWollkC0ODYylqMgMShV+Qsbj9U17
+p42V/zYN+L2VNCo7PKtrMGDct5kaNsWI12RNr8smRR3VqIu/m86JIRMhxEcF4f3W
+C7p7AxSxggt5CZSbmX+5HvHiHx2Pzb9ScjTSHTGA+usfKeYbDRPNRusj2LF/Y9bc
+u1410r8a2yaMCxpWtWSvJ5jglXQa+A2E3XfFIkwTSGWdaeHXsfQ1Z6X33IKX0DX4
+zd4z7t+If2ThZ1V2mP4iHOUXyxhrjO8jck5v4ibwDkhpZqHZxXJnOlqR+p4Y/x0J
+7HO5cknmZC8MPbbwJajgLRm6+jUqvTjvOP9ZUhmet11ff/YHNctzZkE=
+-----END CERTIFICATE-----`;
+
+describe("governed transport for the connected clone", () => {
+  const folders: string[] = [];
+  afterEach(() => {
+    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  });
+
+  function scratch(): string {
+    const folder = mkdtempSync(join(tmpdir(), "keiko-git-transport-"));
+    folders.push(folder);
+    return folder;
+  }
+
+  function egressDeps(egress: object | undefined, stateDir: string): UiHandlerDeps {
+    return {
+      egress,
+      env: { KEIKO_STATE_DIR: stateDir },
+    } as unknown as UiHandlerDeps;
+  }
+
+  it("returns nothing without a governed proxy or CA", () => {
+    expect(gitConnectorTransport(egressDeps(undefined, scratch()))).toBeUndefined();
+    expect(gitConnectorTransport(egressDeps({}, scratch()))).toBeUndefined();
+  });
+
+  it("passes the governed proxy and bypass list through", () => {
+    const transport = gitConnectorTransport(
+      egressDeps(
+        { httpsProxy: "http://proxy.corp.test:3128", noProxy: ["internal.test"] },
+        scratch(),
+      ),
+    );
+    expect(transport).toEqual({
+      httpsProxy: "http://proxy.corp.test:3128",
+      noProxy: ["internal.test"],
+    });
+  });
+
+  it("hands Git ONE combined file of Node's roots plus the extra CA, private and reused", () => {
+    const state = scratch();
+    const bundle = join(scratch(), "corp.pem");
+    writeFileSync(bundle, EXTRA_CERTIFICATE, "utf8");
+    const deps = egressDeps({ caBundlePath: bundle }, state);
+    const first = gitConnectorTransport(deps);
+    const second = gitConnectorTransport(deps);
+    const written = first?.caBundlePath;
+    if (written === undefined) throw new Error("no CA file was written");
+    expect(written).not.toBe(bundle);
+    expect(written.startsWith(state)).toBe(true);
+    expect(second?.caBundlePath).toBe(written);
+    const content = readFileSync(written, "utf8");
+    expect(content).toContain(EXTRA_CERTIFICATE.trim());
+    expect(content).toContain((rootCertificates[0] ?? "missing").trim());
+    expect(readdirSync(join(state, "git-trust"))).toEqual([written.split(/[\\/]/u).pop()]);
+    if (process.platform !== "win32") expect(statSync(written).mode & 0o777).toBe(0o600);
+  });
+
+  it("fails closed with an unusable path when the combined file cannot be written", () => {
+    const state = scratch();
+    writeFileSync(join(state, "git-trust"), "occupied", "utf8");
+    const transport = gitConnectorTransport(
+      egressDeps({ caBundlePath: join(state, "x.pem") }, state),
+    );
+    expect(transport).toEqual({ caBundlePath: "" });
+  });
+
+  it("gives the Pod clone runner the governed transport", () => {
+    inspection.inspect.mockReturnValue({
+      kind: "bound",
+      binding: {
+        repository: { owner: "acme", name: "app" },
+        endpoints: { webUrl: "https://github.com" },
+        current: () => true,
+      },
+    });
+    keikoGit.cloneRunner.mockClear();
+    const deps = {
+      egress: { httpsProxy: "http://proxy.corp.test:3128" },
+      env: { KEIKO_STATE_DIR: scratch() },
+      githubConnections: {
+        prepareFetchCredential: () => ({ configArgs: [], wrapSpawn: vi.fn() }),
+      },
+    } as unknown as UiHandlerDeps;
+    const plan = planCloneCredential(deps, "https://github.com/acme/app.git", SCOPE);
+    if (plan.kind !== "connection") throw new Error("expected a connection plan");
+    plan.runner((runner) => runner);
+    expect(keikoGit.cloneRunner).toHaveBeenCalledOnce();
+    expect(keikoGit.cloneRunner.mock.calls[0]?.[2]).toEqual({
+      httpsProxy: "http://proxy.corp.test:3128",
     });
   });
 });

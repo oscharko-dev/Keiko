@@ -152,6 +152,48 @@ describe("connector checkout", () => {
     expect(existsSync(join(dest, "readme.md"))).toBe(true);
   });
 
+  function transferredFiles(files: Readonly<Record<string, string>>, head?: string): string {
+    const source = join(root, "source-files");
+    mkdirSync(source);
+    git(source, "init", "-q", "-b", "main");
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(source, name), content);
+    git(source, "add", ".");
+    git(source, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "i");
+    if (head !== undefined) git(source, "symbolic-ref", "HEAD", head);
+    const dest = join(root, "dest-files");
+    git(root, "clone", "-q", "--no-checkout", source, dest);
+    return dest;
+  }
+
+  it("reports no skipped driver for a repository that uses none, however many are configured", async () => {
+    writePersonConfiguration('[filter "lfs"]\n\tsmudge = exit 1\n\trequired = true');
+    const dest = transferredFiles({ "a.bin": "x\n", "readme.md": "hello\n" });
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(dest));
+    expect(result.exitCode).toBe(0);
+    expect(result.skippedFilterDrivers).toBe(0);
+  });
+
+  it("reports a skipped driver when a checked-out path names it", async () => {
+    writePersonConfiguration('[filter "lfs"]\n\tsmudge = exit 1\n\trequired = true');
+    const dest = transferredFiles({ ".gitattributes": "*.bin filter=lfs\n", "a.bin": "x\n" });
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(dest));
+    expect(result.exitCode).toBe(0);
+    expect(result.skippedFilterDrivers).toBe(1);
+  });
+
+  it("succeeds without a checkout when the remote HEAD names a branch it does not have", async () => {
+    const dest = transferredFiles({ "readme.md": "hello\n" }, "refs/heads/gone");
+    // Positive control: plain Git's own checkout of such a clone is the failure being repaired.
+    expect(() => git(dest, "checkout", "--progress", "-f")).toThrow();
+    const result = await createGitConnectorCheckoutRunner()(
+      ["checkout", "--progress", "-f"],
+      options(dest),
+    );
+    expect(result).toMatchObject({ exitCode: 0, skippedFilterDrivers: 0 });
+    expect(result.stderr).toContain("nonexistent ref");
+    expect(existsSync(join(dest, "readme.md"))).toBe(false);
+  });
+
   it("runs no post-checkout hook, neither the repository's nor one a person's hooksPath names", async () => {
     const marker = join(root, "hook-ran");
     const hooks = join(root, "person-hooks");

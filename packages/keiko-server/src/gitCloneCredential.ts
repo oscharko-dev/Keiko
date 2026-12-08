@@ -1,14 +1,21 @@
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, renameSync, statSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
+import { gatewayTrustedCaCertificates } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   classifyWorkspaceRemoteHost,
   createGitConnectorCheckoutRunner,
   createGitConnectorCloneRunner,
   isHostedGitHubHostname,
+  type GitConnectorTransport,
   type GitProcessOptions,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import type { UiHandlerDeps } from "./deps.js";
 import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
+import { currentGatewayEgressConfig } from "./redaction-secrets.js";
 
 /**
  * How one clone authenticates. A repository inside a verified GitHub Pod is cloned with that
@@ -83,6 +90,76 @@ function machinePlan(
   };
 }
 
+const GIT_TRUST_DIRECTORY = "git-trust";
+
+/**
+ * Git's `http.sslCAInfo` REPLACES Git's own roots, while Keiko's gateway ADDS its bundle to Node's.
+ * So the file handed to Git holds the same combined list the gateway trusts, named by the SHA-256
+ * of its content (concurrent clones write the same bytes to the same name), written atomically
+ * with owner-only access and reused when present. Returns undefined when it cannot be written.
+ */
+function writeCombinedCaFile(stateDir: string, caBundlePath: string): string | undefined {
+  try {
+    const pem = gatewayTrustedCaCertificates(caBundlePath).join("\n");
+    const digest = createHash("sha256").update(pem).digest("hex");
+    const directory = join(stateDir, GIT_TRUST_DIRECTORY);
+    const target = join(directory, `ca-${digest}.pem`);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    try {
+      if (statSync(target).isFile()) return target;
+    } catch {
+      // Not written yet: fall through and write it.
+    }
+    const temporary = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+      writeFileSync(temporary, `${pem}\n`, { mode: 0o600, flag: "wx" });
+      renameSync(temporary, target);
+    } catch (error) {
+      rmSync(temporary, { force: true });
+      throw error;
+    }
+    return target;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The governed proxy and CA for a connected transfer (ADR-0038, ADR-0128), read from the same
+ * egress configuration Keiko's GitHub API calls use. Returns undefined when none is configured. A
+ * CA bundle that cannot be turned into a Git-readable file yields an empty (unusable) path, which
+ * the Git runner refuses closed: the transfer never runs bare past a configured trust root.
+ */
+export function gitConnectorTransport(
+  deps: Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env">>,
+): GitConnectorTransport | undefined {
+  const { env } = deps;
+  // Every production caller knows its environment; a narrow test seam that does not has none.
+  if (env === undefined) return undefined;
+  const egress = currentGatewayEgressConfig({
+    config: deps.config,
+    gatewayConfig: deps.gatewayConfig,
+    egress: deps.egress,
+    env,
+  });
+  return egress === undefined ? undefined : transportOf(egress, resolveRuntimeStateDir(env));
+}
+
+function transportOf(
+  egress: NonNullable<ReturnType<typeof currentGatewayEgressConfig>>,
+  stateDir: string,
+): GitConnectorTransport | undefined {
+  const { httpsProxy, noProxy, caBundlePath } = egress;
+  const ca =
+    caBundlePath === undefined ? undefined : (writeCombinedCaFile(stateDir, caBundlePath) ?? "");
+  if (httpsProxy === undefined && ca === undefined) return undefined;
+  return {
+    ...(httpsProxy === undefined ? {} : { httpsProxy }),
+    ...(noProxy === undefined || noProxy.length === 0 ? {} : { noProxy }),
+    ...(ca === undefined ? {} : { caBundlePath: ca }),
+  };
+}
+
 export function planCloneCredential(
   deps: UiHandlerDeps,
   repositoryUrl: string,
@@ -101,25 +178,30 @@ export function planCloneCredential(
   if (credential === undefined) return { kind: "unavailable" };
   const { owner, name } = binding.repository;
   const spawn = credential.wrapSpawn(nodeSpawnFn);
+  const transport = gitConnectorTransport(deps);
   return {
     kind: "connection",
     repositoryUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
     checkoutRunner: (observe) => observe(createGitConnectorCheckoutRunner()),
     runner: (observe) =>
       observe(
-        createGitConnectorCloneRunner(credential.configArgs, (command, args, cwd, environment) => {
-          const env: Record<string, string> = {};
-          for (const [key, value] of Object.entries(environment)) {
-            if (value !== undefined) env[key] = value;
-          }
-          return spawn(command, args, {
-            cwd,
-            env,
-            shell: false,
-            windowsHide: true,
-            detached: false,
-          });
-        }),
+        createGitConnectorCloneRunner(
+          credential.configArgs,
+          (command, args, cwd, environment) => {
+            const env: Record<string, string> = {};
+            for (const [key, value] of Object.entries(environment)) {
+              if (value !== undefined) env[key] = value;
+            }
+            return spawn(command, args, {
+              cwd,
+              env,
+              shell: false,
+              windowsHide: true,
+              detached: false,
+            });
+          },
+          transport,
+        ),
       ),
   };
 }

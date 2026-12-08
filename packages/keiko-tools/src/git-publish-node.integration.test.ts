@@ -1075,4 +1075,34 @@ describe("governed remote publish (Node) — production push spawn contract (#46
       `${command.verifiedCommitSha}:refs/heads/feat/x`,
     ]);
   });
+
+  it("carries the connection's governed transport into the push, never over its private metadata", async () => {
+    const environment = accountEnvironment();
+    const recorder = recordPushes(localTransport());
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: environment,
+      spawn: recorder.spawn,
+      prepareConnectedPush: () =>
+        Promise.resolve({
+          kind: "connected",
+          remoteUrl: APPROVED_URL,
+          credential: {
+            configArgs: ["-c", "http.proxy=http://proxy.example:3128"],
+            pinnedEnv: { NO_PROXY: "intranet.example", GIT_DIR: "/elsewhere" },
+            wrapSpawn: (spawn: SpawnFn) => spawn,
+          },
+          current: () => true,
+          trackingRemoteIsCurrent: () => Promise.resolve(true),
+        }),
+    });
+    expect((await adapter.publish(pushCommand())).outcome).toBe("succeeded");
+    const [push] = recorder.pushes;
+    expectGovernedPush(push, environment);
+    const args = push?.args ?? [];
+    expect(args[args.indexOf("http.proxy=http://proxy.example:3128") - 1]).toBe("-c");
+    expect(push?.env.NO_PROXY).toBe("intranet.example");
+    expect(push?.env.GIT_DIR).toBeDefined();
+    expect(push?.env.GIT_DIR).not.toBe("/elsewhere");
+  });
 });

@@ -10,6 +10,7 @@ import {
   gitEnv,
   gitFileOnlySyncRunner,
   gitWorktreeWriteRunner,
+  type GitConnectorTransport,
   type GitProcessOptions,
   type GitProcessResult,
   type GitProcessRunner,
@@ -42,7 +43,7 @@ import {
   ignoredFileCheckUnavailable,
   integrateTracking,
   trackingRef,
-  UNTRACKED_OVERWRITE_PHRASE,
+  IGNORED_FILE_IN_THE_WAY,
 } from "./syncIntegration.js";
 import { BRANCH_UPSTREAM } from "./syncUnreviewedPull.js";
 
@@ -59,7 +60,7 @@ interface GitHubNativeFetchOptions {
    */
   readonly reviewed?:
     | (Pick<PinnedSyncDestination, "pullMerge" | "stop"> &
-        Partial<Pick<PinnedSyncDestination, "pullStrategy">>)
+        Partial<Pick<PinnedSyncDestination, "pullStrategy" | "joinWitness">>)
     | undefined;
   /**
    * A pull request checkout's one refspec (`refs/pull/<n>/head`): fetched through the connection and
@@ -67,6 +68,11 @@ interface GitHubNativeFetchOptions {
    */
   readonly explicitRefspec?: string | undefined;
   readonly removeScratch?: typeof rm | undefined;
+  /**
+   * The governed proxy and CA the transfer goes through (ADR-0038, ADR-0128), the same egress the
+   * GitHub API calls use; undefined when none is configured.
+   */
+  readonly transport?: GitConnectorTransport | undefined;
   readonly reportNegotiation?: ((outcome: GitHubFetchNegotiationOutcome) => void) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
@@ -83,18 +89,23 @@ const QUIET_PRIVATE_CONFIG = [
 
 function nativeFetchRunner({
   credential,
+  transport,
   activityLog,
   correlationId,
 }: GitHubNativeFetchOptions): GitProcessRunner {
   const spawn = credential.wrapSpawn(nodeSpawnFn);
   return observedGitRunner(
-    createGitConnectorFetchRunner(credential.configArgs, (command, args, cwd, environment) => {
-      const env: Record<string, string> = {};
-      for (const [name, value] of Object.entries(environment)) {
-        if (value !== undefined) env[name] = value;
-      }
-      return spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: false });
-    }),
+    createGitConnectorFetchRunner(
+      credential.configArgs,
+      (command, args, cwd, environment) => {
+        const env: Record<string, string> = {};
+        for (const [name, value] of Object.entries(environment)) {
+          if (value !== undefined) env[name] = value;
+        }
+        return spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: false });
+      },
+      transport,
+    ),
     activityLog ?? processServerLogSink(),
     correlationId,
   );
@@ -423,6 +434,7 @@ async function importPrivately(
     invocation,
     started,
     join: tracking,
+    read,
   });
 }
 
@@ -436,9 +448,11 @@ async function runImport(
     readonly started: number;
     /** The remote-tracking ref a pull joins into the checked-out branch once the import is done. */
     readonly join: string | undefined;
+    /** The local read runner of the checkout, for the reads the join's own runner may not make. */
+    readonly read: GitProcessRunner;
   },
 ): Promise<GitProcessResult> {
-  const { invocation, started, join: tracking } = run;
+  const { invocation, started, join: tracking, read } = run;
   const within = (): GitProcessOptions | undefined => {
     const timeoutMs = timeRemaining(invocation.timeoutMs, started);
     return timeoutMs === 0
@@ -451,7 +465,7 @@ async function runImport(
   if (tracking === undefined || imported.exitCode !== 0 || imported.truncated) return imported;
   const joinOptions = within();
   if (joinOptions === undefined) return stoppedFetch(options, "deadline");
-  return joinImported(options, tracking, joinOptions);
+  return joinImported(options, tracking, joinOptions, read);
 }
 
 /** The join of a pull into the checked-out branch, run with hooks off. */
@@ -459,6 +473,7 @@ async function joinImported(
   options: GitHubNativeFetchOptions,
   tracking: string,
   joinOptions: GitProcessOptions,
+  read: GitProcessRunner,
 ): Promise<GitProcessResult> {
   const log = options.activityLog ?? processServerLogSink();
   const worktree = observedGitRunner(gitWorktreeWriteRunner, log, options.correlationId);
@@ -467,8 +482,9 @@ async function joinImported(
     options.reviewed?.pullStrategy ?? "fast-forward",
     tracking,
     joinOptions,
+    { witness: options.reviewed?.joinWitness, read },
   );
-  if (joined.stderr.includes(UNTRACKED_OVERWRITE_PHRASE))
+  if (joined.stderr.includes(IGNORED_FILE_IN_THE_WAY))
     recordFetchFailure(options, "ignored-file-overwrite");
   if (ignoredFileCheckUnavailable(joined))
     recordFetchFailure(options, "ignored-file-check-unavailable");

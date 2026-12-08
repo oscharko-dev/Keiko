@@ -262,6 +262,33 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
     ]);
   });
 
+  it.each([
+    [
+      "the configured proxy when the egress names one",
+      {
+        env: {},
+        egress: { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
+      },
+      { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
+    ],
+    ["no proxy when the egress names none", { env: {}, egress: {} }, undefined],
+    ["no proxy to a seam that knows no environment", {}, undefined],
+  ] as const)("hands the connected fetch %s", async (_, egressSource, expected) => {
+    const deps = { ...connector(() => true), ...egressSource };
+    vi.mocked(createGitHubNativeFetch).mockImplementation(
+      () => (): Promise<GitProcessResult> => Promise.resolve(success()),
+    );
+    const result = await runSyncExecute("fetch", repository(), "origin", {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: deps,
+      correlationId: "synthetic-governed-proxy-fetch",
+      activityLog: captureActivityLog().sink,
+    });
+    expect(result.outcome).toBe("succeeded");
+    expect(createGitHubNativeFetch).toHaveBeenCalledOnce();
+    expect(vi.mocked(createGitHubNativeFetch).mock.calls[0]?.[0].transport).toEqual(expected);
+  });
+
   it("never starts an anonymous fetch after the admitted connection is revoked", async () => {
     const deps = connector(() => false);
     const result = await runSyncExecute("fetch", repository(), "origin", {

@@ -692,14 +692,92 @@ export function createGitProcessRunner(buildEnv: () => NodeJS.ProcessEnv): GitPr
   return createGitProcessRunnerWithFixedArgs(buildEnv, []);
 }
 
-/** Connector-owned spawn and fixed credential settings for an isolated HTTPS fetch. */
+/**
+ * Keiko's governed outbound transport for a connected transfer (ADR-0038, ADR-0128): the proxy and
+ * the CA bundle its own GitHub API calls use. The transfer runs with no global Git configuration,
+ * so these reach Git only as explicit `-c` values; the token never rides along with a setting the
+ * person's own configuration could redirect.
+ */
+export interface GitConnectorTransport {
+  /** `http(s)://host:port` of the governed HTTPS proxy; credentials must not be embedded. */
+  readonly httpsProxy?: string | undefined;
+  /** Hosts and ranges that bypass the proxy, as the governed egress configuration lists them. */
+  readonly noProxy?: readonly string[] | undefined;
+  /** Absolute path of the governed PEM bundle Git must trust in addition to its own roots. */
+  readonly caBundlePath?: string | undefined;
+}
+
+/** The `-c` values and environment one governed transport adds to a connected Git process. */
+export interface GitConnectorTransportSettings {
+  readonly configArgs: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+}
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function validProxyUrl(value: string): boolean {
+  if (hasControlCharacter(value)) return false;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.username === "" &&
+      url.password === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The settings a governed transport adds to a connected Git process (fetch, clone or push). Returns
+ * undefined when a value is unusable: the transfer then fails closed instead of running bare.
+ */
+export function gitConnectorTransportSettings(
+  transport: GitConnectorTransport | undefined,
+): GitConnectorTransportSettings | undefined {
+  const configArgs: string[] = [];
+  const env: Record<string, string> = {};
+  const { httpsProxy, noProxy, caBundlePath } = transport ?? {};
+  if (httpsProxy !== undefined) {
+    if (!validProxyUrl(httpsProxy)) return undefined;
+    configArgs.push("-c", `http.proxy=${httpsProxy}`);
+  }
+  if (caBundlePath !== undefined) {
+    if (caBundlePath.length === 0 || hasControlCharacter(caBundlePath)) return undefined;
+    configArgs.push("-c", `http.sslCAInfo=${caBundlePath}`);
+  }
+  if (noProxy !== undefined && noProxy.length > 0) {
+    const joined = noProxy.join(",");
+    if (hasControlCharacter(joined)) return undefined;
+    env.NO_PROXY = joined;
+    env.no_proxy = joined;
+  }
+  return { configArgs, env };
+}
+
+/**
+ * Connector-owned spawn and fixed credential settings for an isolated HTTPS fetch. `transport` is
+ * Keiko's governed proxy and CA (see `GitConnectorTransport`); the caller passes it from the
+ * server's egress configuration.
+ */
 export function createGitConnectorFetchRunner(
   credentialConfig: readonly string[],
   dispatch: GitProcessSpawn,
+  transport?: GitConnectorTransport,
 ): GitProcessRunner {
+  const resolved = gitConnectorTransportSettings(transport);
+  if (resolved === undefined)
+    return () => Promise.resolve(refusedOptionResult("transport", "config-override"));
   const run = createGitProcessRunnerWithFixedArgs(
-    () => ({ ...gitEnv(), GIT_ALLOW_PROTOCOL: "https" }),
-    credentialConfig,
+    () => ({ ...gitEnv(), ...resolved.env, GIT_ALLOW_PROTOCOL: "https" }),
+    [...resolved.configArgs, ...credentialConfig],
     dispatch,
   );
   return async (args, options) => {
@@ -715,16 +793,27 @@ export function createGitConnectorFetchRunner(
  * the connection's token, like the connected fetch). The environment and the global configuration
  * are the isolated ones (`gitEnv`), so a global `http.<url>.sslVerify=false` or `insteadOf` rewrite
  * can neither carry the token to an untrusted server nor redirect the clone, and redirects are never
- * followed. Nothing is checked out: the caller checks the files out afterwards with
- * `createGitConnectorCheckoutRunner`, under the person's own configuration and with no credential.
+ * followed. Keiko's governed proxy and CA arrive only through `transport`. Nothing is checked out:
+ * the caller checks the files out afterwards with `createGitConnectorCheckoutRunner`, under the
+ * person's own configuration and with no credential.
  */
 export function createGitConnectorCloneRunner(
   credentialConfig: readonly string[],
   dispatch: GitProcessSpawn,
+  transport?: GitConnectorTransport,
 ): GitProcessRunner {
+  const resolved = gitConnectorTransportSettings(transport);
+  if (resolved === undefined)
+    return () => Promise.resolve(refusedOptionResult("transport", "config-override"));
   const run = createGitProcessRunnerWithFixedArgs(
-    () => ({ ...gitEnv(), GIT_ALLOW_PROTOCOL: "https" }),
-    [...NETWORK_CONFIG_ARGS, "-c", "http.followRedirects=false", ...credentialConfig],
+    () => ({ ...gitEnv(), ...resolved.env, GIT_ALLOW_PROTOCOL: "https" }),
+    [
+      ...NETWORK_CONFIG_ARGS,
+      "-c",
+      "http.followRedirects=false",
+      ...resolved.configArgs,
+      ...credentialConfig,
+    ],
     dispatch,
   );
   return async (args, options) => {
@@ -763,22 +852,123 @@ export function createGitConnectorCheckoutRunner(): GitProcessRunner {
     if (command !== "checkout")
       return refusedOptionResult(command ?? "checkout", "config-override");
     if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
-    const listing = await runWith([])(configNamesArgs(args), {
+    const queryOptions: GitProcessOptions = {
       ...options,
       maxBytes: CHECKOUT_LISTING_MAX_BYTES,
       onOutput: undefined,
       stallTimeoutMs: undefined,
-    });
-    if (listing.timedOut === true || listing.aborted === true)
-      return { ...listing, stdout: "", stderr: "" };
-    if (listing.truncated || listing.exitCode !== 0)
-      return refusedOptionResult("filter", "config-override");
-    const names = filterDriverNames(listing.stdout);
-    if (!names.every((name) => FILTER_DRIVER_NAME_OVERRIDABLE.test(name)))
-      return refusedOptionResult("filter", "config-override");
+    };
+    const unborn = await unbornHeadResult(runWith([]), args, queryOptions);
+    if (unborn !== undefined) return unborn;
+    const names = await configuredFilterDrivers(runWith([]), args, queryOptions);
+    if ("exitCode" in names) return names;
     const result = await runWith(filterNeutralizingArgs(names))(args, options);
-    return { ...result, skippedFilterDrivers: names.length };
+    if (result.exitCode !== 0 || names.length === 0) return { ...result, skippedFilterDrivers: 0 };
+    const used = await usedFilterDrivers(runWith([]), args, queryOptions, names);
+    return { ...result, skippedFilterDrivers: used };
   };
+}
+
+// The configured filter drivers, or the refusal or stop that ends the checkout.
+async function configuredFilterDrivers(
+  run: GitProcessRunner,
+  args: readonly string[],
+  options: GitProcessOptions,
+): Promise<readonly string[] | GitProcessResult> {
+  const listing = await run(configNamesArgs(args), options);
+  if (listing.timedOut === true || listing.aborted === true)
+    return { ...listing, stdout: "", stderr: "" };
+  if (listing.truncated || listing.exitCode !== 0)
+    return refusedOptionResult("filter", "config-override");
+  const names = filterDriverNames(listing.stdout);
+  return names.every((name) => FILTER_DRIVER_NAME_OVERRIDABLE.test(name))
+    ? names
+    : refusedOptionResult("filter", "config-override");
+}
+
+// The remote's HEAD may name a branch it does not have (an emptied or renamed default). A plain
+// `git clone` then succeeds with a warning and leaves no checkout, and so does the connected one.
+async function unbornHeadResult(
+  run: GitProcessRunner,
+  args: readonly string[],
+  options: GitProcessOptions,
+): Promise<GitProcessResult | undefined> {
+  const probe = await run(
+    configQueryArgs(args, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]),
+    options,
+  );
+  if (probe.timedOut === true || probe.aborted === true)
+    return { ...probe, stdout: "", stderr: "" };
+  // `--verify --quiet` answers an unresolvable name with exit 1; any other failure is not "no branch".
+  if (probe.exitCode !== 1 || probe.truncated) return undefined;
+  return {
+    exitCode: 0,
+    signal: null,
+    stdout: "",
+    stderr: "warning: remote HEAD refers to nonexistent ref, unable to checkout",
+    truncated: false,
+    timedOut: false,
+    aborted: false,
+    skippedFilterDrivers: 0,
+  };
+}
+
+const ATTRIBUTE_PATH_CHUNK_BYTES = 16 * 1024;
+const ATTRIBUTE_MAX_PATHS = 200_000;
+
+function chunkPaths(paths: readonly string[]): readonly (readonly string[])[] {
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let size = 0;
+  for (const path of paths) {
+    if (size + path.length + 1 > ATTRIBUTE_PATH_CHUNK_BYTES && current.length > 0) {
+      chunks.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(path);
+    size += path.length + 1;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+// `git check-attr -z filter` prints `<path>\0filter\0<value>\0` per path.
+function attributeValues(output: string): readonly string[] {
+  const fields = output.split("\0");
+  const values: string[] = [];
+  for (let index = 2; index < fields.length; index += 3) values.push(fields[index] ?? "");
+  return values;
+}
+
+/**
+ * How many of the neutralised drivers a checked-out path actually names in its `filter` attribute.
+ * A repository that uses no filter reports 0 however many drivers the person configured (a global
+ * `git lfs install`). When the paths cannot be read in bounds the answer stays the configured count,
+ * so a possible pointer file is still announced.
+ */
+async function usedFilterDrivers(
+  run: GitProcessRunner,
+  args: readonly string[],
+  options: GitProcessOptions,
+  names: readonly string[],
+): Promise<number> {
+  const listing = await run(configQueryArgs(args, ["ls-files", "-z"]), options);
+  const paths = listing.stdout.split("\0").filter((path) => path.length > 0);
+  if (listing.exitCode !== 0 || listing.truncated || paths.length > ATTRIBUTE_MAX_PATHS)
+    return names.length;
+  const wanted = new Set(names);
+  const found = new Set<string>();
+  for (const chunk of chunkPaths(paths)) {
+    const result = await run(
+      configQueryArgs(args, ["check-attr", "-z", "filter", "--", ...chunk]),
+      options,
+    );
+    if (result.exitCode !== 0 || result.truncated) return names.length;
+    for (const value of attributeValues(result.stdout)) if (wanted.has(value)) found.add(value);
+    if (found.size === wanted.size) break;
+  }
+  return found.size;
 }
 
 // A filter driver is a program named by repository-local configuration, under a name the repository

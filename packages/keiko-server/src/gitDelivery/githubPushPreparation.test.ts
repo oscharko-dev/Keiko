@@ -95,6 +95,67 @@ describe("connected GitHub push preparation", () => {
     },
   );
 
+  it("sends the connected push through the governed proxy", async () => {
+    const webUrl = "https://forge.example:8443/github";
+    const { deps } = fixture(webUrl);
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([`${webUrl}/team/project`]);
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(`${webUrl}/team/project`);
+    const prepare = createGitHubPushPreparation(
+      {
+        ...deps,
+        env: {},
+        egress: { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
+      },
+      { workspace: WORKSPACE },
+    );
+    await expect(prepare("origin", new AbortController().signal)).resolves.toMatchObject({
+      kind: "connected",
+      credential: {
+        configArgs: [
+          "-c",
+          "http.proxy=http://proxy.example:3128",
+          "-c",
+          "credential.helper=synthetic",
+        ],
+        pinnedEnv: { NO_PROXY: "intranet.example", no_proxy: "intranet.example" },
+      },
+    });
+  });
+
+  it("stops a push whose governed transport is unusable before it attaches the credential", async () => {
+    const webUrl = "https://forge.example:8443/github";
+    const { deps, preparePushCredential } = fixture(webUrl);
+    const activity = captureActivityLog();
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([`${webUrl}/team/project`]);
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(`${webUrl}/team/project`);
+    const prepare = createGitHubPushPreparation(
+      {
+        ...deps,
+        env: {},
+        egress: {
+          httpsProxy: "http://proxy.example:3128",
+          noProxy: ["intranet.example\nproxy.example"],
+        },
+        activityLog: activity.sink,
+      },
+      { workspace: WORKSPACE, correlationId: "fixture-push-transport" },
+    );
+    await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
+      kind: "refused",
+    });
+    expect(preparePushCredential).not.toHaveBeenCalled();
+    const events = activity.events.filter(({ op }) => op === "github.push.preflight");
+    expect(events).toMatchObject([
+      {
+        correlationId: "fixture-push-transport",
+        level: "warn",
+        errorKind: "unavailable",
+        extra: { bindingOutcome: "transport-unavailable" },
+      },
+    ]);
+    expect(JSON.stringify(events)).not.toContain("intranet.example");
+  });
+
   it("denies a second destination or a repository outside the connected Pod", async () => {
     const webUrl = "https://forge.example/github";
     const { deps, preparePushCredential } = fixture(webUrl);

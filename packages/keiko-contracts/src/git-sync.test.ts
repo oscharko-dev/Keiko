@@ -120,6 +120,7 @@ describe("isGitSyncOutcome", () => {
       "github-connection-required": true,
       "auth-failed": true,
       "untrusted-host-key": true,
+      "certificate-not-trusted": true,
       "remote-unavailable": true,
       timeout: true,
       "output-truncated": true,

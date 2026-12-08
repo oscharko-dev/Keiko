@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { CommandCancelledError } from "@oscharko-dev/keiko-security/errors/tools";
+import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
 it("keeps an unusable pull plan observable and leaves the credential channel untouched", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "keiko-native-fetch-proof-"));
@@ -128,6 +129,41 @@ it.each([
   },
 );
 
+// The governed proxy reaches the connected Git process itself, never only its caller (ADR-0128).
+it("starts the connected fetch through the governed proxy", async () => {
+  const cwd = await fetchableRepository();
+  const started: { readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv }[] = [];
+  const wrapSpawn = vi.fn<Parameters<typeof createGitHubNativeFetch>[0]["credential"]["wrapSpawn"]>(
+    () =>
+      (_command, args, options): never => {
+        started.push({ args, env: options.env });
+        throw new Error("synthetic stop once the start is recorded");
+      },
+  );
+  try {
+    const fetch = createGitHubNativeFetch({
+      remoteAlias: "origin",
+      remoteUrl: "https://example.invalid/team/project.git",
+      credential: { configArgs: [], wrapSpawn },
+      transport: { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
+      fetchIsCurrent: () => true,
+      importIsCurrent: () => Promise.resolve(true),
+      activityLog: captureActivityLog().sink,
+      correlationId: "github-native-fetch-proxy",
+    });
+    await fetch(["fetch", "origin"], { cwd, timeoutMs: 15_000, maxBytes: 16_384 });
+    expect(started).toHaveLength(1);
+    const [start] = started;
+    expect(start?.args.join(" ")).toContain("-c http.proxy=http://proxy.example:3128");
+    expect(start?.env).toMatchObject({
+      NO_PROXY: "intranet.example",
+      no_proxy: "intranet.example",
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 // The authority is revoked as Git is about to start: the channel refuses the attachment (and records
 // `authorization-changed` on its own line), and the fetch stops as cancelled with the one stage line
 // `authority-changed`, never a second `transport-unavailable` line.
@@ -208,18 +244,8 @@ function commitIn(cwd: string, message: string): string {
  */
 async function importFixture(): Promise<ImportFixture> {
   const state = await mkdtemp(join(realpathSync(tmpdir()), "keiko-native-fetch-merge-"));
-  const home = join(state, "home");
-  mkdirSync(join(home, "xdg"), { recursive: true });
-  // The join under test commits with the person's configuration. Git on macOS guesses an identity
-  // where Linux cannot; useConfigOnly makes every platform need the one written here (#4659).
-  writeFileSync(
-    join(home, ".gitconfig"),
-    "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n",
-  );
-  vi.stubEnv("HOME", home);
-  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  // The join under test commits with the person's configuration: the fixture identity (#4659).
+  isolateGitConfiguration(join(state, "home"));
   const work = join(state, "work");
   gitIn(state, "init", "--quiet", "--initial-branch=main", work);
   const base = commitIn(work, "Base");

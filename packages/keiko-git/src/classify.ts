@@ -52,6 +52,8 @@ export type GitRemoteFailureReason =
   | "credential-discovery-unavailable"
   | "unsafe-repository"
   | "untrusted-host-key"
+  // TLS verification of the remote failed: the CA that signed its certificate is not trusted.
+  | "certificate-not-trusted"
   // Authentication: the remote did not accept (or could not obtain) an identity.
   | "auth-failed"
   // Authorization: the identity is known but not permitted.
@@ -71,6 +73,7 @@ export const GIT_REMOTE_FAILURE_REASONS: readonly GitRemoteFailureReason[] = [
   "credential-discovery-unavailable",
   "unsafe-repository",
   "untrusted-host-key",
+  "certificate-not-trusted",
   "auth-failed",
   "permission-denied",
   "repository-not-found",
@@ -93,6 +96,19 @@ const REMOTE_FAILURE_PHRASES: readonly (readonly [GitRemoteFailureReason, readon
       "remote host identification has changed",
       "strict host key checking",
       "offending key",
+    ],
+  ],
+  [
+    "certificate-not-trusted",
+    [
+      "ssl certificate problem",
+      "server certificate verification failed",
+      "certificate verify failed",
+      "unable to get local issuer certificate",
+      "self-signed certificate",
+      "self signed certificate",
+      "schannel: sec_e_untrusted_root",
+      "certificate is not trusted",
     ],
   ],
   // Authentication markers precede the generic "permission denied": an SSH

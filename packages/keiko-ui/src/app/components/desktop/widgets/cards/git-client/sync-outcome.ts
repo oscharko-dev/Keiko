@@ -58,6 +58,10 @@ const SYNC_OUTCOME: Readonly<Record<GitSyncOutcome, OutcomePresentation>> = {
     failed: true,
   },
   "untrusted-host-key": { labelKey: "gitClientWindow.sync.result.untrustedHostKey", failed: true },
+  "certificate-not-trusted": {
+    labelKey: "gitClientWindow.sync.result.certificateNotTrusted",
+    failed: true,
+  },
   "remote-unavailable": { labelKey: "gitClientWindow.sync.result.remoteUnavailable", failed: true },
   timeout: { labelKey: "gitClientWindow.sync.result.timeout", failed: true },
   "output-truncated": { labelKey: "gitClientWindow.sync.result.outputTruncated", failed: true },
@@ -85,6 +89,7 @@ const PUBLISH_REJECTION_LABEL: Readonly<Record<string, MessageKey>> = {
   "github-connection-required": "gitClientWindow.sync.rejection.githubConnectionRequired",
   "permission-denied": "gitClientWindow.sync.rejection.permissionDenied",
   "protected-ref": "gitClientWindow.sync.rejection.protectedRef",
+  "certificate-not-trusted": "gitClientWindow.sync.rejection.certificateNotTrusted",
   "remote-unavailable": "gitClientWindow.sync.rejection.remoteUnavailable",
   unknown: "gitClientWindow.sync.rejection.unknown",
 };

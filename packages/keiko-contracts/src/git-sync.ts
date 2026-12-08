@@ -36,6 +36,7 @@ export type GitSyncOutcome =
   | "auth-failed"
   | "github-connection-required"
   | "untrusted-host-key"
+  | "certificate-not-trusted" // the HTTPS server's certificate is not trusted (proxy or CA)
   | "remote-unavailable" // the host could not be reached at all (DNS / refused / network down)
   | "timeout" // Keiko's own wall-clock budget fired
   | "output-truncated" // Keiko's own output byte cap cut the run — distinct from a timeout
@@ -57,6 +58,7 @@ export const GIT_SYNC_OUTCOMES: readonly GitSyncOutcome[] = Object.freeze([
   "auth-failed",
   "github-connection-required",
   "untrusted-host-key",
+  "certificate-not-trusted",
   "remote-unavailable",
   "timeout",
   "output-truncated",

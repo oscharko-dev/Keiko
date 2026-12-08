@@ -120,6 +120,9 @@ export type GitPublishRejectionReason =
   | "protected-ref"
   // The SSH host key is unknown or changed: the person must verify it, retrying cannot help.
   | "untrusted-host-key"
+  // Git did not trust the server's certificate (a company proxy inspecting traffic, a missing CA):
+  // the trust root must be configured, retrying cannot help.
+  | "certificate-not-trusted"
   // The address names no repository (or one the account cannot see): a wrong address, not an outage.
   | "repository-not-found"
   | "remote-unavailable"
@@ -135,6 +138,7 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "permission-denied",
   "protected-ref",
   "untrusted-host-key",
+  "certificate-not-trusted",
   "repository-not-found",
   "remote-unavailable",
   "unknown",
@@ -185,6 +189,7 @@ const REMOTE_TO_PUBLISH_REASON: Readonly<
   "output-truncated": undefined,
   "credential-discovery-unavailable": undefined,
   "unsafe-repository": undefined,
+  "certificate-not-trusted": "certificate-not-trusted",
   "untrusted-host-key": "untrusted-host-key",
   "auth-failed": "auth-failed",
   "permission-denied": "permission-denied",
@@ -238,6 +243,7 @@ const REJECTION_ERROR_CODE: Readonly<
   "permission-denied": "provider-rejected",
   "protected-ref": "provider-rejected",
   "untrusted-host-key": "provider-rejected",
+  "certificate-not-trusted": "provider-rejected",
   "repository-not-found": "provider-rejected",
   "remote-unavailable": "network-failure",
   unknown: "provider-rejected",
@@ -261,6 +267,7 @@ const REJECTION_DISPOSITION: Readonly<
   "permission-denied": "user-fixable",
   "protected-ref": "user-fixable",
   "untrusted-host-key": "user-fixable",
+  "certificate-not-trusted": "user-fixable",
   "repository-not-found": "user-fixable",
   "remote-unavailable": "retryable",
   unknown: "user-fixable",
@@ -280,6 +287,7 @@ const REJECTION_ACTION_HINT: Readonly<
   "permission-denied": undefined,
   "protected-ref": "adjust-policy-target",
   "untrusted-host-key": undefined,
+  "certificate-not-trusted": undefined,
   "repository-not-found": undefined,
   "remote-unavailable": "retry",
   unknown: undefined,

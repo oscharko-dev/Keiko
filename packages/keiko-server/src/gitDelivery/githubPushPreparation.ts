@@ -9,9 +9,11 @@ import {
   readGitRemoteUrl,
   type GitConnectedPushPreparation,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { gitConnectorTransportSettings } from "@oscharko-dev/keiko-git";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
+import { gitConnectorTransport } from "../gitCloneCredential.js";
 import {
   inspectGitHubWorkspaceRemote,
   type GitHubWorkspaceBinding,
@@ -23,16 +25,17 @@ import {
 } from "../github/workspaceRemote.js";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 
-type Deps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] & {
-  readonly env?: UiHandlerDeps["env"];
-  readonly activityLog?: UiHandlerDeps["activityLog"];
-  readonly githubConnections?:
-    | Pick<
-        NonNullable<UiHandlerDeps["githubConnections"]>,
-        "preparePushCredential" | "listNativeSyncWebUrls"
-      >
-    | undefined;
-};
+type Deps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] &
+  Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress">> & {
+    readonly env?: UiHandlerDeps["env"];
+    readonly activityLog?: UiHandlerDeps["activityLog"];
+    readonly githubConnections?:
+      | Pick<
+          NonNullable<UiHandlerDeps["githubConnections"]>,
+          "preparePushCredential" | "listNativeSyncWebUrls"
+        >
+      | undefined;
+  };
 
 interface Options {
   readonly workspace: WorkspaceInfo;
@@ -76,6 +79,7 @@ const GITHUB_PUSH_PREFLIGHT = defineActivityLogOperation({
         "invalid-remote",
         "storage-unavailable",
         "credential-unavailable",
+        "transport-unavailable",
         "preparation-unavailable",
       ],
     },
@@ -110,6 +114,7 @@ const PREFLIGHT_ERROR_KIND: Readonly<Record<PreflightRefusal, ActivityLogErrorKi
   aborted: "cancelled",
   "storage-unavailable": "unavailable",
   "credential-unavailable": "unavailable",
+  "transport-unavailable": "unavailable",
   "preparation-unavailable": "unavailable",
 };
 
@@ -203,6 +208,10 @@ function prepareCredential(attempt: PushAttempt, binding: GitHubWorkspaceBinding
   const current = (): boolean =>
     !signal.aborted && binding.current() && options.current?.() !== false;
   if (!current()) return refused(signal.aborted ? "aborted" : "authority");
+  // Keiko's governed proxy and CA (ADR-0038, ADR-0128): the push runs with no global Git
+  // configuration, so they reach Git only here. An unusable value stops before the credential.
+  const transport = gitConnectorTransportSettings(gitConnectorTransport(deps));
+  if (transport === undefined) return refused("transport-unavailable");
   const credential = deps.githubConnections?.preparePushCredential?.(binding, {
     signal,
     current,
@@ -215,7 +224,11 @@ function prepareCredential(attempt: PushAttempt, binding: GitHubWorkspaceBinding
     preparation: {
       kind: "connected",
       remoteUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
-      credential: { ...credential, pinnedEnv: {} },
+      credential: {
+        ...credential,
+        configArgs: [...transport.configArgs, ...credential.configArgs],
+        pinnedEnv: transport.env,
+      },
       current,
       trackingRemoteIsCurrent: async (): Promise<boolean> => {
         if (signal.aborted || !binding.current()) return false;
