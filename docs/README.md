@@ -346,6 +346,7 @@ Primary docs:
 - [command-runner/security-notes.md](command-runner/security-notes.md)
 - [container-runtime/security-notes.md](container-runtime/security-notes.md)
 - [troubleshooting/README.md](troubleshooting/README.md)
+- [guides/connecting-github.md](guides/connecting-github.md) — user guide: which GitHub token to create, its permissions and what each connection failure means.
 - [pwa-installability-contract.md](pwa-installability-contract.md)
 - [pwa-verification-runbook.md](pwa-verification-runbook.md)
 

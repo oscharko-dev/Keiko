@@ -1099,7 +1099,7 @@ describe("GitHub managed read refusals", () => {
       "secondary-rate-limit",
       { retryAfterSeconds: 5 },
     ],
-    ["github.pull-request", 503, {}, "unreachable", {}],
+    ["github.pull-request", 503, {}, "github-unavailable", {}],
   ] as const)(
     "projects %s HTTP %i with its closed reason and rule",
     async (name, status, headers, reason, facts) => {

@@ -72,7 +72,9 @@ const GITHUB_CONNECTION_ACTIVITY = defineActivityLogOperation({
       values: [
         "access-forbidden",
         "credential-reflected",
+        "github-unavailable",
         "invalid-or-expired-token",
+        "ip-allow-list-blocked",
         "missing-permission",
         "not-github-api",
         "primary-rate-limit",

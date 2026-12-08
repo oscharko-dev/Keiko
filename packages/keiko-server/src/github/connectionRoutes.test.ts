@@ -908,7 +908,8 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       headers: { location: `https://${ADVISORY_HOST}/` },
       reason: "redirect-refused",
     },
-    { status: 503, headers: {}, reason: "unreachable" },
+    { status: 409, headers: {}, reason: "unreachable" },
+    { status: 503, headers: {}, reason: "github-unavailable" },
     { status: 200, headers: {}, reason: "not-github-api" },
   ])(
     "returns the closed $reason result without returning upstream data or a credential",

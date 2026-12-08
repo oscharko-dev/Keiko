@@ -146,6 +146,23 @@ function primaryRateLimit(headers: Pick<Headers, "get">): GitHubConnectionFailur
   };
 }
 
+const IP_ALLOW_LIST_MESSAGE = /\bIP allow ?list\b/iu;
+
+function blockedByIpAllowList(message: unknown): boolean {
+  return typeof message === "string" && IP_ALLOW_LIST_MESSAGE.test(message);
+}
+
+function missingPermission(headers: Pick<Headers, "get">): GitHubConnectionFailure {
+  const permissions = headers.get("x-accepted-github-permissions");
+  return permissions === null
+    ? failure("access-forbidden")
+    : {
+        status: "failed",
+        reason: "missing-permission",
+        permissions: acceptedPermissions(permissions),
+      };
+}
+
 function githubForbidden(response: GitHubProbeResponse): GitHubConnectionFailure {
   const { headers, body } = response;
   const sso = headers.get("x-github-sso");
@@ -162,19 +179,24 @@ function githubForbidden(response: GitHubProbeResponse): GitHubConnectionFailure
       ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
     };
   }
-  const permissions = headers.get("x-accepted-github-permissions");
-  return permissions === null
-    ? failure("access-forbidden")
-    : {
-        status: "failed",
-        reason: "missing-permission",
-        permissions: acceptedPermissions(permissions),
-      };
+  // GitHub documents no code for an organization's IP allow list; its 403 says so in words. Only
+  // that wording is read, and anything else stays the generic refusal.
+  return blockedByIpAllowList(message)
+    ? failure("ip-allow-list-blocked")
+    : missingPermission(headers);
 }
 
 // GitHub answered, and what was asked for is not there for this token: not found, removed for
 // good, or withheld for legal reasons. None of them is a connection problem a retry could cure.
 const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410, 451]);
+
+// GitHub answered with a fault of its own: nothing the person entered is wrong, and a later retry may work.
+const SERVER_FAULT_STATUSES: ReadonlySet<number> = new Set([500, 502, 503, 504]);
+
+function otherStatusFailure(status: number): GitHubConnectionFailure {
+  if (GONE_STATUSES.has(status)) return failure("repository-unavailable");
+  return failure(SERVER_FAULT_STATUSES.has(status) ? "github-unavailable" : "unreachable");
+}
 
 /** Project only closed failures and bounded header facts. Upstream messages and URLs stay private. */
 export function githubResponseFailure(
@@ -185,8 +207,7 @@ export function githubResponseFailure(
   if (result.status >= 300 && result.status < 400) return failure("redirect-refused");
   if (result.status === 401) return failure("invalid-or-expired-token");
   if (result.status === 403 || result.status === 429) return githubForbidden(result);
-  if (GONE_STATUSES.has(result.status)) return failure("repository-unavailable");
-  return failure("unreachable");
+  return otherStatusFailure(result.status);
 }
 
 function accountFromBody(body: unknown): GitHubAccount | undefined {

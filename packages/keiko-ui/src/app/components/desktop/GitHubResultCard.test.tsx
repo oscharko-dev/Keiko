@@ -282,6 +282,59 @@ it("shows a verified change only for the write dispatcher's completed readback",
   expect(screen.queryByText("Change verified on GitHub for #3.")).toBeNull();
 });
 
+it("tells the person when GitHub's request limit resets, in their locale", () => {
+  const resetAt = 1_900_000_000;
+  renderTranscript(
+    refusalExchange({
+      operation: "github.pull-requests",
+      outcome: "refused",
+      reason: "primary-rate-limit",
+      resetAt,
+    }),
+  );
+  const time = new Date(resetAt * 1000).toLocaleString("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  expect(screen.getByText(`The limit resets at ${time}.`)).toBeVisible();
+});
+
+it("tells the person how long to wait when GitHub only reported a delay", () => {
+  renderTranscript(
+    refusalExchange({
+      operation: "github.pull-requests",
+      outcome: "refused",
+      reason: "secondary-rate-limit",
+      retryAfterSeconds: 90,
+    }),
+  );
+  expect(screen.getByText("Try again in 90 seconds.")).toBeVisible();
+});
+
+it("shows no wait for a refusal that is not a rate limit, even with timing fields", () => {
+  renderTranscript(
+    refusalExchange({
+      operation: "github.pull-requests",
+      outcome: "refused",
+      reason: "github-unavailable",
+      retryAfterSeconds: 90,
+      resetAt: 1_900_000_000,
+    }),
+  );
+  expect(screen.getByText(/problem on its side/u)).toBeVisible();
+  expect(screen.queryByText(/resets at|Try again in 90/u)).toBeNull();
+});
+
+it.each([
+  ["ip-allow-list-blocked", /allow it/u],
+  ["sso-authorization-required", /Configure SSO/u],
+])("explains the %s refusal with its next step", (reason, text) => {
+  renderTranscript(
+    refusalExchange({ operation: "github.pull-requests", outcome: "refused", reason }),
+  );
+  expect(screen.getByText(text)).toBeVisible();
+});
+
 it("presents only the verified merge blockers in plain language", () => {
   const refused = refusalExchange(
     {

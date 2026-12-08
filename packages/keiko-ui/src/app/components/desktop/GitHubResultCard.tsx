@@ -8,6 +8,7 @@ import {
   notifyGitHubConnectorsChanged,
 } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
+import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import {
   gitHubPullRequestHref,
@@ -18,6 +19,7 @@ import {
   type GitHubReadContinuation,
   type GitHubScopeAdd,
 } from "./github-result-view";
+import { formatGitHubResetTime } from "./widgets/panels/githubFailureMessage";
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
 import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
@@ -354,6 +356,22 @@ function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
   return trimmed ? null : <p>{t("githubResults.empty")}</p>;
 }
 
+/** When the limit ends: GitHub's reset instant in the person's locale, else its retry delay. */
+function RateLimitTime({ view }: { readonly view: GitHubResultView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
+  if (view.rateLimitResetAt !== undefined)
+    return (
+      <p>
+        {t("githubResults.rateLimitReset", {
+          time: formatGitHubResetTime(view.rateLimitResetAt, locale),
+        })}
+      </p>
+    );
+  if (view.rateLimitRetrySeconds === undefined) return null;
+  return <p>{t("githubResults.rateLimitRetry", { seconds: view.rateLimitRetrySeconds })}</p>;
+}
+
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
@@ -367,6 +385,7 @@ function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode
       {view.refusalHint === undefined || view.searchRetrySeconds !== undefined ? null : (
         <p>{t(view.refusalHint)}</p>
       )}
+      <RateLimitTime view={view} />
       {view.blockers === undefined ? null : (
         <ul>
           {view.blockers.map((code) => (

@@ -190,7 +190,47 @@ describe("GitHub failure interpretation", () => {
       {},
       { status: "failed", reason: "secondary-rate-limit" },
     ],
-    [502, { message: "arbitrary private text" }, {}, { status: "failed", reason: "unreachable" }],
+    [
+      500,
+      { message: "arbitrary private text" },
+      {},
+      { status: "failed", reason: "github-unavailable" },
+    ],
+    [
+      502,
+      { message: "arbitrary private text" },
+      {},
+      { status: "failed", reason: "github-unavailable" },
+    ],
+    [503, {}, {}, { status: "failed", reason: "github-unavailable" }],
+    [504, {}, {}, { status: "failed", reason: "github-unavailable" }],
+    [
+      403,
+      {
+        message:
+          "Although you appear to have the correct authorization credentials, the `acme` organization has an IP allow list enabled, and your IP address is not permitted to access this resource.",
+      },
+      {},
+      { status: "failed", reason: "ip-allow-list-blocked" },
+    ],
+    [
+      403,
+      { message: "Resource not accessible by personal access token" },
+      {},
+      { status: "failed", reason: "access-forbidden" },
+    ],
+    [
+      403,
+      { message: "IP allow list" },
+      { "x-github-sso": "required; url=https://example.test/secret" },
+      { status: "failed", reason: "sso-authorization-required" },
+    ],
+    [
+      401,
+      { message: "has an IP allow list enabled" },
+      {},
+      { status: "failed", reason: "invalid-or-expired-token" },
+    ],
   ])("interprets HTTP %s without forwarding upstream text", (status, body, headers, expected) => {
     expect(githubResponseFailure(response(status, body, headers))).toEqual(expected);
   });

@@ -9,7 +9,9 @@ import {
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { findGitHubRepository, listGitHubRepositories } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
+import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
 import styles from "./connectors.module.css";
 
@@ -90,10 +92,11 @@ function GitHubRepositoryFailure({
   readonly problem: RepositoryCatalog["error"];
 }): ReactNode {
   const t = useSettingsTranslate();
+  const locale = useLocale();
   const ui = useOptionalWidgetTranslate();
   if (problem === undefined) return null;
   if (problem === "request") return <p role="alert">{ui("githubPods.repositoriesFailed")}</p>;
-  return <p role="alert">{t(`settings.github.failure.${problem.reason}`)}</p>;
+  return <p role="alert">{githubFailureMessage(t, problem, locale)}</p>;
 }
 
 function RepositoryList({
@@ -184,11 +187,12 @@ function useRepositoryLookup(connection: GitHubConnectionIdentity): RepositoryLo
 
 function LookupFailure({ problem }: { readonly problem: LookupProblem | undefined }): ReactNode {
   const t = useSettingsTranslate();
+  const locale = useLocale();
   const ui = useOptionalWidgetTranslate();
   if (problem === undefined) return null;
   if (problem === "invalid") return <p role="alert">{ui("githubPods.repositoryByNameInvalid")}</p>;
   if (problem === "request") return <p role="alert">{ui("githubPods.repositoryByNameFailed")}</p>;
-  return <p role="alert">{t(`settings.github.failure.${problem.reason}`)}</p>;
+  return <p role="alert">{githubFailureMessage(t, problem, locale)}</p>;
 }
 
 function NameField({
