@@ -280,10 +280,11 @@ HEAD as having no branch checked out rather than calling it a protected branch.
 `git.pr-checkout` fetches `refs/pull/<n>/head` from a named remote (default `origin`) through the
 same reviewed, pinned destination as a fetch and switches to a new local branch (default
 `pull/<n>`) at the fetched commit; it is refused before anyone is asked on a dirty tree, a detached
-or unborn HEAD or an existing branch name. The connected GitHub transport fetches only a remote's
-configured refspecs, so this one explicit refspec is carried by Git itself (an anonymous or
-credential-helper fetch); a private repository reachable only through the connection reports the
-sign-in sentence. `git.pull` with a `strategy` (`rebase` or `merge`) joins a diverged branch under
+or unborn HEAD or an existing branch name. A remote bound to a connected GitHub Pod fetches this
+one refspec through the connection like any other fetch: from the address the Pod binds, into a
+private scratch repository, and imported into FETCH_HEAD alone, so a private repository needs no
+credential of the person's own. The connected plan admits exactly `refs/pull/<n>/head` and stops
+anything else before it reaches GitHub; a remote that no Pod binds is fetched by Git. `git.pull` with a `strategy` (`rebase` or `merge`) joins a diverged branch under
 the same card, refused on a dirty tree; when the pull stops in the middle of a merge or rebase, the
 run reads the conflicted files, aborts the operation, proves HEAD and the absence of any operation
 are as before and reports `pull-conflicts` with the files (`pull-abort-failed` when it could not

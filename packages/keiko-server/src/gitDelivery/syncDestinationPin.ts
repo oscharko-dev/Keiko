@@ -48,8 +48,8 @@ export interface SyncDestinationPin {
   readonly pullStrategy?: "rebase" | "merge" | undefined;
   /**
    * A fetch of this one explicit refspec (a pull request's head) instead of the remote's configured
-   * ones. The connected GitHub transport fetches only configured refspecs, so such a fetch goes
-   * through Git.
+   * ones, recorded in FETCH_HEAD alone. A remote bound to a connected GitHub Pod fetches it through
+   * the connection; every other remote through Git.
    */
   readonly fetchRefspec?: string | undefined;
   /** Told when the remote no longer reaches that address: the run stops before the network. */
@@ -92,8 +92,11 @@ export interface PinnedSyncDestination {
   readonly stop: () => GitProcessResult;
   /** Runs `runner`'s fetch or pull against the reviewed address only. */
   readonly wrap: (runner: GitProcessRunner) => GitProcessRunner;
-  /** Whether the run fetches an explicit refspec, which only Git's own transport carries. */
-  readonly explicitFetch: boolean;
+  /**
+   * The one refspec a pull request checkout fetches (`refs/pull/<n>/head`), carried by the connected
+   * transport as by Git; undefined for a fetch or pull of the configured refspecs.
+   */
+  readonly explicitRefspec: string | undefined;
   /** The remote branch a pull of `branch` merges, read now and held to the card's upstream. */
   readonly pullMerge: (branch: string, options: GitProcessOptions) => Promise<PullMerge>;
 }
@@ -691,7 +694,7 @@ export function pinSyncDestination(
     admits: (remoteAlias, url) => remoteAlias === pin.remoteAlias && reviewedAddress(url, pin.url),
     stop,
     pullMerge: (branch, options) => pullMerge(pin, scope, branch, options),
-    explicitFetch: pin.fetchRefspec !== undefined,
+    explicitRefspec: pin.fetchRefspec,
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {

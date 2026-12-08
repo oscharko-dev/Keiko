@@ -31,6 +31,7 @@ import {
   type GitHubFetchNegotiationOutcome,
 } from "./githubFetchNegotiation.js";
 import {
+  explicitFetchRefspecs,
   privateFetchRefspecs,
   readGitHubFetchRefspecs,
   type FetchRefspecs,
@@ -49,6 +50,11 @@ interface GitHubNativeFetchOptions {
    * names, given to Git by name, or stops when the branch tracks another one by then.
    */
   readonly reviewed?: Pick<PinnedSyncDestination, "pullMerge" | "stop"> | undefined;
+  /**
+   * A pull request checkout's one refspec (`refs/pull/<n>/head`): fetched through the connection and
+   * imported into FETCH_HEAD alone, instead of the remote's configured refspecs.
+   */
+  readonly explicitRefspec?: string | undefined;
   readonly removeScratch?: typeof rm | undefined;
   readonly reportNegotiation?: ((outcome: GitHubFetchNegotiationOutcome) => void) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
@@ -256,7 +262,12 @@ async function importRuns(
     ...plan.refspecs.flatMap((refspec) => ["-c", `${remoteKey}.fetch=${refspec}`]),
     ...plan.pruning.flatMap(([key, value]) => ["-c", `${remoteKey}.${key}=${value}`]),
   ];
-  const tail = [...plan.tags, "--", privateRemote];
+  const tail = [
+    ...plan.tags,
+    "--",
+    privateRemote,
+    ...(plan.explicit === undefined ? [] : [plan.explicit]),
+  ];
   const pull = ["pull", "--ff-only", "--no-edit"];
   if (plan.branch === undefined) return [[...base, "fetch", ...tail]];
   if (merge === undefined) {
@@ -424,6 +435,18 @@ async function runImport(
   return importFetched(second, secondOptions);
 }
 
+/** A pull request checkout names its one refspec; every other sync follows the checkout's config. */
+function fetchPlan(
+  options: GitHubNativeFetchOptions,
+  read: GitProcessRunner,
+  args: readonly string[],
+  invocation: GitProcessOptions,
+): Promise<FetchRefspecs | undefined> {
+  return options.explicitRefspec === undefined
+    ? readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation)
+    : Promise.resolve(explicitFetchRefspecs(options.explicitRefspec));
+}
+
 /** Use the connector credential only in a fresh bare repository over the verified HTTPS URL. */
 export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitProcessRunner {
   const log = options.activityLog ?? processServerLogSink();
@@ -431,7 +454,7 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
   const importFetched = observedGitRunner(gitFileOnlySyncRunner, log, options.correlationId);
   return async (args, invocation) => {
     const started = performance.now();
-    const plan = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
+    const plan = await fetchPlan(options, read, args, invocation);
     if (plan === undefined) return stoppedFetch(options, "plan-unavailable");
     const fetchTimeout = timeRemaining(invocation.timeoutMs, started);
     if (fetchTimeout === 0) return stoppedFetch(options, "deadline");
@@ -449,7 +472,7 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
         privateRemote,
       );
       if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
-      const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
+      const current = await fetchPlan(options, read, args, invocation);
       if (JSON.stringify(current) !== JSON.stringify(plan))
         return stoppedFetch(options, "plan-drift");
       if (!(await options.importIsCurrent())) return stoppedFetch(options, "authority-changed");

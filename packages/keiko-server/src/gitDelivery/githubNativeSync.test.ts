@@ -234,6 +234,34 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
     },
   );
 
+  it("carries a pull request checkout's one refspec through the connection, never through Git", async () => {
+    const deps = connector(() => true);
+    const activity = captureActivityLog();
+    vi.mocked(createGitHubNativeFetch).mockImplementation(
+      () => (): Promise<GitProcessResult> => Promise.resolve(success()),
+    );
+    const result = await runSyncExecute("fetch", repository(), "origin", {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: deps,
+      correlationId: "synthetic-pull-request-fetch",
+      activityLog: activity.sink,
+      destinationPin: {
+        remoteAlias: "origin",
+        url: `${WEB_URL}/Team/Project.git`,
+        onChanged: vi.fn(),
+        fetchRefspec: "refs/pull/7/head",
+      },
+    });
+    expect(result.outcome).toBe("succeeded");
+    expect(deps.githubConnections?.prepareFetchCredential).toHaveBeenCalledOnce();
+    expect(createGitHubNativeFetch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ explicitRefspec: "refs/pull/7/head" }),
+    );
+    expect(activity.events.filter((event) => event.op === "github.sync.preflight")).toMatchObject([
+      { correlationId: "synthetic-pull-request-fetch", extra: { bindingOutcome: "connected" } },
+    ]);
+  });
+
   it("never starts an anonymous fetch after the admitted connection is revoked", async () => {
     const deps = connector(() => false);
     const result = await runSyncExecute("fetch", repository(), "origin", {

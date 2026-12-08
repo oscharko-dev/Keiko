@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
+import { pullRequestHeadFromFetchHead } from "./pullRequestFetchHead.js";
 import type { PullMerge } from "./syncDestinationPin.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
@@ -390,6 +391,118 @@ it("stops a connected pull before the import when its upstream cannot be read", 
         extra: { stage: "plan-unavailable" },
       },
     ]);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+/** The connected stand-in also serves pull request #7's head beside its branches. */
+async function pullRequestFixture(): Promise<ImportFixture & { readonly pullHead: string }> {
+  const fixture = await importFixture();
+  const work = join(fixture.state, "work");
+  gitIn(work, "reset", "--quiet", "--hard", fixture.base);
+  const pullHead = commitIn(work, "Pull request");
+  gitIn(work, "push", "--quiet", fixture.bare, "HEAD:refs/pull/7/head");
+  return { ...fixture, pullHead };
+}
+
+/** A pull request checkout's connected fetch of one explicit refspec, counting network transfers. */
+function connectedPullRequestFetch(
+  fixture: ImportFixture,
+  explicitRefspec: string,
+  activityLog: ReturnType<typeof captureActivityLog>,
+): { readonly run: () => Promise<GitProcessResult>; readonly transfers: () => number } {
+  let transfers = 0;
+  const fetch = createGitHubNativeFetch({
+    remoteAlias: "origin",
+    remoteUrl: REMOTE_URL,
+    credential: {
+      configArgs: [],
+      wrapSpawn:
+        (spawn): SpawnFn =>
+        (command, args, options) => {
+          transfers += 1;
+          return spawn(
+            command,
+            args.map((arg) => (arg === REMOTE_URL ? fixture.bare : arg)),
+            { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
+          );
+        },
+    },
+    fetchIsCurrent: () => true,
+    importIsCurrent: () => Promise.resolve(true),
+    explicitRefspec,
+    activityLog: activityLog.sink,
+    correlationId: "github-native-fetch-pull-request",
+  });
+  return {
+    run: () =>
+      fetch(["fetch", "--no-tags", "origin", explicitRefspec], {
+        cwd: fixture.root,
+        timeoutMs: 30_000,
+        maxBytes: 65_536,
+      }),
+    transfers: () => transfers,
+  };
+}
+
+it("fetches one pull request head through the connection into FETCH_HEAD alone", async () => {
+  const fixture = await pullRequestFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const fetch = connectedPullRequestFetch(fixture, "refs/pull/7/head", activityLog);
+    await expect(fetch.run()).resolves.toMatchObject({ exitCode: 0 });
+    expect(fetch.transfers()).toBe(1);
+    const record = readFileSync(join(fixture.root, ".git", "FETCH_HEAD"), "utf8");
+    expect(pullRequestHeadFromFetchHead(record, 7)).toBe(fixture.pullHead);
+    // Nothing else moved: no tracking ref, no pull request ref, no remote, HEAD where it was.
+    expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(fixture.base);
+    expect(gitIn(fixture.root, "for-each-ref", "--format=%(refname)", "refs/pull/")).toBe("");
+    expect(gitIn(fixture.root, "remote")).toBe("origin");
+    expect(gitIn(fixture.root, "rev-parse", "HEAD")).toBe(fixture.base);
+    expect(activityLog.events.filter((line) => line.op === "github.fetch.stage-failed")).toEqual(
+      [],
+    );
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it.each([
+  "refs/heads/main",
+  "refs/pull/7/head:refs/heads/main",
+  "+refs/pull/7/head",
+  "refs/pull/0/head",
+  "refs/pull/7/merge",
+  "refs/pull/07/head",
+  "refs/pull/7/head ",
+])("refuses the explicit refspec %j before anything reaches GitHub", async (refspec) => {
+  const fixture = await pullRequestFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const fetch = connectedPullRequestFetch(fixture, refspec, activityLog);
+    await expect(fetch.run()).resolves.toMatchObject({ exitCode: 128 });
+    expect(fetch.transfers()).toBe(0);
+    expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(fixture.base);
+    expect(
+      activityLog.events.filter((line) => line.op === "github.fetch.stage-failed"),
+    ).toMatchObject([{ errorKind: "unavailable", extra: { stage: "plan-unavailable" } }]);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("reports a pull request the repository does not have as Git does, and imports nothing", async () => {
+  const fixture = await pullRequestFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const fetch = connectedPullRequestFetch(fixture, "refs/pull/8/head", activityLog);
+    const result = await fetch.run();
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toMatch(/couldn't find remote ref/iu);
+    expect(fetch.transfers()).toBe(1);
+    expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(fixture.base);
+    expect(gitIn(fixture.root, "rev-parse", "HEAD")).toBe(fixture.base);
   } finally {
     await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
   }

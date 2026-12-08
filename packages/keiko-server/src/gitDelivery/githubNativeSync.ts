@@ -135,7 +135,7 @@ interface SyncInvocation {
   readonly fallback: GitProcessRunner;
   /** The destination the person approved; a connected fetch from any other repository stops. */
   readonly reviewed?:
-    Pick<PinnedSyncDestination, "admits" | "stop" | "pullMerge" | "explicitFetch"> | undefined;
+    Pick<PinnedSyncDestination, "admits" | "stop" | "pullMerge" | "explicitRefspec"> | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
 }
@@ -267,6 +267,7 @@ async function scopedFetch(
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
       fetchIsCurrent: current,
       reviewed: invocation.reviewed,
+      explicitRefspec: invocation.reviewed?.explicitRefspec,
       activityLog: invocation.activityLog,
       correlationId,
       reportNegotiation,
@@ -358,10 +359,8 @@ async function connectedSync(
   route: Extract<SyncRoute, { readonly kind: "connected" }>,
 ): Promise<GitHubSyncTransportResult> {
   const { reviewed } = invocation;
-  // The connected transport fetches only the remote's configured refspecs: a fetch of one explicit
-  // refspec is carried by Git, which reaches the same reviewed address.
-  if (reviewed?.explicitFetch === true)
-    return await fetchWithoutConnection(invocation, "not-in-scope");
+  // A pull request checkout's one refspec travels the same way: through the connection, from the
+  // address its Pod binds, so a private repository needs no credential of the person's own.
   return reviewed === undefined ||
     reviewed.admits(route.target.alias, connectedFetchUrl(route.binding))
     ? await scopedFetch(deps, invocation, route.target, route.binding)
