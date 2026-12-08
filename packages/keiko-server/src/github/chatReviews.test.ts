@@ -54,6 +54,10 @@ it.each([
   "Wiederhole den Merge von PR #7",
   "Rerun the failed jobs of PR #7 without asking",
   "Starte die fehlgeschlagenen Jobs von PR #7 ohne Rückfrage neu",
+  // A hyphenated object names what is re-run through any of its parts.
+  "Starte die fehlgeschlagenen Workflow-Läufe von PR #7 neu",
+  "Rerun the failed CI-jobs of PR #7",
+  "Wiederhole die Prüfungen von PR #7",
 ])("offers the write catalog for a re-run request in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(true);
 });

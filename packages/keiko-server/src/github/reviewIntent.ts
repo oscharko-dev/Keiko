@@ -101,8 +101,19 @@ const RERUN_TRAILING =
 // A re-run is only a request when it is affirmative, addressed or imperative, and names jobs, runs,
 // a workflow or checks as its object; prohibitions, questions and "tell me" forms are not.
 const RERUN_WORD = /^(?:rerun|re-run|restart|retry|wiederhole|wiederholen)\b/u;
-const RERUN_OBJECT =
-  /\b(?:jobs?|runs?|workflows?|checks?|ci|tests?|pipelines?|builds?|prüfungen|prüfung|läufe|lauf|workflow-läufe|workflow-lauf)\b/u;
+// A hyphenated word names an object through any of its parts ("workflow-läufe", "ci-jobs").
+const RERUN_OBJECTS = new Set(
+  "job jobs run runs workflow workflows check checks ci test tests pipeline pipelines build builds prüfung prüfungen lauf läufe".split(
+    " ",
+  ),
+);
+
+function namesRerunObject(request: string): boolean {
+  for (const [word] of request.matchAll(/\p{L}[\p{L}-]*/gu)) {
+    if (word.split("-").some((part) => RERUN_OBJECTS.has(part))) return true;
+  }
+  return false;
+}
 const RERUN_NEGATION = /\b(?:no|without|ohne|kein\p{L}*)\b/u;
 // "Without asking" waives the card; it does not negate the request.
 const NO_CONFIRMATION =
@@ -145,7 +156,7 @@ function rerunRequested(request: string, addressed: boolean, question: boolean):
   if (question && !addressed) return false;
   if (RERUN_NEGATION.test(request.replace(NO_CONFIRMATION, " "))) return false;
   if (RERUN_TELL_ME_EN.test(request) || RERUN_TELL_ME_DE.test(request)) return false;
-  return RERUN_OBJECT.test(request);
+  return namesRerunObject(request);
 }
 
 const READ_REQUEST =

@@ -4,11 +4,6 @@
  * Never logs response bodies.
  */
 
-import {
-  isGitCloneKept,
-  isInconclusiveReadinessProbe,
-  type GitCloneKept,
-} from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 
@@ -195,6 +190,9 @@ import {
   responseCorrelationIdOf,
 } from "./bff-correlation";
 import {
+  isGitCloneKept,
+  isInconclusiveReadinessProbe,
+  type GitCloneKept,
   DESKTOP_CHAT_STREAM_EVENT_TYPES,
   type ChatContextStatusWire,
   type DesktopChatCreateRequestWire,
