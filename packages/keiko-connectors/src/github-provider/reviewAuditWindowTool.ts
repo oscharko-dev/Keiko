@@ -27,10 +27,10 @@ import {
 } from "./reviewAuditWindow.js";
 import {
   GITHUB_AUDIT_LIST_PAGE_SIZE,
-  cursorPosition,
+  continuationCursor,
+  isWindowCursor,
   readWindowChunk,
   startOfWindow,
-  windowCursor,
   windowFingerprint,
   type createWindowMemo,
   type WindowReads,
@@ -159,9 +159,10 @@ function windowStart(
   memo: WindowMemo,
   now: () => number,
 ): ReturnType<typeof startOfWindow> | undefined {
-  if (args.cursor === undefined) return startOfWindow(now());
-  if (cursorPosition(args.cursor, fingerprint) === undefined) return undefined;
-  return typeof args.cursor === "string" ? memo.find(args.cursor) : undefined;
+  if (args.cursor === undefined) return startOfWindow(now(), fingerprint);
+  if (!isWindowCursor(args.cursor)) return undefined;
+  const progress = memo.find(args.cursor);
+  return progress?.question === fingerprint ? progress : undefined;
 }
 
 interface Collected {
@@ -230,9 +231,9 @@ export async function auditWindow(
     reviewer: window.reviewer,
   });
   const complete = next === undefined;
-  const cursor = next === undefined ? undefined : windowCursor(fingerprint, next);
+  const cursor = next === undefined ? undefined : continuationCursor(fingerprint, next);
   if (cursor !== undefined && next !== undefined)
-    memo.keep(cursor, { position: next, tally, startedAt: from.startedAt });
+    memo.keep(cursor, { position: next, tally, startedAt: from.startedAt, question: fingerprint });
   const data = resultData(audit, {
     repository: `${repository.owner}/${repository.name}`,
     page: 1,

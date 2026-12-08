@@ -474,6 +474,11 @@ describe("windowed review audit", () => {
       return last as Record<string, number | boolean>;
     }
 
+    /** The page and index a cursor carries, without its token. */
+    function positionOf(cursor: unknown): string | undefined {
+      return typeof cursor === "string" ? /-(\d+-\d+)$/u.exec(cursor)?.[1] : undefined;
+    }
+
     function reviewReads(requested: readonly string[]): readonly string[] {
       return requested.filter((path) => path.includes("/reviews"));
     }
@@ -501,12 +506,8 @@ describe("windowed review audit", () => {
       expect(reviewReads(requested)).toHaveLength(149);
     });
 
-    it("counts no pull request twice when an unread row is updated between two page reads", async () => {
-      let held: readonly Row[] = [
-        ...oldRows(139),
-        oldRow(140, { merged: undefined }),
-        ...oldRows(150).slice(140),
-      ];
+    it("counts no pull request twice when an unread merged row is updated between two page reads", async () => {
+      let held: readonly Row[] = oldRows(150);
       let fired = false;
       const { tool, requested } = setup({
         rows: () => held,
@@ -519,8 +520,13 @@ describe("windowed review audit", () => {
       });
       const counted = await drain(tool, NOVEMBER);
       expect(fired).toBe(true);
-      expect(windowOf(counted)).toMatchObject({ pulls: 149, scanned: 149, complete: true });
-      expect(reviewReads(requested)).toHaveLength(149);
+      expect(windowOf(counted)).toMatchObject({ pulls: 150, scanned: 150, complete: true });
+      const shown = counted.flatMap(({ data }) =>
+        (data.pulls as readonly { number: number }[]).map(({ number }) => number),
+      );
+      expect(shown.filter((number) => number === 140)).toHaveLength(1);
+      expect(new Set(shown).size).toBe(150);
+      expect(reviewReads(requested)).toHaveLength(150);
     });
 
     it("keeps scanned exact under a reviewer filter when an unread row jumps to the front", async () => {
@@ -601,8 +607,11 @@ describe("windowed review audit", () => {
       ];
       const second = await tool.execute({ ...args, cursor: parked }, context);
       expect(second.data).toMatchObject({ window: { complete: false } });
-      expect(second.data.nextCursor).toBe(parked);
-      const rest = await drain(tool, args, parked);
+      const resumed = second.data.nextCursor;
+      // The same position under a new token: each continuation has its own cursor.
+      expect(positionOf(resumed)).toBe(positionOf(parked));
+      expect(resumed).not.toBe(parked);
+      const rest = await drain(tool, args, resumed as string);
       expect(windowOf(rest)).toMatchObject({ scanned: 280, complete: true });
       expect(reviewReads(requested)).toHaveLength(280);
       expect(new Set(reviewReads(requested)).size).toBe(280);
@@ -614,8 +623,52 @@ describe("windowed review audit", () => {
       expect(windowOf(passes)).toMatchObject({ pulls: 40, scanned: 40, complete: true });
       expect(reviewReads(requested)).toHaveLength(40);
       const listings = requested.filter((path) => path.includes("/pulls?"));
-      // First call: one page, ended by the cap. Second call: front check, walk, closing front check.
-      expect(listings).toHaveLength(4);
+      // First call: one page, ended by the cap. Second call: front check, walk, closing front check
+      // and the closing look at the first page.
+      expect(listings).toHaveLength(5);
+    });
+
+    it("continues past the last row of a full page with a cursor it accepts", async () => {
+      const rows = [
+        ...Array.from({ length: 70 }, (_, index) => oldRow(index + 1, { author: "zed" })),
+        ...Array.from({ length: 60 }, (_, index) => oldRow(index + 71)),
+      ];
+      const { tool } = setup({ rows, now: clock });
+      const args = { ...NOVEMBER, author: "ada" };
+      const first = await tool.execute(args, context);
+      // The 30th pull request of ada is the last row of the first page.
+      expect(first.data).toMatchObject({ window: { pulls: 30, complete: false } });
+      expect(positionOf(first.data.nextCursor)).toBe("2-0");
+      const passes = await drain(tool, args, first.data.nextCursor as string);
+      expect(windowOf(passes)).toMatchObject({ pulls: 60, scanned: 60, complete: true });
+    });
+
+    it("reads a pull request that reached the front while the closing front check ran", async () => {
+      let held: readonly Row[] = oldRows(130);
+      let listings = 0;
+      let armed = false;
+      const late: Row = { number: 9000, merged: MERGED_AT, updated: later(500) };
+      const { tool } = setup({
+        rows: () => held,
+        now: clock,
+        onList: () => {
+          if (!armed) return;
+          listings += 1;
+          // The closing front check reads its second page: a pull request merged meanwhile is
+          // now first in the list, ahead of the page that check already read.
+          if (listings === 5) held = [...held, late];
+        },
+      });
+      const args = { ...NOVEMBER, reviewer: "nobody" };
+      const first = await tool.execute(args, context);
+      expect(first.data).toMatchObject({ window: { complete: false } });
+      // 105 pull requests already read are updated while the question is away: two pages of front.
+      for (let number = 1; number <= 105; number += 1)
+        held = touched(held, number, { updated: later(number) });
+      armed = true;
+      const passes = await drain(tool, args, first.data.nextCursor as string);
+      expect(listings).toBeGreaterThanOrEqual(5);
+      expect(windowOf(passes)).toMatchObject({ scanned: 131, complete: true });
     });
   });
 

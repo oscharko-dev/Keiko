@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubAuditPull } from "./reviewAudit.js";
@@ -56,6 +57,8 @@ export interface WindowProgress {
   readonly tally: GitHubAuditTally;
   /** Milliseconds since the epoch at which the question's first call started. */
   readonly startedAt: number;
+  /** The fingerprint of the question this progress belongs to. */
+  readonly question: string;
 }
 
 export interface WindowChunk {
@@ -88,12 +91,19 @@ export function windowCursor(fingerprint: string, position: WindowPosition): str
   return `aw-${fingerprint}-${String(position.page)}-${String(position.index)}`;
 }
 
-/** The position a cursor names, when it belongs to this very question. */
-export function cursorPosition(cursor: unknown, fingerprint: string): WindowPosition | undefined {
-  if (typeof cursor !== "string") return undefined;
-  const match = CURSOR.exec(cursor);
-  if (match?.[1] !== fingerprint) return undefined;
-  return { page: Number(match[2]), index: Number(match[3]) };
+/**
+ * A continuation's cursor. Its token is drawn for this one continuation, never derived from the
+ * question alone: two runs of one question, or a retried call, never share a cursor, so neither
+ * can pick up the other's tally.
+ */
+export function continuationCursor(fingerprint: string, position: WindowPosition): string {
+  const token = sha256Hex(canonicalise({ fingerprint, nonce: randomUUID() })).slice(0, 32);
+  return windowCursor(token, position);
+}
+
+/** Whether a value has the shape of a continuation cursor. */
+export function isWindowCursor(cursor: unknown): cursor is string {
+  return typeof cursor === "string" && CURSOR.test(cursor);
 }
 
 /** Earlier calls of a question, by cursor. A restart or eviction makes a cursor unknown: refused. */
@@ -115,8 +125,8 @@ export function createWindowMemo(): {
   };
 }
 
-export function startOfWindow(startedAt: number): WindowProgress {
-  return { position: { page: 1, index: 0 }, tally: emptyTally(), startedAt };
+export function startOfWindow(startedAt: number, question: string): WindowProgress {
+  return { position: { page: 1, index: 0 }, tally: emptyTally(), startedAt, question };
 }
 
 /**
@@ -127,6 +137,11 @@ export const GITHUB_AUDIT_CLOCK_MARGIN_MS = 600_000;
 
 function stopped(walk: Walk, next: WindowPosition | undefined): WindowChunk {
   return { entries: walk.entries, scanned: walk.scanned, evaluated: walk.evaluated, next };
+}
+
+/** Where a walk stands, as a cursor can carry it: past the last row of a page is the next page. */
+function parkedAt(at: WindowPosition): WindowPosition {
+  return at.index >= GITHUB_AUDIT_LIST_PAGE_SIZE ? { page: at.page + 1, index: 0 } : at;
 }
 
 function overBudget(walk: Walk, reads: WindowReads): boolean {
@@ -236,12 +251,45 @@ function front(
   return step(restart(walk, { page: 1, index: 0 }), { ...base, lane });
 }
 
+/**
+ * Whether the list's first page holds a pull request of the window that was updated since the
+ * question started and is not read yet. Any update moves a pull request to the very front, so one
+ * that moved while the last front pass ran is found here.
+ */
+function movedToFront(page: ListPage, walk: Walk, base: Base): boolean {
+  const since = base.startedAt - GITHUB_AUDIT_CLOCK_MARGIN_MS;
+  return page.rows.some((row) => {
+    const listed = listedPull(row);
+    if (listed === undefined) return true;
+    const recent = listed.updatedAt === undefined || listed.updatedAt >= since;
+    return (
+      recent &&
+      listedPullMatches(base.window, listed) &&
+      !base.tally.evaluated.has(listed.number) &&
+      !walk.evaluated.includes(listed.number)
+    );
+  });
+}
+
+/**
+ * The end of the walk: the first page is read once more, and while it shows a pull request that
+ * moved to the front during the last pass, the front is read again. Each repeat reads at least one
+ * more pull request, so it ends; the budget can park it, never skip it.
+ */
+async function settle(walk: Walk, base: Base, at: WindowPosition): Promise<WindowChunk | Refused> {
+  if (overBudget(walk, base.reads)) return stopped(walk, at);
+  const page = await base.reads.listPage(1);
+  if ("refused" in page) return page;
+  if (!movedToFront(page, walk, base)) return stopped(walk, undefined);
+  return front(walk, base, at, (final) => settle(final, base, at));
+}
+
 /** The window itself from a position; once read out, the front is read again before it is done. */
 function main(walk: Walk, base: Base, from: WindowPosition): Promise<WindowChunk | Refused> {
   const lane: Lane = {
     ends: (listed) => listEndsBefore(base.window, listed),
-    done: (last, at) => front(last, base, at, (final) => stopped(final, undefined)),
-    parked: (at) => ({ page: at.page, index: at.index }),
+    done: (last, at) => front(last, base, at, (final) => settle(final, base, at)),
+    parked: (at) => parkedAt({ page: at.page, index: at.index }),
   };
   return step(restart(walk, from), { ...base, lane });
 }
