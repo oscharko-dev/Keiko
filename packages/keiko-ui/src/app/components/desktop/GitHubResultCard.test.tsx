@@ -2350,7 +2350,7 @@ describe("the failed checks card", () => {
       "job:900:build:",
       "log:900:build:",
       "check-summary:900:build:",
-      "annotation:9:TS2322:src/a.ts",
+      "annotation:9:TS2322:src/a.ts:3",
     ]);
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -2483,6 +2483,30 @@ describe("failed check facts Keiko computed", () => {
     untrusted: true,
   });
 
+  it("renders two annotations with one title in one file without a duplicate React key", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      renderTranscript(
+        readExchange(
+          failures([
+            { ...summary, checkCount: 2 },
+            { ...annotation("inside", "src/a.ts"), line: 3 },
+            { ...annotation("inside", "src/a.ts"), line: 9 },
+          ]),
+        ),
+      );
+      const card = within(screen.getByRole("region", { name: "Failed checks" }));
+      expect(card.getByText(/src\/a\.ts:3/u)).toBeVisible();
+      expect(card.getByText(/src\/a\.ts:9/u)).toBeVisible();
+      const duplicate = error.mock.calls.filter((call) =>
+        call.some((part) => typeof part === "string" && part.includes("same key")),
+      );
+      expect(duplicate).toEqual([]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("says whether an annotation's file is in the pull request's changes", () => {
     renderTranscript(
       readExchange(
@@ -2554,6 +2578,7 @@ describe("operations Keiko does not support yet", () => {
 
   it.each([
     ["pull-request-changed", "githubChange.rerunChanged"],
+    ["run-not-current", "githubChange.rerunNotCurrent"],
     ["run-in-progress", "githubChange.runInProgress"],
     ["invalid-arguments", "githubChange.rerunNotFailed"],
     ["outcome-unknown", "githubChange.rerunUnknown"],

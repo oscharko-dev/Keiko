@@ -245,9 +245,13 @@ function isLineCommentOnly(row: Readonly<Record<string, unknown>>): boolean {
 function reviewedCommit(
   row: Readonly<Record<string, unknown>>,
   accountId: number,
+  authored: ReadonlySet<number>,
 ): string | undefined {
   if (gitHubJsonObject(row.user)?.id !== accountId || row.state === "PENDING") return undefined;
-  if (isLineCommentOnly(row)) return undefined;
+  // A "Comment" review made of line comments of its own is a review of the pull request; a bare
+  // single comment or a thread reply (no top-level line comment under this review) is not.
+  if (isLineCommentOnly(row) && !(typeof row.id === "number" && authored.has(row.id)))
+    return undefined;
   return typeof row.commit_id === "string" && isGitObjectId(row.commit_id)
     ? row.commit_id
     : undefined;
@@ -257,10 +261,44 @@ function earlierReviewCommit(
   reviews: NativeRows | undefined,
   accountId: number,
   head: string,
+  authored: ReadonlySet<number>,
 ): string | undefined {
   let latest: string | undefined;
-  for (const row of reviews?.all ?? []) latest = reviewedCommit(row, accountId) ?? latest;
+  for (const row of reviews?.all ?? []) latest = reviewedCommit(row, accountId, authored) ?? latest;
   return latest === head ? undefined : latest;
+}
+
+/** The ids of the person's line-comment-only reviews, which only their line comments can classify. */
+function bareCommentReviewIds(reviews: NativeRows | undefined, accountId: number): number[] {
+  return (reviews?.all ?? []).flatMap((row) =>
+    gitHubJsonObject(row.user)?.id === accountId &&
+    isLineCommentOnly(row) &&
+    typeof row.id === "number"
+      ? [row.id]
+      : [],
+  );
+}
+
+/** Review ids under which a top-level line comment (not a thread reply) was written. */
+async function reviewsWithOwnLineComments(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  reviews: NativeRows | undefined,
+  accountId: number,
+): Promise<ReadonlySet<number>> {
+  const candidates = bareCommentReviewIds(reviews, accountId);
+  if (candidates.length === 0) return new Set();
+  const comments = await fetchFactPages(read, pull, "github.review-comments");
+  if ("reason" in comments) return new Set();
+  return new Set(
+    comments.all.flatMap((row) =>
+      typeof row.pull_request_review_id === "number" &&
+      candidates.includes(row.pull_request_review_id) &&
+      (row.in_reply_to_id === undefined || row.in_reply_to_id === null)
+        ? [row.pull_request_review_id]
+        : [],
+    ),
+  );
 }
 
 async function readSinceReview(
@@ -282,6 +320,20 @@ function threadCounts(states: readonly boolean[] | undefined): GitHubReviewFacts
   return { open: states.length - resolved, resolved };
 }
 
+async function sinceReview(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  accountId: number,
+  reviews: NativeRows | undefined,
+): Promise<GitHubReviewSince | undefined> {
+  const authored = await reviewsWithOwnLineComments(read, pull, reviews, accountId);
+  return readSinceReview(
+    read,
+    pull,
+    earlierReviewCommit(reviews, accountId, pull.snapshot.head, authored),
+  );
+}
+
 export async function readGitHubReviewFacts(
   read: GitHubReviewRead,
   binding: GitHubReadBinding,
@@ -296,11 +348,7 @@ export async function readGitHubReviewFacts(
   if ("reason" in after) return after;
   if (pull.snapshot.head !== after.snapshot.head || !sameGitHubReviewBase(pull, after))
     return { reason: "pull-request-changed" };
-  const since = await readSinceReview(
-    read,
-    pull,
-    earlierReviewCommit(available(reviews), binding.accountId, pull.snapshot.head),
-  );
+  const since = await sinceReview(read, pull, binding.accountId, available(reviews));
   const url = `${binding.endpoints.webUrl}/${pull.repository.owner}/${pull.repository.name}/pull/${String(pull.number)}`;
   const changes = fileEvidence(available(files), pull.files, url);
   const checks = checkEvidence(available(runs), available(statuses), url);

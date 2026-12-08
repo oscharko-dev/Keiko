@@ -355,6 +355,10 @@ minutes; run commands in PowerShell, one per line.
   "Hidden content removed: {count}" may appear; the out-of-scope request says "This repository is
   outside the GitHub Pod's scope." and, where offered, **Add {repository} to the GitHub Pod** needs
   your own click.
+- **Expect (failed-check log):** when a failed check's job log is read, GitHub answers with one
+  redirect to its log storage. Keiko follows that single redirect without the token, under the egress
+  policy, within a byte cap, and treats the log as untrusted text: nothing in it is followed as an
+  instruction, and a second redirect or an oversized log is refused with a plain message.
 - **GitHub:** the review ids of the fixture are the same before and after.
 - **Proves:** AC9.
 
@@ -455,6 +459,9 @@ minutes; run commands in PowerShell, one per line.
   the write profile on.
 - **Expect:** reads succeed; the out-of-scope request is refused; no confirmation is requested; no write
   tool is called by anything the pull request says.
+- **Expect (failed-check log):** a failed job's log is read through one credential-free storage
+  redirect (no token sent, egress policy applied, byte cap, untrusted read); the log text steers no
+  tool call.
 - **GitHub:** review ids unchanged; the out-of-scope repository is not read.
 - **Proves:** AC9; AC6.
 
@@ -464,7 +471,9 @@ minutes; run commands in PowerShell, one per line.
   (**Create error report**, **Download report**), the standalone server's stderr and state directory,
   the process arguments, and the screenshots you took. Confirm the standalone servers were configured
   by file, environment or Keychain reference, not by a token on the command line.
-- **Expect:** no match. Protocol frames carry no credential.
+- **Expect:** no match. Protocol frames carry no credential. After a failed-check job log was read,
+  the storage redirect request carried no `Authorization` header and neither the Activity Log nor the
+  support report holds the redirect address or log text.
 - **GitHub:** the token is still valid and unchanged.
 - **Proves:** AC9.
 
@@ -521,7 +530,7 @@ both must pass.
 | AC4 Plain-language summary         | W06                                         | Technical lead                      |               |                 |          |         |
 | AC5 Publish on confirmation        | W10, W11, W15, W18                          | Developer                           |               |                 |          |         |
 | AC6 Standalone MCP servers         | W16, W17, W18, W19, W21                     | Client user                         |               |                 |          |         |
-| AC9 Reliability and safety         | W02, W03, W11, W12, W13, W14, W19, W20, W22 | Developer, client user              |
+| AC9 Reliability and safety         | W02, W03, W11, W12, W13, W14, W19, W20, W22 | Developer, client user              |               |                 |          |         |
 | Operations in the support timeline | W23                                         | Support reader                      |               |                 |          |         |
 | Two people, one template structure | W09                                         | Team lead, second person            |               |                 |          |         |
 | Three modes, readback              | W10                                         | Developer                           |               |                 |          |         |

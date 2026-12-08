@@ -18,6 +18,7 @@ import { unsupportedGitHubOperation } from "./accountingAnswer.js";
 import {
   GITHUB_READ_ANY_PAGE,
   GITHUB_READ_INPUT_FIELDS,
+  GITHUB_READ_MAX_ITEMS,
   GITHUB_READ_REPOSITORY,
   GITHUB_READ_RESULT,
   githubPodReadOperations,
@@ -140,7 +141,7 @@ function declaration(
       bounds: {
         maxArgumentBytes: 4096,
         maxResultBytes: 65536,
-        maxResultCount: 60,
+        maxResultCount: GITHUB_READ_MAX_ITEMS,
         maxDurationMs,
       },
       idempotency: "server-key-required",

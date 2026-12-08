@@ -80,8 +80,15 @@ export function isGitHubReviewPublicationChoice(
 }
 
 export const GITHUB_REVIEW_BODY_MAX = 65_536;
-/** Bounds per-anchor diff verification and the exact confirmation document. */
-export const GITHUB_REVIEW_INLINE_MAX = 512;
+/**
+ * A runaway-loop backstop, not a GitHub limit: GitHub's "Create a review for a pull request"
+ * documents no maximum for the `comments` array. The count stays bounded only because every
+ * comment is verified against the diff, listed in the exact confirmation document and read back
+ * in pages of at most 100 (one sequential request each, under GitHub's secondary rate limit), so
+ * a loop that keeps adding anchors must end. It is far above any review a person can read; memory
+ * is bounded separately by the per-comment body bound. The former 512 ended healthy reviews.
+ */
+export const GITHUB_REVIEW_INLINE_MAX = 4096;
 
 export interface GitHubReviewInlineComment {
   readonly path: string;

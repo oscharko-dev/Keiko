@@ -15,8 +15,12 @@ export interface GitHubRerunPin {
   readonly attempt: number;
 }
 
-/** A run that is still queued or running has no failed jobs to run again yet. */
-export type GitHubRerunRefusal = GitHubReadRefusal | "run-in-progress";
+/**
+ * A run that is still queued or running has no failed jobs to run again yet, and a run of an older
+ * commit is not the pull request's current run (a real change after the preview is
+ * `pull-request-changed`, reported by the confirmation, never by this read).
+ */
+export type GitHubRerunRefusal = GitHubReadRefusal | "run-in-progress" | "run-not-current";
 
 /** The pin and what the card shows about the run, read from the same row. */
 export interface GitHubRerunPreview {
@@ -112,7 +116,7 @@ function pinRun(
     gitHubJsonObject(run.repository)?.id !== repositoryId
   )
     return { reason: "github-response-unavailable" };
-  if (run.head_sha !== head) return { reason: "pull-request-changed" };
+  if (run.head_sha !== head) return { reason: "run-not-current" };
   if (run.status !== "completed") return { reason: "run-in-progress" };
   if (!RERUNNABLE.has(run.conclusion)) return { reason: "invalid-arguments" };
   return { pin: { head, attempt }, rerun: { workflow, event, attempt, head } };

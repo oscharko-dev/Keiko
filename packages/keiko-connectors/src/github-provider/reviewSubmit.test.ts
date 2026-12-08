@@ -982,7 +982,7 @@ function nativePageFixture(options: InlineReadbackCase): {
   return { anchored, pages, ports: { ...ports, read, write }, write };
 }
 
-it.each([201, GITHUB_REVIEW_INLINE_MAX])(
+it.each([201, 513, 1000, GITHUB_REVIEW_INLINE_MAX])(
   "reads all %i confirmed inline comments on publication and replay",
   async (count) => {
     const { anchored, pages, ports, write } = nativePageFixture({ count });

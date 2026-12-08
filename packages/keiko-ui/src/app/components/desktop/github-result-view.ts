@@ -847,6 +847,7 @@ function notSupportedHint(
 const RERUN_REFUSALS = hintTable({
   "githubChange.rerunPermission": "access-forbidden missing-permission",
   "githubChange.rerunChanged": "pull-request-changed",
+  "githubChange.rerunNotCurrent": "run-not-current",
   "githubChange.rerunNotFailed": "invalid-arguments",
   "githubChange.rerunUnknown": "outcome-unknown",
 });
@@ -1084,6 +1085,11 @@ function checkLocation(path: unknown, line: unknown): string | undefined {
   return row === undefined ? file : `${file}:${String(row)}`;
 }
 
+/** A row's key parts joined, with the line appended only when the row has one. */
+function checkRowId(parts: readonly unknown[], line: unknown): string {
+  return (line === undefined ? parts : [...parts, line]).join(":");
+}
+
 /**
  * The failed-check read's own rows: the summary row states the outcome (a count only when the
  * connector knows it exactly), whether detail is missing, and the short commit; an annotation names its file as `path:line`.
@@ -1104,11 +1110,12 @@ function checkFailureItem(item: GitHubResultRecord): GitHubResultRecord {
   }
   const { path, line, ...fields } = item;
   const location = checkLocation(path, line);
-  // The row's key: what it is, which run or check run it belongs to, its title and its file.
+  // The row's key: what it is, which run or check run it belongs to, its title, its file and its
+  // line: two annotations with one title in one file are told apart by where they point.
   const source = gitHubResultCount(fields.runId) ?? gitHubResultCount(fields.checkRunId);
   const rest =
     fields.id === undefined && source !== undefined
-      ? { ...fields, id: [fields.type, source, fields.title, path].join(":") }
+      ? { ...fields, id: checkRowId([fields.type, source, fields.title, path], line) }
       : fields;
   return location === undefined ? rest : { ...rest, location };
 }

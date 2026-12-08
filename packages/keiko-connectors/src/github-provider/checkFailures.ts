@@ -124,21 +124,23 @@ export function spellsGitHubCredential(floor: (text: string) => boolean, value: 
  * credential and redacted, before any truncation can split a credential and hide it from a test.
  */
 function textPolicy(session: Session): GitCiFailureTextPolicy {
-  return policyWith(session, {});
+  return policyWith(session);
 }
 
 /**
- * A job log is plain text, not source: read as code, GitHub's "***" mask of a step's secret in its
- * env block is a YAML alias that does not parse, and the refused projection would mask the rest of
- * the excerpt with the error mark it exists to show. Credentials are masked either way.
+ * A job log, an annotation and a status are plain text that may still hold key-value data. GitHub
+ * writes "***" for a step's masked secret, which read as YAML is an alias that does not parse: the
+ * refused projection would mask the rest of the excerpt, the error mark included. The mark is
+ * replaced first, then the value is projected as usual, so a block scalar's value (`password: |`)
+ * is masked too.
  */
 function logTextPolicy(session: Session): GitCiFailureTextPolicy {
-  return policyWith(session, { inferSourceLanguage: false });
+  return policyWith(session, (value) => value.replaceAll("***", "[REDACTED]"));
 }
 
 function policyWith(
   session: Session,
-  options: { readonly inferSourceLanguage?: boolean },
+  neutralise: (value: string) => string = (value) => value,
 ): GitCiFailureTextPolicy {
   return {
     stripTerminal: stripVTControlCharacters,
@@ -146,7 +148,7 @@ function policyWith(
       const floors = [...session.floors];
       if (floors.some((floor) => spellsGitHubCredential(floor, value)))
         session.credentialSeen = true;
-      return redact(value, [], options);
+      return redact(neutralise(value), []);
     },
   };
 }
@@ -303,7 +305,8 @@ async function failedRunPages(
     "index",
   );
   if (result === undefined) return stopList(session, runs);
-  if ("reason" in result) return result;
+  // A page above the transport cap is not read: the list stops here and says it is incomplete.
+  if ("reason" in result) return pageCut(result.reason) ? stopList(session, runs) : result;
   const rows = rowsOf(gitHubJsonObject(result.body)?.check_runs);
   if (rows === undefined) return BAD;
   const failed = rows.flatMap((row) => failedRun(row, head) ?? []);
@@ -311,6 +314,11 @@ async function failedRunPages(
   if (!result.more) return found;
   if (page === CHECK_PAGES) return stopList(session, found);
   return failedRunPages(session, head, page + 1, found);
+}
+
+/** The transport cut a page above its size cap: the page is left out, the rest still answers. */
+function pageCut(reason: GitHubReadRefusal): boolean {
+  return reason === "github-response-unavailable";
 }
 
 /** The list ends here unread: the context says so and no failed count is stated for it. */
@@ -365,14 +373,18 @@ async function annotationPages(
     session.collection.truncated = true;
     return undefined;
   }
-  if ("reason" in result) return result;
+  if ("reason" in result) {
+    if (!pageCut(result.reason)) return result;
+    session.collection.truncated = true;
+    return undefined;
+  }
   const rows = rowsOf(result.body);
   if (rows === undefined) return BAD;
   for (const row of rows)
     appendGitCiAnnotation(
       annotationRow(row),
       { kind: "check-run", id: run.id },
-      textPolicy(session),
+      logTextPolicy(session),
       session.collection,
     );
   if (!result.more) return undefined;
@@ -547,7 +559,7 @@ async function readStatuses(
   }
   const rows = rowsOf(gitHubJsonObject(result.body)?.statuses);
   if (rows === undefined) return BAD;
-  const policy = textPolicy(session);
+  const policy = logTextPolicy(session);
   const failed = rows.flatMap((row) => failedStatus(row, policy) ?? []);
   // A status read before the list stopped is kept; the rest is stated as unread.
   const kept = failed.filter((entry) => chargeKept(session, entry));

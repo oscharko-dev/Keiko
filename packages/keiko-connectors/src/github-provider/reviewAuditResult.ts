@@ -32,6 +32,8 @@ export interface GitHubReviewAuditObservation {
   /** Pull requests whose reviews were not all read, and of those, how many a reviewer filter could not place. */
   readonly reviewsIncomplete?: number;
   readonly reviewerUnknown?: number;
+  /** Merged pull requests whose decision by an account without write access was set aside. */
+  readonly outsideDecisions?: number;
 }
 
 /** The facts every result carries: a page audit says which page and where it goes on. */

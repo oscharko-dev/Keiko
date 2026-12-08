@@ -5029,7 +5029,7 @@ type ReviewedAsk =
   | { readonly decision: Ask; readonly proof?: CodingGitHubReviewProof }
   | { readonly reason: GitHubReviewSubmitFailure; readonly headDelta?: GitHubReviewDelta };
 
-function githubWriteAsk(
+export function githubWriteAsk(
   decision: Ask,
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
@@ -5145,7 +5145,7 @@ function jsonArguments(value: Readonly<Record<string, unknown>>): CatalogJsonObj
  * An allowed action as it is, an asked one after the human's decision and the re-check of its
  * paths: a refusal found by the re-check, or the decision itself.
  */
-async function humanDecidedOutcome(
+export async function humanDecidedOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
   request: OpenCodeNativePolicyRequest,

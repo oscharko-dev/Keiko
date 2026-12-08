@@ -98,6 +98,33 @@ const RERUN_LEADING_EN = /^run .*\bagain$/u;
 const RERUN_TRAILING =
   /\b(?:neu starten|erneut (?:ausführen|starten)|(?:nochmal|noch einmal) (?:ausführen|starten)|run again)$/u;
 
+// A re-run is only a request when it is affirmative, addressed or imperative, and names jobs, runs,
+// a workflow or checks as its object; prohibitions, questions and "tell me" forms are not.
+const RERUN_WORD = /^(?:rerun|re-run|restart|retry|wiederhole|wiederholen)\b/u;
+const RERUN_OBJECT =
+  /\b(?:jobs?|runs?|workflows?|checks?|prüfungen|prüfung|läufe|lauf|workflow-läufe|workflow-lauf)\b/u;
+const RERUN_NEGATION = /\b(?:no|without|ohne|kein\p{L}*)\b/u;
+// "Run me through", "tell us about", "erkläre mir": the person asks to be told, not for a re-run.
+const RERUN_TELL_ME_EN =
+  /\b(?:(?:run|walk|take|talk) (?:me|us) through|(?:tell|show) (?:me|us))\b/u;
+const RERUN_TELL_ME_DE = /\b(?:erkläre?|zeige?|sage?) (?:mir|uns)\b/u;
+
+function rerunShaped(request: string, addressed: boolean): boolean {
+  return (
+    RERUN_WORD.test(request) ||
+    RERUN_LEADING_DE.test(request) ||
+    RERUN_LEADING_EN.test(request) ||
+    (addressed && RERUN_TRAILING.test(request))
+  );
+}
+
+function rerunRequested(request: string, addressed: boolean, question: boolean): boolean {
+  if (question && !addressed) return false;
+  if (RERUN_NEGATION.test(request)) return false;
+  if (RERUN_TELL_ME_EN.test(request) || RERUN_TELL_ME_DE.test(request)) return false;
+  return RERUN_OBJECT.test(request);
+}
+
 const READ_REQUEST =
   /^(?:read|show|list|describe|explain|summarize|find|lies|zeige?|liste|beschreibe|erkläre|suche)\b/u;
 const TARGET_FIRST =
@@ -142,7 +169,7 @@ function affirmativeGitHubClause(request: string): boolean {
   );
 }
 
-function changeClause(clause: string): boolean {
+function changeClause(clause: string, question: boolean): boolean {
   const request = removeRequestPrefixes(clause);
   const creation = ISSUE_CREATION.exec(request)?.[0];
   const action =
@@ -150,10 +177,12 @@ function changeClause(clause: string): boolean {
       ? creation
       : request;
   if (!affirmativeGitHubClause(action)) return false;
+  const addressed = request !== clause;
+  if (rerunShaped(request, addressed)) return rerunRequested(request, addressed, question);
   const [first] = request.split(" ", 1);
   if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
   if (separableChange(request)) return true;
-  return finalChangeRequested(request, request !== clause);
+  return finalChangeRequested(request, addressed);
 }
 
 /** German "mache Issue ... zu" and "starte ... neu", where the verb's particle ends the clause. */
@@ -173,7 +202,7 @@ function finalChangeRequested(request: string, addressed: boolean): boolean {
   );
 }
 
-function changeSentence(text: string): boolean {
+function changeSentence(text: string, question: boolean): boolean {
   const sentence = text.split(/:(?= |$)/u, 1)[0]?.trim() ?? "";
   const command = removeRequestPrefixes(sentence);
   if (
@@ -183,7 +212,10 @@ function changeSentence(text: string): boolean {
     command.startsWith("do not ")
   )
     return false;
-  return changeClause(sentence) || sentence.split(ACTION_CONJUNCTION).some(changeClause);
+  return (
+    changeClause(sentence, question) ||
+    sentence.split(ACTION_CONJUNCTION).some((clause) => changeClause(clause, question))
+  );
 }
 
 function unquotedText(text: string): string {
@@ -212,7 +244,11 @@ function unquotedText(text: string): string {
 
 export function requestsGitHubChange(text: string): boolean {
   const human = unquotedText(text.toLowerCase()).replace(/[^\S\n]+/gu, " ");
-  return human.split(/(?:[.!?;](?:\s+|$)|\n+)/u).some(changeSentence);
+  const parts = human.split(/([.!?;](?:\s+|$)|\n+)/u);
+  return parts.some(
+    (sentence, index) =>
+      index % 2 === 0 && changeSentence(sentence, (parts[index + 1] ?? "").startsWith("?")),
+  );
 }
 
 export function requestedChatReplyComment(text: string, mode: ReviewMode): number | undefined {

@@ -202,7 +202,7 @@ describe("re-running failed jobs", () => {
   });
 
   it.each([
-    ["a run at another head than the pull request", { head_sha: MOVED }, "pull-request-changed"],
+    ["a run at another head than the pull request", { head_sha: MOVED }, "run-not-current"],
     ["a run that is still running", { status: "in_progress", conclusion: null }, "run-in-progress"],
     ["a successful run", { conclusion: "success" }, "invalid-arguments"],
     ["a run of another repository", { repository: { id: 18 } }, "github-response-unavailable"],

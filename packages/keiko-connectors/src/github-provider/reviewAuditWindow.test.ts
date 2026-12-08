@@ -8,6 +8,7 @@ import type { GitHubAuditPull, GitHubAuditReview } from "./reviewAudit.js";
 import {
   listedPull,
   listedPullMatches,
+  hasOutsideDecision,
   mergedDecision,
   parseAuditDate,
   parseAuditWindow,
@@ -41,6 +42,7 @@ function review(
     id: 1,
     state,
     body: "",
+    writer: true,
     commit,
     ...(login === undefined ? {} : { login }),
     ...(submittedAt === null ? {} : { submittedAt }),
@@ -154,6 +156,27 @@ describe("the decision on the merged commit", () => {
     expect(
       decide(pull([review("ada", "APPROVED"), review("bob", "CHANGES_REQUESTED")]), HEAD),
     ).toBe("changes-requested");
+  });
+
+  it("lets only owners, members and collaborators decide the verdict", () => {
+    const outsider = (login: string, state: GitHubAuditReview["state"]): GitHubAuditReview => ({
+      ...review(login, state),
+      writer: false,
+    });
+    expect(decide(pull([outsider("eve", "APPROVED")]), HEAD)).toBe("no-approval");
+    const blocked = [review("ada", "APPROVED"), outsider("eve", "CHANGES_REQUESTED")];
+    expect(decide(pull(blocked), HEAD)).toBe("approved");
+    expect(hasOutsideDecision(pull(blocked), MERGED_MS)).toBe(true);
+    expect(hasOutsideDecision(pull([review("ada", "APPROVED")]), MERGED_MS)).toBe(false);
+    // A review without a recorded association is not known to come from a writer.
+    const unknown: GitHubAuditReview = {
+      id: 1,
+      state: "APPROVED",
+      body: "",
+      login: "eve",
+      commit: HEAD,
+    };
+    expect(decide(pull([{ ...unknown, submittedAt: MERGED_MS - 1 }]), HEAD)).toBe("no-approval");
   });
 
   it("keeps a reviewer's request for changes on an earlier commit standing", () => {
@@ -418,7 +441,18 @@ describe("windowed review audit", () => {
       return options.failList === true ? reply({}, 500) : list(options, query);
     const number = Number(/\/pulls\/(\d+)\/reviews$/u.exec(path)?.[1]);
     const size = Number(query.get("per_page") ?? "30");
-    return options.reviews?.(number, page, size) ?? reply(DEFAULT_REVIEW);
+    return withAssociation(options.reviews?.(number, page, size) ?? reply(DEFAULT_REVIEW));
+  }
+
+  /** GitHub names every reviewer's relationship to the repository; a fixture row defaults to MEMBER. */
+  function withAssociation(result: GitHubHttpReadResult): GitHubHttpReadResult {
+    if (result.kind !== "response" || !Array.isArray(result.body)) return result;
+    const body = result.body.map((row: unknown) =>
+      typeof row === "object" && row !== null && !("author_association" in row)
+        ? { ...row, author_association: "MEMBER" }
+        : row,
+    );
+    return { ...result, body };
   }
 
   function setup(
@@ -1313,6 +1347,53 @@ describe("windowed review audit", () => {
         window: { pulls: 0, reviewers: [], reviewerUnknown: 0 },
       });
     });
+  });
+
+  it("keeps truncated on the last call when only an earlier chunk cut its reviews", async () => {
+    const total = GITHUB_AUDIT_WINDOW_PULLS_PER_CALL + 10;
+    const rows = Array.from({ length: total }, (_, index) => ({
+      number: index + 1,
+      merged: MERGED_AT,
+      updated: new Date(Date.UTC(2026, 10, 20) - index * 60_000).toISOString(),
+    }));
+    const commented = (id: number): Record<string, unknown> => ({
+      id,
+      state: "COMMENTED",
+      body: "",
+      user: { login: "bob" },
+      commit_id: HEAD,
+      submitted_at: BEFORE_MERGE,
+    });
+    const { tool } = setup({
+      rows,
+      reviews: (number) =>
+        reply(number === 1 ? Array.from({ length: 25 }, (_, index) => commented(index + 1)) : []),
+    });
+    const first = await tool.execute(NOVEMBER, context);
+    expect(first.data).toMatchObject({ truncated: true });
+    const last = await tool.execute({ ...NOVEMBER, cursor: nextCursorOf(first) }, context);
+    expect(last.data).toMatchObject({ truncated: true, window: { pulls: total, complete: true } });
+  });
+
+  it("sets aside a decision by an account without write access and says so", async () => {
+    const { tool, observe } = setup({
+      rows: [{ number: 1, merged: MERGED_AT, updated: "2026-11-20T00:00:00Z" }],
+      reviews: () =>
+        reply(
+          [
+            { id: 1, state: "APPROVED", body: "", user: { login: "eve" }, commit_id: HEAD },
+            { id: 2, state: "CHANGES_REQUESTED", body: "", user: { login: "mallory" } },
+          ].map((row) => ({ ...row, submitted_at: BEFORE_MERGE, author_association: "NONE" })),
+        ),
+    });
+    const result = await tool.execute(NOVEMBER, context);
+    expect(result.data).toMatchObject({
+      window: {
+        decisions: { approved: 0, changesRequested: 0, noApproval: 1 },
+        outsideDecisions: 1,
+      },
+    });
+    expect(observe.mock.calls[0]?.[1]).toMatchObject({ windowed: true, outsideDecisions: 1 });
   });
 
   it("counts an approval submitted after the merge as no approval at merge", async () => {

@@ -144,6 +144,7 @@ function windowFacts(
     ...listedReviewers(tally),
     reviewsIncomplete: tally.reviewsIncomplete,
     reviewerUnknown: tally.reviewerUnknown,
+    outsideDecisions: tally.outsideDecisions,
     complete,
   };
 }
@@ -157,7 +158,7 @@ function windowObservation(
   const { decisions } = tally;
   return {
     ...observation(audit, templates),
-    truncated: audit.truncated || !complete || tally.reviewsIncomplete > 0,
+    truncated: tally.truncated || !complete || tally.reviewsIncomplete > 0,
     windowed: true,
     merged: tally.merged,
     approved: decisions.approved,
@@ -168,6 +169,7 @@ function windowObservation(
     complete,
     reviewsIncomplete: tally.reviewsIncomplete,
     reviewerUnknown: tally.reviewerUnknown,
+    outsideDecisions: tally.outsideDecisions,
   };
 }
 
@@ -283,7 +285,7 @@ export async function auditWindow(
         totals: tally.templates,
         window: windowFacts(echoOf(args, window), tally, complete, window),
         // Once a pull request was read in part, every later result says so too.
-        truncated: audit.truncated || !complete || tally.reviewsIncomplete > 0,
+        truncated: tally.truncated || !complete || tally.reviewsIncomplete > 0,
         ...(cursor === undefined ? {} : { nextCursor: cursor }),
       },
     },

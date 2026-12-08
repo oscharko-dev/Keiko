@@ -41,6 +41,7 @@ const REASONS = [
   "branch-open-base",
   "branch-changed",
   "run-in-progress",
+  "run-not-current",
   "outcome-unknown",
   "transport",
   "aborted",
@@ -263,6 +264,8 @@ const REVIEW_AUDIT = defineActivityLogOperation({
     // could not place.
     reviewsIncomplete: OPTIONAL_COUNT,
     reviewerUnknown: OPTIONAL_COUNT,
+    // Merged pull requests whose decision by an account without write access was set aside.
+    outsideDecisions: OPTIONAL_COUNT,
     complete: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],
@@ -417,6 +420,7 @@ const ERROR_KIND: Readonly<
   "branch-open-base": null,
   "branch-changed": null,
   "run-in-progress": null,
+  "run-not-current": null,
   aborted: null,
 };
 

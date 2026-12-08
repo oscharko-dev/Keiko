@@ -43,6 +43,11 @@ export interface GitHubAuditReview {
   readonly commit?: string;
   /** When the review was submitted, in milliseconds since the epoch; absent when GitHub sent none. */
   readonly submittedAt?: number;
+  /**
+   * The reviewer holds a write relationship to the repository: GitHub's `author_association` is
+   * OWNER, MEMBER or COLLABORATOR. Absent or false means the review decides nothing.
+   */
+  readonly writer?: boolean;
 }
 
 export interface GitHubAuditPull {

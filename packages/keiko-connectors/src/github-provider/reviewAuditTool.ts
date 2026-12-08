@@ -46,7 +46,7 @@ export { GITHUB_REVIEW_AUDIT, type GitHubReviewAuditObservation };
 const TITLE = "Audit pull request reviews, for a page or a time window";
 // At most GITHUB_DISCOVERY_DESCRIPTION_MAX characters: github_discover lists it as written.
 const DESCRIPTION =
-  "Audit PR reviews and templates. With since, until, mergedOnly, author or reviewer, Keiko counts merge decisions and reviewers; repeat with nextCursor until window.complete. Quote its counts; report truncated, reviewsIncomplete, reviewerUnknown above 0.";
+  "Audit PR reviews and templates. With since, until, mergedOnly, author or reviewer, Keiko counts merge decisions; repeat with nextCursor until window.complete. Quote its counts; report truncated, reviewsIncomplete, reviewerUnknown, outsideDecisions above 0.";
 const NATURAL = { type: "integer", minimum: 0 } as const;
 const STRING = { type: "string" } as const;
 
@@ -173,6 +173,9 @@ const WINDOW_RESULT = object(
     // place because the reviewer may be among the reviews that were not read.
     reviewsIncomplete: NATURAL,
     reviewerUnknown: NATURAL,
+    // Merged pull requests with a decision by an account that is no owner, member or collaborator;
+    // such a decision is set aside and never decides the verdict.
+    outsideDecisions: NATURAL,
     complete: { type: "boolean" },
   },
   ["mergedOnly", "scanned", "pulls", "merged", "notMerged", "decisions", "complete"],

@@ -60,6 +60,21 @@ it("stages and confirms sixty inline comments, with a specific refusal for the p
   });
 });
 
+it("stages and confirms a review above the former 512-comment limit", () => {
+  const comments = Array.from({ length: 513 }, (_, index) => ({
+    path: "src/main.ts",
+    line: index + 1,
+    side: "RIGHT" as const,
+    body: "Synthetic comment",
+  }));
+  const draft = reviewDraftBody({
+    ...OPTIONS,
+    input: { ...INPUT, summary: "Review the affected file.", comments },
+  });
+  if ("reason" in draft) throw new Error(`Refused: ${draft.reason}`);
+  expect(draft.comments).toHaveLength(513);
+});
+
 function template(
   provenance?: "disclosure",
 ): NonNullable<Parameters<typeof reviewDraftBody>[0]["template"]> {

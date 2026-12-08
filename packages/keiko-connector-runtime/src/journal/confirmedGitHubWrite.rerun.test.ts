@@ -106,10 +106,11 @@ describe("the card and journal of a re-run", () => {
 
   it.each([
     ["a green run", { conclusion: "success" }, "invalid-arguments"],
+    // A run of an older commit is not the pull request's current run (#4659 review).
     [
       "a run of another head than the pull request",
       { head_sha: "b".repeat(40) },
-      "pull-request-changed",
+      "run-not-current",
     ],
   ])("refuses %s while the card is prepared, so nobody approves it", async (_name, run, reason) => {
     const seen: Seen = { cards: [], keys: [] };

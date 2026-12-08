@@ -53,8 +53,9 @@ async function attemptNow(ctx, fixture) {
 
 /**
  * Re-running a failed run is an outward effect, so the card follows the access mode: Ask for
- * approval and Supervised workspace show it, Full access does not (the internet scope is allowed
- * there). The walk uses Ask for approval, answers the card once by declining, which leaves the
+ * approval and Supervised workspace show it; Full access shows none when the person's sentence
+ * names the workflow run and the pull request exactly (as this walk's does) and keeps the card for
+ * any vaguer sentence. The walk uses Ask for approval, answers the card once by declining, which leaves the
  * attempt as it was, and once by confirming, which starts exactly one more attempt at the same head.
  */
 export async function rerunWalk(ctx) {

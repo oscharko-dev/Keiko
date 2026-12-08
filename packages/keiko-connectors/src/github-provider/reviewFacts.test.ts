@@ -284,6 +284,30 @@ it.each([
   },
 );
 
+it.each([undefined, "RIGHT"] as const)(
+  "stages a start line equal to the line (start side %s) as a single-line comment",
+  async (startSide) => {
+    const { staged, stage } = stagingWithPatch();
+    const comment = {
+      path: "README.md",
+      line: 2,
+      side: "RIGHT",
+      body: "Please clarify.",
+      startLine: 2,
+      ...(startSide === undefined ? {} : { startSide }),
+    };
+    await expect(
+      stage.execute(
+        { number: 2, summary: "Change summary", comments: [comment] },
+        reviewInvocation(),
+      ),
+    ).resolves.toMatchObject({ data: { outcome: "staged" } });
+    expect(staged[0]?.comments).toEqual([
+      { path: "README.md", line: 2, side: "RIGHT", body: "Please clarify." },
+    ]);
+  },
+);
+
 it("stages only a named template offered for that turn", async () => {
   const { request, reads } = templateRequests();
   const { stage, list } = reviewToolFixture(request);
@@ -643,6 +667,27 @@ describe("GitHub review facts", () => {
       );
       if ("reason" in moved) throw new Error("Fact block unavailable");
       expect(moved.sinceReview?.commit).toBe(middle);
+    });
+
+    it("moves the baseline for a Comment review made of line comments, not for a reply", async () => {
+      const middle = "e".repeat(40);
+      const bare = { id: 77, commit_id: middle, user: { id: 15 }, state: "COMMENTED", body: "" };
+      const since = async (comments: readonly unknown[]): Promise<string | undefined> => {
+        const read: GitHubReviewRead = (operation) =>
+          operation.kind === "rest" && operation.path.endsWith("/comments")
+            ? reply(comments)
+            : withReview([mine, bare], () =>
+                reply({ total_commits: 3, behind_by: 0, files: names(0, 4) }),
+              )(operation);
+        const facts = await readGitHubReviewFacts(read, binding, pull);
+        if ("reason" in facts) throw new Error("Fact block unavailable");
+        return facts.sinceReview?.commit;
+      };
+      await expect(since([{ id: 1, pull_request_review_id: 77 }])).resolves.toBe(middle);
+      await expect(since([{ id: 2, pull_request_review_id: 77, in_reply_to_id: 1 }])).resolves.toBe(
+        earlier,
+      );
+      await expect(since([])).resolves.toBe(earlier);
     });
 
     it("shows nothing without an earlier review, for a pending one, or one on the head", async () => {

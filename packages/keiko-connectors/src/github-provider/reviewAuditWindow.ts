@@ -232,8 +232,21 @@ export function mergedDecision(
   // A review without a time cannot be placed before or after the merge; it is not guessed.
   if (placed.some((review) => unplaceable(review) && matters(review, placed, head)))
     return "unverified";
-  const standingAtMerge = placed.filter(({ submittedAt }) => (submittedAt ?? 0) <= mergedAt);
+  const standingAtMerge = placed.filter(
+    ({ submittedAt, writer }) => writer === true && (submittedAt ?? 0) <= mergedAt,
+  );
   return decisionOf(standingAtMerge, head);
+}
+
+/**
+ * Whether a reviewer without a recorded write relationship to the repository (GitHub's
+ * `author_association` is not owner, member or collaborator) wrote a decision that stood at the
+ * merge. Such decisions never decide the verdict; this says that some were set aside.
+ */
+export function hasOutsideDecision(pull: GitHubAuditPull, mergedAt: number): boolean {
+  return pull.reviews.some(
+    (review) => review.writer !== true && decisive(review) && (review.submittedAt ?? 0) <= mergedAt,
+  );
 }
 
 function unplaceable(review: GitHubAuditReview): boolean {
@@ -299,6 +312,16 @@ export interface GitHubAuditTally {
    * the reviews that were not read.
    */
   readonly reviewerUnknown: number;
+  /**
+   * Some chunk was audited in part (a review cap or the template history bound). It only ever
+   * turns on, so the last call of a question still says so after a later chunk was whole.
+   */
+  readonly truncated: boolean;
+  /**
+   * Merged pull requests whose standing decision includes a review by an account GitHub does not
+   * list as an owner, member or collaborator of the repository: such a review is not counted.
+   */
+  readonly outsideDecisions: number;
 }
 
 const NO_REASONS = {
@@ -331,6 +354,8 @@ export function emptyTally(): GitHubAuditTally {
     evaluated: new Set(),
     reviewsIncomplete: 0,
     reviewerUnknown: 0,
+    truncated: false,
+    outsideDecisions: 0,
   };
 }
 
@@ -424,10 +449,12 @@ export function addToTally(
   const decisions = { ...before.decisions };
   const evaluated = new Set([...before.evaluated, ...chunk.evaluated]);
   let merged = 0;
+  let outside = 0;
   for (const { pull, listed } of chunk.entries) {
     countReviewers(reviewers, pull, chunk.reviewer, listed.author);
     if (listed.mergedAt === undefined) continue;
     merged += 1;
+    outside += Number(hasOutsideDecision(pull, listed.mergedAt));
     decisions[mergedDecision(pull, listed.head, listed.mergedAt)] += 1;
   }
   return {
@@ -441,6 +468,8 @@ export function addToTally(
     evaluated,
     reviewsIncomplete: before.reviewsIncomplete + chunk.reviewsIncomplete,
     reviewerUnknown: before.reviewerUnknown + chunk.reviewerUnknown,
+    truncated: before.truncated || chunk.audit.truncated,
+    outsideDecisions: before.outsideDecisions + outside,
   };
 }
 

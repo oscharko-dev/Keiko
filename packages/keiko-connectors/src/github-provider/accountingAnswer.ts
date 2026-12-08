@@ -5,7 +5,12 @@ import {
   GITHUB_ACCOUNTING_VARIANTS,
 } from "./accountingLedger.generated.js";
 import { githubReadOperations, githubWriteOperations } from "./registry.js";
-import { buildVerbNameIndex, verbNameRoutes, type VerbNameIndex } from "./accountingVerbNames.js";
+import {
+  buildVerbNameIndex,
+  isIssueScopedAttachment,
+  verbNameRoutes,
+  type VerbNameIndex,
+} from "./accountingVerbNames.js";
 import type { GitHubDeployment } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 /** How far Keiko is from running a route, weakest first. `executable` never reaches the model as a refusal. */
@@ -33,6 +38,11 @@ const READ_AS_FILE: Readonly<Record<string, string>> = {
   "GET /repos/{owner}/{repo}/license":
     "Keiko has no separate operation for this. Read the file LICENSE (or LICENSE.md) with github.content.",
 };
+
+/** The route `github.update-issue` runs; the answer for a name that means one issue's own fields. */
+const ISSUE_ROUTE = "PATCH /repos/{owner}/{repo}/issues/{issue_number}";
+const ISSUE_ATTACHMENT_ANSWER =
+  "Keiko has no separate operation for this. Change an issue's or pull request's labels, assignees or milestone with github.update-issue: labels and assignees replace the whole set, so send the full list; milestone takes one milestone number.";
 
 const MAX_NAME_LENGTH = 200;
 const REPOSITORY_PREFIX = "repos/{owner}/{repo}/";
@@ -174,6 +184,8 @@ export function unsupportedGitHubOperation(
   name: string,
   deployment: GitHubDeployment,
 ): GitHubUnsupportedOperation | undefined {
+  if (isIssueScopedAttachment(name.trim()) && !isListedOperation(name.trim()))
+    return { route: ISSUE_ROUTE, grade: "deferred", why: ISSUE_ATTACHMENT_ANSWER };
   const found = candidates(name);
   const route = found.length === 1 ? found[0] : undefined;
   if (route === undefined) return undefined;

@@ -331,14 +331,18 @@ function rows(value: CatalogJsonValue | undefined): readonly Readonly<Record<str
 /**
  * A range runs from `startLine` to `line`. Without a start side it starts on the comment's own
  * side, as a person reads "lines 4 to 9" of one diff side; a start side without a start line is
- * dropped, so a lone half never silently turns a range into a single-line comment.
+ * dropped, so a lone half never silently turns a range into a single-line comment. A start line equal
+ * to the line is a single-line comment.
  */
 function inlineRange(
   startLine: unknown,
   startSide: unknown,
+  line: number,
   side: "LEFT" | "RIGHT",
 ): Pick<GitHubReviewInlineComment, "startLine" | "startSide"> {
   if (typeof startLine !== "number") return {};
+  // A range that starts where it ends, on the comment's own side, is one line, not a range.
+  if (startLine === line && (startSide === undefined || startSide === side)) return {};
   return { startLine, startSide: startSide === "LEFT" || startSide === "RIGHT" ? startSide : side };
 }
 
@@ -353,7 +357,7 @@ function content(args: CatalogJsonObject): GitHubReviewContent {
       typeof line === "number" &&
       (side === "LEFT" || side === "RIGHT") &&
       typeof body === "string"
-        ? [{ path, line, side, body, ...inlineRange(startLine, startSide, side) }]
+        ? [{ path, line, side, body, ...inlineRange(startLine, startSide, line, side) }]
         : [],
   );
   return {

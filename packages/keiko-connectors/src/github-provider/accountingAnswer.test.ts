@@ -6,8 +6,10 @@ import type {
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
+import { GITHUB_ENTERPRISE_SERVER_RELEASES } from "../github-connection-verification.js";
 import { unsupportedGitHubOperation } from "./accountingAnswer.js";
 import {
+  GITHUB_ACCOUNTING_DEPLOYMENTS,
   GITHUB_ACCOUNTING_ROUTES,
   GITHUB_ACCOUNTING_VARIANTS,
 } from "./accountingLedger.generated.js";
@@ -20,6 +22,25 @@ const RERUN = "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun";
 const CANCEL = "POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel";
 const JOB_LOG = "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs";
 const LOGS = "GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs";
+
+// "Each supported release is qualified or recorded" (#4617) holds only while the ledger grades
+// exactly the deployments a connection can be verified against: GitHub.com, Enterprise Cloud with
+// data residency, and every Enterprise Server release the verification names.
+describe("the ledger's deployments", () => {
+  it("are exactly the deployments and releases a connection is verified against", () => {
+    expect([...GITHUB_ACCOUNTING_DEPLOYMENTS]).toEqual([
+      "api.github.com",
+      "ghec",
+      ...GITHUB_ENTERPRISE_SERVER_RELEASES.map((release) => `ghes-${release}`),
+    ]);
+  });
+
+  it("grades every operation for every deployment", () => {
+    for (const variant of GITHUB_ACCOUNTING_VARIANTS) {
+      expect(variant.split(";")).toHaveLength(GITHUB_ACCOUNTING_DEPLOYMENTS.length);
+    }
+  });
+});
 
 describe("the ledger's answer for a route that github.content reads as a file", () => {
   it.each(["readme", "README", "license", "GET /repos/{owner}/{repo}/readme"])(
@@ -70,6 +91,31 @@ describe("the ledger's answer for an operation Keiko does not run", () => {
     expect(answer?.route).toBe(route);
     expect(answer?.why).toMatch(/\S/u);
   });
+
+  it.each([
+    "add_labels",
+    "add_label",
+    "remove_label",
+    "remove_labels",
+    "github_set_labels",
+    "set_milestone",
+    "remove_milestone",
+    "add_issue_labels",
+    "assign_assignees",
+  ])("answers the issue-scoped name %s by naming github.update-issue", (name) => {
+    const answer = unsupportedGitHubOperation(name, "github-com");
+    expect(answer?.why).toContain("github.update-issue");
+    expect(answer?.route).not.toMatch(/\/(labels|milestones)\b/u);
+  });
+
+  it.each(["create_label", "delete_label", "create_milestone"])(
+    "keeps the repository-level name %s on its repository route",
+    (name) => {
+      expect(unsupportedGitHubOperation(name, "github-com")?.route).toMatch(
+        /\/repos\/\{owner\}\/\{repo\}\/(labels|milestones)/u,
+      );
+    },
+  );
 
   it.each([
     "create_issue",

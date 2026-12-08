@@ -11,6 +11,7 @@ import { createGitHubChatProvider } from "./chatCatalog.js";
 import {
   GITHUB_CHECK_FAILURE_LOG_READS,
   GITHUB_JOB_LOG_TIMEOUT_MS,
+  GITHUB_READ_MAX_ITEMS,
   GITHUB_READ_RESULT,
   githubReadOperations,
   githubWriteOperations,
@@ -420,6 +421,52 @@ describe("the end of a failed job's log", () => {
     expect(entry?.text).toContain("Error: Synthetic fixture identity required (password=");
     expect(entry?.text).toContain("GH_TOKEN: [REDACTED]");
     expect(entry?.text).not.toContain(secret);
+  });
+
+  it("masks a YAML block or folded scalar's value in a log and keeps the error mark", async () => {
+    const block = ["block", "fixture", "value"].join("-");
+    const folded = ["folded", "fixture", "value"].join("-");
+    const log = [
+      "env:",
+      "  GH_TOKEN: ***",
+      "config:",
+      "  password: |",
+      `    ${block}`,
+      "  retries: 1",
+      "  api_key: >-",
+      `    ${folded}`,
+      "##[error]Process completed with exit code 1.",
+    ]
+      .map((line) => `2026-12-08T10:00:00.0000000Z ${line}`)
+      .join("\n");
+    const { read } = reader({ ...BASE_ROUTES, "/logs": ok(log) });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const entry = result.context.entries.at(-1);
+    expect(entry?.kind).toBe("log");
+    expect(entry?.text).toMatch(/\n##\[error\]Process completed with exit code 1\.$/u);
+    expect(entry?.text).not.toContain(block);
+    expect(entry?.text).not.toContain(folded);
+  });
+
+  it("masks a block scalar's value in an annotation and a status", async () => {
+    const block = ["block", "fixture", "value"].join("-");
+    const message = `config:\n  password: |\n    ${block}\n  retries: 1`;
+    const { read } = reader({
+      ...BASE_ROUTES,
+      "/check-runs/301/annotations": ok([{ ...ANNOTATION, message }]),
+      [`/commits/${HEAD}/status`]: ok({
+        state: "failure",
+        statuses: [{ state: "failure", context: "ci/legacy", description: message }],
+      }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const texts = [
+      ...result.context.entries.map((entry) => entry.text),
+      ...result.failedStatuses.map((status) => status.description),
+    ];
+    expect(texts.join("\n")).not.toContain(block);
   });
 
   it("reads no log for a job that did not fail", async () => {
@@ -908,6 +955,43 @@ describe("check failure result for Chat", () => {
     expect(data.truncated).toBe(false);
   });
 
+  it("keeps annotation and status text after an unterminated HTML comment mark", async () => {
+    const base = await failures();
+    const message = 'expected "<!--" to be escaped; the reason follows';
+    const entries = base.context.entries.map((entry) =>
+      entry.kind === "annotation" ? { ...entry, text: message } : entry,
+    );
+    const { data } = checkFailuresResult(
+      {
+        ...base,
+        context: { ...base.context, entries },
+        failedStatuses: [{ context: "ci/legacy", description: message }],
+      },
+      limits,
+    );
+    const items = data.items as readonly Record<string, unknown>[];
+    expect(items.find((item) => item.type === "annotation")?.text).toBe(message);
+    expect(items.find((item) => item.type === "status")?.text).toBe(message);
+    expect(data.truncated).toBe(false);
+  });
+
+  it("keeps the job and log rows, with their run id, when annotations would use the whole text budget", async () => {
+    const base = await failures();
+    const annotation = base.context.entries.find((entry) => entry.kind === "annotation");
+    if (annotation === undefined) throw new Error("fixture has an annotation");
+    const many = Array.from({ length: 8 }, () => ({ ...annotation, text: "x".repeat(2048) }));
+    const rest = base.context.entries.filter((entry) => entry.kind !== "annotation");
+    const { data } = checkFailuresResult(
+      { ...base, context: { ...base.context, entries: [...many, ...rest] } },
+      limits,
+    );
+    const items = data.items as readonly Record<string, unknown>[];
+    expect(items.find((item) => item.type === "job")).toMatchObject({ runId: 900 });
+    expect(String(items.find((item) => item.type === "log")?.text)).toContain("##[error]");
+    expect(data.truncated).toBe(true);
+    expect(String(items[0]?.text)).toContain("left out");
+  });
+
   it("refuses a context that spells the connection credential", async () => {
     const found = await failures();
     const result = checkFailuresResult(
@@ -1270,6 +1354,24 @@ describe("check failures through the managed host's result schema", () => {
       ]),
     );
   });
+
+  it("caps the rows at the schema bound and says so, instead of failing the operation", async () => {
+    const statuses = Array.from({ length: 100 }, (_, index) => ({
+      state: "failure",
+      context: `ci/job-${String(index)}`,
+      description: "failed",
+    }));
+    const { result } = await viaHost({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [] }),
+      [`/commits/${HEAD}/status`]: ok({ state: "failure", statuses }),
+    });
+    const items = result.items as readonly Record<string, unknown>[];
+    expect(result).toMatchObject({ outcome: "succeeded", truncated: true });
+    expect(items.length).toBeLessThanOrEqual(GITHUB_READ_MAX_ITEMS);
+    expect(items[0]).toMatchObject({ type: "summary", status: "incomplete" });
+    expect(String(items[0]?.text)).toContain("left out");
+  });
 });
 
 describe("the deadline of the failed-check explanation", () => {
@@ -1279,5 +1381,41 @@ describe("the deadline of the failed-check explanation", () => {
     // A log storage answering after 35 s is a slow log, not a reason to lose the whole explanation.
     expect(GITHUB_JOB_LOG_TIMEOUT_MS).toBeGreaterThan(35_000);
     expect(deadline).toBeGreaterThan(GITHUB_CHECK_FAILURE_LOG_READS * GITHUB_JOB_LOG_TIMEOUT_MS);
+  });
+});
+
+describe("a page above the transport cap", () => {
+  const CUT: GitHubHttpReadResult = {
+    kind: "response",
+    status: 200,
+    headers: new Headers(),
+    body: undefined,
+    truncated: true,
+  };
+
+  it("skips an annotation page and marks the context incomplete, never refusing the explanation", async () => {
+    const result = await readGitHubCheckFailures(
+      reader({ ...BASE_ROUTES, "/check-runs/301/annotations": CUT }).read,
+      repository,
+      7,
+    );
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.context.entries.some((entry) => entry.kind === "job")).toBe(true);
+    expect(result.context.entries.some((entry) => entry.kind === "annotation")).toBe(false);
+    expect(result.context.completeness.complete).toBe(false);
+    expect(
+      checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 }).data,
+    ).toMatchObject({ outcome: "succeeded", truncated: true });
+  });
+
+  it("stops at a check-run page the transport cut and says the failed count is not known", async () => {
+    const result = await readGitHubCheckFailures(
+      reader({ ...BASE_ROUTES, [`/commits/${HEAD}/check-runs`]: CUT }).read,
+      repository,
+      7,
+    );
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.checkCountKnown).toBe(false);
+    expect(result.context.completeness.complete).toBe(false);
   });
 });

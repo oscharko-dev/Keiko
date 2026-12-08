@@ -102,3 +102,34 @@ export function verbNameRoutes(index: VerbNameIndex, name: string): readonly str
   }
   return [...found];
 }
+
+/** Verbs a model uses to change what is attached to one issue or pull request. */
+const ISSUE_ATTACH_VERBS: ReadonlySet<string> = new Set([
+  "add",
+  "remove",
+  "set",
+  "replace",
+  "clear",
+  "apply",
+  "assign",
+  "unassign",
+]);
+const ISSUE_ATTACH_NOUNS: ReadonlySet<string> = new Set(["label", "milestone", "assignee"]);
+/** Words a model puts between the verb and the noun to say whose label it means. */
+const ISSUE_SCOPE_WORDS: ReadonlySet<string> = new Set(["issue", "pr", "pull", "request"]);
+
+/**
+ * Whether a verb-and-noun name asks to attach or detach labels, a milestone or assignees on one
+ * issue or pull request (`add_labels`, `remove_label`, `set_milestone`). Such a name means the
+ * issue's own fields, which `github.update-issue` sets, never the repository-level label and
+ * milestone routes that share the noun.
+ */
+export function isIssueScopedAttachment(name: string): boolean {
+  if (!NAME_SHAPE.test(name)) return false;
+  const all = words(name);
+  const tokens = all[0] === "github" ? all.slice(1) : all;
+  const [verb, ...rest] = tokens;
+  if (verb === undefined || !ISSUE_ATTACH_VERBS.has(verb)) return false;
+  const noun = rest.filter((word) => !ISSUE_SCOPE_WORDS.has(word)).map(singular);
+  return noun.length === 1 && ISSUE_ATTACH_NOUNS.has(noun[0] ?? "") && rest.length <= 4;
+}

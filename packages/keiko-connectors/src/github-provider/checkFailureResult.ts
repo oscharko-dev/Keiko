@@ -6,6 +6,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import { projectGitHubAuthoredText } from "./authoredText.js";
 import { spellsGitHubCredential, type GitHubCheckFailures } from "./checkFailures.js";
+import { GITHUB_READ_MAX_ITEMS } from "./registry.js";
 import { fitGitHubResult } from "./resultFit.js";
 import { githubReadRefusal } from "./refusals.js";
 
@@ -22,14 +23,34 @@ const LOG_NOTE =
 const STATUS_NOTE =
   "Commit statuses could not be read completely, so more checks may have failed. Name the missing detail.";
 
+const LEFT_OUT_NOTE =
+  "Some failure rows or text were left out to fit the size limit, so more may have failed. Name the missing detail.";
+
+type TextFormat = "markdown" | "plain";
+type Entry = GitHubCheckFailures["context"]["entries"][number];
+
 interface TextBudget {
   remaining: number;
   hidden: number;
   trimmed: boolean;
 }
 
-function shown(value: string, budget: TextBudget, cap: number): string {
-  const fact = projectGitHubAuthoredText(value, undefined, Math.min(budget.remaining, cap));
+/**
+ * A check summary is Markdown. An annotation or a status is plain text, where `<!--` is ordinary
+ * text and an unterminated one must not cut off everything after it, as in a job log.
+ */
+function shown(
+  value: string,
+  budget: TextBudget,
+  cap: number,
+  format: TextFormat = "markdown",
+): string {
+  const fact = projectGitHubAuthoredText(
+    value,
+    undefined,
+    Math.min(budget.remaining, cap),
+    format === "plain" ? { markdown: false } : {},
+  );
   budget.remaining -= Buffer.byteLength(fact.text);
   budget.hidden += fact.hiddenContentCount;
   budget.trimmed ||= fact.trimmed;
@@ -51,13 +72,15 @@ function shownTail(value: string, budget: TextBudget): string {
   return text;
 }
 
-function entryText(
-  entry: GitHubCheckFailures["context"]["entries"][number],
-  budget: TextBudget,
-): string {
+function entryText(entry: Entry, budget: TextBudget): string {
   // The shared text of a job states that a required job failed; this read does not assess requirements.
   if (entry.kind === "job") return JOB_TEXT;
-  return entry.kind === "log" ? shownTail(entry.text, budget) : shown(entry.text, budget, 2048);
+  if (entry.kind === "log") return shownTail(entry.text, budget);
+  return shown(entry.text, budget, 2048, entryFormat(entry));
+}
+
+function entryFormat(entry: Entry): TextFormat {
+  return entry.kind === "annotation" ? "plain" : "markdown";
 }
 
 /**
@@ -65,25 +88,23 @@ function entryText(
  * workflow run, whose id `github.rerun-failed-jobs` takes; a check summary or annotation belongs to
  * a check run, whose id is a different number that is never a run id.
  */
-function sourceId(
-  entry: GitHubCheckFailures["context"]["entries"][number],
-): { readonly runId: number } | { readonly checkRunId: number } {
+function sourceId(entry: Entry): { readonly runId: number } | { readonly checkRunId: number } {
   return entry.sourceKind === "workflow-run"
     ? { runId: entry.sourceId }
     : { checkRunId: entry.sourceId };
 }
 
 function entryItem(
-  entry: GitHubCheckFailures["context"]["entries"][number],
+  entry: Entry,
   budget: TextBudget,
   failures: GitHubCheckFailures,
 ): CatalogJsonObject {
   return {
     type: entry.kind,
     ...sourceId(entry),
-    title: shown(entry.title, budget, 256),
+    title: shown(entry.title, budget, 256, entryFormat(entry)),
     text: entryText(entry, budget),
-    ...(entry.path === undefined ? {} : { path: shown(entry.path, budget, 256) }),
+    ...(entry.path === undefined ? {} : { path: shown(entry.path, budget, 256, "plain") }),
     ...(entry.startLine === undefined ? {} : { line: entry.startLine }),
     ...relation(entry, failures),
     untrusted: true,
@@ -92,7 +113,7 @@ function entryItem(
 
 /** Whether an annotation's file is among the files the pull request changes, computed here. */
 function relation(
-  entry: GitHubCheckFailures["context"]["entries"][number],
+  entry: Entry,
   failures: GitHubCheckFailures,
 ): { readonly inChange: "inside" | "outside" | "unknown" } | Record<string, never> {
   if (entry.kind !== "annotation" || entry.path === undefined) return {};
@@ -108,19 +129,20 @@ function statusItem(
   entry: GitHubCheckFailures["failedStatuses"][number],
   budget: TextBudget,
 ): CatalogJsonObject {
-  const title = shown(entry.context, budget, 256);
+  const title = shown(entry.context, budget, 256, "plain");
   return {
     type: "status",
     id: title,
     title,
-    text: shown(entry.description, budget, 2048),
-    ...(entry.details === undefined ? {} : { details: shown(entry.details, budget, 512) }),
+    text: shown(entry.description, budget, 2048, "plain"),
+    ...(entry.details === undefined ? {} : { details: shown(entry.details, budget, 512, "plain") }),
     untrusted: true,
   };
 }
 
-function summaryNote(failures: GitHubCheckFailures): string | undefined {
+function summaryNote(failures: GitHubCheckFailures, leftOut: boolean): string | undefined {
   const notes = [
+    ...(leftOut ? [LEFT_OUT_NOTE] : []),
     ...(failures.statusUnavailable ? [STATUS_NOTE] : []),
     ...(failures.jobDetailUnavailable ? [JOB_DETAIL_NOTE] : []),
     ...(failures.logUnavailable ? [LOG_NOTE] : []),
@@ -145,8 +167,12 @@ function countIsKnown(failures: GitHubCheckFailures): boolean {
   return failures.checkCountKnown && !failures.statusUnavailable;
 }
 
-function summaryItem(failures: GitHubCheckFailures, countKnown: boolean): CatalogJsonObject {
-  const note = summaryNote(failures);
+function summaryItem(
+  failures: GitHubCheckFailures,
+  countKnown: boolean,
+  leftOut: boolean,
+): CatalogJsonObject {
+  const note = summaryNote(failures, leftOut);
   return {
     type: "summary",
     commit: failures.context.headSha,
@@ -154,14 +180,68 @@ function summaryItem(failures: GitHubCheckFailures, countKnown: boolean): Catalo
     ...(countKnown
       ? { checkCount: failures.failedCheckCount + failures.failedStatuses.length }
       : {}),
-    status: failures.context.completeness.complete && countKnown ? "complete" : "incomplete",
+    status:
+      failures.context.completeness.complete && countKnown && !leftOut ? "complete" : "incomplete",
     ...(note === undefined ? {} : { text: note }),
   };
+}
+
+type Row =
+  | { readonly kind: "entry"; readonly entry: Entry }
+  | { readonly kind: "status"; readonly entry: GitHubCheckFailures["failedStatuses"][number] };
+
+/**
+ * What the explanation cannot lose comes first: the job and its steps carry the workflow run id a
+ * re-run takes, the log says why it failed; then the check summaries, the red statuses and last
+ * the annotations, which are the most numerous.
+ */
+function priority(row: Row): number {
+  if (row.kind === "status") return 3;
+  switch (row.entry.kind) {
+    case "job":
+    case "step":
+      return 0;
+    case "log":
+      return 1;
+    case "annotation":
+      return 4;
+    default:
+      return 2;
+  }
+}
+
+/** The rows in the order they are shown, and how many did not fit the schema's row bound. */
+function selectedRows(failures: GitHubCheckFailures): {
+  readonly rows: readonly Row[];
+  readonly dropped: number;
+} {
+  const all: readonly Row[] = [
+    ...failures.context.entries.map((entry): Row => ({ kind: "entry", entry })),
+    ...failures.failedStatuses.map((entry): Row => ({ kind: "status", entry })),
+  ];
+  // One row is the summary; the rest is cut by priority, never by position.
+  const room = GITHUB_READ_MAX_ITEMS - 1;
+  const kept = new Set(
+    all
+      .map((row, index) => ({ index, rank: priority(row) }))
+      .sort((left, right) => left.rank - right.rank || left.index - right.index)
+      .slice(0, room)
+      .map(({ index }) => index),
+  );
+  return { rows: all.filter((_, index) => kept.has(index)), dropped: all.length - kept.size };
+}
+
+function rowItem(row: Row, budget: TextBudget, failures: GitHubCheckFailures): CatalogJsonObject {
+  return row.kind === "status"
+    ? statusItem(row.entry, budget)
+    : entryItem(row.entry, budget, failures);
 }
 
 /**
  * The failure context as a Chat read: counts and a trusted summary row first, then each bounded
  * provider entry as untrusted data. A credential the transport recognises refuses the whole read.
+ * Text is budgeted by priority so annotations never starve the job and log rows, and the rows
+ * stay within the result schema's bound; anything left out is said in the summary.
  */
 export function checkFailuresResult(
   failures: GitHubCheckFailures,
@@ -170,12 +250,18 @@ export function checkFailuresResult(
   const { context } = failures;
   if (spellsCredential(failures)) return githubReadRefusal("credential-reflected");
   const budget: TextBudget = { remaining: limits.maxTextBytes, hidden: 0, trimmed: false };
-  const entries = [
-    ...context.entries.map((entry) => entryItem(entry, budget, failures)),
-    ...failures.failedStatuses.map((entry) => statusItem(entry, budget)),
-  ];
+  const { rows, dropped } = selectedRows(failures);
+  const byPriority = rows
+    .map((row, index) => ({ row, index }))
+    .sort((left, right) => priority(left.row) - priority(right.row) || left.index - right.index);
+  const built = byPriority.map(({ row, index }) => ({
+    index,
+    item: rowItem(row, budget, failures),
+  }));
+  const entries = built.sort((left, right) => left.index - right.index).map(({ item }) => item);
+  const leftOut = dropped > 0 || budget.trimmed;
   const countKnown = countIsKnown(failures);
-  const summary = summaryItem(failures, countKnown);
+  const summary = summaryItem(failures, countKnown, leftOut);
   const data = {
     outcome: "succeeded",
     operation: "github.check-failures",
@@ -183,10 +269,7 @@ export function checkFailuresResult(
     hiddenContentCount: budget.hidden,
     nativeRefused: false,
     truncated:
-      budget.trimmed ||
-      !context.completeness.complete ||
-      !countKnown ||
-      failures.jobDetailUnavailable,
+      leftOut || !context.completeness.complete || !countKnown || failures.jobDetailUnavailable,
     revision: context.headSha,
     baseRevision: context.baseSha,
   };

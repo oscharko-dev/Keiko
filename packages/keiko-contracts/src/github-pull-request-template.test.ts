@@ -63,12 +63,48 @@ describe("assessPullRequestBodyAgainstTemplate", () => {
     ).toEqual({ state: "headings-missing", missingCount: 1 });
   });
 
-  it("skips YAML front matter of the template and of the body", () => {
+  it("skips YAML front matter of the template only", () => {
     const template = "---\nname: default\nabout: x\n---\n## Summary\n";
     expect(assessPullRequestBodyAgainstTemplate(template, "## Summary")).toEqual({ state: "kept" });
+  });
+
+  it("keeps every heading of a body that opens with a rule and has a second one", () => {
     expect(
       assessPullRequestBodyAgainstTemplate("## Summary", "---\n## Summary\n---\ntext"),
+    ).toEqual({ state: "kept" });
+  });
+
+  it("does not let an opening comment marker in code strip the rest of the body", () => {
+    expect(
+      assessPullRequestBodyAgainstTemplate(
+        "## Summary\n## Tests",
+        "## Summary\nUse `<!--` here\n## Tests",
+      ),
+    ).toEqual({ state: "kept" });
+    expect(
+      assessPullRequestBodyAgainstTemplate(
+        "## Summary\n## Tests",
+        "## Summary\n```\n<!--\n```\n## Tests",
+      ),
+    ).toEqual({ state: "kept" });
+  });
+
+  it("does not let a comment marker in code of the template hide a dropped heading", () => {
+    expect(
+      assessPullRequestBodyAgainstTemplate(
+        "## Summary\nWrite `<!--` to hide\n## Tests",
+        "## Summary",
+      ),
     ).toEqual({ state: "headings-missing", missingCount: 1 });
+  });
+
+  it("removes a terminated comment that follows a code span and keeps an unterminated one", () => {
+    expect(
+      assessPullRequestBodyAgainstTemplate("## A\n## B", "## A<!-- `x` ## C -->\n## B"),
+    ).toEqual({ state: "kept" });
+    expect(assessPullRequestBodyAgainstTemplate("## A\n## B", "## A\n<!-- note\n## B")).toEqual({
+      state: "kept",
+    });
   });
 
   it("counts a repeated template heading once", () => {

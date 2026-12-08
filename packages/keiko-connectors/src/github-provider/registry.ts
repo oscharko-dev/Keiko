@@ -14,6 +14,8 @@ const PULL = `${REPO}/pulls/{pull_number}`;
 const SHA = { type: "string", pattern: "^[0-9a-fA-F]{40}$" } as const;
 /** The last page of an ordinary paged read: 2,000 rows at twenty a page. */
 const GITHUB_READ_MAX_PAGE = 100;
+/** The rows one read result may hold: the result schema's bound and the descriptor's result count. */
+export const GITHUB_READ_MAX_ITEMS = 60;
 /** GitHub lists at most 3,000 changed files of a pull request: 150 pages at twenty a page. */
 const GITHUB_CHANGED_FILES_MAX_PAGE = 150;
 const PAGE = { type: "integer", minimum: 1, maximum: GITHUB_READ_MAX_PAGE } as const;
@@ -447,7 +449,7 @@ export const GITHUB_READ_RESULT = {
     /** Host of the linked pull request that belongs to another GitHub. */
     linkHost: { type: "string", maxLength: 255 },
     repository: { type: "string", maxLength: 164 },
-    items: { type: "array", maxItems: 60, items: ITEM },
+    items: { type: "array", maxItems: GITHUB_READ_MAX_ITEMS, items: ITEM },
     nextPage: CHANGED_FILES_PAGE,
     nextCursor: GITHUB_READ_INPUT_FIELDS.cursor,
     revision: SHA,
@@ -555,7 +557,7 @@ function readDescriptor(
     bounds: {
       maxArgumentBytes: 4096,
       maxResultBytes: 65536,
-      maxResultCount: 60,
+      maxResultCount: GITHUB_READ_MAX_ITEMS,
       maxDurationMs: tool === "github.check-failures" ? GITHUB_CHECK_FAILURES_DEADLINE_MS : 30000,
     },
     idempotency: "server-key-required",

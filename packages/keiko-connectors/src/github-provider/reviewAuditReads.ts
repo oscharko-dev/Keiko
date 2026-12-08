@@ -128,6 +128,9 @@ export function positive(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
+/** The `author_association` values of an account that may decide a pull request's review state. */
+const WRITE_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
 /**
  * A review row of a documented state, a usable id and a text (which may be empty); anything else
  * is not guessed at.
@@ -149,6 +152,7 @@ function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview 
       ? { commit: commit.toLowerCase() }
       : {}),
     ...(submitted === undefined ? {} : { submittedAt: submitted }),
+    writer: WRITE_ASSOCIATIONS.has(String(row.author_association)),
   };
 }
 
