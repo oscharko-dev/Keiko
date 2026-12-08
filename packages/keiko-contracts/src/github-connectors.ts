@@ -493,7 +493,9 @@ export function isGitHubReviewConfirmation(value: unknown): value is GitHubRevie
 export const GITHUB_CONNECTION_FAILURE_REASONS = [
   "access-forbidden",
   "credential-reflected",
+  "github-unavailable",
   "invalid-or-expired-token",
+  "ip-allow-list-blocked",
   "missing-permission",
   "not-github-api",
   "primary-rate-limit",

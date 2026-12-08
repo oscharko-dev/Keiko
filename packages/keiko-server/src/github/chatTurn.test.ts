@@ -1021,7 +1021,13 @@ const READ_CREDENTIAL_FAILURES = {
     const cause = Object.assign(new Error(GITHUB_TOKEN), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" });
     throw new TypeError(GITHUB_UPSTREAM_DETAIL, { cause });
   },
-  unreachable: (): Response => upstreamReadFailure(503),
+  unreachable: (): Response => upstreamReadFailure(409),
+  "github-unavailable": (): Response => upstreamReadFailure(503),
+  "ip-allow-list-blocked": (): Response =>
+    Response.json(
+      { message: `The organization has an IP allow list enabled. ${GITHUB_UPSTREAM_DETAIL}` },
+      { status: 403, headers: { "x-fixture-private": GITHUB_TOKEN } },
+    ),
 } satisfies Record<
   Exclude<GitHubConnectionFailureReason, "not-github-api" | "unsupported-enterprise-server">,
   () => Response

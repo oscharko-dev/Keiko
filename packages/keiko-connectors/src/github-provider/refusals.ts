@@ -28,8 +28,10 @@ export const GITHUB_READ_REFUSAL_REASONS = [
   "credential-reflected",
   "github-diff-unavailable",
   "github-response-unavailable",
+  "github-unavailable",
   "invalid-arguments",
   "invalid-or-expired-token",
+  "ip-allow-list-blocked",
   "missing-permission",
   "not-github-api",
   "pull-request-changed",
@@ -61,7 +63,11 @@ export const GITHUB_READ_REFUSAL_RULES = {
   "github-diff-unavailable":
     "GitHub refused the combined diff. Tell the person so, and read one page of changed files or one file's patch instead of retrying it.",
   "github-response-unavailable": "No usable response was available. Report the missing data.",
+  "github-unavailable":
+    "GitHub reports a problem on its side. Tell the person so and do not retry in this turn.",
   "invalid-arguments": "Use the declared arguments and types for this operation.",
+  "ip-allow-list-blocked":
+    "The organization's IP allow list blocks this machine. Ask the person to have the organization admin allow this machine's address.",
   "invalid-or-expired-token":
     "Ask the person to verify or replace the connection token in Settings.",
   "missing-permission":

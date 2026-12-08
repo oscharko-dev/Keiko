@@ -2564,7 +2564,28 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.namePlaceholder": "e.g. Team repositories",
   "githubPods.baseUrlPlaceholder": "https://github.com",
   "githubPods.tokenHint":
-    "Create a personal access token in your GitHub settings. It is never shown again.",
+    "Create a fine-grained personal access token in your GitHub settings. It is never shown again.",
+  "githubPods.tokenGuide.summary": "Which token do I create?",
+  "githubPods.tokenGuide.type":
+    "Recommended: a fine-grained personal access token limited to the repositories this Pod needs. A classic token with the repo scope also works, but it reaches every repository you can see.",
+  "githubPods.tokenGuide.readHeading": "To read (required):",
+  "githubPods.tokenGuide.read.pullRequests": "Pull requests: Read-only",
+  "githubPods.tokenGuide.read.contents": "Contents: Read-only (files, commits, branches, releases)",
+  "githubPods.tokenGuide.read.issues": "Issues: Read-only",
+  "githubPods.tokenGuide.read.checks":
+    "Commit statuses and Actions: Read-only (commit statuses, workflow runs and why a check failed). Metadata: Read-only is added by GitHub.",
+  "githubPods.tokenGuide.checksNote":
+    "Check results: GitHub may refuse them to a fine-grained token. If it does, use a classic token with the repo scope.",
+  "githubPods.tokenGuide.writeHeading": "Only if Keiko should change things on GitHub:",
+  "githubPods.tokenGuide.write.pullRequests":
+    "Pull requests: Read and write (publish reviews and comments, open and update pull requests, request reviewers, resolve threads)",
+  "githubPods.tokenGuide.write.issues":
+    "Issues: Read and write (create, update and comment on issues and pull requests)",
+  "githubPods.tokenGuide.write.contents":
+    "Contents: Read and write (create and delete branches, merge pull requests, create and publish releases)",
+  "githubPods.tokenGuide.access":
+    "Choose the account or organization that owns the repositories as the resource owner. If the organization uses single sign-on or needs to approve tokens, authorize the token there after creating it.",
+  "githubPods.tokenGuide.create": "Create a token on GitHub",
   "githubPods.newConnection": "Add a new connection",
   "githubPods.verifyConnection": "Verify connection",
   "githubPods.verifying": "Verifying…",
@@ -3003,7 +3024,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.permissionMissing": "The GitHub token lacks permission for this read.",
   "githubResults.rateLimit": "GitHub has limited requests. Try again after the rate limit resets.",
   "githubResults.repositoryUnavailable": "The GitHub token cannot reach this repository.",
-  "githubResults.ssoRequired": "Authorize the GitHub token for this organization's single sign-on.",
+  "githubResults.ssoRequired":
+    "The organization requires single sign-on. In GitHub, open Settings, Developer settings, Personal access tokens, select this token, choose Configure SSO and authorize it for the organization.",
+  "githubResults.githubUnavailable":
+    "GitHub reports a problem on its side. Nothing is wrong with your token. Try again in a few minutes.",
+  "githubResults.ipAllowList":
+    "The organization only allows approved IP addresses, and this computer's address is not on its list. Ask the organization's GitHub administrator to allow it.",
+  "githubResults.rateLimitReset": "The limit resets at {time}.",
+  "githubResults.rateLimitRetry": "Try again in {seconds} seconds.",
   "githubResults.refused": "This GitHub read could not be completed.",
   "githubResults.morePages": "Only this page is shown. More results are available.",
   "githubResults.showMore": "Show more GitHub results",

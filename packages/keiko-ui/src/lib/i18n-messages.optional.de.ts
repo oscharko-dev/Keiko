@@ -2721,7 +2721,29 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.namePlaceholder": "z. B. Team-Repositorys",
   "githubPods.baseUrlPlaceholder": "https://github.com",
   "githubPods.tokenHint":
-    "Erstelle ein persönliches Zugriffstoken in deinen GitHub-Einstellungen. Es wird nie wieder angezeigt.",
+    "Erstelle in deinen GitHub-Einstellungen ein feingranulares persönliches Zugriffstoken (fine-grained). Es wird nie wieder angezeigt.",
+  "githubPods.tokenGuide.summary": "Welches Token muss ich erstellen?",
+  "githubPods.tokenGuide.type":
+    "Empfohlen: ein feingranulares persönliches Zugriffstoken, das nur die Repositorys umfasst, die dieser Pod braucht. Ein klassisches Token mit dem Scope repo funktioniert auch, erreicht aber jedes Repository, das du sehen kannst.",
+  "githubPods.tokenGuide.readHeading": "Zum Lesen (erforderlich):",
+  "githubPods.tokenGuide.read.pullRequests": "Pull requests: Read-only",
+  "githubPods.tokenGuide.read.contents":
+    "Contents: Read-only (Dateien, Commits, Branches, Releases)",
+  "githubPods.tokenGuide.read.issues": "Issues: Read-only",
+  "githubPods.tokenGuide.read.checks":
+    "Commit statuses und Actions: Read-only (Commit-Status, Workflow-Läufe und Gründe für fehlgeschlagene Prüfungen). Metadata: Read-only ergänzt GitHub selbst.",
+  "githubPods.tokenGuide.checksNote":
+    "Prüfergebnisse (Checks): GitHub verweigert sie einem feingranularen Token unter Umständen. Dann nimm ein klassisches Token mit dem Scope repo.",
+  "githubPods.tokenGuide.writeHeading": "Nur wenn Keiko auf GitHub etwas ändern soll:",
+  "githubPods.tokenGuide.write.pullRequests":
+    "Pull requests: Read and write (Reviews und Kommentare veröffentlichen, Pull Requests anlegen und ändern, Reviewer anfragen, Threads auflösen)",
+  "githubPods.tokenGuide.write.issues":
+    "Issues: Read and write (Issues anlegen, ändern und Issues und Pull Requests kommentieren)",
+  "githubPods.tokenGuide.write.contents":
+    "Contents: Read and write (Branches anlegen und löschen, Pull Requests mergen, Releases anlegen und veröffentlichen)",
+  "githubPods.tokenGuide.access":
+    "Wähle als Resource owner das Konto oder die Organisation, der die Repositorys gehören. Verlangt die Organisation Single Sign-on oder muss sie Tokens freigeben, autorisiere das Token dort nach dem Erstellen.",
+  "githubPods.tokenGuide.create": "Token auf GitHub erstellen",
   "githubPods.newConnection": "Neue Verbindung hinzufügen",
   "githubPods.verifyConnection": "Verbindung prüfen",
   "githubPods.verifying": "Wird geprüft…",
@@ -3180,7 +3202,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.repositoryUnavailable":
     "Der GitHub-Token hat keinen Zugriff auf dieses Repository.",
   "githubResults.ssoRequired":
-    "Autorisiere den GitHub-Token für die einmalige Anmeldung dieser Organisation.",
+    "Die Organisation verlangt Single Sign-on. Öffne in GitHub Settings, Developer settings, Personal access tokens, wähle dieses Token, wähle Configure SSO und autorisiere es für die Organisation.",
+  "githubResults.githubUnavailable":
+    "GitHub meldet ein Problem auf der eigenen Seite. An deinem Token liegt es nicht. Versuche es in einigen Minuten erneut.",
+  "githubResults.ipAllowList":
+    "Die Organisation erlaubt nur freigegebene IP-Adressen, und die Adresse dieses Rechners steht nicht auf der Liste. Bitte den GitHub-Administrator der Organisation, sie freizugeben.",
+  "githubResults.rateLimitReset": "Das Limit wird um {time} zurückgesetzt.",
+  "githubResults.rateLimitRetry": "Versuche es in {seconds} Sekunden erneut.",
   "githubResults.refused": "Dieser GitHub-Lesezugriff konnte nicht abgeschlossen werden.",
   "githubResults.morePages": "Nur diese Seite wird angezeigt. Weitere Ergebnisse sind verfügbar.",
   "githubResults.showMore": "Weitere GitHub-Ergebnisse anzeigen",

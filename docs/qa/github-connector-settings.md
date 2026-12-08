@@ -23,6 +23,8 @@ and refuses redirects so the token stays at the verified destination.
 
 ## Token permissions
 
+The user-facing walkthrough, including the full permission table, is [Connecting GitHub](../guides/connecting-github.md).
+
 Use a fine-grained token scoped to the selected repositories wherever GitHub supports the required
 endpoints. Use the smallest permission set for the work.
 
@@ -32,6 +34,10 @@ endpoints. Use the smallest permission set for the work.
 | Read files at the reviewed commit                       | Contents: read                      |
 | Read check results and commit statuses                  | Checks: read, Commit statuses: read |
 | Release 1 review publication                            | Pull requests: write                |
+| Issue reads; workflow runs and jobs for failed checks   | Issues: read, Actions: read         |
+| Issue writes                                            | Issues: write                       |
+| Pull request, reviewer and thread writes                | Pull requests: write                |
+| Branches, merges and releases                           | Contents: write                     |
 
 GitHub includes Metadata access in a fine-grained token. Some GitHub deployments restrict check-run
 access by credential type. Treat an unproven check permission as unknown until the endpoint
@@ -43,7 +49,7 @@ and [GitHub's token documentation](https://docs.github.com/en/authentication/kee
 Saving verifies the account and records any classic scopes and expiration GitHub supplies.
 Fine-grained permissions start as **Not yet verified**. A failed repository read may mean the
 repository was omitted from the token, approval is pending, or the account lacks access. When
-GitHub asks for single sign-on, authorize the token for that organization before retrying.
+GitHub asks for single sign-on, authorize the token for that organization before retrying. A 500, 502, 503 or 504 is `github-unavailable` (GitHub's side, retry later). A 403 whose message names an organization IP allow list is `ip-allow-list-blocked`; GitHub documents no code for it, so only that wording is read and any other 403 stays `access-forbidden`.
 
 Verifying a connection checks the GitHub identity without selecting a repository. A 404 from an identity or
 server metadata probe means the configured URL did not answer as a supported GitHub API. The

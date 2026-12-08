@@ -235,6 +235,24 @@
   line-height: 1.4;
 }
 
+.scope :global(.acx-guide) summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.scope :global(.acx-guide) p,
+.scope :global(.acx-guide) ul {
+  margin: 4px 0;
+}
+
+.scope :global(.acx-guide-heading) {
+  font-weight: 600;
+}
+
+.scope :global(.acx-guide-list) {
+  padding-left: 18px;
+}
+
 .scope :global(.acx-error) {
   margin: 0;
   font-size: 11.5px;

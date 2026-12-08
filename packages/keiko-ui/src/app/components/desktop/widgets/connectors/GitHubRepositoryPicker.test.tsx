@@ -29,6 +29,8 @@ const LABELS = {
     retry: "Retry",
     limit: "This Pod has reached the repository limit",
     failure: "GitHub has temporarily limited the request rate.",
+    retrySeconds: "Retry in 30 seconds.",
+    permissions: "Required permissions: pull_requests",
     transportFailure: "GitHub repositories could not be loaded.",
     byName: "Add a repository by name",
     checking: "Checking the repository…",
@@ -44,6 +46,8 @@ const LABELS = {
     retry: "Erneut versuchen",
     limit: "Dieser Pod hat die maximale Anzahl an Repositorys erreicht",
     failure: "GitHub drosselt die Anfragerate vorübergehend.",
+    retrySeconds: "Versuche es in 30 Sekunden erneut.",
+    permissions: "Erforderliche Berechtigungen: pull_requests",
     transportFailure: "GitHub-Repositorys konnten nicht geladen werden.",
     byName: "Repository per Name hinzufügen",
     checking: "Repository wird geprüft …",
@@ -170,6 +174,7 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
       const group = within(screen.getByRole("group", { name: labels.group }));
       if (page === 2) await user.click(await group.findByRole("button", { name: labels.more }));
       expect(await group.findByRole("alert")).toHaveTextContent(labels.failure);
+      expect(group.getByRole("alert")).toHaveTextContent(labels.retrySeconds);
       if (page === 2) expect(group.getByRole("checkbox", { name: "fixture/one" })).toBeVisible();
       expect(await axe(container)).toHaveNoViolations();
       await user.click(group.getByRole("button", { name: labels.retry }));
@@ -295,6 +300,19 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     await user.click(screen.getByRole("button", { name: labels.add }));
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.lookupFailed);
     expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("keeps GitHub's facts in a refused repository lookup", async () => {
+    vi.mocked(listGitHubRepositories).mockResolvedValue({ status: "listed", repositories: [] });
+    vi.mocked(findGitHubRepository).mockResolvedValueOnce({
+      status: "failed",
+      reason: "missing-permission",
+      permissions: ["pull_requests"],
+    });
+    const user = userEvent.setup();
+    await show(locale, <Selectable />);
+    await user.type(screen.getByRole("textbox", { name: labels.byName }), "fixture/hidden{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.permissions);
   });
 
   it("announces the shared selection limit, preserves unselect, and disables other rows", async () => {

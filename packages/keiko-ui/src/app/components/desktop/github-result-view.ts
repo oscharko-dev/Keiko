@@ -38,6 +38,8 @@ const READ_REFUSALS = hintTable({
   "githubResults.repositoryUnavailable": "repository-unavailable",
   "githubReview.pageExpired": "review-page-expired",
   "githubResults.ssoRequired": "sso-authorization-required",
+  "githubResults.githubUnavailable": "github-unavailable",
+  "githubResults.ipAllowList": "ip-allow-list-blocked",
 });
 
 const WRITE_REFUSALS = hintTable({
@@ -217,6 +219,9 @@ export interface GitHubResultView {
   readonly reason: string | undefined;
   readonly searchCoverage?: { readonly searched: number; readonly total: number };
   readonly searchRetrySeconds?: number;
+  /** When GitHub's request limit resets, in epoch seconds, as the connector observed it. */
+  readonly rateLimitResetAt?: number;
+  readonly rateLimitRetrySeconds?: number;
   readonly refusalHint?: WidgetMessageKey | undefined;
   readonly issue?: boolean;
   readonly blockers?: readonly GitMergeReadinessBlockerCode[];
@@ -903,6 +908,20 @@ function resultItems(data: GitHubResultRecord): GitHubResultRecord[] {
   return RELEASE_READS.has(data.operation) ? items.map(releaseItem) : items;
 }
 
+const RATE_LIMITS: ReadonlySet<unknown> = new Set(["primary-rate-limit", "secondary-rate-limit"]);
+
+function rateLimitStatus(
+  data: GitHubResultRecord,
+): Pick<GitHubResultView, "rateLimitResetAt" | "rateLimitRetrySeconds"> {
+  if (!RATE_LIMITS.has(data.reason)) return {};
+  const resetAt = gitHubResultCount(data.resetAt);
+  const wait = gitHubResultCount(data.retryAfterSeconds);
+  return {
+    ...(resetAt === undefined ? {} : { rateLimitResetAt: resetAt }),
+    ...(wait === undefined ? {} : { rateLimitRetrySeconds: wait }),
+  };
+}
+
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
   const result = exchange.result;
   const data = record(result?.data);
@@ -920,6 +939,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     refusalHint: resultRefusalHint(exchange, reason),
     issue: ISSUE_READS.has(data.operation),
     ...searchStatus(data),
+    ...rateLimitStatus(data),
     ...mergeBlockers(data),
     ...writeReceipt(exchange, data),
     trimmed: data.truncated === true,
