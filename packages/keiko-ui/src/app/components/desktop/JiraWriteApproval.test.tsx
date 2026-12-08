@@ -512,7 +512,7 @@ describe("Jira Chat write approvals", () => {
   });
   it.each([
     [{ state: "kept" }, "keeps every section heading"],
-    [{ state: "headings-missing", missingCount: 2 }, "missing 2 section heading(s)"],
+    [{ state: "headings-missing", missingCount: 2 }, "(2 missing)"],
     [{ state: "none" }, "has no pull request template"],
     [{ state: "unavailable" }, "could not read the repository's pull request template"],
   ] as const)(

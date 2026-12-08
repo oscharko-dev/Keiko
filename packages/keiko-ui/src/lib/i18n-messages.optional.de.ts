@@ -3044,7 +3044,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.value.pullTemplate.kept":
     "Die Beschreibung enthält jede Abschnittsüberschrift der Vorlage des Repositorys.",
   "githubChange.value.pullTemplate.missing":
-    "In der Beschreibung fehlen {count} Abschnittsüberschrift(en) der Vorlage des Repositorys. Sie können den Pull Request trotzdem erstellen.",
+    "Der Beschreibung fehlen Abschnittsüberschriften der Vorlage des Repositorys (fehlend: {count}). Du kannst den Pull Request trotzdem erstellen.",
   "githubChange.value.pullTemplate.none": "Das Repository hat keine Pull-Request-Vorlage.",
   "githubChange.value.pullTemplate.unavailable":
     "Keiko konnte die Pull-Request-Vorlage des Repositorys nicht lesen.",
@@ -4006,9 +4006,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.code.timeout":
     "Git hat 10 Minuten lang keinen Fortschritt gemeldet, deshalb hat Keiko das Klonen beendet. Die Netzwerkverbindung prüfen und noch einmal versuchen.",
   "gitClientWindow.addRepository.code.needsPod":
-    "Keiko konnte dieses Repository nicht öffnen. Ist es privat, bitte zu einem GitHub-Pod in den Knowledge Pods hinzufügen, damit Keiko Ihre GitHub-Verbindung nutzen kann.",
+    "Keiko konnte dieses Repository nicht öffnen. Ist es privat, bitte zu einem GitHub-Pod in den Knowledge Pods hinzufügen, damit Keiko die GitHub-Verbindung nutzen kann.",
   "gitClientWindow.addRepository.code.connectionUnavailable":
-    "Keiko konnte Ihre GitHub-Verbindung für dieses Repository nicht nutzen. Die Verbindung in den Knowledge Pods prüfen und noch einmal versuchen.",
+    "Keiko konnte die GitHub-Verbindung für dieses Repository nicht nutzen. Die Verbindung in den Knowledge Pods prüfen und noch einmal versuchen.",
   "gitClientWindow.addRepository.progress.starting": "Verbindung zum Repository wird aufgebaut…",
   "gitClientWindow.addRepository.progress.preparing":
     "Der Server bereitet die Dateien vor… {percent} %",
