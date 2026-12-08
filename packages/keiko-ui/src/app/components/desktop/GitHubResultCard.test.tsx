@@ -1088,7 +1088,13 @@ describe("GitHub tool receipts in Chat history", () => {
             template,
             lacking: ["Risks", "Decision"],
           },
-          { ...pull, number: 13, reviewsConsidered: 1, status: "none" },
+          {
+            ...pull,
+            number: 13,
+            reviewsConsidered: 1,
+            status: "none",
+            reason: "no-template-recorded",
+          },
         ],
       }),
     );
@@ -1100,6 +1106,83 @@ describe("GitHub tool receipts in Chat history", () => {
     ).toBeVisible();
     expect(card.getByText("Follows no review template · Reviews audited: 1")).toBeVisible();
     expect(card.getByText("#12")).toBeVisible();
+  });
+
+  it("never says a review follows no template when the audit could not judge it", () => {
+    const pull = { reviewsOmitted: 0, truncated: false, reviews: [], lacking: [] };
+    const template = { name: "Change Review", version: 1 };
+    const none = (
+      number: number,
+      reason: string | undefined,
+      truncated = false,
+    ): CatalogJsonObject => ({
+      ...pull,
+      number,
+      reviewsConsidered: 1,
+      status: "none",
+      truncated,
+      ...(reason === undefined ? {} : { reason }),
+    });
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        page: 1,
+        pullsOmitted: 0,
+        truncated: true,
+        templateCount: 1,
+        untrusted: true,
+        detailOmitted: false,
+        pulls: [
+          none(21, "revision-unavailable", true),
+          none(22, "review-unreadable"),
+          none(23, "unknown-template"),
+          none(24, "malformed-provenance"),
+          none(25, undefined),
+          none(26, "no-provenance"),
+          { ...none(27, "no-reviews"), reviewsConsidered: 0 },
+          { ...pull, number: 28, reviewsConsidered: 1, status: "lacks", template },
+          {
+            ...pull,
+            number: 29,
+            reviewsConsidered: 1,
+            status: "lacks",
+            template,
+            lackingTruncated: true,
+          },
+          {
+            ...pull,
+            number: 30,
+            reviewsConsidered: 1,
+            status: "lacks",
+            template,
+            lacking: ["Risks"],
+            lackingTruncated: true,
+          },
+        ],
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Review audit" }));
+    expect(
+      card.getByText("Could not be judged · Reviews audited: 1 · Not every review could be judged"),
+    ).toBeVisible();
+    // Unreadable, unknown, malformed and unnamed reasons are never stated as "no template".
+    expect(card.getAllByText("Could not be judged · Reviews audited: 1")).toHaveLength(4);
+    expect(card.getAllByText("Follows no review template · Reviews audited: 1")).toHaveLength(1);
+    expect(card.getByText("No reviews · Reviews audited: 0")).toBeVisible();
+    expect(
+      card.getByText(
+        "Follows Change Review v1 but its sections are out of order · Reviews audited: 1",
+      ),
+    ).toBeVisible();
+    expect(
+      card.getByText("Follows Change Review v1 but lacks sections · Reviews audited: 1"),
+    ).toBeVisible();
+    expect(
+      card.getByText("Follows Change Review v1 but lacks: Risks, … · Reviews audited: 1"),
+    ).toBeVisible();
+    expect(card.queryByText(/lacks: {2}/u)).toBeNull();
   });
 
   it("names a release's tag, its ID and whether a draft is to be a pre-release", () => {
@@ -1964,6 +2047,16 @@ describe("the failed checks card", () => {
     one.unmount();
     renderTranscript(readExchange(failures([{ ...summary, checkCount: 0 }])));
     expect(screen.getByText("No failed checks")).toBeVisible();
+  });
+
+  it("states the exact count when only detail is incomplete, and names the missing detail", () => {
+    renderTranscript(
+      readExchange(failures([{ ...summary, status: "incomplete", checkCount: 60 }])),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText("60 checks failed")).toBeVisible();
+    expect(card.getByText("Commit 366710e · Details are incomplete")).toBeVisible();
+    expect(card.queryByText("Incomplete: more checks may have failed")).toBeNull();
   });
 
   it("never states a count when the read is incomplete, and shows a bare path", () => {

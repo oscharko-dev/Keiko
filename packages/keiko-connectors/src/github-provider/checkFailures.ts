@@ -96,8 +96,10 @@ interface Session {
   calls: number;
   bytes: number;
   jobDetailUnavailable: boolean;
-  /** The check-run list stopped before its end (page, call or byte bound). */
+  /** The check-run list stopped before its end (page or call bound). */
   listIncomplete: boolean;
+  /** Failed check runs on the pages read, whether or not their detail fit the byte bound. */
+  failedSeen: number;
   failedStatuses: GitHubFailedStatus[];
   statusUnavailable: boolean;
   /** A complete text spelled the connection's credential before any truncation. */
@@ -169,9 +171,15 @@ function rowsOf(value: unknown): readonly Record<string, unknown>[] | undefined 
   return rows.every((row) => row !== undefined) ? rows : undefined;
 }
 
+/** The part of a failed check-run row that analysis reads; the rest of the row is dropped. */
 interface FailedRun {
   readonly id: number;
-  readonly row: Record<string, unknown>;
+  readonly output: {
+    readonly title: unknown;
+    readonly summary: unknown;
+    readonly text: unknown;
+    readonly annotationCount: unknown;
+  };
   readonly actions: boolean;
 }
 
@@ -179,7 +187,28 @@ function failedRun(row: Record<string, unknown>, head: string): FailedRun | unde
   if (!isGitCiPositive(row.id) || row.head_sha !== head || !isGitCiFailedCompletion(row))
     return undefined;
   const app = gitHubJsonObject(row.app);
-  return { id: row.id, row, actions: app?.slug === ACTIONS_APP };
+  const output = gitHubJsonObject(row.output);
+  return {
+    id: row.id,
+    output: {
+      title: output?.title,
+      summary: output?.summary,
+      text: output?.text,
+      annotationCount: output?.annotations_count,
+    },
+    actions: app?.slug === ACTIONS_APP,
+  };
+}
+
+/**
+ * Every failed run is counted. Its detail is kept while it fits the byte bound; a run whose detail
+ * no longer fits stays in the count and marks the context incomplete.
+ */
+function keptRuns(session: Session, failed: readonly FailedRun[]): readonly FailedRun[] {
+  session.failedSeen += failed.length;
+  const kept = failed.filter((run) => chargeKept(session, run));
+  if (kept.length < failed.length) session.collection.truncated = true;
+  return kept;
 }
 
 async function failedRuns(
@@ -208,14 +237,7 @@ async function failedRunPages(
   const rows = rowsOf(gitHubJsonObject(result.body)?.check_runs);
   if (rows === undefined) return BAD;
   const failed = rows.flatMap((row) => failedRun(row, head) ?? []);
-  if (
-    !chargeKept(
-      session,
-      failed.map((run) => run.row),
-    )
-  )
-    return stopList(session, runs);
-  const found = [...runs, ...failed];
+  const found = [...runs, ...keptRuns(session, failed)];
   if (!result.more) return found;
   if (page === CHECK_PAGES) return stopList(session, found);
   return failedRunPages(session, head, page + 1, found);
@@ -246,8 +268,7 @@ function readAnnotations(
   session: Session,
   run: FailedRun,
 ): Promise<{ readonly reason: GitHubReadRefusal } | undefined> {
-  const output = gitHubJsonObject(run.row.output);
-  const count = output?.annotations_count;
+  const count = run.output.annotationCount;
   return typeof count !== "number" || count < 1
     ? Promise.resolve(undefined)
     : annotationPages(session, run, 1);
@@ -340,9 +361,9 @@ async function readRun(
     return "full";
   }
   session.sources.add(key);
-  const output = gitHubJsonObject(run.row.output);
+  const { output } = run;
   appendGitCiCheckSummary(
-    { title: output?.title, summary: output?.summary, text: output?.text },
+    { title: output.title, summary: output.summary, text: output.text },
     { kind: "check-run", id: run.id },
     textPolicy(session),
     session.collection,
@@ -389,8 +410,10 @@ async function readStatuses(
   const rows = rowsOf(gitHubJsonObject(result.body)?.statuses);
   if (rows === undefined) return BAD;
   const failed = rows.flatMap((row) => failedStatus(row) ?? []);
-  if (!chargeKept(session, failed) || result.more) session.statusUnavailable = true;
-  else session.failedStatuses.push(...failed);
+  // A status read before the list stopped is kept; the rest is stated as unread.
+  const kept = failed.filter((entry) => chargeKept(session, entry));
+  session.failedStatuses.push(...kept);
+  if (kept.length < failed.length || result.more) session.statusUnavailable = true;
   return undefined;
 }
 
@@ -408,7 +431,7 @@ async function collectRuns(
   const runs = await failedRuns(session, head);
   if ("reason" in runs) return runs;
   const refused = await readRunsFrom(session, runs, 0, head);
-  return refused ?? { runs: runs.length };
+  return refused ?? { runs: session.failedSeen };
 }
 
 /** Runs are read one after another: the session's call, source and byte bounds are shared. */
@@ -512,6 +535,7 @@ export async function readGitHubCheckFailures(
     bytes: 0,
     jobDetailUnavailable: false,
     listIncomplete: false,
+    failedSeen: 0,
     failedStatuses: [],
     statusUnavailable: false,
     credentialSeen: false,

@@ -332,6 +332,62 @@ describe("check list size and commit statuses", () => {
     });
   });
 
+  it("counts and analyses 100 failing check runs of the size GitHub sends", async () => {
+    const rows = Array.from({ length: 100 }, (_unused, index) => realisticRow(2_000 + index, true));
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: rows }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.failedCheckCount).toBe(100);
+    expect(result.checkCountKnown).toBe(true);
+    expect(result.context.entries.length).toBeGreaterThan(0);
+    const { data } = checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 });
+    expect((data.items as readonly Record<string, unknown>[])[0]).toMatchObject({
+      type: "summary",
+      checkCount: 100,
+      status: "incomplete",
+    });
+  });
+
+  it("keeps counting failed runs whose detail no longer fits the byte bound", async () => {
+    const rows = Array.from({ length: 100 }, (_unused, index) => ({
+      ...realisticRow(3_000 + index, true),
+      output: { title: "t", summary: "s".repeat(4_000), annotations_count: 0 },
+    }));
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: rows }),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.failedCheckCount).toBe(100);
+    expect(result.checkCountKnown).toBe(true);
+    expect(result.context.completeness.complete).toBe(false);
+    expect(result.context.completeness.bytes).toBeLessThanOrEqual(GIT_CI_FAILURE_MAX_INPUT_BYTES);
+    expect(result.context.entries.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the failed statuses it read when the status list does not reach its end", async () => {
+    const { read } = reader({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/check-runs`]: ok({ check_runs: [PASSED] }),
+      [STATUS_ROUTE]: ok({ statuses: [status("failure", "ci/legacy", "Build broke")] }, true),
+    });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    expect(result.failedStatuses).toEqual([{ context: "ci/legacy", description: "Build broke" }]);
+    expect(result.statusUnavailable).toBe(true);
+    const { data } = checkFailuresResult(result, { maxTextBytes: 4096, maxResultBytes: 60000 });
+    const items = data.items as readonly Record<string, unknown>[];
+    expect(items[0]).toMatchObject({ type: "summary", status: "incomplete" });
+    expect(items[0]).not.toHaveProperty("checkCount");
+    expect(items.slice(1)).toContainEqual(
+      expect.objectContaining({ type: "status", id: "ci/legacy" }),
+    );
+  });
+
   it("states no check count when the list was not read to its end", async () => {
     const { read } = reader({
       ...BASE_ROUTES,

@@ -435,6 +435,24 @@ const REFUSED_FACTS = {
   truncated: false,
 } as const;
 
+/** One page of pull requests audited against the catalog and the templates their reviews recorded. */
+async function auditPage(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  page: number,
+  templates: readonly GitHubAuditTemplate[],
+): Promise<{ readonly audit: GitHubReviewAudit; readonly more: boolean } | Refused> {
+  const listed = await readPulls(read, repository, page);
+  if ("refused" in listed) return listed;
+  // A review's recorded commit is the default branch's head at that time: read what it names.
+  const recorded = await withRecordedTemplates(read, listed.pulls, templates);
+  if ("refused" in recorded) return recorded;
+  return {
+    audit: auditGitHubPullReviews(recorded.pulls, recorded.templates),
+    more: listed.full,
+  };
+}
+
 interface AuditOutcome {
   readonly result: ManagedMcpToolResult;
   readonly seen: GitHubReviewAuditObservation;
@@ -468,15 +486,13 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     options.reviewTemplates?.(context) ?? {},
   );
   if ("refused" in templates) return refuse(templates.refused);
-  const listed = await readPulls(read, repository, page);
-  if ("refused" in listed) return refuse(listed.refused);
-  // A review's recorded commit is the default branch's head at that time: read what it names.
-  const recorded = await withRecordedTemplates(read, listed.pulls, templates);
-  const audit = auditGitHubPullReviews(recorded.pulls, recorded.templates);
+  const audited = await auditPage(read, repository, page, templates);
+  if ("refused" in audited) return refuse(audited.refused);
+  const { audit, more } = audited;
   const data = resultData(audit, {
     repository: `${repository.owner}/${repository.name}`,
     page,
-    more: listed.full,
+    more,
     templates: templates.length,
   });
   return { result: { data }, seen: observation(audit, templates.length) };

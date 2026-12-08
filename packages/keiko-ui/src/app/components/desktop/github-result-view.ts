@@ -826,6 +826,11 @@ function auditItem(pull: GitHubResultRecord): GitHubResultRecord {
     number: pull.number,
     auditStatus: pull.status,
     auditLacking: lacking,
+    // Why a pull request has no verdict, and whether its section names or reviews were cut: the
+    // card must not say "follows no template" about a review it could not judge.
+    ...(typeof pull.reason === "string" ? { auditReason: pull.reason } : {}),
+    auditLackingTruncated: pull.lackingTruncated === true,
+    auditTruncated: pull.truncated === true,
     reviewsConsidered: pull.reviewsConsidered,
     ...(name === undefined
       ? {}
@@ -840,13 +845,22 @@ function releaseItem(item: GitHubResultRecord): GitHubResultRecord {
 
 type GitHubCheckOutcome = "failed" | "none" | "incomplete";
 
+/**
+ * The connector states `checkCount` only when the count is exact; an incomplete read with a count
+ * has lost detail, not failures, so the count stays and the missing detail is named beside it.
+ */
 function checkOutcome(item: GitHubResultRecord): {
   readonly outcome: GitHubCheckOutcome;
   readonly count?: number;
+  readonly detailIncomplete?: true;
 } {
   const count = gitHubResultCount(item.checkCount);
-  if (item.status !== "complete" || count === undefined) return { outcome: "incomplete" };
-  return { outcome: count > 0 ? "failed" : "none", count };
+  if (count === undefined) return { outcome: "incomplete" };
+  return {
+    outcome: count > 0 ? "failed" : "none",
+    count,
+    ...(item.status === "complete" ? {} : { detailIncomplete: true }),
+  };
 }
 
 function checkLocation(path: unknown, line: unknown): string | undefined {
@@ -857,18 +871,19 @@ function checkLocation(path: unknown, line: unknown): string | undefined {
 }
 
 /**
- * The failed-check read's own rows: the summary row states the outcome (a count only for a
- * complete read) and the short commit; an annotation names its file as `path:line`.
+ * The failed-check read's own rows: the summary row states the outcome (a count only when the
+ * connector knows it exactly), whether detail is missing, and the short commit; an annotation names its file as `path:line`.
  */
 function checkFailureItem(item: GitHubResultRecord): GitHubResultRecord {
   if (item.type === "summary") {
-    const { outcome, count } = checkOutcome(item);
+    const { outcome, count, detailIncomplete } = checkOutcome(item);
     const sha = gitHubResultText(item.commit);
     const note = gitHubResultText(item.text);
     return {
       id: "summary",
       checkOutcome: outcome,
       ...(count === undefined ? {} : { checkCount: count }),
+      ...(detailIncomplete === undefined ? {} : { checkDetailIncomplete: true }),
       ...(sha === undefined ? {} : { shortCommit: sha.slice(0, 7) }),
       ...(note === undefined ? {} : { text: note }),
     };

@@ -2,7 +2,9 @@ import {
   readGitHubReviewProvenance,
   type GitHubReviewTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type { GitHubReadRefusal } from "./refusals.js";
 import {
+  GITHUB_REVIEW_AUDIT_PULLS_MAX,
   GITHUB_REVIEW_AUDIT_REVIEWS_MAX,
   sameRevision,
   type GitHubAuditPull,
@@ -15,10 +17,12 @@ import {
 } from "./reviewTemplates.js";
 
 /**
- * Template files one audit reads at a commit a review recorded, each (commit, file) once. A
- * review that needs more is left unjudged and its pull request is marked truncated.
+ * Template files one audit reads at a commit a review recorded, each (commit, file) once: two per
+ * pull request a page can hold, so the newest review of every pull request is judged even when its
+ * template sits in both the repository and the organization catalog. A review the bound leaves
+ * unread stays unjudged and its pull request is marked truncated.
  */
-export const GITHUB_REVIEW_AUDIT_HISTORY_READS_MAX = 20;
+export const GITHUB_REVIEW_AUDIT_HISTORY_READS_MAX = 2 * GITHUB_REVIEW_AUDIT_PULLS_MAX;
 const COMMIT = /^[0-9a-f]{40}$/iu;
 
 interface Need {
@@ -27,12 +31,20 @@ interface Need {
   readonly entries: readonly GitHubAuditTemplate[];
 }
 
+/** A review that needs its recorded template, by the index of its pull request. */
+interface Wanted {
+  readonly pull: number;
+  readonly need: Need;
+}
+
 interface History {
   readonly request: GitHubReviewTemplateRequest;
-  /** One entry per (commit, repository, path): the template there, or undefined when unreadable. */
+  /** One entry per (commit, repository, path): the template there, or undefined when absent. */
   readonly cache: Map<string, GitHubReviewTemplate | undefined>;
   readonly read: GitHubAuditTemplate[];
   reads: number;
+  /** Set by the first read GitHub refused; no read follows it. */
+  refused?: GitHubReadRefusal;
 }
 
 /**
@@ -55,7 +67,7 @@ function need(body: string, templates: readonly GitHubAuditTemplate[]): Need | u
     : { commit: provenance.revision.toLowerCase(), version: provenance.version, entries };
 }
 
-/** True when the file is read or cached; false when the read bound stopped it. */
+/** True when the file is read or cached; false when the bound or a refused read stopped it. */
 async function resolveEntry(
   history: History,
   commit: string,
@@ -64,9 +76,15 @@ async function resolveEntry(
   if (origin === undefined) return true;
   const key = `${commit}|${String(origin.repository.id)}|${origin.path}`;
   if (history.cache.has(key)) return true;
-  if (history.reads >= GITHUB_REVIEW_AUDIT_HISTORY_READS_MAX) return false;
+  if (history.refused !== undefined || history.reads >= GITHUB_REVIEW_AUDIT_HISTORY_READS_MAX)
+    return false;
   history.reads += 1;
-  const template = await readGitHubReviewTemplateAtCommit(history.request, { ...origin, commit });
+  const found = await readGitHubReviewTemplateAtCommit(history.request, { ...origin, commit });
+  if (found.kind === "refused") {
+    history.refused = found.reason;
+    return false;
+  }
+  const template = found.kind === "template" ? found.template : undefined;
   history.cache.set(key, template);
   if (template !== undefined) history.read.push({ template, revision: commit, origin });
   return true;
@@ -83,59 +101,77 @@ async function resolve(history: History, wanted: Need, index = 0): Promise<boole
   return resolve(history, wanted, index + 1);
 }
 
-async function resolveReviews(
-  history: History,
-  reviews: readonly GitHubAuditPull["reviews"][number][],
-  templates: readonly GitHubAuditTemplate[],
-  index = 0,
-): Promise<boolean> {
-  const review = reviews[index];
-  if (review === undefined) return true;
-  const wanted = need(review.body, templates);
-  const done = wanted === undefined || (await resolve(history, wanted));
-  const rest = await resolveReviews(history, reviews, templates, index + 1);
-  return done && rest;
-}
-
-async function resolvePull(
-  history: History,
-  pull: GitHubAuditPull,
-  templates: readonly GitHubAuditTemplate[],
-): Promise<GitHubAuditPull> {
-  const considered = pull.reviews
+function needs(pull: GitHubAuditPull, templates: readonly GitHubAuditTemplate[]): readonly Need[] {
+  return pull.reviews
     .filter(({ state }) => state !== "PENDING")
-    .slice(-GITHUB_REVIEW_AUDIT_REVIEWS_MAX);
-  const complete = await resolveReviews(history, considered, templates);
-  return complete ? pull : { ...pull, reviewsTruncated: true };
+    .slice(-GITHUB_REVIEW_AUDIT_REVIEWS_MAX)
+    .reverse()
+    .flatMap(({ body }) => {
+      const found = need(body, templates);
+      return found === undefined ? [] : [found];
+    });
 }
 
-async function resolvePulls(
-  history: History,
+/**
+ * The reviews to read, the newest review of every pull request first, then the second newest of
+ * every pull request, and so on: a verdict needs one judged review, so one busy pull request must
+ * not spend the bound the others need.
+ */
+function queue(
   pulls: readonly GitHubAuditPull[],
   templates: readonly GitHubAuditTemplate[],
-  index = 0,
-): Promise<readonly GitHubAuditPull[]> {
-  const pull = pulls[index];
-  if (pull === undefined) return [];
-  const resolved = await resolvePull(history, pull, templates);
-  return [resolved, ...(await resolvePulls(history, pulls, templates, index + 1))];
+): readonly Wanted[] {
+  const perPull = pulls.map((pull) => needs(pull, templates));
+  const rounds = Math.max(0, ...perPull.map(({ length }) => length));
+  return Array.from({ length: rounds }, (_, round) =>
+    perPull.flatMap((wanted, pull) => {
+      const found = wanted[round];
+      return found === undefined ? [] : [{ pull, need: found }];
+    }),
+  ).flat();
 }
+
+/** Resolve the queue in order and collect the pull requests it left short. */
+async function resolveQueue(
+  history: History,
+  wanted: readonly Wanted[],
+  short: Set<number>,
+  index = 0,
+): Promise<void> {
+  const item = wanted[index];
+  if (item === undefined) return;
+  if (!(await resolve(history, item.need))) short.add(item.pull);
+  if (history.refused === undefined) await resolveQueue(history, wanted, short, index + 1);
+}
+
+export type GitHubRecordedTemplates =
+  | {
+      readonly pulls: readonly GitHubAuditPull[];
+      readonly templates: readonly GitHubAuditTemplate[];
+    }
+  | { readonly refused: GitHubReadRefusal };
 
 /**
  * A review records the default branch's commit its template was read at, so a later commit leaves
  * the current catalog at another revision. Read each template file such a review names at the
  * recorded commit and add it to the catalog, so the review is judged against the template it was
- * written for. A commit or file that cannot be read adds nothing: the review stays unjudged.
+ * written for. A commit or file that does not exist there adds nothing: the review stays unjudged.
+ * A read GitHub refuses (a rate limit, an expired token, a lost connection) refuses the audit, as
+ * the current catalog read does, instead of turning every later review into an unjudged one.
  */
 export async function withRecordedTemplates(
   request: GitHubReviewTemplateRequest,
   pulls: readonly GitHubAuditPull[],
   templates: readonly GitHubAuditTemplate[],
-): Promise<{
-  readonly pulls: readonly GitHubAuditPull[];
-  readonly templates: readonly GitHubAuditTemplate[];
-}> {
+): Promise<GitHubRecordedTemplates> {
   const history: History = { request, cache: new Map(), read: [], reads: 0 };
-  const audited = await resolvePulls(history, pulls, templates);
-  return { pulls: audited, templates: [...templates, ...history.read] };
+  const short = new Set<number>();
+  await resolveQueue(history, queue(pulls, templates), short);
+  if (history.refused !== undefined) return { refused: history.refused };
+  return {
+    pulls: pulls.map((pull, index) =>
+      short.has(index) ? { ...pull, reviewsTruncated: true } : pull,
+    ),
+    templates: [...templates, ...history.read],
+  };
 }

@@ -69,15 +69,40 @@ function releaseFacts(item: GitHubResultRecord, t: Translate): string[] {
   ];
 }
 
-function auditVerdict(item: GitHubResultRecord, t: Translate): string {
-  const template = gitHubResultText(item.auditTemplate) ?? "";
-  if (item.auditStatus === "follows") return t("githubResults.auditFollows", { template });
-  if (item.auditStatus !== "lacks") return t("githubResults.auditNone");
-  const sections = Array.isArray(item.auditLacking) ? item.auditLacking.join(", ") : "";
+/** The only reasons that establish that a pull request's reviews follow no review template. */
+const NO_TEMPLATE_REASONS: ReadonlySet<unknown> = new Set([
+  "no-template-recorded",
+  "no-provenance",
+]);
+
+function noneVerdict(item: GitHubResultRecord, t: Translate): string {
+  if (item.auditReason === "no-reviews") return t("githubResults.auditNoReviews");
+  // Every other reason, an unknown one included, means the audit could not judge the reviews.
+  return NO_TEMPLATE_REASONS.has(item.auditReason)
+    ? t("githubResults.auditNone")
+    : t("githubResults.auditUnjudged");
+}
+
+/** Sections only out of order leave no section name; names cut for size are not reordering. */
+function lacksVerdict(item: GitHubResultRecord, template: string, t: Translate): string {
+  const lacking = Array.isArray(item.auditLacking) ? item.auditLacking : [];
+  const cut = item.auditLackingTruncated === true;
+  if (lacking.length === 0)
+    return cut
+      ? t("githubResults.auditLacksUnnamed", { template })
+      : t("githubResults.auditReordered", { template });
+  const sections = `${lacking.join(", ")}${cut ? ", …" : ""}`;
   return t("githubResults.auditLacks", { template, sections });
 }
 
-/** The audit's verdict for one pull request and how many of its reviews were audited. */
+function auditVerdict(item: GitHubResultRecord, t: Translate): string {
+  const template = gitHubResultText(item.auditTemplate) ?? "";
+  if (item.auditStatus === "follows") return t("githubResults.auditFollows", { template });
+  if (item.auditStatus === "lacks") return lacksVerdict(item, template, t);
+  return noneVerdict(item, t);
+}
+
+/** The audit's verdict for one pull request, how many reviews were audited, and what was cut. */
 function AuditVerdict({ item }: { readonly item: GitHubResultRecord }): ReactNode {
   const t = useOptionalWidgetTranslate();
   if (typeof item.auditStatus !== "string") return null;
@@ -85,11 +110,12 @@ function AuditVerdict({ item }: { readonly item: GitHubResultRecord }): ReactNod
   const parts = [
     auditVerdict(item, t),
     ...(reviews === undefined ? [] : [t("githubResults.auditReviews", { count: reviews })]),
+    ...(item.auditTruncated === true ? [t("githubResults.auditIncomplete")] : []),
   ];
   return <p>{parts.join(" · ")}</p>;
 }
 
-/** The first line of the failed-check summary: a count only when the whole read completed. */
+/** The first line of the failed-check summary: a count only when the connector knows it. */
 function checkOutcomeLabel(item: GitHubResultRecord, t: Translate): string | undefined {
   if (item.checkOutcome === "incomplete") return t("githubResults.checksIncomplete");
   if (item.checkOutcome === "none") return t("githubResults.noFailedChecks");
@@ -160,6 +186,7 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     state === undefined ? undefined : t(state),
     author,
     commit === undefined ? undefined : t("githubResults.commitShort", { value: commit }),
+    item.checkDetailIncomplete === true ? t("githubResults.checkDetailsIncomplete") : undefined,
     gitHubResultText(item.location),
     ...releaseFacts(item, t),
     ...metadata,
