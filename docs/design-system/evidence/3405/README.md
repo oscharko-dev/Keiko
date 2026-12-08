@@ -1205,3 +1205,10 @@ views and the token guide changed with the story's gaps. The nine Chromium cases
 gates image with Node 26.13.1, including real BFF outage recovery. The three records and the Editor
 bundle record were renewed from a clean export of `2fdd72a28`; the B1, B2 and B3 budgets passed and
 `check:package-surface:assembled` passed in the same container.
+
+## Failed job log excerpts — 2026-12-08 (#4617)
+
+The failed checks card shows the end of a failed job's log. The nine Chromium cases passed in the
+Linux gates image with Node 26.13.1, including real BFF outage recovery. Only the three records were
+renewed, from a clean export of `c5d7a9537`; the Editor B1, B2 and B3 budgets passed with the
+committed, byte-identical bundle record.
