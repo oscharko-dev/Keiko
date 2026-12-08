@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f18e5759b204872c2529fb6d01f83343a638d0e433bac9482be64428b53db171",
+    "catalogDigest": "268b4ecbfc656ec21ff5c2e8e382c7cb406593dda528e46860390c225a720108",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36155,6 +36155,60 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "git.sync.destination-pin.stopped",
+        "category": "diagnostic",
+        "owner": "keiko-server",
+        "emitter": "gitDelivery/syncDestinationPin.recordPinStop",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "stage": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["plan-unavailable", "destination-changed", "scratch-unavailable", "cleanup"]
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 64
+          },
+          "frames": {
+            "type": "string-array",
+            "dataClass": "safe-platform-class",
+            "required": false,
+            "maxLength": 512,
+            "maxItems": 8
+          },
+          "causeChain": {
+            "type": "string-array",
+            "dataClass": "error-kind",
+            "required": false,
+            "maxLength": 128,
+            "maxItems": 5
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["git-delivery-precondition"],
+        "proofIds": ["git.sync.destination-pin.stopped.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:69",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:97"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "git.verified-commit",
         "category": "process",
         "owner": "keiko-server",
@@ -37930,8 +37984,8 @@
         "failureClasses": ["github-connection-custody"],
         "proofIds": ["github.fetch.stage-failed.body-free"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:116",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:171"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:111",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:166"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40643,8 +40697,8 @@
         "failureClasses": ["github-connection-custody"],
         "proofIds": ["github.sync.preflight.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:45",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeSync.ts:111"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:46",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeSync.ts:112"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -68022,20 +68076,23 @@
           "failure": [
             "git.delivery.commit-refused",
             "git.delivery.mutation.failed",
-            "git.index-transaction.cleanup-incomplete"
+            "git.index-transaction.cleanup-incomplete",
+            "git.sync.destination-pin.stopped"
           ],
           "loss": []
         },
         "requiredCausalOperations": [
           "git.delivery.commit-refused",
           "git.delivery.mutation.failed",
-          "git.index-transaction.cleanup-incomplete"
+          "git.index-transaction.cleanup-incomplete",
+          "git.sync.destination-pin.stopped"
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
           "git.delivery.commit-refused",
           "git.delivery.mutation.failed",
-          "git.index-transaction.cleanup-incomplete"
+          "git.index-transaction.cleanup-incomplete",
+          "git.sync.destination-pin.stopped"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [],
@@ -68050,12 +68107,14 @@
         "requiredFrameOperations": [
           "git.delivery.commit-refused",
           "git.delivery.mutation.failed",
-          "git.index-transaction.cleanup-incomplete"
+          "git.index-transaction.cleanup-incomplete",
+          "git.sync.destination-pin.stopped"
         ],
         "requiredCauseOperations": [
           "git.delivery.commit-refused",
           "git.delivery.mutation.failed",
-          "git.index-transaction.cleanup-incomplete"
+          "git.index-transaction.cleanup-incomplete",
+          "git.sync.destination-pin.stopped"
         ]
       },
       {
@@ -110307,7 +110366,8 @@
             "failure": [
               "git.delivery.commit-refused",
               "git.delivery.mutation.failed",
-              "git.index-transaction.cleanup-incomplete"
+              "git.index-transaction.cleanup-incomplete",
+              "git.sync.destination-pin.stopped"
             ],
             "loss": []
           },
@@ -110322,6 +110382,10 @@
             },
             {
               "op": "git.index-transaction.cleanup-incomplete",
+              "mode": "correlation"
+            },
+            {
+              "op": "git.sync.destination-pin.stopped",
               "mode": "correlation"
             }
           ],
@@ -110525,6 +110589,54 @@
                 "causeChain": true
               },
               "proofIds": ["git.index-transaction.cleanup-incomplete.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "git.sync.destination-pin.stopped",
+              "owner": "keiko-server",
+              "category": "diagnostic",
+              "lifecycle": "failure",
+              "causal": "correlation",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "causeChain",
+                  "type": "string-array",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": false
+                },
+                {
+                  "name": "frames",
+                  "type": "string-array",
+                  "dataClass": "safe-platform-class",
+                  "required": false
+                },
+                {
+                  "name": "stage",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": [
+                "closed-enum",
+                "completeness-state",
+                "error-kind",
+                "loss-state",
+                "safe-platform-class"
+              ],
+              "frameCauseEvidence": {
+                "frames": true,
+                "causeChain": true
+              },
+              "proofIds": ["git.sync.destination-pin.stopped.emitted-line"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -136843,7 +136955,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:179",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:174",
       "package": "keiko-server"
     },
     {
@@ -140527,6 +140639,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "git.sync.destination-pin.stopped",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:72",
+      "package": "keiko-server"
+    },
+    {
       "op": "git.verified-commit",
       "category": "process",
       "site": "packages/keiko-server/src/gitDelivery/verifiedCommitService.ts:138",
@@ -140568,7 +140686,7 @@
     {
       "op": "github.fetch.stage-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:119",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:114",
       "package": "keiko-server"
     },
     {
@@ -140622,7 +140740,7 @@
     {
       "op": "github.sync.preflight",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:48",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeSync.ts:49",
       "package": "keiko-server"
     },
     {
@@ -142923,6 +143041,7 @@
     "git.snapshot.reserve-denied",
     "git.snapshot.reserved",
     "git.status.bounded",
+    "git.sync.destination-pin.stopped",
     "git.verified-commit",
     "git.verified-commit.authority",
     "gitDelivery.mutationEvidence.persist",

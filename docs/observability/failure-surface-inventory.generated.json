@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f18e5759b204872c2529fb6d01f83343a638d0e433bac9482be64428b53db171"
+    "catalogDigest": "268b4ecbfc656ec21ff5c2e8e382c7cb406593dda528e46860390c225a720108"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 794,
-    "proofCount": 820,
-    "resolvedProofCount": 820,
+    "operationCount": 795,
+    "proofCount": 821,
+    "resolvedProofCount": 821,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -826,6 +826,7 @@
         "git.snapshot.reserve-denied",
         "git.snapshot.reserved",
         "git.status.bounded",
+        "git.sync.destination-pin.stopped",
         "git.verified-commit",
         "github.fetch.stage-failed",
         "github.merge.dispatch-refused",
@@ -2876,6 +2877,9 @@
     ],
     "git.snapshot.reserved.line": ["packages/keiko-server/src/gitChangeSnapshotRegistry.test.ts"],
     "git.status.bounded.emitted-line": ["packages/keiko-server/src/gitRoutes.test.ts"],
+    "git.sync.destination-pin.stopped.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/chatGitWritePlans.pin.test.ts"
+    ],
     "git.verified-commit.emitted-line": [
       "packages/keiko-server/src/gitDelivery/verifiedCommitService.test.ts"
     ],

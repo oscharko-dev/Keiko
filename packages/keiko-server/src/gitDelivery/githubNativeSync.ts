@@ -30,6 +30,7 @@ import {
   type GitHubFetchNegotiationOutcome,
 } from "./githubFetchNegotiation.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import type { PinnedSyncDestination } from "./syncDestinationPin.js";
 
 export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] & {
   readonly githubConnections?:
@@ -132,6 +133,8 @@ interface SyncInvocation {
   readonly preview: GitSyncPreview;
   readonly read: GitProcessRunner;
   readonly fallback: GitProcessRunner;
+  /** The destination the person approved; a connected fetch from any other repository stops. */
+  readonly reviewed?: Pick<PinnedSyncDestination, "admits" | "stop"> | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
 }
@@ -356,8 +359,13 @@ async function dispatchSync(
   const route = await syncRoute(deps, invocation);
   if (options.abortSignal?.aborted === true) return unavailableSync(false);
   switch (route.kind) {
-    case "connected":
-      return scopedFetch(deps, invocation, route.target, route.binding);
+    case "connected": {
+      const { reviewed } = invocation;
+      return reviewed === undefined ||
+        reviewed.admits(route.target.alias, connectedFetchUrl(route.binding))
+        ? scopedFetch(deps, invocation, route.target, route.binding)
+        : reviewed.stop();
+    }
     case "without-connection":
       return fetchWithoutConnection(invocation, route.reason);
     case "git":

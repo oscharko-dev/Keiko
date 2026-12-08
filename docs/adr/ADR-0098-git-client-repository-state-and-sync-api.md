@@ -226,9 +226,16 @@ reads from the branch's configured remote (`branch.<name>.remote`), else the onl
 `origin`, never the prefix of the remote-tracking ref, which a fetch refspec may map anywhere; a
 fetch names that remote to Git, so the run reads from the remote the card showed, and a fetch that
 cannot tell (several remotes, none of them `origin`) is refused as `no-remote`. The approved run
-resolves the remote and its address again right before the network and refuses with
+resolves the remote and its address again after the decision and refuses with
 `changed-since-review`, fetching nothing, when the remote or the branch's remote was re-pointed
-while the card was open. A branch creation whose switch then fails reports
+while the card was open. Git then never resolves the remote again: the run reads the remote's
+effective address once in the network run's own config scope, compares it with the reviewed one
+and hands Git a private remote pinned to exactly that address (an include file carrying the
+remote's refspecs, tag option, pruning and, for a pull, the branch's upstream), so a remote
+re-pointed during a pull's write gate or Git's credential discovery is never fetched from; one that
+no longer reaches the reviewed address stops before the network as `changed-since-review`. The
+connected GitHub transport fetches only when the repository its Pod binds is the reviewed one. A
+branch creation whose switch then fails reports
 `branch-created-switch-failed`, so the model and the person know the branch exists. A write that
 cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a
 stage or unstage whose paths have nothing to change or do not exist (a selection only partly

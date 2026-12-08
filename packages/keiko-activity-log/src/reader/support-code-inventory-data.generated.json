@@ -2304,6 +2304,7 @@
     "keiko-server/gitDelivery/runtimeGitBranch",
     "keiko-server/gitDelivery/runtimeGitRead",
     "keiko-server/gitDelivery/runtimeGitService",
+    "keiko-server/gitDelivery/syncDestinationPin",
     "keiko-server/gitDelivery/syncEvidence",
     "keiko-server/gitDelivery/syncExecution",
     "keiko-server/gitDelivery/syncRoutes",

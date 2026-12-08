@@ -765,6 +765,18 @@ ended also carries the error's `failureKind`, `frames` and `causeChain`, never i
 cleanup failure after import retains the native operation's result. The record contains no ref
 names, filesystem paths, remote identifiers or credential data.
 
+`git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped before Git
+contacted the network. The run reads the remote's effective address once, compares it with the
+address its card showed and hands Git a private remote pinned to that address, carrying the
+remote's own refspecs, tag option, pruning and, for a pull, the branch's upstream; a remote pointed
+elsewhere after its last check is never read again. The stage is `destination-changed` (the remote
+no longer reaches the reviewed address, recorded beside `chat.git.write` with
+`changed-since-review`), `plan-unavailable` (its refspecs or address could not be read, or a value
+spans a line), `scratch-unavailable` (the private configuration could not be written) or `cleanup`
+(it could not be removed afterwards, the run's own result kept). A stage a throw ended also carries
+the error's `failureKind`, `frames` and `causeChain`. The record contains no address, ref name,
+filesystem path or credential data.
+
 `github.observation.refused` records the closed observation kind and the refusal reason for a
 missing connection or binding, a changed authority or repository identity, an invalid request,
 a required workflow outside the current Pod, a GraphQL error, a provider rate limit, or a read

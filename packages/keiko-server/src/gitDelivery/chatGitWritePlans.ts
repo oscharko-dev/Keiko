@@ -563,6 +563,10 @@ function syncSeams(context: ChatGitWriteContext): GitDeliverySyncSeams {
 }
 
 const SYNC_COMPLETED = new Set(["succeeded", "up-to-date"]);
+const CHANGED_SINCE_REVIEW: ChatGitWriteResult = {
+  outcome: "blocked",
+  reason: "changed-since-review",
+};
 
 function syncPreview(
   operation: "git.fetch" | "git.pull",
@@ -629,14 +633,27 @@ async function runSync(
     return { outcome: "blocked", reason: before.blockReason ?? "unavailable" };
   // A remote re-pointed while the card was open is refused before the network, never fetched from.
   if (!sameSyncTarget(reviewed, before) || !(await sameFetchDestination(context, sync, before)))
-    return { outcome: "blocked", reason: "changed-since-review" };
+    return CHANGED_SINCE_REVIEW;
+  const [url] = sync.destination.urls;
+  if (url === undefined) return CHANGED_SINCE_REVIEW;
+  // Pointed elsewhere after this check, the remote is not read again: Git reaches the reviewed
+  // address through a private remote pinned to it, or the run stops before the network.
+  const changed = { destination: false };
+  const destinationPin = {
+    remoteAlias: sync.destination.remoteAlias,
+    url,
+    onChanged: (): void => {
+      changed.destination = true;
+    },
+  };
   const result = await runSyncExecute(
     kind,
     root,
     remote,
-    { ...seams, beforeRemoteDispatch: approval.current },
+    { ...seams, beforeRemoteDispatch: approval.current, destinationPin },
     before,
   );
+  if (changed.destination) return CHANGED_SINCE_REVIEW;
   persistGitSyncResult(context.deps, {
     operation: kind,
     remote,

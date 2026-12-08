@@ -185,6 +185,45 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
     ]);
   });
 
+  it.each([
+    ["the repository the card showed", `${WEB_URL}/Team/Project.git`, false],
+    ["another repository", `${WEB_URL}/Team/Other.git`, true],
+  ] as const)(
+    "fetches natively only from the reviewed address when the remote reaches %s",
+    async (_case, reviewed, stops) => {
+      const deps = connector(() => true);
+      const activity = captureActivityLog();
+      const onChanged = vi.fn();
+      vi.mocked(createGitHubNativeFetch).mockImplementation(
+        () => (): Promise<GitProcessResult> => Promise.resolve(success()),
+      );
+      const result = await runSyncExecute("fetch", repository(), "origin", {
+        githubCredentialWebUrls: () => [WEB_URL],
+        githubNativeSync: deps,
+        correlationId: "synthetic-pinned-fetch",
+        activityLog: activity.sink,
+        destinationPin: { remoteAlias: "origin", url: reviewed, onChanged },
+      });
+      expect(result.outcome).toBe(stops ? "git-error" : "succeeded");
+      expect(onChanged).toHaveBeenCalledTimes(stops ? 1 : 0);
+      expect(createGitHubNativeFetch).toHaveBeenCalledTimes(stops ? 0 : 1);
+      expect(deps.githubConnections?.prepareFetchCredential).toHaveBeenCalledTimes(stops ? 0 : 1);
+      expect(
+        activity.events.filter(({ op }) => op === "git.sync.destination-pin.stopped"),
+      ).toMatchObject(
+        stops
+          ? [
+              {
+                correlationId: "synthetic-pinned-fetch",
+                errorKind: "target-mutated",
+                extra: { stage: "destination-changed" },
+              },
+            ]
+          : [],
+      );
+    },
+  );
+
   it("never starts an anonymous fetch after the admitted connection is revoked", async () => {
     const deps = connector(() => false);
     const result = await runSyncExecute("fetch", repository(), "origin", {

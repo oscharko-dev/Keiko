@@ -36696,7 +36696,8 @@
         "failure": [
           "git.delivery.commit-refused",
           "git.delivery.mutation.failed",
-          "git.index-transaction.cleanup-incomplete"
+          "git.index-transaction.cleanup-incomplete",
+          "git.sync.destination-pin.stopped"
         ],
         "loss": []
       },
@@ -36711,6 +36712,10 @@
         },
         {
           "op": "git.index-transaction.cleanup-incomplete",
+          "mode": "correlation"
+        },
+        {
+          "op": "git.sync.destination-pin.stopped",
           "mode": "correlation"
         }
       ],
@@ -36914,6 +36919,54 @@
             "causeChain": true
           },
           "proofIds": ["git.index-transaction.cleanup-incomplete.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "git.sync.destination-pin.stopped",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "safe-platform-class",
+              "required": false
+            },
+            {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "safe-platform-class"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["git.sync.destination-pin.stopped.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

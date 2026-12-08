@@ -14,18 +14,13 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
-import {
-  causeChain,
-  errorKindOf,
-  keikoStackFrames,
-  reportServerLogFailure,
-  type ServerLogSink,
-} from "@oscharko-dev/keiko-activity-log";
+import { reportServerLogFailure, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   activityLogEvent,
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { thrownActivityFields } from "../activity-line-fields.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { makeGitHubFetchScratch } from "../github/nativeFetchScratch.js";
@@ -171,7 +166,7 @@ function recordFetchFailure(
       activityLogEvent(
         FETCH_STAGE_FAILURE,
         { correlationId, level: "warn", errorKind: FETCH_STAGE_ERROR[stage] },
-        { stage, ...thrownBy(error) },
+        { stage, ...thrownActivityFields(error) },
       ),
     );
   } catch (error) {
@@ -181,21 +176,6 @@ function recordFetchFailure(
       loss: "event-dropped",
     });
   }
-}
-
-function thrownBy(error: unknown): {
-  readonly failureKind?: string;
-  readonly frames?: readonly string[];
-  readonly causeChain?: readonly string[];
-} {
-  if (error === undefined) return {};
-  const frames = keikoStackFrames(error);
-  const chain = causeChain(error);
-  return {
-    failureKind: errorKindOf(error),
-    ...(frames.length > 0 ? { frames } : {}),
-    ...(chain.length > 0 ? { causeChain: chain } : {}),
-  };
 }
 
 function stoppedFetch(
