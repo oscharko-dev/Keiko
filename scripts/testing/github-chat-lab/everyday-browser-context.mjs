@@ -192,6 +192,13 @@ const CARD_HEADINGS = {
   "github.publish-release": "Publish release (public)",
 };
 
+/** With `LAB_CAPTURE_DIR` set, every result card is kept for the visual check of the walk. */
+async function captureCard(card, operation) {
+  const directory = process.env.LAB_CAPTURE_DIR;
+  if (directory)
+    await card.screenshot({ path: join(directory, `${operation}-${String(Date.now())}.png`) });
+}
+
 async function observe(run, scenario, prior, timeoutMs, signal) {
   const deadline = Date.now() + timeoutMs;
   const decided = new Set();
@@ -207,6 +214,7 @@ async function observe(run, scenario, prior, timeoutMs, signal) {
         .getByRole("region", { name: CARD_HEADINGS[scenario.operation], exact: true })
         .last();
       await card.waitFor();
+      await captureCard(card, scenario.operation);
       if (scenario.refusalText)
         requireLab(
           scenario.refusalText.test(await card.innerText()),
