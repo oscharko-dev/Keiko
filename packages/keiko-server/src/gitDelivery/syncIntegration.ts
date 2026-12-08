@@ -109,26 +109,37 @@ const IGNORED_LISTING = [
 interface IgnoredIndex {
   /** Ignored files, and ignored directories listed whole, as paths without a trailing slash. */
   readonly entries: ReadonlySet<string>;
-  /** The ignored directories listed whole (`.idea/`): their content is not read one by one. */
-  readonly wholeDirectories: ReadonlySet<string>;
+  /**
+   * The ignored directories listed whole (`.idea/`), each with the name Git printed for it: their
+   * content is not read one by one.
+   */
+  readonly wholeDirectories: ReadonlyMap<string, string>;
   /** Every directory that has an ignored file or directory somewhere below it. */
   readonly parents: ReadonlySet<string>;
 }
 
-/** How a path is compared when `core.ignorecase` is on, and when it is off. */
-const foldCase = (path: string): string => path.toLowerCase();
+/**
+ * How a path is compared when `core.ignorecase` is on: composed, then mapped through upper and
+ * lower case, so every two names a case-insensitive file system (APFS, NTFS) stores as one file
+ * compare equal, `Übergabe.env` and `übergabe.env` as much as `Local.cfg` and `local.cfg`. The
+ * mapping is coarser than either file system (`ß` meets `ss`), which can only stop a join, never
+ * let one write over a file. Git's own `icase` cannot stand in for it: it folds ASCII letters only.
+ */
+const foldCase = (path: string): string =>
+  path.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
 const samePath = (path: string): string => path;
 
 function indexIgnored(listing: string, fold: (path: string) => string): IgnoredIndex {
   const entries = new Set<string>();
-  const wholeDirectories = new Set<string>();
+  const wholeDirectories = new Map<string, string>();
   const parents = new Set<string>();
   for (const raw of listing.split("\0")) {
     if (raw.length === 0) continue;
     const whole = raw.endsWith("/");
-    const entry = fold(whole ? raw.slice(0, -1) : raw);
+    const name = whole ? raw.slice(0, -1) : raw;
+    const entry = fold(name);
     entries.add(entry);
-    if (whole) wholeDirectories.add(entry);
+    if (whole) wholeDirectories.set(entry, name);
     for (let cut = entry.lastIndexOf("/"); cut > 0; cut = entry.lastIndexOf("/", cut - 1))
       parents.add(entry.slice(0, cut));
   }
@@ -162,17 +173,17 @@ const EXACT_CHECK_CHUNK = 200;
 
 /**
  * Whether an ignored file exists at any of these exact paths, each below an ignored directory that
- * was listed whole. Undefined when a read is not whole.
+ * was listed whole, when Git compares names byte for byte. Undefined when a read is not whole.
  */
 async function ignoredFileExists(
   run: GitProcessRunner,
   paths: readonly string[],
-  ignoreCase: boolean,
   options: GitProcessOptions,
 ): Promise<boolean | undefined> {
-  const magic = ignoreCase ? ":(top,literal,icase)" : ":(top,literal)";
   for (let from = 0; from < paths.length; from += EXACT_CHECK_CHUNK) {
-    const chunk = paths.slice(from, from + EXACT_CHECK_CHUNK).map((path) => `${magic}${path}`);
+    const chunk = paths
+      .slice(from, from + EXACT_CHECK_CHUNK)
+      .map((path) => `:(top,literal)${path}`);
     // The chunks are read one after another: the first hit ends the check.
     const found = await run(
       git(
@@ -194,6 +205,58 @@ async function ignoredFileExists(
   return false;
 }
 
+/** The name Git printed for the ignored directory, listed whole, that holds `path` (folded). */
+function wholeDirectoryOf(path: string, ignored: IgnoredIndex): string | undefined {
+  for (let cut = path.indexOf("/"); cut > 0; cut = path.indexOf("/", cut + 1)) {
+    const name = ignored.wholeDirectories.get(path.slice(0, cut));
+    if (name !== undefined) return name;
+  }
+  return undefined;
+}
+
+/**
+ * Whether an ignored file exists at any of these paths, each below an ignored directory listed
+ * whole, when `core.ignorecase` is on: each such directory's ignored files are listed under the
+ * name Git printed for it and met by `foldCase`, so a name differing in a non-ASCII letter's case
+ * (`Ärzte.env`, `ärzte.env`) is found as well. Undefined when a read is not whole.
+ */
+async function ignoredFileExistsFolded(
+  run: GitProcessRunner,
+  paths: readonly string[],
+  ignored: IgnoredIndex,
+  options: GitProcessOptions,
+): Promise<boolean | undefined> {
+  const wanted = new Map<string, Set<string>>();
+  for (const path of paths) {
+    const folded = foldCase(path);
+    const directory = wholeDirectoryOf(folded, ignored);
+    if (directory === undefined) return undefined;
+    const names = wanted.get(directory) ?? new Set<string>();
+    wanted.set(directory, names);
+    names.add(folded);
+  }
+  for (const [directory, names] of wanted) {
+    // One directory after another: the first hit ends the check.
+    const found = await run(
+      git(
+        options,
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--full-name",
+        "--",
+        `:(top,literal)${directory}/`,
+      ),
+      listed(options),
+    );
+    if (found.exitCode !== 0 || found.truncated) return undefined;
+    if (found.stdout.split("\0").some((name) => names.has(foldCase(name)))) return true;
+  }
+  return false;
+}
+
 /**
  * What a join may need beyond the runner that writes the checkout: the pull's own witness, and a
  * read runner for the two reads the write runner does not allow (`config`, `log`).
@@ -208,11 +271,12 @@ export interface JoinContext {
  * those that can meet what is ignored: a path at or below an ignored entry, and a path that is
  * exactly a directory holding one (its own pathspec, everything below it excluded). The parents
  * are grouped by depth, so no exclusion of one parent hides another. The reads then grow with what
- * meets the ignored files, never with how many files arrive (#4659 review).
+ * meets the ignored files, never with how many files arrive (#4659 review). Only where Git compares
+ * names byte for byte, as `meetIgnored` then does: with `core.ignorecase`, see `EVERY_INCOMING_PATH`.
  */
-function meetingPathspecs(ignored: IgnoredIndex, ignoreCase: boolean): readonly string[][] {
-  const literal = ignoreCase ? ":(top,literal,icase)" : ":(top,literal)";
-  const below = ignoreCase ? ":(top,exclude,literal,icase)" : ":(top,exclude,literal)";
+function meetingPathspecs(ignored: IgnoredIndex): readonly string[][] {
+  const literal = ":(top,literal)";
+  const below = ":(top,exclude,literal)";
   const groups: string[][] = [];
   const entries = [...ignored.entries].map((entry) => `${literal}${entry}`);
   for (let from = 0; from < entries.length; from += EXACT_CHECK_CHUNK)
@@ -229,6 +293,14 @@ function meetingPathspecs(ignored: IgnoredIndex, ignoreCase: boolean): readonly 
       groups.push(specs.slice(from, from + EXACT_CHECK_CHUNK));
   return groups;
 }
+
+/**
+ * With `core.ignorecase`, every incoming path is read and met by `foldCase`: Git's `icase` folds
+ * ASCII letters only, so a pathspec would pass over `Übergabe.env` when `übergabe.env` is ignored,
+ * and over a name a file system folds to ASCII (`ſecret.env`). The read stays bounded by
+ * `PATH_LISTING_MAX_BYTES`; beyond it the join does not run (#4659 review).
+ */
+const EVERY_INCOMING_PATH: readonly string[][] = [[":/"]];
 
 /**
  * The files a rebase writes that HEAD does not hold, among those the pathspecs select: the
@@ -372,13 +444,26 @@ async function ignoredFileInTheWay(
   if (listing.exitCode !== 0 || listing.truncated) return undefined;
   const ignored = indexIgnored(listing.stdout, ignoreCase ? foldCase : samePath);
   if (ignored.entries.size === 0) return false;
-  const groups = meetingPathspecs(ignored, ignoreCase);
+  const groups = ignoreCase ? EVERY_INCOMING_PATH : meetingPathspecs(ignored);
   const incoming = await meetingIncoming(run, tracking, replayed, options, read, groups);
   if (incoming === undefined) return undefined;
   const meeting = meetIgnoredIndex(incoming, ignored, ignoreCase);
   if (meeting.inTheWay) return true;
   if (meeting.inside.length === 0) return false;
-  return ignoredFileExists(run, meeting.inside, ignoreCase, options);
+  return insideIgnoredFileExists(run, meeting.inside, ignored, ignoreCase, options);
+}
+
+/** Whether an ignored file exists at an incoming path below an ignored directory listed whole. */
+function insideIgnoredFileExists(
+  run: GitProcessRunner,
+  inside: readonly string[],
+  ignored: IgnoredIndex,
+  ignoreCase: boolean,
+  options: GitProcessOptions,
+): Promise<boolean | undefined> {
+  return ignoreCase
+    ? ignoredFileExistsFolded(run, inside, ignored, options)
+    : ignoredFileExists(run, inside, options);
 }
 
 /**

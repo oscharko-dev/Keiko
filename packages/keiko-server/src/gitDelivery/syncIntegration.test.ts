@@ -309,6 +309,56 @@ describe("the check for an ignored file in the way of a merge or rebase", () => 
     },
   );
 
+  // Git's own `icase` folds ASCII letters only; these names are met by Keiko's folding (#4659 review).
+  it.each([
+    ["merge", "Übergabe.env", "Übergabe.env"],
+    ["rebase", "Übergabe.env", "Übergabe.env"],
+    ["rebase", "Ärzte/zugang.env", "Ärzte/zugang.env"],
+    ["merge", "übergabe.env", "Übergabe.env"],
+    ["rebase", "ärzte/zugang.env", "Ärzte/zugang.env"],
+  ] as const)(
+    "refuses a %s writing %s over the ignored %s when Git ignores case",
+    async (integration, incoming, own) => {
+      const f = fixture({ ".gitignore": "*.env\n", "README.md": "base\n" });
+      commit(f.incoming, incoming, "from the remote\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      git(f.root, "config", "core.ignorecase", "true");
+      write(f.root, own, "the person's own settings\n");
+      const result = await integrate(f.root, integration);
+      expect(result.stderr.toLowerCase()).toContain(UNTRACKED_OVERWRITE_PHRASE);
+      expect(readFileSync(join(f.root, own), "utf8")).toBe("the person's own settings\n");
+    },
+  );
+
+  it.each(["merge", "rebase"] as const)(
+    "refuses a %s whose incoming file in an ignored directory differs from the file there only in a non-ASCII letter's case",
+    async (integration) => {
+      const f = fixture({ ".gitignore": ".idea/\n", "README.md": "base\n" });
+      commit(f.incoming, ".idea/ärzte.xml", "from the remote\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      git(f.root, "config", "core.ignorecase", "true");
+      write(f.root, ".idea/Ärzte.xml", "the person's own settings\n");
+      const result = await integrate(f.root, integration);
+      expect(result.stderr.toLowerCase()).toContain(UNTRACKED_OVERWRITE_PHRASE);
+      expect(readFileSync(join(f.root, ".idea", "Ärzte.xml"), "utf8")).toBe(
+        "the person's own settings\n",
+      );
+    },
+  );
+
+  it.each([
+    ["a non-ASCII letter's case", "übergabe.env", "Übergabe.env\0"],
+    ["the decomposed form of a name", "Übergabe.env".normalize("NFD"), "Übergabe.env\0"],
+    ["a letter a file system folds to ASCII", "ſecret.env", "secret.env\0"],
+    ["a non-ASCII directory's case", "ärzte/zugang.env", "Ärzte/zugang.env\0"],
+  ])("meets a path differing only in %s when Git ignores case", (_case, incoming, listing) => {
+    expect(meetIncoming([incoming], listing, true).inTheWay).toBe(true);
+    // Positive control: where Git compares names byte for byte, they are different files.
+    expect(meetIncoming([incoming], listing, false).inTheWay).toBe(false);
+  });
+
   it.each(["merge", "rebase"] as const)(
     "joins a %s whose incoming file sits in an ignored directory that does not hold that file",
     async (integration) => {

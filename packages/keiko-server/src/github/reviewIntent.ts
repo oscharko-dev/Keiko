@@ -130,8 +130,9 @@ const WRITE_GERUNDS = new Set(
 
 /** Whether the clause names a write besides the re-run verb ("retry the merge", "retry closing"). */
 function namesOtherWrite(request: string): boolean {
-  // "Pull request" names the target, not a write ("request" is also a write verb).
-  const words = request.replace(/\b(?:pull|merge)[ -]requests?\b/gu, " ");
+  // "Pull request" names the target, not a write ("request" is also a write verb), and so does a
+  // repository, branch or link: `fixture/merge` and `team/auto_merge` are names, not verbs.
+  const words = request.replace(/\b(?:pull|merge)[ -]requests?\b|\S*\/\S*/gu, " ");
   for (const [word] of words.matchAll(/\p{L}[\p{L}-]*/gu)) {
     if (RERUN_VERBS.has(word)) continue;
     if (CHANGE_VERBS.has(word) || WRITE_GERUNDS.has(word)) return true;
@@ -152,11 +153,63 @@ function rerunShaped(request: string, addressed: boolean): boolean {
   );
 }
 
-function rerunRequested(request: string, addressed: boolean, question: boolean): boolean {
+// What follows the re-run verb when the person wants to be told again: a reported question
+// ("Wiederhole, welche Tests fehlschlagen") or a read ("Retry explaining the build failure").
+const TOLD_AGAIN = new Set(
+  [
+    "which what why how whether who where when welche welcher welches welchen welchem was wie warum weshalb wieso wer wo wann ob",
+    "explaining summarizing summarising describing listing showing reading telling analysing analyzing reporting checking",
+  ]
+    .join(" ")
+    .split(" "),
+);
+// A report as the object ("die Zusammenfassung der CI"), unless it names a job ("the summary job").
+const REPORT_NOUNS = new Set(
+  "summary summaries explanation explanations overview analysis report answer list zusammenfassung erklärung übersicht analyse bericht antwort liste auswertung".split(
+    " ",
+  ),
+);
+const ARTICLES = new Set(
+  "the a an this that these those die der das den dem des diese dieser dieses diesen diesem eine einen einer".split(
+    " ",
+  ),
+);
+// After "without asking", a verb makes the re-run the subject of a statement ("… without asking is
+// what the bot did", "… ohne Rückfrage wäre falsch"), not a request.
+const STATEMENT_VERBS = new Set(
+  "is was were would will did does ist war wäre sind waren wird würde hat hätte".split(" "),
+);
+
+/** Whether the re-run verb is followed by something to be told again rather than re-run. */
+function rerunOfReport(request: string): boolean {
+  const verb = RERUN_WORD.exec(request)?.[0];
+  if (verb === undefined) return false;
+  const words = request.slice(verb.length).match(/\p{L}+/gu) ?? [];
+  const at = ARTICLES.has(words[0] ?? "") ? 1 : 0;
+  const head = words[at] ?? "";
+  if (TOLD_AGAIN.has(head)) return true;
+  return REPORT_NOUNS.has(head) && !RERUN_OBJECTS.has(words[at + 1] ?? "");
+}
+
+/** Whether a verb follows the waiver, so the clause states something instead of asking for it. */
+function waiverStartsStatement(request: string): boolean {
+  for (const waiver of request.matchAll(NO_CONFIRMATION)) {
+    const rest = request.slice(waiver.index + waiver[0].length);
+    if (STATEMENT_VERBS.has(/\p{L}+/u.exec(rest)?.[0] ?? "")) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a re-run-shaped clause asks for anything at all: not a question, a negation, a "tell me",
+ * a report or a statement. Decided before any other write it names, so a repository called
+ * `merge` or "the open PR" never turns a question into a request (#4659 review).
+ */
+function rerunAsked(request: string, addressed: boolean, question: boolean): boolean {
   if (question && !addressed) return false;
   if (RERUN_NEGATION.test(request.replace(NO_CONFIRMATION, " "))) return false;
   if (RERUN_TELL_ME_EN.test(request) || RERUN_TELL_ME_DE.test(request)) return false;
-  return namesRerunObject(request);
+  return !rerunOfReport(request) && !waiverStartsStatement(request);
 }
 
 const READ_REQUEST =
@@ -220,8 +273,10 @@ function changeClause(clause: string, question: boolean): boolean {
   const request = removeRequestPrefixes(clause);
   if (!affirmativeGitHubClause(clauseAction(request))) return false;
   const addressed = request !== clause;
-  if (rerunShaped(request, addressed) && !namesOtherWrite(request))
-    return rerunRequested(request, addressed, question);
+  if (rerunShaped(request, addressed)) {
+    if (!rerunAsked(request, addressed, question)) return false;
+    if (!namesOtherWrite(request)) return namesRerunObject(request);
+  }
   if (leadingChange(request) || separableChange(request)) return true;
   return finalChangeRequested(request, addressed);
 }

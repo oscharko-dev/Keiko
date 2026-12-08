@@ -58,6 +58,10 @@ it.each([
   "Starte die fehlgeschlagenen Workflow-Läufe von PR #7 neu",
   "Rerun the failed CI-jobs of PR #7",
   "Wiederhole die Prüfungen von PR #7",
+  // A repository or branch name is a name: the re-run stays a re-run (#4659 review).
+  "Rerun the failed jobs of workflow run 55 of PR #7 in fixture/merge",
+  "Rerun the failed jobs of PR #7 on feature/close-dialog",
+  "Rerun the summary job of PR #7",
 ])("offers the write catalog for a re-run request in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(true);
 });
@@ -85,6 +89,20 @@ it.each([
   "Walk us through the failed checks of PR #5 again",
   "Retry reading PR #5",
   "Wiederhole die Zusammenfassung von PR #5",
+  // #4659 review: a question stays a question whatever the repository is called, and every test
+  // runs before another write verb in the clause is looked for.
+  "Rerun the failed jobs of workflow run 55 of PR #7 in fixture/merge?",
+  "Rerun the failed jobs of workflow run 55 of PR #7 in fixture/open?",
+  "Rerun the failed jobs of workflow run 55 of PR #7 in team/auto_merge?",
+  "Rerun the checks of the open PR #7?",
+  "Retry the merge of PR #7?",
+  "Rerun no checks on the open PR #7",
+  // Asked to be told again, or a statement about a re-run, not a request for one.
+  "Wiederhole, welche Tests in PR #7 fehlschlagen",
+  "Wiederhole die Zusammenfassung der CI von PR #7",
+  "Retry explaining the build failure of PR #7",
+  "Rerun the jobs of PR #7 without asking is what the bot did yesterday",
+  "Retry the checks of PR #7 ohne Rückfrage wäre falsch",
 ])("keeps a negated, conditional or question re-run out of the write catalog in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(false);
 });
