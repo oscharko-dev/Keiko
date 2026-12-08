@@ -43,6 +43,11 @@ decision.
 
 In scope: a new contracts leaf `git-merge.ts` (merge-readiness model + neutral blocker taxonomy reusing `GitDeliveryMergeBlockReason`, strategy-eligibility derivation, merge recommendation, rejection taxonomy + exhaustive disposition/error-code tables, pure derivations and guards); a dedicated merge gateway in keiko-tools (pure orchestrator + narrow two-method `GitMergeAdapter` port + merge-only `gh api` allowlist + argv builders + GitHub merge-error classifier + `mergeable_state` mapper); a Node merge executor that shells `gh api` to read readiness and execute the merge, with a guarded non-fatal branch-deletion follow-up; server merge preview/execute routes reusing the gateway, the ledger, and a default-safe `approval-gated` merge policy pack; a new sibling UI card `GovernedMergeCard.tsx`.
 
+*Amended by #4614 (Release 2):* the `GitMergeAdapter` port is now served by the configured GitHub
+connection (`createGitHubMergeProvider`): readiness reads, the head-pinned merge write and the
+guarded branch deletion are connection requests, and no product path shells `gh api`. The `gh`
+argv builders survive only as test fixtures.
+
 Out of scope: autonomous or background auto-merge scheduling; merge-queue *submission* (queue *position* is read and surfaced as a blocker, but the gateway does not enqueue); general history-rewrite tooling; non-GitHub provider rollout (provider-neutral seams preserved, not implemented for a second provider); merge-conflict *resolution* tooling (conflicts are surfaced as a blocker with recovery advice, not resolved).
 
 **Clarification (Issue #2865, 2026-07-31).** ADR-0135's GitHub native auto-merge rule governs
@@ -195,6 +200,9 @@ Contract tests prove the pure readiness/strategy/rejection derivations. keiko-to
 
 ## Alternatives Considered
 
+These record the reasoning of the original #478 decision. The `gh api` transport they compare
+against was retired by #4614; the separate merge authority they argue for still stands.
+
 ### Alternative 1: Discover readiness by attempting the merge and classifying the rejection
 
 - **Pros**: No extra provider read; one round-trip; the provider is the ultimate authority anyway.
@@ -229,7 +237,7 @@ Contract tests prove the pure readiness/strategy/rejection derivations. keiko-to
 - ADR-0086: Governed pull request gateway (parallel gateway pattern mirrored; PR gateway unchanged; merge was deferred to this slice)
 - ADR-0019: Modular Package Architecture (leaf-package rule; dependency direction; `arch:check`; god-module threshold)
 - ADR-0051: Design System visual-regression and acceptance gate (globals.css untouched; inline CSS vars only)
-- ADR-0043: Enforced Execution Isolation (sandbox network policy; `gh api` uses `inherit` network, same as push/PR)
+- ADR-0043: Enforced Execution Isolation (sandbox network policy; since #4614 the merge and its readiness reads are GitHub connection requests and no `gh` process is started)
 - Issue #478: Merge governance, protected-branch enforcement, and guided recovery flows (this ADR)
 - Issue #470: Epic — governed end-to-end Git delivery
 

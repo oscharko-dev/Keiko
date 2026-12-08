@@ -12,6 +12,7 @@ import {
   type GitPullRequestProviderCall,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
+import { executionFailureDetail } from "./execution.js";
 import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -63,6 +64,79 @@ const createRequest = {
   canonicalGitHubIdentity: true,
   verifiedCommitSha: headSha,
 } as const;
+
+const pullRequest = { ownerAndRepo: "example/project", prExternalId: "23" } as const;
+
+// Every provider call kind, with the only write it may dispatch. Keyed by kind so a new call kind
+// does not compile until it is listed here. No call reaches a merge, an issue or any other write.
+const PROVIDER_CALLS = {
+  create: [[{ kind: "create", request: createRequest }, "github.create-pull-request"]],
+  update: [
+    [
+      {
+        kind: "update",
+        request: {
+          ...createRequest,
+          prExternalId: "23",
+          convertToDraft: false,
+          convertFromDraft: false,
+        },
+      },
+      "github.update-pull-request",
+    ],
+  ],
+  "body-update": [
+    [
+      { kind: "body-update", request: { ...pullRequest, body: "Body" } },
+      "github.update-pull-request",
+    ],
+  ],
+  "set-draft": [
+    [
+      { kind: "set-draft", request: pullRequest, nodeId: "PR_number23", draft: true },
+      "delivery-convert-draft",
+    ],
+    [
+      { kind: "set-draft", request: pullRequest, nodeId: "PR_number23", draft: false },
+      "github.mark-ready",
+    ],
+  ],
+  pull: [
+    [{ kind: "pull", request: pullRequest, view: "identity" }, undefined],
+    [{ kind: "pull", request: pullRequest, view: "body" }, undefined],
+    [{ kind: "pull", request: pullRequest, view: "node-id" }, undefined],
+  ],
+  head: [
+    [
+      {
+        kind: "head",
+        request: { ownerAndRepo: "example/project", headBranchName: branch },
+        view: "commit",
+      },
+      undefined,
+    ],
+    [
+      {
+        kind: "head",
+        request: { ownerAndRepo: "example/project", headBranchName: branch },
+        view: "open-pulls",
+      },
+      undefined,
+    ],
+  ],
+} satisfies {
+  readonly [K in GitPullRequestProviderCall["kind"]]: readonly (readonly [
+    Extract<GitPullRequestProviderCall, { kind: K }>,
+    string | undefined,
+  ])[];
+};
+
+type ProviderCallCase = readonly [GitPullRequestProviderCall, string | undefined];
+
+const PROVIDER_CALL_CASES = Object.entries(PROVIDER_CALLS).flatMap(
+  ([kind, cases]: [string, readonly ProviderCallCase[]]) =>
+    cases.map(([call, expected]) => [kind, call, expected] as const),
+);
 
 type Connections = NonNullable<Parameters<typeof createGitHubPullProvider>[0]["githubConnections"]>;
 
@@ -277,4 +351,88 @@ describe("workspace GitHub pull request adapter", () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(write).toHaveBeenCalledTimes(1);
   });
+
+  // #4614: the retired `gh` lane redacted provider output at the process boundary; the connector
+  // provider now does it itself, so a credential in a response is pinned here.
+  const credential = "ghp_" + "PULLPROVIDERCANARY0123456789ABCDEFGH";
+
+  it("names a create response that carried a credential as output-redacted and admits nothing", async () => {
+    const { adapter, write } = fixture();
+    write.mockResolvedValue({
+      kind: "response",
+      status: 201,
+      headers: new Headers(),
+      body: { ...created, html_url: `${created.html_url}?ref=${credential}` },
+    });
+    const result = await adapter.createPullRequest(createRequest);
+    expect(result).toMatchObject({
+      outcome: "failed",
+      failureClass: "identity-unparsable",
+      identityIssue: "output-redacted",
+    });
+    expect(JSON.stringify(result)).not.toContain(credential);
+    // The mutation log line names why, in closed words only (#3390).
+    expect(
+      executionFailureDetail({
+        status: "failed",
+        category: "provider-failure",
+        executionResult: result,
+      }),
+    ).toMatchObject({ failureClass: "identity-unparsable", identityIssue: "output-redacted" });
+  });
+
+  it("withholds an accepted create the connection recognizes as its own credential", async () => {
+    const { adapter, provider, write } = fixture();
+    write.mockResolvedValue({
+      kind: "response",
+      status: 201,
+      headers: new Headers(),
+      body: created,
+      exposesCredential: (text) => text.includes(created.node_id),
+    });
+    const result = await provider(
+      { kind: "create", request: createRequest },
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({ exitCode: 0, stdout: "", stderr: "", outputRedacted: true });
+    await expect(adapter.createPullRequest(createRequest)).resolves.toMatchObject({
+      outcome: "failed",
+      failureClass: "identity-unparsable",
+      identityIssue: "output-redacted",
+    });
+  });
+
+  it("keeps a credential in a refused update's message out of the result", async () => {
+    const { provider, write } = fixture();
+    write.mockResolvedValue({
+      kind: "response",
+      status: 422,
+      headers: new Headers(),
+      body: { message: `Validation failed for ${credential}` },
+    });
+    const result = await provider(
+      { kind: "body-update", request: { ...pullRequest, body: "Prepared description" } },
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({
+      exitCode: 1,
+      stdout: "",
+      stderr: "HTTP 422",
+      outputRedacted: true,
+    });
+    expect(JSON.stringify(result)).not.toContain(credential);
+  });
+
+  it.each(PROVIDER_CALL_CASES)(
+    "maps a %s call to no write beyond its own pull request write",
+    async (_kind, call, expected) => {
+      const { provider, write, spawn } = fixture();
+      await provider(call, new AbortController().signal);
+      const writes = write.mock.calls.map(([, operation]) =>
+        operation.kind === "everyday" ? operation.tool : operation.kind,
+      );
+      expect(writes).toEqual(expected === undefined ? [] : [expected]);
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -33,6 +33,76 @@ describe("Git Delivery observation operations", () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    ["pull-request", "/pulls/23", {}],
+    ["branch", "/branches/work%2Fdev", {}],
+    ["branch-protection", "/branches/work%2Fdev/protection", {}],
+    ["branch-rules", "/rules/branches/work%2Fdev", { per_page: "100", page: "2" }],
+    ["check-runs", `/commits/${HEAD}/check-runs`, { filter: "all", per_page: "100", page: "2" }],
+    ["commit-statuses", `/commits/${HEAD}/statuses`, { per_page: "100", page: "2" }],
+    ["workflow-runs", "/actions/runs", { head_sha: HEAD, per_page: "100", page: "2" }],
+    ["reviews", "/pulls/23/reviews", { per_page: "100", page: "2" }],
+  ] as const)("addresses the %s view at its fixed GitHub endpoint", (view, path, query) => {
+    const operation = githubDeliveryObservationRequest(REPO, { ...CI, view });
+    expect(operation).toMatchObject({ kind: "rest", accept: "json" });
+    expect(operation?.kind === "rest" && operation.path).toBe(`/repositories/21${path}`);
+    expect(operation?.kind === "rest" && Object.fromEntries(operation.query)).toEqual(query);
+  });
+
+  it.each([
+    ["check-run", "/check-runs/77", {}],
+    ["annotations", "/check-runs/77/annotations", { per_page: "50", page: "2" }],
+    ["workflow-run", "/actions/runs/77", {}],
+    ["jobs", "/actions/runs/77/attempts/3/jobs", { per_page: "50", page: "2" }],
+  ] as const)("addresses the %s failure view at its fixed GitHub endpoint", (view, path, query) => {
+    const operation = githubDeliveryObservationRequest(REPO, {
+      kind: "failure",
+      repository: "team/project",
+      view,
+      id: 77,
+      attempt: 3,
+      page: 2,
+    });
+    expect(operation?.kind === "rest" && operation.path).toBe(`/repositories/21${path}`);
+    expect(operation?.kind === "rest" && Object.fromEntries(operation.query)).toEqual(query);
+  });
+
+  it.each([
+    ["a zero pull number", { pull: "0" }],
+    ["a pull number with a leading zero", { pull: "01" }],
+    ["a pull number that is not a number", { pull: "23/merge" }],
+    ["an abbreviated head", { head: "a".repeat(7) }],
+    ["an uppercase head", { head: "A".repeat(40) }],
+    ["a branch that walks out of its path", { branch: "../main" }],
+    ["a branch with a space", { branch: "work dev" }],
+    ["page zero", { page: 0 }],
+    ["a fractional page", { page: 1.5 }],
+    ["a page past the bound", { page: 6 }],
+    ["a view GitHub is not asked for", { view: "issues" }],
+  ])("builds no check read for %s", (_label, change) => {
+    const read = { ...CI, ...change } as GitDeliveryObservationRead;
+    expect(githubDeliveryObservationRequest(REPO, read)).toBeUndefined();
+  });
+
+  it.each([
+    ["a zero run", { id: 0 }],
+    ["a negative attempt", { attempt: -1 }],
+    ["a third failure page", { page: 3 }],
+    ["page zero", { page: 0 }],
+    ["a view GitHub is not asked for", { view: "logs" }],
+  ])("builds no failure read for %s", (_label, change) => {
+    const read = {
+      kind: "failure",
+      repository: "team/project",
+      view: "annotations",
+      id: 77,
+      attempt: 3,
+      page: 1,
+      ...change,
+    } as GitDeliveryObservationRead;
+    expect(githubDeliveryObservationRequest(REPO, read)).toBeUndefined();
+  });
+
   it("refuses workflow repository lookups outside the authorized repository", () => {
     expect(
       githubDeliveryObservationRequest(REPO, {

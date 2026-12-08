@@ -224,11 +224,13 @@ function completeResponse(
   const body = response.body;
   const success = statusSucceeded(response.status) && !graphRejected(call, body);
   const raw = serialized(success ? project(call, body) : body);
-  const scrubbed = redactCredentialShapes(raw);
-  if (response.exposesCredential?.(raw) === true || scrubbed !== raw) {
-    return { ...result(1, "", "HTTP 503", started), outputRedacted: true };
-  }
   const error = success ? "" : `HTTP ${String(response.status)}`;
+  if (response.exposesCredential?.(raw) === true || redactCredentialShapes(raw) !== raw) {
+    // The output is withheld, never passed on scrubbed, but the status stays: GitHub may have
+    // accepted a create whose response carried a credential, so the adapter must report an
+    // unreadable identity, not an unavailable provider a retry could duplicate (#4614).
+    return { ...result(success ? 0 : 1, "", error, started), outputRedacted: true };
+  }
   return result(success ? 0 : 1, raw, error, started);
 }
 

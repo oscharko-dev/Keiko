@@ -946,3 +946,133 @@ function contentFreeSnapshot(): {
     untrackedFileCount: 0,
   };
 }
+
+// #4614: the push's repository-config pins and its environment are pinned on the production adapter
+// itself. The historical policy fixture in git-publish-node.test.ts runs a hand-copied argv and never
+// reaches `buildRunContext`, so it cannot see what the real push is spawned with.
+interface RecordedPush {
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+}
+
+function recordPushes(inner: SpawnFn): {
+  readonly spawn: SpawnFn;
+  readonly pushes: RecordedPush[];
+} {
+  const pushes: RecordedPush[] = [];
+  return {
+    pushes,
+    spawn: (command, args, options): ReturnType<SpawnFn> => {
+      if (args.includes("push")) pushes.push({ args: [...args], env: { ...options.env } });
+      return inner(command, args, options);
+    },
+  };
+}
+
+function accountEnvironment(): NodeJS.ProcessEnv {
+  const home = join(work, "..", "account-home");
+  mkdirSync(home, { recursive: true });
+  return {
+    PATH: process.env.PATH ?? "",
+    HOME: home,
+    SSH_AUTH_SOCK: join(home, "agent.sock"),
+    SSH_AGENT_PID: "4242",
+    GH_TOKEN: "ambient-gh-value",
+    GITHUB_TOKEN: "ambient-github-value",
+    GH_HOST: "github.example.test",
+    GH_CONFIG_DIR: join(home, "gh"),
+    LC_ALL: "de_DE.UTF-8",
+    AWS_SECRET_ACCESS_KEY: "ambient-cloud-value",
+  };
+}
+
+const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
+
+function expectGovernedPush(push: RecordedPush | undefined, environment: NodeJS.ProcessEnv): void {
+  expect(push).toBeDefined();
+  const args = push?.args ?? [];
+  for (const pin of [
+    "core.fsmonitor=false",
+    `core.hooksPath=${NULL_DEVICE}`,
+    "core.pager=cat",
+    "pager.push=false",
+    "alias.push=",
+    "credential.helper=",
+    "protocol.ext.allow=never",
+    "submodule.recurse=false",
+    "http.followRedirects=false",
+  ]) {
+    expect(args[args.indexOf(pin) - 1], pin).toBe("-c");
+  }
+  expect(args.indexOf("credential.helper=")).toBeLessThan(args.indexOf("push"));
+  const env = push?.env ?? {};
+  expect(env.HOME).toBe(environment.HOME);
+  expect(env.SSH_AUTH_SOCK).toBe(environment.SSH_AUTH_SOCK);
+  expect(env.SSH_AGENT_PID).toBe("4242");
+  for (const name of [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_HOST",
+    "GH_CONFIG_DIR",
+    "AWS_SECRET_ACCESS_KEY",
+  ])
+    expect(env[name], name).toBeUndefined();
+  expect(env).toMatchObject({
+    LC_ALL: "C",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: NULL_DEVICE,
+    SSH_ASKPASS_REQUIRE: "never",
+    GCM_INTERACTIVE: "never",
+    GIT_CONFIG_COUNT: "0",
+    GIT_CONFIG_PARAMETERS: "",
+  });
+  expect(env.GIT_SSH_COMMAND).toContain("-oBatchMode=yes");
+  expect(env.GIT_SSH_COMMAND).toContain("-oStrictHostKeyChecking=yes");
+}
+
+describe("governed remote publish (Node) — production push spawn contract (#4614)", () => {
+  it("pushes to a non-GitHub remote with neutralized config and only the account environment", async () => {
+    const environment = accountEnvironment();
+    const recorder = recordPushes(nodeSpawnFn);
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: environment,
+      spawn: recorder.spawn,
+    });
+    const command = pushCommand();
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
+    expect(recorder.pushes).toHaveLength(1);
+    expectGovernedPush(recorder.pushes[0], environment);
+    expect(recorder.pushes[0]?.args.slice(-2)).toEqual([
+      "keiko-publish",
+      `${command.verifiedCommitSha}:refs/heads/feat/x`,
+    ]);
+  });
+
+  it("pushes a connected GitHub target without the ambient GitHub tokens", async () => {
+    const environment = accountEnvironment();
+    const recorder = recordPushes(localTransport());
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: environment,
+      spawn: recorder.spawn,
+      prepareConnectedPush: () =>
+        Promise.resolve({
+          kind: "connected",
+          remoteUrl: APPROVED_URL,
+          credential: { configArgs: [], pinnedEnv: {}, wrapSpawn: (spawn: SpawnFn) => spawn },
+          current: () => true,
+          trackingRemoteIsCurrent: () => Promise.resolve(true),
+        }),
+    });
+    const command = pushCommand();
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(recorder.pushes).toHaveLength(1);
+    expectGovernedPush(recorder.pushes[0], environment);
+    expect(recorder.pushes[0]?.args.slice(-2)).toEqual([
+      APPROVED_URL,
+      `${command.verifiedCommitSha}:refs/heads/feat/x`,
+    ]);
+  });
+});
