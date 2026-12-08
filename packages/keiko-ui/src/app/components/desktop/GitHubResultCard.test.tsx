@@ -2309,6 +2309,36 @@ describe("the failed checks card", () => {
     expect(card.getByText("ci/lint")).toBeVisible();
   });
 
+  it("shows a failed job's log excerpt from its end in the code font, the whole excerpt on request", async () => {
+    const lines = Array.from({ length: 12 }, (_, index) => `output line ${String(index + 1)}`);
+    const text = [...lines, "##[error]Process completed with exit code 1."].join("\n");
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 1 },
+          { type: "log", id: "900", title: "build", text, untrusted: true },
+          { type: "log", id: "901", title: "lint", text: "##[error]2 problems", untrusted: true },
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getAllByText("Log excerpt")).toHaveLength(2);
+    const preview = card.getByText(
+      (_, element) => element?.tagName === "PRE" && element.textContent.startsWith("…\n") === true,
+    );
+    // The last eight lines: seven of the output and the error line.
+    const lastEight = [...lines.slice(-7), "##[error]Process completed with exit code 1."];
+    expect(preview.textContent).toBe(`…\n${lastEight.join("\n")}`);
+    expect(preview.textContent).not.toContain("output line 5");
+    const whole = card.getByText("Show the whole excerpt");
+    expect(whole.closest("details")?.querySelector("pre")?.textContent).toBe(text);
+    // A short excerpt is shown whole, without a disclosure.
+    expect(card.getByText("##[error]2 problems").tagName).toBe("PRE");
+    expect(card.getAllByText("Show the whole excerpt")).toHaveLength(1);
+    expect(card.queryByRole("link", { name: /output line/u })).toBeNull();
+    expect(await axe(screen.getByRole("region", { name: "Failed checks" }))).toHaveNoViolations();
+  });
+
   it("names one failure, and a complete read without failures", () => {
     const one = renderTranscript(readExchange(failures([{ ...summary, checkCount: 1 }])));
     expect(screen.getByText("1 check failed")).toBeVisible();

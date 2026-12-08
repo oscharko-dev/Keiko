@@ -3247,6 +3247,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.newTab": "(öffnet in einem neuen Tab)",
   "githubResults.showDiff": "Diff anzeigen",
   "githubResults.showFullText": "Vollständigen Text anzeigen",
+  "githubResults.logExcerpt": "Log-Auszug",
+  "githubResults.showWholeLogExcerpt": "Ganzen Auszug anzeigen",
   "githubResults.patchOmitted": "GitHub hat für diese Datei keinen Patch geliefert.",
   "githubResults.fileOmitted": "GitHub hat für diese Datei keinen lesbaren Text geliefert.",
   "githubResults.otherGitHub":

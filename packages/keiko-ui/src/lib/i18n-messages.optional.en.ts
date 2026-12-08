@@ -3069,6 +3069,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.newTab": "(opens in a new tab)",
   "githubResults.showDiff": "Show diff",
   "githubResults.showFullText": "Show full text",
+  "githubResults.logExcerpt": "Log excerpt",
+  "githubResults.showWholeLogExcerpt": "Show the whole excerpt",
   "githubResults.patchOmitted": "GitHub did not supply the patch for this file.",
   "githubResults.fileOmitted": "GitHub did not supply readable text for this file.",
   "githubResults.otherGitHub":

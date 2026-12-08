@@ -290,6 +290,7 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     author,
     commit === undefined ? undefined : t("githubResults.commitShort", { value: commit }),
     item.checkDetailIncomplete === true ? t("githubResults.checkDetailsIncomplete") : undefined,
+    item.type === "log" ? t("githubResults.logExcerpt") : undefined,
     gitHubResultText(item.location),
     checkRelationLabel(item, t),
     statusDetailsLabel(item, t),
@@ -333,6 +334,38 @@ function AuthoredBody({ body }: { readonly body: string }): ReactNode {
       </details>
     </>
   );
+}
+
+/** The lines of a log excerpt shown before it is opened: the end, where a failed step says why. */
+const LOG_PREVIEW_LINES = 8;
+
+// A log excerpt shows its last lines, where the failure is reported, in the code font; the whole
+// excerpt opens below. It is untrusted text and never a link.
+function LogExcerpt({ text }: { readonly text: string }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const lines = text.split("\n");
+  if (lines.length <= LOG_PREVIEW_LINES) return <pre className={githubStyles.cmpLog}>{text}</pre>;
+  return (
+    <>
+      <pre
+        className={githubStyles.cmpLog}
+      >{`…\n${lines.slice(-LOG_PREVIEW_LINES).join("\n")}`}</pre>
+      <details className={styles.cmpResultMore}>
+        <summary>{t("githubResults.showWholeLogExcerpt")}</summary>
+        <pre className={githubStyles.cmpLog}>{text}</pre>
+      </details>
+    </>
+  );
+}
+
+function ItemBody({
+  item,
+  body,
+}: {
+  readonly item: GitHubResultRecord;
+  readonly body: string;
+}): ReactNode {
+  return item.type === "log" ? <LogExcerpt text={body} /> : <AuthoredBody body={body} />;
 }
 
 // The diff opens in a centred window and the Chat stays where it was; closing it returns the
@@ -403,7 +436,7 @@ function ResultItem({
       <ItemFacts item={item} />
       <AuditVerdict item={item} />
       <IssueFields item={item} />
-      {body === undefined ? null : <AuthoredBody body={body} />}
+      {body === undefined ? null : <ItemBody item={item} body={body} />}
       {patch === undefined ? null : (
         <DiffAction
           subject={{
