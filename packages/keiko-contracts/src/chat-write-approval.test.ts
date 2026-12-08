@@ -552,6 +552,15 @@ describe("repository-bound Chat Git write approval", () => {
       "a start point that is a revision expression",
       { operation: "git.branch-create", startPoint: "HEAD~1" },
     ],
+    ["a start point that is HEAD", { operation: "git.branch-create", startPoint: "HEAD" }],
+    [
+      "a start point that is a pseudo-ref",
+      { operation: "git.branch-create", startPoint: "FETCH_HEAD" },
+    ],
+    [
+      "a start point that is ORIG_HEAD",
+      { operation: "git.branch-create", startPoint: "ORIG_HEAD" },
+    ],
     [
       "a strategy that is not offered",
       { operation: "git.pull", destination: "a.invalid/r", strategy: "squash" },

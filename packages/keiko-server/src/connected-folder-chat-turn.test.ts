@@ -2313,6 +2313,27 @@ describe("Chat Git write refusals and drift", () => {
     expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
   });
 
+  it("refuses a strategy pull during the person's own merge and leaves that merge untouched", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    // Git's own marker of a merge in progress, as the person's terminal left it.
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    expect(await writeTurn(f, { operation: "git.pull", strategy: "rebase" })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("does not call a plain pull's missing upstream branch a missing pull request", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    git(bare, ["update-ref", "-d", "refs/heads/topic/plan"]);
+    await writeTurn(f, { operation: "git.pull" });
+    expect(lastWrite()).toMatchObject({ operation: "git.pull" });
+    expect(lastWrite()).not.toMatchObject({ reason: "pull-request-not-found" });
+  });
+
   /** Gives the remote a pull request head, as GitHub does, and returns its commit. */
   async function withPullRequest(f: Fixture, number: number): Promise<string> {
     const bare = await withHttpRemote(f);

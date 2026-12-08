@@ -608,6 +608,8 @@ async function pullRecovery(
   if (operation !== "pull" || requested.destinationPin?.pullStrategy === undefined)
     return undefined;
   const ports = recoveryPorts(repoRoot, seams);
+  // An operation already in progress is the person's: the recovery never aborts it.
+  if ((await ports.operationInProgress()) !== undefined) return undefined;
   const headBefore = await readHeadCommit(ports.run);
   return () => recoverStoppedPull(ports, headBefore);
 }

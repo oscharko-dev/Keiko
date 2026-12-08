@@ -92,6 +92,7 @@ import {
 } from "./repositoryInitializationRoutes.js";
 import { plannedUpstream, readPullUpstream, type ReviewedUpstream } from "./syncDestinationPin.js";
 import { fetchedPullRequestHead } from "./pullRequestFetchHead.js";
+import { stoppedPullReport } from "./syncPullRecovery.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
   buildSyncPreview,
@@ -760,8 +761,12 @@ async function runSync(
   if (!before.executable)
     return { outcome: "blocked", reason: before.blockReason ?? "unavailable" };
   // A pull that joins a diverged branch starts from a clean tree, so an abort restores it exactly.
-  if (sync.pullStrategy !== undefined && before.dirty)
-    return { outcome: "blocked", reason: "dirty-worktree" };
+  if (sync.pullStrategy !== undefined) {
+    if (before.dirty) return { outcome: "blocked", reason: "dirty-worktree" };
+    // Only a merge or rebase this pull starts is undone; one the person started stays theirs.
+    const inProgress = await operationRefusal(context);
+    if (inProgress !== undefined) return { outcome: "blocked", reason: inProgress };
+  }
   // A remote re-pointed while the card was open is refused before the network, never fetched from.
   if (!sameSyncTarget(reviewed, before) || !(await sameFetchDestination(context, sync, before)))
     return CHANGED_SINCE_REVIEW;
@@ -799,22 +804,14 @@ async function runSync(
   return settledSync(sync, result, approval);
 }
 
-/** A pull stopped on a conflict was undone when it could be; the files say what conflicted. */
-function conflictResult(conflict: NonNullable<SyncExecuteResult["conflict"]>): ChatGitWriteResult {
-  return {
-    outcome: conflict.restored ? "blocked" : "failed",
-    reason: conflict.restored ? "pull-conflicts" : "pull-abort-failed",
-    paths: conflict.files,
-  };
-}
-
 function settledSync(
   sync: SyncRun,
   result: SyncExecuteResult,
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> | ChatGitWriteResult {
-  if (result.conflict !== undefined) return conflictResult(result.conflict);
-  if (result.remoteRefMissing === true)
+  if (result.conflict !== undefined) return stoppedPullReport(result.conflict, result.outcome);
+  // Only a fetch of one pull request's head can miss it; any other missing ref keeps its outcome.
+  if (sync.fetchRefspec !== undefined && result.remoteRefMissing === true)
     return { outcome: "blocked", reason: "pull-request-not-found" };
   if (!SYNC_COMPLETED.has(result.outcome)) return { outcome: "failed", reason: result.outcome };
   return sync.afterFetch === undefined
@@ -901,6 +898,8 @@ async function syncReview(
   // Joining a diverged branch starts from a clean tree: a conflict is then undone exactly.
   if (strategy !== undefined && reviewed.dirty)
     return { refused: "blocked", reason: "dirty-worktree" };
+  const inProgress = strategy === undefined ? undefined : await operationRefusal(context);
+  if (inProgress !== undefined) return { refused: "blocked", reason: inProgress };
   const upstream =
     kind === "pull" ? await reviewedPullUpstream(context, reviewed, remoteAlias) : undefined;
   if (kind === "pull" && upstream === undefined)

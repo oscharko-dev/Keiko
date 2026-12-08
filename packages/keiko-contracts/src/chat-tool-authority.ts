@@ -545,7 +545,8 @@ export function isChatGitStartPoint(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.length <= 255 &&
-    value !== "HEAD" &&
+    // HEAD and Git's other pseudo-refs (FETCH_HEAD, ORIG_HEAD, MERGE_HEAD, …) name no branch.
+    !/^[A-Z_]*HEAD$/u.test(value) &&
     !value.startsWith("refs/") &&
     !value.startsWith("-") &&
     isSafeGitRefName(value)

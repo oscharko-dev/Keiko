@@ -54,28 +54,44 @@ const ABORT_ARGS: Readonly<Record<GitOperationInProgressKind, readonly string[]>
 /**
  * After a strategy pull that did not succeed: when it left a merge or rebase in progress, reads the
  * conflicted files and aborts it. Undefined when nothing was left in progress (the pull stopped
- * before it changed anything). An unreadable state is reported as not restored, never as clean.
+ * before it changed anything). A head Keiko could not read before the pull can never be proven
+ * restored, and an operation state Keiko cannot read throws to the caller, which reports it.
  */
 export async function recoverStoppedPull(
   ports: PullRecoveryPorts,
   headBefore: string | undefined,
 ): Promise<PullConflictRecovery | undefined> {
-  let kind: GitOperationInProgressKind | undefined;
-  try {
-    kind = await ports.operationInProgress();
-  } catch {
-    return { files: [], fileCount: 0, restored: false };
-  }
+  const kind = await ports.operationInProgress();
   if (kind === undefined) return undefined;
   const conflicts = await conflictedFiles(ports);
   const aborted = await ports.run(ABORT_ARGS[kind]);
-  let left: GitOperationInProgressKind | undefined;
-  try {
-    left = await ports.operationInProgress();
-  } catch {
-    return { files: conflicts.files, fileCount: conflicts.count, restored: false };
-  }
+  const left = await ports.operationInProgress();
   const headAfter = await readHeadCommit(ports.run);
-  const restored = aborted.exitCode === 0 && left === undefined && headAfter === headBefore;
+  const restored =
+    aborted.exitCode === 0 &&
+    left === undefined &&
+    headBefore !== undefined &&
+    headAfter === headBefore;
   return { files: conflicts.files, fileCount: conflicts.count, restored };
+}
+
+/** What a strategy pull that stopped in the middle of a merge or rebase reports after the undo. */
+export interface StoppedPullReport<R extends string> {
+  readonly outcome: "blocked" | "failed";
+  readonly reason: R | "pull-abort-failed" | "pull-conflicts";
+  readonly paths?: readonly string[];
+}
+
+/**
+ * Only a stop with conflicted files is a conflict; a timeout or any other stop keeps its own outcome
+ * once undone, and an undo Keiko could not prove is a failure that names the files it found.
+ */
+export function stoppedPullReport<R extends string>(
+  conflict: PullConflictRecovery,
+  outcome: R,
+): StoppedPullReport<R> {
+  if (!conflict.restored)
+    return { outcome: "failed", reason: "pull-abort-failed", paths: conflict.files };
+  if (conflict.fileCount === 0) return { outcome: "failed", reason: outcome };
+  return { outcome: "blocked", reason: "pull-conflicts", paths: conflict.files };
 }

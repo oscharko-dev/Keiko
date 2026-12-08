@@ -5,6 +5,7 @@ import {
   PULL_CONFLICT_FILES_MAX,
   readHeadCommit,
   recoverStoppedPull,
+  stoppedPullReport,
   type PullRecoveryPorts,
 } from "./syncPullRecovery.js";
 
@@ -76,15 +77,16 @@ describe("recoverStoppedPull", () => {
     expect((await recoverStoppedPull(moved.ports, BEFORE))?.restored).toBe(false);
   });
 
-  it("treats an unreadable state as not restored, never as clean", async () => {
+  it("never reports an unreadable state as clean: the read's failure reaches the caller", async () => {
     const first = ports({ states: ["throws"] });
-    expect(await recoverStoppedPull(first.ports, BEFORE)).toEqual({
-      files: [],
-      fileCount: 0,
-      restored: false,
-    });
+    await expect(recoverStoppedPull(first.ports, BEFORE)).rejects.toThrow("unreadable");
     const later = ports({ states: ["merge", "throws"], conflicts: "a.txt\0" });
-    expect((await recoverStoppedPull(later.ports, BEFORE))?.restored).toBe(false);
+    await expect(recoverStoppedPull(later.ports, BEFORE)).rejects.toThrow("unreadable");
+  });
+
+  it("never proves a restore when the head before the pull was unreadable", async () => {
+    const unknown = ports({ states: ["merge", undefined], conflicts: "a.txt\0" });
+    expect((await recoverStoppedPull(unknown.ports, undefined))?.restored).toBe(false);
   });
 
   it("counts but never lists a file Keiko may not name, and bounds the list", async () => {
@@ -97,6 +99,31 @@ describe("recoverStoppedPull", () => {
     expect(recovery?.files).toHaveLength(PULL_CONFLICT_FILES_MAX);
     expect(recovery?.files).not.toContain(".env");
     expect(recovery?.fileCount).toBe(many.length + 1);
+  });
+});
+
+describe("stoppedPullReport", () => {
+  const undone = { files: ["a.txt"], fileCount: 1, restored: true };
+
+  it("reports conflicted files as a conflict once the pull was undone", () => {
+    expect(stoppedPullReport(undone, "not-fast-forward")).toEqual({
+      outcome: "blocked",
+      reason: "pull-conflicts",
+      paths: ["a.txt"],
+    });
+  });
+
+  it("keeps a timeout or any other stop without conflicted files as its own outcome", () => {
+    const stopped = { files: [], fileCount: 0, restored: true };
+    expect(stoppedPullReport(stopped, "timeout")).toEqual({ outcome: "failed", reason: "timeout" });
+  });
+
+  it("fails with the files it found when the undo could not be proven", () => {
+    expect(stoppedPullReport({ ...undone, restored: false }, "timeout")).toEqual({
+      outcome: "failed",
+      reason: "pull-abort-failed",
+      paths: ["a.txt"],
+    });
   });
 });
 
