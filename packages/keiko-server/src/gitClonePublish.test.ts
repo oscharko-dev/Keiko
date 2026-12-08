@@ -86,6 +86,40 @@ describe("publishStagedClone", () => {
   });
 });
 
+describe("what a failed move proves about the destination", () => {
+  it.each(["ENOENT", "ENOTDIR", "ENAMETOOLONG"])(
+    "reads %s from lstat as nothing there and keeps the clone",
+    async (code) => {
+      const rename = vi.fn<PublishPorts["rename"]>().mockRejectedValue(refusal("EXDEV"));
+      const p = ports({ rename, lstat: () => Promise.reject(refusal(code)) });
+      await expect(publishStagedClone("s", "d", p)).resolves.toMatchObject({
+        kind: "failed",
+        reason: "other",
+        attempts: 1,
+      });
+    },
+  );
+
+  it("rethrows any other lstat refusal, which is no proof of a free destination", async () => {
+    const rename = vi.fn<PublishPorts["rename"]>().mockRejectedValue(refusal("EPERM"));
+    const unreadable = refusal("EIO");
+    const p = ports({ rename, lstat: () => Promise.reject(unreadable) });
+    await expect(publishStagedClone("s", "d", p)).rejects.toBe(unreadable);
+    expect(rename).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries the refused move itself, unchanged, to the caller", async () => {
+    const refused = refusal("EXDEV");
+    const p = ports({ rename: () => Promise.reject(refused) });
+    await expect(publishStagedClone("s", "d", p)).resolves.toEqual({
+      kind: "failed",
+      reason: "other",
+      attempts: 1,
+      error: refused,
+    });
+  });
+});
+
 describe("withoutTrailingSeparators", () => {
   it("strips trailing separators but keeps a filesystem root", () => {
     expect(withoutTrailingSeparators("/a/b/")).toBe("/a/b");

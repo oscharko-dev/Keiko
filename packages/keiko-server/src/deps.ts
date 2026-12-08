@@ -7430,6 +7430,7 @@ function runtimeVerifiedCommitDependencies(
             gatewayConfig: args.runtimeConfig,
             egress: args.egress,
             env: args.options.env,
+            diagnostics: args.options.diagnostics,
           },
         },
         recordGovernedSyncHead: records.governedSyncHeads.record,

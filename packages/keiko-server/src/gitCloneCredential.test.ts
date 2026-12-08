@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { rootCertificates } from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UiHandlerDeps } from "./deps.js";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 
 const keikoGit = vi.hoisted(() => ({ cloneRunner: vi.fn() }));
 vi.mock("@oscharko-dev/keiko-git", async (importOriginal) => {
@@ -190,13 +191,27 @@ describe("governed transport for the connected clone", () => {
     if (process.platform !== "win32") expect(statSync(written).mode & 0o777).toBe(0o600);
   });
 
-  it("fails closed with an unusable path when the combined file cannot be written", () => {
+  it("fails closed with an unusable path when the combined file cannot be written, and says why", () => {
     const state = scratch();
+    const bundle = join(scratch(), "corp.pem");
+    writeFileSync(bundle, EXTRA_CERTIFICATE, "utf8");
     writeFileSync(join(state, "git-trust"), "occupied", "utf8");
-    const transport = gitConnectorTransport(
-      egressDeps({ caBundlePath: join(state, "x.pem") }, state),
-    );
-    expect(transport).toEqual({ caBundlePath: "" });
+    const records: ServerDiagnosticRecord[] = [];
+    const deps = {
+      ...egressDeps({ caBundlePath: bundle }, state),
+      diagnostics: { record: (record: ServerDiagnosticRecord): number => records.push(record) },
+    };
+    expect(gitConnectorTransport(deps, "clone-correlation")).toEqual({ caBundlePath: "" });
+    expect(records).toEqual([
+      expect.objectContaining({
+        correlationId: "clone-correlation",
+        operation: "git.transport.ca-bundle",
+        source: "git-clone-credential",
+      }),
+    ]);
+    // Body-free: neither the state folder nor the bundle's path reaches the record.
+    expect(JSON.stringify(records)).not.toContain(state);
+    expect(JSON.stringify(records)).not.toContain(bundle);
   });
 
   it("gives the Pod clone runner the governed transport", () => {

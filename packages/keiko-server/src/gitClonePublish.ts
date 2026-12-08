@@ -43,12 +43,22 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
+// The answers of lstat that mean nothing is at the destination. Any other refusal is not proof of a
+// free destination: it is rethrown to the clone's own failure path, which records it.
+const ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG"]);
+
+/** Whether an lstat refusal says nothing is at the path (and only that). */
+export function nothingIsAt(error: unknown): boolean {
+  return ABSENT_CODES.has(errorCode(error) ?? "");
+}
+
 async function somethingIsAt(ports: PublishPorts, destination: string): Promise<boolean> {
   try {
     await ports.lstat(destination);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (nothingIsAt(error)) return false;
+    throw error;
   }
 }
 
@@ -58,17 +68,19 @@ export async function publishStagedClone(
   ports: PublishPorts = DEFAULT_PORTS,
 ): Promise<PublishResult> {
   for (let attempts = 1; ; attempts += 1) {
-    try {
-      await ports.rename(staging, destination);
-      return { kind: "published", attempts };
-    } catch (error) {
-      if (await somethingIsAt(ports, destination)) return { kind: "destination-taken", attempts };
-      const code = errorCode(error);
-      const retryable = code !== undefined && RETRYABLE_CODES.has(code);
-      if (!retryable || attempts >= PUBLISH_MAX_ATTEMPTS)
-        return { kind: "failed", reason: retryable ? "busy" : "other", attempts, error };
-      await ports.sleep(PUBLISH_BASE_DELAY_MS * 2 ** (attempts - 1));
-    }
+    // A refused move is carried, unchanged, in the result: `publishClone` records it with the
+    // clone's correlation id and keeps the staged clone.
+    const moved = await ports.rename(staging, destination).then(
+      () => ({ ok: true as const }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    if (moved.ok) return { kind: "published", attempts };
+    if (await somethingIsAt(ports, destination)) return { kind: "destination-taken", attempts };
+    const code = errorCode(moved.error);
+    const retryable = code !== undefined && RETRYABLE_CODES.has(code);
+    if (!retryable || attempts >= PUBLISH_MAX_ATTEMPTS)
+      return { kind: "failed", reason: retryable ? "busy" : "other", attempts, error: moved.error };
+    await ports.sleep(PUBLISH_BASE_DELAY_MS * 2 ** (attempts - 1));
   }
 }
 

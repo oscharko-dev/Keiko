@@ -1,6 +1,7 @@
 import { lookup as lookupHost } from "node:dns/promises";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
 import { lstat, mkdir, rm, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { dirname, isAbsolute, join, normalize } from "node:path";
@@ -31,7 +32,7 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-l
 import { observedGitRunner } from "./gitProcessActivity.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
-import { publishStagedClone, withoutTrailingSeparators } from "./gitClonePublish.js";
+import { nothingIsAt, publishStagedClone, withoutTrailingSeparators } from "./gitClonePublish.js";
 import { recordCloneOutcome, type CloneOutcome as CloneEnd } from "./gitCloneActivity.js";
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -379,14 +380,18 @@ function containsControlCharacter(input: string): boolean {
 // A destination that is anything at all is refused, and a symbolic link (dangling or not) is named
 // as one: the clone must never land at a link's target.
 async function destinationTaken(destination: string): Promise<RouteResult | null> {
+  let info: Stats;
   try {
-    const info = await lstat(destination);
-    return info.isSymbolicLink()
-      ? refusedClone("DESTINATION_INVALID", "Destination path must not be a symbolic link.")
-      : refusedClone("DESTINATION_EXISTS", "Destination path already exists.");
-  } catch {
-    return null; // Expected: the finished clone creates the final directory.
+    info = await lstat(destination);
+  } catch (error) {
+    // Expected: nothing is there, and the finished clone creates the final directory. Any other
+    // refusal is no proof of a free destination: the clone's own failure path records it.
+    if (nothingIsAt(error)) return null;
+    throw error;
   }
+  return info.isSymbolicLink()
+    ? refusedClone("DESTINATION_INVALID", "Destination path must not be a symbolic link.")
+    : refusedClone("DESTINATION_EXISTS", "Destination path already exists.");
 }
 
 async function assertDestination(

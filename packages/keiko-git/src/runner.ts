@@ -722,17 +722,13 @@ function hasControlCharacter(value: string): boolean {
 }
 
 function validProxyUrl(value: string): boolean {
-  if (hasControlCharacter(value)) return false;
-  try {
-    const url = new URL(value);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.username === "" &&
-      url.password === ""
-    );
-  } catch {
-    return false;
-  }
+  if (hasControlCharacter(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    url.username === "" &&
+    url.password === ""
+  );
 }
 
 /**

@@ -69,6 +69,8 @@ const WRITE_REFUSALS = hintTable({
   "githubChange.accessDenied": "access-forbidden missing-permission",
   "githubChange.targetChanged": "pull-request-changed",
   "githubChange.runInProgress": "run-in-progress",
+  // Like run-in-progress, only a re-run meets it; its sentence names the run, never the change.
+  "githubChange.rerunNotCurrent": "run-not-current",
 });
 
 function resultRefusalHint(

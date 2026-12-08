@@ -26,7 +26,7 @@ import {
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 
 type Deps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] &
-  Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress">> & {
+  Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "diagnostics">> & {
     readonly env?: UiHandlerDeps["env"];
     readonly activityLog?: UiHandlerDeps["activityLog"];
     readonly githubConnections?:
@@ -210,7 +210,7 @@ function prepareCredential(attempt: PushAttempt, binding: GitHubWorkspaceBinding
   if (!current()) return refused(signal.aborted ? "aborted" : "authority");
   // Keiko's governed proxy and CA (ADR-0038, ADR-0128): the push runs with no global Git
   // configuration, so they reach Git only here. An unusable value stops before the credential.
-  const transport = gitConnectorTransportSettings(gitConnectorTransport(deps));
+  const transport = gitConnectorTransportSettings(gitConnectorTransport(deps, correlationId));
   if (transport === undefined) return refused("transport-unavailable");
   const credential = deps.githubConnections?.preparePushCredential?.(binding, {
     signal,

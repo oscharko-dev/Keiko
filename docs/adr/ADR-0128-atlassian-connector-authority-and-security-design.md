@@ -196,7 +196,8 @@ replaces Git's own roots, while the gateway adds a configured bundle to Node's r
 one combined bundle to `<stateDir>/git-trust/ca-<sha256>.pem` (mode 0600, written atomically and
 reused). A value Git cannot be given safely (a CA bundle that cannot be written, a control character)
 stops the transfer before any credential is released: a clone or fetch is refused, and a push records
-`transport-unavailable` on `github.push.preflight`. A certificate Git does not trust is named
+`transport-unavailable` on `github.push.preflight`; a bundle that cannot be written is also recorded as
+the body-free server diagnostic `git.transport.ca-bundle` under the transfer's correlation id. A certificate Git does not trust is named
 `certificate-not-trusted` instead of an unknown failure.
 
 **Relocation of the retired `gh` regression pins (#4614, AC3 "never relaxed").** No Git Delivery

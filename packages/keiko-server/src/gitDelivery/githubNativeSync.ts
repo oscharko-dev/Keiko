@@ -34,7 +34,7 @@ import { processServerLogSink } from "../process-log-sink.js";
 import type { PinnedSyncDestination } from "./syncDestinationPin.js";
 
 export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] &
-  Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env">> & {
+  Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env" | "diagnostics">> & {
     readonly githubConnections?:
       | Pick<
           NonNullable<UiHandlerDeps["githubConnections"]>,
@@ -267,7 +267,7 @@ async function scopedFetch(
       remoteUrl: connectedFetchUrl(binding),
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
-      transport: gitConnectorTransport(deps),
+      transport: gitConnectorTransport(deps, correlationId),
       fetchIsCurrent: current,
       reviewed: invocation.reviewed,
       explicitRefspec: invocation.reviewed?.explicitRefspec,

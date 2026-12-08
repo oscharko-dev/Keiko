@@ -1,5 +1,13 @@
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -544,6 +552,33 @@ describe("git repository routes", () => {
     expect(result).toMatchObject({ status: 403, body: { error: { code: "DESTINATION_DENIED" } } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
+
+  // A destination Keiko cannot inspect is no proof of a free one: it is refused before git starts.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "refuses a destination it cannot inspect before invoking git",
+    async () => {
+      const sealed = join(tmp, "sealed");
+      mkdirSync(sealed);
+      chmodSync(sealed, 0o600);
+      try {
+        const cloneRunner = vi.fn(() => Promise.resolve(null));
+        const result = await createCloneRepositoryHandler(cloneRunner)(
+          ctx({
+            repositoryUrl: "git@example.test:acme/app.git",
+            destinationPath: join(sealed, "app"),
+          }),
+          deps(),
+        );
+        expect(result).toMatchObject({
+          status: 403,
+          body: { error: { code: "DESTINATION_DENIED" } },
+        });
+        expect(cloneRunner).not.toHaveBeenCalled();
+      } finally {
+        chmodSync(sealed, 0o700);
+      }
+    },
+  );
 
   it.each([
     ["inside Keiko's own data folder", join("app-data", "repo"), join("app-data", "keiko-ui.db")],

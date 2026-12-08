@@ -805,6 +805,11 @@ ended also carries the error's `failureKind`, `frames` and `causeChain`, never i
 cleanup failure after import retains the native operation's result. The record contains no ref
 names, filesystem paths, remote identifiers or credential data.
 
+A configured CA bundle that Keiko cannot turn into the Git-readable combined bundle is recorded as
+the server diagnostic `git.transport.ca-bundle` under the transfer's correlation id, carrying only
+the error's class, code, frames and cause chain; the clone, fetch or push then refuses closed as described
+above.
+
 `git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped. Every stage
 but `cleanup` ends the run before Git contacts the network; `cleanup` runs after Git. The run reads
 the remote's effective address once, compares it with the address its card showed and hands Git a

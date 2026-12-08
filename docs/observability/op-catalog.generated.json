@@ -139450,7 +139450,7 @@
     {
       "op": "POST /api/repositories/clone",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:202",
+      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:203",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141985,7 +141985,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7558",
+      "site": "packages/keiko-server/src/deps.ts:7559",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142808,6 +142808,13 @@
       "op": "git.sync.destination-pin.stopped",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:137",
+      "package": "keiko-server"
+    },
+    {
+      "op": "git.transport.ca-bundle",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/gitCloneCredential.ts:131",
+      "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
@@ -145210,6 +145217,7 @@
     "git.snapshot.reserved",
     "git.status.bounded",
     "git.sync.destination-pin.stopped",
+    "git.transport.ca-bundle",
     "git.verified-commit",
     "git.verified-commit.authority",
     "gitDelivery.mutationEvidence.persist",

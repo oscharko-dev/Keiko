@@ -13,7 +13,9 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
 import { currentGatewayEgressConfig } from "./redaction-secrets.js";
 
@@ -98,18 +100,18 @@ const GIT_TRUST_DIRECTORY = "git-trust";
  * of its content (concurrent clones write the same bytes to the same name), written atomically
  * with owner-only access and reused when present. Returns undefined when it cannot be written.
  */
-function writeCombinedCaFile(stateDir: string, caBundlePath: string): string | undefined {
+function writeCombinedCaFile(
+  stateDir: string,
+  caBundlePath: string,
+  report: TransportReport,
+): string | undefined {
   try {
     const pem = gatewayTrustedCaCertificates(caBundlePath).join("\n");
     const digest = createHash("sha256").update(pem).digest("hex");
     const directory = join(stateDir, GIT_TRUST_DIRECTORY);
     const target = join(directory, `ca-${digest}.pem`);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    try {
-      if (statSync(target).isFile()) return target;
-    } catch {
-      // Not written yet: fall through and write it.
-    }
+    if (statSync(target, { throwIfNoEntry: false })?.isFile() === true) return target;
     const temporary = `${target}.${randomBytes(6).toString("hex")}.tmp`;
     try {
       writeFileSync(temporary, `${pem}\n`, { mode: 0o600, flag: "wx" });
@@ -119,9 +121,28 @@ function writeCombinedCaFile(stateDir: string, caBundlePath: string): string | u
       throw error;
     }
     return target;
-  } catch {
+  } catch (error) {
+    // Recorded, never silent: the transfer then refuses closed (an unusable CA path), and this line
+    // names why under the transfer's correlation id.
+    emitServerDiagnostic(
+      report.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: report.correlationId,
+        operation: "git.transport.ca-bundle",
+        source: "git-clone-credential",
+        error,
+        summary: "server-operation-failed",
+        redact: () => "server-operation-failed",
+      }),
+    );
     return undefined;
   }
+}
+
+/** Where a transport that cannot be prepared is recorded: the server's diagnostics, correlated. */
+interface TransportReport {
+  readonly diagnostics: UiHandlerDeps["diagnostics"];
+  readonly correlationId: string;
 }
 
 /**
@@ -131,7 +152,8 @@ function writeCombinedCaFile(stateDir: string, caBundlePath: string): string | u
  * the Git runner refuses closed: the transfer never runs bare past a configured trust root.
  */
 export function gitConnectorTransport(
-  deps: Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env">>,
+  deps: Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env" | "diagnostics">>,
+  correlationId: string = UNKNOWN_CORRELATION_ID,
 ): GitConnectorTransport | undefined {
   const { env } = deps;
   // Every production caller knows its environment; a narrow test seam that does not has none.
@@ -142,16 +164,23 @@ export function gitConnectorTransport(
     egress: deps.egress,
     env,
   });
-  return egress === undefined ? undefined : transportOf(egress, resolveRuntimeStateDir(env));
+  if (egress === undefined) return undefined;
+  return transportOf(egress, resolveRuntimeStateDir(env), {
+    diagnostics: deps.diagnostics,
+    correlationId,
+  });
 }
 
 function transportOf(
   egress: NonNullable<ReturnType<typeof currentGatewayEgressConfig>>,
   stateDir: string,
+  report: TransportReport,
 ): GitConnectorTransport | undefined {
   const { httpsProxy, noProxy, caBundlePath } = egress;
   const ca =
-    caBundlePath === undefined ? undefined : (writeCombinedCaFile(stateDir, caBundlePath) ?? "");
+    caBundlePath === undefined
+      ? undefined
+      : (writeCombinedCaFile(stateDir, caBundlePath, report) ?? "");
   if (httpsProxy === undefined && ca === undefined) return undefined;
   return {
     ...(httpsProxy === undefined ? {} : { httpsProxy }),
@@ -178,7 +207,7 @@ export function planCloneCredential(
   if (credential === undefined) return { kind: "unavailable" };
   const { owner, name } = binding.repository;
   const spawn = credential.wrapSpawn(nodeSpawnFn);
-  const transport = gitConnectorTransport(deps);
+  const transport = gitConnectorTransport(deps, scope.correlationId);
   return {
     kind: "connection",
     repositoryUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
