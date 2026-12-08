@@ -15,6 +15,8 @@ export interface GitHubEverydayWrite {
   readonly nodeId?: string;
   /** The draft release the person approved for publication, which the publication itself sets. */
   readonly approvedRelease?: GitHubApprovedRelease;
+  /** The run and pull request head a re-run of failed jobs is bound to. */
+  readonly rerun?: { readonly head: string; readonly attempt: number };
 }
 
 /** A draft release as the person approved it on the publication card. */
@@ -195,6 +197,13 @@ function releaseWrite(
   });
 }
 
+/** Re-running failed jobs takes no body: it names the run, bound to a head read just before. */
+function rerunWrite(root: string, request: GitHubEverydayWrite): GitHubWriteWire | undefined {
+  const { runId } = request.args;
+  if (!nativeNumber(runId) || request.rerun === undefined) return undefined;
+  return { method: "POST", path: `${root}/actions/runs/${String(runId)}/rerun-failed-jobs` };
+}
+
 function hasReviewers(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0;
 }
@@ -236,6 +245,7 @@ export function everydayWriteWire(request: GitHubEverydayWrite): GitHubWriteWire
   const root = "/repositories/" + String(repositoryId);
   if (gitHubGraphMutation(tool)) return graphWrite(tool, nodeId);
   if (tool === "github.publish-release") return publishWrite(root, request);
+  if (tool === "github.rerun-failed-jobs") return rerunWrite(root, request);
   const builders = {
     "github.create-issue": issueWrite,
     "github.update-issue": issueWrite,

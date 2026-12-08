@@ -173,6 +173,23 @@ function ItemHeading({
   );
 }
 
+const CHANGE_RELATION: Readonly<Record<string, WidgetMessageKey>> = {
+  inside: "githubResults.changeInside",
+  outside: "githubResults.changeOutside",
+  unknown: "githubResults.changeUnknown",
+};
+
+function checkRelationLabel(item: GitHubResultRecord, t: Translate): string | undefined {
+  const key = typeof item.inChange === "string" ? CHANGE_RELATION[item.inChange] : undefined;
+  return key === undefined ? undefined : t(key);
+}
+
+/** Where a status's details are: plain text, never a link. */
+function statusDetailsLabel(item: GitHubResultRecord, t: Translate): string | undefined {
+  const place = gitHubResultText(item.details);
+  return place === undefined ? undefined : t("githubResults.statusDetails", { value: place });
+}
+
 function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const state = stateLabel(item);
@@ -188,6 +205,8 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     commit === undefined ? undefined : t("githubResults.commitShort", { value: commit }),
     item.checkDetailIncomplete === true ? t("githubResults.checkDetailsIncomplete") : undefined,
     gitHubResultText(item.location),
+    checkRelationLabel(item, t),
+    statusDetailsLabel(item, t),
     ...releaseFacts(item, t),
     ...metadata,
   ].filter((part) => part !== undefined);

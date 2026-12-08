@@ -98,6 +98,7 @@ export const GITHUB_WRITE_LABELS = {
   "github.merge-pull-request": "githubChange.merge-pull-request",
   "github.create-release": "githubChange.create-release",
   "github.publish-release": "githubChange.publish-release",
+  "github.rerun-failed-jobs": "githubChange.rerun-failed-jobs",
 } as const satisfies Record<GitHubEverydayWriteOperation, WidgetMessageKey>;
 const WRITE_LABELS: ReadonlyMap<string, WidgetMessageKey> = new Map(
   Object.entries(GITHUB_WRITE_LABELS),
@@ -728,10 +729,35 @@ function matchesReadOperation(
   return fromDispatcher || direct;
 }
 
+/** What a not-supported answer says, by the ledger's grade: when, if ever, Keiko could run it. */
+const NOT_SUPPORTED_HINTS: Readonly<Record<string, WidgetMessageKey>> = {
+  deferred: "githubResults.notSupportedDeferred",
+  "not-planned": "githubResults.notSupportedNotPlanned",
+  unavailable: "githubResults.notSupportedUnavailable",
+};
+
+function notSupportedHint(data: GitHubResultRecord): WidgetMessageKey | undefined {
+  if (data.reason !== "operation-not-supported") return undefined;
+  const grade = gitHubResultText(data.grade);
+  return (
+    (grade === undefined ? undefined : NOT_SUPPORTED_HINTS[grade]) ??
+    "githubResults.notSupportedDeferred"
+  );
+}
+
+/** A re-run refused for access needs the token's Actions permission; say which one. */
+function rerunPermissionHint(data: GitHubResultRecord): WidgetMessageKey | undefined {
+  const denied = data.reason === "access-forbidden" || data.reason === "missing-permission";
+  return data.operation === "github.rerun-failed-jobs" && denied
+    ? "githubChange.rerunPermission"
+    : undefined;
+}
+
 function operationTitle(
   exchange: ChatToolExchange,
   data: GitHubResultRecord,
 ): WidgetMessageKey | undefined {
+  if (notSupportedHint(data) !== undefined) return "githubResults.notSupported";
   const operation = data.operation;
   if (typeof operation !== "string") return undefined;
   const canonicalId = exchange.result?.toolRef?.canonicalId;
@@ -917,7 +943,8 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     items,
     repository,
     reason,
-    refusalHint: resultRefusalHint(exchange, reason),
+    refusalHint:
+      notSupportedHint(data) ?? rerunPermissionHint(data) ?? resultRefusalHint(exchange, reason),
     issue: ISSUE_READS.has(data.operation),
     ...searchStatus(data),
     ...mergeBlockers(data),

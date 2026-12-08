@@ -29,6 +29,7 @@ import { previewGitHubRelease, type GitHubReleasePin } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
 import { verifiedMutation } from "./everydayReadback.js";
 import { repositoryRead } from "./requests.js";
+import { readGitHubRerunPin } from "./rerunFailedJobs.js";
 
 export type { GitHubMutationTool } from "./everydayWire.js";
 
@@ -56,6 +57,17 @@ async function mutationRequest(
   requireThreadReply: boolean,
 ): Promise<GitHubEverydayWrite | Refusal> {
   const request = { kind: "everyday" as const, tool, args, repositoryId: repository.id };
+  if (tool === "github.rerun-failed-jobs") return rerunRequest(request, read);
+  return graphRequest(request, repository, read, requireThreadReply);
+}
+
+async function graphRequest(
+  request: GitHubEverydayWrite,
+  repository: GitHubRepository,
+  read: Ports["read"],
+  requireThreadReply: boolean,
+): Promise<GitHubEverydayWrite | Refusal> {
+  const { tool, args } = request;
   if (!gitHubGraphMutation(tool)) return request;
   if (!nativeNumber(args.number)) return refused("invalid-arguments");
   if (tool === "github.mark-ready") return readyRequest(request, args.number, read);
@@ -66,6 +78,14 @@ async function mutationRequest(
   if (thread.resolved === resolving || (resolving && requireThreadReply && !thread.hasReply))
     return refused("invalid-arguments");
   return { ...request, nodeId: thread.id };
+}
+
+async function rerunRequest(
+  request: GitHubEverydayWrite,
+  read: Ports["read"],
+): Promise<GitHubEverydayWrite | Refusal> {
+  const pin = await readGitHubRerunPin(read, request.repositoryId, request.args);
+  return "reason" in pin ? refused(pin.reason) : { ...request, rerun: pin };
 }
 
 async function readyRequest(
@@ -186,6 +206,7 @@ async function approvedTargetRefusal(
 function expectedStatus(tool: GitHubMutationTool): number {
   if (tool === "github.delete-branch") return 204;
   if (
+    tool === "github.rerun-failed-jobs" ||
     tool.startsWith("github.create-") ||
     tool === "github.comment-issue" ||
     tool === "github.request-reviewers"

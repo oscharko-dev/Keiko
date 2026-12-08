@@ -36,6 +36,7 @@ const GITHUB_EVERYDAY_OPERATIONS = [
   "github.remove-reviewers",
   "github.reopen-thread",
   "github.request-reviewers",
+  "github.rerun-failed-jobs",
   "github.resolve-thread",
   "github.review-audit",
   "github.search-code",

@@ -114,6 +114,7 @@ export const GITHUB_EVERYDAY_WRITE_OPERATIONS = [
   "github.merge-pull-request",
   "github.create-release",
   "github.publish-release",
+  "github.rerun-failed-jobs",
 ] as const;
 export type GitHubEverydayWriteOperation = (typeof GITHUB_EVERYDAY_WRITE_OPERATIONS)[number];
 
@@ -508,6 +509,7 @@ export const GITHUB_CONNECTION_FAILURE_REASONS = [
 ] as const;
 export type GitHubConnectionFailureReason = (typeof GITHUB_CONNECTION_FAILURE_REASONS)[number];
 export const GITHUB_REPOSITORY_PERMISSIONS = [
+  "actions",
   "checks",
   "contents",
   "issues",

@@ -29,6 +29,7 @@ function shown(value: string, budget: TextBudget, cap: number): string {
 function entryItem(
   entry: GitHubCheckFailures["context"]["entries"][number],
   budget: TextBudget,
+  failures: GitHubCheckFailures,
 ): CatalogJsonObject {
   return {
     type: entry.kind,
@@ -38,8 +39,19 @@ function entryItem(
     text: entry.kind === "job" ? JOB_TEXT : shown(entry.text, budget, 2048),
     ...(entry.path === undefined ? {} : { path: shown(entry.path, budget, 256) }),
     ...(entry.startLine === undefined ? {} : { line: entry.startLine }),
+    ...relation(entry, failures),
     untrusted: true,
   };
+}
+
+/** Whether an annotation's file is among the files the pull request changes, computed here. */
+function relation(
+  entry: GitHubCheckFailures["context"]["entries"][number],
+  failures: GitHubCheckFailures,
+): { readonly inChange: "inside" | "outside" | "unknown" } | Record<string, never> {
+  if (entry.kind !== "annotation" || entry.path === undefined) return {};
+  if (failures.changedFiles.has(entry.path)) return { inChange: "inside" };
+  return { inChange: failures.changedFilesKnown ? "outside" : "unknown" };
 }
 
 function statusItem(
@@ -52,6 +64,7 @@ function statusItem(
     id: title,
     title,
     text: shown(entry.description, budget, 2048),
+    ...(entry.details === undefined ? {} : { details: shown(entry.details, budget, 512) }),
     untrusted: true,
   };
 }
@@ -67,7 +80,11 @@ function summaryNote(failures: GitHubCheckFailures): string | undefined {
 function spellsCredential(failures: GitHubCheckFailures): boolean {
   const texts = [
     ...failures.context.entries.flatMap((entry) => [entry.title, entry.text, entry.path ?? ""]),
-    ...failures.failedStatuses.flatMap((entry) => [entry.context, entry.description]),
+    ...failures.failedStatuses.flatMap((entry) => [
+      entry.context,
+      entry.description,
+      entry.details ?? "",
+    ]),
   ];
   return texts.some((text) => spellsGitHubCredential(failures.confidential, text));
 }
@@ -103,7 +120,7 @@ export function checkFailuresResult(
   if (spellsCredential(failures)) return githubReadRefusal("credential-reflected");
   const budget: TextBudget = { remaining: limits.maxTextBytes, hidden: 0, trimmed: false };
   const entries = [
-    ...context.entries.map((entry) => entryItem(entry, budget)),
+    ...context.entries.map((entry) => entryItem(entry, budget, failures)),
     ...failures.failedStatuses.map((entry) => statusItem(entry, budget)),
   ];
   const countKnown = countIsKnown(failures);

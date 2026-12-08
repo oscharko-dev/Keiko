@@ -51,6 +51,7 @@ const TECHNICAL_REASONS = [
   "invalid-or-expired-token",
   "missing-permission",
   "not-github-api",
+  "operation-not-supported",
   "primary-rate-limit",
   "redirect-refused",
   "repository-unavailable",
@@ -181,6 +182,11 @@ const REOPEN_THREAD = defineActivityLogOperation({
   op: "github.reopen-thread",
   proofIds: ["github.reopen-thread.body-free"],
 });
+const RERUN_FAILED_JOBS = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.rerun-failed-jobs",
+  proofIds: ["github.rerun-failed-jobs.body-free"],
+});
 const REQUEST_REVIEWERS = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.request-reviewers",
@@ -304,6 +310,7 @@ const WRITE = {
   "github.merge-pull-request": (e, f) => activityLogEvent(MERGE_PULL_REQUEST, e, f),
   "github.create-release": (e, f) => activityLogEvent(CREATE_RELEASE, e, f),
   "github.publish-release": (e, f) => activityLogEvent(PUBLISH_RELEASE, e, f),
+  "github.rerun-failed-jobs": (e, f) => activityLogEvent(RERUN_FAILED_JOBS, e, f),
 } as const satisfies Readonly<Record<string, Emit>>;
 
 type TechnicalReason = (typeof TECHNICAL_REASONS)[number];
@@ -320,6 +327,7 @@ const ERROR_KIND: Readonly<
   "invalid-or-expired-token": "permission-denied",
   "missing-permission": "permission-denied",
   "not-github-api": "unsafe-target",
+  "operation-not-supported": "invalid-request",
   "primary-rate-limit": "rate-limited",
   "redirect-refused": "unsafe-target",
   "repository-unavailable": "unavailable",

@@ -7,7 +7,7 @@ import {
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
-import { GITHUB_READ_REFUSAL_SCHEMA } from "./refusals.js";
+import { GITHUB_NOT_SUPPORTED_FIELDS, GITHUB_READ_REFUSAL_SCHEMA } from "./refusals.js";
 
 const REPO = "/repos/{owner}/{repo}";
 const PULL = `${REPO}/pulls/{pull_number}`;
@@ -578,6 +578,7 @@ export const GITHUB_WRITE_FIELDS = {
   target: BRANCH,
   prerelease: { type: "boolean" },
   releaseId: RELEASE_ID,
+  runId: RELEASE_ID,
 } as const;
 
 type Field = keyof typeof GITHUB_WRITE_FIELDS;
@@ -643,6 +644,10 @@ const DEFINITIONS = {
     "Publish an existing draft release by its release id. This makes it public, so it always asks the person.",
     ["releaseId"],
   ],
+  "github.rerun-failed-jobs": [
+    "Run the failed jobs of a workflow run again. Name the pull request and the run id; the run must belong to the pull request's current head.",
+    ["number", "runId"],
+  ],
 } as const satisfies Record<GitHubEverydayWriteOperation, Definition>;
 
 const GITHUB_WRITE_RESULT = {
@@ -660,6 +665,7 @@ const GITHUB_WRITE_RESULT = {
     sha: { type: "string" },
     url: { type: "string" },
     rule: { type: "string" },
+    ...GITHUB_NOT_SUPPORTED_FIELDS,
   },
   required: ["outcome"],
   additionalProperties: false,

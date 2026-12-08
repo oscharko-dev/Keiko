@@ -38,22 +38,33 @@ export interface GitHubCheckFailures {
   readonly statusUnavailable: boolean;
   /** The transport's own test for text that spells its credential. */
   readonly confidential: (text: string) => boolean;
+  /** Files the pull request changes, as GitHub listed them; Keiko relates annotations to them. */
+  readonly changedFiles: ReadonlySet<string>;
+  /** The changed-file list was read to its end, so a path outside it is truly outside. */
+  readonly changedFilesKnown: boolean;
 }
 interface GitHubFailedStatus {
   readonly context: string;
   readonly description: string;
+  /** Where GitHub says the details are, as host and path only. Untrusted text, never a link. */
+  readonly details?: string;
 }
 export type GitHubCheckFailureOutcome =
   GitHubCheckFailures | { readonly reason: GitHubReadRefusal };
 
 const BAD = { reason: "github-response-unavailable" } as const;
-const CHECK_PAGES = 3;
-const ANNOTATION_PAGES = 2;
 const STATUS_LIMIT = 100;
 const FAILED_STATES: ReadonlySet<unknown> = new Set(["failure", "error"]);
 const ACTIONS_APP = "github-actions";
 /** Reads past this are not made: the last one is kept for the pull request's final identity check. */
 const CONTENT_CALLS = GIT_CI_FAILURE_MAX_PAGES - 1;
+/**
+ * Page limits are shares of the shared call budget, never fixed numbers: the check-run list may
+ * use up to half of the content calls, the changed-file list a quarter, and annotations split
+ * what is left between the failed runs. Whatever the budget cannot cover is reported as incomplete.
+ */
+const CHECK_PAGES = Math.floor(CONTENT_CALLS / 2);
+const FILE_PAGES = Math.floor(CONTENT_CALLS / 4);
 /** These refusals leave the rest of the context readable; any other ends the read. */
 const DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
   "access-forbidden",
@@ -93,6 +104,10 @@ interface Session {
   readonly collection: GitCiFailureCollection;
   readonly sources: Set<string>;
   readonly floors: Set<(text: string) => boolean>;
+  readonly changedFiles: Set<string>;
+  changedFilesKnown: boolean;
+  /** Failed runs after the one being read, whose annotations are still to be read. */
+  runsLeft: number;
   calls: number;
   bytes: number;
   jobDetailUnavailable: boolean;
@@ -271,7 +286,13 @@ function readAnnotations(
   const count = run.output.annotationCount;
   return typeof count !== "number" || count < 1
     ? Promise.resolve(undefined)
-    : annotationPages(session, run, 1);
+    : annotationPages(session, run, 1, annotationPageLimit(session, run));
+}
+
+/** This run's share of the calls left, after the one its job read needs. */
+function annotationPageLimit(session: Session, run: FailedRun): number {
+  const share = Math.floor((CONTENT_CALLS - session.calls) / (session.runsLeft + 1));
+  return Math.max(1, share - (run.actions ? 1 : 0));
 }
 
 /** Pages are read one after another: whether the next is read depends on this one. */
@@ -279,6 +300,7 @@ async function annotationPages(
   session: Session,
   run: FailedRun,
   page: number,
+  limit: number,
 ): Promise<{ readonly reason: GitHubReadRefusal } | undefined> {
   const result = await fetchPage(session, `check-runs/${String(run.id)}/annotations`, {
     per_page: "50",
@@ -299,11 +321,11 @@ async function annotationPages(
       session.collection,
     );
   if (!result.more) return undefined;
-  if (page === ANNOTATION_PAGES) {
+  if (page >= limit) {
     session.collection.truncated = true;
     return undefined;
   }
-  return annotationPages(session, run, page + 1);
+  return annotationPages(session, run, page + 1, limit);
 }
 
 function jobOf(body: unknown, run: FailedRun, head: string): Record<string, unknown> | undefined {
@@ -361,6 +383,7 @@ async function readRun(
     return "full";
   }
   session.sources.add(key);
+  session.runsLeft -= 1;
   const { output } = run;
   appendGitCiCheckSummary(
     { title: output.title, summary: output.summary, text: output.text },
@@ -431,7 +454,53 @@ function failedStatus(
     return undefined;
   const description = typeof row.description === "string" ? row.description : "";
   const clean = (text: string): string => policy.redact(policy.stripTerminal(text));
-  return { context: clean(row.context), description: clean(description) };
+  const details = statusDetailsPlace(row.target_url);
+  return {
+    context: clean(row.context),
+    description: clean(description),
+    ...(details === undefined ? {} : { details: clean(details) }),
+  };
+}
+
+/**
+ * The files the pull request changes, read from its own file list. The list is kept only as names
+ * to relate annotations to the change; a list that is refused for permissions or not read to its
+ * end leaves a path outside it unknown rather than outside the change.
+ */
+function keepFileNames(session: Session, rows: readonly Record<string, unknown>[]): void {
+  for (const row of rows)
+    for (const name of [row.filename, row.previous_filename])
+      if (typeof name === "string") session.changedFiles.add(name);
+}
+
+async function readChangedFiles(
+  session: Session,
+  number: number,
+  page = 1,
+): Promise<{ readonly reason: GitHubReadRefusal } | undefined> {
+  const result = await fetchPage(
+    session,
+    `pulls/${String(number)}/files`,
+    { per_page: "100", page: String(page) },
+    "index",
+  );
+  if (result === undefined) return undefined;
+  if ("reason" in result) return DEGRADABLE.has(result.reason) ? undefined : result;
+  const rows = rowsOf(result.body);
+  if (rows === undefined) return BAD;
+  keepFileNames(session, rows);
+  if (result.more)
+    return page >= FILE_PAGES ? undefined : readChangedFiles(session, number, page + 1);
+  session.changedFilesKnown = true;
+  return undefined;
+}
+
+/** Where a status's details are: host and path only, no scheme, credentials, query or fragment. */
+export function statusDetailsPlace(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  return `${url.hostname}${url.pathname === "/" ? "" : url.pathname}`;
 }
 
 async function collectRuns(
@@ -440,6 +509,7 @@ async function collectRuns(
 ): Promise<{ readonly runs: number } | { readonly reason: GitHubReadRefusal }> {
   const runs = await failedRuns(session, head);
   if ("reason" in runs) return runs;
+  session.runsLeft = runs.length;
   const refused = await readRunsFrom(session, runs, 0, head);
   return refused ?? { runs: session.failedSeen };
 }
@@ -480,7 +550,8 @@ function statusSpellsCredential(session: Session): boolean {
     [...session.floors].some(
       (floor) =>
         spellsGitHubCredential(floor, entry.context) ||
-        spellsGitHubCredential(floor, entry.description),
+        spellsGitHubCredential(floor, entry.description) ||
+        spellsGitHubCredential(floor, entry.details ?? ""),
     ),
   );
 }
@@ -494,6 +565,8 @@ async function observe(
   if ("reason" in first) return first;
   const unread = await readStatuses(session, first.head);
   if (unread !== undefined) return unread;
+  const files = await readChangedFiles(session, number);
+  if (files !== undefined) return files;
   const collected = await collectRuns(session, first.head);
   if ("reason" in collected) return collected;
   const moved = await unchangedSince(session, number, first);
@@ -522,6 +595,8 @@ async function observe(
     failedStatuses: session.failedStatuses,
     statusUnavailable: session.statusUnavailable,
     confidential: (text) => [...floors].some((floor) => floor(text)),
+    changedFiles: session.changedFiles,
+    changedFilesKnown: session.changedFilesKnown,
   };
 }
 
@@ -541,6 +616,9 @@ export async function readGitHubCheckFailures(
     collection: createGitCiFailureCollection(),
     sources: new Set(),
     floors: new Set(),
+    changedFiles: new Set(),
+    changedFilesKnown: false,
+    runsLeft: 0,
     calls: 0,
     bytes: 0,
     jobDetailUnavailable: false,

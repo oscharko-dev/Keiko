@@ -2114,3 +2114,97 @@ describe("the failed checks card", () => {
     expect(card.queryByText("main")).toBeNull();
   });
 });
+
+describe("failed check facts Keiko computed", () => {
+  const HEAD = "366710e54c20e5f34af4f05368910ccb20bb1f57";
+  const summary = { type: "summary", commit: HEAD, base: "a".repeat(40), status: "complete" };
+  const failures = (items: readonly CatalogJsonObject[]): CatalogJsonObject => ({
+    outcome: "succeeded",
+    operation: "github.check-failures",
+    repository: "fixture/project",
+    hiddenContentCount: 0,
+    nativeRefused: false,
+    truncated: false,
+    revision: HEAD,
+    items: [...items],
+  });
+  const annotation = (inChange: string, path: string): CatalogJsonObject => ({
+    type: "annotation",
+    id: path,
+    title: "TS2322",
+    text: "Type error",
+    path,
+    line: 3,
+    inChange,
+    untrusted: true,
+  });
+
+  it("says whether an annotation's file is in the pull request's changes", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 1 },
+          annotation("inside", "src/a.ts"),
+          annotation("outside", "docs/b.md"),
+          annotation("unknown", "src/c.ts"),
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText(/src\/a\.ts:3 · In this pull request's changes/u)).toBeVisible();
+    expect(card.getByText(/docs\/b\.md:3 · Not in this pull request's changes/u)).toBeVisible();
+    expect(card.getByText(/src\/c\.ts:3 · Not known whether/u)).toBeVisible();
+  });
+
+  it("shows where a status's details are as plain text, never a link", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 1 },
+          {
+            type: "status",
+            id: "ci/legacy",
+            title: "ci/legacy",
+            text: "red",
+            details: "ci.example.test/build/42",
+            untrusted: true,
+          },
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText("Details at ci.example.test/build/42")).toBeVisible();
+    expect(card.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("operations Keiko does not support yet", () => {
+  it.each([
+    ["deferred", "planned for a later release"],
+    ["not-planned", "does not plan to support"],
+    ["unavailable", "not available on this GitHub deployment"],
+  ])("explains a %s operation by its grade", (grade, text) => {
+    renderTranscript(
+      refusalExchange({
+        outcome: "refused",
+        reason: "operation-not-supported",
+        route: "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
+        grade,
+        why: "internal ledger text",
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Not supported yet" }));
+    expect(card.getByText(new RegExp(text, "u"))).toBeVisible();
+    expect(screen.queryByText("internal ledger text")).toBeNull();
+  });
+
+  it("names the Actions permission when a re-run is refused for access", () => {
+    const row = refusalExchange(
+      { operation: "github.rerun-failed-jobs", outcome: "refused", reason: "missing-permission" },
+      "keiko.github.write" as CanonicalToolId,
+    );
+    expect(gitHubResultView({ ...row, call: { ...call, name: "github_write" } })?.refusalHint).toBe(
+      "githubChange.rerunPermission",
+    );
+  });
+});

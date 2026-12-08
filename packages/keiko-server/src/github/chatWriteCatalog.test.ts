@@ -29,6 +29,7 @@ it("publishes the flat GitHub write fields to the model within the serialized ca
       "target",
       "prerelease",
       "releaseId",
+      "runId",
     ].sort(),
   );
   expect(Buffer.byteLength(JSON.stringify(definitions))).toBeLessThanOrEqual(8192);

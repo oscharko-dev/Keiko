@@ -330,6 +330,23 @@
             "always": ["body", "draft", "name", "prerelease", "tag_name"]
           }
         },
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" },
+            { "name": "run_id", "location": "path", "required": true, "type": "integer" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": ["enable_debug_logging"],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": [], "always": [] }
+        },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
             { "name": "owner", "location": "path", "required": true, "type": "string" },
@@ -874,6 +891,23 @@
             "always": ["body", "draft", "name", "prerelease", "tag_name"]
           }
         },
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" },
+            { "name": "run_id", "location": "path", "required": true, "type": "integer" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": ["enable_debug_logging"],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": [], "always": [] }
+        },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
             { "name": "owner", "location": "path", "required": true, "type": "string" },
@@ -1402,6 +1436,23 @@
             "always": ["body", "draft", "name", "prerelease", "tag_name"]
           }
         },
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" },
+            { "name": "run_id", "location": "path", "required": true, "type": "integer" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": ["enable_debug_logging"],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": [], "always": [] }
+        },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
             { "name": "owner", "location": "path", "required": true, "type": "string" },
@@ -1927,6 +1978,23 @@
             "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
             "always": ["body", "draft", "name", "prerelease", "tag_name"]
           }
+        },
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" },
+            { "name": "run_id", "location": "path", "required": true, "type": "integer" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": ["enable_debug_logging"],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": [], "always": [] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
@@ -2454,6 +2522,23 @@
             "always": ["body", "draft", "name", "prerelease", "tag_name"]
           }
         },
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" },
+            { "name": "run_id", "location": "path", "required": true, "type": "integer" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": ["enable_debug_logging"],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": [], "always": [] }
+        },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [
             { "name": "owner", "location": "path", "required": true, "type": "string" },
@@ -2979,6 +3064,23 @@
             "properties": ["body", "draft", "name", "prerelease", "tag_name", "target_commitish"],
             "always": ["body", "draft", "name", "prerelease", "tag_name"]
           }
+        },
+        "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs": {
+          "parameters": [
+            { "name": "owner", "location": "path", "required": true, "type": "string" },
+            { "name": "repo", "location": "path", "required": true, "type": "string" },
+            { "name": "run_id", "location": "path", "required": true, "type": "integer" }
+          ],
+          "body": {
+            "required": false,
+            "schema": {
+              "properties": ["enable_debug_logging"],
+              "required": [],
+              "alternatives": [],
+              "items": {}
+            }
+          },
+          "emitted": { "properties": [], "always": [] }
         },
         "POST /repos/{owner}/{repo}/git/refs": {
           "parameters": [

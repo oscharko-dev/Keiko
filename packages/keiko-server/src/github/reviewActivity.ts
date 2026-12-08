@@ -184,6 +184,7 @@ const WORKFLOW = defineActivityLogOperation({
         "unreachable",
         "unsupported-enterprise-server",
         "unknown-operation",
+        "operation-not-supported",
         "review-revision-superseded",
         "review-current-revision-unavailable",
         "review-page-expired",

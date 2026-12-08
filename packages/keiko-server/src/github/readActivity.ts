@@ -81,6 +81,7 @@ const GITHUB_READ = defineActivityLogOperation({
         "tls-untrusted",
         "transport",
         "unknown-operation",
+        "operation-not-supported",
         "unreachable",
         "unsupported-enterprise-server",
       ],

@@ -25,7 +25,10 @@ import {
   type GitHubListSnapshot,
   type GitHubReadBinding,
 } from "@oscharko-dev/keiko-connectors/github-provider";
-import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubDeployment,
+  GitHubReviewLanguage,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { GitHubConnectionRuntime } from "./wiring.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 import {
@@ -447,6 +450,10 @@ function chatReadBinding(context: Invocation): GitHubReadBinding | undefined {
   return { ...binding, reviewScope };
 }
 
+function chatDeployment(context: Invocation): GitHubDeployment | undefined {
+  return chatReadBinding(context)?.endpoints.deployment;
+}
+
 function everydayWriteForInvocation(
   input: GitHubEverydayWriteInput,
   context: Invocation,
@@ -513,7 +520,7 @@ export function createGitHubChatCatalogRuntime(
     request: (_binding, operation, context) => sendGitHubRequest(connections, operation, context),
     activity: chatGitHubActivity(connections),
   });
-  const provider = createGitHubChatProvider(read);
+  const provider = createGitHubChatProvider(read, { deployment: chatDeployment });
   return createManagedChatCatalogRuntime(githubChatToolDefinitions, () =>
     createManagedProviderCatalog({
       providers: [provider],
