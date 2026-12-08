@@ -1,8 +1,10 @@
 # Connecting GitHub
 
-You connect GitHub in the **Knowledge Pods** hub: select **Create GitHub Pod**, choose **Add a new
-connection**, enter the GitHub web address and a personal access token, and select **Verify
-connection**. The token is stored in Keiko's secret vault and is never shown again.
+You connect GitHub in the **Knowledge Pods** hub (the **Local Knowledge** window): select **Create
+GitHub Pod**, choose **Add a new connection** if you already have one, enter the GitHub web address
+(**Base URL**) and a personal access token (**API token**), and select **Verify connection**. Then
+choose the repositories and select **Create GitHub Pod** again. The token is stored in Keiko's
+secret vault and is never shown again.
 
 ## Which token to create
 
@@ -57,7 +59,7 @@ for your confirmation according to the autonomy mode you chose.
 
 | What Keiko says                                    | What to do                                                                                                                                                                                                                                                                       |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The token is invalid or has expired                | Create a new token and use **Update connection**.                                                                                                                                                                                                                                |
+| The token is invalid or has expired                | Create a new token and use **Replace token** in the Pod's menu (**Update connection** only rebinds a Pod to a replaced token).                                                                                                                                                   |
 | The token lacks a permission                       | Add the permission named in the message in GitHub's token settings.                                                                                                                                                                                                              |
 | Single sign-on is required                         | Classic token: in GitHub open Settings, Developer settings, Personal access tokens, select the token, choose Configure SSO and authorize the organization. Fine-grained token: it is authorized when it is created, so create a new one with the organization as resource owner. |
 | The organization only allows approved IP addresses | Ask the organization's GitHub administrator to allow this computer's address.                                                                                                                                                                                                    |

@@ -3925,6 +3925,45 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.getByRole("alert")).toHaveTextContent("A merge is in progress");
   });
 
+  it.each(["merge", "rebase"] as const)(
+    "offers no commit, no new branch and no branch switch while a %s is in progress",
+    async (operation) => {
+      const client = makeClient({
+        getStatus: vi.fn(async () =>
+          makeStatus({ ...makeStatusRich(true), branch: "main", operationInProgress: operation }),
+        ),
+        getSummary: vi.fn(async () =>
+          makeSummary({ conflictedCount: 0, clean: false, operationInProgress: operation }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      await screen.findByRole("navigation", { name: "Changed files" });
+      expect(await screen.findByRole("button", { name: "New branch" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /^Branch:/ })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Create branch first" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Commit/ })).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(/Finish it or abort it in a terminal/u);
+      expect(client.branchSwitch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("passes no detached commit to the branch dialog while an operation is in progress", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const detached = { detached: true, branch: undefined, headCommit: commit } as const;
+    const client = makeClient({
+      getStatus: vi.fn(async () =>
+        makeStatus({ ...makeStatusWithChanges(), ...detached, operationInProgress: "rebase" }),
+      ),
+      getSummary: vi.fn(async () => makeSummary({ ...detached, operationInProgress: "rebase" })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("A rebase is in progress");
+    expect(screen.queryByText(/Create a branch here/u)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New branch" })).toBeDisabled();
+  });
+
   it("lists the work on a detached HEAD so a branch can keep it", async () => {
     const commit = "0123456789abcdef0123456789abcdef01234567";
     const detached = { detached: true, branch: undefined, headCommit: commit } as const;

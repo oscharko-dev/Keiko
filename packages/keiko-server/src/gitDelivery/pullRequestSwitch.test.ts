@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import {
+  createBufferedServerLogSink,
+  type BufferedServerLogSink,
+} from "../../../../tests/support/buffered-server-log.js";
+import type { GitProcessResult } from "../gitRoutes.js";
+import { HumanWriteGateTimeoutError } from "../coding-runtime/nativeWriteGate.js";
+import { PULL_REQUEST_SWITCH_TIMEOUT_MS, switchToPullRequestBranch } from "./pullRequestSwitch.js";
+
+const gate = vi.hoisted(() => ({ refuse: false }));
+vi.mock("../coding-runtime/nativeWriteGate.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../coding-runtime/nativeWriteGate.js")>();
+  return {
+    ...original,
+    runHumanWorkspaceWrite: (
+      ...args: Parameters<typeof original.runHumanWorkspaceWrite>
+    ): Promise<unknown> => {
+      if (!gate.refuse) return original.runHumanWorkspaceWrite(...args);
+      args[3]?.onTimeout?.("human", 1234);
+      return Promise.reject(new original.HumanWriteGateTimeoutError());
+    },
+  };
+});
+
+const SHA = "a".repeat(40);
+let sink: BufferedServerLogSink;
+
+beforeEach(() => {
+  gate.refuse = false;
+  sink = createBufferedServerLogSink();
+});
+
+function git(partial: Partial<GitProcessResult>): GitProcessResult {
+  return { exitCode: 0, signal: null, stdout: "", stderr: "", truncated: false, ...partial };
+}
+
+function request(
+  run: (args: readonly string[]) => Promise<GitProcessResult>,
+): Parameters<typeof switchToPullRequestBranch>[0] {
+  return {
+    root: "/work/repository",
+    branch: "pull/7",
+    sha: SHA,
+    activityLog: sink,
+    correlationId: "corr-switch",
+    run,
+  };
+}
+
+function settledLine(): Record<string, unknown> | undefined {
+  const event = sink.events
+    .filter((entry) => entry.op === "git.delivery.pr-checkout.switched")
+    .at(-1);
+  expectActivityLogProof(
+    "git.delivery.pr-checkout.switched.emitted-line",
+    formatActivityLogProofLine(event ?? {}),
+  );
+  return event === undefined ? undefined : { ...event.extra, correlationId: event.correlationId };
+}
+
+describe("the pull request switch", () => {
+  it("is not held to a short time: a large checkout may take many minutes", () => {
+    expect(PULL_REQUEST_SWITCH_TIMEOUT_MS).toBeGreaterThanOrEqual(10 * 60_000);
+  });
+
+  it("records a completed switch with its duration and exit code", async () => {
+    const result = await switchToPullRequestBranch(request(() => Promise.resolve(git({}))));
+    expect(result).toEqual({ outcome: "completed" });
+    expect(settledLine()).toMatchObject({
+      status: "succeeded",
+      exitCode: 0,
+      correlationId: "corr-switch",
+    });
+  });
+
+  it("reports a run that timed out as a timeout, saying files may remain", async () => {
+    const result = await switchToPullRequestBranch(
+      request(() => Promise.resolve(git({ exitCode: 128, timedOut: true, truncated: true }))),
+    );
+    expect(result).toEqual({ outcome: "failed", reason: "checkout-timed-out" });
+    expect(settledLine()).toMatchObject({ status: "failed", reason: "timeout" });
+    expect(sink.events.at(-1)).toMatchObject({ level: "warn", errorKind: "timeout" });
+  });
+
+  it("names an ignored file in the way as its own reason", async () => {
+    const result = await switchToPullRequestBranch(
+      request(() =>
+        Promise.resolve(
+          git({
+            exitCode: 128,
+            stderr:
+              "error: The following untracked working tree files would be overwritten by checkout",
+          }),
+        ),
+      ),
+    );
+    expect(result).toEqual({ outcome: "blocked", reason: "ignored-file-overwrite" });
+    expect(settledLine()).toMatchObject({ status: "blocked", reason: "ignored-file-overwrite" });
+  });
+
+  it("keeps every other refusal of Git a precondition failure", async () => {
+    const result = await switchToPullRequestBranch(
+      request(() => Promise.resolve(git({ exitCode: 128, stderr: "fatal: nope" }))),
+    );
+    expect(result).toEqual({ outcome: "failed", reason: "precondition-failed" });
+    expect(settledLine()).toMatchObject({ status: "failed", reason: "git-refused", exitCode: 128 });
+  });
+
+  it("records a switch that waited too long for a runtime write, and never ran Git", async () => {
+    gate.refuse = true;
+    const run = vi.fn(() => Promise.resolve(git({})));
+    const result = await switchToPullRequestBranch(request(run));
+    expect(result).toEqual({ outcome: "failed", reason: "git-error" });
+    expect(run).not.toHaveBeenCalled();
+    expect(settledLine()).toMatchObject({ status: "failed", reason: "write-gate-timeout" });
+    // The gate's own refusal line, the way the governed writes report it.
+    expect(sink.events.some((entry) => entry.op !== "git.delivery.pr-checkout.switched")).toBe(
+      true,
+    );
+  });
+
+  it("hands Git the no-overwrite-ignore switch of the fetched commit", async () => {
+    const run = vi.fn((_args: readonly string[]) => Promise.resolve(git({})));
+    await switchToPullRequestBranch(request(run));
+    expect(run.mock.calls[0]?.[0]).toEqual([
+      "switch",
+      "--no-track",
+      "--no-overwrite-ignore",
+      "--create",
+      "pull/7",
+      "--end-of-options",
+      SHA,
+    ]);
+    expect(HumanWriteGateTimeoutError).toBeDefined();
+  });
+});

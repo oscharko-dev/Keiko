@@ -898,6 +898,48 @@ describe("CommitComposer — commit action", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it.each(["merge", "rebase", "cherry-pick", "revert"] as const)(
+    "offers neither Commit nor a new branch while a %s is in progress, and says how to end it",
+    async (operation) => {
+      const user = userEvent.setup();
+      const onCreateBranch = vi.fn();
+      const { onCommit } = renderComposer({
+        branchName: "main",
+        onCreateBranch,
+        operationInProgress: operation,
+        preview: makePreview({
+          policyOutcome: "blocked",
+          policyBlockReason: "protected-branch",
+        }),
+        previewDraft: "feat: x",
+      });
+
+      await user.type(screen.getByLabelText("Summary"), "feat: x");
+
+      expect(screen.queryByRole("button", { name: "Create branch first" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Commit/ })).toBeDisabled();
+      expect(screen.queryByText(/Current branch is protected/)).not.toBeInTheDocument();
+      expect(screen.getAllByText(/Finish it or abort it in a terminal/u).length).toBeGreaterThan(0);
+      expect(onCreateBranch).not.toHaveBeenCalled();
+      expect(onCommit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps Commit disabled during an operation even when nothing else blocks it", async () => {
+    const user = userEvent.setup();
+    const { onCommit } = renderComposer({
+      branchName: "feature/x",
+      operationInProgress: "merge",
+      preview: makePreview(),
+      previewDraft: "feat: x",
+    });
+
+    await user.type(screen.getByLabelText("Summary"), "feat: x");
+
+    expect(screen.getByRole("button", { name: /^Commit/ })).toBeDisabled();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
   it("hides the redundant remote-protection finding on a protected current branch", async () => {
     const user = userEvent.setup();
     renderComposer({
@@ -978,7 +1020,7 @@ describe("CommitComposer — keyboard", () => {
 describe("CommitComposer — unresolved conflicts (#4445)", () => {
   it.each([
     ["en", /Resolve conflicted files or abort the operation in Git/u],
-    ["de", /Lösen Sie die Konflikte oder brechen Sie den Vorgang in Git ab/u],
+    ["de", /Löse die Konflikte oder brich den Vorgang in Git ab/u],
   ] as const)(
     "announces recovery in %s without preview or generation",
     async (locale, guidance) => {

@@ -494,7 +494,12 @@ async function describeThread(
     binding === undefined ? undefined : resolveGitHubRepository(binding.scope, args.repository);
   const { number, threadId } = args;
   if (!repo || !isPullNumber(number) || typeof threadId !== "string") return undefined;
-  return readGitHubThreadTarget(previewTransport(options, signal).read, repo, number, threadId);
+  return await readGitHubThreadTarget(
+    previewTransport(options, signal).read,
+    repo,
+    number,
+    threadId,
+  );
 }
 
 function resolveThread(

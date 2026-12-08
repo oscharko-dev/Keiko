@@ -34,16 +34,32 @@ interface PodTarget {
   readonly slug: string | undefined;
 }
 
+// A Pod that is no longer current (its connection was replaced or removed, or its generation moved)
+// cannot be resolved, so its host is unknown. It still names its repositories, and a remote whose
+// owner/name one of them holds is a repository the person did put in a Pod: that Pod is outdated,
+// which is a different thing to tell them than "add it to a Pod".
+function staleHoldsRemote(pod: GitHubPodView, remote: string, hostname: string): boolean {
+  const slug = githubWorkspaceRepository(remote, `https://${hostname}`)?.toLowerCase();
+  return (
+    slug !== undefined &&
+    pod.repositories.some(
+      (repository) => `${repository.owner}/${repository.name}`.toLowerCase() === slug,
+    )
+  );
+}
+
+const OUTDATED_POD = "outdated";
+
 function podBindingOnRemote(
   pods: PodReader,
   owner: string,
   pod: GitHubPodView,
   remote: string,
   hostname: string,
-): PodTarget | undefined {
-  if (!pod.connectionCurrent) return undefined;
-  const resolved = pods.resolve(owner, pod.id, pod.generation);
-  if (resolved === undefined) return undefined;
+): PodTarget | typeof OUTDATED_POD | undefined {
+  const resolved = pod.connectionCurrent ? pods.resolve(owner, pod.id, pod.generation) : undefined;
+  if (resolved === undefined)
+    return staleHoldsRemote(pod, remote, hostname) ? OUTDATED_POD : undefined;
   const { endpoints, scope } = resolved.binding;
   const endpoint = classifyWorkspaceRemoteHost(endpoints.webUrl);
   if (endpoint.kind !== "host" || endpoint.hostname !== hostname) return undefined;
@@ -68,7 +84,12 @@ type UnboundReason = "no-pod" | "ambiguous" | "not-in-scope" | "url-mismatch";
 
 type WorkspaceRemoteInspection =
   | { readonly kind: "bound"; readonly binding: GitHubWorkspaceBinding }
-  | { readonly kind: "unbound"; readonly reason: UnboundReason };
+  | {
+      readonly kind: "unbound";
+      readonly reason: UnboundReason;
+      /** A Pod holds this repository but is no longer current (reason stays the closed one). */
+      readonly outdated?: true;
+    };
 
 /** Find the one verified credential and immutable repository that match a workspace remote. */
 export function inspectGitHubWorkspaceRemote(
@@ -83,6 +104,15 @@ export function inspectGitHubWorkspaceRemote(
   return chooseWorkspaceBinding(deps, pods, owner, remote, host.hostname);
 }
 
+function unmatchedReason(reason: UnboundReason, target: PodTarget): UnboundReason {
+  if (target.slug !== undefined) return "not-in-scope";
+  return reason === "no-pod" ? "url-mismatch" : reason;
+}
+
+function unbound(reason: UnboundReason, outdated: boolean): WorkspaceRemoteInspection {
+  return outdated ? { kind: "unbound", reason, outdated: true } : { kind: "unbound", reason };
+}
+
 function chooseWorkspaceBinding(
   deps: Deps,
   pods: PodReader,
@@ -92,12 +122,13 @@ function chooseWorkspaceBinding(
 ): WorkspaceRemoteInspection {
   let binding: GitHubWorkspaceBinding | undefined;
   let reason: UnboundReason = "no-pod";
+  let outdated = false;
   for (const pod of pods.list(owner)) {
     const target = podBindingOnRemote(pods, owner, pod, remote, hostname);
-    if (target === undefined) continue;
+    outdated ||= target === OUTDATED_POD;
+    if (target === undefined || target === OUTDATED_POD) continue;
     if (target.repository === undefined) {
-      if (target.slug !== undefined) reason = "not-in-scope";
-      else if (reason === "no-pod") reason = "url-mismatch";
+      reason = unmatchedReason(reason, target);
       continue;
     }
     const candidate = {
@@ -113,7 +144,8 @@ function chooseWorkspaceBinding(
       return { kind: "unbound", reason: "ambiguous" };
     binding ??= candidate;
   }
-  return binding === undefined ? { kind: "unbound", reason } : { kind: "bound", binding };
+  if (binding !== undefined) return { kind: "bound", binding };
+  return unbound(reason, outdated);
 }
 
 export function bindGitHubWorkspaceRemote(

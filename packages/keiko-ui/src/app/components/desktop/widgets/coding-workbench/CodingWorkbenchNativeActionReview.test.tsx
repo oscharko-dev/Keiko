@@ -159,6 +159,29 @@ describe("CodingWorkbenchNativeActionReview", () => {
       expect(text).toContain("The comment is shortened here.");
     });
 
+    it.each([
+      ["en", en, "Start of the first comment"],
+      ["de", de, "Anfang des ersten Kommentars"],
+    ] as const)(
+      "gives the focusable excerpt of a thread a role and a name (%s)",
+      async (_locale, t, name) => {
+        const { container } = render(
+          review(
+            {
+              permission,
+              resources: threadResources,
+              githubThread: { ...githubThread, excerpt: "Please rename this." },
+            },
+            t,
+          ),
+        );
+        const excerpt = screen.getByRole("region", { name });
+        expect(excerpt).toHaveTextContent("Please rename this.");
+        expect(excerpt).toHaveAttribute("tabindex", "0");
+        expect(await axe(container)).toHaveNoViolations();
+      },
+    );
+
     // The thread card listed "github.resolve-thread", "fixture/project#33" and the raw permission:
     // it now names the repository, the pull request and the thread as facts, in both languages.
     it.each([

@@ -83,13 +83,19 @@ export function resolveGitHubRepository(
   return scope.repositories.find(({ owner, name }) => `${owner}/${name}`.toLowerCase() === slug);
 }
 
+/** github.com also answers on these hosts, which are the same GitHub, not another one. */
+const GITHUB_COM_ALIASES: ReadonlySet<string> = new Set([
+  "https://www.github.com",
+  "https://redirect.github.com",
+]);
+
 /**
- * Whether a link is on the bound GitHub's web origin. github.com also answers on www.github.com,
- * which is the same GitHub, not another one.
+ * Whether a link is on the bound GitHub's web origin. github.com also answers on www.github.com
+ * and on redirect.github.com (the host Dependabot writes), which are the same GitHub.
  */
 export function isBoundGitHubWebOrigin(link: URL, root: URL): boolean {
   if (link.origin === root.origin) return true;
-  return root.origin === "https://github.com" && link.origin === "https://www.github.com";
+  return root.origin === "https://github.com" && GITHUB_COM_ALIASES.has(link.origin);
 }
 
 /** User navigation input yields a repository selector and number. The provider never receives a URL. */

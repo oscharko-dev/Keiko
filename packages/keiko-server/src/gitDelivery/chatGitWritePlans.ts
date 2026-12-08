@@ -61,12 +61,9 @@ import {
 } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { UiHandlerDeps } from "../deps.js";
-import {
-  HumanWriteGateTimeoutError,
-  runHumanWorkspaceWrite,
-} from "../coding-runtime/nativeWriteGate.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
-import type { GitProcessResult, GitProcessRunner } from "../gitRoutes.js";
+import type { GitProcessRunner } from "../gitRoutes.js";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalBinding } from "./approvalStore.js";
 import {
@@ -90,7 +87,13 @@ import {
   type InitializationOutcome,
 } from "./repositoryInitializationRoutes.js";
 import { plannedUpstream, readPullUpstream, type ReviewedUpstream } from "./syncDestinationPin.js";
-import { fetchedPullRequestHead } from "./pullRequestFetchHead.js";
+import {
+  fetchedPullRequestHead,
+  ownedPullRequestRef,
+  pullRequestRefspec,
+  removeOwnedPullRequestRef,
+} from "./pullRequestFetchHead.js";
+import { PULL_REQUEST_SWITCH_TIMEOUT_MS, switchToPullRequestBranch } from "./pullRequestSwitch.js";
 import { stoppedPullReport } from "./syncPullRecovery.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
@@ -114,6 +117,7 @@ export const CHAT_GIT_PLAN_REASONS = [
   "branch-exists",
   "cherry-pick-in-progress",
   "changed-since-review",
+  "checkout-timed-out",
   "destination-ambiguous",
   "destination-not-allowed",
   "destination-too-long",
@@ -163,6 +167,8 @@ export interface ChatGitWriteResult {
   readonly reason?: ChatGitWriteReason;
   /** Files the result names instead of the plan's own, such as the files of a pull conflict. */
   readonly paths?: readonly string[];
+  /** The number of files the result concerns when it is not the plan's own, such as a conflict's. */
+  readonly pathCount?: number;
 }
 
 /** A write ready for the person's decision: the governed steps it runs and what it shows. */
@@ -547,11 +553,17 @@ async function resolveStartPoint(
     `refs/remotes/${startPoint}`,
     ...(isGitObjectId(startPoint) ? [startPoint] : []),
   ];
-  for (const candidate of candidates) {
-    const sha = await resolveCommit(context, candidate);
-    if (sha !== undefined) return sha;
-  }
-  return undefined;
+  return await firstResolved(context, candidates);
+}
+
+/** The commit of the first candidate that resolves, tried in order. */
+async function firstResolved(
+  context: ChatGitWriteContext,
+  candidates: readonly string[],
+): Promise<string | undefined> {
+  const [candidate, ...rest] = candidates;
+  if (candidate === undefined) return undefined;
+  return (await resolveCommit(context, candidate)) ?? (await firstResolved(context, rest));
 }
 
 /**
@@ -713,6 +725,7 @@ function syncPreview(
   before: GitSyncPreview,
   remoteAlias: string,
   strategy: ChatGitPullStrategy | undefined,
+  upstream: ReviewedUpstream | undefined,
 ): Omit<ChatGitWriteApprovalPreview, "effectDigest"> {
   const branch = operation === "git.pull" ? before.branch : undefined;
   return {
@@ -720,6 +733,8 @@ function syncPreview(
     ...NO_PATHS,
     ...(branch === undefined ? {} : { branch }),
     remote: remoteAlias,
+    // The branch that comes in: what the pull merges, as the branch tracks it now.
+    ...(operation === "git.pull" && upstream !== undefined ? { upstream: upstream.name } : {}),
     ...(strategy === undefined ? {} : { strategy }),
   };
 }
@@ -979,7 +994,7 @@ async function planSync(
   return {
     bindings: [syncBinding(context, run)],
     preview: {
-      ...syncPreview(operation, reviewed, remoteAlias, strategy),
+      ...syncPreview(operation, reviewed, remoteAlias, strategy, upstream),
       destination: checked.preview,
     },
     run: (approval) => runSync(context, run, approval),
@@ -1331,89 +1346,102 @@ function hasLocalChanges(state: GitWorktreeSnapshot): boolean {
 
 const PULL_REQUEST_CHECKOUT_TIMEOUT_MS = 30_000;
 
+type CheckoutGit = (
+  run: GitProcessRunner,
+  args: readonly string[],
+  expectedExitCodes: readonly number[],
+  timeoutMs?: number,
+) => ReturnType<GitProcessRunner>;
+
+/** A runner whose every run the Activity Log records under the checkout's correlation id. */
+type ObserveGit = (base: GitProcessRunner) => GitProcessRunner;
+
+/** Git on the connected repository for a checkout; the caller hands it an observed runner. */
+function checkoutGit(context: ChatGitWriteContext): CheckoutGit {
+  const root = context.workspace.root;
+  return (run, args, expectedExitCodes, timeoutMs = PULL_REQUEST_CHECKOUT_TIMEOUT_MS) =>
+    run([...GIT_BASE_ARGS, "-C", root, ...args], {
+      cwd: root,
+      maxBytes: 16_384,
+      timeoutMs,
+      abortSignal: context.signal,
+      expectedExitCodes,
+    });
+}
+
 /**
  * Switches to a new local branch at the commit the fetch brought in. Run after the fetch settled:
  * the tree is read once more, a change made while the card was open refuses the switch, and the
- * switch itself refuses to overwrite anything.
+ * switch itself refuses to overwrite anything. The commit is read from the ref only this checkout
+ * owns, which is removed again however the switch ends.
  */
 function switchToFetchedBranch(
   context: ChatGitWriteContext,
   branch: string,
-  number: number,
+  ownedRef: string,
 ): (approval: GitWriteApproval) => Promise<ChatGitWriteResult> {
   return async (approval) => {
-    const root = context.workspace.root;
     const log = context.deps.activityLog ?? processServerLogSink();
-    const runWith = (
-      base: GitProcessRunner,
-      args: readonly string[],
-      expectedExitCodes: readonly number[],
-    ): ReturnType<GitProcessRunner> =>
-      observedGitRunner(
-        base,
-        log,
-        context.correlationId,
-      )([...GIT_BASE_ARGS, "-C", root, ...args], {
-        cwd: root,
-        maxBytes: 16_384,
-        timeoutMs: PULL_REQUEST_CHECKOUT_TIMEOUT_MS,
-        abortSignal: context.signal,
-        expectedExitCodes,
-      });
-    // The fetch's own record, so a fetch run by anything else meanwhile cannot supply the commit.
-    const sha = await fetchedPullRequestHead(
-      root,
-      (args) => runWith(defaultGitProcessRunner, args, []),
-      number,
-    );
-    if (sha === undefined) return CHANGED_SINCE_REVIEW;
-    const state = await planningSnapshot(context);
-    if (isRefusal(state)) return { outcome: "blocked", reason: state.reason ?? "unavailable" };
-    // HEAD must still be on a branch, as the plan required, and the tree as clean as it was.
-    if (
-      state.currentBranchName === undefined ||
-      hasLocalChanges(state) ||
-      state.existingLocalBranchNames.includes(branch)
-    )
-      return CHANGED_SINCE_REVIEW;
-    if (!approval.current()) return { outcome: "blocked", reason: "authority-denied" };
-    // The switch runs as the person's own pull does, their configuration applying and hooks off.
-    return switchTo(root, (args) => runWith(gitWorktreeWriteRunner, args, []), branch, sha);
+    const observe = (base: GitProcessRunner): GitProcessRunner =>
+      observedGitRunner(base, log, context.correlationId);
+    const runWith = checkoutGit(context);
+    try {
+      return await switchFetched(
+        { context, log, runWith, observe },
+        { branch, ownedRef },
+        approval,
+      );
+    } finally {
+      await removeOwnedPullRequestRef(
+        (args) => runWith(observe(gitWorktreeWriteRunner), args, [0, 1]),
+        ownedRef,
+      );
+    }
   };
 }
 
-const IGNORED_FILE_PHRASE = "untracked working tree files would be overwritten";
-
-async function switchTo(
-  root: string,
-  run: (args: readonly string[]) => Promise<GitProcessResult>,
-  branch: string,
-  sha: string,
+async function switchFetched(
+  {
+    context,
+    log,
+    runWith,
+    observe,
+  }: {
+    context: ChatGitWriteContext;
+    log: ServerLogSink;
+    runWith: CheckoutGit;
+    observe: ObserveGit;
+  },
+  { branch, ownedRef }: { branch: string; ownedRef: string },
+  approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
-  try {
-    // The switch rewrites the checkout: it waits for a runtime write in flight, as a pull does.
-    // `--no-overwrite-ignore`: Git's default replaces a file `.gitignore` names, which the dirty
-    // check never sees and Git keeps no copy of.
-    const switched = await runHumanWorkspaceWrite(root, () =>
-      run([
-        "switch",
-        "--no-track",
-        "--no-overwrite-ignore",
-        "--create",
-        branch,
-        "--end-of-options",
-        sha,
-      ]),
-    );
-    if (switched.exitCode === 0) return { outcome: "completed" };
-    return switched.stderr.toLowerCase().includes(IGNORED_FILE_PHRASE)
-      ? { outcome: "blocked", reason: "ignored-file-overwrite" }
-      : { outcome: "failed", reason: "precondition-failed" };
-  } catch (error) {
-    if (error instanceof HumanWriteGateTimeoutError)
-      return { outcome: "failed", reason: "git-error" };
-    throw error;
-  }
+  // The fetch's own ref, so a fetch run by anything else meanwhile cannot supply the commit.
+  const sha = await fetchedPullRequestHead(
+    (args) => runWith(observe(defaultGitProcessRunner), args, [0, 1]),
+    ownedRef,
+  );
+  if (sha === undefined) return CHANGED_SINCE_REVIEW;
+  const state = await planningSnapshot(context);
+  if (isRefusal(state)) return { outcome: "blocked", reason: state.reason ?? "unavailable" };
+  // HEAD must still be on a branch, as the plan required, and the tree as clean as it was.
+  if (
+    state.currentBranchName === undefined ||
+    hasLocalChanges(state) ||
+    state.existingLocalBranchNames.includes(branch)
+  )
+    return CHANGED_SINCE_REVIEW;
+  if (!approval.current()) return { outcome: "blocked", reason: "authority-denied" };
+  // The switch runs as the person's own pull does, their configuration applying and hooks off, and
+  // is not held to the fetch's short time: a checkout of a large tree takes as long as it takes.
+  return switchToPullRequestBranch({
+    root: context.workspace.root,
+    branch,
+    sha,
+    activityLog: log,
+    correlationId: context.correlationId,
+    run: (args) =>
+      runWith(observe(gitWorktreeWriteRunner), args, [], PULL_REQUEST_SWITCH_TIMEOUT_MS),
+  });
 }
 
 interface PullRequestRequest {
@@ -1464,6 +1492,7 @@ async function planPullRequestCheckout(context: ChatGitWriteContext, args: Args)
   if ("refused" in target) return target;
   const review = await reviewedFetchDestination(context, target.reviewed, alias, seams);
   if ("refused" in review) return review;
+  const ownedRef = ownedPullRequestRef();
   const run: SyncRun = {
     kind: "fetch",
     remote: alias,
@@ -1471,8 +1500,8 @@ async function planPullRequestCheckout(context: ChatGitWriteContext, args: Args)
     seams,
     destination: review.destination,
     upstream: undefined,
-    fetchRefspec: `refs/pull/${String(number)}/head`,
-    afterFetch: switchToFetchedBranch(context, branch, number),
+    fetchRefspec: pullRequestRefspec(number, ownedRef),
+    afterFetch: switchToFetchedBranch(context, branch, ownedRef),
   };
   return {
     bindings: [

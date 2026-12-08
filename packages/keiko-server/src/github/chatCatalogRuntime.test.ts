@@ -7,6 +7,7 @@ import {
 import type { GitHubConnectionRuntime } from "./wiring.js";
 import {
   createGitHubChatCatalogRuntime,
+  everydayWriteGuardRefusal,
   gitHubChatGuidance,
   type GitHubCatalogConsumer,
 } from "./chatCatalogRuntime.js";
@@ -848,5 +849,33 @@ describe("GitHub Chat catalog composition", () => {
       expect(named.calls).toBe(1);
       expect(named.data).toMatchObject({ operation: "github.pull-request" });
     });
+  });
+});
+
+describe("a write while the message links a pull request of another GitHub", () => {
+  const input = {
+    operation: "github.rerun-failed-jobs",
+    arguments: { number: 7, runId: 900 },
+  } as unknown as Parameters<typeof everydayWriteGuardRefusal>[0];
+
+  it("is refused as another GitHub and names both hosts, never as invalid arguments", () => {
+    const refused = everydayWriteGuardRefusal(input, {
+      foreignLink: { podHost: "github.com", linkHost: "octo.ghe.com" },
+      writeTarget: () => true,
+    });
+    expect(refused?.data).toEqual({
+      operation: "github.rerun-failed-jobs",
+      outcome: "refused",
+      reason: "repository-outside-scope",
+      podHost: "github.com",
+      linkHost: "octo.ghe.com",
+    });
+  });
+
+  it("still refuses an unnamed target as invalid arguments and lets a named one through", () => {
+    expect(everydayWriteGuardRefusal(input, { writeTarget: () => false })?.data).toMatchObject({
+      reason: "invalid-arguments",
+    });
+    expect(everydayWriteGuardRefusal(input, { writeTarget: () => true })).toBeUndefined();
   });
 });

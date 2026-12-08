@@ -504,6 +504,7 @@ function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPrev
 const GIT_WRITE_FACTS = [
   "branch",
   "remote",
+  "upstream",
   "destination",
   "startPoint",
   "revision",

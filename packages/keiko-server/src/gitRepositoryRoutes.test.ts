@@ -681,6 +681,15 @@ describe("classifyCloneOutcome", () => {
     expect(Object.hasOwn(GIT_CLIENT_CLONE_REFUSAL_BY_CODE, code ?? "")).toBe(true);
   });
 
+  it("names the class of every code the clone route answers beyond git's own failures", () => {
+    for (const code of [
+      "GIT_CLONE_PRIVATE_NEEDS_POD",
+      "GIT_CLONE_CONNECTION_UNAVAILABLE",
+      "GIT_CLONE_REGISTRATION_FAILED",
+    ])
+      expect(GIT_CLIENT_CLONE_REFUSAL_BY_CODE[code], code).not.toBeUndefined();
+  });
+
   it("returns no failure for a clean clone", () => {
     expect(classifyCloneOutcome(cloneResult({ exitCode: 0 }))).toBeNull();
   });

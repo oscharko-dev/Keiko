@@ -37,8 +37,6 @@ export function createGitHubReviewDrafts(
   readonly latest: () => GitHubReviewDraft | undefined;
   /** Stores the draft and explicitly replaces the person's earlier open draft of this pull request. */
   readonly stage: (review: Omit<GitHubReviewDraft, "id">) => StagedGitHubReview | undefined;
-  /** Removes one open draft of this connection, so its digest can no longer be confirmed. */
-  readonly discard: (id: string) => boolean;
   readonly read: (id: string, digest: string) => GitHubReviewDraft | undefined;
   readonly complete: (id: string) => void;
 } {
@@ -49,16 +47,18 @@ export function createGitHubReviewDrafts(
     },
     stage: (review): StagedGitHubReview | undefined => {
       const earlier = supersededBy(drafts.open(owner), review, fingerprint);
-      const staged = drafts.append(owner, undefined, fingerprint, [{ review, ref: "review" }]);
-      const stored = staged.ok ? extract(staged.draft) : undefined;
-      if (stored === undefined) return undefined;
+      // The replaced drafts go first: the store holds a bounded number per person and drops the
+      // oldest when a new one would exceed it, which must never be an unrelated draft.
       let replaced: (typeof earlier)[number] | undefined;
       for (const draft of earlier) if (drafts.discard(draft.id, owner)) replaced = draft;
+      const staged = drafts.append(owner, undefined, fingerprint, [{ review, ref: "review" }]);
+      const stored = staged.ok ? extract(staged.draft) : undefined;
+      if (stored === undefined) {
+        // Nothing replaced it: the person's earlier draft of this pull request stays theirs.
+        for (const draft of earlier) drafts.append(owner, undefined, fingerprint, draft.items);
+        return undefined;
+      }
       return replaced === undefined ? stored : { ...stored, replacedDraftId: replaced.id };
-    },
-    discard: (id): boolean => {
-      const draft = drafts.peek(id, owner);
-      return draft?.fingerprint === fingerprint ? drafts.discard(id, owner) : false;
     },
     read: (id, digest): GitHubReviewDraft | undefined => {
       const current = drafts.get(id, owner);

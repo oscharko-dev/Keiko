@@ -458,12 +458,14 @@ export type GitOperationInProgressKind = "merge" | "rebase" | "cherry-pick" | "r
 
 // Git's own marker for each: a head file of the sequencer, or the rebase state folder of either
 // backend (`rebase-merge` for the merge backend and interactive rebases, `rebase-apply` for `am`).
+// The rebase folders come first: a rebase that stops on a merge or pick step (`rebase.rebaseMerges`)
+// leaves `MERGE_HEAD` or `CHERRY_PICK_HEAD` beside its folder, and the rebase is what to abort.
 const OPERATION_MARKERS: readonly (readonly [GitOperationInProgressKind, string])[] = [
+  ["rebase", "rebase-merge"],
+  ["rebase", "rebase-apply"],
   ["merge", "MERGE_HEAD"],
   ["cherry-pick", "CHERRY_PICK_HEAD"],
   ["revert", "REVERT_HEAD"],
-  ["rebase", "rebase-merge"],
-  ["rebase", "rebase-apply"],
 ];
 
 /**

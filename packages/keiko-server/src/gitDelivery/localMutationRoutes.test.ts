@@ -785,22 +785,34 @@ describe("local mutation routes — real specs through the route group (direct h
     expect(adapter.calls()).toEqual(["createBranch"]);
   });
 
-  it("keeps a run's branch envelope closed to a revision start it did not accept", async () => {
-    const adapter = recordingAdapter();
-    const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
-      ctxFor(CREATE, {
-        schemaVersion: "1",
-        projectId,
-        branchName: "feature/x",
-        baseBranchName: "HEAD",
-        startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
-        startPointKind: "revision",
-      }),
-      deps(),
+  // What closes a run's envelope is the base branch it named, not the kind of the start: a request
+  // whose base the envelope does not name is refused with or without `startPointKind`, and the same
+  // revision start against the envelope's own base is accepted.
+  it("refuses a run's branch from a base its envelope does not name, whatever the kind of the start", async () => {
+    const request = {
+      schemaVersion: "1",
+      projectId,
+      branchName: "feature/new",
+      startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
+    } as const;
+    const authority = { ...LOCAL_BRANCH_AUTHORITY, headRef: "feature/new" };
+    for (const kind of [{}, { startPointKind: "revision" }] as const) {
+      const adapter = recordingAdapter();
+      const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+        ctxFor(CREATE, { ...request, baseBranchName: "HEAD", ...kind }),
+        deps({}, authority),
+      );
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ error: { code: "GIT_DELIVERY_AUTHORITY_DENIED" } });
+      expect(adapter.calls()).toEqual([]);
+    }
+    const matching = recordingAdapter();
+    const started = await handlerFor(CREATE, seams({ adapterFactory: () => matching.adapter }))(
+      ctxFor(CREATE, { ...request, baseBranchName: "main", startPointKind: "revision" }),
+      deps({}, authority),
     );
-    expect(res.status).toBe(403);
-    expect(res.body).toMatchObject({ error: { code: "GIT_DELIVERY_AUTHORITY_DENIED" } });
-    expect(adapter.calls()).toEqual([]);
+    expect((started.body as { status: string }).status).toBe("succeeded");
+    expect(matching.calls()).toEqual(["createBranch"]);
   });
 
   it("refuses a start kind other than a revision before Git runs", async () => {

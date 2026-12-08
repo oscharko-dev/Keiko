@@ -203,6 +203,7 @@ function recordStartupFailure(
   );
   if (state === undefined) return;
   recordStandalone(state.log, connector, startup, "startup", "failed", {
+    mode,
     startupReason,
     causeChain: connectorCauseChain(error),
   });
@@ -228,7 +229,7 @@ export async function runConnector<Config extends Configuration>(
 }
 
 function finishCheck(connector: "jira" | "github", state: ConnectorState, startup: string): void {
-  recordStandalone(state.log, connector, startup, "startup", "ready");
+  recordStandalone(state.log, connector, startup, "startup", "ready", { mode: "check" });
   state.close();
   stdout(`Keiko ${connector} connector check passed. The connection is ready.\n`);
 }
@@ -248,7 +249,10 @@ async function startConnector<Config extends Configuration>(
   try {
     const config = loadConfiguration(invocation.args, parse);
     phase = "state";
-    state = openConnectorState(config.stateDirectory, connector);
+    state =
+      invocation.kind === "check"
+        ? openConnectorState(config.stateDirectory, connector, "check")
+        : openConnectorState(config.stateDirectory, connector);
     const { log } = state;
     phase = "credential";
     const credential = connectorCredential(config.credential, log);
@@ -268,14 +272,10 @@ async function startConnector<Config extends Configuration>(
     phase = "stdio";
     const server = startStdio(connector, config, ports, app);
     const { unconfirmedWrites } = config;
-    recordStandalone(
-      log,
-      connector,
-      startup,
-      "startup",
-      "ready",
-      unconfirmedWrites === undefined ? undefined : { unconfirmedWrites },
-    );
+    recordStandalone(log, connector, startup, "startup", "ready", {
+      mode: "serve",
+      ...(unconfirmedWrites === undefined ? {} : { unconfirmedWrites }),
+    });
     closeWhenDone(server, state, connector);
   } catch (error) {
     recordStartupFailure(connector, invocation.kind, { error, phase, state, startup });

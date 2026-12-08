@@ -1535,7 +1535,7 @@ describe("a linked pull request that belongs to another GitHub", () => {
       request,
       activity: f.activity,
       maxTextBytes: () => 2048,
-      foreignTarget: () => ({ podHost: "github.com" }),
+      foreignTarget: () => ({ podHost: "github.com", linkHost: "octo.ghe.com" }),
     });
     for (const tool of read.tools()) {
       f.binding.mockClear();
@@ -1545,6 +1545,7 @@ describe("a linked pull request that belongs to another GitHub", () => {
         outcome: "refused",
         reason: "repository-outside-scope",
         podHost: "github.com",
+        linkHost: "octo.ghe.com",
       });
       expect(f.binding, tool.name).not.toHaveBeenCalled();
     }

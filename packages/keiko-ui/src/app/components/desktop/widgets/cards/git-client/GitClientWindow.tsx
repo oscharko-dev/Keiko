@@ -2269,11 +2269,13 @@ export function GitClientWindow({
 
   const switchBranch = useCallback(
     (branchName: string, trigger: HTMLButtonElement): void => {
-      if (selectedPath === null) return;
+      // Git cannot switch during an unfinished merge, rebase, cherry-pick or revert; the control is
+      // disabled, and a late call still never starts one.
+      if (selectedPath === null || activeStatus?.operationInProgress !== undefined) return;
       worktreeConfirmationReturnFocusRef.current = trigger;
       setWorktreeConfirmation({ kind: "branch-switch", branchName });
     },
-    [selectedPath],
+    [selectedPath, activeStatus?.operationInProgress],
   );
 
   const runConfirmedBranchSwitch = useCallback(

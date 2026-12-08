@@ -128,11 +128,9 @@ const LOG = defineActivityLogOperation({
         "no-remote",
         "already-initialized",
         "changed-since-review",
+        "checkout-timed-out",
         "succeeded",
-        "up-to-date",
         "no-upstream",
-        "dirty-worktree",
-        "not-fast-forward",
         "authority-denied",
         "auth-failed",
         "github-connection-required",
@@ -164,6 +162,14 @@ const LOG = defineActivityLogOperation({
         "execution-failed",
         "other",
       ],
+    },
+    // How a pull settled, where only the sync owner names it (`GitSyncOutcome`); every other sync
+    // outcome is a reason above because another owner settles with it too.
+    syncOutcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["up-to-date", "dirty-worktree", "not-fast-forward", "upstream-branch-missing"],
     },
     // The Git Delivery kernel's closed reason: policy block, preflight finding, execution error or
     // lifecycle category.
@@ -268,6 +274,7 @@ const REASON_ERROR_KIND: Partial<Readonly<Record<Reason, ActivityLogErrorKind>>>
   "git-missing": "unavailable",
   timeout: "timeout",
   "timed-out": "timeout",
+  "checkout-timed-out": "timeout",
   "changed-since-review": "target-mutated",
   "branch-exists": "target-exists",
   "start-point-not-found": "invalid-request",
@@ -285,20 +292,29 @@ const REASON_ERROR_KIND: Partial<Readonly<Record<Reason, ActivityLogErrorKind>>>
 };
 
 type KernelReason = (typeof LOG.fields.kernelReason.values)[number];
+type SyncOutcome = (typeof LOG.fields.syncOutcome.values)[number];
 const REASONS: ReadonlySet<string> = new Set(LOG.fields.reason.values);
+const SYNC_OUTCOMES: ReadonlySet<string> = new Set(LOG.fields.syncOutcome.values);
 const KERNEL_REASONS: ReadonlySet<string> = new Set(LOG.fields.kernelReason.values);
 
 interface ClosedReason {
   readonly reason?: Reason;
+  readonly syncOutcome?: SyncOutcome;
   readonly kernelReason?: KernelReason;
 }
 
 function closedReason(value: string | undefined): ClosedReason {
   if (value === undefined) return {};
   if (REASONS.has(value)) return { reason: value as Reason };
+  if (SYNC_OUTCOMES.has(value)) return { syncOutcome: value as SyncOutcome };
   if (KERNEL_REASONS.has(value)) return { kernelReason: value as KernelReason };
   return { reason: "other" };
 }
+
+// The sync outcomes that name their own error class.
+const SYNC_OUTCOME_ERROR_KIND: Partial<Readonly<Record<SyncOutcome, ActivityLogErrorKind>>> = {
+  "upstream-branch-missing": "unavailable",
+};
 
 // The Git Delivery kernel's reasons that name their own error class, read the same way.
 const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLogErrorKind>>> = {
@@ -310,8 +326,13 @@ const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLo
   "branch-already-exists": "target-exists",
 };
 
-function ownErrorKind({ reason, kernelReason }: ClosedReason): ActivityLogErrorKind | undefined {
+function ownErrorKind({
+  reason,
+  syncOutcome,
+  kernelReason,
+}: ClosedReason): ActivityLogErrorKind | undefined {
   if (reason !== undefined) return REASON_ERROR_KIND[reason];
+  if (syncOutcome !== undefined) return SYNC_OUTCOME_ERROR_KIND[syncOutcome];
   return kernelReason === undefined ? undefined : KERNEL_REASON_ERROR_KIND[kernelReason];
 }
 
@@ -358,7 +379,7 @@ function result(
 ): ManagedMcpToolResult {
   const pathCount = detail.pathCount ?? 0;
   const closed = closedReason(detail.reason);
-  const reason = closed.reason ?? closed.kernelReason;
+  const reason = closed.reason ?? closed.syncOutcome ?? closed.kernelReason;
   const durationMs = Math.round(performance.now() - startedAt);
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
@@ -447,9 +468,9 @@ function finished(
   outcome: ChatGitWriteResult,
   preview: { readonly pathCount: number; readonly paths: readonly string[] },
 ): ManagedMcpToolResult {
-  const { pathCount, paths } = preview;
+  const { paths } = preview;
   return result(attempt, outcome.outcome, {
-    pathCount,
+    pathCount: outcome.pathCount ?? preview.pathCount,
     reason: outcome.reason,
     paths,
     ...(outcome.paths === undefined ? {} : { reportedPaths: outcome.paths }),

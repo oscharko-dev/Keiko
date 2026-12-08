@@ -183,6 +183,7 @@ function ThreadExcerpt({
     <>
       <pre
         className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
+        role="region"
         aria-label={t("codingWorkbench.approval.native.githubThread.excerpt")}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded third-party text must be keyboard-scrollable
         tabIndex={0}

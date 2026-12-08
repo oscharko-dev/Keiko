@@ -24576,6 +24576,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
+            },
+            {
+              "name": "syncOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -36583,7 +36589,7 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["git.delivery.mutation.completed"],
+        "end": ["git.delivery.mutation.completed", "git.delivery.pr-checkout.switched"],
         "failure": [],
         "loss": []
       },
@@ -36591,10 +36597,14 @@
         {
           "op": "git.delivery.mutation.completed",
           "mode": "correlation"
+        },
+        {
+          "op": "git.delivery.pr-checkout.switched",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["git.delivery.mutation.completed"],
+      "resourceSignals": ["git.delivery.mutation.completed", "git.delivery.pr-checkout.switched"],
       "replayReferences": [],
       "operations": [
         {
@@ -36751,6 +36761,54 @@
             "causeChain": false
           },
           "proofIds": ["git.delivery.mutation.completed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "git.delivery.pr-checkout.switched",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "exitCode",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.delivery.pr-checkout.switched.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -41228,6 +41286,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41267,6 +41331,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41312,6 +41382,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41351,6 +41427,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41396,6 +41478,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41435,6 +41523,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41480,6 +41574,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41519,6 +41619,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41564,6 +41670,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41603,6 +41715,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41648,6 +41766,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41687,6 +41811,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41732,6 +41862,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41771,6 +41907,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41816,6 +41958,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41855,6 +42003,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41900,6 +42054,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -41939,6 +42099,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -41984,6 +42150,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -42023,6 +42195,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -42068,6 +42246,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -42107,6 +42291,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -42152,6 +42342,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -42191,6 +42387,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -42368,6 +42570,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -42413,6 +42621,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -42464,6 +42678,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -42512,6 +42732,12 @@
               "required": false
             },
             {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
@@ -42551,6 +42777,12 @@
               "name": "hiddenContentCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "otherGitHub",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -43218,6 +43450,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "status",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "storage",
@@ -54355,6 +54593,12 @@
             },
             {
               "name": "journalOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "mode",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false

@@ -162,14 +162,20 @@ describe("a pull request link that belongs to another GitHub than the Pod's", ()
     ],
     ["a files tab", "https://octo.ghe.com/upstream-organization/primary/pull/7/files"],
   ])("is recognised for %s and names only the Pod's host", (_label, link) => {
-    expect(foreignPullLink(`Please review ${link} today`, pod)).toEqual({ podHost: "github.com" });
+    expect(foreignPullLink(`Please review ${link} today`, pod)).toEqual({
+      podHost: "github.com",
+      linkHost: new URL(link).host,
+    });
     // It is never resolved as a pull request of the Pod's own repositories.
     expect(explicitPull(`Please review ${link} today`, pod)).toBeUndefined();
   });
 
   it("finds a foreign link behind trailing punctuation", () => {
     const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7).";
-    expect(foreignPullLink(`Compare ${foreign}`, pod)).toEqual({ podHost: "github.com" });
+    expect(foreignPullLink(`Compare ${foreign}`, pod)).toEqual({
+      podHost: "github.com",
+      linkHost: "octo.ghe.com",
+    });
   });
 
   it("does not block a turn that also links a pull request of the Pod's own GitHub", () => {
@@ -179,11 +185,14 @@ describe("a pull request link that belongs to another GitHub than the Pod's", ()
     expect(foreignPullLink(`${foreign} and ${own}`, pod)).toBeUndefined();
   });
 
-  it("counts www.github.com as the Pod's own GitHub, not as another one", () => {
-    const www = "https://www.github.com/upstream-organization/primary/pull/7";
-    expect(foreignPullLink(`Review ${www}`, pod)).toBeUndefined();
-    expect(explicitPull(`Review ${www}`, pod)).toBeDefined();
-  });
+  it.each(["https://www.github.com", "https://redirect.github.com"])(
+    "counts %s as the Pod's own GitHub, not as another one",
+    (origin) => {
+      const own = `${origin}/upstream-organization/primary/pull/7`;
+      expect(foreignPullLink(`Review ${own}`, pod)).toBeUndefined();
+      expect(explicitPull(`Review ${own}`, pod)).toBeDefined();
+    },
+  );
 
   it.each([
     "Review https://github.com/upstream-organization/primary/pull/7 now",
@@ -202,6 +211,6 @@ describe("a pull request link that belongs to another GitHub than the Pod's", ()
     ).join(" ");
     expect(
       foreignPullLink(`${filler} https://octo.ghe.com/upstream-organization/primary/pull/7`, pod),
-    ).toEqual({ podHost: "github.com" });
+    ).toEqual({ podHost: "github.com", linkHost: "octo.ghe.com" });
   });
 });

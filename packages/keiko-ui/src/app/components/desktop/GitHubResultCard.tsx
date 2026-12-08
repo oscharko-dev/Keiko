@@ -211,6 +211,7 @@ function AuditReviewers({ audit }: { readonly audit: GitHubAuditSummary }): Reac
                 pulls: reviewer.pulls,
                 approved: reviewer.approved,
                 changes: reviewer.changesRequested,
+                dismissed: reviewer.dismissed,
                 comments: reviewer.commentedOnly,
               })}
             </li>
@@ -437,18 +438,35 @@ function AuthoredBody({ body }: { readonly body: string }): ReactNode {
 /** The lines of a log excerpt shown before it is opened: the end, where a failed step says why. */
 const LOG_PREVIEW_LINES = 8;
 
+/** A log's failure is at its end: a scrollable block starts there, not at the top. */
+function showEnd(block: HTMLElement | null): void {
+  if (block !== null) block.scrollTop = block.scrollHeight;
+}
+
 // A log excerpt shows its last lines, where the failure is reported, in the code font; the whole
-// excerpt opens below. It is untrusted text and never a link.
+// excerpt opens below, scrolled to its end. It is untrusted text and never a link.
 function LogExcerpt({ text }: { readonly text: string }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const lines = text.split("\n");
-  if (lines.length <= LOG_PREVIEW_LINES) return <pre className={githubStyles.cmpLog}>{text}</pre>;
+  if (lines.length <= LOG_PREVIEW_LINES)
+    return (
+      <pre ref={showEnd} className={githubStyles.cmpLog}>
+        {text}
+      </pre>
+    );
   return (
     <>
       <pre
+        ref={showEnd}
         className={githubStyles.cmpLog}
       >{`…\n${lines.slice(-LOG_PREVIEW_LINES).join("\n")}`}</pre>
-      <details className={styles.cmpResultMore}>
+      <details
+        className={styles.cmpResultMore}
+        // A closed disclosure has no layout, so its block is scrolled when it opens.
+        onToggle={(event) => {
+          if (event.currentTarget.open) showEnd(event.currentTarget.querySelector("pre"));
+        }}
+      >
         <summary>{t("githubResults.showWholeLogExcerpt")}</summary>
         <pre className={githubStyles.cmpLog}>{text}</pre>
       </details>
@@ -563,7 +581,9 @@ function ResultItem({
 function trimmedNotice(view: GitHubResultView): WidgetMessageKey {
   if (view.incompleteReason === "search-incomplete") return "githubResults.searchIncomplete";
   if (view.incompleteReason === "compare-file-cap") return "githubResults.compareFileCap";
-  return view.more ? "githubResults.morePages" : "githubResults.trimmed";
+  if (!view.more) return "githubResults.trimmed";
+  // Without a button, the person is told how to get on instead of that there is more.
+  return view.continuation === undefined ? "githubResults.morePagesAsk" : "githubResults.morePages";
 }
 
 /** A trimmed empty page already carries its notice; only a complete one has no results. */
@@ -592,7 +612,16 @@ function RateLimitTime({ view }: { readonly view: GitHubResultView }): ReactNode
 function RefusalHint({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
   if (view.otherGitHubHost !== undefined)
-    return <p>{t("githubResults.otherGitHub", { host: view.otherGitHubHost })}</p>;
+    return (
+      <p>
+        {view.otherGitHubLinkHost === undefined
+          ? t("githubResults.otherGitHub", { host: view.otherGitHubHost })
+          : t("githubResults.otherGitHubNamed", {
+              host: view.otherGitHubHost,
+              linkHost: view.otherGitHubLinkHost,
+            })}
+      </p>
+    );
   if (view.refusalHint === undefined || view.searchRetrySeconds !== undefined) return null;
   return <p>{t(view.refusalHint)}</p>;
 }

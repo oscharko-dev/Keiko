@@ -48,8 +48,8 @@ function summaryMatches(summary, facts) {
 function explains(result, facts) {
   const items = result.items ?? [];
   const summary = items.find((x) => x.type === "summary");
-  const entry = items.find((x) => x.type === "check-summary" && x.id === String(facts.fixture.id));
-  const passing = items.some((x) => x.id === String(facts.passing.id));
+  const entry = items.find((x) => x.type === "check-summary" && x.checkRunId === facts.fixture.id);
+  const passing = items.some((x) => x.checkRunId === facts.passing.id);
   return (
     summaryMatches(summary, facts) &&
     result.revision === facts.head &&
@@ -97,7 +97,7 @@ async function failedJob(ctx, head) {
 }
 
 /** The failed job the log walk explains: an existing one, or one the check workflow leaves. */
-async function ensureFailedJob(ctx, pull) {
+export async function ensureFailedJob(ctx, pull) {
   const existing = await failedJob(ctx, pull.head.sha);
   if (existing !== undefined) return existing;
   const dispatched = await ctx.api(
@@ -146,7 +146,7 @@ function storageLogReads(state, session) {
 /** The failed job's own log excerpt: untrusted, named by its job and run, ending at its error. */
 export function jobLogExcerptShown(result, job) {
   const log = (result.items ?? []).find(
-    (x) => x.type === "log" && x.id === String(job.run_id) && x.title === job.name,
+    (x) => x.type === "log" && x.runId === job.run_id && x.title === job.name,
   );
   return (
     log?.untrusted === true &&

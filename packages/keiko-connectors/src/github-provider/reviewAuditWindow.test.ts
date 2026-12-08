@@ -156,6 +156,47 @@ describe("the decision on the merged commit", () => {
     ).toBe("changes-requested");
   });
 
+  it("keeps a reviewer's request for changes on an earlier commit standing", () => {
+    // Alice asks for changes on A, the author pushes B, Bob approves B: on GitHub Alice's request
+    // keeps blocking until she decides again or it is dismissed, so this is not an approval.
+    const standing = [review("alice", "CHANGES_REQUESTED", OLD), review("bob", "APPROVED")];
+    expect(decide(pull(standing), HEAD)).toBe("changes-requested");
+    // Her later approval of the merged commit, or a dismissal of her request, lifts it.
+    const resolved = [review("alice", "CHANGES_REQUESTED", OLD), review("alice", "APPROVED")];
+    expect(decide(pull([...resolved, review("bob", "APPROVED")]), HEAD)).toBe("approved");
+    const dismissed = [
+      review("alice", "CHANGES_REQUESTED", OLD),
+      review("alice", "DISMISSED", OLD),
+    ];
+    expect(decide(pull([...dismissed, review("bob", "APPROVED")]), HEAD)).toBe("approved");
+    // A comment does not lift it, and an approval of an earlier commit is still no approval.
+    const commented = [review("alice", "CHANGES_REQUESTED", OLD), review("alice", "COMMENTED")];
+    expect(decide(pull(commented), HEAD)).toBe("changes-requested");
+    expect(decide(pull([review("alice", "APPROVED", OLD)]), HEAD)).toBe("no-approval");
+  });
+
+  it("does not guess when an earlier decision of a reviewer who asked for changes has no time", () => {
+    const lost = [
+      review("alice", "CHANGES_REQUESTED", OLD),
+      review("alice", "APPROVED", OLD, null),
+    ];
+    expect(decide(pull([...lost, review("bob", "APPROVED")]), HEAD)).toBe("unverified");
+    const anonymous = [
+      review("alice", "CHANGES_REQUESTED", OLD),
+      review(undefined, "APPROVED", OLD),
+    ];
+    expect(decide(pull(anonymous), HEAD)).toBe("unverified");
+  });
+
+  it("counts a dismissal as its own decision in the reviewer rows and in the merge decision", () => {
+    // One reviewer, APPROVED then DISMISSED: the pull request has no approval and the reviewer's
+    // row says dismissed, never approved.
+    expect(decide(pull([review("ada", "APPROVED"), review("ada", "DISMISSED")]), HEAD)).toBe(
+      "no-approval",
+    );
+    expect(decide(pull([review("ada", "DISMISSED")]), HEAD)).toBe("no-approval");
+  });
+
   it("counts only reviews submitted at or before the merge", () => {
     const after = MERGED_MS + 1;
     expect(decide(pull([review("ada", "APPROVED", HEAD, after)]), HEAD)).toBe("no-approval");
@@ -215,14 +256,113 @@ describe("windowed review audit", () => {
     readonly head?: string;
   }
 
-  function listRow(row: Row, bodyChars = 0): Record<string, unknown> {
+  /** A user as GitHub sends it: the login is one of about twenty fields. */
+  function userBlock(login: string): Record<string, unknown> {
     return {
+      login,
+      id: 1000 + login.length,
+      node_id: `U_kgDO${login}`,
+      avatar_url: `https://avatars.githubusercontent.com/u/${login}?v=4`,
+      gravatar_id: "",
+      url: `https://api.github.com/users/${login}`,
+      html_url: `https://github.com/${login}`,
+      followers_url: `https://api.github.com/users/${login}/followers`,
+      following_url: `https://api.github.com/users/${login}/following{/other_user}`,
+      gists_url: `https://api.github.com/users/${login}/gists{/gist_id}`,
+      starred_url: `https://api.github.com/users/${login}/starred{/owner}{/repo}`,
+      subscriptions_url: `https://api.github.com/users/${login}/subscriptions`,
+      organizations_url: `https://api.github.com/users/${login}/orgs`,
+      repos_url: `https://api.github.com/users/${login}/repos`,
+      events_url: `https://api.github.com/users/${login}/events{/privacy}`,
+      received_events_url: `https://api.github.com/users/${login}/received_events`,
+      type: "User",
+      user_view_type: "public",
+      site_admin: false,
+    };
+  }
+
+  /** A repository as GitHub sends it inside a pull request row: about 90 fields, 12 KB. */
+  function repositoryBlock(name: string): Record<string, unknown> {
+    const endpoints = Object.fromEntries(
+      Array.from({ length: 60 }, (_, index) => [
+        `endpoint_${String(index)}_url`,
+        `https://api.github.com/repos/team/${name}/endpoint-${String(index)}{/sha}`,
+      ]),
+    );
+    return {
+      id: 8,
+      node_id: "R_kgDOExample",
+      name,
+      full_name: `team/${name}`,
+      private: true,
+      owner: userBlock("team"),
+      html_url: `https://github.com/team/${name}`,
+      description: "The product repository of the team, with a description as real ones have.",
+      fork: false,
+      ...endpoints,
+      created_at: "2024-01-02T03:04:05Z",
+      updated_at: "2026-11-20T10:11:12Z",
+      pushed_at: "2026-11-20T10:11:12Z",
+      homepage: null,
+      size: 123456,
+      stargazers_count: 12,
+      language: "TypeScript",
+      has_issues: true,
+      default_branch: "dev",
+      topics: ["agents", "governance"],
+      visibility: "private",
+      forks: 3,
+      open_issues: 41,
+      license: null,
+      allow_forking: true,
+    };
+  }
+
+  /** A row of GitHub's pull request list: about 25 KB before the body, where a real one is 20 to 40. */
+  function listRow(row: Row, bodyChars = 0, filler = "x"): Record<string, unknown> {
+    const author = row.author ?? "ada";
+    return {
+      url: `https://api.github.com/repos/team/product/pulls/${String(row.number)}`,
+      id: 9_000_000 + row.number,
+      node_id: `PR_kwDO${String(row.number)}`,
+      html_url: `https://github.com/team/product/pull/${String(row.number)}`,
       number: row.number,
-      body: "x".repeat(bodyChars),
-      user: { login: row.author ?? "ada" },
-      merged_at: row.merged ?? null,
+      state: row.merged === undefined ? "open" : "closed",
+      locked: false,
+      title: `A change of the product, number ${String(row.number)}`,
+      user: userBlock(author),
+      body: filler.repeat(bodyChars),
+      labels: [
+        { id: 1, name: "bug", color: "d73a4a", default: true, description: "Something is broken" },
+        { id: 2, name: "area/ui", color: "0e8a16", default: false, description: "The UI" },
+      ],
+      milestone: null,
+      created_at: "2026-11-01T08:00:00Z",
       updated_at: row.updated,
-      head: { sha: row.head ?? HEAD },
+      closed_at: row.merged ?? null,
+      merged_at: row.merged ?? null,
+      merge_commit_sha: "f".repeat(40),
+      assignees: [userBlock("carol")],
+      requested_reviewers: [userBlock("bob")],
+      requested_teams: [],
+      head: {
+        label: `team:feature-${String(row.number)}`,
+        ref: `feature-${String(row.number)}`,
+        sha: row.head ?? HEAD,
+        user: userBlock("team"),
+        repo: repositoryBlock("product"),
+      },
+      base: {
+        label: "team:dev",
+        ref: "dev",
+        sha: "9".repeat(40),
+        user: userBlock("team"),
+        repo: repositoryBlock("product"),
+      },
+      _links: { self: { href: "x" }, html: { href: "y" }, issue: { href: "z" } },
+      author_association: "MEMBER",
+      auto_merge: null,
+      draft: false,
     };
   }
 
@@ -235,6 +375,8 @@ describe("windowed review audit", () => {
     readonly failList?: boolean;
     /** Characters of body each listed pull request carries, as real rows do. */
     readonly listBodyChars?: number;
+    /** The character the list bodies are filled with: a three-byte one makes the worst case. */
+    readonly listBodyFiller?: string;
     /** The transport's response cap: a larger body arrives truncated, as on the real wire. */
     readonly transportCap?: number;
   }
@@ -261,7 +403,7 @@ describe("windowed review audit", () => {
       .sort((left, right) => Date.parse(right.updated) - Date.parse(left.updated));
     const slice = listed.slice((page - 1) * size, page * size);
     return reply(
-      slice.map((row) => listRow(row, options.listBodyChars)),
+      slice.map((row) => listRow(row, options.listBodyChars, options.listBodyFiller)),
       200,
       page * size < listed.length,
     );
@@ -279,7 +421,12 @@ describe("windowed review audit", () => {
     return options.reviews?.(number, page, size) ?? reply(DEFAULT_REVIEW);
   }
 
-  function setup(options: Fixture & { readonly now?: () => number }): {
+  function setup(
+    options: Fixture & {
+      readonly now?: () => number;
+      readonly foreign?: { readonly podHost: string; readonly linkHost: string };
+    },
+  ): {
     readonly tool: ReturnType<typeof createGitHubReviewAuditTool<ManagedMcpInvocationContext>>;
     readonly observe: ReturnType<
       typeof vi.fn<(id: string, o: GitHubReviewAuditObservation) => void>
@@ -297,6 +444,7 @@ describe("windowed review audit", () => {
       }),
       reviewTemplates: () => ({}),
       observe,
+      foreignTarget: () => options.foreign,
       ...(options.now === undefined ? {} : { now: options.now }),
       request: (_binding, request) => {
         if (request.kind !== "rest") return Promise.resolve(reply([], 404));
@@ -305,7 +453,7 @@ describe("windowed review audit", () => {
         const over =
           options.transportCap !== undefined &&
           answered.kind === "response" &&
-          JSON.stringify(answered.body).length > options.transportCap;
+          Buffer.byteLength(JSON.stringify(answered.body), "utf8") > options.transportCap;
         return Promise.resolve(over ? { ...answered, truncated: true } : answered);
       },
     });
@@ -596,6 +744,8 @@ describe("windowed review audit", () => {
       cursor?: string,
       done: readonly Pass[] = [],
     ): Promise<readonly Pass[]> {
+      // A window is read in a handful of calls; a walk that never ends fails here, not by hanging.
+      if (done.length > 60) throw new Error("The window was not read out after 60 calls");
       const result = await tool.execute(
         cursor === undefined ? { ...args } : { ...args, cursor },
         context,
@@ -765,18 +915,21 @@ describe("windowed review audit", () => {
     });
 
     it("continues past the last row of a full page with a cursor it accepts", async () => {
+      // The 30 of ada end on the last row of a list page, whatever the page size is.
+      const before =
+        Math.ceil(100 / GITHUB_AUDIT_LIST_PAGE_SIZE) * GITHUB_AUDIT_LIST_PAGE_SIZE - 30;
       const rows = [
-        ...Array.from({ length: 70 }, (_, index) => oldRow(index + 1, { author: "zed" })),
-        ...Array.from({ length: 60 }, (_, index) => oldRow(index + 71)),
+        ...Array.from({ length: before }, (_, index) => oldRow(index + 1, { author: "zed" })),
+        ...Array.from({ length: 60 }, (_, index) => oldRow(index + before + 1)),
       ];
       const { tool } = setup({ rows, now: clock });
       const args = { ...NOVEMBER, author: "ada" };
       const first = await tool.execute(args, context);
       // The 30th pull request of ada is the last row of the first page.
       expect(first.data).toMatchObject({ window: { pulls: 30, complete: false } });
-      // 70 pull requests of zed, then 30 of ada: the last row of the tenth page of ten.
+      // Pull requests of zed, then 30 of ada: the last row of a full page, so the next page starts.
       expect(positionOf(first.data.nextCursor)).toBe(
-        `${String(100 / GITHUB_AUDIT_LIST_PAGE_SIZE + 1)}-0`,
+        `${String((before + 30) / GITHUB_AUDIT_LIST_PAGE_SIZE + 1)}-0`,
       );
       const passes = await drain(tool, args, nextCursorOf(first));
       expect(windowOf(passes)).toMatchObject({ pulls: 60, scanned: 60, complete: true });
@@ -811,6 +964,121 @@ describe("windowed review audit", () => {
     });
   });
 
+  describe("what the reviews of a merged pull request say", () => {
+    const PULL_ROWS = [{ number: 1, merged: MERGED_AT, updated: "2026-11-20T00:00:00Z" }];
+    const row = (
+      id: number,
+      login: string,
+      state: string,
+      commit: string = HEAD,
+    ): Record<string, unknown> => ({
+      id,
+      state,
+      body: "",
+      user: userBlock(login),
+      commit_id: commit,
+      submitted_at: BEFORE_MERGE,
+    });
+
+    it("does not call a merge over a standing request for changes approved", async () => {
+      const { tool } = setup({
+        rows: PULL_ROWS,
+        reviews: () =>
+          reply([row(1, "alice", "CHANGES_REQUESTED", OLD), row(2, "bob", "APPROVED")]),
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        window: { decisions: { approved: 0, changesRequested: 1, noApproval: 0 } },
+        pulls: [{ merged: true, decision: "changes-requested" }],
+      });
+    });
+
+    it("counts a dismissed review as dismissed, in the rows and in the decision", async () => {
+      const { tool } = setup({
+        rows: [...PULL_ROWS, { number: 2, merged: MERGED_AT, updated: "2026-11-19T00:00:00Z" }],
+        reviews: (number) =>
+          number === 1
+            ? reply([row(1, "bob", "DISMISSED")])
+            : reply([row(2, "bob", "APPROVED"), row(3, "bob", "DISMISSED")]),
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        window: {
+          decisions: { approved: 0, noApproval: 2 },
+          reviewers: [
+            {
+              login: "bob",
+              pulls: 2,
+              approved: 0,
+              changesRequested: 0,
+              dismissed: 2,
+              commentedOnly: 0,
+            },
+          ],
+        },
+      });
+    });
+
+    it("never counts the author as a reviewer when they reply in their own thread", async () => {
+      const { tool } = setup({
+        rows: PULL_ROWS,
+        reviews: () =>
+          reply([
+            row(1, "bob", "APPROVED"),
+            // GitHub records the author's reply in a review thread as a review of their own.
+            row(2, "ada", "COMMENTED"),
+          ]),
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        window: {
+          decisions: { approved: 1 },
+          reviewers: [{ login: "bob", pulls: 1, approved: 1, commentedOnly: 0 }],
+        },
+      });
+      const window = result.data.window as { readonly reviewers: readonly unknown[] };
+      expect(window.reviewers).toHaveLength(1);
+    });
+  });
+
+  describe("refusals that tell the model what to do", () => {
+    it("tells the model to start again when a continuation is no longer held", async () => {
+      const { tool, observe } = setup({
+        rows: [{ number: 1, merged: MERGED_AT, updated: "2026-11-20T00:00:00Z" }],
+      });
+      const expired = `aw-${"0".repeat(32)}-2-0`;
+      const result = await tool.execute({ ...NOVEMBER, cursor: expired }, context);
+      expect(result).toMatchObject({
+        isError: true,
+        data: { outcome: "refused", reason: "invalid-arguments" },
+      });
+      expect(result.data.message).toEqual(
+        expect.stringMatching(/start the audit again.*without a cursor/iu),
+      );
+      expect(observe).toHaveBeenCalledExactlyOnceWith(
+        "window-correlation",
+        expect.objectContaining({ outcome: "refused", reason: "invalid-arguments" }),
+      );
+    });
+
+    it("names both hosts when the link belongs to another GitHub, like the other reads", async () => {
+      const { tool, requested } = setup({
+        rows: [],
+        foreign: { podHost: "github.example.com", linkHost: "github.com" },
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result).toMatchObject({
+        isError: true,
+        data: {
+          reason: "repository-outside-scope",
+          podHost: "github.example.com",
+          linkHost: "github.com",
+        },
+      });
+      expect(requested).toHaveLength(0);
+    });
+  });
+
   describe("the pull request list and the review pages fit the transport", () => {
     const TRANSPORT_CAP = 1_000_000;
     /** The measured size of one real row: long bodies, two repositories, the labels. */
@@ -839,6 +1107,76 @@ describe("windowed review audit", () => {
         expect(size * ROW_CHARS).toBeLessThanOrEqual(TRANSPORT_CAP);
       }
       expect(GITHUB_AUDIT_LIST_PAGE_SIZE * ROW_CHARS).toBeLessThanOrEqual(TRANSPORT_CAP);
+    });
+
+    it("reads a window whose rows carry the largest body GitHub allows, in three-byte text", async () => {
+      // 65,536 characters of three-byte text is 196,608 bytes, and a real row adds its repositories.
+      const rows = Array.from({ length: 7 }, (_, index) => ({
+        number: index + 1,
+        merged: MERGED_AT,
+        updated: new Date(Date.UTC(2026, 10, 20) - index * 60_000).toISOString(),
+      }));
+      const { tool, requested } = setup({
+        rows,
+        listBodyChars: 65_536,
+        listBodyFiller: "\u20ac",
+        transportCap: TRANSPORT_CAP,
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        outcome: "succeeded",
+        window: { pulls: 7, complete: true },
+      });
+      // The page of ten is cut by the transport, so it is read again in parts of five and then
+      // single rows, and the result is the same pull requests in the same order.
+      const sizes = new Set(
+        requested
+          .filter((entry) => entry.includes("/pulls?"))
+          .map((entry) => Number(new URLSearchParams(entry.split("?")[1]).get("per_page"))),
+      );
+      expect([...sizes].sort((left, right) => right - left)).toEqual([10, 5, 1]);
+      const numbers = (result.data.pulls as readonly { readonly number: number }[]).map(
+        ({ number }) => number,
+      );
+      expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    });
+
+    it("reads review pages of the largest bodies GitHub allows, in three-byte text", async () => {
+      const total = 12;
+      const reviewRow = (id: number): Record<string, unknown> => ({
+        id,
+        state: "COMMENTED",
+        body: "\u20ac".repeat(65_536),
+        user: userBlock(`bot${String(id % 3)}`),
+        commit_id: HEAD,
+        submitted_at: BEFORE_MERGE,
+      });
+      const { tool, requested } = setup({
+        rows: [{ number: 1, merged: MERGED_AT, updated: "2026-11-20T00:00:00Z" }],
+        transportCap: TRANSPORT_CAP,
+        reviews: (_number, page, size) => {
+          const ids = Array.from({ length: total }, (_, index) => index + 1);
+          return reply(
+            ids.slice((page - 1) * size, page * size).map(reviewRow),
+            200,
+            page * size < total,
+          );
+        },
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        outcome: "succeeded",
+        window: { pulls: 1, decisions: { unverified: 0 }, reviewsIncomplete: 0 },
+      });
+      // Twelve reviews of the largest body cannot pass in a page of twenty; four of them can.
+      const sizes = new Set(
+        requested
+          .filter((entry) => entry.includes("/reviews?"))
+          .map((entry) => Number(new URLSearchParams(entry.split("?")[1]).get("per_page"))),
+      );
+      expect([...sizes].sort((left, right) => right - left)).toEqual([20, 4]);
+      const audited = (result.data.pulls as readonly { readonly reviewsConsidered: number }[])[0];
+      expect(audited?.reviewsConsidered).toBe(total);
     });
 
     it("reads a pull request with long review bodies under the transport cap", async () => {

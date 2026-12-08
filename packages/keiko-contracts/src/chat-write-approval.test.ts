@@ -354,6 +354,7 @@ describe("repository-bound Chat Git write approval", () => {
       branch: "topic/plan",
       remote: "origin",
       destination: "git.example.invalid/project.git",
+      upstream: "origin/topic/plan",
       strategy: "rebase",
     },
     {
@@ -560,6 +561,18 @@ describe("repository-bound Chat Git write approval", () => {
     [
       "a start point that is ORIG_HEAD",
       { operation: "git.branch-create", startPoint: "ORIG_HEAD" },
+    ],
+    [
+      "an upstream that is an option",
+      { operation: "git.pull", destination: "a.invalid/r", upstream: "-x" },
+    ],
+    [
+      "an upstream that is a full ref",
+      { operation: "git.pull", destination: "a.invalid/r", upstream: "refs/remotes/origin/main" },
+    ],
+    [
+      "an upstream on a fetch",
+      { operation: "git.fetch", destination: "a.invalid/r", upstream: "origin/main" },
     ],
     [
       "a strategy that is not offered",

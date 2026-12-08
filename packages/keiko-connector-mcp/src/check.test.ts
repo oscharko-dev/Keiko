@@ -67,3 +67,19 @@ it.each([
     }).toThrow(/template directory/u);
   });
 });
+
+it("refuses a template the connector would refuse, and accepts a directory of clean ones", () => {
+  inDirectory((path) => {
+    writeFileSync(join(path, "clean.md"), "A clean template.");
+    const protect = (text: string): void => {
+      if (text.includes("synthetic-credential")) throw new Error("credential-shaped text");
+    };
+    expect(() => {
+      checkLocalFiles({ templateDirectory: path }, protect);
+    }).not.toThrow();
+    writeFileSync(join(path, "leaky.md"), "synthetic-credential");
+    expect(() => {
+      checkLocalFiles({ templateDirectory: path }, protect);
+    }).toThrow(/templates the connector would refuse/u);
+  });
+});

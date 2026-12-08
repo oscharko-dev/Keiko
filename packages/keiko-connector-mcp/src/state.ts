@@ -173,12 +173,55 @@ function connectorState(directory: string, db: DatabaseSync, writer: DatabaseSyn
   };
 }
 
-export function openConnectorState(directory: string, connector: Connector): ConnectorState {
+/**
+ * A check beside a running server: the same schema in memory and no Activity Log, so it neither
+ * takes the exclusive state lock nor writes a byte the running server owns.
+ */
+function openEphemeralState(directory: string, connector: Connector): ConnectorState {
+  assertSqliteStatePath(connectorDatabasePath(directory, connector));
+  const db = new DatabaseSync(":memory:");
+  try {
+    initialize(db);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const log = nullServerLogSink();
+  return {
+    db,
+    log,
+    guardJiraWrite: () => undefined,
+    journal: (current): ChatToolMutationStore =>
+      createConnectorMutationStore(
+        db,
+        Date.now,
+        journalEvidence(log),
+        current,
+        durableJournalEvidence(directory),
+      ),
+    close: (): void => {
+      if (db.isOpen) db.close();
+    },
+  };
+}
+
+/**
+ * Opens the connector state. `serve` takes the exclusive writer lock, so a second server in the
+ * directory is refused. `check` takes it when it is free (the check then records its outcome like
+ * a start does) and otherwise runs on an in-memory copy, so a check never needs the server to stop.
+ */
+export function openConnectorState(
+  directory: string,
+  connector: Connector,
+  mode: "serve" | "check" = "serve",
+): ConnectorState {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   assertPrivateDirectory(directory, nullServerLogSink());
   const writer = sqliteGuard(directory, "state-writer.sqlite");
-  if (writer === undefined)
+  if (writer === undefined) {
+    if (mode === "check") return openEphemeralState(directory, connector);
     throw new InputError("The connector state directory is already in use.");
+  }
   try {
     return openLockedState(directory, connector, writer);
   } catch (error) {

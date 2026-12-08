@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "aff48043feff2eab7ba54a3b383051b84f044e569db2239e527c2a4380dfbea9"
+    "catalogDigest": "07be0de9dfdb3d255a2c59422885385a4516e79d64c9323c49ce39b09af506f8"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 802,
-    "proofCount": 828,
-    "resolvedProofCount": 828,
+    "operationCount": 803,
+    "proofCount": 829,
+    "resolvedProofCount": 829,
     "failureClassCount": 431,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -785,6 +785,7 @@
         "git.delivery.dispatch.no-spawn",
         "git.delivery.mutation.completed",
         "git.delivery.mutation.failed",
+        "git.delivery.pr-checkout.switched",
         "git.delivery.pr-mark-ready.approval.minted",
         "git.delivery.pr-mark-ready.approval.required",
         "git.delivery.pr-mark-ready.drift",
@@ -2758,6 +2759,9 @@
     ],
     "git.delivery.mutation.failed.emitted-line": [
       "packages/keiko-server/src/gitDelivery/execution.test.ts"
+    ],
+    "git.delivery.pr-checkout.switched.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/pullRequestSwitch.test.ts"
     ],
     "git.delivery.pr-mark-ready.approval.minted.emitted-line": [
       "packages/keiko-server/src/gitDelivery/approvalEvents.test.ts"

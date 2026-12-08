@@ -27,6 +27,7 @@ import {
 import { ApiError } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, type Locale } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { formatGitHubResetTime } from "../panels/githubFailureMessage";
 import { GitHubPodsPanel } from "./GitHubPodsPanel";
 
 vi.mock("@/lib/github-connectors-api", () => ({
@@ -1036,6 +1037,31 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await vi.waitFor(() => {
       expect(screen.queryByRole("button", { name: labels.resume })).not.toBeInTheDocument();
     });
+  });
+
+  it("names GitHub's reset time in the language Keiko is shown in, not the browser's", async () => {
+    const resetAt = 1_900_000_000;
+    const rotation = { moved: 1, total: 2, operation: OPERATION };
+    vi.mocked(resumeGitHubTokenRotation).mockResolvedValue({
+      status: "paused",
+      moved: 1,
+      total: 2,
+      refusal: { status: "failed", reason: "primary-rate-limit", resetAt },
+      unusedConnectionKept: false,
+    });
+    const user = userEvent.setup();
+    await showPods(locale, {
+      pods: [
+        { ...POD, rotation },
+        { ...OTHER, rotation },
+      ],
+    });
+    const [alpha] = await screen.findAllByTestId("github-pod");
+    const card = within(alpha as HTMLElement);
+    await user.click(card.getByRole("button", { name: labels.resume }));
+    expect(await card.findByRole("alert")).toHaveTextContent(
+      formatGitHubResetTime(resetAt, locale),
+    );
   });
 
   it("offers to end only a replacement that already moved Pods", async () => {

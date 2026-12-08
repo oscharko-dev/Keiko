@@ -4,6 +4,8 @@ import {
   GITHUB_ACCOUNTING_ROUTES,
   GITHUB_ACCOUNTING_VARIANTS,
 } from "./accountingLedger.generated.js";
+import { githubReadOperations, githubWriteOperations } from "./registry.js";
+import { buildVerbNameIndex, verbNameRoutes, type VerbNameIndex } from "./accountingVerbNames.js";
 import type { GitHubDeployment } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 /** How far Keiko is from running a route, weakest first. `executable` never reaches the model as a refusal. */
@@ -18,6 +20,19 @@ export interface GitHubUnsupportedOperation {
   /** The ledger's own reason text, written for people. */
   readonly why: string;
 }
+
+/**
+ * Routes with no operation of their own that `github.content` reads as an ordinary file, so a
+ * question about them is answered with the way to read them, never with a bare "not supported".
+ */
+const READ_AS_FILE: Readonly<Record<string, string>> = {
+  "GET /repos/{owner}/{repo}/readme":
+    "Keiko has no separate operation for this. Read the file README.md (or README.rst) with github.content.",
+  "GET /repos/{owner}/{repo}/readme/{dir}":
+    "Keiko has no separate operation for this. Read the README file of that folder with github.content.",
+  "GET /repos/{owner}/{repo}/license":
+    "Keiko has no separate operation for this. Read the file LICENSE (or LICENSE.md) with github.content.",
+};
 
 const MAX_NAME_LENGTH = 200;
 const REPOSITORY_PREFIX = "repos/{owner}/{repo}/";
@@ -55,6 +70,7 @@ function buildIndex(): Index {
 }
 
 let index: Index | undefined;
+let verbIndex: VerbNameIndex | undefined;
 
 const METHOD_HEAD = /^(GET|POST|PUT|PATCH|DELETE|HEAD)\s/iu;
 const LINE_BREAK = /[\n\r\u2028\u2029]/u;
@@ -80,16 +96,50 @@ function lookupKeys(text: string): readonly string[] {
   return [`${method} /${rest}`, `${method} ${short}`];
 }
 
+/** The short names of the file routes: other routes end in the same word, so the index is ambiguous. */
+const FILE_ROUTE_NAMES: Readonly<Record<string, string>> = {
+  readme: "GET /repos/{owner}/{repo}/readme",
+  license: "GET /repos/{owner}/{repo}/license",
+};
+
+/** The spelling every model-sent form of an operation name shares: no `github` prefix, dashes. */
+function runnableKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/^github[._-]/u, "")
+    .replaceAll(/[._\s]+/gu, "-");
+}
+
+let runnable: ReadonlySet<string> | undefined;
+
+/** Operations Keiko lists are never "not supported yet", whatever way a model spells them. */
+function isListedOperation(name: string): boolean {
+  runnable ??= new Set(
+    [...githubReadOperations(), ...githubWriteOperations].map(({ tool }) => runnableKey(tool)),
+  );
+  return runnable.has(runnableKey(name));
+}
+
 function candidates(name: string): readonly string[] {
   const text = name.trim();
-  if (text === "" || text.length > MAX_NAME_LENGTH) return [];
+  if (text === "" || text.length > MAX_NAME_LENGTH || isListedOperation(text)) return [];
+  const file = FILE_ROUTE_NAMES[text.toLowerCase()];
+  if (file !== undefined) return [file];
   index ??= buildIndex();
   for (const key of lookupKeys(text)) {
     const found = index.byRoute.get(key);
     if (found !== undefined) return found;
   }
+  return nameRoutes(text, index);
+}
+
+/** A route's last word (`force-cancel`), else a verb and a noun (`delete_release`). */
+function nameRoutes(text: string, known: Index): readonly string[] {
   const short = text.toLowerCase().replaceAll("_", "-");
-  return SHORT_NAME.test(short) ? (index.byName.get(short) ?? []) : [];
+  const named = SHORT_NAME.test(short) ? (known.byName.get(short) ?? []) : [];
+  if (named.length > 0) return named;
+  verbIndex ??= buildVerbNameIndex(Object.keys(GITHUB_ACCOUNTING_ROUTES));
+  return verbNameRoutes(verbIndex, text);
 }
 
 /** The ledger entry for the connection's deployment; a self-hosted server by its weakest release. */
@@ -137,5 +187,9 @@ export function unsupportedGitHubOperation(
     why === undefined
   )
     return undefined;
-  return { route, grade: grade as GitHubUnsupportedOperation["grade"], why };
+  return {
+    route,
+    grade: grade as GitHubUnsupportedOperation["grade"],
+    why: READ_AS_FILE[route] ?? why,
+  };
 }

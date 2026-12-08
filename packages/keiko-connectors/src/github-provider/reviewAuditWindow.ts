@@ -189,27 +189,38 @@ export function listEndsBefore(window: GitHubAuditWindow, pull: GitHubListedPull
 
 export type GitHubAuditDecision = "approved" | "changes-requested" | "no-approval" | "unverified";
 
-/** The state a reviewer's reviews leave on a commit: the latest decision, a comment changes none. */
-function standing(
-  reviews: readonly GitHubAuditReview[],
-  login: string,
-): "APPROVED" | "CHANGES_REQUESTED" | undefined {
-  let state: "APPROVED" | "CHANGES_REQUESTED" | undefined;
-  for (const review of reviews) {
-    if (review.login !== login) continue;
-    if (review.state === "APPROVED" || review.state === "CHANGES_REQUESTED") state = review.state;
-    else if (review.state === "DISMISSED") state = undefined;
-  }
-  return state;
+type Decisive = "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED";
+
+function decisive(review: GitHubAuditReview): review is GitHubAuditReview & { state: Decisive } {
+  return (
+    review.state === "APPROVED" ||
+    review.state === "CHANGES_REQUESTED" ||
+    review.state === "DISMISSED"
+  );
 }
 
 /**
- * How a merged pull request stood on the commit that was merged: GitHub's own rule, the latest
- * approving or blocking review of each reviewer on that commit decides, a dismissal clears it, a
- * comment changes nothing. Reviews on an earlier commit do not count, and neither do reviews
- * submitted after the merge: they did not stand when the code was merged. A pull request whose
- * reviews were not all read, or whose merged commit, merge time, a reviewer or a review's time is
- * unknown, is unverified, never guessed.
+ * The one definition of a reviewer's last decision, used by the merge decision and the reviewer
+ * counts alike: the latest approval, request for changes or dismissal they wrote. A comment
+ * changes nothing and a draft is nobody's decision; a reviewer with none has no decision.
+ */
+function lastDecisive(
+  reviews: readonly GitHubAuditReview[],
+  login: string,
+): (GitHubAuditReview & { state: Decisive }) | undefined {
+  let last: (GitHubAuditReview & { state: Decisive }) | undefined;
+  for (const review of reviews) if (review.login === login && decisive(review)) last = review;
+  return last;
+}
+
+/**
+ * How a merged pull request stood when it was merged. A reviewer's latest approval counts only
+ * when it was written on the merged commit; their latest request for changes blocks wherever it
+ * was written, because on GitHub it stands until the reviewer decides again or it is dismissed. A
+ * dismissal clears it and a comment changes nothing. Reviews submitted after the merge did not
+ * stand when the code was merged. A pull request whose reviews were not all read, or whose merged
+ * commit, merge time, a reviewer or a relevant review's time is unknown, is unverified, never
+ * guessed.
  */
 export function mergedDecision(
   pull: GitHubAuditPull,
@@ -217,30 +228,56 @@ export function mergedDecision(
   mergedAt: number | undefined,
 ): GitHubAuditDecision {
   if (head === undefined || mergedAt === undefined || pull.reviewsTruncated) return "unverified";
-  const onHead = pull.reviews
-    .filter(({ state }) => state !== "PENDING")
-    .filter((review) => review.commit === head);
+  const placed = pull.reviews.filter(({ state }) => state !== "PENDING");
   // A review without a time cannot be placed before or after the merge; it is not guessed.
-  if (onHead.some((review) => review.login === undefined || review.submittedAt === undefined))
+  if (placed.some((review) => unplaceable(review) && matters(review, placed, head)))
     return "unverified";
-  const standingAtMerge = onHead.filter(({ submittedAt }) => (submittedAt ?? 0) <= mergedAt);
-  return decisionOf(standingAtMerge);
+  const standingAtMerge = placed.filter(({ submittedAt }) => (submittedAt ?? 0) <= mergedAt);
+  return decisionOf(standingAtMerge, head);
 }
 
-function decisionOf(onHead: readonly GitHubAuditReview[]): GitHubAuditDecision {
-  const logins = new Set(onHead.flatMap(({ login }) => (login === undefined ? [] : [login])));
-  const states = new Set([...logins].map((login) => standing(onHead, login)));
-  if (states.has("CHANGES_REQUESTED")) return "changes-requested";
-  return states.has("APPROVED") ? "approved" : "no-approval";
+function unplaceable(review: GitHubAuditReview): boolean {
+  return review.login === undefined || review.submittedAt === undefined;
+}
+
+/**
+ * Whether a review can change the outcome: every review of the merged commit, and a decision on an
+ * earlier commit of a reviewer who has requested changes (it may clear or keep that request).
+ */
+function matters(
+  review: GitHubAuditReview,
+  placed: readonly GitHubAuditReview[],
+  head: string,
+): boolean {
+  if (review.commit === head) return true;
+  if (!decisive(review)) return false;
+  return placed.some(
+    (other) =>
+      other.state === "CHANGES_REQUESTED" &&
+      (review.login === undefined || other.login === review.login),
+  );
+}
+
+function decisionOf(atMerge: readonly GitHubAuditReview[], head: string): GitHubAuditDecision {
+  const logins = new Set(atMerge.flatMap(({ login }) => (login === undefined ? [] : [login])));
+  const last = [...logins].map((login) => lastDecisive(atMerge, login));
+  if (last.some((review) => review?.state === "CHANGES_REQUESTED")) return "changes-requested";
+  return last.some((review) => review?.state === "APPROVED" && review.commit === head)
+    ? "approved"
+    : "no-approval";
 }
 
 export interface GitHubAuditReviewerCount {
   readonly login: string;
   /** Pull requests in the window this person wrote at least one review on. */
   readonly pulls: number;
-  /** Of those, where their last decision was an approval, a request for changes, or neither. */
+  /**
+   * Of those, where their last decision was an approval, a request for changes, a dismissal, or
+   * none (they only commented).
+   */
   readonly approved: number;
   readonly changesRequested: number;
+  readonly dismissed: number;
   readonly commentedOnly: number;
 }
 
@@ -297,16 +334,6 @@ export function emptyTally(): GitHubAuditTally {
   };
 }
 
-function lastDecision(pull: GitHubAuditPull, login: string): "approved" | "changes" | "comment" {
-  let last: "approved" | "changes" | "comment" = "comment";
-  for (const review of pull.reviews) {
-    if (review.login !== login) continue;
-    if (review.state === "APPROVED") last = "approved";
-    else if (review.state === "CHANGES_REQUESTED") last = "changes";
-  }
-  return last;
-}
-
 /**
  * Everyone but the author who wrote a (non-draft) review on the pull request, once each. GitHub
  * records the author's own replies in a review thread as reviews; they review nothing.
@@ -338,15 +365,17 @@ function countReviewers(
       pulls: 0,
       approved: 0,
       changesRequested: 0,
+      dismissed: 0,
       commentedOnly: 0,
     };
-    const last = lastDecision(pull, login);
+    const last = lastDecisive(pull.reviews, login)?.state;
     into.set(login, {
       login,
       pulls: before.pulls + 1,
-      approved: before.approved + Number(last === "approved"),
-      changesRequested: before.changesRequested + Number(last === "changes"),
-      commentedOnly: before.commentedOnly + Number(last === "comment"),
+      approved: before.approved + Number(last === "APPROVED"),
+      changesRequested: before.changesRequested + Number(last === "CHANGES_REQUESTED"),
+      dismissed: before.dismissed + Number(last === "DISMISSED"),
+      commentedOnly: before.commentedOnly + Number(last === undefined),
     });
   }
 }

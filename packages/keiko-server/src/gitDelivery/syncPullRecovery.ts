@@ -18,6 +18,18 @@ export interface PullConflictRecovery {
   readonly fileCount: number;
   /** True when the abort ran, no operation is left in progress and HEAD is the commit it was. */
   readonly restored: boolean;
+  /**
+   * An operation was in progress that this pull did not start (the person began their own while
+   * the pull waited on the network): it was left untouched, and nothing here was undone.
+   */
+  readonly foreign?: true;
+}
+
+/** What the pull that stopped was asked to create: the strategy and the branch it fetched. */
+export interface StoppedPullKind {
+  readonly strategy: "merge" | "rebase";
+  /** The remote-tracking ref the pull joined, whose tip its merge or rebase names. */
+  readonly tracking: string | undefined;
 }
 
 export interface PullRecoveryPorts {
@@ -28,6 +40,8 @@ export interface PullRecoveryPorts {
    */
   readonly abort?: ((args: readonly string[]) => Promise<GitProcessResult>) | undefined;
   readonly operationInProgress: () => Promise<GitOperationInProgressKind | undefined>;
+  /** The commit the operation in progress merges or rebases onto, when its state names one. */
+  readonly operationTarget: (kind: GitOperationInProgressKind) => Promise<string | undefined>;
   /** Whether a path is one Keiko may show a person. */
   readonly nameable: (path: string) => boolean;
 }
@@ -57,17 +71,44 @@ const ABORT_ARGS: Readonly<Record<GitOperationInProgressKind, readonly string[]>
 };
 
 /**
- * After a strategy pull that did not succeed: when it left a merge or rebase in progress, reads the
- * conflicted files and aborts it. Undefined when nothing was left in progress (the pull stopped
- * before it changed anything). A head Keiko could not read before the pull can never be proven
- * restored, and an operation state Keiko cannot read throws to the caller, which reports it.
+ * Whether the operation in progress is the one this pull created: the strategy's own kind, onto the
+ * tip of the branch the pull fetched. A pull never creates a cherry-pick or a revert, and a merge or
+ * rebase the person began while the pull waited names another commit or another kind.
+ */
+async function startedByThisPull(
+  ports: PullRecoveryPorts,
+  kind: GitOperationInProgressKind,
+  pull: StoppedPullKind,
+): Promise<boolean> {
+  if (kind !== pull.strategy || pull.tracking === undefined) return false;
+  const result = await ports.run([
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    `${pull.tracking}^{commit}`,
+  ]);
+  const tip = result.exitCode === 0 ? result.stdout.trim() : "";
+  return isGitObjectId(tip) && (await ports.operationTarget(kind)) === tip;
+}
+
+/**
+ * After a strategy pull that did not succeed: when it left the merge or rebase it creates in
+ * progress, reads the conflicted files and aborts it. Undefined when nothing was left in progress
+ * (the pull stopped before it changed anything). An operation that is not provably this pull's own
+ * is never aborted: it is the person's, and the answer says so. A head Keiko could not read before
+ * the pull can never be proven restored, and an operation state Keiko cannot read throws to the
+ * caller, which reports it.
  */
 export async function recoverStoppedPull(
   ports: PullRecoveryPorts,
   headBefore: string | undefined,
+  pull: StoppedPullKind,
 ): Promise<PullConflictRecovery | undefined> {
   const kind = await ports.operationInProgress();
   if (kind === undefined) return undefined;
+  if (!(await startedByThisPull(ports, kind, pull)))
+    return { files: [], fileCount: 0, restored: false, foreign: true };
   const conflicts = await conflictedFiles(ports);
   const aborted = await (ports.abort ?? ports.run)(ABORT_ARGS[kind]);
   const left = await ports.operationInProgress();
@@ -83,8 +124,10 @@ export async function recoverStoppedPull(
 /** What a strategy pull that stopped in the middle of a merge or rebase reports after the undo. */
 export interface StoppedPullReport<R extends string> {
   readonly outcome: "blocked" | "failed";
-  readonly reason: R | "pull-abort-failed" | "pull-conflicts";
+  readonly reason: R | "pull-abort-failed" | "pull-conflicts" | "operation-in-progress";
   readonly paths?: readonly string[];
+  /** How many files conflicted, also those the list leaves out (bounded or not nameable). */
+  readonly pathCount?: number;
 }
 
 /**
@@ -95,8 +138,20 @@ export function stoppedPullReport<R extends string>(
   conflict: PullConflictRecovery,
   outcome: R,
 ): StoppedPullReport<R> {
+  // The person's own merge or rebase is still there, untouched: neither undone nor a pull conflict.
+  if (conflict.foreign === true) return { outcome: "blocked", reason: "operation-in-progress" };
   if (!conflict.restored)
-    return { outcome: "failed", reason: "pull-abort-failed", paths: conflict.files };
+    return {
+      outcome: "failed",
+      reason: "pull-abort-failed",
+      paths: conflict.files,
+      pathCount: conflict.fileCount,
+    };
   if (conflict.fileCount === 0) return { outcome: "failed", reason: outcome };
-  return { outcome: "blocked", reason: "pull-conflicts", paths: conflict.files };
+  return {
+    outcome: "blocked",
+    reason: "pull-conflicts",
+    paths: conflict.files,
+    pathCount: conflict.fileCount,
+  };
 }

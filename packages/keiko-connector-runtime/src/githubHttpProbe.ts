@@ -13,6 +13,7 @@ import {
 import {
   GITHUB_MERGE_READINESS_QUERY,
   GITHUB_BRANCH_DELETION_QUERY,
+  GITHUB_JOB_LOG_TIMEOUT_MS,
   GITHUB_REVIEW_THREADS_QUERY,
   githubReviewThreadAnchorOperation,
   gitHubReviewWriteWire,
@@ -50,6 +51,7 @@ import { readBodyBounded } from "./boundedResponseBody.js";
 import {
   followGitHubJobLogRedirect,
   GITHUB_JOB_LOG_PATH,
+  recordJobLogRouteRefused,
   recordJobLogWithoutRedirect,
 } from "./githubJobLog.js";
 
@@ -431,8 +433,11 @@ export async function requestGatewayGitHubRead(
   return requestGitHubOperation(options, target, request, "read");
 }
 
-/** Two hops and a log of up to 16 MiB: the log read gets twice an ordinary read's time. */
-const JOB_LOG_TIMEOUT_MS = 60_000;
+/**
+ * Two hops and a log of up to 16 MiB: the log read gets twice an ordinary read's time. The
+ * failed-check explanation declares its own deadline from this bound, so its log reads end inside it.
+ */
+const JOB_LOG_TIMEOUT_MS = GITHUB_JOB_LOG_TIMEOUT_MS;
 
 interface JobLogFirstHop {
   readonly response: Response;
@@ -451,7 +456,10 @@ async function jobLogAnswer(
   { response, token, signal }: JobLogFirstHop,
 ): Promise<GitHubHttpReadResult> {
   const redirected = response.status >= 300 && response.status < 400;
-  if (!redirected && !response.ok) return readOperationResponse(response, token, request);
+  if (!redirected && !response.ok) {
+    recordJobLogRouteRefused(options, response.status);
+    return readOperationResponse(response, token, request);
+  }
   const location = response.headers.get("location");
   await response.body?.cancel().catch(() => undefined);
   if (!redirected) {
@@ -468,6 +476,7 @@ async function jobLogAnswer(
     fetchImpl: options.fetchImpl,
     correlationId: options.correlationId,
     signal,
+    callerSignal: options.signal,
     reflects: (text) => reflectedCredential(text, new Headers(), token),
   });
 }

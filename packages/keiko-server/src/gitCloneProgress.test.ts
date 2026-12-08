@@ -52,4 +52,14 @@ describe("clone progress", () => {
   it("bounds an unterminated tail", () => {
     expect(collect(["x".repeat(100_000)])).toEqual([]);
   });
+
+  it("keeps only the last 512 characters of an unterminated tail", () => {
+    // A progress line followed by more than 512 characters without a terminator: the bounded tail no
+    // longer starts with the label, so the line is dropped instead of being read after the cap.
+    expect(collect(["Receiving objects:  10% (1/10)" + "x".repeat(600), "\r"])).toEqual([]);
+    // A tail within the bound still completes across chunks.
+    expect(collect(["Receiving objects:  1", "0% (1/10)\r"])).toEqual([
+      { phase: "receiving", percent: 10 },
+    ]);
+  });
 });

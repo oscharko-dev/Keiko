@@ -115,6 +115,7 @@ describe("isGitSyncOutcome", () => {
       "dirty-worktree": true,
       "ignored-file-overwrite": true,
       "not-fast-forward": true,
+      "upstream-branch-missing": true,
       "authority-denied": true,
       "github-connection-required": true,
       "auth-failed": true,

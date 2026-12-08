@@ -1795,9 +1795,13 @@
     "en": "Retry in {seconds} seconds.",
     "de": "Versuche es in {seconds} Sekunden erneut."
   },
+  "settings.github.retrySecondsOne": {
+    "en": "Retry in 1 second.",
+    "de": "Versuche es in 1 Sekunde erneut."
+  },
   "settings.github.resetAt": {
     "en": "The limit resets at {time}.",
-    "de": "Das Limit wird um {time} zurückgesetzt."
+    "de": "Das Limit wird am {time} zurückgesetzt."
   },
   "settings.github.failure.storage": {
     "en": "GitHub connection settings could not be loaded or saved. Reopen Settings and try again.",

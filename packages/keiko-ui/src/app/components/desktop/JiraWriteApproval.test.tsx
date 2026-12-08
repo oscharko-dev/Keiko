@@ -422,8 +422,8 @@ describe("Jira Chat write approvals", () => {
     [
       "git.pull",
       "Pull from the remote",
-      { branch: "feature/report", strategy: "rebase" },
-      ["Rebase onto the remote branch"],
+      { branch: "feature/report", strategy: "rebase", upstream: "origin/report" },
+      ["Rebase onto the remote branch", "Upstream branch", "origin/report"],
     ],
     [
       "git.branch-create",
@@ -1242,7 +1242,10 @@ it("labels exact confirmation text and exposes hidden characters without changin
   expect(screen.getByLabelText("Comment on line 5 in README.md (new version)")).toHaveTextContent(
     "Here‹U+200B›",
   );
-  expect(screen.getAllByText(/The text contains 1 hidden characters/u)).toHaveLength(2);
+  expect(
+    screen.getAllByText(/The text contains 1 hidden character\. It is marked below/u),
+  ).toHaveLength(2);
+  expect(screen.queryByText(/1 hidden characters/u)).toBeNull();
   expect(container).not.toHaveTextContent(/[\u202e\u200b]/u);
   expect(review.body).toContain("\u202e");
   expect(await axe(container)).toHaveNoViolations();

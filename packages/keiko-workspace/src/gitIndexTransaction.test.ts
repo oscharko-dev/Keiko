@@ -1018,6 +1018,15 @@ describe("gitOperationInProgressKind", () => {
     await expect(gitOperationInProgressKind(root)).resolves.toBe("rebase");
   });
 
+  it.each(["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"])(
+    "names a rebase, not the %s beside its state folder (rebase.rebaseMerges stops on a step)",
+    async (head) => {
+      mkdirSync(join(root, ".git", "rebase-merge"));
+      writeFileSync(join(root, ".git", head), "not a commit id\n");
+      await expect(gitOperationInProgressKind(root)).resolves.toBe("rebase");
+    },
+  );
+
   it("fails closed when the entry cannot be examined", async () => {
     const statFails = {
       ...nodeWorkspaceFs,

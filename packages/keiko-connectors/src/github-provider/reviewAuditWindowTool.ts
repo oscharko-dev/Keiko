@@ -8,7 +8,13 @@ import {
   type GitHubReviewAudit,
 } from "./reviewAudit.js";
 import { withRecordedTemplates } from "./reviewAuditHistory.js";
-import { operationRequest, readPull, rows, type Refused, type Rows } from "./reviewAuditReads.js";
+import {
+  operationRequest,
+  pagedRows,
+  readPull,
+  type Refused,
+  type Rows,
+} from "./reviewAuditReads.js";
 import {
   observation,
   resultData,
@@ -26,7 +32,7 @@ import {
   type GitHubWindowEntry,
 } from "./reviewAuditWindow.js";
 import {
-  GITHUB_AUDIT_LIST_PAGE_SIZE,
+  GITHUB_AUDIT_LIST_PART_SIZES,
   continuationCursor,
   isWindowCursor,
   readWindowChunk,
@@ -42,6 +48,13 @@ const WINDOW_KEYS = ["since", "until", "mergedOnly", "author", "reviewer", "curs
 export function windowed(args: CatalogJsonObject): boolean {
   return WINDOW_KEYS.some((key) => args[key] !== undefined);
 }
+
+/**
+ * A continuation lives in Keiko's memory only: a restart, many newer questions or a changed
+ * filter leaves its cursor unknown. The model starts the question again instead of retrying it.
+ */
+const CURSOR_NOT_HELD =
+  "This continuation is no longer held, or belongs to another question. Start the audit again with the same filters and without a cursor.";
 
 export type WindowMemo = ReturnType<typeof createWindowMemo>;
 
@@ -63,17 +76,24 @@ async function listWindowPage(
   repository: GitHubRepository,
   page: number,
 ): Promise<Rows | Refused> {
-  const request = operationRequest(
-    "github.pull-requests",
-    repository,
-    { state: "all", page },
-    GITHUB_AUDIT_LIST_PAGE_SIZE,
+  return await pagedRows(
+    read,
+    (at, size) => {
+      const request = operationRequest(
+        "github.pull-requests",
+        repository,
+        { state: "all", page: at },
+        size,
+      );
+      if (request?.kind === "rest") {
+        request.query.set("sort", "updated");
+        request.query.set("direction", "desc");
+      }
+      return request;
+    },
+    page,
+    GITHUB_AUDIT_LIST_PART_SIZES,
   );
-  if (request?.kind === "rest") {
-    request.query.set("sort", "updated");
-    request.query.set("direction", "desc");
-  }
-  return await rows(read, request);
 }
 
 function echoOf(args: CatalogJsonObject, window: GitHubAuditWindow): GitHubAuditWindowEcho {
@@ -208,7 +228,7 @@ async function collect(
   };
   const fingerprint = windowFingerprint(scope, window);
   const from = windowStart(args, fingerprint, memo, setup.now);
-  if (from === undefined) return { refused: "invalid-arguments" };
+  if (from === undefined) return { refused: "invalid-arguments", message: CURSOR_NOT_HELD };
   let spent = 0;
   const read: GitHubReviewRead = (query) => {
     spent += 1;

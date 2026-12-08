@@ -45,6 +45,8 @@ type Ports = Pick<GitHubReviewSubmitPorts, "current" | "write" | "read"> & {
   /** The run the person saw on the card; a run that moved on since is not re-run. */
   readonly approvedRerun?: GitHubRerunPin | undefined;
   readonly pause?: GitHubRerunPause | undefined;
+  /** The person's abort of the turn; it ends the re-run readback. */
+  readonly signal?: AbortSignal | undefined;
 };
 interface Refusal {
   readonly outcome: "refused";
@@ -168,7 +170,7 @@ export async function executeGitHubMutation(
   const stale = await approvedTargetRefusal(tool, args, binding, ports, read);
   if (stale !== undefined) return stale;
   if (!ports.current()) return refused("approval-stale");
-  return dispatch(pinned, binding, repository, ports.write, read, ports.pause);
+  return dispatch(pinned, binding, repository, ports.write, read, ports.pause, ports.signal);
 }
 
 /** A publication is encoded only with its approval: without one it was never confirmed. */
@@ -306,13 +308,14 @@ async function dispatch(
   write: Ports["write"],
   read: Ports["read"],
   pause: GitHubRerunPause | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<Result> {
   const result = await write(request);
   const failure = writeFailure(result);
   if (failure) return failure;
   if (!acceptedReceipt(request, result)) return refused("outcome-unknown");
   const receipt = result.kind === "response" ? gitHubJsonObject(result.body) : undefined;
-  if (!(await verifiedMutation({ request, repository, binding, read, receipt, pause })))
+  if (!(await verifiedMutation({ request, repository, binding, read, receipt, pause, signal })))
     return refused("outcome-unknown");
   const number = request.args.number ?? receipt?.number;
   return {

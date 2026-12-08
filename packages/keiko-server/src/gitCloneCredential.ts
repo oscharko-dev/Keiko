@@ -35,6 +35,10 @@ export type CloneCredentialPlan =
       readonly githubCredentialWebUrls: GitProcessOptions["githubCredentialWebUrls"];
       /** The host is GitHub or one of the person's connection hosts: a private repository needs a Pod. */
       readonly connectionHost: boolean;
+      /** More than one Pod holds the repository, so no connection was chosen (never a guess). */
+      readonly podAmbiguous?: true;
+      /** A Pod holds the repository but is no longer current (its connection or generation moved). */
+      readonly podOutdated?: true;
     }
   | { readonly kind: "unavailable" };
 
@@ -53,10 +57,19 @@ function connectionHost(repositoryUrl: string, webUrls: readonly string[]): bool
   });
 }
 
+function unboundState(inspection: {
+  readonly reason: string;
+  readonly outdated?: true;
+}): "ambiguous" | "outdated" | "none" {
+  if (inspection.reason === "ambiguous") return "ambiguous";
+  return inspection.outdated === true ? "outdated" : "none";
+}
+
 function machinePlan(
   deps: UiHandlerDeps,
   repositoryUrl: string,
   scope: CloneCredentialScope,
+  podState: "ambiguous" | "outdated" | "none",
 ): CloneCredentialPlan {
   const read = deps.githubConnections?.listNativeSyncWebUrls;
   const webUrls = read === undefined ? [] : read(scope.correlationId);
@@ -65,6 +78,8 @@ function machinePlan(
     kind: "machine",
     githubCredentialWebUrls: webUrls ?? null,
     connectionHost: connectionHost(repositoryUrl, webUrls ?? []),
+    ...(podState === "ambiguous" ? { podAmbiguous: true as const } : {}),
+    ...(podState === "outdated" ? { podOutdated: true as const } : {}),
   };
 }
 
@@ -74,7 +89,8 @@ export function planCloneCredential(
   scope: CloneCredentialScope,
 ): CloneCredentialPlan {
   const inspection = inspectGitHubWorkspaceRemote(deps, repositoryUrl);
-  if (inspection.kind !== "bound") return machinePlan(deps, repositoryUrl, scope);
+  if (inspection.kind !== "bound")
+    return machinePlan(deps, repositoryUrl, scope, unboundState(inspection));
   const { binding } = inspection;
   const current = (): boolean => !scope.signal.aborted && binding.current();
   const credential = deps.githubConnections?.prepareFetchCredential?.(binding, {

@@ -5,7 +5,16 @@ import {
   isGitCiFailureContextResult,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { createManagedMcpHost } from "@oscharko-dev/keiko-mcp";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
+import { createGitHubChatProvider } from "./chatCatalog.js";
+import {
+  GITHUB_CHECK_FAILURE_LOG_READS,
+  GITHUB_JOB_LOG_TIMEOUT_MS,
+  GITHUB_READ_RESULT,
+  githubReadOperations,
+  githubWriteOperations,
+} from "./registry.js";
 import { gitHubJobLogExcerpt, readGitHubCheckFailures } from "./checkFailures.js";
 import { checkFailuresResult } from "./checkFailureResult.js";
 import { createGitHubReadProvider, type GitHubHttpReadResult } from "./provider.js";
@@ -773,11 +782,53 @@ describe("check failure result for Chat", () => {
     expect(items.find((item) => item.type === "job")?.text).toBe("Workflow job failed.");
   });
 
+  // `id` named a workflow run for job, step and log rows but a check run for annotations, and the
+  // re-run operation asks for "the run id": each row now names which id it carries (#4659).
+  it("names the workflow run id and the check run id apart, so a re-run takes the right one", async () => {
+    const { data } = checkFailuresResult(await failures(), limits);
+    const items = data.items as readonly Record<string, unknown>[];
+    for (const item of items.filter((entry) => entry.type !== "summary" && entry.type !== "status"))
+      expect(item).not.toHaveProperty("id");
+    const rows = (types: readonly string[]): readonly Record<string, unknown>[] =>
+      items.filter((item) => types.includes(String(item.type)));
+    expect(rows(["log"])).toHaveLength(1);
+    expect(rows(["job"])).toHaveLength(1);
+    expect(rows(["check-summary"])).toHaveLength(1);
+    expect(rows(["annotation"])).toHaveLength(1);
+    for (const item of rows(["job", "step", "log"])) {
+      expect(item).toMatchObject({ runId: 900 });
+      expect(item).not.toHaveProperty("checkRunId");
+    }
+    for (const item of rows(["check-summary", "annotation"])) {
+      expect(item).toMatchObject({ checkRunId: 301 });
+      expect(item).not.toHaveProperty("runId");
+    }
+  });
+
+  it("tells the model which id the re-run takes, in both operations' descriptions", () => {
+    const descriptions = new Map(
+      [...githubReadOperations(), ...githubWriteOperations].map((operation) => [
+        operation.tool,
+        operation.declaration.descriptor.description,
+      ]),
+    );
+    expect(descriptions.get("github.check-failures")).toMatch(
+      /github\.rerun-failed-jobs takes a row's runId/u,
+    );
+    expect(descriptions.get("github.check-failures")).toMatch(/never checkRunId/u);
+    const item = GITHUB_READ_RESULT.properties.items.items.properties;
+    expect(item.runId.description).toContain("github.rerun-failed-jobs");
+    expect(item.checkRunId.description).toContain("not a workflow run id");
+    expect(descriptions.get("github.rerun-failed-jobs")).toMatch(
+      /the runId of a github\.check-failures job, step or log row, never a checkRunId/u,
+    );
+  });
+
   it("shows a failed job's log excerpt as untrusted text and says when logs are missing", async () => {
     const { data } = checkFailuresResult(await failures(), limits);
     const items = data.items as readonly Record<string, unknown>[];
     expect(items.find((item) => item.type === "log")).toMatchObject({
-      id: "900",
+      runId: 900,
       title: "build",
       untrusted: true,
       text: expect.stringMatching(/##\[error\]Process completed with exit code 1\.$/u) as unknown,
@@ -809,6 +860,23 @@ describe("check failure result for Chat", () => {
     expect(typeof log?.text).toBe("string");
     expect(String(log?.text)).toMatch(/^….*##\[error\]the reason$/su);
     expect(data.truncated).toBe(true);
+  });
+
+  it("keeps a log's text after an unterminated HTML comment mark", async () => {
+    const base = await failures();
+    const text = 'expected "<!--" to be escaped\n##[error]the reason';
+    const entries = base.context.entries.map((entry) =>
+      entry.kind === "log" ? { ...entry, text } : entry,
+    );
+    const { data } = checkFailuresResult(
+      { ...base, context: { ...base.context, entries } },
+      { maxTextBytes: 4096, maxResultBytes: 60000 },
+    );
+    const log = (data.items as readonly Record<string, unknown>[]).find(
+      (item) => item.type === "log",
+    );
+    expect(log?.text).toBe(text);
+    expect(data.truncated).toBe(false);
   });
 
   it("refuses a context that spells the connection credential", async () => {
@@ -986,6 +1054,17 @@ describe("annotations related to the pull request's changes", () => {
     ).resolves.toEqual({ "src/a.ts": "inside", ".github": "unknown" });
   });
 
+  it("says unknown, never outside, for a path too long to compare whole", async () => {
+    // The shared context cuts a path at 256 bytes; the changed file keeps its full name.
+    const long = `src/${"d".repeat(300)}/deep.ts`;
+    const found = await relations({
+      ...BASE_ROUTES,
+      "/pulls/7/files": ok([{ filename: long }]),
+      "/check-runs/301/annotations": ok([{ ...ANNOTATION, path: long }]),
+    });
+    expect(Object.values(found)).toEqual(["unknown"]);
+  });
+
   it("counts the previous name of a renamed file as part of the change", async () => {
     await expect(
       relations({
@@ -1018,6 +1097,35 @@ describe("annotations related to the pull request's changes", () => {
     const { read, paths } = reader({ ...BASE_ROUTES, "/pulls/7/files": () => ok([], true) });
     await readGitHubCheckFailures(read, repository, 7);
     expect(pagesRead(paths, "/pulls/7/files")).toBe(Math.floor((GIT_CI_FAILURE_MAX_PAGES - 1) / 4));
+  });
+
+  it("says unknown, never refuses, when the file list is cut by the transport", async () => {
+    // A large pull request's page with its patches passes the transport cap and is cut.
+    await expect(
+      relations({
+        ...BASE_ROUTES,
+        "/pulls/7/files": {
+          kind: "response",
+          status: 200,
+          headers: new Headers(),
+          body: undefined,
+          truncated: true,
+        },
+      }),
+    ).resolves.toEqual({ "src/a.ts": "unknown" });
+  });
+
+  it("asks for a small page of changed files, as its patches are large", async () => {
+    const queries: URLSearchParams[] = [];
+    const { read } = reader({
+      ...BASE_ROUTES,
+      "/pulls/7/files": (request) => {
+        queries.push(request.query);
+        return ok([{ filename: "src/a.ts" }]);
+      },
+    });
+    await readGitHubCheckFailures(read, repository, 7);
+    expect(Number(queries[0]?.get("per_page"))).toBeLessThanOrEqual(30);
   });
 
   it("refuses a malformed file list", async () => {
@@ -1063,5 +1171,84 @@ describe("where a commit status says its details are", () => {
     const { data } = checkFailuresResult(result, { maxTextBytes: 8192, maxResultBytes: 65536 });
     expect(JSON.stringify(data)).toContain('"details":"ci.example.test/build/42"');
     expect(JSON.stringify(data)).not.toContain("x=1");
+  });
+});
+
+describe("check failures through the managed host's result schema", () => {
+  const context: ManagedMcpInvocationContext = {
+    invocationId: "i",
+    correlationId: "check-failures-host",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  const FAILED_STATUS = {
+    state: "failure",
+    statuses: [
+      {
+        state: "failure",
+        context: "ci/legacy",
+        description: "Legacy build failed",
+        target_url: "https://ci.example.test/build/42",
+      },
+    ],
+  };
+
+  /** Chat's own path: github.read over the managed host, which validates every result. */
+  async function viaHost(routes: Routes): Promise<{
+    readonly result: Record<string, unknown>;
+    readonly recordRead: ReturnType<typeof vi.fn>;
+  }> {
+    const endpoints = githubConnectionEndpoints("https://github.com");
+    if (!endpoints) throw new Error("endpoints");
+    const recordRead = vi.fn();
+    const routed = reader(routes);
+    const provider = createGitHubChatProvider(
+      createGitHubReadProvider<ManagedMcpInvocationContext>({
+        binding: () => ({
+          endpoints,
+          scope: createGitHubRepositoryScope([repository], 17, 1),
+          accountId: 1,
+        }),
+        request: (_binding, request) => routed.read(request),
+        activity: { recordRead },
+        maxTextBytes: () => 8192,
+      }),
+    );
+    const host = createManagedMcpHost({ providers: [provider], log: { write: () => undefined } });
+    try {
+      await host.admit("check-failures-host");
+      const result = (await host.call(
+        "github.read",
+        { operation: "github.check-failures", number: 7 },
+        context,
+      )) as Record<string, unknown>;
+      return { result, recordRead };
+    } finally {
+      await host.close();
+    }
+  }
+
+  it("serves an annotation with its relation to the change and a status with its place", async () => {
+    const { result } = await viaHost({
+      ...BASE_ROUTES,
+      [`/commits/${HEAD}/status`]: ok(FAILED_STATUS),
+    });
+    expect(result).toMatchObject({ outcome: "succeeded", operation: "github.check-failures" });
+    expect(result.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "annotation", path: "src/a.ts", inChange: "inside" }),
+        expect.objectContaining({ type: "status", details: "ci.example.test/build/42" }),
+      ]),
+    );
+  });
+});
+
+describe("the deadline of the failed-check explanation", () => {
+  it("lets every log it may read take its full log timeout before the operation's deadline ends it", () => {
+    const check = githubReadOperations().find(({ tool }) => tool === "github.check-failures");
+    const deadline = check?.declaration.descriptor.bounds.maxDurationMs ?? 0;
+    // A log storage answering after 35 s is a slow log, not a reason to lose the whole explanation.
+    expect(GITHUB_JOB_LOG_TIMEOUT_MS).toBeGreaterThan(35_000);
+    expect(deadline).toBeGreaterThan(GITHUB_CHECK_FAILURE_LOG_READS * GITHUB_JOB_LOG_TIMEOUT_MS);
   });
 });

@@ -254,11 +254,14 @@ export function buildUnbornBranchArgv(req: GitBranchCreateExecRequest): GitMutat
 }
 
 // Switch HEAD to an EXISTING local branch. `git switch` (never `checkout`) is branch-only: it cannot
-// be coerced into a path checkout, so it carries no file-overwrite surface. The branch operand is a
-// bare positional guarded by assertRef (non-empty, NUL-free, no leading "-" flag-injection), mirroring
-// branch-create; switch takes no pathspecs so no "--" sentinel is needed.
+// be coerced into a path checkout. It can still rewrite the checkout, and Git's default replaces a
+// file `.gitignore` names without asking and keeps no copy of it; `--no-overwrite-ignore` makes Git
+// refuse instead, so this shared command (branch-switch, and the switch that follows branch-create
+// from a start point) never discards a person's ignored file. The branch operand is a bare positional
+// guarded by assertRef (non-empty, NUL-free, no leading "-" flag-injection), mirroring branch-create;
+// switch takes no pathspecs so no "--" sentinel is needed.
 export function buildBranchSwitchArgv(req: GitBranchSwitchExecRequest): GitMutationArgvPlan {
-  return [["switch", assertRef(req.branchName, "branchName")]];
+  return [["switch", "--no-overwrite-ignore", assertRef(req.branchName, "branchName")]];
 }
 
 export function buildStageArgv(req: GitStageExecRequest): GitMutationArgvPlan {

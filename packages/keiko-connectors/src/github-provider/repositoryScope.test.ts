@@ -64,6 +64,27 @@ describe("repository authority", () => {
     expect(foreignGitHubPullLink(link, forge)).toBeDefined();
   });
 
+  it.each(["https://www.github.com", "https://redirect.github.com"])(
+    "treats %s as the bound github.com, and only for github.com",
+    (origin) => {
+      const endpoints = githubConnectionEndpoints("https://github.com");
+      const forge = githubConnectionEndpoints("https://forge.example.test");
+      if (endpoints === undefined || forge === undefined)
+        throw new TypeError("Invalid fixture URL");
+      const link = `${origin}/Fixture/Alpha/pull/42`;
+      expect(parseGitHubPullLink(link, endpoints)).toEqual({
+        repository: "fixture/alpha",
+        number: 42,
+      });
+      expect(foreignGitHubPullLink(link, endpoints)).toBeUndefined();
+      expect(parseGitHubPullLink(link, forge)).toBeUndefined();
+      expect(foreignGitHubPullLink(link, forge)).toEqual({
+        linkHost: new URL(origin).host,
+        podHost: "forge.example.test",
+      });
+    },
+  );
+
   it("recognizes GitHub pull request tabs without accepting further path segments", () => {
     const endpoints = githubConnectionEndpoints("https://github.com");
     if (endpoints === undefined) throw new TypeError("Invalid fixture URL");

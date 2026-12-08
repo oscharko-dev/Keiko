@@ -10,6 +10,8 @@ import { fitGitHubResult } from "./resultFit.js";
 import { githubReadRefusal } from "./refusals.js";
 
 const JOB_LEVEL_PATH = ".github";
+/** The shared context cuts a path at 256 bytes, with a mark; a path this long may be cut. */
+const PATH_MAY_BE_CUT_BYTES = 240;
 const JOB_TEXT = "Workflow job failed.";
 const JOB_DETAIL_NOTE =
   "Workflow job steps could not be read with this connection's permissions. Name the missing detail.";
@@ -36,7 +38,9 @@ function shown(value: string, budget: TextBudget, cap: number): string {
 
 /** A log excerpt keeps its end within the budget: the lines where the failed step says why. */
 function shownTail(value: string, budget: TextBudget): string {
-  const fact = projectGitHubAuthoredText(value, undefined, Number.MAX_SAFE_INTEGER);
+  const fact = projectGitHubAuthoredText(value, undefined, Number.MAX_SAFE_INTEGER, {
+    markdown: false,
+  });
   const text = gitCiTailText(
     fact.text,
     Math.max(0, Math.min(budget.remaining, GIT_CI_FAILURE_LOG_EXCERPT_BYTES)),
@@ -56,6 +60,19 @@ function entryText(
   return entry.kind === "log" ? shownTail(entry.text, budget) : shown(entry.text, budget, 2048);
 }
 
+/**
+ * The id of the entry's source under the name of what it is. A job, step or log belongs to a
+ * workflow run, whose id `github.rerun-failed-jobs` takes; a check summary or annotation belongs to
+ * a check run, whose id is a different number that is never a run id.
+ */
+function sourceId(
+  entry: GitHubCheckFailures["context"]["entries"][number],
+): { readonly runId: number } | { readonly checkRunId: number } {
+  return entry.sourceKind === "workflow-run"
+    ? { runId: entry.sourceId }
+    : { checkRunId: entry.sourceId };
+}
+
 function entryItem(
   entry: GitHubCheckFailures["context"]["entries"][number],
   budget: TextBudget,
@@ -63,7 +80,7 @@ function entryItem(
 ): CatalogJsonObject {
   return {
     type: entry.kind,
-    id: String(entry.sourceId),
+    ...sourceId(entry),
     title: shown(entry.title, budget, 256),
     text: entryText(entry, budget),
     ...(entry.path === undefined ? {} : { path: shown(entry.path, budget, 256) }),
@@ -81,6 +98,8 @@ function relation(
   if (entry.kind !== "annotation" || entry.path === undefined) return {};
   // GitHub puts a job-level annotation, one about the job rather than a file, on this path.
   if (entry.path === JOB_LEVEL_PATH) return { inChange: "unknown" };
+  // A cut path names no file: it is compared whole or not at all.
+  if (Buffer.byteLength(entry.path) >= PATH_MAY_BE_CUT_BYTES) return { inChange: "unknown" };
   if (failures.changedFiles.has(entry.path)) return { inChange: "inside" };
   return { inChange: failures.changedFilesKnown ? "outside" : "unknown" };
 }

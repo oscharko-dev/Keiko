@@ -195,6 +195,57 @@ describe("a pull request checkout", () => {
     expect(existsSync(join(fixture.root, ".git", "hook-ran"))).toBe(false);
   });
 
+  it("leaves no ref of its own behind once the branch exists", async () => {
+    const fixture = repositories();
+    personalConfig(fixture.state, "");
+    git(fixture.work, "switch", "--quiet", "--create", "pr");
+    commitFile(fixture.work, "pr.txt", "from the pull request\n", "Pull request");
+    publishPullRequest(fixture, 7);
+    const result = await chat(fixture, "git.pr-checkout", { number: 7 });
+    expect(result).toMatchObject({ outcome: "completed" });
+    expect(git(fixture.root, "rev-parse", "HEAD")).toBe(git(fixture.work, "rev-parse", "HEAD"));
+    expect(git(fixture.root, "for-each-ref", "refs/keiko/")).toBe("");
+  });
+
+  it("refuses the switch when HEAD was detached after the fetch settled", async () => {
+    const prepared = (): Repositories => {
+      const fixture = repositories();
+      personalConfig(fixture.state, "");
+      git(fixture.work, "switch", "--quiet", "--create", "pr");
+      commitFile(fixture.work, "pr.txt", "from the pull request\n", "Pull request");
+      publishPullRequest(fixture, 7);
+      return fixture;
+    };
+    // The authority is asked again right before the switch; a first run counts the asks.
+    let asks = 0;
+    const counted = prepared();
+    await (
+      await plan(counted, "git.pr-checkout", { number: 7 })
+    ).run({
+      approvals: [],
+      current: () => {
+        asks += 1;
+        return true;
+      },
+    });
+    expect(git(counted.root, "branch", "--show-current")).toBe("pull/7");
+    const fixture = prepared();
+    const planned = await plan(fixture, "git.pr-checkout", { number: 7 });
+    let seen = 0;
+    const result = await planned.run({
+      approvals: [],
+      current: () => {
+        seen += 1;
+        // The last ask before the switch's own: the fetch is done and the tree is read next.
+        if (seen === asks - 1) git(fixture.root, "switch", "--quiet", "--detach");
+        return true;
+      },
+    });
+    expect(result).toEqual({ outcome: "blocked", reason: "changed-since-review" });
+    expect(git(fixture.root, "branch", "--list", "pull/7")).toBe("");
+    expect(existsSync(join(fixture.root, "pr.txt"))).toBe(false);
+  });
+
   it("refuses, naming why, instead of overwriting a file the person's Git ignores", async () => {
     const fixture = repositories({ ".gitignore": ".env\n", "README.md": "base\n" });
     personalConfig(fixture.state, "");
@@ -253,9 +304,70 @@ describe("a filtered file under the person's own configuration", () => {
       outcome: "blocked",
       reason: "pull-conflicts",
       paths: ["conflict.txt"],
+      pathCount: 1,
     });
     expect(existsSync(join(fixture.root, ".git", "MERGE_HEAD"))).toBe(false);
     expect(readFileSync(join(fixture.root, "conflict.txt"), "utf8")).toBe("ours\n");
+  });
+});
+
+describe("a pull that stops while the person has a merge of their own going", () => {
+  /** The remote's upload-pack, wrapped: the person merges and resolves while the pull's fetch waits. */
+  function personMergesDuringFetch(fixture: Repositories): void {
+    const script = join(fixture.state, "slow-upload-pack.sh");
+    const root = fixture.root;
+    write(
+      fixture.state,
+      "slow-upload-pack.sh",
+      [
+        "#!/bin/sh",
+        `cd '${root}' || exit 1`,
+        "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX",
+        "git -c user.name=Person -c user.email=person@example.invalid merge --no-edit side >/dev/null 2>&1",
+        "printf 'resolved by the person\\n' > person.txt",
+        "git add person.txt",
+        'exec git-upload-pack "$@"',
+        "",
+      ].join("\n"),
+      0o755,
+    );
+    git(fixture.root, "config", "remote.origin.uploadpack", script);
+  }
+
+  it("never aborts the person's merge, and says an operation is in progress", async () => {
+    const fixture = repositories({ "README.md": "base\n", "person.txt": "base\n" });
+    personalConfig(fixture.state, "");
+    git(fixture.root, "branch", "side");
+    git(fixture.root, "switch", "--quiet", "side");
+    commitFile(fixture.root, "person.txt", "side\n", "Side");
+    git(fixture.root, "switch", "--quiet", "main");
+    commitFile(fixture.root, "person.txt", "main\n", "Main");
+    const incoming = incomingClone(fixture);
+    commitFile(incoming, "remote.txt", "remote\n", "Remote");
+    git(incoming, "push", "--quiet", "origin", "main");
+    personMergesDuringFetch(fixture);
+    const result = await chat(fixture, "git.pull", { strategy: "merge" });
+    expect(result).toEqual({ outcome: "blocked", reason: "operation-in-progress" });
+    // The person's merge and their resolution are exactly where they left them.
+    expect(existsSync(join(fixture.root, ".git", "MERGE_HEAD"))).toBe(true);
+    expect(readFileSync(join(fixture.root, "person.txt"), "utf8")).toBe("resolved by the person\n");
+    expect(git(fixture.root, "diff", "--cached", "--name-only")).toBe("person.txt");
+  });
+});
+
+describe("a pull whose upstream branch the remote deleted", () => {
+  it("stops with its own reason and leaves the branch where it was", async () => {
+    const fixture = repositories();
+    personalConfig(fixture.state, "");
+    git(fixture.root, "switch", "--quiet", "--create", "feature");
+    commitFile(fixture.root, "feature.txt", "feature\n", "Feature");
+    git(fixture.root, "push", "--quiet", "--set-upstream", "origin", "feature");
+    // The branch was merged and deleted on the remote; the checkout keeps its remote-tracking ref.
+    git(fixture.work, "push", "--quiet", "origin", "--delete", "feature");
+    const before = git(fixture.root, "rev-parse", "HEAD");
+    const result = await chat(fixture, "git.pull", {});
+    expect(result).toEqual({ outcome: "failed", reason: "upstream-branch-missing" });
+    expect(git(fixture.root, "rev-parse", "HEAD")).toBe(before);
   });
 });
 

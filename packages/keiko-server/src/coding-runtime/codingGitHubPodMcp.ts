@@ -443,8 +443,8 @@ class CodingGitHubPodService implements CodingGitHubPods {
               },
             ),
           activity: {
-            recordWrite: (id, tool, outcome, reason): void => {
-              recordEverydayGitHubWrite(log, id, tool, outcome, reason);
+            recordWrite: (id, tool, outcome, reason, otherGitHub): void => {
+              recordEverydayGitHubWrite(log, id, tool, outcome, reason, otherGitHub);
             },
             recordRead: (correlationId, operation, observation): void => {
               recordGitHubRead(log, correlationId, operation, observation);

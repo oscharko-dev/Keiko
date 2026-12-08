@@ -5,7 +5,7 @@ import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js"
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubReadBinding } from "./provider.js";
 import { gitHubReviewCodeSpan } from "./reviewProse.js";
-import { readGitHubReviewDelta, type GitHubReviewDelta } from "./reviewSince.js";
+import { countedDelta, readGitHubReviewDelta, type GitHubReviewDelta } from "./reviewSince.js";
 import {
   fetchFactPages,
   fetchThreadFacts,
@@ -232,16 +232,34 @@ function countOf(decided: ReadonlyMap<number, Decision>, state: Decision): numbe
 }
 
 /** The viewing person's latest submitted review, when it is on a revision other than the head. */
+/**
+ * A comment on one line, or a reply in a thread, is a review row with the state `COMMENTED` and no
+ * text. It says nothing about the pull request as a whole, so it does not become the point the
+ * person last reviewed.
+ */
+function isLineCommentOnly(row: Readonly<Record<string, unknown>>): boolean {
+  return row.state === "COMMENTED" && (typeof row.body !== "string" || row.body.trim() === "");
+}
+
+/** The commit a review row of this person names, when it is a review of the pull request as a whole. */
+function reviewedCommit(
+  row: Readonly<Record<string, unknown>>,
+  accountId: number,
+): string | undefined {
+  if (gitHubJsonObject(row.user)?.id !== accountId || row.state === "PENDING") return undefined;
+  if (isLineCommentOnly(row)) return undefined;
+  return typeof row.commit_id === "string" && isGitObjectId(row.commit_id)
+    ? row.commit_id
+    : undefined;
+}
+
 function earlierReviewCommit(
   reviews: NativeRows | undefined,
   accountId: number,
   head: string,
 ): string | undefined {
   let latest: string | undefined;
-  for (const row of reviews?.all ?? []) {
-    if (gitHubJsonObject(row.user)?.id !== accountId || row.state === "PENDING") continue;
-    if (typeof row.commit_id === "string" && isGitObjectId(row.commit_id)) latest = row.commit_id;
-  }
+  for (const row of reviews?.all ?? []) latest = reviewedCommit(row, accountId) ?? latest;
   return latest === head ? undefined : latest;
 }
 
@@ -368,6 +386,8 @@ const COPY = {
     sinceUnavailable:
       "Changes since the same reviewer's previous review could not be read, previously reviewed commit",
     sinceCommits: "commits",
+    sinceGone: "no count of changes is given, reviewed commits no longer on the branch",
+    sinceTooLarge: "the change is too large to count",
     sinceFiles: "files",
     unavailable: "unavailable",
     read: "Keiko read",
@@ -418,6 +438,8 @@ const COPY = {
     sinceUnavailable:
       "Änderungen seit dem vorigen Review derselben Person konnten nicht gelesen werden, zuvor geprüfter Commit",
     sinceCommits: "Commits",
+    sinceGone: "keine Änderungszahl, nicht mehr auf dem Branch vorhandene geprüfte Commits",
+    sinceTooLarge: "die Änderung ist zu groß, um sie zu zählen",
     sinceFiles: "Dateien",
     unavailable: "nicht verfügbar",
     read: "Keiko hat",
@@ -493,10 +515,14 @@ function sinceText(since: GitHubReviewSince, copy: Copy): string {
   const commit = since.commit.slice(0, 7);
   const { delta } = since;
   if (delta === undefined) return `${copy.sinceUnavailable} ${commit}.`;
-  const prefix = delta.filesAtLeast ? `${copy.atLeast.toLowerCase()} ` : "";
-  const files = `${prefix}${String(delta.files)}`;
-  const label = delta.rewritten ? copy.sinceRewritten : copy.since;
-  return `${label} ${commit}: ${copy.sinceCommits} ${String(delta.commits)}, ${copy.sinceFiles} ${files}.`;
+  const counts = countedDelta(delta);
+  if (counts === undefined)
+    return delta.rewritten
+      ? `${copy.sinceRewritten} ${commit}: ${copy.sinceGone} ${String(delta.behindBy)}.`
+      : `${copy.since} ${commit}: ${copy.sinceTooLarge}.`;
+  const prefix = counts.filesAtLeast ? `${copy.atLeast.toLowerCase()} ` : "";
+  const files = `${prefix}${String(counts.files)}`;
+  return `${copy.since} ${commit}: ${copy.sinceCommits} ${String(counts.commits)}, ${copy.sinceFiles} ${files}.`;
 }
 
 function readinessText(facts: GitHubReviewFacts, copy: Copy): string {

@@ -103,7 +103,7 @@ export interface GitHubCatalogContext extends ToolConsumerContext {
    * other pull number is refused unless the message itself names that number (`numbers`): the
    * link is the only target the person gave.
    */
-  readonly foreignLink?: { readonly podHost: string } | undefined;
+  readonly foreignLink?: { readonly podHost: string; readonly linkHost: string } | undefined;
   readonly explicitPull?:
     | {
         readonly repository: string;
@@ -455,20 +455,41 @@ function chatDeployment(context: Invocation): GitHubDeployment | undefined {
   return chatReadBinding(context)?.endpoints.deployment;
 }
 
+/**
+ * A write is refused before any card when the message links a pull request of another GitHub (the
+ * answer names both hosts, as a read does), continues another action or does not name its target.
+ */
+export function everydayWriteGuardRefusal(
+  input: GitHubEverydayWriteInput,
+  context: Pick<Invocation, "foreignLink" | "continuation" | "writeTarget">,
+): ManagedMcpToolResult | undefined {
+  const { foreignLink } = context;
+  if (foreignLink !== undefined)
+    return {
+      isError: true,
+      data: {
+        operation: input.operation,
+        outcome: "refused",
+        reason: "repository-outside-scope",
+        podHost: foreignLink.podHost,
+        linkHost: foreignLink.linkHost,
+      },
+    };
+  if (context.continuation !== undefined || context.writeTarget?.(input) !== true)
+    return {
+      isError: true,
+      data: { operation: input.operation, outcome: "refused", reason: "invalid-arguments" },
+    };
+  return undefined;
+}
+
 function everydayWriteForInvocation(
   input: GitHubEverydayWriteInput,
   context: Invocation,
 ): Promise<ManagedMcpToolResult> {
   const { actionId } = context.mutationGuard;
-  if (
-    context.foreignLink !== undefined ||
-    context.continuation !== undefined ||
-    context.writeTarget?.(input) !== true
-  )
-    return Promise.resolve({
-      isError: true,
-      data: { operation: input.operation, outcome: "refused", reason: "invalid-arguments" },
-    });
+  const guarded = everydayWriteGuardRefusal(input, context);
+  if (guarded !== undefined) return Promise.resolve(guarded);
   return actionId !== undefined && context.reviews?.write !== undefined
     ? context.reviews.write(input, actionId, context.signal, context.beforeEffect)
     : Promise.resolve({
@@ -481,8 +502,15 @@ function chatGitHubActivity(
   connections: GitHubConnectionRuntime,
 ): GitHubReadProviderOptions<Invocation>["activity"] {
   return {
-    recordWrite: (id, operation, outcome, reason): void => {
-      recordEverydayGitHubWrite(connections.activityLog, id, operation, outcome, reason);
+    recordWrite: (id, operation, outcome, reason, otherGitHub): void => {
+      recordEverydayGitHubWrite(
+        connections.activityLog,
+        id,
+        operation,
+        outcome,
+        reason,
+        otherGitHub,
+      );
     },
     recordRead: (correlationId, operation, observation): void => {
       recordGitHubRead(connections.activityLog, correlationId, operation, observation);

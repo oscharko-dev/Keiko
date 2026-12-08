@@ -87,3 +87,35 @@ repository. For a destination that belongs to another user, choose another desti
 folder button reports that the chooser is not available, enter the folder path instead; the button
 asks the server before it says so. The mode tabs are disabled while a request is pending, so a
 result always lands in the tab that sent it.
+
+## A `.keiko-clone-<id>` folder is left beside a destination
+
+| Field             | Value                                        |
+| ----------------- | -------------------------------------------- |
+| Severity          | Low                                          |
+| Surface           | Local files                                  |
+| Stable identifier | `git.clone.outcome` (none after a hard kill) |
+
+**Symptom**
+
+A hidden folder named `.keiko-clone-` followed by a UUID sits next to the folder a clone was meant to
+create. It holds a partial clone.
+
+**Root Cause**
+
+A clone runs in a private staging folder beside the destination and is published by one rename. A
+failed or cancelled clone removes that folder itself. A process that was killed hard (power loss,
+`kill -9`, a crash of the whole app) cannot clean up, so its staging folder stays. Keiko does not
+sweep such folders: a clone of another Keiko process, or one running for many hours, is
+indistinguishable from an abandoned one by name or age, and a deletion by pattern could remove work
+that is still running. The destination itself was never created, so no project is registered.
+
+**Diagnostic Steps**
+
+Find the clone's `git.clone.outcome` line by its correlation id; a killed process wrote none. Check
+that no Keiko process is cloning into that parent folder.
+
+**Resolution**
+
+Delete the one `.keiko-clone-<id>` folder yourself after you confirmed no clone is running, then
+clone again.

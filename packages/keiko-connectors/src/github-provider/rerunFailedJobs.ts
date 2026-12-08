@@ -2,6 +2,7 @@ import {
   GITHUB_RERUN_WORKFLOW_MAX,
   type GitHubRerunConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/text-safety";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GitHubReadRefusal } from "./refusals.js";
 import { repositoryRead } from "./requests.js";
@@ -88,7 +89,8 @@ function workflowName(run: Readonly<Record<string, unknown>>): string | undefine
   const raw = typeof run.name === "string" ? run.name : run.path;
   if (typeof raw !== "string") return undefined;
   // Untrusted text shown on a card: one line, bounded, no control characters.
-  const name = raw
+  const name = stripUnsafeFormatChars(raw)
+    .replaceAll(/\p{Cf}+/gu, "")
     .replaceAll(/[\p{Cc}\s]+/gu, " ")
     .trim()
     .slice(0, GITHUB_RERUN_WORKFLOW_MAX);
@@ -119,10 +121,24 @@ function pinRun(
 /** After the request GitHub registers the next attempt asynchronously; the readback waits for it. */
 export const GITHUB_RERUN_READBACK_DELAYS_MS: readonly number[] = [500, 1000, 2000, 3000];
 export type GitHubRerunPause = (milliseconds: number) => Promise<void>;
-const realPause: GitHubRerunPause = (milliseconds) =>
-  new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
+function abortablePause(signal: AbortSignal | undefined): GitHubRerunPause {
+  return (milliseconds) =>
+    new Promise((resolve) => {
+      if (signal?.aborted === true) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, milliseconds);
+      function onAbort(): void {
+        clearTimeout(timer);
+        resolve();
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+}
 
 async function attemptAdvanced(
   read: GitHubReviewRead,
@@ -139,21 +155,27 @@ async function attemptAdvanced(
 /**
  * The independent readback: the same run, at the same head, one attempt further. One immediate read
  * is not enough, because the attempt appears a moment after GitHub accepts the request, so the read
- * repeats within a short, fixed bound.
+ * repeats within a short, fixed bound. An aborted turn stops it at once: no further wait or read.
  */
 export async function gitHubRerunAdvanced(
   read: GitHubReviewRead,
   repositoryId: number,
   args: CatalogJsonObject,
   pin: GitHubRerunPin | undefined,
-  pause: GitHubRerunPause = realPause,
+  pause?: GitHubRerunPause,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const { runId } = args;
-  if (pin === undefined || !positive(runId)) return false;
-  if (await attemptAdvanced(read, repositoryId, runId, pin)) return true;
-  for (const delay of GITHUB_RERUN_READBACK_DELAYS_MS) {
-    await pause(delay);
+  const aborted = (): boolean => signal?.aborted === true;
+  if (pin === undefined || !positive(runId) || aborted()) return false;
+  const wait = pause ?? abortablePause(signal);
+  // One read now, then one after each delay, in order, until the attempt moved or the delays end.
+  const readFrom = async (index: number): Promise<boolean> => {
     if (await attemptAdvanced(read, repositoryId, runId, pin)) return true;
-  }
-  return false;
+    const delay = GITHUB_RERUN_READBACK_DELAYS_MS[index];
+    if (delay === undefined) return false;
+    await wait(delay);
+    return aborted() ? false : await readFrom(index + 1);
+  };
+  return await readFrom(0);
 }

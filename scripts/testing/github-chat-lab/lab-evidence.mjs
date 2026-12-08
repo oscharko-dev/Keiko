@@ -49,6 +49,13 @@ const NUMERIC_FIELDS = new Set([
   "auditFollowCount",
   "auditLackCount",
   "auditNoneCount",
+  "runAttemptBefore",
+  "runAttemptAfter",
+  "assetCount",
+  "notesByteCount",
+  "windowPullCount",
+  "windowMergedCount",
+  "windowReviewerCount",
 ]);
 const FLAG_FIELDS = new Set([
   "passed",
@@ -65,6 +72,7 @@ const FLAG_FIELDS = new Set([
   "cardsPersisted",
   "baseAdvancedBeforeApproval",
   "staleBaseRefused",
+  "notesDigestEqual",
 ]);
 const ROW_ARRAYS = new Set(["cases", "hiddenContent"]);
 const DIGEST_FIELDS = new Set(["headDigest", "fixtureDigest", "modelDigest"]);

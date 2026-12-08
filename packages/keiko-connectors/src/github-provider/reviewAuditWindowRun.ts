@@ -22,11 +22,17 @@ export const GITHUB_AUDIT_WINDOW_PULLS_PER_CALL = 30;
  */
 export const GITHUB_AUDIT_WINDOW_READS_PER_CALL = 120;
 /**
- * Rows of one list page. A pull request row carries its whole body and both repositories: measured
- * on GitHub, a page of 100 was 3.6 MB and a page of 30 was 1.2 MB, over the transport's 1 MB cap,
- * which refuses the read. Ten rows stay under it for bodies up to GitHub's 65,536-character limit.
+ * Rows of one list page. A pull request row carries its whole body and both repositories, and the
+ * audit needs only five of its fields, which the list cannot be asked to leave out. Measured on
+ * GitHub, a page of 100 was 3.6 MB and a page of 30 was 1.2 MB, over the transport's 1,000,000-byte
+ * cap, which refuses the read. Ten rows pass it for ordinary bodies. A page the transport cuts is
+ * read again in parts of {@link GITHUB_AUDIT_LIST_PART_SIZES}, down to single rows, so that even
+ * the largest body GitHub allows (65,536 characters, 196,608 bytes in UTF-8) is read and one
+ * extreme row never refuses the whole audit. Page numbers stay those of ten rows.
  */
 export const GITHUB_AUDIT_LIST_PAGE_SIZE = 10;
+/** The sizes a list page is read in, each dividing the one before it. */
+export const GITHUB_AUDIT_LIST_PART_SIZES = [GITHUB_AUDIT_LIST_PAGE_SIZE, 5, 1] as const;
 const CURSOR = /^aw-([0-9a-f]{32})-([1-9]\d{0,4})-(\d{1,2})$/u;
 /** Continuations kept in memory, oldest dropped first. */
 const MEMO_MAX = 32;
@@ -35,6 +41,8 @@ export const GITHUB_AUDIT_CURSOR_PATTERN = "^aw-[0-9a-f]{32}-[1-9][0-9]{0,4}-[0-
 
 export interface Refused {
   readonly refused: GitHubReadRefusal;
+  /** What the model does next, when the refusal has a remedy of its own. */
+  readonly message?: string;
 }
 
 /** One page of GitHub's pull request list. */

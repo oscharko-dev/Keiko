@@ -119,6 +119,32 @@ describe("re-running failed jobs", () => {
     expect(pause).toHaveBeenCalledTimes(GITHUB_RERUN_READBACK_DELAYS_MS.length);
   });
 
+  it("stops the readback at once when the person aborts, without another read or pause", async () => {
+    const controller = new AbortController();
+    const pause = vi.fn(() => {
+      controller.abort();
+      return Promise.resolve();
+    });
+    const read = github({ [PULL_PATH]: [pull()], [RUN_PATH]: [run()] });
+    const p = { ...ports(read), pause, signal: controller.signal };
+    await expect(
+      executeGitHubMutation("github.rerun-failed-jobs", ARGS, binding, p),
+    ).resolves.toEqual({ outcome: "refused", reason: "outcome-unknown" });
+    expect(pause).toHaveBeenCalledTimes(1);
+    // The pull request and the run before the request, one readback right after it, then none.
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not wait at all when the person already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const pause = vi.fn(instant);
+    const read = github({ [PULL_PATH]: [pull()], [RUN_PATH]: [run()] });
+    const p = { ...ports(read), pause, signal: controller.signal };
+    await executeGitHubMutation("github.rerun-failed-jobs", ARGS, binding, p);
+    expect(pause).not.toHaveBeenCalled();
+  });
+
   it("does not run a run that moved on since the card showed it", async () => {
     const p = {
       ...ports(github({ [PULL_PATH]: [pull()], [RUN_PATH]: [run({ run_attempt: 3 })] })),
@@ -140,6 +166,18 @@ describe("re-running failed jobs", () => {
       rerun: { workflow: "Release build", event: "workflow_dispatch", attempt: 1, head: HEAD },
     });
   });
+
+  it.each(["\u202E", "\u2066", "\u2069", "\u200B", "\u200D", "\u00AD", "\uFEFF"])(
+    "drops the format character U+%s from an untrusted workflow name before it reaches the card",
+    async (character) => {
+      const read = github({
+        [PULL_PATH]: [pull()],
+        [RUN_PATH]: [run({ name: `Re${character}lease` })],
+      });
+      const preview = await previewGitHubRerun(read, 17, ARGS);
+      expect(preview).toMatchObject({ rerun: { workflow: "Release" } });
+    },
+  );
 
   it.each([
     ["no name", { name: undefined, path: undefined }],
@@ -195,17 +233,23 @@ describe("re-running failed jobs", () => {
     const p = ports(github({ [PULL_PATH]: [response({ number: 8, head: { sha: HEAD } })] }));
     await expect(
       executeGitHubMutation("github.rerun-failed-jobs", ARGS, binding, p),
-    ).resolves.toMatchObject({ outcome: "refused" });
+    ).resolves.toEqual({ outcome: "refused", reason: "github-response-unavailable" });
     expect(p.write).not.toHaveBeenCalled();
   });
 
   it("states a rejected request and writes nothing again", async () => {
     const p = ports(
       github({ [PULL_PATH]: [pull()], [RUN_PATH]: [run()] }),
-      response({ message: "Must have admin rights to Repository." }, 403),
+      response(
+        {
+          message: "Must have admin rights to Repository.",
+          documentation_url: "https://docs.github.com/rest/actions/workflow-runs",
+        },
+        403,
+      ),
     );
     const result = await executeGitHubMutation("github.rerun-failed-jobs", ARGS, binding, p);
-    expect(result).toMatchObject({ outcome: "refused" });
+    expect(result).toEqual({ outcome: "refused", reason: "access-forbidden" });
     expect(p.write).toHaveBeenCalledTimes(1);
   });
 

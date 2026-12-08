@@ -33,6 +33,8 @@ export interface GitHubEverydayWriteInput {
   readonly binding: GitHubReadBinding;
   /** Report entry into native dispatch, or definitive proof the provider did not apply it. */
   readonly onDispatch?: (possible: boolean) => void;
+  /** The person's abort of the turn, for waits a write makes after its request. */
+  readonly signal?: AbortSignal;
 }
 
 export const GITHUB_WRITE = gitHubWriteDeclaration(
@@ -95,6 +97,7 @@ function prepare<Context extends ManagedMcpInvocationContext>(
     argumentsDigest: sha256Hex(canonicalise(wire)),
     repository,
     binding,
+    signal: context.signal,
   };
 }
 
@@ -163,12 +166,14 @@ async function observeWrite<Context extends ManagedMcpInvocationContext>(
   context: Context,
 ): Promise<ManagedMcpToolResult> {
   let reason: string | undefined = "internal";
+  let otherGitHub = false;
   const dispatch = { possible: false };
   try {
     context.signal.throwIfAborted();
     const result = await execute(options, entry, args, context, (next) => {
       dispatch.possible = next;
     });
+    otherGitHub = result.data.podHost !== undefined;
     if (result.data.outcome === "completed") reason = undefined;
     else if (typeof result.data.reason === "string") reason = result.data.reason;
     else {
@@ -183,6 +188,8 @@ async function observeWrite<Context extends ManagedMcpInvocationContext>(
     let outcome: "completed" | "uncertain" | "refused" = "refused";
     if (reason === undefined) outcome = "completed";
     else if (reason === "outcome-unknown") outcome = "uncertain";
-    options.activity.recordWrite?.(context.correlationId, entry.tool, outcome, reason);
+    if (otherGitHub)
+      options.activity.recordWrite?.(context.correlationId, entry.tool, outcome, reason, true);
+    else options.activity.recordWrite?.(context.correlationId, entry.tool, outcome, reason);
   }
 }

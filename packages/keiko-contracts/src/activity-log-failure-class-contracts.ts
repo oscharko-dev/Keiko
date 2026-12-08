@@ -7097,15 +7097,24 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLifecycleOperations: {
       start: [],
       state: [],
-      end: ["git.delivery.mutation.completed"],
+      end: ["git.delivery.mutation.completed", "git.delivery.pr-checkout.switched"],
       failure: [],
       loss: [],
     },
-    requiredCausalOperations: ["git.delivery.mutation.completed"],
+    requiredCausalOperations: [
+      "git.delivery.mutation.completed",
+      "git.delivery.pr-checkout.switched",
+    ],
     requiredLossOperations: [],
-    requiredProofOperations: ["git.delivery.mutation.completed"],
+    requiredProofOperations: [
+      "git.delivery.mutation.completed",
+      "git.delivery.pr-checkout.switched",
+    ],
     requiredReplayProofIds: [],
-    requiredResourceOperations: ["git.delivery.mutation.completed"],
+    requiredResourceOperations: [
+      "git.delivery.mutation.completed",
+      "git.delivery.pr-checkout.switched",
+    ],
     requiredEvidenceClasses: [
       "closed-enum",
       "completeness-state",

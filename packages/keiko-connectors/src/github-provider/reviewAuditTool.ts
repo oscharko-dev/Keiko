@@ -46,7 +46,7 @@ export { GITHUB_REVIEW_AUDIT, type GitHubReviewAuditObservation };
 const TITLE = "Audit pull request reviews, for a page or a time window";
 // At most GITHUB_DISCOVERY_DESCRIPTION_MAX characters: github_discover lists it as written.
 const DESCRIPTION =
-  "Audit pull request reviews and their templates. With since, until, mergedOnly, author or reviewer, Keiko counts decisions on the merged commit and reviewers; call again with the same filters and nextCursor until window.complete. Quote Keiko's counts.";
+  "Audit PR reviews and templates. With since, until, mergedOnly, author or reviewer, Keiko counts merge decisions and reviewers; repeat with nextCursor until window.complete. Quote its counts; report truncated, reviewsIncomplete, reviewerUnknown above 0.";
 const NATURAL = { type: "integer", minimum: 0 } as const;
 const STRING = { type: "string" } as const;
 
@@ -133,9 +133,10 @@ const REVIEWER = object(
     pulls: NATURAL,
     approved: NATURAL,
     changesRequested: NATURAL,
+    dismissed: NATURAL,
     commentedOnly: NATURAL,
   },
-  ["login", "pulls", "approved", "changesRequested", "commentedOnly"],
+  ["login", "pulls", "approved", "changesRequested", "dismissed", "commentedOnly"],
 );
 const WINDOW_RESULT = object(
   {
@@ -197,6 +198,11 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
         operation: { type: "string", enum: [GITHUB_REVIEW_AUDIT] },
         outcome: { type: "string", enum: ["succeeded", "refused"] },
         ...GITHUB_READ_REFUSAL_SCHEMA,
+        // What to do next, when a refusal has a remedy of its own (an expired continuation).
+        message: { type: "string", maxLength: 400 },
+        // The two hosts of a pull request link that belongs to another GitHub than the Pod's.
+        podHost: { type: "string", maxLength: 255 },
+        linkHost: { type: "string", maxLength: 255 },
         repository: GITHUB_READ_REPOSITORY,
         page: NATURAL,
         nextPage: NATURAL,
@@ -276,20 +282,32 @@ interface Connection {
   readonly page: number;
 }
 
+/** Why a call names no connection, and the facts that go with the refusal. */
+interface Unconnected {
+  readonly reason: GitHubReadRefusal;
+  readonly facts?: CatalogJsonObject;
+}
+
 /** The connection, repository and page a call names, or why it names none. */
 function connect<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
   args: CatalogJsonObject,
   context: Context,
-): Connection | GitHubReadRefusal {
-  // A link to another GitHub host refuses every read of the turn, like the other reads.
-  if (options.foreignTarget?.(context) !== undefined) return "repository-outside-scope";
+): Connection | Unconnected {
+  // A link to another GitHub host refuses every read of the turn, like the other reads, and names
+  // both hosts the way they do.
+  const foreign = options.foreignTarget?.(context);
+  if (foreign !== undefined)
+    return {
+      reason: "repository-outside-scope",
+      facts: { podHost: foreign.podHost, linkHost: foreign.linkHost },
+    };
   const binding = options.binding(context);
-  if (binding === undefined) return "connector-scope-missing";
+  if (binding === undefined) return { reason: "connector-scope-missing" };
   const page = args.page === undefined ? 1 : positive(args.page);
-  if (page === undefined || page > PAGE_MAX) return "invalid-arguments";
+  if (page === undefined || page > PAGE_MAX) return { reason: "invalid-arguments" };
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return "repository-outside-scope";
+  if (repository === undefined) return { reason: "repository-outside-scope" };
   const read: GitHubReviewRead = (query) => {
     context.signal.throwIfAborted();
     return context.beforeEffect()
@@ -323,12 +341,12 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   context: Context,
   memo: WindowMemo,
 ): Promise<AuditOutcome> {
-  const refuse = (reason: GitHubReadRefusal): AuditOutcome => ({
-    result: githubReadRefusal(reason),
+  const refuse = (reason: GitHubReadRefusal, facts: CatalogJsonObject = {}): AuditOutcome => ({
+    result: githubReadRefusal(reason, facts),
     seen: { ...REFUSED_FACTS, outcome: "refused", reason },
   });
   const connection = connect(options, args, context);
-  if (typeof connection === "string") return refuse(connection);
+  if ("reason" in connection) return refuse(connection.reason, connection.facts);
   const { binding, repository, read } = connection;
   const source = options.reviewTemplates?.(context) ?? {};
   const templates = await readTemplates(read, binding, repository, source);
@@ -340,7 +358,9 @@ async function execute<Context extends ManagedMcpInvocationContext>(
         memo,
       )
     : await auditedPage(connection, templates);
-  return "refused" in done ? refuse(done.refused) : done;
+  return "refused" in done
+    ? refuse(done.refused, done.message === undefined ? {} : { message: done.message })
+    : done;
 }
 
 /** An audit its caller cancelled is recorded as aborted, not as a defect of the audit. */

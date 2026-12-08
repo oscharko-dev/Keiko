@@ -124,3 +124,62 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+// `--check` runs while the same server is up: it must never take the exclusive state lock, and it
+// must never start a second writer that could change what the running server owns (#4659).
+it.each(["jira", "github"] as const)(
+  "lets a %s check run beside a running server without taking its lock or touching its state",
+  (connector) => {
+    inDirectory((directory) => {
+      const server = openConnectorState(directory, connector);
+      try {
+        const databaseBefore = readFileSync(join(directory, `${connector}.sqlite`));
+        const logsBefore = existsSync(join(directory, "logs"));
+        const check = openConnectorState(directory, connector, "check");
+        try {
+          expect(check.db.prepare("SELECT count(*) AS n FROM chat_tool_mutations").get()?.n).toBe(
+            0,
+          );
+          check.log.write({ level: "info", op: "check", message: "check" } as never);
+        } finally {
+          check.close();
+        }
+        // The check is gone and the running server still owns the directory.
+        expect(() => openConnectorState(directory, connector)).toThrow(/already in use/u);
+        expect(readFileSync(join(directory, `${connector}.sqlite`))).toEqual(databaseBefore);
+        expect(existsSync(join(directory, "logs"))).toBe(logsBefore);
+      } finally {
+        server.close();
+      }
+    });
+  },
+);
+
+it("keeps the full state for a check in an idle directory and frees the lock afterwards", () => {
+  inDirectory((directory) => {
+    const check = openConnectorState(directory, "jira", "check");
+    expect(existsSync(join(directory, "jira.sqlite"))).toBe(true);
+    check.close();
+    openConnectorState(directory, "jira").close();
+  });
+});
+
+it("still refuses a second server start while a check or a server holds the directory", () => {
+  inDirectory((directory) => {
+    const check = openConnectorState(directory, "github", "check");
+    try {
+      expect(() => openConnectorState(directory, "github")).toThrow(/already in use/u);
+    } finally {
+      check.close();
+    }
+  });
+});
+
+it("rejects a check against the other connector's state directory like a server does", () => {
+  inDirectory((directory) => {
+    openConnectorState(directory, "jira").close();
+    expect(() => openConnectorState(directory, "github", "check")).toThrow(
+      /separate state directory/u,
+    );
+  });
+});

@@ -25,7 +25,7 @@ type SupportedReadRefusal =
  * operation is absent from GitHub nor invents a way to do it.
  */
 export const GITHUB_NOT_SUPPORTED_RULE =
-  "Keiko does not support this GitHub operation yet. Tell the person so and give the grade and the reason. Do not say GitHub lacks it and do not try another operation in its place.";
+  "Keiko does not support this GitHub operation yet. Tell the person so and give the grade and the reason. Do not say GitHub lacks it. Do not try another operation in its place unless the reason names the one to use.";
 
 // Runtime catalog and Activity Log share one closed vocabulary. The rules below verify that
 // the list also covers every native and local refusal accepted by the read provider.

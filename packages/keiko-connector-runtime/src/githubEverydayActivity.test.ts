@@ -142,6 +142,29 @@ it.each(Object.entries(PROOFS))(
   },
 );
 
+it("marks a write refused for another GitHub with a closed marker and no host", () => {
+  const write = vi.fn<(event: object) => void>();
+  recordEverydayGitHubWrite(
+    { write },
+    context.correlationId,
+    "github.rerun-failed-jobs",
+    "refused",
+    "repository-outside-scope",
+    true,
+  );
+  const event = write.mock.calls[0]?.[0];
+  if (!event) throw new Error("Missing GitHub mutation event");
+  const line = formatActivityLogProofLine(event);
+  expect(JSON.parse(line)).toMatchObject({
+    op: "github.rerun-failed-jobs",
+    correlationId: context.correlationId,
+    outcome: "refused",
+    reason: "repository-outside-scope",
+    otherGitHub: true,
+  });
+  expect(line).not.toMatch(/ghe\.com|github\.com/u);
+});
+
 it("marks an uncertain mutation as unknown using closed evidence", () => {
   const write = vi.fn<(event: object) => void>();
   recordEverydayGitHubWrite(

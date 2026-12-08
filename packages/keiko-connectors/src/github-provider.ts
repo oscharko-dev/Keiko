@@ -14,6 +14,7 @@ export {
   githubPodReadOperations,
   MAX_GITHUB_REPOSITORY_PAGE,
   GITHUB_REVIEW_THREADS_QUERY,
+  GITHUB_JOB_LOG_TIMEOUT_MS,
   githubReviewThreadAnchorOperation,
   type GitHubReadOperation,
   type GitHubReadTool,

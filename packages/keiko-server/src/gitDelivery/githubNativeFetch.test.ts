@@ -9,7 +9,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
-import { pullRequestHeadFromFetchHead } from "./pullRequestFetchHead.js";
+import { ownedPullRequestRef, pullRequestRefspec } from "./pullRequestFetchHead.js";
 import type { PullMerge } from "./syncDestinationPin.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
@@ -161,59 +161,6 @@ it("stops a fetch whose authority was revoked at the channel as authority-change
       errorKind: "authority-denied",
       extra: { stage: "authority-changed" },
     });
-  } finally {
-    await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
-  }
-});
-
-// The transfer succeeds (a stand-in process that exits cleanly), then the import configuration
-// cannot be written because its file already exists: the cause must reach the log, not vanish.
-it("records the cause when the import arguments cannot be prepared", async () => {
-  const cwd = await fetchableRepository();
-  const activityLog = captureActivityLog();
-  const git = (args: readonly string[]): void => {
-    execFileSync("git", args, { cwd, env: gitEnv(), stdio: "ignore" });
-  };
-  git(["config", "branch.main.remote", "origin"]);
-  git(["config", "branch.main.merge", "refs/heads/main"]);
-  const importFetched = vi.fn();
-  try {
-    const fetch = createGitHubNativeFetch({
-      remoteAlias: "origin",
-      remoteUrl: "https://example.invalid/team/project.git",
-      credential: {
-        configArgs: [],
-        wrapSpawn: (spawn): SpawnFn => {
-          return (_command, _args, options) => {
-            writeFileSync(join(options.cwd, "keiko-import.config"), "");
-            importFetched();
-            return spawn(process.execPath, ["-e", ""], options);
-          };
-        },
-      },
-      fetchIsCurrent: () => true,
-      importIsCurrent: () => Promise.resolve(true),
-      activityLog: activityLog.sink,
-      correlationId: "github-native-fetch-import",
-    });
-    await expect(
-      fetch(["pull", "--ff-only"], { cwd, timeoutMs: 15_000, maxBytes: 16_384 }),
-    ).resolves.toMatchObject({ exitCode: 128, stdout: "", stderr: "" });
-    expect(importFetched).toHaveBeenCalledTimes(1);
-    const events = activityLog.events.filter((line) => line.op === "github.fetch.stage-failed");
-    expect(events).toHaveLength(1);
-    const [event] = events;
-    expect(event).toMatchObject({
-      correlationId: "github-native-fetch-import",
-      level: "warn",
-      errorKind: "write-failed",
-      extra: { stage: "scratch-unavailable", failureKind: expect.any(String) as unknown },
-    });
-    expectActivityLogProof(
-      "github.fetch.stage-failed.body-free",
-      formatActivityLogProofLine(event ?? {}),
-    );
-    expect(JSON.stringify(event)).not.toContain(cwd);
   } finally {
     await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -565,15 +512,16 @@ function connectedPullRequestFetch(
   };
 }
 
-it("fetches one pull request head through the connection into FETCH_HEAD alone", async () => {
+it("fetches one pull request head through the connection into the ref the checkout owns", async () => {
   const fixture = await pullRequestFixture();
   const activityLog = captureActivityLog();
   try {
-    const fetch = connectedPullRequestFetch(fixture, "refs/pull/7/head", activityLog);
+    const owned = ownedPullRequestRef();
+    const fetch = connectedPullRequestFetch(fixture, pullRequestRefspec(7, owned), activityLog);
     await expect(fetch.run()).resolves.toMatchObject({ exitCode: 0 });
     expect(fetch.transfers()).toBe(1);
-    const record = readFileSync(join(fixture.root, ".git", "FETCH_HEAD"), "utf8");
-    expect(pullRequestHeadFromFetchHead(record, 7)).toBe(fixture.pullHead);
+    expect(gitIn(fixture.root, "rev-parse", owned)).toBe(fixture.pullHead);
+    expect(gitIn(fixture.root, "for-each-ref", "--format=%(refname)", "refs/keiko/")).toBe(owned);
     // Nothing else moved: no tracking ref, no pull request ref, no remote, HEAD where it was.
     expect(gitIn(fixture.root, "rev-parse", "refs/remotes/origin/main")).toBe(fixture.base);
     expect(gitIn(fixture.root, "for-each-ref", "--format=%(refname)", "refs/pull/")).toBe("");
@@ -590,6 +538,9 @@ it("fetches one pull request head through the connection into FETCH_HEAD alone",
 it.each([
   "refs/heads/main",
   "refs/pull/7/head:refs/heads/main",
+  "refs/pull/7/head:refs/keiko/pr-checkout/zz",
+  "refs/pull/7/head:refs/keiko/pr-checkout/0123456789abcdef01234567/x",
+  "+refs/pull/7/head:refs/keiko/pr-checkout/0123456789abcdef01234567",
   "+refs/pull/7/head",
   "refs/pull/0/head",
   "refs/pull/7/merge",

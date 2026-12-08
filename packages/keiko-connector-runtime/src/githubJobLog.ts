@@ -34,6 +34,8 @@ const OUTCOMES = [
   "too-large",
   "credential-reflected",
   "unreachable",
+  "cancelled",
+  "route-refused",
 ] as const;
 type JobLogOutcome = (typeof OUTCOMES)[number];
 
@@ -53,6 +55,7 @@ const GITHUB_CHECK_LOG = defineActivityLogOperation({
       values: ["github-storage", "other"],
     },
     bytes: { type: "integer", dataClass: "count", required: false },
+    status: { type: "integer", dataClass: "count", required: false },
     tailBytes: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
@@ -75,6 +78,8 @@ export interface GitHubJobLogHop {
   readonly fetchImpl?: typeof fetch | undefined;
   readonly correlationId?: string | undefined;
   readonly signal: AbortSignal;
+  /** The caller's own signal, alone: when it aborted, the person stopped, the network did not fail. */
+  readonly callerSignal?: AbortSignal | undefined;
   /** The transport's own test for text that spells the connection's credential. */
   readonly reflects: (text: string) => boolean;
 }
@@ -82,6 +87,7 @@ export interface GitHubJobLogHop {
 interface CheckLogFacts {
   readonly storage?: "github-storage" | "other";
   readonly bytes?: number;
+  readonly status?: number;
   readonly tailBytes?: number;
 }
 
@@ -94,12 +100,30 @@ function recordCheckLog(
     activityLogEvent(
       GITHUB_CHECK_LOG,
       {
-        level: outcome === "read" ? "info" : "warn",
+        level: outcome === "read" || outcome === "cancelled" ? "info" : "warn",
         correlationId: hop.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
       },
       { outcome, ...facts },
     ),
   );
+}
+
+/** Records GitHub's own refusal of the log route, by its status only. */
+export function recordJobLogRouteRefused(
+  hop: Pick<GitHubJobLogHop, "gatewayLog" | "correlationId">,
+  status: number,
+): void {
+  recordCheckLog(hop, "route-refused", { status });
+}
+
+/**
+ * Records a storage hop that broke off. A person's Stop is a cancellation, not a network fault, so
+ * a support analysis does not point at the customer's storage; the timeout alone stays unreachable.
+ */
+function recordBrokenHop(hop: GitHubJobLogHop, storage: "github-storage" | "other"): void {
+  recordCheckLog(hop, hop.callerSignal?.aborted === true ? "cancelled" : "unreachable", {
+    storage,
+  });
 }
 
 /** Records that GitHub answered the log route without the redirect it documents. */
@@ -142,7 +166,8 @@ function decodeTail(tail: Uint8Array, headDropped: boolean): string {
   const text = new TextDecoder("utf-8", { fatal: false }).decode(tail.subarray(start));
   if (!headDropped) return text;
   const line = text.indexOf("\n");
-  return line < 0 ? text : text.slice(line + 1);
+  // A last line longer than the kept end has no earlier break: its end is kept, not dropped.
+  return line < 0 || text.slice(line + 1).trim() === "" ? text : text.slice(line + 1);
 }
 
 function unavailable(truncated: boolean): GitHubHttpReadResult {
@@ -167,9 +192,9 @@ async function storageResponse(
       fetchImpl: hop.fetchImpl,
     });
   } catch (error) {
-    // Unreachable, refused by the egress policy or out of time: the outcome is recorded here and
-    // the transport keeps classifying the error, so the refusal keeps its own reason.
-    recordCheckLog(hop, "unreachable", { storage });
+    // Unreachable, refused by the egress policy, stopped or out of time: the outcome is recorded
+    // here and the transport keeps classifying the error, so the refusal keeps its own reason.
+    recordBrokenHop(hop, storage);
     throw error;
   }
 }
@@ -187,7 +212,7 @@ async function readStoredLog(
     if (error instanceof GatewayResponseBodyValidationError && error.validation === "size-exceeded")
       return undefined;
     // The storage's answer broke off before its end; the transport classifies the error.
-    recordCheckLog(hop, "unreachable", { storage });
+    recordBrokenHop(hop, storage);
     throw error;
   });
   if (read === undefined || read.overLimit) {

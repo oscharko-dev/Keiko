@@ -103,4 +103,18 @@ describe("the card and journal of a re-run", () => {
     });
     expect(seen.cards).toHaveLength(0);
   });
+
+  it.each([
+    ["a green run", { conclusion: "success" }, "invalid-arguments"],
+    [
+      "a run of another head than the pull request",
+      { head_sha: "b".repeat(40) },
+      "pull-request-changed",
+    ],
+  ])("refuses %s while the card is prepared, so nobody approves it", async (_name, run, reason) => {
+    const seen: Seen = { cards: [], keys: [] };
+    const result = await executeConfirmedGitHubWrite(input, session(run, seen));
+    expect(result).toMatchObject({ isError: true, data: { outcome: "refused", reason } });
+    expect(seen.cards).toHaveLength(0);
+  });
 });

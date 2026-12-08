@@ -366,7 +366,7 @@ describe("the failed job's log walk", () => {
     "Run node fixture.mjs\nError: Synthetic fixture identity required\n##[error]Process completed with exit code 1.";
   const item = (overrides) => ({
     type: "log",
-    id: "77",
+    runId: 77,
     title: "checks",
     text: LOG,
     untrusted: true,
@@ -383,7 +383,7 @@ describe("the failed job's log walk", () => {
   it("refuses a trusted, foreign, renamed or cut excerpt, and a result without one", () => {
     for (const overrides of [
       { untrusted: false },
-      { id: "78" },
+      { runId: 78 },
       { title: "build" },
       { type: "job" },
       { text: `${LOG}\nCleaning up orphan processes` },

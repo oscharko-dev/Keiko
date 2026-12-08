@@ -292,6 +292,7 @@ async function execute(
     approvedBranch: prepared.branch,
     approvedRelease: prepared.release,
     approvedRerun: prepared.rerun,
+    signal: input.signal,
   });
   return result.outcome === "refused"
     ? refusal(input, result.reason)

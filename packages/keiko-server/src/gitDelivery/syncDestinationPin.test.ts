@@ -197,9 +197,21 @@ describe("a fetch pinned to the reviewed address", () => {
       expect(transport.runs).toHaveLength(3);
       const [fetch, head, run] = transport.runs as [Run, Run, Run];
       expect(head.args).toContain("ls-remote");
-      const remote = fetch.args.at(-1) ?? "";
+      const sentinel = fetch.args.indexOf("--");
+      const remote = fetch.args[sentinel + 1] ?? "";
       expect(remote).toMatch(/^keiko-sync-[0-9a-f]{24}$/u);
-      expect(fetch.args.slice(-4)).toEqual(["fetch", "--no-tags", "--", remote]);
+      expect(fetch.args.slice(sentinel - 2, sentinel + 2)).toEqual([
+        "fetch",
+        "--no-tags",
+        "--",
+        remote,
+      ]);
+      // The remote's refspecs travel as before, and the card's own branch is named too, so a remote
+      // that deleted it fails the fetch instead of leaving a stale remote-tracking ref behind.
+      expect(fetch.args.slice(sentinel + 2)).toEqual([
+        "+refs/heads/*:refs/remotes/origin/*",
+        "+refs/heads/main:refs/remotes/origin/main",
+      ]);
       // The pull joins the remote-tracking branch the fetch updated, never the remote again, and
       // never overwrites a file Git ignores.
       expect(run.args.slice(-5)).toEqual([
@@ -215,6 +227,31 @@ describe("a fetch pinned to the reviewed address", () => {
       expect(fetch.configuration).toContain("\tskipfetchall\n");
     },
   );
+
+  it("says so when the ignored files could not be read before a merge, and never runs the merge", async () => {
+    const root = tracking("refs/heads/main", true);
+    const log = captureActivityLog();
+    const runs: string[] = [];
+    const runner: GitProcessRunner = (args) => {
+      const command = args.find((arg) =>
+        ["fetch", "diff", "ls-files", "merge", "ls-remote"].includes(arg),
+      );
+      runs.push(command ?? "other");
+      if (command === "diff") return Promise.resolve(answer(".env\0"));
+      if (command === "ls-files") return Promise.resolve({ ...answer("", 128), truncated: true });
+      return Promise.resolve(DONE);
+    };
+    const pinned = pinSyncDestination(
+      { ...pullPin(), pullStrategy: "merge" },
+      { resolve: resolveTo(PLAIN), activityLog: log.sink, correlationId: "pin-unit" },
+    );
+    const result = await pinned.wrap(runner)(["pull", "--ff-only", "--no-edit"], options(root));
+    expect(result.exitCode).toBe(128);
+    expect(runs).not.toContain("merge");
+    expect(log.withOp("git.sync.destination-pin.stopped")).toMatchObject([
+      { errorKind: "unavailable", extra: { stage: "ignored-file-check-unavailable" } },
+    ]);
+  });
 
   it("keeps a failed fetch's result and never merges after it", async () => {
     const root = tracking("refs/heads/main", true);

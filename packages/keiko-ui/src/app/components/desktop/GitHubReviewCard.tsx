@@ -238,9 +238,21 @@ const MOVED_HEAD_FILES = {
   },
 } as const satisfies Readonly<Record<string, Readonly<Record<"one" | "many", WidgetMessageKey>>>>;
 
-/** What changed since the staged revision, counted by Keiko, in the person's language. */
+/** What changed since the staged revision, as Keiko found it, in the person's language. */
 function MovedHead({ movedHead }: { readonly movedHead: GitHubReviewMovedHead }): ReactNode {
   const t = useTranslate();
+  if (movedHead.kind === "too-large") return <p>{t("githubReview.movedHeadTooLarge")}</p>;
+  if (movedHead.kind === "rewritten") {
+    const { behindBy } = movedHead;
+    return (
+      <p>
+        {t(
+          behindBy === 1 ? "githubReview.movedHeadRewrittenOne" : "githubReview.movedHeadRewritten",
+          { count: String(behindBy) },
+        )}
+      </p>
+    );
+  }
   const { commits, files } = movedHead;
   const commitsText = t(
     commits === 1 ? "githubReview.movedHeadCommitOne" : "githubReview.movedHeadCommits",
@@ -248,12 +260,7 @@ function MovedHead({ movedHead }: { readonly movedHead: GitHubReviewMovedHead })
   );
   const fileKeys = MOVED_HEAD_FILES[movedHead.filesAtLeast ? "atLeast" : "exact"];
   const filesText = t(files === 1 ? fileKeys.one : fileKeys.many, { count: String(files) });
-  return (
-    <p>
-      {t("githubReview.movedHeadSince", { commits: commitsText, files: filesText })}
-      {movedHead.rewritten ? ` ${t("githubReview.movedHeadRewritten")}` : ""}
-    </p>
-  );
+  return <p>{t("githubReview.movedHeadSince", { commits: commitsText, files: filesText })}</p>;
 }
 
 function ReviewContent({ review }: { readonly review: GitHubReviewResult }): ReactNode {

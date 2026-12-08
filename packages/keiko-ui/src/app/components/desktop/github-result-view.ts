@@ -235,6 +235,8 @@ export interface GitHubAuditSummary {
     readonly pulls: number;
     readonly approved: number;
     readonly changesRequested: number;
+    /** Pull requests whose reviewer's last decisive review was dismissed. */
+    readonly dismissed: number;
     readonly commentedOnly: number;
   }[];
   readonly reviewersOmitted: number;
@@ -264,6 +266,8 @@ export interface GitHubResultView {
   readonly refusalHint?: WidgetMessageKey | undefined;
   /** The host of the GitHub the Pod is bound to, for a link that belongs to another GitHub. */
   readonly otherGitHubHost?: string;
+  /** The host the linked pull request is on, when the Pod is bound to another GitHub. */
+  readonly otherGitHubLinkHost?: string;
   readonly issue?: boolean;
   readonly blockers?: readonly GitMergeReadinessBlockerCode[];
   readonly writeReceipt?: { readonly number?: number; readonly mergeCommit?: string };
@@ -329,13 +333,20 @@ export type GitHubReviewResult =
       readonly url?: string;
     };
 
-/** What Keiko counted since the staged revision when a review was refused for a moved head. */
-export interface GitHubReviewMovedHead {
-  readonly commits: number;
-  readonly files: number;
-  readonly filesAtLeast: boolean;
-  readonly rewritten: boolean;
-}
+/**
+ * What Keiko found since the staged revision when a review was refused for a moved head: the
+ * counted change, a rewritten branch that dropped part of the reviewed line, or a change too large
+ * to count. The server gives counts only in the first case.
+ */
+export type GitHubReviewMovedHead =
+  | {
+      readonly kind: "counted";
+      readonly commits: number;
+      readonly files: number;
+      readonly filesAtLeast: boolean;
+    }
+  | { readonly kind: "rewritten"; readonly behindBy: number }
+  | { readonly kind: "too-large" };
 
 interface GitHubReviewEvidenceView {
   readonly id: string;
@@ -531,15 +542,15 @@ const REVIEW_REFUSALS = new Map<unknown, WidgetMessageKey>(
 
 function movedHeadOf(data: GitHubResultRecord): GitHubReviewMovedHead | undefined {
   if (data.reason !== "pull-request-changed") return undefined;
+  if (data.changedHistoryRewritten === true) {
+    const behindBy = gitHubResultCount(data.changedBehindBy);
+    return behindBy === undefined ? undefined : { kind: "rewritten", behindBy };
+  }
+  if (data.changedTooLarge === true) return { kind: "too-large" };
   const commits = gitHubResultCount(data.changedCommits);
   const files = gitHubResultCount(data.changedFiles);
   if (commits === undefined || files === undefined) return undefined;
-  return {
-    commits,
-    files,
-    filesAtLeast: data.changedFilesAtLeast === true,
-    rewritten: data.changedHistoryRewritten === true,
-  };
+  return { kind: "counted", commits, files, filesAtLeast: data.changedFilesAtLeast === true };
 }
 
 function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
@@ -678,17 +689,21 @@ const PAGED_READS = new Set([
   "github.issue-comments",
   "github.releases",
   "github.release-assets",
+  "github.review-audit",
 ]);
+
+/** A read that continues by a cursor: review threads always, searches and audit windows when offered. */
+function continuesByCursor(operation: string, data: GitHubResultRecord): boolean {
+  if (operation === "github.review-threads") return true;
+  const cursorRead = operation === "github.review-audit" || operation.startsWith("github.search-");
+  return cursorRead && data.nextCursor !== undefined;
+}
 
 function continuationPointer(
   operation: string,
   data: GitHubResultRecord,
 ): Readonly<Record<string, string | number>> | undefined {
-  if (
-    operation === "github.review-threads" ||
-    (operation.startsWith("github.search-") && data.nextCursor !== undefined)
-  )
-    return threadContinuationPointer(data);
+  if (continuesByCursor(operation, data)) return threadContinuationPointer(data);
   if (isReviewPage(operation)) return reviewContinuationPointer(data);
   const page = gitHubResultCount(data.nextPage);
   // GitHub lists up to 3,000 changed files, 150 pages; every other paged read ends at page 100.
@@ -729,6 +744,11 @@ function usesAuthoredFilter(args: GitHubResultRecord): boolean {
   return (path !== undefined && path !== "") || checkName !== undefined || query !== undefined;
 }
 
+/** These reads are continued only through the stored read: their filters are never retyped. */
+function needsReference(operation: string, args: GitHubResultRecord): boolean {
+  return isReviewPage(operation) || operation === "github.review-audit" || usesAuthoredFilter(args);
+}
+
 function continuationReference(
   exchange: ChatToolExchange,
   pointer: Readonly<Record<string, string | number>>,
@@ -767,10 +787,7 @@ function readContinuation(
   const pointer = continuationPointer(operation, data);
   if (pointer === undefined) return undefined;
   const reference = continuationReference(exchange, pointer);
-  if (
-    reference === undefined &&
-    (isReviewPage(operation) || usesAuthoredFilter(exchange.call.arguments))
-  )
+  if (reference === undefined && needsReference(operation, exchange.call.arguments))
     return undefined;
   return {
     operation,
@@ -826,11 +843,18 @@ function notSupportedHint(
   );
 }
 
-/** A re-run refused for access needs the token's Actions permission; say which one. */
-function rerunPermissionHint(data: GitHubResultRecord): WidgetMessageKey | undefined {
-  const denied = data.reason === "access-forbidden" || data.reason === "missing-permission";
-  return data.operation === "github.rerun-failed-jobs" && denied
-    ? "githubChange.rerunPermission"
+/** What a refused re-run says: access needs the Actions permission, the others are about the run. */
+const RERUN_REFUSALS = hintTable({
+  "githubChange.rerunPermission": "access-forbidden missing-permission",
+  "githubChange.rerunChanged": "pull-request-changed",
+  "githubChange.rerunNotFailed": "invalid-arguments",
+  "githubChange.rerunUnknown": "outcome-unknown",
+});
+
+/** A re-run asked for no merge: its refusals name the run, never the merge sentence. */
+function rerunRefusalHint(data: GitHubResultRecord): WidgetMessageKey | undefined {
+  return data.operation === "github.rerun-failed-jobs" && typeof data.reason === "string"
+    ? RERUN_REFUSALS.get(data.reason)
     : undefined;
 }
 
@@ -944,7 +968,8 @@ function reviewerRows(value: unknown): GitHubAuditSummary["reviewers"] {
     const row = record(entry);
     const login = gitHubResultText(row?.login);
     const numbers = counts(row, ["pulls", "approved", "changesRequested", "commentedOnly"]);
-    return login === undefined || numbers === undefined ? [] : [{ login, ...numbers }];
+    const dismissed = gitHubResultCount(row?.dismissed) ?? 0;
+    return login === undefined || numbers === undefined ? [] : [{ login, ...numbers, dismissed }];
   });
 }
 
@@ -1077,8 +1102,14 @@ function checkFailureItem(item: GitHubResultRecord): GitHubResultRecord {
       ...(note === undefined ? {} : { text: note }),
     };
   }
-  const { path, line, ...rest } = item;
+  const { path, line, ...fields } = item;
   const location = checkLocation(path, line);
+  // The row's key: what it is, which run or check run it belongs to, its title and its file.
+  const source = gitHubResultCount(fields.runId) ?? gitHubResultCount(fields.checkRunId);
+  const rest =
+    fields.id === undefined && source !== undefined
+      ? { ...fields, id: [fields.type, source, fields.title, path].join(":") }
+      : fields;
   return location === undefined ? rest : { ...rest, location };
 }
 
@@ -1107,16 +1138,19 @@ function rateLimitStatus(
   };
 }
 
+const HOST_TEXT = /^[\w.:-]{1,255}$/u;
+
 function otherGitHub(
   data: GitHubResultRecord,
   reason: string | undefined,
-): { readonly otherGitHubHost: string } | undefined {
+): Pick<GitHubResultView, "otherGitHubHost" | "otherGitHubLinkHost"> | undefined {
   const host = gitHubResultText(data.podHost);
-  return reason === "repository-outside-scope" &&
-    host !== undefined &&
-    /^[\w.:-]{1,255}$/u.test(host)
-    ? { otherGitHubHost: host }
-    : undefined;
+  if (reason !== "repository-outside-scope" || host === undefined || !HOST_TEXT.test(host))
+    return undefined;
+  const linkHost = gitHubResultText(data.linkHost);
+  return linkHost !== undefined && HOST_TEXT.test(linkHost)
+    ? { otherGitHubHost: host, otherGitHubLinkHost: linkHost }
+    : { otherGitHubHost: host };
 }
 
 /** A release file shows the start of its checksum: enough to compare, short enough to read. */
@@ -1150,7 +1184,7 @@ function refusalHintOf(
 ): WidgetMessageKey | undefined {
   return (
     notSupportedHint(exchange, data) ??
-    rerunPermissionHint(data) ??
+    rerunRefusalHint(data) ??
     resultRefusalHint(exchange, reason)
   );
 }

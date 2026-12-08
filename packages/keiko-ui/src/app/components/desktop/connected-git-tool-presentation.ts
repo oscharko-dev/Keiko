@@ -181,6 +181,7 @@ const REASON_GROUPS = {
   "chat.git.reason.pullAbortFailed": ["pull-abort-failed"],
   "chat.git.reason.pullRequestNotFound": ["pull-request-not-found"],
   "chat.git.reason.ignoredFileOverwrite": ["ignored-file-overwrite"],
+  "chat.git.reason.upstreamBranchMissing": ["upstream-branch-missing"],
   "chat.git.reason.signIn": ["auth-failed", "not-authorized"],
   "chat.git.reason.githubConnection": ["github-connection-required"],
   "chat.git.reason.hostKey": ["untrusted-host-key"],
@@ -191,6 +192,7 @@ const REASON_GROUPS = {
     "network-failure",
   ],
   "chat.git.reason.timedOut": ["timeout", "timed-out"],
+  "chat.git.reason.checkoutTimedOut": ["checkout-timed-out"],
   "chat.git.reason.changedSinceReview": [
     "changed-since-review",
     "head-hash-mismatch",

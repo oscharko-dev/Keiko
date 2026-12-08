@@ -10,8 +10,10 @@ import { labFailure, labSessionSecrets, loadLabSession, requireLab } from "./lab
 import { preflight } from "./preflight.mjs";
 import { withResourceGuard } from "./resources.mjs";
 import { checkFailureWalk, jobLogWalk, reviewAuditWalk } from "./release3-ci-walk.mjs";
+import { assetsWalk, notesWalk, rerunWalk, tagWalk } from "./release3-gap-walks.mjs";
 import { release3Context } from "./release3-context.mjs";
 import { receiptDigest } from "./release3-evidence.mjs";
+import { windowWalk } from "./release3-window.mjs";
 import {
   cleanupReleases,
   draftWalk,
@@ -21,7 +23,20 @@ import {
 
 const OPERATION = "github-release3-browser";
 const DEFAULT_MODEL = "keiko-gemma4-31b-8bit";
-const GROUPS = new Set(["all", "releases", "drafts", "publish", "checks", "joblog", "audit"]);
+const GROUPS = new Set([
+  "all",
+  "releases",
+  "drafts",
+  "publish",
+  "checks",
+  "joblog",
+  "audit",
+  "rerun",
+  "tag",
+  "assets",
+  "notes",
+  "window",
+]);
 
 function receipt(session, modelFields, group, cases, passed) {
   return checkedLabEvidence(
@@ -39,14 +54,23 @@ function receipt(session, modelFields, group, cases, passed) {
   );
 }
 
+const LATER_WALKS = Object.freeze([
+  ["checks", checkFailureWalk],
+  ["joblog", jobLogWalk],
+  ["audit", reviewAuditWalk],
+  ["window", windowWalk],
+  ["rerun", rerunWalk],
+  ["tag", tagWalk],
+  ["assets", assetsWalk],
+  ["notes", notesWalk],
+]);
+
 async function walk(ctx, group) {
   const wants = (name) => group === "all" || group === name;
   if (wants("releases")) await releaseReadWalk(ctx);
   const drafts = wants("drafts") || wants("publish") ? await draftWalk(ctx) : [];
   if (wants("publish")) await publishWalk(ctx, drafts);
-  if (wants("checks")) await checkFailureWalk(ctx);
-  if (wants("joblog")) await jobLogWalk(ctx);
-  if (wants("audit")) await reviewAuditWalk(ctx);
+  for (const [name, run] of LATER_WALKS) if (wants(name)) await run(ctx);
 }
 
 const CLEANUP_BUDGET_MS = 5 * 60 * 1000;

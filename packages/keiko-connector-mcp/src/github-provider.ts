@@ -47,8 +47,8 @@ function scopedActivity(
   log: ApplicationPorts["state"]["log"],
 ): GitHubReadProviderOptions<ConnectorMcpInvocation>["activity"] {
   return {
-    recordWrite: (id, operation, outcome, reason): void => {
-      recordEverydayGitHubWrite(log, id, operation, outcome, reason);
+    recordWrite: (id, operation, outcome, reason, otherGitHub): void => {
+      recordEverydayGitHubWrite(log, id, operation, outcome, reason, otherGitHub);
     },
     recordRead: (id, operation, result): void => {
       if (isEverydayGitHubRead(operation)) {
@@ -80,14 +80,18 @@ async function lookupAll(
   const settled: Settled[] = refs.map(() => undefined);
   let next = 0;
   let refused = false;
+  // Each worker takes the next index until none is left or one lookup failed; it continues by a
+  // tail call, so every lookup still runs after the one before it in the same worker.
   const work = async (): Promise<void> => {
-    for (let index = next++; index < refs.length && !refused; index = next++) {
-      const ref = refs[index];
-      if (ref === undefined || !wanted(ref)) continue;
+    const index = next++;
+    if (index >= refs.length || refused) return;
+    const ref = refs[index];
+    if (ref !== undefined && wanted(ref)) {
       const outcome = await lookup(ref);
       settled[index] = outcome;
       refused ||= outcome.status === "failed";
     }
+    await work();
   };
   await Promise.all(Array.from({ length: Math.min(LOOKUP_CONCURRENCY, refs.length) }, work));
   return settled;

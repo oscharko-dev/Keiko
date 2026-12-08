@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
+import { PULL_CONFLICT_FILES_MAX } from "./gitDelivery/syncPullRecovery.js";
 import { CHAT_GIT_DESTINATION_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
 import * as gitDeliveryExecution from "./gitDelivery/execution.js";
@@ -1267,6 +1268,24 @@ function git(root: string, args: readonly string[]): string {
 }
 
 /**
+ * The Git configuration the product's own Git reads in this test: an empty home and no system file,
+ * never the developer's `~/.gitconfig` (a commit signer, a hooks path, a rewrite rule), so a pull
+ * that creates a commit never reaches a real signing key.
+ */
+function isolatedGitConfiguration(): void {
+  const home = tempDir("keiko-folder-turn-home-");
+  mkdirSync(join(home, "xdg"), { recursive: true });
+  writeFileSync(join(home, ".gitconfig"), "");
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
+  cleanup.push(() => {
+    vi.unstubAllEnvs();
+  });
+}
+
+/**
  * The test's own network Git: the isolated configuration, with HTTP allowed. Asynchronous, because
  * the HTTP remote is served by this same process and a synchronous child would block it.
  */
@@ -1319,9 +1338,11 @@ async function writeTurn(
 }
 
 /** The closed reason the last Chat Git write recorded, from either owner's vocabulary. */
+// The order the result's own reason is composed in (`chatGitWrite.ts`): a closed reason, then a
+// sync outcome, then the kernel's category.
 function lastReason(): unknown {
   const extra = lastWrite();
-  return extra?.reason ?? extra?.kernelReason;
+  return extra?.reason ?? extra?.syncOutcome ?? extra?.kernelReason;
 }
 
 const CONFLICTED = "<<<<<<< ours\nApril\n=======\nMay\n>>>>>>> theirs\n";
@@ -2251,6 +2272,7 @@ describe("Chat Git write refusals and drift", () => {
     remotePlan: string | undefined,
     localPlan: string | undefined,
   ): Promise<{ readonly local: string; readonly remote: string }> {
+    isolatedGitConfiguration();
     const bare = await withHttpRemote(f);
     await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
     const remote = await remoteCommit(bare, remotePlan);
@@ -2267,13 +2289,26 @@ describe("Chat Git write refusals and drift", () => {
       const f = repositoryFixture("supervised-coding");
       const { local, remote } = await divergedBranch(f, undefined, undefined);
       const pending = await writeTurn(f, { operation: "git.pull", strategy });
-      expect(pending?.gitWrite).toMatchObject({ operation: "git.pull", strategy });
+      // The card names the branch that comes in, not only the local branch and the strategy.
+      expect(pending?.gitWrite).toMatchObject({
+        operation: "git.pull",
+        strategy,
+        branch: "topic/plan",
+        upstream: "origin/topic/plan",
+      });
       expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
       const head = git(f.root, ["rev-parse", "HEAD"]);
       expect(head).not.toBe(local);
       // The remote's commit is part of the joined branch (the command throws when it is not).
       git(f.root, ["merge-base", "--is-ancestor", remote, head]);
       expect(git(f.root, ["status", "--porcelain"])).toBe("");
+      // The history shape tells the strategies apart: a merge commit has both parents, a rebase
+      // replays the local commit on the remote's, so the head has the one.
+      const parents = git(f.root, ["rev-list", "--parents", "--max-count=1", "HEAD"])
+        .split(" ")
+        .slice(1);
+      expect(parents).toHaveLength(strategy === "merge" ? 2 : 1);
+      if (strategy === "rebase") expect(parents).toEqual([remote]);
     },
   );
 
@@ -2295,12 +2330,49 @@ describe("Chat Git write refusals and drift", () => {
     },
   );
 
+  it("counts every conflicted file when the list of names is cut", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    isolatedGitConfiguration();
+    const bare = await withHttpRemote(f);
+    const total = PULL_CONFLICT_FILES_MAX + 10;
+    const names = Array.from({ length: total }, (_unused, at) => `docs/c${String(at)}.md`);
+    for (const name of names) writeFileSync(join(f.root, name), "base\n");
+    git(f.root, ["add", "--", "docs"]);
+    git(f.root, ["commit", "--quiet", "-m", "Many files"]);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const other = tempDir("keiko-chat-git-other-");
+    await gitNetwork(other, ["clone", "--quiet", "--branch", "topic/plan", bare, "."]);
+    for (const name of names) writeFileSync(join(other, name), "remote\n");
+    git(other, [
+      "-c",
+      "user.name=Other",
+      "-c",
+      "user.email=o@example.invalid",
+      "commit",
+      "--quiet",
+      "-am",
+      "Remote",
+    ]);
+    await gitNetwork(other, ["push", "--quiet", "origin", "topic/plan"]);
+    for (const name of names) writeFileSync(join(f.root, name), "local\n");
+    git(f.root, ["commit", "--quiet", "-am", "Local"]);
+    await writeTurn(f, { operation: "git.pull", strategy: "merge" });
+    expect(lastWrite()).toMatchObject({
+      outcome: "blocked",
+      reason: "pull-conflicts",
+      pathCount: total,
+    });
+    const data = lastToolData(f);
+    expect(data).toMatchObject({ reason: "pull-conflicts", pathCount: total });
+    expect((data?.paths as string[]).length).toBeLessThan(total);
+  });
+
   it("refuses a strategy pull with a dirty tree, and an unknown strategy, before anyone is asked", async () => {
     const f = repositoryFixture("autonomous-delivery");
     const { local } = await divergedBranch(f, undefined, undefined);
     writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nUnsaved\n");
     expect(await writeTurn(f, { operation: "git.pull", strategy: "merge" })).toBeUndefined();
-    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "dirty-worktree" });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", syncOutcome: "dirty-worktree" });
     expect(readFileSync(join(f.root, "docs/plan.md"), "utf8")).toBe("# Plan\n\nUnsaved\n");
     for (const args of [
       { operation: "git.pull", strategy: "squash" },
@@ -2433,7 +2505,7 @@ describe("Chat Git write refusals and drift", () => {
     const local = git(f.root, ["rev-parse", "HEAD"]);
     writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nUnsaved\n");
     expect(await writeTurn(f, { operation: "git.pr-checkout", number: 7 })).toBeUndefined();
-    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "dirty-worktree" });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", syncOutcome: "dirty-worktree" });
     git(f.root, ["checkout", "--quiet", "--", "docs/plan.md"]);
     await writeTurn(f, { operation: "git.pr-checkout", number: 7, branch: "main" });
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "branch-exists" });

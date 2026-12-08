@@ -974,6 +974,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.write.previewLimit": "Only the first {shown} of {total} files are listed.",
   "chat.git.write.branch": "Branch",
   "chat.git.write.remote": "Remote",
+  "chat.git.write.upstream": "Upstream branch",
   "chat.git.write.destination": "Destination",
   "chat.git.write.revision": "Commit",
   "chat.git.write.startPoint": "Starts at",
@@ -1042,6 +1043,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The pull stopped on a conflict and Keiko could not fully undo it. Check the Git status before you go on.",
   "chat.git.reason.ignoredFileOverwrite":
     "A file Git ignores, such as a local settings file, would be overwritten. Move or remove it first. Nothing was changed.",
+  "chat.git.reason.upstreamBranchMissing":
+    "The remote no longer has the branch this one follows, often because it was merged and deleted. Switch to another branch or set a new upstream. Nothing was changed.",
   "chat.git.reason.pullRequestNotFound":
     "The remote has no pull request with this number. Nothing was changed.",
   "chat.git.reason.operationInProgress":
@@ -1054,6 +1057,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.hostKey": "Keiko does not trust this remote's host key.",
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
+  "chat.git.reason.checkoutTimedOut":
+    "The checkout took too long, so Keiko stopped it. Some files of the pull request may already be written. Check the Git status before you try again.",
   "chat.git.reason.changedSinceReview":
     "The repository changed after the card was shown. Ask again to see the current state.",
   "chat.git.reason.alreadyInitialized": "This folder is already a Git repository.",
@@ -2676,7 +2681,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.movedHeadFileOne": "1 file",
   "githubReview.movedHeadFilesAtLeast": "at least {count} files",
   "githubReview.movedHeadFilesAtLeastOne": "at least 1 file",
-  "githubReview.movedHeadRewritten": "The branch history was rewritten.",
+  "githubReview.movedHeadRewritten":
+    "The branch history was rewritten: {count} commits of the reviewed line are no longer on the branch, so no count of changes is given.",
+  "githubReview.movedHeadRewrittenOne":
+    "The branch history was rewritten: 1 commit of the reviewed line is no longer on the branch, so no count of changes is given.",
+  "githubReview.movedHeadTooLarge": "The change since the staged revision is too large to count.",
   "githubReview.alreadyPublished":
     "This text is already on the pull request. Open GitHub to verify it.",
   "githubReview.turnBlocked":
@@ -2775,7 +2784,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.replacesEarlierDraft":
     "This draft replaces your earlier draft for this pull request. The earlier one can no longer be published.",
   "githubReview.inlineFileWithoutDiff":
-    "GitHub shows no changes for one of the commented files (it is binary or too large), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
+    "GitHub shows no changes for one of the commented files (it is binary or too large, only renamed or changed in mode, or empty), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
   "githubReview.left": "previous version",
   "githubReview.right": "new version",
   "githubReview.findings": "Template checklist",
@@ -2930,6 +2939,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.rerun-failed-jobs": "Re-run failed jobs",
   "githubChange.rerunPermission":
     "GitHub refused the re-run. The connection token needs the Actions permission set to Read and write.",
+  "githubChange.rerunChanged":
+    "The pull request or the run changed after the preview, so Keiko did not re-run any jobs. Ask again to see the current run.",
+  "githubChange.rerunNotFailed":
+    "Keiko did not re-run any jobs. The run must have finished with a failure, a time-out or a cancellation, and it must belong to this pull request.",
+  "githubChange.rerunUnknown":
+    "GitHub did not confirm the re-run. Open the run on GitHub: if it shows a new attempt, the re-run started. If not, start it there with Re-run failed jobs, because Keiko does not repeat this attempt on its own.",
   "githubResults.releases": "GitHub releases",
   "githubResults.release": "GitHub release",
   "githubResults.releaseByTag": "GitHub release by tag",
@@ -3072,9 +3087,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.auditTemplatesNone": "{count} follow none",
   "githubResults.auditTemplatesNoneOne": "1 follows none",
   "githubResults.auditReviewer":
-    "{login}: {pulls} pull requests (approved {approved}, changes requested {changes}, comments only {comments})",
+    "{login}: {pulls} pull requests (approved {approved}, changes requested {changes}, dismissed {dismissed}, comments only {comments})",
   "githubResults.auditReviewerOne":
-    "{login}: 1 pull request (approved {approved}, changes requested {changes}, comments only {comments})",
+    "{login}: 1 pull request (approved {approved}, changes requested {changes}, dismissed {dismissed}, comments only {comments})",
   "githubResults.auditReviewersMore": "{count} more reviewers are not listed",
   "githubResults.auditReviewersMoreOne": "1 more reviewer is not listed",
   "githubResults.auditPartial":
@@ -3122,6 +3137,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.fileOmitted": "GitHub did not supply readable text for this file.",
   "githubResults.otherGitHub":
     "This pull request link belongs to a different GitHub than the one this Pod is bound to ({host}). Keiko did not read it. Open it in a Pod bound to that GitHub.",
+  "githubResults.otherGitHubNamed":
+    "This pull request link is on {linkHost}, a different GitHub than the one this Pod is bound to ({host}). Keiko did not read or change anything. Open it in a Pod bound to {linkHost}.",
   "githubResults.outsideScope": "This repository is outside the GitHub Pod's scope.",
   "githubResults.scopeMissing": "Connect a current GitHub Pod and try again.",
   "githubResults.patchTrimmed":
@@ -3167,6 +3184,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.rateLimitRetryOne": "Try again in 1 second.",
   "githubResults.refused": "This GitHub read could not be completed.",
   "githubResults.morePages": "Only this page is shown. More results are available.",
+  "githubResults.morePagesAsk":
+    "Only this page is shown. More results are available; ask Keiko to continue.",
   "githubResults.showMore": "Show more GitHub results",
   "githubResults.followUpPrompt":
     "Read the next GitHub results using {operation} with these arguments: {parameters}.",
@@ -3922,6 +3941,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.addRepository.progress.receiving": "Downloading the files… {percent}%",
   "gitClientWindow.addRepository.progress.resolving": "Putting the history together… {percent}%",
   "gitClientWindow.addRepository.progress.checkout": "Creating the files in the folder… {percent}%",
+  "gitClientWindow.addRepository.progress.phase.preparing": "The server is preparing the files…",
+  "gitClientWindow.addRepository.progress.phase.receiving": "Downloading the files…",
+  "gitClientWindow.addRepository.progress.phase.resolving": "Putting the history together…",
+  "gitClientWindow.addRepository.progress.phase.checkout": "Creating the files in the folder…",
   "gitClientWindow.addRepository.code.unsafeRepository":
     "Git refused to work in the destination folder because it belongs to another user. Choose another destination.",
   "gitClientWindow.addRepository.code.cancelled": "The clone was cancelled before it finished.",
@@ -6635,6 +6658,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.result.detachedHead": "HEAD is detached",
   "gitClientWindow.sync.result.dirtyWorktree": "local changes would be overwritten",
   "gitClientWindow.sync.result.ignoredFileOverwrite": "an ignored file would be overwritten",
+  "gitClientWindow.sync.result.upstreamBranchMissing":
+    "the remote no longer has the upstream branch (it may have been merged and deleted)",
   "gitClientWindow.sync.result.notFastForward": "the branches have diverged",
   "gitClientWindow.sync.result.authFailed": "the credentials were rejected",
   "gitClientWindow.sync.result.untrustedHostKey": "the host key is not trusted",

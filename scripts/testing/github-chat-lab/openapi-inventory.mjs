@@ -7,6 +7,7 @@ import { format, resolveConfig } from "prettier";
 import { githubReadOperations } from "@oscharko-dev/keiko-connectors/github-provider";
 import { READ_POST_NAMES, productionRestWrites } from "./openapi-write-samples.mjs";
 import { ledgerModuleText } from "./openapi-ledger-module.mjs";
+import { providerSources, uncoveredSentRoutes } from "./openapi-sent-routes.mjs";
 import {
   accountingSection,
   buildLedger,
@@ -74,6 +75,16 @@ export const SECONDARY_READS = new Map([
     ["github.delete-branch", "github.merge-pull-request"],
   ],
   ["GET /repos/{owner}/{repo}/rules/branches/{branch}", ["github.merge-pull-request"]],
+  // A re-run reads the run before it asks and again to prove the new attempt; a comment write is
+  // read back by its comment id; a review submission is read back with its review and comments.
+  ["GET /repos/{owner}/{repo}/actions/runs/{run_id}", ["github.rerun-failed-jobs"]],
+  ["GET /repos/{owner}/{repo}/issues/comments/{comment_id}", ["github.comment-issue"]],
+  ["GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", ["governed-write"]],
+  ["GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", ["governed-write"]],
+  [
+    "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments",
+    ["governed-write"],
+  ],
 ]);
 
 function digest(value) {
@@ -332,7 +343,7 @@ export function validateGitHubOpenApiManifest(manifest) {
 }
 
 // The registered Keiko routes by native identity, with the names of the operations behind them.
-function registeredRoutes() {
+export function registeredRoutes() {
   const routes = new Map();
   const add = (identity, name) => routes.set(identity, [...(routes.get(identity) ?? []), name]);
   for (const { method, identity, tool } of githubReadOperations())
@@ -369,15 +380,24 @@ async function writeLedger(manifest) {
   return ledger;
 }
 
+// Every route the provider code can send must be a registered route, so it is graded executable.
+// A route sent from a hand-missed place (a readback, a preflight) would otherwise be graded
+// deferred and Chat would call a working operation not supported.
+export function checkSentRoutes(manifest, routes, sources) {
+  const uncovered = uncoveredSentRoutes(sources, Object.keys(manifest.operations), routes);
+  requireValue(uncovered.length === 0, "sent-route-not-executable");
+}
+
 export async function readTrackedAccounting() {
   return { ledgerText: await readFile(LEDGER, "utf8"), readme: await readFile(README, "utf8") };
 }
 
 // Recomputes the ledger from the production registry and compares the recorded bytes: the ledger
 // file and the README totals, as strings, so a stale artifact is rejected without touching disk.
-export async function checkAccounting(manifest, recorded) {
+export async function checkAccounting(manifest, recorded, sources) {
   const { ledgerText, readme } = recorded ?? (await readTrackedAccounting());
   const inputs = await accountingInputs(manifest);
+  checkSentRoutes(manifest, inputs.routes, sources ?? (await providerSources()));
   checkLedger({ ledger: JSON.parse(ledgerText), ...inputs });
   const ledger = buildLedger(inputs);
   requireValue(ledgerText === (await formatted(LEDGER, JSON.stringify(ledger))), "ledger-bytes");

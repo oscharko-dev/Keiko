@@ -48,6 +48,14 @@ const UNREADABLE: GitProcessResult = {
   truncated: false,
 };
 
+/**
+ * Whether `result` is the stop made because the ignored-file read before a merge or rebase was not
+ * whole, so the caller can record that stage rather than a generic Git failure.
+ */
+export function ignoredFileCheckUnavailable(result: GitProcessResult): boolean {
+  return result === UNREADABLE;
+}
+
 function git(options: GitProcessOptions, ...args: string[]): readonly string[] {
   return [...GIT_BASE_ARGS, "-C", options.cwd, ...args];
 }
@@ -56,6 +64,8 @@ function bounded(options: GitProcessOptions): GitProcessOptions {
   return { ...options, maxBytes: 1_048_576, expectedExitCodes: [0, 1] };
 }
 
+// Every path is named from the top of the repository (`--full-name`, the `:/` pathspec), as `diff`
+// names its own, so a pull from a subdirectory compares like with like and sees the whole tree.
 const IGNORED_LISTING = [
   "ls-files",
   "-z",
@@ -63,12 +73,23 @@ const IGNORED_LISTING = [
   "--ignored",
   "--exclude-standard",
   "--directory",
+  "--full-name",
+  "--",
+  ":/",
 ];
 
-/** Whether `path` is one of the ignored files or directories the listing names. */
+/**
+ * Whether an incoming `path` meets an ignored file or directory the listing names: the same path,
+ * an ignored file where a directory of the path is to be written, or an ignored directory or
+ * ignored files below where a file is to be written.
+ */
 function isListed(path: string, ignored: ReadonlySet<string>): boolean {
-  if (ignored.has(path)) return true;
-  return [...ignored].some((entry) => entry.endsWith("/") && path.startsWith(entry));
+  const parts = path.split("/");
+  for (let depth = 1; depth <= parts.length; depth += 1) {
+    const prefix = parts.slice(0, depth).join("/");
+    if (ignored.has(prefix) || ignored.has(`${prefix}/`)) return true;
+  }
+  return [...ignored].some((entry) => entry.startsWith(`${path}/`));
 }
 
 /**

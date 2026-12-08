@@ -74,6 +74,30 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+// Two Pods hold this repository, so no connection was chosen: telling the person to add it to a Pod
+// would be wrong, they must keep it in one. The connection-unavailable sentence in the dialog names
+// the place to fix it (Knowledge Pods).
+const AMBIGUOUS_POD: CloneFailureShape = {
+  status: 409,
+  code: "GIT_CLONE_CONNECTION_UNAVAILABLE",
+  message:
+    "More than one GitHub Pod holds this repository, so Keiko did not choose a connection. Keep it in one Pod in Knowledge Pods and try again.",
+};
+
+// A Pod holds the repository but its connection was replaced or removed (or its generation moved): the
+// person must repair the connection, not add the repository again.
+const OUTDATED_POD: CloneFailureShape = {
+  status: 409,
+  code: "GIT_CLONE_CONNECTION_UNAVAILABLE",
+  message:
+    "The GitHub Pod that holds this repository is out of date, so Keiko cannot use its connection. Check the connection in Knowledge Pods and try again.",
+};
+
+const POD_STATE_FAILURE: Readonly<Record<"ambiguous" | "outdated", CloneFailureShape>> = {
+  ambiguous: AMBIGUOUS_POD,
+  outdated: OUTDATED_POD,
+};
+
 // KEIKO-0341: distinguishable typed errors so createCloneRepositoryHandler can map
 // each parse/validation failure to its own operator-visible message instead of the
 // pre-fix single "The clone request is invalid." for all of malformed-JSON,
@@ -396,8 +420,12 @@ export interface CloneRun {
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((progress: CloneProgress) => void) | undefined;
   readonly githubCredentialWebUrls?: GitProcessOptions["githubCredentialWebUrls"];
-  /** The host is a GitHub host: a refusal also tells the person how a private repository is reached. */
-  readonly connectionHint?: boolean | undefined;
+  /**
+   * The host is a GitHub host: a refusal also tells the person how a private repository is reached.
+   * `"ambiguous"`: more than one Pod holds the repository, so no connection was chosen.
+   * `"outdated"`: a Pod holds it but is no longer current.
+   */
+  readonly connectionHint?: CloneConnectionHint | undefined;
   /**
    * A connected clone transfers with an isolated Git (no checkout) and checks the files out with this
    * runner, under the person's configuration and with no credential.
@@ -406,6 +434,8 @@ export interface CloneRun {
   /** The checkout neutralized configured filter drivers (Git LFS): large files may be pointers. */
   readonly onFiltersSkipped?: (() => void) | undefined;
 }
+
+export type CloneConnectionHint = boolean | "ambiguous" | "outdated";
 
 export type CloneRepositoryRunner = (
   repositoryUrl: string,
@@ -455,7 +485,7 @@ const cloneRepository: CloneRepositoryRunner = async function cloneRepository(
       ? {}
       : { githubCredentialWebUrls: run.githubCredentialWebUrls }),
   });
-  const transferred = classifyCloneOutcome(result, run.connectionHint === true);
+  const transferred = classifyCloneOutcome(result, run.connectionHint);
   if (transferred !== null || run.checkoutRunner === undefined) return transferred;
   // An empty repository has no commit to check out; Git says so on stderr (LC_ALL=C).
   if (result.stderr.includes("cloned an empty repository")) return null;
@@ -578,7 +608,7 @@ const CLONE_FAILURE: Readonly<Record<Exclude<GitRemoteFailureReason, "none">, Cl
  */
 export function classifyCloneOutcome(
   result: GitProcessResult,
-  connectionHint = false,
+  connectionHint: CloneConnectionHint | undefined = false,
 ): RouteResult | null {
   // A run Git itself finished with exit 0 and nothing cut is a clone, whatever its output says: Git
   // prints `Cloning into '<destination>'`, and a destination or a remote banner can contain a
@@ -588,11 +618,13 @@ export function classifyCloneOutcome(
   const reason = classifyGitRemoteFailure(result);
   if (reason === "none") return null;
   const needsPod =
-    connectionHint &&
+    connectionHint !== false &&
     (reason === "auth-failed" ||
       reason === "permission-denied" ||
       reason === "repository-not-found");
-  const failure = needsPod ? PRIVATE_NEEDS_POD : CLONE_FAILURE[reason];
+  const hinted =
+    typeof connectionHint === "string" ? POD_STATE_FAILURE[connectionHint] : PRIVATE_NEEDS_POD;
+  const failure = needsPod ? hinted : CLONE_FAILURE[reason];
   return { status: failure.status, body: errorBody(failure.code, failure.message) };
 }
 
@@ -722,7 +754,11 @@ async function removeStaging(
   }
 }
 
-function cloneFailedResult(ctx: RouteContext, deps: UiHandlerDeps, error: unknown): RouteResult {
+function reportCloneFailedResult(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  error: unknown,
+): RouteResult {
   const correlationId = reportCloneFailure(ctx, deps, error);
   return {
     status: 409,
@@ -751,6 +787,11 @@ const CONNECTION_UNAVAILABLE: CloneTransfer = {
   filtersSkipped: false,
 };
 
+function podHint(plan: Extract<CloneCredentialPlan, { kind: "machine" }>): CloneConnectionHint {
+  if (plan.podAmbiguous === true) return "ambiguous";
+  return plan.podOutdated === true ? "outdated" : plan.connectionHost;
+}
+
 async function runClone(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -773,7 +814,7 @@ async function runClone(
     ...(plan.kind === "machine"
       ? {
           githubCredentialWebUrls: plan.githubCredentialWebUrls,
-          connectionHint: plan.connectionHost,
+          connectionHint: podHint(plan),
         }
       : {
           checkoutRunner: plan.checkoutRunner(observe),
@@ -801,6 +842,8 @@ const DESTINATION_TAKEN_CODES: ReadonlySet<string> = new Set([
   "ENOTEMPTY",
   "ENOTDIR",
   "EISDIR",
+  // Windows answers EPERM when a directory is renamed over an existing one.
+  "EPERM",
 ]);
 
 // The finished clone takes its place with ONE rename: an existing non-empty folder, a file or a
@@ -821,7 +864,7 @@ async function publishClone(
         failed: refusedClone("DESTINATION_EXISTS", "Destination path already exists."),
         end: "destination-taken",
       };
-    return { failed: cloneFailedResult(ctx, deps, error), end: "failed" };
+    return { failed: reportCloneFailedResult(ctx, deps, error), end: "failed" };
   }
 }
 
@@ -842,7 +885,9 @@ async function transferClone(
     filtersSkipped: false,
   };
   try {
-    await mkdir(staging, { mode: 0o700 });
+    // Created with the mode `git clone` itself would give the folder (the process umask decides): the
+    // staging folder becomes the person's project root by one rename, so it must not stay 0700.
+    await mkdir(staging);
     created = true;
     transfer = await runClone(ctx, deps, request, staging, effects);
     if (transfer.failed === null && effects.signal.aborted)
@@ -866,7 +911,7 @@ async function transferClone(
 // channel); the expected refusals keep their typed answers.
 function reportGitPhaseError(ctx: RouteContext, deps: UiHandlerDeps, error: unknown): RouteResult {
   if (error instanceof UiStoreError) return reportCloneError(ctx, deps, error);
-  return cloneFailedResult(ctx, deps, error);
+  return reportCloneFailedResult(ctx, deps, error);
 }
 
 const REGISTRATION_FAILED_MESSAGE =
@@ -893,7 +938,11 @@ async function registerClone(
 
 // A finished clone is never deleted for a registration problem: the person keeps the folder and
 // is told so. Only the store's own typed refusals keep their status.
-function registrationFailure(ctx: RouteContext, deps: UiHandlerDeps, error: unknown): RouteResult {
+function reportRegistrationFailure(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  error: unknown,
+): RouteResult {
   if (error instanceof UiStoreError) return reportCloneError(ctx, deps, error);
   const correlationId = reportCloneFailure(ctx, deps, error);
   return {
@@ -939,7 +988,7 @@ async function executeClone(
       record("cloned", registered.status, phase);
       return registered;
     } catch (error) {
-      const failed = registrationFailure(ctx, deps, error);
+      const failed = reportRegistrationFailure(ctx, deps, error);
       record("registration-failed", failed.status, phase);
       return failed;
     }

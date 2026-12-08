@@ -93,6 +93,50 @@ export function labApi(token, { fetchImpl = globalThis.fetch, signal } = {}) {
   };
 }
 
+const UPLOADS = "https://uploads.github.com";
+const ASSET_ROUTE =
+  /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/releases\/[1-9]\d{0,18}\/assets$/u;
+const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u;
+const ASSET_MAX_BYTES = 4096;
+
+function uploadUrl(path, name, text) {
+  requireLab(
+    typeof path === "string" && ASSET_ROUTE.test(path) && ASSET_NAME.test(name ?? ""),
+    "bad-api-route",
+  );
+  requireLab(
+    typeof text === "string" && Buffer.byteLength(text) <= ASSET_MAX_BYTES,
+    "bad-api-route",
+  );
+  const url = new URL(path, UPLOADS);
+  url.searchParams.set("name", name);
+  requireLab(
+    url.origin === UPLOADS && !url.hash && !url.username && !url.password,
+    "bad-api-route",
+  );
+  return url;
+}
+
+/**
+ * Upload of one small synthetic text asset to a release, under the same rules as the rest of the lab
+ * transport: one fixed GitHub upload origin, the lab credential in the header only, redirects
+ * refused, a closed route and name grammar, and a tiny body.
+ */
+export function labUploadApi(token, { fetchImpl = globalThis.fetch, signal } = {}) {
+  return async function upload(path, name, text) {
+    const url = uploadUrl(path, name, text);
+    const init = requestOptions(token, signal, "POST", undefined, "json");
+    init.headers["Content-Type"] = "text/plain";
+    init.body = text;
+    try {
+      return await projectResponse(await fetchImpl(url, init), false, "json");
+    } catch (error) {
+      if (error instanceof LabError) throw error;
+      throw new LabError(signal?.aborted ? "journey-interrupted" : "github-transport-failed");
+    }
+  };
+}
+
 export function expectGitHub(response, expected, code) {
   requireLab(response.status === expected, code);
   return response.value;

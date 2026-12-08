@@ -30,7 +30,12 @@ import {
 } from "../activity-line-fields.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { readGitHubFetchRefspecs, type FetchRefspecs } from "./githubFetchRefspecs.js";
-import { integrateTracking, trackingRef, UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
+import {
+  ignoredFileCheckUnavailable,
+  integrateTracking,
+  trackingRef,
+  UNTRACKED_OVERWRITE_PHRASE,
+} from "./syncIntegration.js";
 
 /** The remote and the one fetch address a fetch or pull card showed the person. */
 export interface SyncDestinationPin {
@@ -113,6 +118,7 @@ const PIN_STOP_ERROR = {
   "destination-changed": "target-mutated",
   "scratch-unavailable": "write-failed",
   "ignored-file-overwrite": "conflict",
+  "ignored-file-check-unavailable": "unavailable",
   cleanup: "write-failed",
 } as const satisfies Readonly<Record<string, ActivityLogErrorKind>>;
 type PinStopStage = keyof typeof PIN_STOP_ERROR;
@@ -134,6 +140,7 @@ const PIN_STOPPED = defineActivityLogOperation({
         "destination-changed",
         "scratch-unavailable",
         "ignored-file-overwrite",
+        "ignored-file-check-unavailable",
         "cleanup",
       ],
     },
@@ -492,6 +499,18 @@ async function removePinScratch(directory: string, scope: SyncDestinationPinScop
   }
 }
 
+/**
+ * What the fetch names after the remote. A pull names the card's own branch too, so a remote that
+ * deleted it (a merged and removed branch) fails the fetch instead of leaving a stale remote-tracking
+ * ref that a join reads as "already up to date"; the remote's configured refspecs travel with it, so
+ * every other branch is fetched as before.
+ */
+function pinnedRefspecs(target: PinnedTarget): readonly string[] {
+  if (target.refspec !== undefined) return [target.refspec];
+  if (target.merge === undefined || target.tracking === undefined) return [];
+  return [...new Set([...target.plan.refspecs, `+${target.merge}:${target.tracking}`])];
+}
+
 function pinnedArgs(
   cwd: string,
   configuration: string,
@@ -508,7 +527,7 @@ function pinnedArgs(
     ...target.plan.tags,
     "--",
     privateRemote,
-    ...(target.refspec === undefined ? [] : [target.refspec]),
+    ...pinnedRefspecs(target),
   ];
 }
 
@@ -577,6 +596,8 @@ async function joinFetched(
   );
   if (joined.stderr.includes(UNTRACKED_OVERWRITE_PHRASE))
     recordPinStop(scope, "ignored-file-overwrite");
+  // The read of the ignored files was not whole, so Git did not run: not a refusal by Git.
+  if (ignoredFileCheckUnavailable(joined)) recordPinStop(scope, "ignored-file-check-unavailable");
   return joined;
 }
 

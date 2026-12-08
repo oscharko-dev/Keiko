@@ -307,7 +307,8 @@ describe("review audit read operation", () => {
     readonly source?: string;
     readonly pulls?: number;
     readonly reviews?: (pull: number, page: number) => GitHubHttpReadResult;
-    readonly foreignTarget?: () => { readonly podHost: string } | undefined;
+    readonly foreignTarget?: () =>
+      { readonly podHost: string; readonly linkHost: string } | undefined;
     readonly requests?: string[];
   }
 
@@ -412,7 +413,7 @@ describe("review audit read operation", () => {
     const requests: string[] = [];
     const { tool, observe } = fixture({
       requests,
-      foreignTarget: () => ({ podHost: "github.com" }),
+      foreignTarget: () => ({ podHost: "github.com", linkHost: "github.example.com" }),
     });
     await expect(tool.execute({}, context)).resolves.toMatchObject({
       isError: true,

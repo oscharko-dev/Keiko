@@ -30,10 +30,24 @@ function fieldValues(op: string, field: string): readonly string[] {
 describe("chat.git.write declares every reason its producers settle with", () => {
   const declared = new Set([
     ...fieldValues("chat.git.write", "reason"),
+    ...fieldValues("chat.git.write", "syncOutcome"),
     ...fieldValues("chat.git.write", "kernelReason"),
   ]);
   // The planner owns which publish rejections it settles as another result.
   const settledElsewhere = new Set(CHAT_GIT_SETTLED_PUBLISH_REJECTIONS.keys());
+
+  it("keeps the sync-only field to sync outcomes no other owner settles with", () => {
+    const reasons = new Set(fieldValues("chat.git.write", "reason"));
+    for (const value of fieldValues("chat.git.write", "syncOutcome")) {
+      expect(GIT_SYNC_OUTCOMES).toContain(value);
+      expect(reasons.has(value)).toBe(false);
+    }
+  });
+
+  it("keeps every closed field within the registry's bound of 64 values", () => {
+    for (const field of ["reason", "syncOutcome", "kernelReason"])
+      expect(fieldValues("chat.git.write", field).length).toBeLessThanOrEqual(64);
+  });
 
   it("settles a publish rejection only as a declared reason", () => {
     for (const settled of CHAT_GIT_SETTLED_PUBLISH_REJECTIONS.values())

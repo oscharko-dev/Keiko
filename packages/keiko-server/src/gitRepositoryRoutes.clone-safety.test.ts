@@ -33,6 +33,18 @@ vi.mock("./gitCloneCredential.js", () => ({
   planCloneCredential: (): unknown => planned.current,
 }));
 
+const renaming = vi.hoisted((): { failWith: string | undefined } => ({ failWith: undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    rename: (from: string, to: string): Promise<void> =>
+      renaming.failWith === undefined
+        ? actual.rename(from, to)
+        : Promise.reject(Object.assign(new Error("rename refused"), { code: renaming.failWith })),
+  };
+});
+
 const URL_ = "https://github.com/acme/app.git";
 const MACHINE_PLAN = { kind: "machine", githubCredentialWebUrls: [], connectionHost: false };
 
@@ -110,6 +122,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  renaming.failWith = undefined;
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -185,11 +198,17 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       deps(),
     );
     await running;
-    const second = await handler(runner)(
-      ctx({ repositoryUrl: URL_, destinationPath: destination }),
+    const refusals = captureActivityLog();
+    const second = await handler(runner, refusals.sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: destination }, "corr-clone-busy-1"),
       deps(),
     );
     expect(second).toMatchObject({ status: 409, body: { error: { code: "DESTINATION_EXISTS" } } });
+    expect(refusals.withOp("git.clone.outcome")).toHaveLength(1);
+    expect(refusals.withOp("git.clone.outcome")[0]).toMatchObject({
+      correlationId: "corr-clone-busy-1",
+      extra: { outcome: "destination-taken", removed: false },
+    });
     release();
     expect((await first).status).toBe(201);
     expect(entries()).toEqual(["app"]);
@@ -204,11 +223,16 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       writeFileSync(join(destination, "mine.txt"), "keep");
       return Promise.resolve(null);
     };
-    const answer = await handler(runner)(
+    const activity = captureActivityLog();
+    const answer = await handler(runner, activity.sink)(
       ctx({ repositoryUrl: URL_, destinationPath: destination }),
       deps(),
     );
     expect(answer).toMatchObject({ status: 409, body: { error: { code: "DESTINATION_EXISTS" } } });
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "destination-taken",
+      removed: true,
+    });
     expect(readdirSync(destination)).toEqual(["mine.txt"]);
     expect(entries()).toEqual(["app"]);
     expect(store.listProjects()).toHaveLength(0);
@@ -221,13 +245,53 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       symlinkSync(join(tmp, "nowhere"), destination);
       return Promise.resolve(null);
     };
-    const answer = await handler(runner)(
+    const activity = captureActivityLog();
+    const answer = await handler(runner, activity.sink)(
       ctx({ repositoryUrl: URL_, destinationPath: destination }),
       deps(),
     );
     expect(answer.status).toBe(409);
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "destination-taken",
+      removed: true,
+    });
     expect((await lstat(destination)).isSymbolicLink()).toBe(true);
     expect(entries()).toEqual(["app"]);
+  });
+
+  it("reads EPERM, which Windows answers for a rename over an existing folder, as a taken destination", async () => {
+    renaming.failWith = "EPERM";
+    const activity = captureActivityLog();
+    const runner: CloneRepositoryRunner = () => Promise.resolve(null);
+    const answer = await handler(runner, activity.sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    expect(answer).toMatchObject({ status: 409, body: { error: { code: "DESTINATION_EXISTS" } } });
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "destination-taken",
+      removed: true,
+    });
+    expect(entries()).toEqual([]);
+  });
+
+  it("answers a rename that fails for another reason as a failed clone and removes its staging folder", async () => {
+    renaming.failWith = "EACCES";
+    const activity = captureActivityLog();
+    const runner: CloneRepositoryRunner = () => Promise.resolve(null);
+    const answer = await handler(runner, activity.sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }, "corr-clone-rename-1"),
+      deps(),
+    );
+    expect(answer).toMatchObject({
+      status: 409,
+      body: { error: { code: "GIT_CLONE_FAILED", correlationId: "corr-clone-rename-1" } },
+    });
+    expect(activity.withOp("git.clone.outcome")[0]).toMatchObject({
+      correlationId: "corr-clone-rename-1",
+      extra: { outcome: "failed", removed: true },
+    });
+    expect(entries()).toEqual([]);
   });
 
   it("removes its own staging folder when the clone fails", async () => {

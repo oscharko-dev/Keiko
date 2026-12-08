@@ -1,6 +1,6 @@
 // A running clone shows git's progress in the person's language, and closing the dialog stops it.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
@@ -81,5 +81,41 @@ describe.each([
     expect(await screen.findByRole("status")).toHaveTextContent(
       catalog["gitClientWindow.addRepository.progress.starting"],
     );
+  });
+  it("announces the phase to a screen reader, not every percent", async () => {
+    let report: ((progress: { phase: "receiving"; percent: number }) => void) | undefined;
+    const cloneRepository: GitClientSeam["cloneRepository"] = vi.fn((_input, _id, options) => {
+      report = options?.onProgress;
+      options?.onProgress?.({ phase: "receiving", percent: 42 });
+      return new Promise<never>(() => undefined);
+    });
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <AddRepositoryDialog
+          client={{ ...DEFAULT_GIT_CLIENT, cloneRepository }}
+          onAdded={vi.fn()}
+          onClose={vi.fn()}
+          initialMode="clone"
+        />
+      </I18nProvider>,
+    );
+    await user.type(screen.getByLabelText(labels.url), "https://host.test/o/r.git");
+    await user.type(screen.getByLabelText(labels.folder), "/work/target{Enter}");
+    const status = await screen.findByRole("status");
+    const announced = (): string =>
+      [...status.children]
+        .filter((child) => child.getAttribute("aria-hidden") !== "true")
+        .map((child) => child.textContent)
+        .join(" ");
+    const phase = catalog["gitClientWindow.addRepository.progress.phase.receiving"];
+    expect(announced()).toBe(phase);
+    // The percent is still shown, but it is hidden from the announcement.
+    expect(status).toHaveTextContent("42");
+    act(() => {
+      report?.({ phase: "receiving", percent: 43 });
+    });
+    expect(announced()).toBe(phase);
+    expect(status).toHaveTextContent("43");
   });
 });

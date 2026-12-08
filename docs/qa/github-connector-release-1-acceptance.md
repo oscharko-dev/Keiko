@@ -86,7 +86,19 @@ servers. Record the head; a walk on a build that lacks one of them proves nothin
 - The walk changes GitHub only through the confirmed reviews of W10. Leave the lab pull requests
   otherwise unchanged.
 
-### 2.3 Roles
+### 2.3 Jira for the standalone Jira server (W16 and W17)
+
+- W16 and W17 also read one Jira issue through `keiko-jira-mcp`. They need a Jira Data Center that
+  the Jira walk qualified ([jira-pod-release-1-acceptance.md, section 2.2](jira-pod-release-1-acceptance.md#22-a-jira-data-center)),
+  a personal access token of a Jira account that can browse the fixture project, and one fixture
+  issue key taken from the private lab registry. Never type an instance address, key or token from
+  this page.
+- The token goes only into the owner-private standalone configuration or the Keychain reference it
+  names, never onto a command line (W20 checks this).
+- Without such an instance, record the Jira half of W16 and W17 as **not run**, not as a pass; the
+  GitHub half stands on its own.
+
+### 2.4 Roles
 
 | Role                | Who                                      | Steps                                 |
 | ------------------- | ---------------------------------------- | ------------------------------------- |
@@ -95,6 +107,7 @@ servers. Record the head; a walk on a build that lacks one of them proves nothin
 | Team lead           | commits the review template              | W07, W09                              |
 | Second installation | another person, another Keiko, same repo | W09                                   |
 | Client user         | uses the standalone servers              | W16 to W19                            |
+| Support reader      | reads the walk's support report offline  | W23                                   |
 
 ## 3. The walk
 
@@ -122,23 +135,26 @@ minutes; run commands in PowerShell, one per line.
 
 - **Do:** open **Local Knowledge** (German: **Lokales Wissen**), find the section **GitHub Pods**
   beside **Jira Live Pods**, and select **Create GitHub Pod**. In the form enter a **Label** (the
-  placeholder reads "e.g. Team repositories"), choose **Add a new connection**, enter the **Base URL**
-  (`https://github.com`) and the **API token**, and select **Verify connection**. Then choose the
-  Pod's **Repositories** and its **Default repository**, leave **Review template source** at
-  "Reviewed repository, then personal templates", and select **Save GitHub Pod**. GitHub connections
-  and Pods are created only here (owner decision 2026-12-03); Settings has no connections tab. The
-  form shows no deployment type: the deployment follows from the URL you enter. Before you enter the
-  token, open **Which token do I create?** under the token field.
+  placeholder reads "e.g. Team repositories"). On a clean installation the form starts with the new
+  connection fields; with a saved connection choose **Add a new connection** in the **GitHub
+  connection** list. Before you enter the token, open **Which token do I create?** under the token
+  field. Enter the **Base URL** (`https://github.com`) and the **API token** and select **Verify
+  connection**. When GitHub has accepted the token, the form lists the repositories: choose the Pod's
+  **Repositories** and its **Default repository**, leave **Review template source** at "Reviewed
+  repository, then personal templates", and select **Create GitHub Pod**. GitHub connections and
+  Pods are created only here (owner decision 2026-12-03); Settings has no connections tab. The form
+  shows no deployment type: the deployment follows from the URL you enter.
 - **Expect:** the guide recommends a fine-grained token, lists the read permissions (Pull requests,
   Contents, Issues, Commit statuses and Actions, each Read-only), says that GitHub may refuse check
   results to a fine-grained token, lists the write permissions per use (Actions: Read and write for
   re-running failed jobs included), and its link **Create a token on GitHub** opens
   `https://github.com/settings/personal-access-tokens/new` (for an instance, the same path under the
-  instance's web root). The button shows **Verifying…** and the result "GitHub connection verified."; the account
-  line reads "Signed in as {account} · {baseUrl}" with your account and `https://github.com`; the
-  token field is cleared after submit and is never shown again. The Pod appears in **GitHub Pods**. A
-  permission line may read "Repository permissions are not yet verified." until a read proves them; that
-  is expected for a fine-grained token.
+  instance's web root; a Base URL typed without `https://` gets the same link). The first button
+  shows **Verifying…**; afterwards the **GitHub connection** list names the connection as
+  "{account} · https://github.com" with the account that owns the token, and the token field is
+  gone, so the token is never shown again. The Pod appears in **GitHub Pods** after **Create GitHub
+  Pod**. The message "GitHub connection verified." is not part of this form: it appears on the Pod's
+  card after **More actions: {Pod name}** → **Verify connection** (select it once now and see it).
 - **GitHub:** the account named is the account that owns the token. Open the token's page in GitHub
   and confirm its repository scope equals the repositories you chose.
 - **Proves:** AC1; AC9 (no credential on screen).
@@ -159,13 +175,20 @@ minutes; run commands in PowerShell, one per line.
 ### W03 Restart without entering the token again; replace a token
 
 - **Do:** stop Keiko and start it again from the launcher; if the browser asks, select
-  **Connect this browser** / **Connect browser**. Then open the Pod's menu, select **Update connection**
-  (dialog title "Replace GitHub token"), and enter a valid token.
-- **Expect:** no token is asked for after the restart and the Pod works in a Chat. After the
-  replacement Keiko verifies the new token by itself; "The Pod and its Chat connections stay. Keiko
-  verifies the new token immediately." is the dialog's hint. A token that belongs to another account is
-  refused with the sentence "This token belongs to another GitHub account. The Pod reads as {account},
-  and a new token must be one of that account. Nothing was changed."
+  **Connect this browser** / **Connect browser**. Then open the Pod's menu (**More actions: {Pod
+  name}**), select **Replace token** (the form is named "Replace GitHub token"), enter a valid token
+  in **New API token** and select **Save token**. **Update connection** is a different button: a
+  Pod shows it only after its connection's token was replaced from another Pod ("Update required"),
+  and it only rebinds the Pod.
+- **Expect:** no token is asked for after the restart and the Pod works in a Chat. The replace form
+  shows the account line "Signed in as {account} · {baseUrl}" with your account and
+  `https://github.com`, and a permission line that may read "Repository permissions are not yet
+  verified." until a read proves them; that is expected for a fine-grained token. After **Save
+  token** Keiko verifies the new token by itself ("GitHub connection verified." on the card);
+  "The Pod and its Chat connections stay. Keiko verifies the new token immediately." is the form's
+  hint. A token that belongs to another account is refused with the sentence "This token belongs to
+  another GitHub account. The Pod reads as {account}, and a new token must be one of that account.
+  Nothing was changed." German: **Token ersetzen**, **Neues API-Token**, **Token speichern**.
 - **GitHub:** not applicable.
 - **Proves:** AC1; AC9.
 
@@ -216,11 +239,12 @@ minutes; run commands in PowerShell, one per line.
   linked the card says "No risk with linked evidence was named." and, where the model named risks
   without a verifiable link, "Keiko left out risk statements without verifiable links ({count})." The
   answer says in plain language what changes, what could go wrong and whether the checks are green. A
-  link **Open pull request on GitHub** opens the pull request. The facts begin with **At a glance**
-  (draft, mergeable, checks, approvals and requested changes on the current head). On `reviewed`,
-  after a review by the same person at an earlier commit, the facts also say what changed since that
-  review ("Changed since the same reviewer's previous review at commit …", with commit and file
-  counts). The technical lead states, for each fixture, whether to approve, request changes or whether
+  link **Open pull request on GitHub** opens the pull request. The facts include the line **At a
+  glance**: failing checks, approvals on this revision and open review conversations (for example "At
+  a glance: failing checks 1, approvals on this revision 1, open review conversations 1."). The
+  line "Changed since the same reviewer's previous review at commit …" appears only for a person who
+  reviewed an earlier commit of the same pull request; no lab fixture has such a review, so it is not
+  part of this step's verdict. The technical lead states, for each fixture, whether to approve, request changes or whether
   information is missing.
 - **GitHub:** open one evidence link per fixture and confirm that it opens the named file or check.
   Compare the fact list with GitHub (as in W05). The review count must be unchanged after the step.
@@ -230,11 +254,13 @@ minutes; run commands in PowerShell, one per line.
 
 - **Do:** the team lead commits one review template to the repository's default branch, in the
   folder `.github/review-templates` (the Pod form's **Review template folder** field defaults to this
-  folder: "The default folder is .github/review-templates."). The template is a Markdown file with
-  front matter that names the template and its language and one second-level heading per section; the
-  format is owned by `packages/keiko-contracts/src/github-review-template.ts` (text to confirm: the
-  public description of the file format, which no document of this repository states yet). Use three
-  sections. Then, in a Chat bound to the Pod, ask which review templates exist, and ask for a review of
+  folder: "The default folder is .github/review-templates."). The template is a Markdown file that starts
+  with front matter naming the template, then one second-level heading per section. The front matter
+  needs exactly these four keys, and a file without any of them is not a template:
+  `keiko: github-review-template`, `name: <template name>`, `version: 1` and `language: en` (or
+  `de`). The format is owned by `packages/keiko-contracts/src/github-review-template.ts`. For
+  example, with three sections: the front matter between two `---` lines, then `## Summary`,
+  `## Risks` and `## Tests`, each followed by one line of guidance. Section headings must be unique. Then, in a Chat bound to the Pod, ask which review templates exist, and ask for a review of
   the `templates` fixture with that template.
 - **Expect:** a card titled "Review templates" lists the template. The staged review card, titled
   "Staged GitHub review", contains exactly the template's sections in the template's order. Under
@@ -306,10 +332,14 @@ minutes; run commands in PowerShell, one per line.
 ### W12 Nothing is published twice
 
 - **Do:** after a published review (W10) select the verdict again on the old draft card, reload the
-  page and ask Keiko in words to publish the same review again.
-- **Expect:** the draft cannot be published a second time: Keiko says "This text is already on the pull
-  request. Open GitHub to verify it." or "Check whether the previous action reached GitHub before asking
-  Keiko to publish again." No second confirmation appears for the same text and head.
+  page and select it once more, then ask Keiko in words to stage and publish the same text again on
+  the same head.
+- **Expect:** choosing again on the same draft publishes nothing: Keiko reads the review back and the
+  card shows the existing one ("Publication verified on GitHub." with **Open on GitHub**), and no
+  second "Publish this review?" confirmation appears. Asking in words for the same text and head is
+  refused with "This text is already on the pull request. Open GitHub to verify it." or, when the
+  previous action is still unsettled, "Check whether the previous action reached GitHub before asking
+  Keiko to publish again."
 - **GitHub:** exactly one review for the staged text.
 - **Proves:** AC9. The lost-response case ("Keiko could not verify the outcome. This draft stays
   locked. Check the pull request on GitHub. If nothing arrived, you can prepare a new draft.") needs
@@ -330,20 +360,27 @@ minutes; run commands in PowerShell, one per line.
 
 ### W14 Every failure tells the person what to do
 
-- **Do:** provoke each refusal on the lab fixtures and read the sentence. Head moved after staging
-  (`moving-head`); approving a pull request you authored; a second review while one is pending
+- **Do:** provoke each refusal and read the sentence. Head moved after staging: stage a review of
+  `moving-head`, then add one commit to that pull request's branch in GitHub (edit its file on the
+  branch) and choose a verdict; nothing in the walk moves a head by itself. Approving a pull request
+  you authored: none of the fixtures is authored by the reviewer account (the author account or the
+  workflow identity opens them), so open one small throwaway pull request from the reviewer account
+  and try to approve it, or record this case as not run. A second review while one is pending
   (`pending-review`); a closed pull request (`closed`); an inline comment outside the diff; a token
-  without write permission.
+  without write permission (use a second Pod whose token has read-only Pull requests).
 - **Expect:** each is a distinct sentence with a next step, for example "The pull request changed.
   Leave it as is, or read the new revision and prepare a fresh draft. Since the staged revision: 1
-  commit and 2 files changed." (the counts Keiko read for `moving-head`, in Chat and in the Coding
-  Workbench alike); "You can comment on your own
+  commit and 2 files changed." (the counts depend on what you added: one commit that changes
+  one file reads "1 commit and 1 file changed", in Chat and in the Coding Workbench alike); "You
+  can comment on your own
   pull request. GitHub only accepts approvals or requests for changes from other people."; "You
   already have a pending review on GitHub. Finish or discard it there before retrying."; "Reopen the
   pull request on GitHub before publishing a review."; "An inline comment is outside the current diff.
   Update its file or line and stage the review again."; "This GitHub connection cannot write pull
   requests. Check the GitHub Pod's permissions and verify the connection." No confirmation card appears
-  and no review is added. A read failure shows its own line, for example "The GitHub token lacks
+  and no review is added, except for the token without write permission: staging only reads, so the
+  draft and its confirmation card appear, and the refusal comes after you select **Publish review**,
+  with nothing published. A read failure shows its own line, for example "The GitHub token lacks
   permission for this read." or "GitHub has limited requests. Try again after the rate limit resets."
   followed by "The limit resets at {time}." in the person's own clock. A GitHub fault (HTTP 500 to 504)
   reads "GitHub reports a problem on its side. Nothing is wrong with your token. Try again in a few
@@ -367,8 +404,12 @@ minutes; run commands in PowerShell, one per line.
 
 ### W16 The standalone servers from two third-party MCP clients
 
-- **Do:** install the standalone package independently of Keiko (the release tarball, lifecycle
-  scripts disabled; the commands are `keiko-jira-mcp` and `keiko-github-mcp`), write one owner-private
+- **Do:** install the standalone package independently of Keiko. It is not a release asset, and no
+  release workflow builds it, so it needs a source checkout of the build's head: run
+  `npm run package:standalone-mcp` there (it prints `Packed <file>` and writes the tarball under
+  `.keiko/standalone-mcp`), then install that tarball with lifecycle scripts disabled
+  (`npm install --global --ignore-scripts <tarball>`); the commands are `keiko-jira-mcp` and
+  `keiko-github-mcp`. Without such a checkout record W16 to W19 as not run, not as a pass. Write one owner-private
   configuration file per server as described in [standalone-connector-mcp.md](../standalone-connector-mcp.md),
   and connect two independent MCP clients over stdio (the lab qualified MCP Inspector and MCP Tools).
   Before connecting a client, run `keiko-github-mcp --check --config <file>` and
@@ -387,7 +428,11 @@ minutes; run commands in PowerShell, one per line.
 
 - **Do:** run the scripted client for each of `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`,
   `2024-11-05` and `2024-10-07` against the GitHub server and the Jira server, as documented in
-  github-connector-lab.md, "Standalone MCP client".
+  github-connector-lab.md, "Standalone MCP client": the server executable (absolute path) and its
+  arguments come after `--`, and the configuration is passed with `--config`, for example
+  `node scripts/testing/github-chat-lab/mcp-client.mjs "$REVISION" "$TOOL" "$ARGUMENTS_FILE" -- "$SERVER_EXECUTABLE" --config "$SERVER_CONFIG"`.
+  Without `--config` the server exits with `config-invalid` and the client reports a failure. It
+  needs the packaged servers of W16 and a source checkout.
 - **Expect:** the client prints the negotiated revision, tool count and a pass code for each.
 - **GitHub:** compare the returned read with GitHub.
 - **Proves:** AC6.
@@ -442,6 +487,26 @@ minutes; run commands in PowerShell, one per line.
 - **GitHub:** not applicable.
 - **Proves:** AC9; platform.
 
+### W23 Each operation appears in the support timeline
+
+- **Do:** after W22, at any notice select **Create error report** and then **Download report** (an npm
+  install can run `keiko support export` instead), then read the file offline:
+
+  ```bash
+  umask 077
+  keiko support analyze <report.json> --json > analyzed-report.json
+  ```
+
+- **Expect:** exit status 0. The analysis's timelines show, each under its correlation, the typed
+  operations of the walk: `github.connection.activity` and `github.pod.activity` (W02, W03),
+  `github.chat.binding` (W04), `github.operation.read` (W05, W07), `github.review.facts` (W06),
+  `github.review.template` (W07 to W09), `github.review.workflow` and `github.transport.write`
+  (W10 to W12), and a refusal line with its closed reason for each case of W13 and W14. Read
+  `analysis.sufficiency` and the loss counts before treating a missing operation as proof. No line
+  carries pull request text, a path, an address or the token.
+- **GitHub:** not applicable.
+- **Proves:** AC9 (#4612: `keiko support analyze` shows each operation in its timeline).
+
 ## 4. Trace table
 
 Fill one row per criterion for each platform. A verdict is **pass**, **fail** or **not run**; the
@@ -456,20 +521,22 @@ both must pass.
 | AC4 Plain-language summary         | W06                                         | Technical lead                      |               |                 |          |         |
 | AC5 Publish on confirmation        | W10, W11, W15, W18                          | Developer                           |               |                 |          |         |
 | AC6 Standalone MCP servers         | W16, W17, W18, W19, W21                     | Client user                         |               |                 |          |         |
-| AC9 Reliability and safety         | W02, W03, W11, W12, W13, W14, W19, W20, W22 | Developer, client user              |               |                 |          |         |
+| AC9 Reliability and safety         | W02, W03, W11, W12, W13, W14, W19, W20, W22 | Developer, client user              |
+| Operations in the support timeline | W23                                         | Support reader                      |               |                 |          |         |
 | Two people, one template structure | W09                                         | Team lead, second person            |               |                 |          |         |
 | Three modes, readback              | W10                                         | Developer                           |               |                 |          |         |
 | Two clients, six revisions         | W16, W17                                    | Client user                         |               |                 |          |         |
 
 Disclosed limitations that bound these verdicts (the long text is section 5):
 
-| Limitation                                                    | Criterion it bounds | Where it is disclosed          |
-| ------------------------------------------------------------- | ------------------- | ------------------------------ |
-| Enterprise Cloud and Enterprise Server are not live-qualified | AC1 (W02a)          | Section 5; github-api-coverage |
-| Windows results come from an emulated x64 virtual machine     | every Windows row   | Section 5                      |
-| Linux is a community tier                                     | platform            | Section 5; ADR-0183            |
-| The lost-response case is an agent lab case                   | AC9 (W12)           | Section 5                      |
-| A model without tool calling gets no GitHub tools             | AC2 to AC5          | Section 5                      |
+| Limitation                                                       | Criterion it bounds | Where it is disclosed          |
+| ---------------------------------------------------------------- | ------------------- | ------------------------------ |
+| Enterprise Cloud and Enterprise Server are not live-qualified    | AC1 (W02a)          | Section 5; github-api-coverage |
+| Windows results come from an emulated x64 virtual machine        | every Windows row   | Section 5                      |
+| Linux is a community tier                                        | platform            | Section 5; ADR-0183            |
+| The lost-response case is an agent lab case                      | AC9 (W12)           | Section 5                      |
+| A model without tool calling gets no GitHub tools                | AC2 to AC5          | Section 5                      |
+| The standalone package is built from source, not a release asset | AC6 (W16 to W19)    | Section 5                      |
 
 ## 5. Disclosed limitations
 
@@ -483,11 +550,14 @@ Each one is part of what Release 1 delivers; a verdict does not hide it.
 - **Pull request delivery from a Code task is qualified on GitHub.com only** and is not part of Release
   1 (#4648).
 - **The Pod form shows no deployment type.** The deployment follows from the URL; the Pod card shows
-  the account and URL ("Signed in as {account} · {baseUrl}").
+  the account and URL only where a person replaces the token ("Signed in as {account} · {baseUrl}").
 - **Fine-grained permissions start as unverified.** "Repository permissions are not yet verified."
   until a read proves them; a check permission that GitHub restricts by credential type is unknown until
   the endpoint answers.
 - **A model without tool calling gets no GitHub tools** until it passes the check in Settings.
+- **The standalone package is not a release asset.** No release workflow builds or uploads it; it is
+  built from a source checkout with `npm run package:standalone-mcp`, so W16 to W19 need that checkout
+  and the walk records the head it was built from.
 - **The lost-response and moved-head cases are exercised by agent lab runs**, because they need a
   withheld acknowledgement or a pull request that moves during the walk.
 - **The standalone server cannot prove that its client showed the confirmation to a person.** It sees

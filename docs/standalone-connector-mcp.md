@@ -27,7 +27,8 @@ keiko-github-mcp --help
 2. Run the check from your own terminal. It loads the configuration, reads the credential and
    verifies the connection exactly as the server does at startup, prints one line and exits.
    It reads the Jira identity, or the GitHub identity and every scoped repository (also those
-   that carry a numeric ID), and opens the CA bundle and the template directory. Exit code `0`
+   that carry a numeric ID), opens the CA bundle, and opens the template directory and every
+   template in it (a template the connector would refuse fails the check). Exit code `0`
    means ready, `1` means not ready, with one line that names the closed reason (for example SSO
    authorization, an IP allow list, a GitHub outage, or a rate limit with its reset time). It
    never prints the token or the URL.

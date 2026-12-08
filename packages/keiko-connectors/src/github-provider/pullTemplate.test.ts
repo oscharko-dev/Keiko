@@ -78,9 +78,11 @@ describe("pull request template read through the connector", () => {
     }
   });
 
-  it("reports no template when no location has one, and when the branch is missing", async () => {
+  it("reports no template when no location has one, but not when the branch is missing", async () => {
     expect(await read({ "": [entry("README.md")] })).toEqual({ kind: "none" });
-    expect(await read({})).toEqual({ kind: "none" });
+    expect(await read({ "": [] })).toEqual({ kind: "none" });
+    // A 404 on the root listing is a branch that does not exist, never a repository without one.
+    expect(await read({})).toEqual({ kind: "unusable", reason: "base-not-found" });
   });
 
   it("ignores a named template folder", async () => {
@@ -176,8 +178,11 @@ describe("pull request creation advisory", () => {
 
   it("says there is none, or that it could not be read, and never refuses", async () => {
     expect(
-      await previewGitHubPullTemplate(input({ base: "main" }), repositoryWith({}) as never),
+      await previewGitHubPullTemplate(input({ base: "main" }), repositoryWith({ "": [] }) as never),
     ).toEqual({ pullTemplate: { state: "none" } });
+    expect(
+      await previewGitHubPullTemplate(input({ base: "mian" }), repositoryWith({}) as never),
+    ).toEqual({ pullTemplate: { state: "unavailable" } });
     const down = (): Promise<GitHubHttpReadResult> => Promise.resolve({ kind: "stale-connection" });
     expect(await previewGitHubPullTemplate(input({ base: "main" }), down as never)).toEqual({
       pullTemplate: { state: "unavailable" },
@@ -223,6 +228,41 @@ describe("pull request template result for the model", () => {
       expect(items[0]).not.toHaveProperty("untrusted");
     },
   );
+
+  it("tells the model and the card that a mistyped branch is not a repository without a template", () => {
+    const result = pullTemplateResult(
+      repository,
+      "mian",
+      { kind: "unusable", reason: "base-not-found" },
+      limits,
+    );
+    const items = result.data.items as readonly Record<string, unknown>[];
+    expect(items[0]).toMatchObject({ status: "unusable", base: "mian" });
+    expect(String(items[0]?.text)).toContain("base branch was not found");
+    expect(String(items[0]?.text)).not.toContain("has no pull request template");
+  });
+
+  it("reports what was hidden or cut from the template text in the result", () => {
+    const hidden = `${TEMPLATE}<!-- keep this out -->\n`;
+    const shown = pullTemplateResult(
+      repository,
+      "main",
+      { kind: "template", path: "pull_request_template.md", text: hidden },
+      limits,
+    );
+    expect(shown.data).toMatchObject({ hiddenContentCount: 1, truncated: false });
+    const long = `${TEMPLATE}${"More words to fill in.\n".repeat(400)}`;
+    const cut = pullTemplateResult(
+      repository,
+      "main",
+      { kind: "template", path: "pull_request_template.md", text: long },
+      { ...limits, maxTextBytes: 200 },
+    );
+    expect(cut.data).toMatchObject({ truncated: true });
+    expect((cut.data.items as readonly Record<string, unknown>[])[1]).toMatchObject({
+      trimmed: true,
+    });
+  });
 
   it("refuses with GitHub's reason when the read failed", () => {
     const result = pullTemplateResult(

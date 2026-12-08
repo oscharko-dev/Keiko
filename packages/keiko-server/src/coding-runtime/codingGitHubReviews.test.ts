@@ -113,6 +113,8 @@ interface TransportState {
   callback?: () => void;
   baseRef?: string;
   head?: string;
+  /** What GitHub's comparison answers, when a test needs another answer than two moved commits. */
+  compare?: Record<string, unknown>;
   /** A review thread GitHub returns for the repository's pull request #7. */
   thread?: Record<string, unknown>;
 }
@@ -166,7 +168,13 @@ function transportFixture(): {
       }
       if (query.kind === "rest" && query.path.includes("/compare/"))
         return Promise.resolve(
-          response({ total_commits: 2, behind_by: 0, files: [{ filename: "src/moved.ts" }] }),
+          response(
+            beforeReviews.compare ?? {
+              total_commits: 2,
+              behind_by: 0,
+              files: [{ filename: "src/moved.ts" }],
+            },
+          ),
         );
       return Promise.resolve(
         response({
@@ -364,13 +372,32 @@ it("keeps the commits and files that arrived when the head moved before the card
   const f = fixture(onTestFinished);
   const request = await preview(f);
   f.beforeReviews.head = "f".repeat(40);
-  const headDelta = { commits: 2, files: 1, filesAtLeast: false, rewritten: false };
+  const headDelta = { commits: 2, files: 1, filesAtLeast: false, rewritten: false } as const;
   await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
     reason: "pull-request-changed",
     headDelta,
   });
   expect(gitHubReviewRefusalMessage("pull-request-changed", headDelta)).toMatch(
     /Since the staged revision: 2 commits and 1 file changed\.$/u,
+  );
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("keeps rewritten history, with no count, when the head moved before the card", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  f.beforeReviews.head = "f".repeat(40);
+  // GitHub's comparison from the reviewed commit to an ancestor: 0 commits, 0 files, behind by 5.
+  f.beforeReviews.compare = { total_commits: 0, behind_by: 5, files: [] };
+  const headDelta = { rewritten: true, behindBy: 5 } as const;
+  await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
+    reason: "pull-request-changed",
+    headDelta,
+  });
+  expect(gitHubReviewRefusalMessage("pull-request-changed", headDelta)).toMatch(
+    /history was rewritten.*5 commits.*no count of changes is given\.$/iu,
   );
   expect(f.write).not.toHaveBeenCalled();
 });

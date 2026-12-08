@@ -245,12 +245,16 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
     const native = await nativeWriteInFlight();
     const running = runSyncExecute("pull", "/repo", undefined, { runner: recordingRunner(seen) });
     await untilWaiting();
-    expect(seen).not.toContain("pull");
+    // A pull runs as its fetch and then the fast-forward join (`merge --no-overwrite-ignore`).
+    expect(seen).not.toContain("fetch");
+    expect(seen).not.toContain("merge");
 
     await native.release();
     const result = await running;
 
-    expect(seen).toContain("pull");
+    expect(seen).toContain("fetch");
+    expect(seen).toContain("merge");
+    expect(seen).not.toContain("pull");
     expect(result.outcome).not.toBe("git-error");
   });
 
@@ -271,6 +275,8 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
 
     // The sync outcome vocabulary is a wire contract, so the refusal's reason is on the log line.
     expect(result.outcome).toBe("git-error");
+    expect(seen).not.toContain("fetch");
+    expect(seen).not.toContain("merge");
     expect(seen).not.toContain("pull");
     expect(capture.withOp("coding-runtime.revert.refused")).toMatchObject([
       {
@@ -298,6 +304,8 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
 
 // The undo of a strategy pull that stopped in the middle of a merge runs inside the hold the pull
 // took, so a runtime write never starts between the stop and the undo (#4659 review).
+const TIP = "c".repeat(40);
+
 describe("the undo of a stopped pull", () => {
   it("runs inside the workspace write gate the pull holds", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-sync-undo-"));
@@ -308,8 +316,11 @@ describe("the undo of a stopped pull", () => {
       const cmd = subcommand(args);
       if (cmd === "status") return Promise.resolve(ok(readyPorcelain()));
       if (cmd === "remote") return Promise.resolve(ok("origin\n"));
+      // The pull's own merge names the tip of the branch it fetched, as Git writes MERGE_HEAD.
+      if (args.includes("--git-path")) return Promise.resolve(ok(`.git/${args.at(-1) ?? ""}\n`));
+      if (args.some((arg) => arg.endsWith("^{commit}"))) return Promise.resolve(ok(`${TIP}\n`));
       // The pull starts reading the remote's settings: it leaves a merge in progress.
-      if (args.includes("config")) writeFileSync(join(root, ".git", "MERGE_HEAD"), "");
+      if (args.includes("config")) writeFileSync(join(root, ".git", "MERGE_HEAD"), `${TIP}\n`);
       if (args.includes("--abort")) {
         gateOpenDuring.abort = openNativeWriteGateEntries() > 0;
         rmSync(join(root, ".git", "MERGE_HEAD"), { force: true });

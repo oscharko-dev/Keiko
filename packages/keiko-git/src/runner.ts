@@ -977,14 +977,30 @@ export const gitFileOnlySyncRunner: GitProcessRunner = async (args, options) => 
 };
 
 // The subcommands that rewrite the person's checkout from commits already in the repository, and
-// the two reads (`diff`, `ls-files`) that tell whether such a rewrite would overwrite an ignored file.
+// the two reads (`diff`, `ls-files`) that tell whether such a rewrite would overwrite an ignored file, and
+// the removal of the one ref a pull request checkout fetched into (`update-ref`).
 const WORKTREE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "switch",
   "merge",
   "rebase",
   "diff",
   "ls-files",
+  "update-ref",
 ]);
+
+// The one ref a pull request checkout fetches into: `refs/keiko/pr-checkout/` and 24 hex digits.
+const OWNED_PULL_REQUEST_REF = /^refs\/keiko\/pr-checkout\/[0-9a-f]{24}$/u;
+
+/**
+ * `update-ref` is allowed for exactly one thing: deleting a checkout's own ref. Any other form
+ * (moving a branch, `--stdin`, another ref) would let this runner rewrite the person's history.
+ */
+function isOwnedPullRequestRefRemoval(args: readonly string[]): boolean {
+  const index = findSubcommandIndex(args);
+  if (index === undefined) return false;
+  const rest = args.slice(index + 1);
+  return rest.length === 2 && rest[0] === "-d" && OWNED_PULL_REQUEST_REF.test(rest[1] ?? "");
+}
 
 /**
  * A run that rewrites the person's checkout from commits already in the repository: the pull
@@ -997,6 +1013,8 @@ export const gitWorktreeWriteRunner: GitProcessRunner = async (args, options) =>
   const command = gitSubcommand(args);
   if (command === undefined || !WORKTREE_WRITE_SUBCOMMANDS.has(command))
     return refusedOptionResult(command ?? "worktree-write", "config-override");
+  if (command === "update-ref" && !isOwnedPullRequestRefRemoval(args))
+    return refusedOptionResult(command, "config-override");
   if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
   const env = networkGitEnv();
   return await createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS)(args, options);

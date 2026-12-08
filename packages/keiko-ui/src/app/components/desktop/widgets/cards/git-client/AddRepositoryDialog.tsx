@@ -357,6 +357,16 @@ function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTransl
   return label;
 }
 
+// A screen reader hears the phase, which changes a few times; the percentage, which changes with
+// every few bytes git reports, stays visual only.
+function cloneProgressAnnouncement(
+  progress: CloneRepositoryProgress | null,
+  t: OptionalWidgetTranslate,
+): string {
+  if (progress === null) return t("gitClientWindow.addRepository.progress.starting");
+  return t(`gitClientWindow.addRepository.progress.phase.${progress.phase}`);
+}
+
 // The progress line is an <output> (it owns role="status"); a <p> was a block, an <output> is not.
 const CLONE_PROGRESS_STYLE: CSSProperties = { ...SUBTLE_TEXT_STYLE, display: "block" };
 
@@ -686,7 +696,10 @@ export function AddRepositoryDialog({
               )}
 
               {busy && mode === "clone" ? (
-                <output style={CLONE_PROGRESS_STYLE}>{cloneProgressText(progress, t)}</output>
+                <output style={CLONE_PROGRESS_STYLE}>
+                  <span aria-hidden="true">{cloneProgressText(progress, t)}</span>
+                  <span className="sr-only">{cloneProgressAnnouncement(progress, t)}</span>
+                </output>
               ) : null}
 
               {error !== null ? (

@@ -68,24 +68,18 @@ describe("staged GitHub review drafts", () => {
     expect(drafts.read(first.id, first.digest)?.id).toBe(first.id);
   });
 
-  it("discards one open draft so its digest can never be confirmed again", () => {
-    const { drafts } = setup();
-    const draft = drafts.stage(review());
-    if (draft === undefined) throw new Error("expected draft");
-    expect(drafts.discard("unknown-id")).toBe(false);
-    expect(drafts.discard(draft.id)).toBe(true);
-    expect(drafts.read(draft.id, draft.digest)).toBeUndefined();
-    expect(drafts.latest()).toBeUndefined();
-    expect(drafts.discard(draft.id)).toBe(false);
-  });
-
-  it("does not discard another connection's or another chat's draft", () => {
+  it("restages a pull request at the per-person limit without evicting an unrelated draft", () => {
     const { store, drafts } = setup();
-    const foreign = createGitHubReviewDrafts(store, "chat-1", "connection-2").stage(review());
-    const other = createGitHubReviewDrafts(store, "chat-2", "connection-1").stage(review());
-    if (foreign === undefined || other === undefined) throw new Error("expected drafts");
-    expect(drafts.discard(foreign.id)).toBe(false);
-    expect(drafts.discard(other.id)).toBe(false);
-    expect(store.size()).toBe(2);
+    const held = Array.from({ length: 8 }, (_, index) =>
+      drafts.stage(review({ number: index + 1 })),
+    );
+    expect(store.open("chat-1")).toHaveLength(8);
+    const restaged = drafts.stage(review({ number: 8, digest: "d".repeat(64) }));
+    expect(restaged?.replacedDraftId).toBe(held[7]?.id);
+    // The oldest draft belongs to another pull request: replacing the newest one never drops it.
+    const first = held[0];
+    if (first === undefined) throw new Error("expected draft");
+    expect(drafts.read(first.id, first.digest)?.number).toBe(1);
+    expect(store.open("chat-1")).toHaveLength(8);
   });
 });

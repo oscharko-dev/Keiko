@@ -3253,11 +3253,9 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "no-remote",
           "already-initialized",
           "changed-since-review",
+          "checkout-timed-out",
           "succeeded",
-          "up-to-date",
           "no-upstream",
-          "dirty-worktree",
-          "not-fast-forward",
           "authority-denied",
           "auth-failed",
           "github-connection-required",
@@ -3289,6 +3287,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "execution-failed",
           "other",
         ],
+      },
+      syncOutcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["up-to-date", "dirty-worktree", "not-fast-forward", "upstream-branch-missing"],
       },
       kernelReason: {
         type: "string",
@@ -21097,6 +21101,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "template",
         ],
       },
+      mode: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["check", "serve"],
+      },
       unconfirmedWrites: {
         type: "boolean",
         dataClass: "closed-enum",
@@ -31426,6 +31436,54 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "git.delivery.pr-checkout.switched",
+    category: "diagnostic",
+    owner: "keiko-server",
+    emitter: "gitDelivery/pullRequestSwitch.recordSwitch",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      status: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["succeeded", "blocked", "failed"],
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["ignored-file-overwrite", "timeout", "git-refused", "write-gate-timeout"],
+      },
+      exitCode: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      durationMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "end",
+    analyzerProjection: "timeline",
+    failureClasses: ["git-delivery-mutation"],
+    proofIds: ["git.delivery.pr-checkout.switched.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "git.delivery.pr-mark-ready.approval.minted",
     category: "security",
     owner: "keiko-server",
@@ -34291,6 +34349,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "dirty-worktree",
           "ignored-file-overwrite",
           "not-fast-forward",
+          "upstream-branch-missing",
           "authority-denied",
           "auth-failed",
           "github-connection-required",
@@ -34863,6 +34922,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "destination-changed",
           "scratch-unavailable",
           "ignored-file-overwrite",
+          "ignored-file-check-unavailable",
           "cleanup",
         ],
       },
@@ -35373,6 +35433,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -35514,6 +35579,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -35590,6 +35660,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "too-large",
           "credential-reflected",
           "unreachable",
+          "cancelled",
+          "route-refused",
         ],
       },
       storage: {
@@ -35599,6 +35671,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         values: ["github-storage", "other"],
       },
       bytes: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      status: {
         type: "integer",
         dataClass: "count",
         required: false,
@@ -35707,6 +35784,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -35848,6 +35930,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -36091,6 +36178,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -36228,6 +36320,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -36373,6 +36470,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -36510,6 +36612,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -36655,6 +36762,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -36731,6 +36843,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "scratch-unavailable",
           "transport-unavailable",
           "ignored-file-overwrite",
+          "ignored-file-check-unavailable",
           "cleanup",
         ],
       },
@@ -36853,6 +36966,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -36998,6 +37116,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -37135,6 +37258,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -37594,6 +37722,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -37731,6 +37864,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -37925,6 +38063,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -38062,6 +38205,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -38207,6 +38355,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -38344,6 +38497,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -38489,6 +38647,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -38626,6 +38789,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -38771,6 +38939,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -38908,6 +39081,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -39053,6 +39231,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -39190,6 +39373,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -39903,6 +40091,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       scopeMismatchCount: {
         type: "integer",
         dataClass: "count",
@@ -40049,6 +40242,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       scopeMismatchCount: {
         type: "integer",
         dataClass: "count",
@@ -40191,6 +40389,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,
@@ -40475,6 +40678,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: false,
       },
+      otherGitHub: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "end",
@@ -40612,6 +40820,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       trimmed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
+      otherGitHub: {
         type: "boolean",
         dataClass: "closed-enum",
         required: false,

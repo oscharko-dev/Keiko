@@ -504,6 +504,8 @@ export interface ChatGitWriteApprovalPreview {
   readonly deletedCount?: number;
   readonly branch?: string;
   readonly remote?: string;
+  /** The remote-tracking branch a pull brings in (`origin/main`), as the branch tracks it. */
+  readonly upstream?: string;
   /** Where a push, fetch or pull goes: each URL's host and path, never a user name or password. */
   readonly destination?: string;
   readonly revision?: string;
@@ -770,6 +772,7 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
 type GitWritePreviewDetailKey =
   | "branch"
   | "remote"
+  | "upstream"
   | "destination"
   | "revision"
   | "startPoint"
@@ -788,7 +791,7 @@ const GIT_WRITE_PREVIEW_DETAIL_KEYS: Readonly<
   "git.branch-create": ["branch", "revision", "startPoint"],
   "git.branch-switch": ["branch"],
   "git.fetch": ["remote", "destination"],
-  "git.pull": ["branch", "remote", "destination", "strategy"],
+  "git.pull": ["branch", "remote", "upstream", "destination", "strategy"],
   "git.pr-checkout": ["branch", "remote", "destination", "pullRequest"],
   "git.push": ["branch", "remote", "destination", "revision"],
   "git.init": ["branch"],
@@ -877,6 +880,7 @@ const GIT_WRITE_PREVIEW_DETAIL_CHECKS: Readonly<
 > = {
   branch: isChatGitBranchName,
   remote: isChatGitRemoteName,
+  upstream: isChatGitStartPoint,
   destination: isPushDestination,
   revision: (value) => typeof value === "string" && /^[a-f0-9]{40,64}$/u.test(value),
   startPoint: isChatGitStartPoint,

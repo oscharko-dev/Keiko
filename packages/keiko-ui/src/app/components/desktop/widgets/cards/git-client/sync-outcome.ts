@@ -47,6 +47,10 @@ const SYNC_OUTCOME: Readonly<Record<GitSyncOutcome, OutcomePresentation>> = {
     failed: true,
   },
   "not-fast-forward": { labelKey: "gitClientWindow.sync.result.notFastForward", failed: true },
+  "upstream-branch-missing": {
+    labelKey: "gitClientWindow.sync.result.upstreamBranchMissing",
+    failed: true,
+  },
   "authority-denied": { labelKey: "gitClientWindow.sync.result.blockedByPolicy", failed: true },
   "auth-failed": { labelKey: "gitClientWindow.sync.result.authFailed", failed: true },
   "github-connection-required": {

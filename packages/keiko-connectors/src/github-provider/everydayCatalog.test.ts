@@ -79,8 +79,9 @@ describe("GitHub Release 2 catalog dispatch", () => {
     expect(f.everydayWrite).toHaveBeenCalledOnce();
     const received = f.everydayWrite.mock.calls[0];
     if (!received) throw new Error("Missing GitHub change request");
-    const [{ onDispatch, ...input }, invocation] = received;
+    const [{ onDispatch, signal, ...input }, invocation] = received;
     expect(onDispatch).toBeTypeOf("function");
+    expect(signal).toBe(context.signal);
     expect(invocation).toBe(context);
     expect(input).toEqual({
       operation: "github.create-issue",
@@ -154,6 +155,25 @@ describe("GitHub Release 2 catalog dispatch", () => {
       ]);
     },
   );
+
+  it("records a write refused for another GitHub with a closed marker and no host", async () => {
+    const f = fixture();
+    f.everydayWrite.mockResolvedValue({
+      isError: true,
+      data: {
+        outcome: "refused",
+        reason: "repository-outside-scope",
+        podHost: "github.com",
+        linkHost: "octo.ghe.com",
+      },
+    });
+    const args = { operation: "github.rerun-failed-jobs", number: 7, runId: 900 };
+    await f.tool("github.write").execute(args, context);
+    expect(f.recordWrite.mock.calls).toEqual([
+      [context.correlationId, args.operation, "refused", "repository-outside-scope", true],
+    ]);
+    expect(JSON.stringify(f.recordWrite.mock.calls)).not.toContain("octo.ghe.com");
+  });
 
   it("records a pre-aborted invocation without calling the host", async () => {
     const f = fixture();

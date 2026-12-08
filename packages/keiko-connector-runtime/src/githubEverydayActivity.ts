@@ -13,6 +13,10 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { GatewayFetchOptions } from "@oscharko-dev/keiko-model-gateway/internal/http";
 
+// The two count shapes every operation below declares.
+const COUNT = { type: "integer", dataClass: "count", required: true } as const;
+const OPTIONAL_COUNT = { type: "integer", dataClass: "count", required: false } as const;
+
 const REASONS = [
   ...GITHUB_READ_REFUSAL_REASONS,
   "confirmation-required",
@@ -83,8 +87,9 @@ const TERMINAL_FIELDS = {
     values: ["completed", "refused", "uncertain"],
   },
   reason: { type: "string", dataClass: "closed-enum", required: false, values: REASONS },
-  hiddenContentCount: { type: "integer", dataClass: "count", required: false },
+  hiddenContentCount: OPTIONAL_COUNT,
   trimmed: { type: "boolean", dataClass: "closed-enum", required: false },
+  otherGitHub: { type: "boolean", dataClass: "closed-enum", required: false },
 } as const;
 const TERMINAL = {
   contractKind: "activity-log-operation",
@@ -239,25 +244,25 @@ const REVIEW_AUDIT = defineActivityLogOperation({
       values: ["completed", "refused"],
     },
     reason: { type: "string", dataClass: "closed-enum", required: false, values: REASONS },
-    pulls: { type: "integer", dataClass: "count", required: true },
-    reviews: { type: "integer", dataClass: "count", required: true },
-    follows: { type: "integer", dataClass: "count", required: true },
-    lacks: { type: "integer", dataClass: "count", required: true },
-    none: { type: "integer", dataClass: "count", required: true },
-    templates: { type: "integer", dataClass: "count", required: true },
+    pulls: COUNT,
+    reviews: COUNT,
+    follows: COUNT,
+    lacks: COUNT,
+    none: COUNT,
+    templates: COUNT,
     truncated: { type: "boolean", dataClass: "closed-enum", required: true },
     // A windowed audit (since, until, merged-only, author, reviewer) adds its counts so far.
     windowed: { type: "boolean", dataClass: "closed-enum", required: false },
-    merged: { type: "integer", dataClass: "count", required: false },
-    approved: { type: "integer", dataClass: "count", required: false },
-    changesRequested: { type: "integer", dataClass: "count", required: false },
-    noApproval: { type: "integer", dataClass: "count", required: false },
-    unverified: { type: "integer", dataClass: "count", required: false },
-    reviewers: { type: "integer", dataClass: "count", required: false },
+    merged: OPTIONAL_COUNT,
+    approved: OPTIONAL_COUNT,
+    changesRequested: OPTIONAL_COUNT,
+    noApproval: OPTIONAL_COUNT,
+    unverified: OPTIONAL_COUNT,
+    reviewers: OPTIONAL_COUNT,
     // Pull requests whose reviews were not all read, and of those, the ones a reviewer filter
     // could not place.
-    reviewsIncomplete: { type: "integer", dataClass: "count", required: false },
-    reviewerUnknown: { type: "integer", dataClass: "count", required: false },
+    reviewsIncomplete: OPTIONAL_COUNT,
+    reviewerUnknown: OPTIONAL_COUNT,
     complete: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],
@@ -268,7 +273,7 @@ const SEARCH_TERMINAL = {
   ...TERMINAL,
   fields: {
     ...TERMINAL_FIELDS,
-    scopeMismatchCount: { type: "integer", dataClass: "count", required: false },
+    scopeMismatchCount: OPTIONAL_COUNT,
   },
 } as const;
 const SEARCH_CODE = defineActivityLogOperation({
@@ -305,6 +310,7 @@ interface Facts {
   readonly reason?: Reason;
   readonly hiddenContentCount?: number;
   readonly trimmed?: boolean;
+  readonly otherGitHub?: true;
   readonly completeness?: "unknown";
 }
 const knownReasons: ReadonlySet<unknown> = new Set(REASONS);
@@ -427,12 +433,14 @@ export function recordEverydayGitHubWrite(
   operation: GitHubEverydayWriteOperation,
   outcome: Outcome,
   reason?: string,
+  otherGitHub?: true,
 ): void {
   let failure: Reason | undefined;
   if (outcome !== "completed") failure = safeReason(reason) ? reason : "internal";
   const facts: Facts = {
     outcome,
     ...(failure === undefined ? {} : { reason: failure }),
+    ...(otherGitHub === true ? { otherGitHub } : {}),
     ...(outcome === "uncertain" ? { completeness: "unknown" } : {}),
   };
   log?.write(WRITE[operation](envelope(correlationId, failure), facts));

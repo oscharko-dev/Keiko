@@ -269,13 +269,13 @@ export function foreignPullLink(
   content: string,
   pod: ResolvedGitHubPod,
 ): GitHubCatalogContext["foreignLink"] {
-  let foreignHost: string | undefined;
+  let foreign: GitHubCatalogContext["foreignLink"];
   for (const [link] of content.matchAll(URL_TEXT)) {
     const text = withoutTrailingMarks(link);
     if (parseGitHubPullLink(text, pod.binding.endpoints) !== undefined) return undefined;
-    foreignHost ??= foreignGitHubPullLink(text, pod.binding.endpoints)?.podHost;
+    foreign ??= foreignGitHubPullLink(text, pod.binding.endpoints);
   }
-  return foreignHost === undefined ? undefined : { podHost: foreignHost };
+  return foreign;
 }
 
 /** A message links at most this many distinct pull requests that are held as its targets. */
@@ -831,7 +831,7 @@ function standaloneActivation(
 function foreignLinkGuidance(context: GitHubCatalogContext): string | undefined {
   return context.foreignLink === undefined
     ? undefined
-    : `The person linked a pull request that belongs to a different GitHub than the one this Pod is bound to (${context.foreignLink.podHost}). Every GitHub read is refused. Tell the person this in their language, name only the host ${context.foreignLink.podHost}, and do not read any pull request number in the Pod's repositories.`;
+    : `The person linked a pull request that belongs to a different GitHub than the one this Pod is bound to (${context.foreignLink.podHost}); the link is on ${context.foreignLink.linkHost}. Every GitHub read and change is refused. Tell the person this in their language, name only the hosts ${context.foreignLink.linkHost} and ${context.foreignLink.podHost}, and do not read any pull request number in the Pod's repositories.`;
 }
 
 export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {

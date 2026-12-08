@@ -128,7 +128,9 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
    * Set when the person linked a pull request that lives on another GitHub than the bound one:
    * every read is then refused before any request, naming the host the Pod is bound to.
    */
-  readonly foreignTarget?: (context: Context) => { readonly podHost: string } | undefined;
+  readonly foreignTarget?: (
+    context: Context,
+  ) => { readonly podHost: string; readonly linkHost: string } | undefined;
   /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
   readonly fileList?: GitHubFileListBinding<Context>;
   /** A composing Chat may project an add button only for a link the person supplied. */
@@ -185,6 +187,8 @@ export interface GitHubReadActivity {
     operation: GitHubEverydayWriteOperation,
     outcome: "completed" | "refused" | "uncertain",
     reason?: string,
+    /** The refusal was about a link to another GitHub; a closed marker, never a host. */
+    otherGitHub?: true,
   ) => void;
   readonly recordRead: (
     correlationId: string,
@@ -589,7 +593,9 @@ function verifiedList<Context extends ManagedMcpInvocationContext>(
 function rememberShownNotes(repositoryId: number, result: ManagedMcpToolResult): void {
   const first: unknown = Array.isArray(result.data.items) ? result.data.items[0] : undefined;
   const text = (first as { readonly text?: unknown } | undefined)?.text;
-  if (result.isError !== true && typeof text === "string")
+  // Notes cut to the text budget are not the notes GitHub generated: a draft carrying the cut text
+  // must not be called generated.
+  if (result.isError !== true && result.data.truncated !== true && typeof text === "string")
     rememberGeneratedReleaseNotes(repositoryId, text);
 }
 

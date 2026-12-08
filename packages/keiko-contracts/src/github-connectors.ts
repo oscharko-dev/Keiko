@@ -1,6 +1,7 @@
 import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import { isSafeGitRefName } from "./git-repository.js";
 import { isRecord } from "./contract-validation-primitives.js";
+import { stripUnsafeFormatChars } from "./text-safety.js";
 export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
 export {
   githubConnectionEndpoints,
@@ -345,7 +346,10 @@ function isRerunWorkflowName(value: unknown): boolean {
     typeof value === "string" &&
     value.length > 0 &&
     value.length <= GITHUB_RERUN_WORKFLOW_MAX &&
-    !/\p{Cc}/u.test(value)
+    // Any pull request author names a workflow: no control or format character (bidi, zero-width)
+    // may reach the approval card.
+    !/[\p{Cc}\p{Cf}]/u.test(value) &&
+    stripUnsafeFormatChars(value) === value
   );
 }
 

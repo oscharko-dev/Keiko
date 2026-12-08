@@ -32,7 +32,7 @@ import {
   type GitHubReviewContent,
   type GitHubReviewDraftBody,
 } from "./reviewBody.js";
-import type { GitHubReviewDelta } from "./reviewSince.js";
+import { countedDelta, type GitHubReviewDelta } from "./reviewSince.js";
 import { readGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.js";
 import {
   gitHubJsonObject,
@@ -163,6 +163,8 @@ const RESULT = object(
     changedFiles: COUNT,
     changedFilesAtLeast: { type: "boolean" },
     changedHistoryRewritten: { type: "boolean" },
+    changedBehindBy: COUNT,
+    changedTooLarge: { type: "boolean" },
     draftId: ID,
     replacedDraftId: ID,
     digest: ID,
@@ -269,7 +271,7 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "inline-anchor-invalid":
     "An inline comment cannot be placed on this revision. Update its file or line and stage the review again.",
   "inline-file-without-diff":
-    "GitHub has no diff for this file (it is binary or too large), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
+    "GitHub has no diff for this file (it is binary or too large, only renamed or changed in mode, or empty), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
   "pull-request-changed":
     "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft for your confirmation.",
   "outcome-unknown":
@@ -524,19 +526,33 @@ function counted(count: number, noun: string): string {
 }
 
 function headMovedMessage(delta: GitHubReviewDelta): string {
-  const files = `${delta.filesAtLeast ? "at least " : ""}${counted(delta.files, "file")}`;
-  const history = delta.rewritten ? " The branch history was rewritten." : "";
-  return `${READ_MESSAGES["pull-request-changed"] ?? ""} Since the staged revision: ${counted(delta.commits, "commit")} and ${files} changed.${history}`;
+  const base = READ_MESSAGES["pull-request-changed"] ?? "";
+  const counts = countedDelta(delta);
+  if (counts !== undefined) {
+    const files = `${counts.filesAtLeast ? "at least " : ""}${counted(counts.files, "file")}`;
+    return `${base} Since the staged revision: ${counted(counts.commits, "commit")} and ${files} changed.`;
+  }
+  // No count is given for either: a rewritten branch lists nothing of what was removed, and a
+  // change over GitHub's response size is not read.
+  return delta.rewritten
+    ? `${base} The branch history was rewritten since the staged revision: ${counted(delta.behindBy, "commit")} of the reviewed line are no longer on the branch, so no count of changes is given.`
+    : `${base} The change since the staged revision is too large to count.`;
 }
 
 /** Keiko-computed counts since the staged head; the message names them so the person knows what
  * to look at before preparing a fresh draft. */
 function headMovedFacts(delta: GitHubReviewDelta): CatalogJsonObject {
+  const counts = countedDelta(delta);
   return {
-    changedCommits: delta.commits,
-    changedFiles: delta.files,
-    ...(delta.filesAtLeast ? { changedFilesAtLeast: true } : {}),
-    ...(delta.rewritten ? { changedHistoryRewritten: true } : {}),
+    ...(counts === undefined
+      ? {}
+      : {
+          changedCommits: counts.commits,
+          changedFiles: counts.files,
+          ...(counts.filesAtLeast ? { changedFilesAtLeast: true } : {}),
+        }),
+    ...(delta.rewritten ? { changedHistoryRewritten: true, changedBehindBy: delta.behindBy } : {}),
+    ...("tooLarge" in delta && delta.tooLarge ? { changedTooLarge: true } : {}),
     message: headMovedMessage(delta),
   };
 }

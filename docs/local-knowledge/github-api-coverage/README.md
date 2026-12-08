@@ -76,12 +76,12 @@ is a ZIP of every job's logs, and Keiko does not unpack untrusted archives.
 
 | Deployment     | executable | deferred | unavailable | not-planned | total |
 | -------------- | ---------: | -------: | ----------: | ----------: | ----: |
-| api.github.com |         47 |      932 |         440 |         290 |  1709 |
-| ghec           |         47 |     1042 |         143 |         477 |  1709 |
-| ghes-3.20      |         47 |      593 |         647 |         422 |  1709 |
-| ghes-3.21      |         47 |      598 |         638 |         426 |  1709 |
-| ghes-3.22      |         47 |      598 |         634 |         430 |  1709 |
-| ghes-3.23      |         47 |      612 |         604 |         446 |  1709 |
+| api.github.com |         52 |      927 |         440 |         290 |  1709 |
+| ghec           |         52 |     1037 |         143 |         477 |  1709 |
+| ghes-3.20      |         52 |      588 |         647 |         422 |  1709 |
+| ghes-3.21      |         52 |      593 |         638 |         426 |  1709 |
+| ghes-3.22      |         52 |      593 |         634 |         430 |  1709 |
+| ghes-3.23      |         52 |      607 |         604 |         446 |  1709 |
 
 <!-- accounting:end -->
 

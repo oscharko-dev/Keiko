@@ -9,6 +9,7 @@ import { ConnectorDrainDeadlineError, serveConnectorStdio } from "@oscharko-dev/
 import { SafeArtifactFileError } from "@oscharko-dev/keiko-security/fs-hardening";
 import { afterEach, expect, it, vi, type Mock } from "vitest";
 import { runConnector, type ApplicationPorts, type ConnectorApplication } from "./application.js";
+import { composeJira } from "./jira-provider.js";
 import { InputError, jiraConfig, loadConfiguration, type JiraConfig } from "./config.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
 import {
@@ -97,6 +98,7 @@ it("keeps credential custody in the composition and closes state once at stdio s
       expect.objectContaining({
         extra: expect.objectContaining({
           phase: "startup",
+          mode: "serve",
           outcome: "ready",
           unconfirmedWrites: false,
         }) as unknown,
@@ -164,7 +166,11 @@ it.each(["credential-unusable", "target-verification"] as const)(
       expect(serveConnectorStdio).not.toHaveBeenCalled();
       expect(state.log.write).toHaveBeenCalledWith(
         expect.objectContaining({
-          extra: expect.objectContaining({ phase: "startup", startupReason: reason }) as unknown,
+          extra: expect.objectContaining({
+            phase: "startup",
+            mode: "serve",
+            startupReason: reason,
+          }) as unknown,
         }),
       );
       expect(state.close).toHaveBeenCalledOnce();
@@ -192,6 +198,7 @@ it("closes state and records a body-free failure if composition stops", async ()
       expect.objectContaining({
         extra: expect.objectContaining({
           phase: "startup",
+          mode: "serve",
           outcome: "failed",
           startupReason: "internal",
           causeChain: ["Error", "TypeError"],
@@ -400,6 +407,23 @@ it("checks the connection, prints one verdict and never serves", async () => {
   expect(process.exitCode).toBe(0);
 });
 
+it("opens the state in check mode for --check and in serve mode otherwise", async () => {
+  vi.stubEnv(KEY, SECRET);
+  vi.mocked(loadConfiguration).mockReturnValue(CONFIG);
+  const check = fixtureState();
+  vi.mocked(openConnectorState).mockReturnValue(check);
+  process.argv.splice(2, process.argv.length, "--check", "--config", "/fixture.json");
+  await runConnector("jira", jiraConfig, () => APP);
+  expect(vi.mocked(openConnectorState).mock.calls[0]?.[2]).toBe("check");
+  const serve = fixtureState();
+  vi.mocked(openConnectorState).mockReturnValue(serve);
+  vi.mocked(serveConnectorStdio).mockReturnValue({ close: vi.fn(() => Promise.resolve()) });
+  process.argv.splice(2, process.argv.length, "--config", "/fixture.json");
+  await runConnector("jira", jiraConfig, () => APP);
+  expect(vi.mocked(openConnectorState).mock.calls[1]?.[2]).toBeUndefined();
+  process.stdin.emit("end");
+});
+
 it("fails the check with a non-zero exit code and no token in any output", async () => {
   const state = fixtureState();
   vi.stubEnv(KEY, SECRET);
@@ -433,6 +457,7 @@ it("tells the composition it is checking and records the outcome without a body"
       correlationId: expect.any(String) as unknown,
       extra: expect.objectContaining({
         phase: "startup",
+        mode: "check",
         outcome: "ready",
       }) as unknown,
     }),
@@ -461,9 +486,86 @@ it.each([
     expect.objectContaining({
       extra: expect.objectContaining({
         phase: "startup",
+        mode: "check",
         outcome: "failed",
         startupReason: "config-invalid",
       }) as unknown,
     }),
   ]);
+});
+
+// The checks above stand in for the composition; these run the real Jira verification of `--check`
+// against a synthetic server on a real state database, so a refused identity is what fails the check
+// and a served identity is what passes it.
+async function realCheck(
+  identity: () => Promise<Response>,
+): Promise<{ readonly log: Mock<(event: ServerLogEvent) => void>; readonly cleanup: () => void }> {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-real-check-"));
+  const directory = join(root, "state");
+  const actual = await vi.importActual<typeof import("./state.js")>("./state.js");
+  const opened = actual.openConnectorState(directory, "jira");
+  const log = vi.fn<(event: ServerLogEvent) => void>();
+  const state: ConnectorState = { ...opened, log: { write: log } };
+  vi.stubEnv(KEY, SECRET);
+  process.argv.splice(2, process.argv.length, "--check", "--config", "/fixture.json");
+  vi.mocked(loadConfiguration).mockReturnValue({
+    ...CONFIG,
+    url: "https://127.0.0.1",
+    stateDirectory: directory,
+  });
+  vi.mocked(openConnectorState).mockReturnValue(state);
+  const fetchImpl = vi.fn<typeof fetch>(identity);
+  await runConnector("jira", jiraConfig, (config, ports) => composeJira(config, ports, fetchImpl));
+  return {
+    log,
+    cleanup: (): void => {
+      if (opened.db.isOpen) opened.db.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+it("passes the check only when the real Jira identity verification succeeds", async () => {
+  const run = await realCheck(() =>
+    Promise.resolve(Response.json({ key: "synthetic", active: true })),
+  );
+  try {
+    expect(terminalStderr.mock.calls.join("")).toBe("");
+    expect(process.exitCode).toBe(0);
+    expect(terminalStdout.mock.calls.join("")).toMatch(/check passed/u);
+    expect(run.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extra: expect.objectContaining({
+          phase: "startup",
+          mode: "check",
+          outcome: "ready",
+        }) as unknown,
+      }),
+    );
+  } finally {
+    run.cleanup();
+  }
+});
+
+it("fails the check when the real Jira identity verification is refused, and says it was a check", async () => {
+  const run = await realCheck(() => Promise.resolve(Response.json({}, { status: 401 })));
+  try {
+    expect(process.exitCode).toBe(1);
+    expect(terminalStdout).not.toHaveBeenCalled();
+    const reported = terminalStderr.mock.calls.join("");
+    expect(reported).toMatch(/not ready/u);
+    expect(reported).not.toContain(SECRET);
+    expect(run.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extra: expect.objectContaining({
+          phase: "startup",
+          mode: "check",
+          outcome: "failed",
+          startupReason: "target-verification",
+        }) as unknown,
+      }),
+    );
+  } finally {
+    run.cleanup();
+  }
 });

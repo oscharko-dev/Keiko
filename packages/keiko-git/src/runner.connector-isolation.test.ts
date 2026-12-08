@@ -152,6 +152,24 @@ describe("connector checkout", () => {
     expect(existsSync(join(dest, "readme.md"))).toBe(true);
   });
 
+  it("runs no post-checkout hook, neither the repository's nor one a person's hooksPath names", async () => {
+    const marker = join(root, "hook-ran");
+    const hooks = join(root, "person-hooks");
+    mkdirSync(hooks);
+    const script = `#!/bin/sh\necho ran >> "${marker}"\n`;
+    writePersonConfiguration(`[core]\n\thooksPath = ${hooks}`);
+    const dest = transferredRepository();
+    writeFileSync(join(hooks, "post-checkout"), script, { mode: 0o755 });
+    writeFileSync(join(dest, ".git", "hooks", "post-checkout"), script, { mode: 0o755 });
+    // Positive control: plain Git runs the repository's hook for the same checkout.
+    git(dest, "checkout", "-q", "-f", "HEAD");
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(dest));
+    expect(result.exitCode).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("refuses every command but checkout", async () => {
     const dest = transferredRepository();
     const result = await createGitConnectorCheckoutRunner()(["fetch"], options(dest));

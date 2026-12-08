@@ -165,6 +165,17 @@ describe("generated release notes", () => {
     expect(wereReleaseNotesGenerated(17, "")).toBe(false);
   });
 
+  it("does not remember notes that were cut to the text budget as generated", async () => {
+    const long = `## What's Changed\n${"* A change that is listed in the notes (#1)\n".repeat(400)}`;
+    const { run } = tool("github.release-notes", { name: "R", body: long });
+    const result = await run.execute({ tag: "v7.1.0" }, context);
+    const [first] = result.data.items as readonly { readonly text: string }[];
+    expect(result.data).toMatchObject({ truncated: true });
+    expect(first?.text.length).toBeLessThan(long.length);
+    expect(wereReleaseNotesGenerated(17, first?.text ?? "")).toBe(false);
+    expect(wereReleaseNotesGenerated(17, long)).toBe(false);
+  });
+
   it("asks for contents:write when GitHub refuses release notes with a 403", async () => {
     const refused = tool("github.release-notes", { message: "Resource not accessible" }, 403);
     const result = await refused.run.execute({ tag: "v8.0.0" }, context);

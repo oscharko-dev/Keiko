@@ -31,14 +31,25 @@ function checkCaBundle(path: string): void {
 }
 
 function checkTemplateDirectory(directory: string, protect: (text: string) => void): void {
+  let refused = 0;
   try {
-    localTemplates(directory, protect, () => undefined);
+    localTemplates(directory, protect, () => {
+      refused += 1;
+    });
   } catch {
     throw new InputError("Provide a readable template directory for the connector.");
   }
+  // Serving skips such a template silently; the check is where the person learns of it.
+  if (refused > 0)
+    throw new InputError(
+      "Fix or remove the templates the connector would refuse: each must be a readable Markdown file without credential-shaped text.",
+    );
 }
 
-/** `--check` opens every local file the connector would open, so a missing one fails before serving. */
+/**
+ * `--check` opens every local file the connector would open, so a missing or unusable one fails
+ * before serving: the CA bundle, the template directory and each template in it.
+ */
 export function checkLocalFiles(
   config: { readonly caBundle?: string; readonly templateDirectory?: string },
   protect: (text: string) => void,

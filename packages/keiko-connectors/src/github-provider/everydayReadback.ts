@@ -113,6 +113,8 @@ interface ReadbackTarget {
   readonly receipt: Row | undefined;
   /** Waits between the bounded readbacks of a re-run; tests supply an immediate one. */
   readonly pause?: GitHubRerunPause | undefined;
+  /** The person's abort: it ends the re-run readback at once. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 async function matchesComment(row: Row, target: ReadbackTarget, number: number): Promise<boolean> {
@@ -270,6 +272,7 @@ function unnumberedMutation(target: ReadbackTarget): Promise<boolean> | undefine
       target.request.args,
       target.request.rerun,
       target.pause,
+      target.signal,
     );
   if (tool === "github.create-release" || tool === "github.publish-release")
     return releaseMatches(target);

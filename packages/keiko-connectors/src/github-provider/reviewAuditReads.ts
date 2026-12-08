@@ -11,17 +11,25 @@ import {
   type GitHubAuditReview,
   type GitHubAuditTemplate,
 } from "./reviewAudit.js";
-import { GITHUB_AUDIT_LIST_PAGE_SIZE } from "./reviewAuditWindowRun.js";
+import {
+  GITHUB_AUDIT_LIST_PAGE_SIZE,
+  GITHUB_AUDIT_LIST_PART_SIZES,
+} from "./reviewAuditWindowRun.js";
 import { sourceRevision } from "./reviewBody.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
 import { listGitHubReviewTemplateCatalog } from "./reviewTemplates.js";
 import type { GitHubTemplateSourceOptions } from "./reviewTemplateTool.js";
 
 /**
- * A review row carries its whole body, and bots write long ones: a page of a hundred of them
- * passes the transport's one-megabyte cap. Twenty rows leave room for bodies of 40 KB each.
+ * A review row carries its whole body, which the template check reads, so the body cannot be left
+ * out, and bots write long ones: a page of a hundred of them passes the transport's one-megabyte
+ * cap. Twenty rows pass it for ordinary bodies. A page the transport cuts is read again in parts
+ * of {@link GITHUB_AUDIT_REVIEWS_PART_SIZES}, down to single rows: a body is at most 65,536
+ * characters, 196,608 bytes in UTF-8, so one row always fits.
  */
 export const GITHUB_AUDIT_REVIEWS_PAGE_SIZE = 20;
+/** The sizes a review page is read in, each dividing the one before it. */
+const GITHUB_AUDIT_REVIEWS_PART_SIZES = [GITHUB_AUDIT_REVIEWS_PAGE_SIZE, 4, 1] as const;
 /**
  * GitHub lists reviews oldest first, so the newest are on the last page. A pull request with more
  * reviews than these pages hold (300) is audited on the ones read and marked truncated.
@@ -33,6 +41,8 @@ const REVIEW_STATES: readonly GitHubAuditReview["state"][] = [
 ];
 export interface Refused {
   readonly refused: GitHubReadRefusal;
+  /** What the model does next, when the refusal has a remedy of its own. */
+  readonly message?: string;
 }
 
 export function operationRequest(
@@ -56,13 +66,11 @@ export interface Rows {
   readonly unreadable: number;
 }
 
-export async function rows(
-  read: GitHubReviewRead,
-  request: ReturnType<typeof githubOperationRequest>,
-  keepReadable = false,
-): Promise<Rows | Refused> {
-  if (request === undefined) return { refused: "invalid-arguments" };
-  const reply = gitHubReviewReadReply(await read(request));
+function rowsOf(
+  response: Awaited<ReturnType<GitHubReviewRead>>,
+  keepReadable: boolean,
+): Rows | Refused {
+  const reply = gitHubReviewReadReply(response);
   if ("reason" in reply) return { refused: reply.reason };
   if (!Array.isArray(reply.body)) return { refused: "github-response-unavailable" };
   const objects = reply.body.map(gitHubJsonObject);
@@ -71,6 +79,49 @@ export async function rows(
   return unreadable > 0 && !keepReadable
     ? { refused: "github-response-unavailable" }
     : { rows: readable, more: reply.more === true, unreadable };
+}
+
+/** What the transport did to a read: it cut a response that passed its size cap. */
+function cutByTransport(response: Awaited<ReturnType<GitHubReviewRead>>): boolean {
+  return response.kind === "response" && response.status === 200 && response.truncated === true;
+}
+
+/**
+ * One page of rows. The page is read whole; when the transport cuts it for its size, it is read
+ * again as the smaller parts that make it up (the next size, whose pages divide this one's), down
+ * to single rows, so one extreme row never refuses the audit. The result is the same page.
+ */
+export async function pagedRows(
+  read: GitHubReviewRead,
+  request: (page: number, size: number) => ReturnType<typeof githubOperationRequest>,
+  page: number,
+  sizes: readonly number[],
+  keepReadable = false,
+): Promise<Rows | Refused> {
+  const [size, next] = sizes;
+  const built = size === undefined ? undefined : request(page, size);
+  if (size === undefined || built === undefined) return { refused: "invalid-arguments" };
+  const response = await read(built);
+  if (next === undefined || !cutByTransport(response)) return rowsOf(response, keepReadable);
+  const parts = size / next;
+  // The parts are read in order, each after the one before, and stop at the last page.
+  const readPart = async (part: number, joined: Rows): Promise<Rows | Refused> => {
+    if (part > parts || !joined.more) return joined;
+    const read1 = await pagedRows(
+      read,
+      request,
+      (page - 1) * parts + part,
+      sizes.slice(1),
+      keepReadable,
+    );
+    if ("refused" in read1) return read1;
+    return await readPart(part + 1, {
+      rows: [...joined.rows, ...read1.rows],
+      more: read1.more,
+      unreadable: joined.unreadable + read1.unreadable,
+    });
+  };
+  return await readPart(1, { rows: [], more: true, unreadable: 0 });
 }
 
 export function positive(value: unknown): number | undefined {
@@ -121,14 +172,15 @@ async function reviewPages(
   pull: GitHubAuditPull,
   page: number,
 ): Promise<GitHubAuditPull | Refused> {
-  const request = operationRequest(
-    "github.reviews",
-    repository,
-    { number: pull.number, page },
-    GITHUB_AUDIT_REVIEWS_PAGE_SIZE,
-  );
   // A row that is not an object is unreadable like a malformed review: the rest stays audited.
-  const list = await rows(read, request, true);
+  const list = await pagedRows(
+    read,
+    (at, size) =>
+      operationRequest("github.reviews", repository, { number: pull.number, page: at }, size),
+    page,
+    GITHUB_AUDIT_REVIEWS_PART_SIZES,
+    true,
+  );
   if ("refused" in list) return list;
   const audited = list.rows.map((row) => auditReview(row));
   const pageRead = {
@@ -163,14 +215,12 @@ async function listAuditPage(
   offset = 0,
 ): Promise<Rows | Refused> {
   if (offset === LIST_PAGES_PER_AUDIT_PAGE || !done.more) return done;
-  const list = await rows(
+  const list = await pagedRows(
     read,
-    operationRequest(
-      "github.pull-requests",
-      repository,
-      { state: "all", page: first + offset },
-      GITHUB_AUDIT_LIST_PAGE_SIZE,
-    ),
+    (at, size) =>
+      operationRequest("github.pull-requests", repository, { state: "all", page: at }, size),
+    first + offset,
+    GITHUB_AUDIT_LIST_PART_SIZES,
   );
   if ("refused" in list) return list;
   return listAuditPage(

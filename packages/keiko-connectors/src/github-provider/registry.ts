@@ -326,7 +326,7 @@ const READS = {
     ["target", "previousTag"],
   ],
   "github.check-failures": [
-    "Explain why a pull request's checks failed: check summaries, annotations, failed job steps and log ends at its head",
+    "Explain failed checks: summaries, annotations, steps, logs. github.rerun-failed-jobs takes a row's runId, never checkRunId",
     PULL,
     "checks:read",
     ["number"],
@@ -377,6 +377,9 @@ const TEXT_FIELDS = [
   "threadId",
   "milestone",
   "digest",
+  // A failed check annotation's relation to the pull request's changes, and a commit status's place.
+  "inChange",
+  "details",
 ] as const;
 const COUNT_FIELDS = [
   "number",
@@ -401,6 +404,18 @@ const ITEM = {
     ...Object.fromEntries(TEXT_FIELDS.map((name) => [name, { type: "string" }])),
     ...Object.fromEntries(COUNT_FIELDS.map((name) => [name, { type: "integer", minimum: 0 }])),
     ...Object.fromEntries(FLAG_FIELDS.map((name) => [name, { type: "boolean" }])),
+    runId: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "Workflow run id of a job, step or log row: the run github.rerun-failed-jobs takes.",
+    },
+    checkRunId: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "Check run id of a check summary or annotation row. It is not a workflow run id.",
+    },
     labels: { type: "array", maxItems: 100, items: { type: "string" } },
     assignees: { type: "array", maxItems: 100, items: { type: "string" } },
     untrusted: { type: "boolean", enum: [true] },
@@ -429,6 +444,8 @@ export const GITHUB_READ_RESULT = {
     ...GITHUB_READ_REFUSAL_SCHEMA,
     /** Host of the GitHub the Pod is bound to, when a linked pull request belongs to another one. */
     podHost: { type: "string", maxLength: 255 },
+    /** Host of the linked pull request that belongs to another GitHub. */
+    linkHost: { type: "string", maxLength: 255 },
     repository: { type: "string", maxLength: 164 },
     items: { type: "array", maxItems: 60, items: ITEM },
     nextPage: CHANGED_FILES_PAGE,
@@ -499,6 +516,18 @@ function repositoryIdRoute(nativePath: string): string {
     : nativePath;
 }
 
+/** A failed job's log read (two hops, up to 16 MiB) may take this long on the transport. */
+export const GITHUB_JOB_LOG_TIMEOUT_MS = 60_000;
+/** One check-failures read excerpts the logs of at most this many failed jobs. */
+export const GITHUB_CHECK_FAILURE_LOG_READS = 2;
+/**
+ * The failed-check explanation reads its logs inside its own deadline: every log it may excerpt at
+ * the full log timeout, plus the time of the ordinary reads around them, so a slow log storage
+ * ends as an unavailable log and never as a deadline that takes the whole explanation with it.
+ */
+const GITHUB_CHECK_FAILURES_DEADLINE_MS =
+  GITHUB_CHECK_FAILURE_LOG_READS * GITHUB_JOB_LOG_TIMEOUT_MS + 60_000;
+
 function readDescriptor(
   tool: GitHubReadTool,
   title: string,
@@ -527,7 +556,7 @@ function readDescriptor(
       maxArgumentBytes: 4096,
       maxResultBytes: 65536,
       maxResultCount: 60,
-      maxDurationMs: 30000,
+      maxDurationMs: tool === "github.check-failures" ? GITHUB_CHECK_FAILURES_DEADLINE_MS : 30000,
     },
     idempotency: "server-key-required",
     cancellation: "before-effect",
@@ -686,7 +715,7 @@ const DEFINITIONS = {
     ["releaseId"],
   ],
   "github.rerun-failed-jobs": [
-    "Run the failed jobs of a workflow run again. Name the pull request and the run id; the run must belong to the pull request's current head.",
+    "Run the failed jobs of a workflow run again. Name the pull request and the workflow run id (the runId of a github.check-failures job, step or log row, never a checkRunId); the run must belong to the pull request's current head.",
     ["number", "runId"],
   ],
 } as const satisfies Record<GitHubEverydayWriteOperation, Definition>;
@@ -706,6 +735,8 @@ const GITHUB_WRITE_RESULT = {
     sha: { type: "string" },
     url: { type: "string" },
     rule: { type: "string" },
+    podHost: { type: "string", maxLength: 255 },
+    linkHost: { type: "string", maxLength: 255 },
     ...GITHUB_NOT_SUPPORTED_FIELDS,
   },
   required: ["outcome"],

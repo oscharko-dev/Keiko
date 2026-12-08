@@ -428,6 +428,7 @@
   "git.delivery.dispatch.no-spawn": "editor-delivery",
   "git.delivery.mutation.completed": "editor-delivery",
   "git.delivery.mutation.failed": "editor-delivery",
+  "git.delivery.pr-checkout.switched": "editor-delivery",
   "git.delivery.pr-mark-ready.approval.minted": "editor-delivery",
   "git.delivery.pr-mark-ready.approval.required": "editor-delivery",
   "git.delivery.pr-mark-ready.drift": "editor-delivery",

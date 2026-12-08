@@ -676,9 +676,11 @@ creation or switch, fetch, pull, push or initialization. The outcome is `complet
 reasons such as `nothing-staged`, `changed-since-review` (also a push whose remote address changed
 while its card was open, which the publish line records as `destination-changed`, and a fetch or
 pull whose remote address changed while its card was open, refused before the network),
-`branch-created-switch-failed` (a branch was created but the switch to it did not complete) or
-`dirty-worktree`, and a remote's push rejection (`fetch-first`,
-`permission-denied`, `protected-ref`) in `reason`, and the Git Delivery kernel's policy block,
+`branch-created-switch-failed` (a branch was created but the switch to it did not complete), and
+a remote's push rejection (`fetch-first`, `permission-denied`, `protected-ref`) in `reason`; a
+pull outcome that only the sync owner names (`up-to-date`, `dirty-worktree`, `not-fast-forward`,
+or `upstream-branch-missing` when the remote deleted the upstream branch) in `syncOutcome`; and the
+Git Delivery kernel's policy block,
 preflight finding, execution error or lifecycle category, such as `protected-branch`,
 `no-changes-to-stage` or `precondition-failed`, in `kernelReason`. A protected branch, or a stage
 or unstage that selects nothing, is refused before anyone is asked: a named path that does not
@@ -724,6 +726,20 @@ hands over a folder Keiko may not use, the native dialog route answers `NATIVE_D
 and the composer records the same attempted and failed `repository-register` pair with
 `folder-denied`, although no registration request was sent. The address, the paths and the
 server's sentence stay out of the log.
+
+`git.clone.outcome` is the one line that says how a repository clone ended, under the clone request's
+own correlation id (the streamed form's `sse.stream.closed` line carries the same id). `outcome` is
+`cloned`, `cancelled`, `failed`, `destination-taken` (the destination existed, appeared during the
+run, or another clone of the same path was running), `registration-failed` (the folder was cloned and
+kept, only adding it to Keiko failed) or `connection-unavailable` (the Pod connection could not be
+prepared, so no Git ran and no machine credential was tried). `removed` says Keiko deleted its own
+private staging folder (`.keiko-clone-<id>` beside the destination, never a destination);
+`connected` says the Pod connection's credential carried the transfer; `filtersSkipped` says
+configured checkout filters (Git LFS) were neutralized, so large files may be pointers. The line has
+`status` and, for every outcome but `cloned`, a closed `errorKind` (`cancelled`, `unavailable`,
+`target-exists`, `write-failed`); its failure class is `git-clone-outcome`. A failed Git run keeps
+its own git process line with the closed failure reason. Paths, addresses, hosts and git messages
+stay out of the log.
 
 `coding-context.github.read` records the projected byte count and closed result of a GitHub
 issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
@@ -1765,7 +1781,9 @@ Settings write is recorded through the routine diagnostic channel with code
 `connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio
 startup, target admission, credential-floor failures, provider operations and template loading.
 The startup phase records the Jira unattended-write setting and uses a closed reason for
-failures. The template phase distinguishes source unavailability, credential-floor refusals
+failures. Its lines carry `mode: check | serve`, so a `--check` run (which never serves) is
+told apart from a serving start, for success and for failure alike; `--check` also fails on a
+template the connector would refuse. The template phase distinguishes source unavailability, credential-floor refusals
 and caller aborts by request correlation. Their cause chains carry only error classes.
 The stdio phase records `shutdownReason: drain-deadline` and the unsettled invocation count
 once when the shutdown ceiling expires. The stderr diagnostic includes that count and the
@@ -1812,9 +1830,11 @@ upstream response, credential or endpoint.
 address that is not absolute HTTPS, carries user information, is too long, names a host that is not
 GitHub's log storage for a hosted connection, or a second redirect), `storage-refused` (the storage
 did not serve the log), `too-large` (past 16 MiB), `credential-reflected` (the address or the log's
-end spells the credential) or `unreachable` (the storage could not be reached, the egress policy
-refused it, the read ran out of time or the answer broke off). It adds the storage class
-(`github-storage` or `other`), the bytes read and the bytes kept. It shares the read's correlation id
+end spells the credential), `route-refused` (GitHub itself refused the log route; the status is
+recorded), `cancelled` (the person's Stop ended the storage read, level `info`) or `unreachable`
+(the storage could not be reached, the egress policy refused it, the read ran out of time or the
+answer broke off). It adds the storage class (`github-storage` or `other`), the status of a refusal,
+the bytes read and the bytes kept. It shares the read's correlation id
 and carries no address, host, signature or log text. A gateway failure on the second hop is also
 recorded as `github.transport.failed` with phase `read`, which keeps the failure's own reason. When
 only the log or its storage fails, the failed checks answer without that excerpt and say so; a rate
@@ -1997,13 +2017,18 @@ validation-failed`, never the frame. None carries a path, an endpoint or content
 `github.review-audit` keeps its page-by-page counts (`pulls`, `reviews`, `follows`, `lacks`, `none`,
 `templates`, `truncated`). A windowed call (since, until, merged-only, author or reviewer) adds
 `windowed`, and the window's counts so far: `merged`, `approved`, `changesRequested`, `noApproval`
-and `unverified` (decisions on the merged commit; only reviews submitted at or before the merge
-count, and a review without a time is `unverified`), `reviewers` (distinct people other than the
+and `unverified` (how the pull request stood when it was merged: a reviewer's latest approval counts
+only on the merged commit, their latest request for changes counts on any commit until they decide
+again or it is dismissed, a dismissal clears it; only reviews submitted at or before the merge
+count, and a review without a time that could change the outcome is `unverified`), `reviewers` (distinct people other than the
 author, never their logins), `reviewsIncomplete` (pull requests whose reviews were not all read),
 `reviewerUnknown` (of those, the ones a reviewer filter could not place) and `complete`.
 `complete=false` means the call ended on its read budget and a cursor continues it; the same line
 carries `truncated=true`, which stays true on every later call once a pull request was read in
-part. Dates, logins, pull request numbers and cursors are never logged.
+part. A call refused because its continuation is no longer held (`invalid-arguments`) tells the
+model, in the result's `message`, to start the question again without a cursor. A reviewer's row in
+the result counts a reviewer whose last decision was a dismissal as `dismissed`, never as an
+approval or a comment. Dates, logins, pull request numbers and cursors are never logged.
 
 `github.release-by-tag`, `github.release-assets` and `github.release-notes` log like
 `github.releases`: outcome, closed reason, hidden-content count and trimming. The notes text, tag

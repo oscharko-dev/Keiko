@@ -1963,6 +1963,8 @@ export const GIT_CLIENT_CLONE_REFUSAL_BY_CODE: Readonly<
   GIT_CLONE_NOT_FOUND: "repository-access-refused",
   GIT_CLONE_PRIVATE_NEEDS_POD: "repository-access-refused",
   GIT_CLONE_CONNECTION_UNAVAILABLE: "repository-access-refused",
+  // The folder is cloned and kept; only adding it to Keiko failed.
+  GIT_CLONE_REGISTRATION_FAILED: "repository-clone-failed",
   GIT_CLONE_REMOTE_UNAVAILABLE: "repository-unreachable",
   GIT_CLONE_TIMEOUT: "repository-unreachable",
   GIT_CLONE_FAILED: "repository-clone-failed",

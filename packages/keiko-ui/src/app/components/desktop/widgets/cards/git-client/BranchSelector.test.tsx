@@ -64,4 +64,58 @@ describe("BranchSelector", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetryBranches).toHaveBeenCalledTimes(1);
   });
+  it("disables both switching and New branch while an operation is unfinished, naming why", async () => {
+    const user = userEvent.setup();
+    const onSwitchBranch = vi.fn();
+    const onCreateBranch = vi.fn();
+    const reason = "A merge is in progress. Finish it or abort it in a terminal.";
+    render(
+      <BranchSelector
+        branches={[...BRANCHES, { name: "main", headRefHash: "def456", current: false }]}
+        currentBranch="codex/fix-model-readiness-startup"
+        loading={false}
+        disabled={false}
+        busy={false}
+        branchesError={null}
+        onSwitchBranch={onSwitchBranch}
+        onCreateBranch={onCreateBranch}
+        createBlockedReason={reason}
+        switchBlockedReason={reason}
+        onRetryBranches={vi.fn()}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "Branch: codex/fix-model-readiness-startup",
+    });
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAttribute("title", reason);
+    expect(screen.getByRole("button", { name: "New branch" })).toBeDisabled();
+    await user.click(trigger);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(onSwitchBranch).not.toHaveBeenCalled();
+    expect(onCreateBranch).not.toHaveBeenCalled();
+  });
+
+  it("keeps switching available when no operation is unfinished", async () => {
+    const user = userEvent.setup();
+    const onSwitchBranch = vi.fn();
+    render(
+      <BranchSelector
+        branches={[...BRANCHES, { name: "main", headRefHash: "def456", current: false }]}
+        currentBranch="codex/fix-model-readiness-startup"
+        loading={false}
+        disabled={false}
+        busy={false}
+        branchesError={null}
+        onSwitchBranch={onSwitchBranch}
+        onCreateBranch={vi.fn()}
+        onRetryBranches={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Branch:/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: "main" }));
+    expect(onSwitchBranch).toHaveBeenCalledWith("main", expect.any(HTMLButtonElement));
+  });
 });

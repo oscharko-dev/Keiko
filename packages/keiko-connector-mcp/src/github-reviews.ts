@@ -52,7 +52,16 @@ const LABELS = {
   REQUEST_CHANGES: "Request changes",
 } as const;
 
-function confirmationText(review: GitHubReviewConfirmation): string {
+/** Where an inline comment sits; a range that crosses versions names the side of both ends. */
+function inlineSpan(comment: GitHubReviewConfirmation["comments"][number]): string {
+  const { side, line, startLine, startSide } = comment;
+  if (startLine === undefined) return `${side} line ${String(line)}`;
+  if (startSide !== undefined && startSide !== side)
+    return `${startSide} line ${String(startLine)} to ${side} line ${String(line)}`;
+  return `${side} lines ${String(startLine)} to ${String(line)}`;
+}
+
+export function confirmationText(review: GitHubReviewConfirmation): string {
   const action =
     review.replyTo === undefined
       ? LABELS[review.event]
@@ -66,14 +75,8 @@ function confirmationText(review: GitHubReviewConfirmation): string {
     "Exact text to publish",
     review.body,
   ];
-  for (const comment of review.comments) {
-    const span = comment.startLine === undefined ? "line" : `lines ${String(comment.startLine)} to`;
-    body.push(
-      "",
-      `${comment.path} · ${comment.side} ${span} ${String(comment.line)}`,
-      comment.body,
-    );
-  }
+  for (const comment of review.comments)
+    body.push("", `${comment.path} · ${inlineSpan(comment)}`, comment.body);
   return body.join("\n");
 }
 

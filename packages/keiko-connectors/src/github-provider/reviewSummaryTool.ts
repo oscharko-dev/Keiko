@@ -16,7 +16,7 @@ import {
   type GitHubReviewFactGaps,
   type GitHubReviewFacts,
 } from "./reviewFacts.js";
-import type { GitHubReviewDelta } from "./reviewSince.js";
+import { countedDelta, type GitHubReviewDelta } from "./reviewSince.js";
 import {
   GITHUB_REVIEW_RISKS_INPUT,
   readGitHubReviewRisks,
@@ -74,6 +74,9 @@ const COUNTS = object(
     sinceCommits: NUMBER,
     sinceFiles: NUMBER,
     sinceFilesAtLeast: { type: "boolean" },
+    sinceHistoryRewritten: { type: "boolean" },
+    sinceBehindBy: NUMBER,
+    sinceTooLarge: { type: "boolean" },
     passed: NUMBER,
     failed: NUMBER,
     pending: NUMBER,
@@ -185,13 +188,19 @@ function sourceGaps(facts: GitHubReviewFacts): number {
 }
 
 function sinceCounts(delta: GitHubReviewDelta | undefined): CatalogJsonObject {
-  return delta === undefined
-    ? {}
-    : {
-        sinceCommits: delta.commits,
-        sinceFiles: delta.files,
-        ...(delta.filesAtLeast ? { sinceFilesAtLeast: true } : {}),
-      };
+  if (delta === undefined) return {};
+  const counted = countedDelta(delta);
+  if (counted !== undefined)
+    return {
+      sinceCommits: counted.commits,
+      sinceFiles: counted.files,
+      ...(counted.filesAtLeast ? { sinceFilesAtLeast: true } : {}),
+    };
+  // No count is given for rewritten history or a change too large to read: a count of zero would
+  // say that nothing changed.
+  return delta.rewritten
+    ? { sinceHistoryRewritten: true, sinceBehindBy: delta.behindBy }
+    : { sinceTooLarge: true };
 }
 
 function counts(facts: GitHubReviewFacts): CatalogJsonObject {

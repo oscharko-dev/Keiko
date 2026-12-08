@@ -20,6 +20,7 @@ import {
 import { redact } from "@oscharko-dev/keiko-security/redaction";
 import { projectGitHubAuthoredText } from "./authoredText.js";
 import { githubPullSnapshot } from "./fileListSnapshot.js";
+import { GITHUB_CHECK_FAILURE_LOG_READS } from "./registry.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubRestReadRequest } from "./requests.js";
 import type { GitHubRepository } from "./repositoryScope.js";
@@ -74,11 +75,16 @@ const CONTENT_CALLS = GIT_CI_FAILURE_MAX_PAGES - 1;
 const CHECK_PAGES = Math.floor(CONTENT_CALLS / 2);
 const FILE_PAGES = Math.floor(CONTENT_CALLS / 4);
 /** One read excerpts the logs of at most this many failed jobs; each costs one content call. */
-const LOG_EXCERPTS = 2;
+const LOG_EXCERPTS = GITHUB_CHECK_FAILURE_LOG_READS;
 /** An excerpt is the failure's last lines: the lines up to GitHub's last error mark, or the end. */
 const LOG_EXCERPT_LINES = 40;
 // GitHub prefixes each log line with its time; the excerpt keeps the text.
 const LOG_LINE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z /u;
+/**
+ * A changed-file page carries patches, which GitHub sends in full: a large pull request's page can
+ * pass the transport's size cap. Keiko only reads names from it, so it asks for few files at once.
+ */
+const FILE_PAGE_SIZE = "30";
 /** These refusals leave the rest of the context readable; any other ends the read. */
 const DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
   "access-forbidden",
@@ -95,6 +101,12 @@ const LOG_DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
   "target-refused",
   "tls-untrusted",
   "unreachable",
+]);
+
+// What concerns only the optional changed-file list: a page the transport had to cut included.
+const FILE_LIST_DEGRADABLE: ReadonlySet<GitHubReadRefusal> = new Set([
+  ...DEGRADABLE,
+  "github-response-unavailable",
 ]);
 
 /**
@@ -568,11 +580,13 @@ async function readChangedFiles(
   const result = await fetchPage(
     session,
     `pulls/${String(number)}/files`,
-    { per_page: "100", page: String(page) },
+    { per_page: FILE_PAGE_SIZE, page: String(page) },
     "index",
   );
   if (result === undefined) return undefined;
-  if ("reason" in result) return DEGRADABLE.has(result.reason) ? undefined : result;
+  // The list only serves the optional `inChange` hint: whatever keeps it from being read leaves
+  // the paths unknown, never the whole explanation refused.
+  if ("reason" in result) return FILE_LIST_DEGRADABLE.has(result.reason) ? undefined : result;
   const rows = rowsOf(result.body);
   if (rows === undefined) return BAD;
   keepFileNames(session, rows);

@@ -36,6 +36,8 @@ interface BranchSelectorProps {
   readonly onCreateBranch: (trigger: HTMLButtonElement) => void;
   /** Why New branch cannot be used right now (an unfinished Git operation); the button says so. */
   readonly createBlockedReason?: string | undefined;
+  /** Why switching branches cannot be used right now (an unfinished Git operation); the trigger says so. */
+  readonly switchBlockedReason?: string | undefined;
   readonly onRetryBranches: () => void;
 }
 
@@ -67,8 +69,10 @@ export function BranchSelector({
   onSwitchBranch,
   onCreateBranch,
   createBlockedReason,
+  switchBlockedReason,
   onRetryBranches,
 }: BranchSelectorProps): ReactNode {
+  const switchBlocked = switchBlockedReason !== undefined;
   const tUi = useOptionalWidgetTranslate();
   const t = useOptionalWidgetTranslate();
   const [open, setOpen] = useState(false);
@@ -85,7 +89,7 @@ export function BranchSelector({
   );
 
   const toggleOpen = (): void => {
-    if (disabled || loading || branches.length === 0) return;
+    if (disabled || loading || branches.length === 0 || switchBlocked) return;
     setOpen((value) => !value);
   };
 
@@ -191,8 +195,13 @@ export function BranchSelector({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
-        disabled={disabled || loading || branches.length === 0}
-        style={{ ...SECONDARY_BTN, minWidth: 168, ...disabledStyle(disabled || loading) }}
+        disabled={disabled || loading || branches.length === 0 || switchBlocked}
+        title={switchBlockedReason}
+        style={{
+          ...SECONDARY_BTN,
+          minWidth: 168,
+          ...disabledStyle(disabled || loading || switchBlocked),
+        }}
         onClick={toggleOpen}
       >
         <BranchIcon size={12} style={HEADER_ACCENT_ICON_STYLE} />
@@ -270,11 +279,11 @@ export function BranchSelector({
                     type="button"
                     role="menuitemradio"
                     aria-checked={selected}
-                    disabled={busy}
+                    disabled={busy || switchBlocked}
                     style={{
                       ...REPO_OPTION_STYLE,
                       ...(selected ? REPO_OPTION_SELECTED_STYLE : {}),
-                      ...disabledStyle(busy),
+                      ...disabledStyle(busy || switchBlocked),
                     }}
                     onClick={() => {
                       const trigger = triggerRef.current;
