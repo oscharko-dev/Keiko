@@ -1,5 +1,8 @@
 # GitHub connector qualification lab
 
+The person's acceptance walk built on this lab is
+[GitHub connector Release 1: acceptance walk](github-connector-release-1-acceptance.md).
+
 ## Set up the private session
 
 Create a private state directory outside every checkout and temporary directory, with mode
