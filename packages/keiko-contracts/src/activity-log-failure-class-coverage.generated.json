@@ -40961,6 +40961,7 @@
           "github.mark-ready",
           "github.merge-pull-request",
           "github.publish-release",
+          "github.pull-request-template",
           "github.release",
           "github.releases",
           "github.remove-reviewers",
@@ -41032,6 +41033,10 @@
           "mode": "correlation"
         },
         {
+          "op": "github.pull-request-template",
+          "mode": "correlation"
+        },
+        {
           "op": "github.release",
           "mode": "correlation"
         },
@@ -41099,6 +41104,7 @@
         "github.mark-ready",
         "github.merge-pull-request",
         "github.publish-release",
+        "github.pull-request-template",
         "github.release",
         "github.releases",
         "github.remove-reviewers",
@@ -41658,6 +41664,48 @@
             "causeChain": false
           },
           "proofIds": ["github.publish-release.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.pull-request-template",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.pull-request-template.body-free"],
           "replayReferences": [],
           "missingObligations": []
         },

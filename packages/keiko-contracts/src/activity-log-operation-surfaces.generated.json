@@ -497,6 +497,7 @@
   "github.operation.read": "bff",
   "github.pod.activity": "bff",
   "github.publish-release": "bff",
+  "github.pull-request-template": "bff",
   "github.push.preflight": "editor-delivery",
   "github.release": "bff",
   "github.releases": "bff",
