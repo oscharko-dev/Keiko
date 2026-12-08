@@ -212,6 +212,27 @@ describe("connector checkout", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("never checks out a repository above a folder that has none of its own", async () => {
+    // #4659: a server can print Git's "checkout failed" line; Git run in a folder without its own
+    // repository would find the one around it, and `checkout -f` would discard its uncommitted work.
+    const outer = transferredFiles({ "notes.txt": "committed\n" });
+    git(outer, "checkout", "-q", "-f", "HEAD");
+    writeFileSync(join(outer, "notes.txt"), "UNCOMMITTED WORK\n");
+    const inner = join(outer, "vendor", "app");
+    mkdirSync(inner, { recursive: true });
+    // Positive control: plain Git in the inner folder finds the enclosing repository.
+    expect(git(inner, "rev-parse", "--show-toplevel").trim()).toBe(
+      git(outer, "rev-parse", "--show-toplevel").trim(),
+    );
+    const result = await createGitConnectorCheckoutRunner()(
+      ["checkout", "--progress", "-f"],
+      options(inner),
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(readFileSync(join(outer, "notes.txt"), "utf8")).toBe("UNCOMMITTED WORK\n");
+    expect(git(outer, "status", "--porcelain")).toContain("notes.txt");
+  });
+
   it("refuses every command but checkout", async () => {
     const dest = transferredRepository();
     const result = await createGitConnectorCheckoutRunner()(["fetch"], options(dest));

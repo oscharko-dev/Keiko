@@ -18,7 +18,8 @@ export type CloneOutcome =
   | "destination-taken"
   | "publish-failed"
   | "registration-failed"
-  | "connection-unavailable";
+  | "connection-unavailable"
+  | "no-repository";
 
 const GIT_CLONE_OUTCOME_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -40,6 +41,7 @@ const GIT_CLONE_OUTCOME_OPERATION = defineActivityLogOperation({
         "publish-failed",
         "registration-failed",
         "connection-unavailable",
+        "no-repository",
       ],
     },
     removed: { type: "boolean", dataClass: "closed-enum", required: true },
@@ -63,6 +65,8 @@ const OUTCOME_ERROR_KIND: Readonly<Record<CloneOutcome, ActivityLogErrorKind | u
   "publish-failed": "write-failed",
   "registration-failed": "write-failed",
   "connection-unavailable": "unavailable",
+  // Git finished, but the folder holds no repository of its own: nothing was checked out or added.
+  "no-repository": "unsafe-target",
 };
 
 export interface CloneOutcomeFacts {

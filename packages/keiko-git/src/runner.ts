@@ -5,6 +5,7 @@
 // the same bounded-output behaviour.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { join } from "node:path";
 import { Buffer } from "node:buffer";
 import { StringDecoder } from "node:string_decoder";
 import {
@@ -828,6 +829,22 @@ export function createGitConnectorCloneRunner(
 
 const CHECKOUT_LISTING_MAX_BYTES = 1024 * 1024;
 
+// Every checkout command and probe runs in the folder's own repository and nowhere else: Git never
+// searches upward, so a folder without its own `.git` fails instead of checking out (and
+// discarding the uncommitted work of) a repository that encloses it.
+function checkoutRunnerIn(folder: string): (extra: readonly string[]) => GitProcessRunner {
+  const buildEnv = (): NodeJS.ProcessEnv => ({
+    ...networkGitEnv(),
+    GIT_ALLOW_PROTOCOL: "",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_LFS_SKIP_SMUDGE: "1",
+    GIT_DIR: join(folder, ".git"),
+    GIT_WORK_TREE: folder,
+  });
+  return (extra) =>
+    createGitProcessRunnerWithFixedArgs(buildEnv, [...NETWORK_CONFIG_ARGS, ...extra]);
+}
+
 /**
  * Checks out the files of a repository the connector already transferred. It runs under the
  * person's own Git configuration (line endings, attributes) but with no credential helper, no
@@ -836,19 +853,12 @@ const CHECKOUT_LISTING_MAX_BYTES = 1024 * 1024;
  * fail the clone. The result reports how many drivers were neutralized.
  */
 export function createGitConnectorCheckoutRunner(): GitProcessRunner {
-  const buildEnv = (): NodeJS.ProcessEnv => ({
-    ...networkGitEnv(),
-    GIT_ALLOW_PROTOCOL: "",
-    GIT_NO_LAZY_FETCH: "1",
-    GIT_LFS_SKIP_SMUDGE: "1",
-  });
-  const runWith = (extra: readonly string[]): GitProcessRunner =>
-    createGitProcessRunnerWithFixedArgs(buildEnv, [...NETWORK_CONFIG_ARGS, ...extra]);
   return async (args, options) => {
     const command = gitSubcommand(args);
     if (command !== "checkout")
       return refusedOptionResult(command ?? "checkout", "config-override");
     if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
+    const runWith = checkoutRunnerIn(options.cwd);
     const queryOptions: GitProcessOptions = {
       ...options,
       maxBytes: CHECKOUT_LISTING_MAX_BYTES,

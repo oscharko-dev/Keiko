@@ -2,7 +2,8 @@
 // `planCloneCredential` against `githubConnections` supplied in the deps, so the `machine`, `connection`
 // and `unavailable` plans each run, and the Git process (the machine's network runner, or a Node
 // fixture behind the connection's one-use channel) is the only thing that is faked. The fakes never
-// create the destination themselves.
+// create the destination themselves; a fake that reports a finished transfer leaves what Git leaves in
+// the staging folder, its own `.git`.
 
 import {
   mkdirSync,
@@ -158,6 +159,16 @@ function gitResult(partial: Partial<GitProcessResult>): GitProcessResult {
   };
 }
 
+// A machine clone Git finished: the staging folder (the last argument) holds its own repository.
+function transferred(
+  result: GitProcessResult = gitResult({}),
+): (args: string[]) => Promise<GitProcessResult> {
+  return (args) => {
+    mkdirSync(join(args.at(-1) ?? "", ".git"));
+    return Promise.resolve(result);
+  };
+}
+
 const AUTH_FAILED = gitResult({
   exitCode: 128,
   stderr: "fatal: Authentication failed for 'https://github.com/acme/app.git/'",
@@ -195,7 +206,7 @@ const entries = (): string[] => readdirSync(tmp).sort();
 
 describe("a clone without a Pod runs on the machine's Git with its real options", () => {
   it("hands the runner the stall bound, the connection origins and no abort until cancelled", async () => {
-    machineGit.run.mockResolvedValue(gitResult({}));
+    machineGit.run.mockImplementation(transferred());
     const listNativeSyncWebUrls = vi.fn(() => [GHE_WEB_URL]);
     const answer = await clone(
       ctx({ repositoryUrl: `${GHE_WEB_URL}/team/app.git`, destinationPath: join(tmp, "app") }),
@@ -272,6 +283,8 @@ describe("a clone inside a verified Pod runs on the connection and never on the 
         '  process.stderr.write("fatal: Authentication failed for the repository\\n");',
         "  process.exit(128);",
         "}",
+        'if (!fs.existsSync(process.env.KEIKO_TEST_CAPTURE + ".norepo"))',
+        '  fs.mkdirSync(require("node:path").join(process.argv.at(-1), ".git"));',
         'process.stderr.write("warning: You appear to have cloned an empty repository.\\n");',
         "process.exit(0);",
       ].join("\n"),
@@ -316,6 +329,26 @@ describe("a clone inside a verified Pod runs on the connection and never on the 
     const destination = join(tmp, "app");
     await clone(ctx({ repositoryUrl: GITHUB_URL, destinationPath: destination }), connectionDeps());
     expect(statSync(destination).mode & 0o777).toBe(statSync(probe).mode & 0o777);
+  });
+
+  it("never checks out or adds a connected transfer that left no repository", async () => {
+    inspection.inspect.mockReturnValue(bound());
+    writeFileSync(`${capture()}.norepo`, "");
+    const activity = captureActivityLog();
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: join(tmp, "app") }),
+      connectionDeps(),
+      activity.sink,
+    );
+    expect(answer.status).toBe(409);
+    expect(machineGit.checkouts).toEqual([]);
+    expect(entries().filter((name) => name.startsWith(".keiko-clone-") || name === "app")).toEqual(
+      [],
+    );
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "no-repository",
+      connected: true,
+    });
   });
 
   it("never falls back to the machine's credentials when the connection's clone is refused", async () => {
@@ -475,9 +508,15 @@ describe("a machine clone whose checkout stopped in a filter driver", () => {
   });
 
   it("keeps a clone whose filter-free checkout fails again a failed clone", async () => {
-    // Nothing was transferred into the staging folder here, so the recovery checkout fails too: its
+    // The files were transferred, but the index is locked, so the recovery checkout fails too: its
     // own failure is the answer, and the staging folder is removed.
-    machineGit.run.mockResolvedValue(gitResult({ exitCode: 128, stderr: OTHER_CHECKOUT_FAILURE }));
+    const source = lfsRepository();
+    machineGit.run.mockImplementation((args: string[]) => {
+      const staging = args.at(-1) ?? "";
+      fixtureGit(tmp, ["clone", "-q", "--no-checkout", source, staging]);
+      writeFileSync(join(staging, ".git", "index.lock"), "");
+      return Promise.resolve(gitResult({ exitCode: 128, stderr: OTHER_CHECKOUT_FAILURE }));
+    });
     const destination = join(tmp, "app");
     const answer = await clone(
       ctx({ repositoryUrl: GITHUB_URL, destinationPath: destination }),
@@ -486,8 +525,63 @@ describe("a machine clone whose checkout stopped in a filter driver", () => {
     expect(answer.status).toBe(409);
     expect(answer.body).not.toHaveProperty("notice");
     expect(machineGit.checkouts).toEqual([["checkout", "--progress", "-f"]]);
-    expect(readdirSync(tmp)).toEqual([]);
+    expect(entries()).toEqual(["source"]);
     expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("never checks out or adds an empty folder inside a repository when a server prints Git's line", async () => {
+    // #4659 review: an SSH server's stderr or an HTTP `ERR` packet with a line break reaches Git's
+    // stderr unprefixed. The transfer left the staging folder empty; Git run there would find the
+    // repository around it and `checkout -f` would discard that repository's uncommitted work.
+    const work = join(tmp, "work");
+    mkdirSync(join(work, "vendor"), { recursive: true });
+    fixtureGit(work, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(work, "notes.txt"), "committed\n");
+    fixtureGit(work, ["add", "."]);
+    fixtureGit(work, [
+      ...["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"],
+      ...["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"],
+    ]);
+    writeFileSync(join(work, "notes.txt"), "UNCOMMITTED WORK\n");
+    machineGit.run.mockResolvedValue(
+      gitResult({
+        exitCode: 255,
+        stderr: "ERR denied\nwarning: Clone succeeded, but checkout failed.\n",
+      }),
+    );
+    const activity = captureActivityLog();
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: join(work, "vendor", "app") }),
+      deps({ listNativeSyncWebUrls: () => [] }),
+      activity.sink,
+    );
+    expect(answer.status).toBe(409);
+    expect(machineGit.checkouts).toEqual([]);
+    expect(readFileSync(join(work, "notes.txt"), "utf8")).toBe("UNCOMMITTED WORK\n");
+    expect(readdirSync(join(work, "vendor"))).toEqual([]);
+    expect(store.listProjects()).toHaveLength(0);
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "failed",
+      removed: true,
+    });
+  });
+
+  it("never adds a folder a finished transfer left without its own repository", async () => {
+    // Exit 0 is Git's word, not the folder's: a folder without `.git` is refused, not published.
+    machineGit.run.mockResolvedValue(gitResult({}));
+    const activity = captureActivityLog();
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: join(tmp, "app") }),
+      deps({ listNativeSyncWebUrls: () => [] }),
+      activity.sink,
+    );
+    expect(answer).toMatchObject({ status: 409, body: { error: { code: "GIT_CLONE_FAILED" } } });
+    expect(entries()).toEqual([]);
+    expect(store.listProjects()).toHaveLength(0);
+    const outcome = activity.withOp("git.clone.outcome")[0];
+    expect(outcome?.status).toBe(409);
+    expect(outcome?.errorKind).toBe("unsafe-target");
+    expect(outcome?.extra).toMatchObject({ outcome: "no-repository", removed: true });
   });
 
   it.each([
@@ -546,9 +640,9 @@ describe("a streamed clone", () => {
     );
 
   it("forwards git's progress as frames and ends a success with one result frame", async () => {
-    machineGit.run.mockImplementation((_args: string[], options: GitProcessOptions) => {
+    machineGit.run.mockImplementation((args: string[], options: GitProcessOptions) => {
       options.onOutput?.("Receiving objects:  50% (1/2)\r");
-      return Promise.resolve(gitResult({}));
+      return transferred()(args);
     });
     const response = fakeResponse();
     const outcome = await createCloneRepositoryHandler(

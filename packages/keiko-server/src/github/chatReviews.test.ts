@@ -92,6 +92,9 @@ it.each([
 it.each([
   "Publish it as a comment, do not approve",
   "Veröffentliche als Kommentar, nicht genehmigen",
+  "Review nicht veröffentlichen",
+  "Veröffentliche das Review noch nicht",
+  "Soll ich das Review veröffentlichen?",
   "gib mir eine Zusammenfassung",
   "Approve it or request changes",
 ])("requires an unambiguous human publication command for %s", (content) => {
@@ -106,6 +109,15 @@ it.each([
   ["Request changes", "REQUEST_CHANGES"],
   ["Veröffentliche als Kommentar", "COMMENT"],
   ["Veröffentliche den Entwurf als Kommentar, nicht als Freigabe.", "COMMENT"],
+  // The product's own German calls it "das Review" ("Das Review wurde abgelehnt"); the lab walk of
+  // #4659 W15 asked exactly this and Keiko never offered the publication.
+  ["Veröffentliche das Review als Kommentar.", "COMMENT"],
+  ["Bitte veröffentliche den Review.", "COMMENT"],
+  ["Veröffentliche es als Kommentar", "COMMENT"],
+  ["Review veröffentlichen", "COMMENT"],
+  ["Als Kommentar veröffentlichen", "COMMENT"],
+  ["Das Review als Kommentar veröffentlichen.", "COMMENT"],
+  ["Änderungen anfordern", "REQUEST_CHANGES"],
   ["Genehmige den Pull Request", "APPROVE"],
   ["Fordere Änderungen an", "REQUEST_CHANGES"],
 ] as const)("accepts an explicit publication command %s", (content, event) => {

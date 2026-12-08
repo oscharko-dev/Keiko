@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f9b5fc83f4ba8a1ef634a51f04a455e0047c58a6e7a37df1fa3124878c7e41a8",
+    "catalogDigest": "ab07bdbc92ad0cfcd637baba82ba9eec9e5b9caa196de16a4e0e464b6e93f185",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -31542,7 +31542,8 @@
               "destination-taken",
               "publish-failed",
               "registration-failed",
-              "connection-unavailable"
+              "connection-unavailable",
+              "no-repository"
             ]
           },
           "removed": {
@@ -31572,8 +31573,8 @@
         "failureClasses": ["git-clone-outcome"],
         "proofIds": ["git.clone.outcome.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/gitCloneActivity.ts:23",
-        "emitterSites": ["packages/keiko-server/src/gitCloneActivity.ts:88"]
+        "registrationSite": "packages/keiko-server/src/gitCloneActivity.ts:24",
+        "emitterSites": ["packages/keiko-server/src/gitCloneActivity.ts:92"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139450,7 +139451,7 @@
     {
       "op": "POST /api/repositories/clone",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:203",
+      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:208",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142332,7 +142333,7 @@
     {
       "op": "git.clone.outcome",
       "category": "process",
-      "site": "packages/keiko-server/src/gitCloneActivity.ts:26",
+      "site": "packages/keiko-server/src/gitCloneActivity.ts:27",
       "package": "keiko-server"
     },
     {

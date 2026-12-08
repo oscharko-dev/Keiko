@@ -30294,6 +30294,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "publish-failed",
           "registration-failed",
           "connection-unavailable",
+          "no-repository",
         ],
       },
       removed: {

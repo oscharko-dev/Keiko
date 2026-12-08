@@ -6,7 +6,7 @@
 // to keep and name.
 
 import { lstat, rename } from "node:fs/promises";
-import { parse } from "node:path";
+import { join, parse } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 /** Codes a transient handle on the staged folder produces; they are retried, never final. */
@@ -52,6 +52,23 @@ const ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ENAMETO
 /** Whether an lstat refusal says nothing is at the path (and only that). */
 export function nothingIsAt(error: unknown): boolean {
   return ABSENT_CODES.has(errorCode(error) ?? "");
+}
+
+/**
+ * Whether the folder holds its own repository: `.git` directly inside it is a real directory. A
+ * link, a file or nothing there is not one (a clone never writes a `.git` file or link), so Git run
+ * in such a folder could only find a repository above it.
+ */
+export async function hasOwnGitDirectory(
+  folder: string,
+  statOf: (target: string) => Promise<{ isDirectory: () => boolean }> = lstat,
+): Promise<boolean> {
+  try {
+    return (await statOf(join(folder, ".git"))).isDirectory();
+  } catch (error) {
+    if (nothingIsAt(error)) return false;
+    throw error;
+  }
 }
 
 type DestinationProbe =

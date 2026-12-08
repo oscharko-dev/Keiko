@@ -243,7 +243,7 @@ describe("git repository routes", () => {
   it("clones a repository into a destination folder and registers it", async () => {
     const destination = join(tmp, "app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath, { recursive: true });
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       return Promise.resolve(null);
     });
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -287,7 +287,7 @@ describe("git repository routes", () => {
     // by Unicode code point and must not misclassify it as a control character (codes < 32 or 127).
     const destination = join(tmp, "app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath, { recursive: true });
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       return Promise.resolve(null);
     });
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -322,7 +322,7 @@ describe("git repository routes", () => {
       [
         'const fs = require("node:fs");',
         `fs.writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ args: process.argv.slice(2), env: process.env }));`,
-        "fs.mkdirSync(process.argv.at(-1), { recursive: true });",
+        'fs.mkdirSync(require("node:path").join(process.argv.at(-1), ".git"), { recursive: true });',
         "process.exit(0);",
       ].join("\n"),
     );
@@ -402,7 +402,7 @@ describe("git repository routes", () => {
     const destination = join(tmp, "app");
     const repositoryUrl = "ssh://git@bitbucket.example.test:7999/team/repo.git";
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath, { recursive: true });
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       return Promise.resolve(null);
     });
 
@@ -607,7 +607,7 @@ describe("git repository routes", () => {
   it("preserves PROJECT_EXISTS after a successful clone", async () => {
     const destination = join(tmp, "registered-app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath, { recursive: true });
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       return Promise.resolve(null);
     });
     const baseDeps = deps();
@@ -915,7 +915,7 @@ describe("clone route cancellation, cleanup and progress", () => {
       started = resolve;
     });
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
-      mkdirSync(destinationPath, { recursive: true });
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       started();
       return new Promise((resolve) => {
         run?.signal?.addEventListener("abort", () => {
@@ -935,7 +935,7 @@ describe("clone route cancellation, cleanup and progress", () => {
     const destination = join(tmp, "app");
     const context = ctx({ repositoryUrl: url, destinationPath: destination });
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath) => {
-      mkdirSync(destinationPath, { recursive: true });
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       context.res.emit("close");
       return Promise.resolve(null);
     };
@@ -966,7 +966,7 @@ describe("clone route cancellation, cleanup and progress", () => {
       },
     }) as unknown as ServerResponse;
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
-      mkdirSync(destinationPath, { recursive: true });
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       run?.onProgress?.({ phase: "receiving", percent: 7 });
       return Promise.resolve(null);
     };

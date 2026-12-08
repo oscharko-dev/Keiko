@@ -32,7 +32,12 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-l
 import { observedGitRunner } from "./gitProcessActivity.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
-import { nothingIsAt, publishStagedClone, withoutTrailingSeparators } from "./gitClonePublish.js";
+import {
+  hasOwnGitDirectory,
+  nothingIsAt,
+  publishStagedClone,
+  withoutTrailingSeparators,
+} from "./gitClonePublish.js";
 import { recordCloneOutcome, type CloneOutcome as CloneEnd } from "./gitCloneActivity.js";
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -523,19 +528,25 @@ async function afterTransfer(
   const transferred = classifyCloneOutcome(result, run.connectionHint);
   if (transferred !== null) {
     const recovery = run.filterRecoveryRunner;
-    return recovery !== undefined && checkoutFailedAfterTransfer(result)
+    if (recovery === undefined || !checkoutFailedAfterTransfer(result)) return transferred;
+    // Git's line alone proves nothing (see below): only a folder that holds its own repository is
+    // checked out again; any other folder keeps the failure of its transfer.
+    return (await hasOwnGitDirectory(destinationPath))
       ? await checkoutTransferred(destinationPath, recovery, run, reader)
       : transferred;
   }
   if (run.checkoutRunner === undefined) return null;
   // An empty repository has no commit to check out; Git says so on stderr (LC_ALL=C).
   if (result.stderr.includes("cloned an empty repository")) return null;
+  // A transfer that left no repository is never checked out: the publication refuses the folder.
+  if (!(await hasOwnGitDirectory(destinationPath))) return null;
   return await checkoutTransferred(destinationPath, run.checkoutRunner, run, reader);
 }
 
-// Git's own line (LC_ALL=C) for a clone whose transfer finished and whose checkout then failed. Only
-// Git's own line counts: a remote's lines start with "remote: ", so a server cannot claim a finished
-// transfer. What stopped the checkout is not read from the text around it: a filter driver fails in
+// Git's own line (LC_ALL=C) for a clone whose transfer finished and whose checkout then failed. A
+// remote's sideband lines start with "remote: ", but an SSH server's stderr and an HTTP `ERR` packet
+// with a line break reach Git's stderr unprefixed, so a server CAN print this line: the line only
+// asks for a recovery, and the folder's own repository decides whether one runs. What stopped the checkout is not read from the text around it: a filter driver fails in
 // shapes that depend on the driver and the shell (`smudge filter lfs failed`, `filter-process: ...
 // command not found` followed by `the remote end hung up unexpectedly`, an external filter's exit).
 // The recovery checkout decides instead: it neutralizes every filter driver, runs no network, and
@@ -947,6 +958,32 @@ async function publishClone(
   };
 }
 
+const NO_REPOSITORY_MESSAGE =
+  "Git finished, but the folder holds no repository, so nothing was added. Check the URL and try again.";
+
+// What a finished Git run may publish: a cancellation the run did not see ends it, and so does a
+// staging folder without its own repository (a server can print Git's lines, and Git run in such a
+// folder would find a repository above it), so an empty folder is never added as a project.
+async function settledTransfer(
+  staging: string,
+  transfer: CloneTransfer,
+  signal: AbortSignal,
+): Promise<CloneTransfer> {
+  if (transfer.failed !== null) return transfer;
+  if (signal.aborted)
+    return {
+      ...transfer,
+      failed: { status: 499, body: errorBody("GIT_CLONE_CANCELLED", "The clone was cancelled.") },
+      end: "cancelled",
+    };
+  if (await hasOwnGitDirectory(staging)) return transfer;
+  return {
+    ...transfer,
+    failed: { status: 409, body: errorBody("GIT_CLONE_FAILED", NO_REPOSITORY_MESSAGE) },
+    end: "no-repository",
+  };
+}
+
 // The Git phase: clone into a private staging folder beside the destination, then publish it. A
 // failure here removes the staging folder and nothing else.
 async function transferClone(
@@ -970,13 +1007,11 @@ async function transferClone(
     // staging folder becomes the person's project root by one rename, so it must not stay 0700.
     await mkdir(staging);
     created = true;
-    transfer = await runClone(ctx, deps, request, staging, effects);
-    if (transfer.failed === null && effects.signal.aborted)
-      transfer = {
-        ...transfer,
-        failed: { status: 499, body: errorBody("GIT_CLONE_CANCELLED", "The clone was cancelled.") },
-        end: "cancelled",
-      };
+    transfer = await settledTransfer(
+      staging,
+      await runClone(ctx, deps, request, staging, effects),
+      effects.signal,
+    );
     if (transfer.failed === null) {
       const published = await publishClone(ctx, deps, staging, request.destination);
       transfer = { ...transfer, failed: published.failed, end: published.end };

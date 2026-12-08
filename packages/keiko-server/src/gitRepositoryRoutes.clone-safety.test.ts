@@ -188,7 +188,7 @@ describe("finding 22: a finished clone is a clone, whatever its output says", ()
         "const args = process.argv.slice(2);",
         'if (args.includes("clone")) {',
         "  process.stderr.write(\"Cloning into 'webauthn-publickey'...\\n\");",
-        "  fs.mkdirSync(args.at(-1), { recursive: true });",
+        '  fs.mkdirSync(require("node:path").join(args.at(-1), ".git"), { recursive: true });',
         "}",
         "process.exit(0);",
       ].join("\n"),
@@ -220,7 +220,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       started = resolve;
     });
     const runner: CloneRepositoryRunner = async (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       started();
       await gate;
       return null;
@@ -250,7 +250,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
   it("never removes a folder with files that appeared at the destination during the run", async () => {
     const destination = join(tmp, "app");
     const runner: CloneRepositoryRunner = (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       mkdirSync(destination);
       writeFileSync(join(destination, "mine.txt"), "keep");
       return Promise.resolve(null);
@@ -273,7 +273,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
   it("never removes or replaces a dangling link at the destination", async () => {
     const destination = join(tmp, "app");
     const runner: CloneRepositoryRunner = (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       symlinkSync(join(tmp, "nowhere"), destination);
       return Promise.resolve(null);
     };
@@ -297,6 +297,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
     const activity = captureActivityLog();
     const destination = join(tmp, "app");
     const runner: CloneRepositoryRunner = (_url, staging) => {
+      mkdirSync(join(staging, ".git"));
       writeFileSync(join(staging, "README.md"), "complete");
       return Promise.resolve(null);
     };
@@ -306,7 +307,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
     );
     expect(answer.status).toBe(201);
     expect(renaming.calls).toBe(2);
-    expect(readdirSync(destination)).toEqual(["README.md"]);
+    expect(readdirSync(destination).sort()).toEqual([".git", "README.md"]);
     expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
       outcome: "cloned",
       publishAttempts: 2,
@@ -321,6 +322,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       renaming.failures = Number.POSITIVE_INFINITY;
       const activity = captureActivityLog();
       const runner: CloneRepositoryRunner = (_url, staging) => {
+        mkdirSync(join(staging, ".git"));
         writeFileSync(join(staging, "README.md"), "complete");
         return Promise.resolve(null);
       };
@@ -331,7 +333,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       const [kept] = entries();
       expect(entries()).toHaveLength(1);
       expect(kept).toMatch(/^\.keiko-clone-/u);
-      expect(readdirSync(join(tmp, kept ?? ""))).toEqual(["README.md"]);
+      expect(readdirSync(join(tmp, kept ?? "")).sort()).toEqual([".git", "README.md"]);
       expect(answer).toMatchObject({
         status: 409,
         body: { error: { code: "GIT_CLONE_PUBLISH_FAILED", correlationId: "corr-clone-rename-1" } },
@@ -357,6 +359,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
     renaming.probeFailsWith = "EIO";
     const activity = captureActivityLog();
     const runner: CloneRepositoryRunner = (_url, staging) => {
+      mkdirSync(join(staging, ".git"));
       writeFileSync(join(staging, "README.md"), "complete");
       return Promise.resolve(null);
     };
@@ -367,7 +370,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
     const [kept] = entries();
     expect(entries()).toHaveLength(1);
     expect(kept).toMatch(/^\.keiko-clone-/u);
-    expect(readdirSync(join(tmp, kept ?? ""))).toEqual(["README.md"]);
+    expect(readdirSync(join(tmp, kept ?? "")).sort()).toEqual([".git", "README.md"]);
     expect(answer).toMatchObject({
       status: 409,
       body: { error: { code: "GIT_CLONE_PUBLISH_FAILED", correlationId: "corr-clone-probe-1" } },
@@ -384,7 +387,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
     renaming.failures = Number.POSITIVE_INFINITY;
     const destination = join(tmp, "app");
     const runner: CloneRepositoryRunner = (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       mkdirSync(destination);
       writeFileSync(join(destination, "mine.txt"), "keep");
       return Promise.resolve(null);
@@ -424,7 +427,7 @@ describe("finding 23: the destination is claimed, and only this run's own folder
 
   it("clones to a destination written with a trailing slash under its plain name", async () => {
     const runner: CloneRepositoryRunner = (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       return Promise.resolve(null);
     };
     const answer = await handler(runner)(
@@ -503,7 +506,7 @@ describe("finding 27: the Activity Log says how a clone ended", () => {
   it("records a finished clone, a removal and a cancel body-free under the correlation id", async () => {
     const activity = captureActivityLog();
     const ok: CloneRepositoryRunner = (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       return Promise.resolve(null);
     };
     await handler(ok, activity.sink)(
@@ -511,7 +514,7 @@ describe("finding 27: the Activity Log says how a clone ended", () => {
       deps(),
     );
     const failing: CloneRepositoryRunner = (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       return Promise.resolve({ status: 409, body: {} });
     };
     await handler(failing, activity.sink)(
@@ -519,7 +522,7 @@ describe("finding 27: the Activity Log says how a clone ended", () => {
       deps(),
     );
     const cancelling: CloneRepositoryRunner = (_url, staging, _runner, run) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       return Promise.resolve(
         run?.signal?.aborted === true ? null : { status: 499, body: { error: {} } },
       );
@@ -544,7 +547,7 @@ describe("finding 27: the Activity Log says how a clone ended", () => {
   it("binds a correlation id even when the request carried none", async () => {
     const activity = captureActivityLog();
     const ok: CloneRepositoryRunner = (_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       return Promise.resolve(null);
     };
     await handler(ok, activity.sink)(
@@ -557,7 +560,7 @@ describe("finding 27: the Activity Log says how a clone ended", () => {
   it("is a registered operation with a persisted proof line", async () => {
     const activity = captureActivityLog();
     await handler((_url, staging) => {
-      mkdirSync(staging, { recursive: true });
+      mkdirSync(join(staging, ".git"), { recursive: true });
       return Promise.resolve(null);
     }, activity.sink)(ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "one") }), deps());
     const line = activity.withOp("git.clone.outcome")[0];
@@ -586,7 +589,7 @@ describe("findings 24 and 28: a connected clone transfers isolated and checks ou
     const calls: { args: readonly string[]; cwd: string }[] = [];
     const transfer: GitProcessRunner = (args, options) => {
       calls.push({ args, cwd: options.cwd });
-      mkdirSync(args.at(-1) ?? "", { recursive: true });
+      mkdirSync(join(args.at(-1) ?? "", ".git"), { recursive: true });
       return Promise.resolve(result({}));
     };
     const checkout: GitProcessRunner = (args, options) => {
@@ -614,7 +617,7 @@ describe("findings 24 and 28: a connected clone transfers isolated and checks ou
     const calls: string[] = [];
     const transfer: GitProcessRunner = (args) => {
       calls.push("clone");
-      mkdirSync(args.at(-1) ?? "", { recursive: true });
+      mkdirSync(join(args.at(-1) ?? "", ".git"), { recursive: true });
       return Promise.resolve(
         result({ stderr: "warning: You appear to have cloned an empty repository.\n" }),
       );
@@ -635,7 +638,7 @@ describe("findings 24 and 28: a connected clone transfers isolated and checks ou
 
   it("removes the staging folder when the checkout fails", async () => {
     const transfer: GitProcessRunner = (args) => {
-      mkdirSync(args.at(-1) ?? "", { recursive: true });
+      mkdirSync(join(args.at(-1) ?? "", ".git"), { recursive: true });
       return Promise.resolve(result({}));
     };
     const checkout: GitProcessRunner = () =>

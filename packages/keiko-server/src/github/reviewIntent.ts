@@ -255,6 +255,13 @@ export function requestedChatReplyComment(text: string, mode: ReviewMode): numbe
   return requestedReplyComment(text, !gitHubReplyRequiresConfirmation(mode));
 }
 
+// German says "das Review" (Keiko's own German does), also "der Review", "die Review" and "es"; the
+// infinitive is the German form of a short command ("Review veröffentlichen").
+const GERMAN_COMMENT_COMMAND =
+  /^veröffentliche(?: (?:ihn|es|den entwurf|(?:das|den|die) review))?(?: als kommentar(?:, nicht als freigabe)?)?\.?$/u;
+const GERMAN_COMMENT_INFINITIVE =
+  /^(?:(?:(?:das |den |die )?review|(?:den )?entwurf) )?(?:als kommentar )?veröffentlichen\.?$/u;
+
 /** Bind publication to a short affirmative command in the human's own message. */
 export function requestedReviewEvent(text: string): GitHubReviewEvent | undefined {
   const command = text
@@ -265,9 +272,8 @@ export function requestedReviewEvent(text: string): GitHubReviewEvent | undefine
     /^(?:publish|submit|post)(?: it| the (?:draft|review|draft review))?(?: as a comment(?:, not an approval)?)?\.?$/u.test(
       command,
     ) ||
-    /^veröffentliche(?: ihn| den entwurf| die review)?(?: als kommentar(?:, nicht als freigabe)?)?\.?$/u.test(
-      command,
-    )
+    GERMAN_COMMENT_COMMAND.test(command) ||
+    GERMAN_COMMENT_INFINITIVE.test(command)
   )
     return "COMMENT";
   if (
@@ -276,7 +282,8 @@ export function requestedReviewEvent(text: string): GitHubReviewEvent | undefine
     )
   )
     return "APPROVE";
-  if (/^(?:request changes|fordere änderungen an)\.?$/u.test(command)) return "REQUEST_CHANGES";
+  if (/^(?:request changes|fordere änderungen an|änderungen anfordern)\.?$/u.test(command))
+    return "REQUEST_CHANGES";
   return undefined;
 }
 
