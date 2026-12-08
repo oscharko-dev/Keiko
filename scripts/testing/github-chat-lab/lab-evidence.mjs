@@ -44,6 +44,7 @@ const NUMERIC_FIELDS = new Set([
   "fixturePullRequests",
   "fixtureReadChecks",
   "failureEntryCount",
+  "logExcerptBytes",
   "auditPullCount",
   "auditFollowCount",
   "auditLackCount",

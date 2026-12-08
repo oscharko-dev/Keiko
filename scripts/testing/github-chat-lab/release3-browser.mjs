@@ -9,7 +9,7 @@ import { withLabLock } from "./lab-lock.mjs";
 import { labFailure, labSessionSecrets, loadLabSession, requireLab } from "./lab-session.mjs";
 import { preflight } from "./preflight.mjs";
 import { withResourceGuard } from "./resources.mjs";
-import { checkFailureWalk, reviewAuditWalk } from "./release3-ci-walk.mjs";
+import { checkFailureWalk, jobLogWalk, reviewAuditWalk } from "./release3-ci-walk.mjs";
 import { release3Context } from "./release3-context.mjs";
 import { receiptDigest } from "./release3-evidence.mjs";
 import {
@@ -21,7 +21,7 @@ import {
 
 const OPERATION = "github-release3-browser";
 const DEFAULT_MODEL = "keiko-gemma4-31b-8bit";
-const GROUPS = new Set(["all", "releases", "drafts", "publish", "checks", "audit"]);
+const GROUPS = new Set(["all", "releases", "drafts", "publish", "checks", "joblog", "audit"]);
 
 function receipt(session, modelFields, group, cases, passed) {
   return checkedLabEvidence(
@@ -45,6 +45,7 @@ async function walk(ctx, group) {
   const drafts = wants("drafts") || wants("publish") ? await draftWalk(ctx) : [];
   if (wants("publish")) await publishWalk(ctx, drafts);
   if (wants("checks")) await checkFailureWalk(ctx);
+  if (wants("joblog")) await jobLogWalk(ctx);
   if (wants("audit")) await reviewAuditWalk(ctx);
 }
 

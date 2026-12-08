@@ -25,7 +25,7 @@ import {
 import { AUTHOR_WORKFLOW_NAME, tokenPullAuthor } from "./lab-roles.mjs";
 import { labRepositoryName, requireLab } from "./lab-session.mjs";
 
-const CHECK_WORKFLOW_NAME = "keiko-lab-checks.yml";
+export const CHECK_WORKFLOW_NAME = "keiko-lab-checks.yml";
 const PREVIOUS_CHECK_WORKFLOW_DIGESTS = new Set([
   "28daafe81a8b154844f57f3cc3b1b941632e8f93d59a064492ce9145f122f8ff",
   "1e664cbc754629cf6fe9f776dd48c3cc873fa07512ed553efcb5b6b1b6347c2c",
