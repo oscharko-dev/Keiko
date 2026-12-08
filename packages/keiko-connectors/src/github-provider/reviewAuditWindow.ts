@@ -1,0 +1,398 @@
+import type { GitHubAuditPull, GitHubAuditReview, GitHubReviewAudit } from "./reviewAudit.js";
+
+/**
+ * Team review questions over a time window: which pull requests, who reviewed them, and how each
+ * merged pull request stood on the commit that was merged. Everything here is computed by Keiko
+ * from GitHub's own rows; the model never types a count.
+ */
+
+/** Reviewers a result names. The rest are counted, not listed. */
+export const GITHUB_AUDIT_REVIEWERS_MAX = 50;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/u;
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/u;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/u;
+/** The accepted shape of `since` and `until`: a day, or an instant with its offset. */
+export const GITHUB_AUDIT_DATE_PATTERN =
+  "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2}))?$";
+export const GITHUB_AUDIT_LOGIN_PATTERN = "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?$";
+
+export interface GitHubAuditWindow {
+  /** Milliseconds since the epoch, inclusive. */
+  readonly since?: number;
+  /** Milliseconds since the epoch, inclusive; a bare day runs to its last millisecond. */
+  readonly until?: number;
+  readonly mergedOnly: boolean;
+  readonly author?: string;
+  readonly reviewer?: string;
+}
+
+/** The window as the person wrote it, echoed back so a count is never read against another range. */
+export interface GitHubAuditWindowEcho {
+  readonly since?: string;
+  readonly until?: string;
+  readonly mergedOnly: boolean;
+  readonly author?: string;
+  readonly reviewer?: string;
+}
+
+function dayStart(text: string): number | undefined {
+  const match = DAY.exec(text);
+  if (match === null) return undefined;
+  const [, year, month, day] = match;
+  const at = Date.UTC(Number(year), Number(month) - 1, Number(day));
+  const back = new Date(at);
+  // A day that does not exist (February 31) must not roll into the next month.
+  return back.getUTCFullYear() === Number(year) &&
+    back.getUTCMonth() === Number(month) - 1 &&
+    back.getUTCDate() === Number(day)
+    ? at
+    : undefined;
+}
+
+/** A day is its first instant for `since` and its last for `until`; an instant is itself. */
+export function parseAuditDate(value: unknown, end: boolean): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const day = dayStart(value);
+  if (day !== undefined) return end ? day + 86_400_000 - 1 : day;
+  if (!INSTANT.test(value)) return undefined;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? at : undefined;
+}
+
+function optionalLogin(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && LOGIN.test(value) ? value : null;
+}
+
+function optionalDate(value: unknown, end: boolean): number | undefined | null {
+  if (value === undefined) return undefined;
+  return parseAuditDate(value, end) ?? null;
+}
+
+function optionalFlag(value: unknown): boolean | undefined | null {
+  if (value === undefined) return false;
+  return typeof value === "boolean" ? value : null;
+}
+
+/** The filters of a request, or nothing when one is malformed or the range is empty. */
+export function parseAuditWindow(args: {
+  readonly since?: unknown;
+  readonly until?: unknown;
+  readonly mergedOnly?: unknown;
+  readonly author?: unknown;
+  readonly reviewer?: unknown;
+}): GitHubAuditWindow | undefined {
+  const since = optionalDate(args.since, false);
+  const until = optionalDate(args.until, true);
+  const author = optionalLogin(args.author);
+  const reviewer = optionalLogin(args.reviewer);
+  const mergedOnly = optionalFlag(args.mergedOnly);
+  if ([since, until, author, reviewer, mergedOnly].includes(null)) return undefined;
+  if (typeof since === "number" && typeof until === "number" && since > until) return undefined;
+  return {
+    mergedOnly: mergedOnly === true,
+    ...(typeof since === "number" ? { since } : {}),
+    ...(typeof until === "number" ? { until } : {}),
+    ...(typeof author === "string" ? { author } : {}),
+    ...(typeof reviewer === "string" ? { reviewer } : {}),
+  };
+}
+
+/** What GitHub's pull request list says of one pull request, before any review is read. */
+export interface GitHubListedPull {
+  readonly number: number;
+  readonly author?: string;
+  readonly mergedAt?: number;
+  readonly updatedAt?: number;
+  /** The head commit; for a merged pull request, the commit that was merged. */
+  readonly head?: string;
+}
+
+function instant(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? at : undefined;
+}
+
+function sub(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+function validHead(value: unknown): string | undefined {
+  return typeof value === "string" && /^[0-9a-f]{40}$/iu.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
+function validLogin(value: unknown): string | undefined {
+  return typeof value === "string" && LOGIN.test(value) ? value : undefined;
+}
+
+export function listedPull(row: Readonly<Record<string, unknown>>): GitHubListedPull | undefined {
+  const { number } = row;
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1) return undefined;
+  const author = validLogin(sub(row.user)?.login);
+  const head = validHead(sub(row.head)?.sha);
+  const mergedAt = instant(row.merged_at);
+  const updatedAt = instant(row.updated_at);
+  return {
+    number,
+    ...(author === undefined ? {} : { author }),
+    ...(mergedAt === undefined ? {} : { mergedAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(head === undefined ? {} : { head }),
+  };
+}
+
+function sameLogin(left: string | undefined, right: string): boolean {
+  return left?.toLowerCase() === right.toLowerCase();
+}
+
+/**
+ * The date a pull request is placed in the window by: the day it was merged for a merged-only
+ * question, otherwise the day of its last activity. A pull request without that date is outside.
+ */
+function placedAt(window: GitHubAuditWindow, pull: GitHubListedPull): number | undefined {
+  return window.mergedOnly ? pull.mergedAt : pull.updatedAt;
+}
+
+function inRange(window: GitHubAuditWindow, at: number | undefined): boolean {
+  if (window.since === undefined && window.until === undefined) return true;
+  if (at === undefined) return false;
+  return (
+    (window.since === undefined || at >= window.since) &&
+    (window.until === undefined || at <= window.until)
+  );
+}
+
+/** Whether a listed pull request belongs to the window before any review is read. */
+export function listedPullMatches(window: GitHubAuditWindow, pull: GitHubListedPull): boolean {
+  if (window.mergedOnly && pull.mergedAt === undefined) return false;
+  if (window.author !== undefined && !sameLogin(pull.author, window.author)) return false;
+  return inRange(window, placedAt(window, pull));
+}
+
+/**
+ * The list is newest activity first, so once a pull request was last active before `since` every
+ * later one was too: nothing further can be in the window.
+ */
+export function listEndsBefore(window: GitHubAuditWindow, pull: GitHubListedPull): boolean {
+  return (
+    window.since !== undefined && pull.updatedAt !== undefined && pull.updatedAt < window.since
+  );
+}
+
+export type GitHubAuditDecision = "approved" | "changes-requested" | "no-approval" | "unverified";
+
+/** The state a reviewer's reviews leave on a commit: the latest decision, a comment changes none. */
+function standing(
+  reviews: readonly GitHubAuditReview[],
+  login: string,
+): "APPROVED" | "CHANGES_REQUESTED" | undefined {
+  let state: "APPROVED" | "CHANGES_REQUESTED" | undefined;
+  for (const review of reviews) {
+    if (review.login !== login) continue;
+    if (review.state === "APPROVED" || review.state === "CHANGES_REQUESTED") state = review.state;
+    else if (review.state === "DISMISSED") state = undefined;
+  }
+  return state;
+}
+
+/**
+ * How a merged pull request stood on the commit that was merged: GitHub's own rule, the latest
+ * approving or blocking review of each reviewer on that commit decides, a dismissal clears it, a
+ * comment changes nothing. Reviews on an earlier commit do not count. A pull request whose reviews
+ * were not all read, or whose merged commit or a reviewer is unknown, is unverified, never guessed.
+ */
+export function mergedDecision(
+  pull: GitHubAuditPull,
+  head: string | undefined,
+): GitHubAuditDecision {
+  if (head === undefined || pull.reviewsTruncated) return "unverified";
+  const onHead = pull.reviews
+    .filter(({ state }) => state !== "PENDING")
+    .filter((review) => review.commit === head);
+  if (onHead.some((review) => review.login === undefined)) return "unverified";
+  const logins = new Set(onHead.flatMap(({ login }) => (login === undefined ? [] : [login])));
+  const states = [...logins].map((login) => standing(onHead, login));
+  if (states.includes("CHANGES_REQUESTED")) return "changes-requested";
+  return states.includes("APPROVED") ? "approved" : "no-approval";
+}
+
+export interface GitHubAuditReviewerCount {
+  readonly login: string;
+  /** Pull requests in the window this person wrote at least one review on. */
+  readonly pulls: number;
+  /** Of those, where their last decision was an approval, a request for changes, or neither. */
+  readonly approved: number;
+  readonly changesRequested: number;
+  readonly commentedOnly: number;
+}
+
+/** Counts over the pull requests read so far; every field only grows as the window is read. */
+export interface GitHubAuditTally {
+  readonly scanned: number;
+  readonly matched: number;
+  readonly merged: number;
+  readonly notMerged: number;
+  readonly decisions: Readonly<Record<GitHubAuditDecision, number>>;
+  readonly templates: GitHubReviewAudit["totals"];
+  readonly reviewers: ReadonlyMap<string, GitHubAuditReviewerCount>;
+  readonly seen: ReadonlySet<number>;
+}
+
+const NO_REASONS = {
+  "revision-unavailable": 0,
+  "unknown-template": 0,
+  "review-unreadable": 0,
+  "malformed-provenance": 0,
+  "no-template-recorded": 0,
+  "no-provenance": 0,
+  "no-reviews": 0,
+} as const;
+
+export function emptyTally(): GitHubAuditTally {
+  return {
+    scanned: 0,
+    matched: 0,
+    merged: 0,
+    notMerged: 0,
+    decisions: { approved: 0, "changes-requested": 0, "no-approval": 0, unverified: 0 },
+    templates: {
+      pulls: 0,
+      follows: 0,
+      lacks: 0,
+      none: 0,
+      reviewsConsidered: 0,
+      reviewsOmitted: 0,
+      byReason: { ...NO_REASONS },
+    },
+    reviewers: new Map(),
+    seen: new Set(),
+  };
+}
+
+function lastDecision(pull: GitHubAuditPull, login: string): "approved" | "changes" | "comment" {
+  let last: "approved" | "changes" | "comment" = "comment";
+  for (const review of pull.reviews) {
+    if (review.login !== login) continue;
+    if (review.state === "APPROVED") last = "approved";
+    else if (review.state === "CHANGES_REQUESTED") last = "changes";
+  }
+  return last;
+}
+
+/** Everyone who wrote a (non-draft) review on the pull request, once each. */
+export function reviewersOf(pull: GitHubAuditPull): readonly string[] {
+  return [
+    ...new Set(
+      pull.reviews.flatMap(({ login, state }) =>
+        login === undefined || state === "PENDING" ? [] : [login],
+      ),
+    ),
+  ];
+}
+
+function countReviewers(
+  into: Map<string, GitHubAuditReviewerCount>,
+  pull: GitHubAuditPull,
+  only: string | undefined,
+): void {
+  for (const login of reviewersOf(pull)) {
+    if (only !== undefined && !sameLogin(login, only)) continue;
+    const before = into.get(login) ?? {
+      login,
+      pulls: 0,
+      approved: 0,
+      changesRequested: 0,
+      commentedOnly: 0,
+    };
+    const last = lastDecision(pull, login);
+    into.set(login, {
+      login,
+      pulls: before.pulls + 1,
+      approved: before.approved + Number(last === "approved"),
+      changesRequested: before.changesRequested + Number(last === "changes"),
+      commentedOnly: before.commentedOnly + Number(last === "comment"),
+    });
+  }
+}
+
+function addTemplates(
+  before: GitHubReviewAudit["totals"],
+  chunk: GitHubReviewAudit["totals"],
+): GitHubReviewAudit["totals"] {
+  const byReason = { ...before.byReason };
+  for (const reason of Object.keys(byReason) as (keyof typeof byReason)[])
+    byReason[reason] += chunk.byReason[reason];
+  return {
+    pulls: before.pulls + chunk.pulls,
+    follows: before.follows + chunk.follows,
+    lacks: before.lacks + chunk.lacks,
+    none: before.none + chunk.none,
+    reviewsConsidered: before.reviewsConsidered + chunk.reviewsConsidered,
+    reviewsOmitted: before.reviewsOmitted + chunk.reviewsOmitted,
+    byReason,
+  };
+}
+
+/** One pull request that belongs to the window, with what the list said of it. */
+export interface GitHubWindowEntry {
+  readonly pull: GitHubAuditPull;
+  readonly listed: GitHubListedPull;
+}
+
+/** The tally after one more chunk of pull requests; the earlier tally is not changed. */
+export function addToTally(
+  before: GitHubAuditTally,
+  chunk: {
+    readonly entries: readonly GitHubWindowEntry[];
+    readonly scanned: number;
+    readonly audit: GitHubReviewAudit;
+    /** With a reviewer filter, only that person is counted as a reviewer. */
+    readonly reviewer?: string | undefined;
+  },
+): GitHubAuditTally {
+  const reviewers = new Map(before.reviewers);
+  const decisions = { ...before.decisions };
+  const seen = new Set(before.seen);
+  let merged = 0;
+  for (const { pull, listed } of chunk.entries) {
+    seen.add(pull.number);
+    countReviewers(reviewers, pull, chunk.reviewer);
+    if (listed.mergedAt === undefined) continue;
+    merged += 1;
+    decisions[mergedDecision(pull, listed.head)] += 1;
+  }
+  return {
+    scanned: before.scanned + chunk.scanned,
+    matched: before.matched + chunk.entries.length,
+    merged: before.merged + merged,
+    notMerged: before.notMerged + chunk.entries.length - merged,
+    decisions,
+    templates: addTemplates(before.templates, chunk.audit.totals),
+    reviewers,
+    seen,
+  };
+}
+
+/** The reviewers a result lists, busiest first, and how many more there are. */
+export function listedReviewers(tally: GitHubAuditTally): {
+  readonly reviewers: readonly GitHubAuditReviewerCount[];
+  readonly reviewersOmitted: number;
+} {
+  const all = [...tally.reviewers.values()].sort(
+    (left, right) => right.pulls - left.pulls || left.login.localeCompare(right.login),
+  );
+  return {
+    reviewers: all.slice(0, GITHUB_AUDIT_REVIEWERS_MAX),
+    reviewersOmitted: Math.max(0, all.length - GITHUB_AUDIT_REVIEWERS_MAX),
+  };
+}
+
+/** Whether the reviewer filter keeps a pull request, once its reviews are read. */
+export function reviewedBy(pull: GitHubAuditPull, reviewer: string | undefined): boolean {
+  return reviewer === undefined || reviewersOf(pull).some((login) => sameLogin(login, reviewer));
+}

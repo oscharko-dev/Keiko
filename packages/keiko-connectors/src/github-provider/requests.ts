@@ -25,6 +25,8 @@ export interface GitHubRestReadRequest {
   readonly path: string;
   readonly query: URLSearchParams;
   readonly accept: "json" | "diff";
+  /** A JSON body makes the request a POST. Only a side-effect-free read (release notes) has one. */
+  readonly body?: string;
 }
 
 export type GitHubOperationRequest =
@@ -131,6 +133,7 @@ const PAGED = new Set<GitHubReadTool>([
   "github.branches",
   "github.commits",
   "github.releases",
+  "github.release-assets",
 ]);
 
 function text(value: unknown): string | undefined {
@@ -183,6 +186,7 @@ function restPath(
     pull_number: number,
     issue_number: number,
     release_id: typeof args.releaseId === "number" ? String(args.releaseId) : undefined,
+    tag: isGitHubBranchName(args.tag) ? encodedFilePath(args.tag) : undefined,
     ref: encodedRef(args.commit),
     basehead: base === undefined || head === undefined ? undefined : `${base}...${head}`,
     path: file,
@@ -360,6 +364,19 @@ export function githubDeliveryHeadRequest(
   };
 }
 
+/** The notes request: a tag, and optionally the commit it will be cut from and the tag to compare. */
+function releaseNotesBody(args: CatalogJsonObject): string | undefined {
+  const { tag, target, previousTag } = args;
+  if (!isGitHubBranchName(tag)) return undefined;
+  if (target !== undefined && !isGitHubBranchName(target)) return undefined;
+  if (previousTag !== undefined && !isGitHubBranchName(previousTag)) return undefined;
+  return JSON.stringify({
+    tag_name: tag,
+    ...(target === undefined ? {} : { target_commitish: target }),
+    ...(previousTag === undefined ? {} : { previous_tag_name: previousTag }),
+  });
+}
+
 /**
  * Call only with catalog-validated arguments and a repository from the live scope.
  * `repositoryNodeId` is the node ID the live identity check returned; review threads are looked up
@@ -397,12 +414,24 @@ export function githubOperationRequest(
       },
     };
   }
+  return restOperationRequest(operation, repository, args);
+}
+
+function restOperationRequest(
+  operation: GitHubReadOperation,
+  repository: GitHubRepository,
+  args: CatalogJsonObject,
+): GitHubRestReadRequest | undefined {
   const path = validatedPath(operation, repository, args);
   if (path === undefined) return undefined;
+  const notes = operation.tool === "github.release-notes";
+  const body = notes ? releaseNotesBody(args) : undefined;
+  if (notes && body === undefined) return undefined;
   return {
     kind: "rest",
     path,
     query: restQuery(operation.tool, repository, args),
     accept: operation.tool === "github.pull-request-diff" ? "diff" : "json",
+    ...(body === undefined ? {} : { body }),
   };
 }

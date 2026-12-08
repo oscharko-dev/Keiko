@@ -1970,3 +1970,19 @@ for a background stream; `contention query unavailable` once per lease; `<stream
 created` when the browser refuses an event source (editor verification, relationship activity,
 Workbench runtime); and `run events stream frame unreadable` once per stream with `errorKind:
 validation-failed`, never the frame. None carries a path, an endpoint or content.
+
+## GitHub review audit window and release reads
+
+`github.review-audit` keeps its page-by-page counts (`pulls`, `reviews`, `follows`, `lacks`, `none`,
+`templates`, `truncated`). A windowed call (since, until, merged-only, author or reviewer) adds
+`windowed`, and the window's counts so far: `merged`, `approved`, `changesRequested`, `noApproval`
+and `unverified` (decisions on the merged commit), `reviewers` (distinct people, never their
+logins) and `complete`. `complete=false` means the call ended on its read budget and a cursor
+continues it; the same line carries `truncated=true`. Dates, logins, pull request numbers and
+cursors are never logged.
+
+`github.release-by-tag`, `github.release-assets` and `github.release-notes` log like
+`github.releases`: outcome, closed reason, hidden-content count and trimming. The notes text, tag
+and file names are never logged. `github.release-notes` is a POST that GitHub stores nothing for;
+it is registered as a read, and its body is checked against every supported description like a
+write body.

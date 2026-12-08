@@ -1,0 +1,244 @@
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { GitHubReadBinding } from "./provider.js";
+import type { GitHubRepository } from "./repositoryScope.js";
+import {
+  auditGitHubPullReviews,
+  type GitHubAuditTemplate,
+  type GitHubReviewAudit,
+} from "./reviewAudit.js";
+import { withRecordedTemplates } from "./reviewAuditHistory.js";
+import { operationRequest, readPull, rows, type Refused, type Rows } from "./reviewAuditReads.js";
+import {
+  observation,
+  resultData,
+  type GitHubReviewAuditObservation,
+  type WindowedPull,
+} from "./reviewAuditResult.js";
+import {
+  addToTally,
+  listedReviewers,
+  mergedDecision,
+  parseAuditWindow,
+  type GitHubAuditTally,
+  type GitHubAuditWindow,
+  type GitHubAuditWindowEcho,
+  type GitHubWindowEntry,
+} from "./reviewAuditWindow.js";
+import {
+  GITHUB_AUDIT_LIST_PAGE_SIZE,
+  cursorPosition,
+  readWindowChunk,
+  startOfWindow,
+  windowCursor,
+  windowFingerprint,
+  type createWindowMemo,
+  type WindowReads,
+} from "./reviewAuditWindowRun.js";
+import type { GitHubReviewRead } from "./reviewPull.js";
+
+export const WINDOW_KEYS = [
+  "since",
+  "until",
+  "mergedOnly",
+  "author",
+  "reviewer",
+  "cursor",
+] as const;
+
+export function windowed(args: CatalogJsonObject): boolean {
+  return WINDOW_KEYS.some((key) => args[key] !== undefined);
+}
+
+export type WindowMemo = ReturnType<typeof createWindowMemo>;
+
+export interface Audited {
+  readonly repository: GitHubRepository;
+  readonly binding: GitHubReadBinding;
+  readonly read: GitHubReviewRead;
+  readonly templates: readonly GitHubAuditTemplate[];
+}
+
+/** One page of GitHub's list, the most recently active first; a merged question lists closed ones. */
+async function listWindowPage(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  page: number,
+  window: GitHubAuditWindow,
+): Promise<Rows | Refused> {
+  const request = operationRequest(
+    "github.pull-requests",
+    repository,
+    { state: window.mergedOnly ? "closed" : "all", page },
+    GITHUB_AUDIT_LIST_PAGE_SIZE,
+  );
+  if (request?.kind === "rest") {
+    request.query.set("sort", "updated");
+    request.query.set("direction", "desc");
+  }
+  return rows(read, request);
+}
+
+function echoOf(args: CatalogJsonObject, window: GitHubAuditWindow): GitHubAuditWindowEcho {
+  const { since, until } = args;
+  return {
+    mergedOnly: window.mergedOnly,
+    ...(typeof since === "string" ? { since } : {}),
+    ...(typeof until === "string" ? { until } : {}),
+    ...(window.author === undefined ? {} : { author: window.author }),
+    ...(window.reviewer === undefined ? {} : { reviewer: window.reviewer }),
+  };
+}
+
+function windowFacts(
+  echo: GitHubAuditWindowEcho,
+  tally: GitHubAuditTally,
+  complete: boolean,
+): Record<string, unknown> {
+  const { decisions } = tally;
+  return {
+    ...echo,
+    scanned: tally.scanned,
+    pulls: tally.matched,
+    merged: tally.merged,
+    notMerged: tally.notMerged,
+    decisions: {
+      approved: decisions.approved,
+      changesRequested: decisions["changes-requested"],
+      noApproval: decisions["no-approval"],
+      unverified: decisions.unverified,
+    },
+    ...listedReviewers(tally),
+    complete,
+  };
+}
+
+function windowObservation(
+  audit: GitHubReviewAudit,
+  templates: number,
+  tally: GitHubAuditTally,
+  complete: boolean,
+): GitHubReviewAuditObservation {
+  const { decisions } = tally;
+  return {
+    ...observation(audit, templates),
+    truncated: audit.truncated || !complete,
+    windowed: true,
+    merged: tally.merged,
+    approved: decisions.approved,
+    changesRequested: decisions["changes-requested"],
+    noApproval: decisions["no-approval"],
+    unverified: decisions.unverified,
+    reviewers: tally.reviewers.size,
+    complete,
+  };
+}
+
+function windowedPulls(
+  audit: GitHubReviewAudit,
+  entries: readonly GitHubWindowEntry[],
+): readonly WindowedPull[] {
+  return audit.pulls.map((pull, index) => {
+    const entry = entries[index];
+    if (entry?.listed.mergedAt === undefined) return { ...pull, merged: false };
+    return { ...pull, merged: true, decision: mergedDecision(entry.pull, entry.listed.head) };
+  });
+}
+
+/**
+ * Where a windowed call stands: the progress it starts from, or the start of the window. A cursor
+ * is a continuation of this very question that Keiko still holds; any other is refused.
+ */
+function windowStart(
+  args: CatalogJsonObject,
+  fingerprint: string,
+  memo: WindowMemo,
+): ReturnType<typeof startOfWindow> | undefined {
+  if (args.cursor === undefined) return startOfWindow();
+  if (cursorPosition(args.cursor, fingerprint) === undefined) return undefined;
+  return typeof args.cursor === "string" ? memo.find(args.cursor) : undefined;
+}
+
+interface Collected {
+  readonly window: GitHubAuditWindow;
+  readonly fingerprint: string;
+  readonly from: ReturnType<typeof startOfWindow>;
+  readonly entries: readonly GitHubWindowEntry[];
+  readonly scanned: number;
+  readonly next: ReturnType<typeof startOfWindow>["position"] | undefined;
+  readonly audit: GitHubReviewAudit;
+}
+
+/** Reads the next chunk of the window and audits it against the templates its reviews recorded. */
+async function collect(
+  setup: Audited,
+  args: CatalogJsonObject,
+  memo: WindowMemo,
+): Promise<Collected | Refused> {
+  const { repository, binding, templates } = setup;
+  const window = parseAuditWindow(args);
+  if (window === undefined || args.page !== undefined) return { refused: "invalid-arguments" };
+  const scope = {
+    restUrl: binding.endpoints.restUrl,
+    accountId: binding.accountId,
+    repositoryId: repository.id,
+  };
+  const fingerprint = windowFingerprint(scope, window);
+  const from = windowStart(args, fingerprint, memo);
+  if (from === undefined) return { refused: "invalid-arguments" };
+  let spent = 0;
+  const read: GitHubReviewRead = (query) => {
+    spent += 1;
+    return setup.read(query);
+  };
+  const reads: WindowReads = {
+    listPage: (page) => listWindowPage(read, repository, page, window),
+    readPull: (number) => readPull(read, repository, number),
+    spent: () => spent,
+  };
+  const chunk = await readWindowChunk(from, window, reads);
+  if ("refused" in chunk) return chunk;
+  const pulls = chunk.entries.map(({ pull }) => pull);
+  const recorded = await withRecordedTemplates(read, pulls, templates);
+  if ("refused" in recorded) return recorded;
+  const audit = auditGitHubPullReviews(recorded.pulls, recorded.templates);
+  return { window, fingerprint, from, audit, ...chunk };
+}
+
+export async function auditWindow(
+  setup: Audited,
+  args: CatalogJsonObject,
+  memo: WindowMemo,
+): Promise<
+  { readonly result: ManagedMcpToolResult; readonly seen: GitHubReviewAuditObservation } | Refused
+> {
+  const collected = await collect(setup, args, memo);
+  if ("refused" in collected) return collected;
+  const { window, fingerprint, from, entries, audit, next } = collected;
+  const { repository, templates } = setup;
+  const tally = addToTally(from.tally, {
+    entries,
+    scanned: collected.scanned,
+    audit,
+    reviewer: window.reviewer,
+  });
+  const complete = next === undefined;
+  const cursor = next === undefined ? undefined : windowCursor(fingerprint, next);
+  if (cursor !== undefined && next !== undefined) memo.keep(cursor, { position: next, tally });
+  const data = resultData(audit, {
+    repository: `${repository.owner}/${repository.name}`,
+    page: 1,
+    more: false,
+    templates: templates.length,
+    windowed: {
+      pulls: windowedPulls(audit, entries),
+      extra: {
+        totals: tally.templates,
+        window: windowFacts(echoOf(args, window), tally, complete),
+        truncated: audit.truncated || !complete,
+        ...(cursor === undefined ? {} : { nextCursor: cursor }),
+      },
+    },
+  });
+  return { result: { data }, seen: windowObservation(audit, templates.length, tally, complete) };
+}

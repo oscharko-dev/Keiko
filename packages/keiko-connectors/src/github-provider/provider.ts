@@ -25,6 +25,7 @@ import {
   type GitHubListSnapshot,
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
+import { rememberGeneratedReleaseNotes } from "./releaseNotesLedger.js";
 import { createGitHubSearchWindow } from "./searchWindow.js";
 import { readGitHubCheckFailures } from "./checkFailures.js";
 import { checkFailuresResult } from "./checkFailureResult.js";
@@ -566,6 +567,14 @@ function verifiedList<Context extends ManagedMcpInvocationContext>(
 
 // Everything after the target is established: the identity and snapshot reads a route needs, the
 // read itself and what its answer is checked against.
+/** The notes the person and the model were shown, so a draft carrying them can say so. */
+function rememberShownNotes(repositoryId: number, result: ManagedMcpToolResult): void {
+  const first: unknown = Array.isArray(result.data.items) ? result.data.items[0] : undefined;
+  const text = (first as { readonly text?: unknown } | undefined)?.text;
+  if (result.isError !== true && typeof text === "string")
+    rememberGeneratedReleaseNotes(repositoryId, text);
+}
+
 async function dispatch<Context extends ManagedMcpInvocationContext>(
   read: GitHubSlugRead<Context>,
   operation: GitHubReadOperation,
@@ -593,6 +602,7 @@ async function dispatch<Context extends ManagedMcpInvocationContext>(
     maxTextBytes: budget(options.maxTextBytes(context)),
   };
   const result = operationResult(operation, response, projection, snapshot);
+  if (operation.tool === "github.release-notes") rememberShownNotes(repository.id, result);
   return verifiedList(read, { result, response }, snapshot, args.number);
 }
 

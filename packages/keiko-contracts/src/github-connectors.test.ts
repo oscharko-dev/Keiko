@@ -254,6 +254,15 @@ describe("GitHub write approval receipts in Chat", () => {
     ).toBe(false);
   });
 
+  it("accepts a draft release preview that says its notes were generated, and nothing else", () => {
+    const draft = { ...target, operation: "github.create-release" };
+    expect(isGitHubMutationConfirmation(draft)).toBe(true);
+    expect(isGitHubMutationConfirmation({ ...draft, notesGenerated: true })).toBe(true);
+    expect(isGitHubMutationConfirmation({ ...draft, notesGenerated: false })).toBe(false);
+    expect(isGitHubMutationConfirmation({ ...draft, notesGenerated: "yes" })).toBe(false);
+    expect(isGitHubMutationConfirmation({ ...draft, notesGenerated: true, extra: 1 })).toBe(false);
+  });
+
   it("rejects a missing native mutation preview", () => {
     expect(isGitHubMutationConfirmation(undefined)).toBe(false);
   });

@@ -13,6 +13,7 @@ import {
   gitHubPullRequestHref,
   gitHubResultCount,
   gitHubResultText,
+  type GitHubAuditSummary,
   type GitHubResultRecord,
   type GitHubResultView,
   type GitHubReadContinuation,
@@ -95,6 +96,20 @@ function lacksVerdict(item: GitHubResultRecord, template: string, t: Translate):
   return t("githubResults.auditLacks", { template, sections });
 }
 
+const AUDIT_ROWS: Readonly<Record<string, WidgetMessageKey>> = {
+  approved: "githubResults.auditRowApproved",
+  "changes-requested": "githubResults.auditRowChanges",
+  "no-approval": "githubResults.auditRowNone",
+  unverified: "githubResults.auditRowUnverified",
+};
+
+/** How a pull request of an audit window stood when it was merged, or that it was not merged. */
+function auditDecision(item: GitHubResultRecord, t: Translate): string | undefined {
+  if (item.auditNotMerged === true) return t("githubResults.auditRowNotMerged");
+  const key = typeof item.auditDecision === "string" ? AUDIT_ROWS[item.auditDecision] : undefined;
+  return key === undefined ? undefined : t(key);
+}
+
 function auditVerdict(item: GitHubResultRecord, t: Translate): string {
   const template = gitHubResultText(item.auditTemplate) ?? "";
   if (item.auditStatus === "follows") return t("githubResults.auditFollows", { template });
@@ -108,11 +123,79 @@ function AuditVerdict({ item }: { readonly item: GitHubResultRecord }): ReactNod
   if (typeof item.auditStatus !== "string") return null;
   const reviews = gitHubResultCount(item.reviewsConsidered);
   const parts = [
+    auditDecision(item, t),
     auditVerdict(item, t),
     ...(reviews === undefined ? [] : [t("githubResults.auditReviews", { count: reviews })]),
     ...(item.auditTruncated === true ? [t("githubResults.auditIncomplete")] : []),
   ];
-  return <p>{parts.join(" · ")}</p>;
+  return <p>{parts.filter((part) => part !== undefined).join(" · ")}</p>;
+}
+
+function auditFilters(audit: GitHubAuditSummary, t: Translate): string {
+  return [
+    audit.since === undefined
+      ? undefined
+      : t("githubResults.auditFilterSince", { value: audit.since }),
+    audit.until === undefined
+      ? undefined
+      : t("githubResults.auditFilterUntil", { value: audit.until }),
+    audit.mergedOnly ? t("githubResults.auditFilterMergedOnly") : undefined,
+    audit.author === undefined
+      ? undefined
+      : t("githubResults.auditFilterAuthor", { value: audit.author }),
+    audit.reviewer === undefined
+      ? undefined
+      : t("githubResults.auditFilterReviewer", { value: audit.reviewer }),
+  ]
+    .filter((part) => part !== undefined)
+    .join(", ");
+}
+
+/** Keiko's counts over the whole window read so far: what the model says is checked against these. */
+function AuditSummary({ audit }: { readonly audit: GitHubAuditSummary }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const filters = auditFilters(audit, t);
+  const { decisions, templates } = audit;
+  return (
+    <div>
+      {filters === "" ? null : <p>{t("githubResults.auditSummaryFilters", { filters })}</p>}
+      <p>
+        {t("githubResults.auditSummaryPulls", {
+          pulls: audit.pulls,
+          merged: audit.merged,
+          notMerged: audit.notMerged,
+        })}
+      </p>
+      <ul>
+        <li>{t("githubResults.auditDecisionApproved", { count: decisions.approved })}</li>
+        <li>{t("githubResults.auditDecisionChanges", { count: decisions.changesRequested })}</li>
+        <li>{t("githubResults.auditDecisionNone", { count: decisions.noApproval })}</li>
+        {decisions.unverified === 0 ? null : (
+          <li>{t("githubResults.auditDecisionUnverified", { count: decisions.unverified })}</li>
+        )}
+      </ul>
+      {templates === undefined ? null : <p>{t("githubResults.auditTemplates", templates)}</p>}
+      {audit.reviewers.length === 0 ? null : (
+        <ul>
+          {audit.reviewers.map((reviewer) => (
+            <li key={reviewer.login}>
+              {t("githubResults.auditReviewer", {
+                login: reviewer.login,
+                pulls: reviewer.pulls,
+                approved: reviewer.approved,
+                changes: reviewer.changesRequested,
+                comments: reviewer.commentedOnly,
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+      {audit.reviewersOmitted === 0 ? null : (
+        <p>{t("githubResults.auditReviewersMore", { count: audit.reviewersOmitted })}</p>
+      )}
+      {audit.complete ? null : <p>{t("githubResults.auditPartial", { scanned: audit.scanned })}</p>}
+    </div>
+  );
 }
 
 /** The first line of the failed-check summary: a count only when the connector knows it. */
@@ -182,6 +265,7 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     return count === undefined ? [] : [t(key, { count })];
   });
   const commit = gitHubResultText(item.shortCommit);
+  const digest = gitHubResultText(item.assetDigest);
   const facts = [
     state === undefined ? undefined : t(state),
     author,
@@ -189,6 +273,7 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     item.checkDetailIncomplete === true ? t("githubResults.checkDetailsIncomplete") : undefined,
     gitHubResultText(item.location),
     ...releaseFacts(item, t),
+    ...(digest === undefined ? [] : [t("githubResults.digest", { value: digest })]),
     ...metadata,
   ].filter((part) => part !== undefined);
   return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
@@ -531,6 +616,8 @@ export function GitHubResultCard({
       </h4>
       {view.repository === undefined ? null : <p>{view.repository}</p>}
       <ResultNotices view={view} />
+      {view.audit === undefined ? null : <AuditSummary audit={view.audit} />}
+      {view.notesPreview === true ? <p>{t("githubResults.releaseNotesPreview")}</p> : null}
       <WriteOrEmptyResult view={view} />
       {view.items.length === 0 ? null : (
         <ul className={styles.cmpResultItems} aria-label={t("githubResults.items")}>

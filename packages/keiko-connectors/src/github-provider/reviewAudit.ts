@@ -37,6 +37,10 @@ export interface GitHubAuditReview {
   readonly id: number;
   readonly state: GitHubAuditReviewState | "PENDING";
   readonly body: string;
+  /** Who wrote the review, as GitHub names them; absent when GitHub sent no usable login. */
+  readonly login?: string;
+  /** The commit the review was written against, lowercase; absent when GitHub sent none. */
+  readonly commit?: string;
 }
 
 export interface GitHubAuditPull {

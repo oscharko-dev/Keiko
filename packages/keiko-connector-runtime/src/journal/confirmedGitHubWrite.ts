@@ -16,6 +16,7 @@ import {
   previewGitHubMerge,
   previewGitHubIssueRemovals,
   previewGitHubRelease,
+  wereReleaseNotesGenerated,
   type GitHubEverydayWriteInput,
   type GitHubReleasePin,
   type GitHubMergePin,
@@ -111,6 +112,17 @@ async function prepareRelease(
   return { release, confirmation: { ...confirmation, release: shown } };
 }
 
+/** A draft whose notes are generated notes Keiko showed says so; the fact is computed, never claimed. */
+function draftConfirmation(
+  input: GitHubEverydayWriteInput,
+  confirmation: GitHubMutationConfirmation,
+): GitHubMutationConfirmation {
+  const { body } = input.arguments;
+  return typeof body === "string" && wereReleaseNotesGenerated(input.repository.id, body)
+    ? { ...confirmation, notesGenerated: true }
+    : confirmation;
+}
+
 async function prepare(
   input: GitHubEverydayWriteInput,
   session: ConfirmedGitHubWriteSession,
@@ -130,6 +142,8 @@ async function prepare(
   if (operation === "github.delete-branch")
     return prepareBranchDeletion(input, session, confirmation);
   if (operation === "github.publish-release") return prepareRelease(input, session, confirmation);
+  if (operation === "github.create-release")
+    return { confirmation: draftConfirmation(input, confirmation) };
   if (operation !== "github.merge-pull-request") return { confirmation };
   if (session.requestedMerge !== true) return refusal(input, "confirmation-required");
   const ready = await previewGitHubMerge(input.binding, input.arguments, session.read);

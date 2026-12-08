@@ -3017,6 +3017,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.value.no": "Nein",
   "githubChange.field.assets": "Angehängte Dateien",
   "githubChange.field.becomesLatest": "Wird das neueste Release",
+  "githubChange.field.notesGenerated": "Von GitHub erzeugte Notizen, unverändert",
   "githubChange.value.noAssets": "Keine",
   "githubChange.value.assetsMore": "{names} und {count} weitere",
   "githubChange.field.releaseId": "Release-ID",
@@ -3024,6 +3025,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.publish-release": "Release veröffentlichen (öffentlich)",
   "githubResults.releases": "GitHub-Releases",
   "githubResults.release": "GitHub-Release",
+  "githubResults.releaseByTag": "GitHub-Release zum Tag",
+  "githubResults.releaseAssets": "Dateien eines GitHub-Releases",
+  "githubResults.releaseNotes": "Erzeugte Release-Notizen",
+  "githubResults.releaseNotesPreview":
+    "Das ist eine Vorschau. Auf GitHub wurde nichts angelegt. Übernehmen Sie den Text in einen Release-Entwurf, wenn Sie ihn möchten.",
+  "githubResults.digest": "Prüfsumme {value}",
   "githubResults.checkFailures": "Fehlgeschlagene Checks",
   "githubReview.audit": "Review-Auswertung",
   "githubChange.issue": "GitHub-Issue",
@@ -3122,6 +3129,32 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.auditNoReviews": "Keine Reviews",
   "githubResults.auditIncomplete": "Nicht jedes Review konnte beurteilt werden",
   "githubResults.auditReviews": "Ausgewertete Reviews: {count}",
+  "githubResults.auditSummaryPulls":
+    "{pulls} Pull Requests im Zeitraum: {merged} zusammengeführt, {notMerged} nicht zusammengeführt",
+  "githubResults.auditSummaryFilters": "Zeitraum: {filters}",
+  "githubResults.auditFilterSince": "ab {value}",
+  "githubResults.auditFilterUntil": "bis {value}",
+  "githubResults.auditFilterMergedOnly": "nur zusammengeführte",
+  "githubResults.auditFilterAuthor": "Autor {value}",
+  "githubResults.auditFilterReviewer": "geprüft von {value}",
+  "githubResults.auditDecisionApproved": "Mit Freigabe auf dem zusammengeführten Stand: {count}",
+  "githubResults.auditDecisionChanges":
+    "Mit offener Änderungsanforderung auf dem zusammengeführten Stand: {count}",
+  "githubResults.auditDecisionNone": "Ohne Freigabe zusammengeführt: {count}",
+  "githubResults.auditDecisionUnverified":
+    "Nicht prüfbar, Reviews nicht vollständig gelesen: {count}",
+  "githubResults.auditTemplates":
+    "Review-Vorlage: {follows} halten sie ein, {lacks} lassen Abschnitte aus, {none} folgen keiner",
+  "githubResults.auditReviewer":
+    "{login}: {pulls} Pull Requests (freigegeben {approved}, Änderungen gefordert {changes}, nur kommentiert {comments})",
+  "githubResults.auditReviewersMore": "{count} weitere Reviewer werden nicht aufgelistet",
+  "githubResults.auditPartial":
+    "Noch nicht vollständig: bisher {scanned} Pull Requests gelesen. Diese Zahlen betreffen nur sie.",
+  "githubResults.auditRowApproved": "Mit Freigabe zusammengeführt",
+  "githubResults.auditRowChanges": "Mit Änderungsanforderung zusammengeführt",
+  "githubResults.auditRowNone": "Ohne Freigabe zusammengeführt",
+  "githubResults.auditRowUnverified": "Zusammengeführt, Freigabe nicht prüfbar",
+  "githubResults.auditRowNotMerged": "Nicht zusammengeführt",
   "githubResults.passed": "Bestanden",
   "githubResults.failed": "Fehlgeschlagen",
   "githubResults.cancelled": "Abgebrochen",

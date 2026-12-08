@@ -322,6 +322,7 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   bodyTruncated: "githubChange.field.bodyTruncated",
   assets: "githubChange.field.assets",
   becomesLatest: "githubChange.field.becomesLatest",
+  notesGenerated: "githubChange.field.notesGenerated",
   releaseId: "githubChange.field.releaseId",
   id: "githubChange.field.releaseId",
 };
@@ -387,6 +388,7 @@ function GitHubChangeDetails({
     ...approval.issueRemovals,
     ...approval.merge,
     ...releaseFacts(approval.release, t, locale),
+    ...(approval.notesGenerated === true ? { notesGenerated: true } : {}),
   };
   const named = Object.fromEntries(
     Object.entries(proposed)

@@ -13,6 +13,7 @@ interface Parameter {
 }
 interface Source {
   readonly id: string;
+  readonly connectorWrites?: Readonly<Record<string, unknown>>;
   readonly connectorRequests: Readonly<Record<string, readonly Parameter[]>>;
 }
 interface Manifest {
@@ -40,6 +41,9 @@ const argumentsFixture = {
   checkName: "checks",
   releaseId: 99,
   cursor: "fixture-cursor",
+  tag: "v1.0.0",
+  previousTag: "v0.9.0",
+  target: "main",
 };
 
 // The route each read is actually sent to, written out so that a change to any of them, or a
@@ -110,6 +114,18 @@ const WIRE_PATHS: Readonly<Record<string, readonly [template: string, emitted: s
     "/repositories/{repository_id}/releases/{release_id}",
     "/repositories/8/releases/99",
   ],
+  "github.release-by-tag": [
+    "/repositories/{repository_id}/releases/tags/{tag}",
+    "/repositories/8/releases/tags/v1.0.0",
+  ],
+  "github.release-assets": [
+    "/repositories/{repository_id}/releases/{release_id}/assets",
+    "/repositories/8/releases/99/assets",
+  ],
+  "github.release-notes": [
+    "/repositories/{repository_id}/releases/generate-notes",
+    "/repositories/8/releases/generate-notes",
+  ],
   // The first read of a multi-read operation: the pull request whose head the checks belong to.
   "github.check-failures": [
     "/repositories/{repository_id}/pulls/{pull_number}",
@@ -118,8 +134,10 @@ const WIRE_PATHS: Readonly<Record<string, readonly [template: string, emitted: s
 };
 
 describe("GitHub registry against upstream API descriptions", () => {
+  // Release notes are a body-bearing POST that stores nothing: its body is checked as a write is.
+  const NOTES = "github.release-notes";
   const restOperations = githubReadOperations().filter(
-    ({ tool }) => tool !== "github.review-threads",
+    ({ tool }) => tool !== "github.review-threads" && tool !== NOTES,
   );
 
   it.each(restOperations)(
@@ -165,6 +183,32 @@ describe("GitHub registry against upstream API descriptions", () => {
       }
     },
   );
+
+  it("sends a side-effect-free notes POST whose body every description accepts", () => {
+    const operation = githubReadOperations().find(({ tool }) => tool === NOTES);
+    if (operation === undefined) throw new Error("Missing release notes operation");
+    expect(operation.method).toBe("POST");
+    expect(operation.identity).toBe("POST /repos/{owner}/{repo}/releases/generate-notes");
+    const request = githubOperationRequest(operation, repository, {
+      tag: "v1.0.0",
+      target: "main",
+      previousTag: "v0.9.0",
+    });
+    if (request?.kind !== "rest") throw new Error("Missing GitHub REST invocation");
+    expect(request.path).toBe("/repositories/8/releases/generate-notes");
+    expect(JSON.parse(request.body ?? "null")).toEqual({
+      tag_name: "v1.0.0",
+      target_commitish: "main",
+      previous_tag_name: "v0.9.0",
+    });
+    for (const source of manifest.sources) {
+      const record = source.connectorWrites?.[operation.identity];
+      expect(record, source.id).toBeDefined();
+    }
+    for (const bad of [{}, { tag: "refs/heads/x" }, { tag: "v1", previousTag: "../x" }]) {
+      expect(githubOperationRequest(operation, repository, bad)).toBeUndefined();
+    }
+  });
 
   it("sends the required users array when removing only teams", () => {
     const wire = gitHubReviewWriteWire({

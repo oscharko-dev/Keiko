@@ -321,10 +321,11 @@ function operationWire(
   url.search = request.query.toString();
   return {
     url: url.toString(),
-    method: "GET",
+    method: request.body === undefined ? "GET" : "POST",
     accept: request.accept,
     sendCredential: true,
     maxResponseBytes: READ_MAX_BYTES,
+    ...(request.body === undefined ? {} : { body: request.body }),
   };
 }
 

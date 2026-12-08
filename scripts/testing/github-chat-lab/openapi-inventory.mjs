@@ -5,7 +5,7 @@ import { URL, pathToFileURL, fileURLToPath } from "node:url";
 import { format, resolveConfig } from "prettier";
 
 import { githubReadOperations } from "@oscharko-dev/keiko-connectors/github-provider";
-import { productionRestWrites } from "./openapi-write-samples.mjs";
+import { READ_POST_NAMES, productionRestWrites } from "./openapi-write-samples.mjs";
 import {
   accountingSection,
   buildLedger,
@@ -16,7 +16,7 @@ import {
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
 // Review and update this pin after regenerating from the verified upstream descriptions.
-const MANIFEST_SHA256 = "f9739866b87120cd4c9af1af0715bd0e5d55d55d6c7464b1824d7e881a945405";
+const MANIFEST_SHA256 = "eee1d24174e2cad1b3e64384b0aca8aadde37473d4b83dde61a1fbbba58d6d91";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
@@ -331,7 +331,8 @@ function registeredRoutes() {
     if (method === "GET") add(identity, tool);
   for (const [identity, tools] of SECONDARY_READS) for (const tool of tools) add(identity, tool);
   for (const identity of CONNECTION_READS) add(identity, "connection-verification");
-  for (const identity of REST_WRITES.keys()) add(identity, "governed-write");
+  for (const identity of REST_WRITES.keys())
+    add(identity, READ_POST_NAMES.get(identity) ?? "governed-write");
   for (const [identity, names] of routes) routes.set(identity, sortedKeys(new Set(names)));
   return routes;
 }

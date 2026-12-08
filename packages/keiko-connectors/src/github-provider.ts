@@ -43,6 +43,7 @@ export {
   GITHUB_REVIEW_AUDIT,
   type GitHubReviewAuditObservation,
 } from "./github-provider/reviewAuditTool.js";
+export { wereReleaseNotesGenerated } from "./github-provider/releaseNotesLedger.js";
 export { previewGitHubRelease, type GitHubReleasePin } from "./github-provider/release.js";
 export {
   GITHUB_REVIEW_SUMMARY,
