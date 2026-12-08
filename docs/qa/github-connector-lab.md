@@ -1374,6 +1374,16 @@ its card was open was refused and fetched nothing. Its body-free receipt SHA-256
 Every Release 3 operation, the job log included, now has a receipt on the head of pull request
 #4659; none is left as not walked.
 
+The connected pull request checkout walk (`walk-4615-prcheckout.mjs`) ran on `10dd33f3f`, whose
+product code equals `afcd8f230`. 14 of 14 checks passed. The card named the operation, its
+destination and the host. The checkout switched to `pull/<number>` at the pull request's head, kept
+the local `main` and imported no remote branches. A pull request that does not exist was refused as
+`pull-request-not-found` and left no branch. Only the connected preflight ran, and the Activity Log
+parsed and held neither a credential nor the head commit. Its first run failed only because the walk
+expected the outcome `succeeded`, while a Chat Git write reports success as `completed`; the walk
+now checks for `completed`, which also makes its check of the refused case meaningful. Body-free
+receipt SHA-256: `a3ed3ae6dcf9f95fd4345c8293d28ad3c89bfa306d14a4c7030d2071fd6ac87d`.
+
 Earlier walks on this story:
 
 A second `publish` run on `7d3fe7f9b` with `LAB_CAPTURE_DIR` set kept a picture of the card for the
