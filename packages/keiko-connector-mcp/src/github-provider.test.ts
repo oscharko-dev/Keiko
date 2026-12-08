@@ -685,7 +685,9 @@ it("keeps the default review profile within the catalog bound without a write ex
   try {
     connection.write({ id: 1, method: "tools/list", params: { _meta } });
     const listed = (await connection.next()) as {
-      readonly result?: { readonly tools?: readonly { readonly name: string }[] };
+      readonly result?: {
+        readonly tools?: readonly { readonly name: string; readonly outputSchema?: unknown }[];
+      };
     };
     const tools = listed.result?.tools ?? [];
     expect(tools.map(({ name }) => name)).toEqual(
@@ -697,6 +699,22 @@ it("keeps the default review profile within the catalog bound without a write ex
     );
     expect(tools.some(({ name }) => name === "connector_execute_write")).toBe(false);
     expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(DEFAULT_CATALOG_MAX_BYTES);
+    // The direct read lists the executors' compact envelope; its full contract stays described.
+    const direct = tools.find(({ name }) => name === "github_pull_request");
+    expect(direct?.outputSchema).toEqual({
+      type: "object",
+      properties: {},
+      required: [],
+      additionalProperties: true,
+    });
+    const describe = app.provider.tools().find(({ name }) => name === "connector_describe");
+    const described = await describe?.execute(
+      { operation: "keiko.github.pull.request" },
+      call(noConfirmation),
+    );
+    const contract = JSON.stringify(described?.data.outputSchema);
+    expect(contract).toContain('"rule"');
+    expect(Buffer.byteLength(contract)).toBeGreaterThan(DEFAULT_CATALOG_MAX_BYTES / 2);
     expect(f.fixtureRemote.deliveries).toEqual([]);
   } finally {
     await connection.close();

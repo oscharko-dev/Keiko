@@ -224,9 +224,15 @@ export function standaloneCatalog(
   requiresWriteKey = false,
 ): Provider {
   const operations = registered(provider, writesEnabled);
-  const tools = [...operations.values()]
+  // A direct operation lists the compact envelope the executors list; its full result contract
+  // stays with `connector_describe` and still validates every result before it is returned.
+  const tools: ConnectorStdioTool<StandaloneInvocation>[] = [...operations.values()]
     .filter(({ name }) => direct.includes(name))
-    .map((entry) => ({ ...entry, name: operationNameKey(entry.name) }));
+    .map((entry) => ({
+      ...entry,
+      name: operationNameKey(entry.name),
+      listedResultSchema: STRUCTURED,
+    }));
   tools.push(
     tool(
       "connector_discover",
