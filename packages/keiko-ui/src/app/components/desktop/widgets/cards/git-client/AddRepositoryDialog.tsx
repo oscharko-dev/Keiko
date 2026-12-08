@@ -169,7 +169,13 @@ function useFolderChooser(
   blocked: boolean,
   onProblem: (problem: string) => void,
   t: OptionalWidgetTranslate,
-): { readonly picking: boolean; readonly supported: boolean; readonly choose: FolderChooser } {
+): {
+  readonly picking: boolean;
+  readonly supported: boolean;
+  /** Busy, already picking, or no system chooser: the folder buttons are disabled. */
+  readonly unavailable: boolean;
+  readonly choose: FolderChooser;
+} {
   const [picking, setPicking] = useState(false);
   const supported = useNativeFileDialogCapability();
   const choose = useCallback<FolderChooser>(
@@ -199,7 +205,7 @@ function useFolderChooser(
     },
     [blocked, onProblem, picking, supported, t],
   );
-  return { picking, supported, choose };
+  return { picking, supported, unavailable: blocked || picking || !supported, choose };
 }
 
 interface FolderButtonProps {
@@ -376,6 +382,8 @@ interface AddTargetInput {
   /** The folder chosen for a clone, or null while none is chosen. */
   readonly cloneParent: string | null;
   readonly destinationFollowsUrl: boolean;
+  /** A request is in flight: nothing can be sent until it settles. */
+  readonly busy: boolean;
 }
 
 // The destination follows the address inside the chosen folder until it is edited by hand; a clone
@@ -383,6 +391,7 @@ interface AddTargetInput {
 function addTarget(input: AddTargetInput): {
   readonly shownDestination: string;
   readonly canSubmit: boolean;
+  readonly submitDisabled: boolean;
 } {
   const shownDestination =
     input.cloneParent !== null && input.destinationFollowsUrl
@@ -392,7 +401,14 @@ function addTarget(input: AddTargetInput): {
     input.mode === "clone"
       ? input.repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
       : input.localPath.trim() !== "";
-  return { shownDestination, canSubmit };
+  return { shownDestination, canSubmit, submitDisabled: input.busy || !canSubmit };
+}
+
+// Busy disables the focused submit button, and focus would fall out of the dialog, out of reach of
+// its Escape handler and Tab trap: it moves to the dialog until the answer comes.
+function keepFocusInDialog(dialog: HTMLDialogElement | null): void {
+  const focused = dialog?.ownerDocument.activeElement;
+  if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
 }
 
 type AddedRepository = Awaited<ReturnType<GitClientSeam["registerRepository"]>>;
@@ -402,8 +418,8 @@ interface AddedNotice {
   readonly doneButtonRef: RefObject<HTMLButtonElement | null>;
   /** Hands the repository over at once, or holds it back behind its notice. */
   readonly settleAdded: (res: AddedRepository) => void;
-  /** Hands a held repository over and closes; nothing without a notice. */
-  readonly dismissNotice: () => void;
+  /** Every way out (Done, the close button, Escape, the backdrop): a held repository first. */
+  readonly leave: () => void;
 }
 
 // A clone that finished with a notice stays open until the person has read it. The consumer hears
@@ -427,12 +443,11 @@ function useAddedNotice(
     onAdded(res.project);
     onClose();
   };
-  const dismissNotice = (): void => {
-    if (pendingAdded === null) return;
-    onAdded(pendingAdded);
+  const leave = (): void => {
+    if (pendingAdded !== null) onAdded(pendingAdded);
     onClose();
   };
-  return { addedNotice: pendingAdded !== null, doneButtonRef, settleAdded, dismissNotice };
+  return { addedNotice: pendingAdded !== null, doneButtonRef, settleAdded, leave };
 }
 
 // The progress line is an <output> (it owns role="status"); a <p> was a block, an <output> is not.
@@ -457,10 +472,7 @@ export function AddRepositoryDialog({
   const [cloneParent, setCloneParent] = useState<string | null>(null);
   const [destinationFollowsUrl, setDestinationFollowsUrl] = useState(true);
   const [busy, setBusy] = useState(false);
-  const { addedNotice, doneButtonRef, settleAdded, dismissNotice } = useAddedNotice(
-    onAdded,
-    onClose,
-  );
+  const { addedNotice, doneButtonRef, settleAdded, leave } = useAddedNotice(onAdded, onClose);
   const [error, setError] = useState<string | null>(() =>
     initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
   );
@@ -497,13 +509,14 @@ export function AddRepositoryDialog({
     return () => cancelAnimationFrame(raf);
   }, [mode]);
 
-  const { shownDestination, canSubmit } = addTarget({
+  const { shownDestination, canSubmit, submitDisabled } = addTarget({
     mode,
     repositoryUrl,
     destinationPath,
     localPath,
     cloneParent,
     destinationFollowsUrl,
+    busy,
   });
 
   // The clone streams git's progress, and closing the dialog (Cancel, Escape, the backdrop) aborts
@@ -524,17 +537,9 @@ export function AddRepositoryDialog({
     );
   };
 
-  // Busy disables the focused submit button, and focus would fall out of the dialog, out of reach of
-  // its Escape handler and Tab trap: it moves to the dialog until the answer comes.
-  const keepFocusInDialog = (): void => {
-    const dialog = dialogRef.current;
-    const focused = dialog?.ownerDocument.activeElement;
-    if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
-  };
-
   const submit = (): void => {
     if (busy || !canSubmit) return;
-    keepFocusInDialog();
+    keepFocusInDialog(dialogRef.current);
     setBusy(true);
     setError(null);
     setProgress(null);
@@ -621,17 +626,12 @@ export function AddRepositoryDialog({
     setError(null);
   };
 
-  // Every way out of the notice (Done, the close button, Escape, the backdrop) hands the repository
-  // over first and then closes.
-  const leave = addedNotice ? dismissNotice : onClose;
-
-  const chooserUnavailable = busy || chooser.picking || !chooser.supported;
+  const chooserUnavailable = chooser.unavailable;
 
   // A running clone is stopped only by the person's explicit Cancel or Close: a click on the
   // backdrop or Escape must not abort a long transfer and delete what it fetched.
   const cloning = busy && mode === "clone";
   const closeUnlessCloning = cloning ? undefined : leave;
-  const submitDisabled = busy || !canSubmit;
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
@@ -676,25 +676,20 @@ export function AddRepositoryDialog({
             </button>
           </div>
 
-          {addedNotice ? (
+          {addedNotice && (
             <>
               <output style={{ ...SUBTLE_TEXT_STYLE, display: "block" }}>
                 {t("gitClientWindow.addRepository.notice.filtersSkipped")}
               </output>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  ref={doneButtonRef}
-                  style={PRIMARY_BTN}
-                  onClick={dismissNotice}
-                >
+                <button type="button" ref={doneButtonRef} style={PRIMARY_BTN} onClick={leave}>
                   {t("gitClientWindow.addRepository.done")}
                 </button>
               </div>
             </>
-          ) : null}
+          )}
 
-          {addedNotice ? null : (
+          {!addedNotice && (
             <>
               <fieldset
                 style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
