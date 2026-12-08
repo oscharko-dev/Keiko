@@ -40963,6 +40963,9 @@
           "github.publish-release",
           "github.pull-request-template",
           "github.release",
+          "github.release-assets",
+          "github.release-by-tag",
+          "github.release-notes",
           "github.releases",
           "github.remove-reviewers",
           "github.reopen-thread",
@@ -41041,6 +41044,18 @@
           "mode": "correlation"
         },
         {
+          "op": "github.release-assets",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.release-by-tag",
+          "mode": "correlation"
+        },
+        {
+          "op": "github.release-notes",
+          "mode": "correlation"
+        },
+        {
           "op": "github.releases",
           "mode": "correlation"
         },
@@ -41106,6 +41121,9 @@
         "github.publish-release",
         "github.pull-request-template",
         "github.release",
+        "github.release-assets",
+        "github.release-by-tag",
+        "github.release-notes",
         "github.releases",
         "github.remove-reviewers",
         "github.reopen-thread",
@@ -41752,6 +41770,132 @@
           "missingObligations": []
         },
         {
+          "op": "github.release-assets",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.release-assets.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.release-by-tag",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.release-by-tag.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "github.release-notes",
+          "owner": "keiko-connector-runtime",
+          "category": "gateway",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "hiddenContentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "trimmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["github.release-notes.body-free"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "github.releases",
           "owner": "keiko-connector-runtime",
           "category": "gateway",
@@ -42012,6 +42156,24 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "approved",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "changesRequested",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "complete",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "follows",
               "type": "integer",
               "dataClass": "count",
@@ -42022,6 +42184,18 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "merged",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "noApproval",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "none",
@@ -42048,6 +42222,12 @@
               "required": false
             },
             {
+              "name": "reviewers",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "reviews",
               "type": "integer",
               "dataClass": "count",
@@ -42064,6 +42244,18 @@
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "unverified",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "windowed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -42869,6 +43061,12 @@
               "name": "reconciled",
               "type": "boolean",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "replaced",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             }
           ],

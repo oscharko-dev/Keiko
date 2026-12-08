@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ea06be03cbeb7d1897c7d11f89c74db08cc0fb7775f0d9ad5b12e00ea10037fd"
+    "catalogDigest": "538a866b0dbeea921fd5e4f03b3c75661a3252ffa113e694136e2e0cc5c3bda6"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 797,
-    "proofCount": 823,
-    "resolvedProofCount": 823,
+    "operationCount": 800,
+    "proofCount": 826,
+    "resolvedProofCount": 826,
     "failureClassCount": 430,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -176,6 +176,9 @@
         "github.publish-release",
         "github.pull-request-template",
         "github.release",
+        "github.release-assets",
+        "github.release-by-tag",
+        "github.release-notes",
         "github.releases",
         "github.remove-reviewers",
         "github.reopen-thread",
@@ -2956,6 +2959,15 @@
       "packages/keiko-server/src/gitDelivery/githubPushPreparation.test.ts"
     ],
     "github.release.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.release-assets.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.release-by-tag.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.release-notes.body-free": [
       "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "github.releases.body-free": [

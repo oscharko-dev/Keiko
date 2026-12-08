@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ea06be03cbeb7d1897c7d11f89c74db08cc0fb7775f0d9ad5b12e00ea10037fd",
+    "catalogDigest": "538a866b0dbeea921fd5e4f03b3c75661a3252ffa113e694136e2e0cc5c3bda6",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36739,7 +36739,7 @@
         "op": "github.branches",
         "proofIds": ["github.branches.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:102",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:292"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:316"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36881,7 +36881,7 @@
         "op": "github.check-failures",
         "proofIds": ["github.check-failures.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:107",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:299"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:323"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37023,7 +37023,7 @@
         "op": "github.comment-issue",
         "proofIds": ["github.comment-issue.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:117",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:308"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:335"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37165,7 +37165,7 @@
         "op": "github.commits",
         "proofIds": ["github.commits.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:122",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:293"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:317"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37413,7 +37413,7 @@
         "op": "github.create-branch",
         "proofIds": ["github.create-branch.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:127",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:314"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:341"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37555,7 +37555,7 @@
         "op": "github.create-issue",
         "proofIds": ["github.create-issue.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:132",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:306"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:333"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37697,7 +37697,7 @@
         "op": "github.create-pull-request",
         "proofIds": ["github.create-pull-request.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:137",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:309"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:336"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37839,7 +37839,7 @@
         "op": "github.create-release",
         "proofIds": ["github.create-release.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:142",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:319"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:346"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37981,7 +37981,7 @@
         "op": "github.delete-branch",
         "proofIds": ["github.delete-branch.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:147",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:315"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:342"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38185,7 +38185,7 @@
         "op": "github.issue",
         "proofIds": ["github.issue.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:152",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:291"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:315"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38327,7 +38327,7 @@
         "op": "github.mark-ready",
         "proofIds": ["github.mark-ready.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:157",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:311"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:338"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38469,7 +38469,7 @@
         "op": "github.merge-pull-request",
         "proofIds": ["github.merge-pull-request.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:162",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:318"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:345"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38933,7 +38933,7 @@
         "op": "github.publish-release",
         "proofIds": ["github.publish-release.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:167",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:320"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:347"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39075,7 +39075,7 @@
         "op": "github.pull-request-template",
         "proofIds": ["github.pull-request-template.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:112",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:300"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:324"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39268,7 +39268,433 @@
         "op": "github.release",
         "proofIds": ["github.release.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:172",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:302"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:326"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "category": "gateway",
+        "owner": "keiko-connector-runtime",
+        "emitter": "githubEverydayActivity.record",
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-everyday-operation"],
+        "releaseImpact": "minor",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused", "uncertain"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "access-forbidden",
+              "authorization-changed",
+              "connection-changed",
+              "connector-scope-missing",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "github-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "ip-allow-list-blocked",
+              "missing-permission",
+              "not-github-api",
+              "operation-not-supported",
+              "pull-request-changed",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-outside-scope",
+              "repository-unavailable",
+              "review-page-expired",
+              "search-window-limit",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-required",
+              "confirmation-declined",
+              "confirmation-declined-earlier",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "approval-expired",
+              "approval-stale",
+              "storage-unavailable",
+              "turn-blocked",
+              "turn-capacity",
+              "identity-conflict",
+              "reply-already-attempted",
+              "review-rejected",
+              "merge-rejected",
+              "merge-blocked",
+              "page-limit",
+              "removal-preview-sensitive",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
+              "outcome-unknown",
+              "transport",
+              "aborted",
+              "internal"
+            ]
+          },
+          "hiddenContentCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "trimmed": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          }
+        },
+        "diagnosticWhen": [
+          {
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "github-unavailable",
+              "invalid-or-expired-token",
+              "ip-allow-list-blocked",
+              "missing-permission",
+              "not-github-api",
+              "operation-not-supported",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
+          }
+        ],
+        "op": "github.release-assets",
+        "proofIds": ["github.release-assets.body-free"],
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:187",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:328"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "category": "gateway",
+        "owner": "keiko-connector-runtime",
+        "emitter": "githubEverydayActivity.record",
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-everyday-operation"],
+        "releaseImpact": "minor",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused", "uncertain"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "access-forbidden",
+              "authorization-changed",
+              "connection-changed",
+              "connector-scope-missing",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "github-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "ip-allow-list-blocked",
+              "missing-permission",
+              "not-github-api",
+              "operation-not-supported",
+              "pull-request-changed",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-outside-scope",
+              "repository-unavailable",
+              "review-page-expired",
+              "search-window-limit",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-required",
+              "confirmation-declined",
+              "confirmation-declined-earlier",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "approval-expired",
+              "approval-stale",
+              "storage-unavailable",
+              "turn-blocked",
+              "turn-capacity",
+              "identity-conflict",
+              "reply-already-attempted",
+              "review-rejected",
+              "merge-rejected",
+              "merge-blocked",
+              "page-limit",
+              "removal-preview-sensitive",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
+              "outcome-unknown",
+              "transport",
+              "aborted",
+              "internal"
+            ]
+          },
+          "hiddenContentCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "trimmed": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          }
+        },
+        "diagnosticWhen": [
+          {
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "github-unavailable",
+              "invalid-or-expired-token",
+              "ip-allow-list-blocked",
+              "missing-permission",
+              "not-github-api",
+              "operation-not-supported",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
+          }
+        ],
+        "op": "github.release-by-tag",
+        "proofIds": ["github.release-by-tag.body-free"],
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:182",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:327"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "category": "gateway",
+        "owner": "keiko-connector-runtime",
+        "emitter": "githubEverydayActivity.record",
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["github-everyday-operation"],
+        "releaseImpact": "minor",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused", "uncertain"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "access-forbidden",
+              "authorization-changed",
+              "connection-changed",
+              "connector-scope-missing",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "github-unavailable",
+              "invalid-arguments",
+              "invalid-or-expired-token",
+              "ip-allow-list-blocked",
+              "missing-permission",
+              "not-github-api",
+              "operation-not-supported",
+              "pull-request-changed",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-outside-scope",
+              "repository-unavailable",
+              "review-page-expired",
+              "search-window-limit",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-required",
+              "confirmation-declined",
+              "confirmation-declined-earlier",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "approval-expired",
+              "approval-stale",
+              "storage-unavailable",
+              "turn-blocked",
+              "turn-capacity",
+              "identity-conflict",
+              "reply-already-attempted",
+              "review-rejected",
+              "merge-rejected",
+              "merge-blocked",
+              "page-limit",
+              "removal-preview-sensitive",
+              "branch-default",
+              "branch-protected",
+              "branch-open-base",
+              "branch-changed",
+              "outcome-unknown",
+              "transport",
+              "aborted",
+              "internal"
+            ]
+          },
+          "hiddenContentCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "trimmed": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          }
+        },
+        "diagnosticWhen": [
+          {
+            "field": "reason",
+            "values": [
+              "access-forbidden",
+              "connection-changed",
+              "credential-reflected",
+              "github-diff-unavailable",
+              "github-response-unavailable",
+              "invalid-arguments",
+              "github-unavailable",
+              "invalid-or-expired-token",
+              "ip-allow-list-blocked",
+              "missing-permission",
+              "not-github-api",
+              "operation-not-supported",
+              "primary-rate-limit",
+              "redirect-refused",
+              "repository-unavailable",
+              "secondary-rate-limit",
+              "sso-authorization-required",
+              "target-refused",
+              "tls-untrusted",
+              "unknown-operation",
+              "unreachable",
+              "unsupported-enterprise-server",
+              "confirmation-unavailable",
+              "confirmation-conflict",
+              "storage-unavailable",
+              "identity-conflict",
+              "review-rejected",
+              "merge-rejected",
+              "outcome-unknown",
+              "internal",
+              "transport"
+            ]
+          }
+        ],
+        "op": "github.release-notes",
+        "proofIds": ["github.release-notes.body-free"],
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:192",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:329"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39410,7 +39836,7 @@
         "op": "github.releases",
         "proofIds": ["github.releases.body-free"],
         "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:177",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:301"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:325"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39551,8 +39977,8 @@
         ],
         "op": "github.remove-reviewers",
         "proofIds": ["github.remove-reviewers.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:182",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:313"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:197",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:340"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39693,8 +40119,8 @@
         ],
         "op": "github.reopen-thread",
         "proofIds": ["github.reopen-thread.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:187",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:317"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:202",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:344"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39835,8 +40261,8 @@
         ],
         "op": "github.request-reviewers",
         "proofIds": ["github.request-reviewers.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:197",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:312"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:212",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:339"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -39977,8 +40403,8 @@
         ],
         "op": "github.rerun-failed-jobs",
         "proofIds": ["github.rerun-failed-jobs.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:192",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:321"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:207",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:348"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40119,8 +40545,8 @@
         ],
         "op": "github.resolve-thread",
         "proofIds": ["github.resolve-thread.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:202",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:316"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:217",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:343"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40244,6 +40670,46 @@
             "type": "boolean",
             "dataClass": "closed-enum",
             "required": true
+          },
+          "windowed": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
+          "merged": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "approved": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "changesRequested": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "noApproval": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "unverified": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "reviewers": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "complete": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
           }
         },
         "diagnosticWhen": [
@@ -40286,8 +40752,8 @@
         ],
         "op": "github.review-audit",
         "proofIds": ["github.review-audit.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:207",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:430"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:222",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:457"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40413,8 +40879,8 @@
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:69",
         "emitterSites": [
-          "packages/keiko-server/src/github/reviewActivity.ts:342",
-          "packages/keiko-server/src/github/reviewActivity.ts:365"
+          "packages/keiko-server/src/github/reviewActivity.ts:347",
+          "packages/keiko-server/src/github/reviewActivity.ts:370"
         ]
       },
       {
@@ -40518,7 +40984,7 @@
         "proofIds": ["github.review.template.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:22",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:385"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:390"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40565,6 +41031,11 @@
             "dataClass": "count",
             "required": false
           },
+          "replaced": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "reason": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -40600,6 +41071,7 @@
               "own-pull-request",
               "closed-pull-request",
               "inline-anchor-invalid",
+              "inline-file-without-diff",
               "outcome-unknown",
               "review-rejected",
               "reply-target-unavailable",
@@ -40642,7 +41114,7 @@
         "proofIds": ["github.review.workflow.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/github/reviewActivity.ts:118",
-        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:229"]
+        "emitterSites": ["packages/keiko-server/src/github/reviewActivity.ts:232"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40788,8 +41260,8 @@
         ],
         "op": "github.search-code",
         "proofIds": ["github.search-code.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:245",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:296"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:269",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:320"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40935,8 +41407,8 @@
         ],
         "op": "github.search-issues",
         "proofIds": ["github.search-issues.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:250",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:294"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:274",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:318"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41082,8 +41554,8 @@
         ],
         "op": "github.search-pulls",
         "proofIds": ["github.search-pulls.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:255",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:295"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:279",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:319"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41189,7 +41661,7 @@
         "proofIds": ["github.transport.failed.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:80",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:539"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:540"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41223,7 +41695,7 @@
         "proofIds": ["github.transport.write.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-connector-runtime/src/githubHttpProbe.ts:62",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:552"]
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubHttpProbe.ts:553"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41364,8 +41836,8 @@
         ],
         "op": "github.update-issue",
         "proofIds": ["github.update-issue.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:260",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:307"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:284",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:334"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -41506,8 +41978,8 @@
         ],
         "op": "github.update-pull-request",
         "proofIds": ["github.update-pull-request.body-free"],
-        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:265",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:310"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:289",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubEverydayActivity.ts:337"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61084,6 +61556,9 @@
             "github.publish-release",
             "github.pull-request-template",
             "github.release",
+            "github.release-assets",
+            "github.release-by-tag",
+            "github.release-notes",
             "github.releases",
             "github.remove-reviewers",
             "github.reopen-thread",
@@ -61116,6 +61591,9 @@
           "github.publish-release",
           "github.pull-request-template",
           "github.release",
+          "github.release-assets",
+          "github.release-by-tag",
+          "github.release-notes",
           "github.releases",
           "github.remove-reviewers",
           "github.reopen-thread",
@@ -61146,6 +61624,9 @@
           "github.publish-release",
           "github.pull-request-template",
           "github.release",
+          "github.release-assets",
+          "github.release-by-tag",
+          "github.release-notes",
           "github.releases",
           "github.remove-reviewers",
           "github.reopen-thread",
@@ -61176,6 +61657,9 @@
           "github.publish-release",
           "github.pull-request-template",
           "github.release",
+          "github.release-assets",
+          "github.release-by-tag",
+          "github.release-notes",
           "github.releases",
           "github.remove-reviewers",
           "github.reopen-thread",
@@ -115093,6 +115577,9 @@
               "github.publish-release",
               "github.pull-request-template",
               "github.release",
+              "github.release-assets",
+              "github.release-by-tag",
+              "github.release-notes",
               "github.releases",
               "github.remove-reviewers",
               "github.reopen-thread",
@@ -115171,6 +115658,18 @@
               "mode": "correlation"
             },
             {
+              "op": "github.release-assets",
+              "mode": "correlation"
+            },
+            {
+              "op": "github.release-by-tag",
+              "mode": "correlation"
+            },
+            {
+              "op": "github.release-notes",
+              "mode": "correlation"
+            },
+            {
               "op": "github.releases",
               "mode": "correlation"
             },
@@ -115236,6 +115735,9 @@
             "github.publish-release",
             "github.pull-request-template",
             "github.release",
+            "github.release-assets",
+            "github.release-by-tag",
+            "github.release-notes",
             "github.releases",
             "github.remove-reviewers",
             "github.reopen-thread",
@@ -115882,6 +116384,132 @@
               "missingObligations": []
             },
             {
+              "op": "github.release-assets",
+              "owner": "keiko-connector-runtime",
+              "category": "gateway",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "hiddenContentCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "trimmed",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.release-assets.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "github.release-by-tag",
+              "owner": "keiko-connector-runtime",
+              "category": "gateway",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "hiddenContentCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "trimmed",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.release-by-tag.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "github.release-notes",
+              "owner": "keiko-connector-runtime",
+              "category": "gateway",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "hiddenContentCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "trimmed",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["github.release-notes.body-free"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
               "op": "github.releases",
               "owner": "keiko-connector-runtime",
               "category": "gateway",
@@ -116142,6 +116770,24 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "approved",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "changesRequested",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "complete",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "follows",
                   "type": "integer",
                   "dataClass": "count",
@@ -116152,6 +116798,18 @@
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
+                },
+                {
+                  "name": "merged",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "noApproval",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
                 },
                 {
                   "name": "none",
@@ -116178,6 +116836,12 @@
                   "required": false
                 },
                 {
+                  "name": "reviewers",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "reviews",
                   "type": "integer",
                   "dataClass": "count",
@@ -116194,6 +116858,18 @@
                   "type": "boolean",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "unverified",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "windowed",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
                 }
               ],
               "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -116999,6 +117675,12 @@
                   "name": "reconciled",
                   "type": "boolean",
                   "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "replaced",
+                  "type": "integer",
+                  "dataClass": "count",
                   "required": false
                 }
               ],
@@ -135865,6 +136547,24 @@
       "package": "keiko-connector-runtime"
     },
     {
+      "op": "github.release-assets",
+      "category": "gateway",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:189",
+      "package": "keiko-connector-runtime"
+    },
+    {
+      "op": "github.release-by-tag",
+      "category": "gateway",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:184",
+      "package": "keiko-connector-runtime"
+    },
+    {
+      "op": "github.release-notes",
+      "category": "gateway",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:194",
+      "package": "keiko-connector-runtime"
+    },
+    {
       "op": "github.releases",
       "category": "gateway",
       "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:179",
@@ -135873,55 +136573,55 @@
     {
       "op": "github.remove-reviewers",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:184",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:199",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.reopen-thread",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:189",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:204",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.request-reviewers",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:199",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:214",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.rerun-failed-jobs",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:194",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:209",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.resolve-thread",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:204",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:219",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.review-audit",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:235",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:259",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.search-code",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:247",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:271",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.search-issues",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:252",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:276",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.search-pulls",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:257",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:281",
       "package": "keiko-connector-runtime"
     },
     {
@@ -135939,13 +136639,13 @@
     {
       "op": "github.update-issue",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:262",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:286",
       "package": "keiko-connector-runtime"
     },
     {
       "op": "github.update-pull-request",
       "category": "gateway",
-      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:267",
+      "site": "packages/keiko-connector-runtime/src/githubEverydayActivity.ts:291",
       "package": "keiko-connector-runtime"
     },
     {
@@ -143637,6 +144337,9 @@
     "github.pull-request-template",
     "github.push.preflight",
     "github.release",
+    "github.release-assets",
+    "github.release-by-tag",
+    "github.release-notes",
     "github.releases",
     "github.remove-reviewers",
     "github.reopen-thread",
