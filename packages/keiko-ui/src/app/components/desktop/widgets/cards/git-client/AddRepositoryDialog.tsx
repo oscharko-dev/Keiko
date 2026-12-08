@@ -462,6 +462,12 @@ export function AddRepositoryDialog({
     if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
   };
 
+  // A clone that skipped the repository's filters keeps the dialog open on that notice.
+  const finishAdded = (withNotice: boolean): void => {
+    if (withNotice) setAddedNotice(true);
+    else onClose();
+  };
+
   const submit = (): void => {
     if (busy || !canSubmit) return;
     keepFocusInDialog();
@@ -487,8 +493,7 @@ export function AddRepositoryDialog({
         if (closedRef.current) return;
         setBusy(false);
         onAdded(res.project);
-        if (res.notice === "filters-skipped") setAddedNotice(true);
-        else onClose();
+        finishAdded(res.notice === "filters-skipped");
       },
       (err: unknown) => {
         const outcome = closedRef.current ? "discarded-failed" : "failed";
@@ -557,22 +562,17 @@ export function AddRepositoryDialog({
 
   // A running clone is stopped only by the person's explicit Cancel or Close: a click on the
   // backdrop or Escape must not abort a long transfer and delete what it fetched.
-  const cloning = busy && mode === "clone";
+  const closeUnlessCloning = busy && mode === "clone" ? undefined : onClose;
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (!cloning) onClose();
+      closeUnlessCloning?.();
     }
   };
 
   const dialog = (
-    <div
-      style={OVERLAY_STYLE}
-      onPointerDown={() => {
-        if (!cloning) onClose();
-      }}
-    >
+    <div style={OVERLAY_STYLE} onPointerDown={closeUnlessCloning}>
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the native dialog owns Escape and backdrop pointer containment */}
       <dialog
         open

@@ -153,7 +153,7 @@ function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview 
 }
 
 function submittedAt(value: unknown): number | undefined {
-  const at = typeof value === "string" ? Date.parse(value) : NaN;
+  const at = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return Number.isFinite(at) ? at : undefined;
 }
 
@@ -202,6 +202,9 @@ const LIST_PAGES_PER_AUDIT_PAGE = Math.ceil(
   GITHUB_REVIEW_AUDIT_PULLS_MAX / GITHUB_AUDIT_LIST_PAGE_SIZE,
 );
 
+/** Nothing listed yet, with the first list page still to read. */
+const NO_LISTED_ROWS: Rows = Object.freeze({ rows: [], more: true, unreadable: 0 });
+
 /**
  * The pull requests of one audit page, read as several small list pages: one list page of 30 rows
  * passes the transport's cap on a large repository. Pages are read one after another, and the
@@ -211,7 +214,7 @@ async function listAuditPage(
   read: GitHubReviewRead,
   repository: GitHubRepository,
   first: number,
-  done: Rows = { rows: [], more: true, unreadable: 0 },
+  done: Rows = NO_LISTED_ROWS,
   offset = 0,
 ): Promise<Rows | Refused> {
   if (offset === LIST_PAGES_PER_AUDIT_PAGE || !done.more) return done;

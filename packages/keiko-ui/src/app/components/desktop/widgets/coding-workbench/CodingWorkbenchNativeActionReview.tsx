@@ -181,15 +181,14 @@ function ThreadExcerpt({
   if (thread.excerpt === undefined) return null;
   return (
     <>
-      <pre
+      <section
         className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
-        role="region"
         aria-label={t("codingWorkbench.approval.native.githubThread.excerpt")}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded third-party text must be keyboard-scrollable
         tabIndex={0}
       >
         {thread.excerpt}
-      </pre>
+      </section>
       {thread.excerptTruncated === true ? (
         <p className={styles.approvalResearchDetail}>
           {t("codingWorkbench.approval.native.githubThread.excerptShortened")}

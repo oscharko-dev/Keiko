@@ -76,7 +76,7 @@ export function NewBranchDialog({
       ? (branches.find((branch) => branch.name === currentBranch)?.name ?? branches[0]?.name ?? "")
       : DETACHED_HEAD_START;
   const [branchName, setBranchName] = useState("");
-  const [selectedBase, setBaseBranchName] = useState(initialBase);
+  const [selectedBase, setSelectedBase] = useState(initialBase);
   // The dialog can outlive the state it opened on: a detached HEAD that attached again no longer
   // offers its own commit. A start that is no longer offered falls back to the current one.
   const offered = [
@@ -194,7 +194,7 @@ export function NewBranchDialog({
                 ],
               },
             ]}
-            onValueChange={setBaseBranchName}
+            onValueChange={setSelectedBase}
           />
         </div>
         <p style={SUBTLE_TEXT_STYLE}>

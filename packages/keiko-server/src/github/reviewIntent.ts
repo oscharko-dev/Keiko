@@ -92,8 +92,9 @@ const NOUN_PHRASE =
 
 // "Start the jobs ... again" and "Run ... again" in both languages; the verb alone would also
 // match starting something new, so the iterative marker is required.
-const RERUN_LEADING =
-  /^(?:(?:starte|starten|führe|fuehre) (?:bitte )?.*\b(?:neu|erneut|wieder|nochmal|noch einmal)(?: aus| starten)?|run .*\bagain)$/u;
+const RERUN_LEADING_DE =
+  /^(?:starte|starten|führe|fuehre) (?:bitte )?.*\b(?:neu|erneut|wieder|nochmal|noch einmal)(?: aus| starten)?$/u;
+const RERUN_LEADING_EN = /^run .*\bagain$/u;
 const RERUN_TRAILING =
   /\b(?:neu starten|erneut (?:ausführen|starten)|(?:nochmal|noch einmal) (?:ausführen|starten)|run again)$/u;
 
@@ -158,7 +159,7 @@ function changeClause(clause: string): boolean {
 /** German "mache Issue ... zu" and "starte ... neu", where the verb's particle ends the clause. */
 function separableChange(request: string): boolean {
   if (/^mach(?:e)? (?:das )?issue\b/u.test(request) && request.endsWith(" zu")) return true;
-  return RERUN_LEADING.test(request);
+  return RERUN_LEADING_DE.test(request) || RERUN_LEADING_EN.test(request);
 }
 
 function finalChangeRequested(request: string, addressed: boolean): boolean {

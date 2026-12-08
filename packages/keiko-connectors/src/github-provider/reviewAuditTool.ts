@@ -358,9 +358,8 @@ async function execute<Context extends ManagedMcpInvocationContext>(
         memo,
       )
     : await auditedPage(connection, templates);
-  return "refused" in done
-    ? refuse(done.refused, done.message === undefined ? {} : { message: done.message })
-    : done;
+  if (!("refused" in done)) return done;
+  return refuse(done.refused, done.message === undefined ? {} : { message: done.message });
 }
 
 /** An audit its caller cancelled is recorded as aborted, not as a defect of the audit. */

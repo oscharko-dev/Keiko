@@ -37,6 +37,9 @@ import {
   UNTRACKED_OVERWRITE_PHRASE,
 } from "./syncIntegration.js";
 
+/** How a pull joins a diverged branch: rebasing onto or merging the card's upstream branch. */
+type PullJoinStrategy = "rebase" | "merge";
+
 /** The remote and the one fetch address a fetch or pull card showed the person. */
 export interface SyncDestinationPin {
   readonly remoteAlias: string;
@@ -51,7 +54,7 @@ export interface SyncDestinationPin {
    * How a pull joins a diverged branch. Absent, a pull only fast-forwards; set, it rebases onto or
    * merges the card's upstream branch, and the caller undoes a run that stops on a conflict.
    */
-  readonly pullStrategy?: "rebase" | "merge" | undefined;
+  readonly pullStrategy?: PullJoinStrategy | undefined;
   /**
    * A fetch of this one explicit refspec (a pull request's head) instead of the remote's configured
    * ones, recorded in FETCH_HEAD alone. A remote bound to a connected GitHub Pod fetches it through
@@ -108,7 +111,7 @@ export interface PinnedSyncDestination {
    */
   readonly explicitRefspec: string | undefined;
   /** How the card said a pull joins a diverged branch; a fast-forward only when absent. */
-  readonly pullStrategy: "rebase" | "merge" | undefined;
+  readonly pullStrategy: PullJoinStrategy | undefined;
   /** The remote branch a pull of `branch` merges, read now and held to the card's upstream. */
   readonly pullMerge: (branch: string, options: GitProcessOptions) => Promise<PullMerge>;
 }
@@ -546,7 +549,7 @@ interface PinnedTarget {
   /** The remote-tracking ref the fetch updates for that branch, which the pull then joins. */
   readonly tracking?: string | undefined;
   /** How a pull joins the branch; a fast-forward when absent. */
-  readonly strategy?: "rebase" | "merge" | undefined;
+  readonly strategy?: PullJoinStrategy | undefined;
   /** The one refspec a fetch is limited to; the remote's configured ones when absent. */
   readonly refspec?: string | undefined;
 }

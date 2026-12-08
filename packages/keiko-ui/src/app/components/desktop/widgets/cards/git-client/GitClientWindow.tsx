@@ -1413,6 +1413,26 @@ function branchListOf(response: GitBranchListResponse | null): readonly GitBranc
   return response?.available === true ? response.branches : EMPTY_BRANCHES;
 }
 
+type WindowStatus = GitRepositoryStatusResponse | null | undefined;
+
+// Git cannot commit onto a new branch, switch or create one during an unfinished merge, rebase,
+// cherry-pick or revert: the window offers none of them until the operation is done.
+function unlessOperationIn<T>(status: WindowStatus, value: T): T | undefined {
+  return status?.operationInProgress === undefined ? value : undefined;
+}
+
+function detachedStartOf(status: WindowStatus): string | undefined {
+  return status?.detached === true ? unlessOperationIn(status, status.headCommit) : undefined;
+}
+
+function operationBlockedReason(
+  status: WindowStatus,
+  t: OptionalWidgetTranslate,
+): string | undefined {
+  const operation = status?.operationInProgress;
+  return operation === undefined ? undefined : t(`gitClientWindow.ui.operation.${operation}`);
+}
+
 export function GitClientWindow({
   projectId,
   lockedToActiveRoot = false,
@@ -2503,9 +2523,7 @@ export function GitClientWindow({
       layout={useCommitWorkspace ? "workspace" : "sidebar"}
       onPreview={previewCommitDraft}
       onCommit={commitChanges}
-      onCreateBranch={
-        activeStatus?.operationInProgress === undefined ? openNewBranchDialog : undefined
-      }
+      onCreateBranch={unlessOperationIn(activeStatus, openNewBranchDialog)}
       operationInProgress={activeStatus?.operationInProgress}
       onCreatePullRequest={() => openRightPane("pull-request")}
       onMerge={() => openRightPane("merge")}
@@ -2686,16 +2704,8 @@ export function GitClientWindow({
           currentBranch={
             activeStatus?.branch ?? activeBranches.find((branch) => branch.current)?.name ?? ""
           }
-          detachedCommit={
-            activeStatus?.detached === true && activeStatus.operationInProgress === undefined
-              ? activeStatus.headCommit
-              : undefined
-          }
-          blockedReason={
-            activeStatus?.operationInProgress === undefined
-              ? undefined
-              : optionalT(`gitClientWindow.ui.operation.${activeStatus.operationInProgress}`)
-          }
+          detachedCommit={detachedStartOf(activeStatus)}
+          blockedReason={operationBlockedReason(activeStatus, optionalT)}
           busy={branchActions.flow.busy}
           outcome={branchOutcome}
           error={branchActions.flow.error}
