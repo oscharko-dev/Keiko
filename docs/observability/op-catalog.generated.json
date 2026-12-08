@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "024d13dc8c7b924d290b14d86e1f8ffade0c6cf09628d96925122e63343210d0",
+    "catalogDigest": "e1e9bc5d5cc0a5a68388d4ca6e21a5712304180ed522e5f202c3ec386ecf5fe0",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36203,8 +36203,8 @@
         "failureClasses": ["git-delivery-precondition"],
         "proofIds": ["git.sync.destination-pin.stopped.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:72",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:100"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:77",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:105"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -140641,7 +140641,7 @@
     {
       "op": "git.sync.destination-pin.stopped",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:75",
+      "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:80",
       "package": "keiko-server"
     },
     {

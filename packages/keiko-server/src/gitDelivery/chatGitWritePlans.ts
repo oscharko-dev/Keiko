@@ -642,6 +642,7 @@ async function runSync(
   const destinationPin = {
     remoteAlias: sync.destination.remoteAlias,
     url,
+    upstream: reviewed.upstream?.ref,
     onChanged: (): void => {
       changed.destination = true;
     },

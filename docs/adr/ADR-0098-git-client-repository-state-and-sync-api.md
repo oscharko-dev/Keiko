@@ -232,7 +232,9 @@ while the card was open. Git then never resolves the remote again: the run reads
 effective address once in the network run's own config scope, compares it with the reviewed one
 and hands Git a private remote pinned to exactly that address (an include file carrying every
 other setting of the remote, from its refspecs, tag option and pruning to its proxy, upload-pack
-command and partial-clone filter, and, for a pull, the branch's upstream). The private remote's URL
+command and partial-clone filter). A pull names to Git the remote branch it merges, read once more
+right before Git runs and required to be the upstream the card showed, so a `branch.<name>.merge`
+written afterwards is never followed. The private remote's URL
 is a random placeholder that one rewrite rule maps to the address; Git rewrites a URL once, by the
 longest matching rule, so no rewrite rule of the user's, even one written during the run, can
 redirect it. A remote re-pointed during a pull's write gate or Git's credential discovery is

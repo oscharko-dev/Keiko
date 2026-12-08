@@ -5,8 +5,8 @@
 // the remote's effective address once, compares it with the reviewed one, and hands Git a private
 // remote pinned to exactly that address. Every other setting of the remote carries over to the
 // private one (its refspecs, tag option and pruning, and its transport: proxy, upload-pack command,
-// helper, partial-clone filter, server options), and a pull still merges its branch's configured
-// upstream branch.
+// helper, partial-clone filter, server options), and a pull merges exactly the upstream branch its
+// card showed, named to Git.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,6 +36,11 @@ export interface SyncDestinationPin {
   readonly remoteAlias: string;
   /** The address as the card read it, under the credential floor. */
   readonly url: string;
+  /**
+   * The upstream the card showed (`origin/main`): a pull merges exactly that remote branch, named
+   * to Git, and stops when the branch tracks another one by the time it runs.
+   */
+  readonly upstream?: string | undefined;
   /** Told when the remote no longer reaches that address: the run stops before the network. */
   readonly onChanged: () => void;
 }
@@ -142,33 +147,29 @@ const PLANNED_REMOTE_KEYS: ReadonlySet<string> = new Set([
 const REMOTE_KEY = /^[a-z][a-z0-9-]*$/u;
 const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/gu;
 const ESCAPED_MATCH = String.raw`\$&`;
+const VARIABLE_NAME_END = "[^.]+$";
 
-function remoteSetting(entry: string, prefix: string): RemoteSetting | undefined {
-  const separator = entry.indexOf("\n");
-  const name = separator < 0 ? entry : entry.slice(0, separator);
+function remoteSetting([name, value]: ConfigEntry, prefix: string): RemoteSetting | undefined {
   const key = name.startsWith(prefix) ? name.slice(prefix.length) : "";
-  const value = separator < 0 ? undefined : entry.slice(separator + 1);
   if (!REMOTE_KEY.test(key) || (value !== undefined && UNSAFE_VALUE.test(value))) return undefined;
   return [key, value];
 }
 
-/** Every `remote.<alias>.*` setting the network run's Git reads, or none when one cannot be carried. */
-async function remoteSettings(
+/** One `name` and `value` of `git config --null --get-regexp`; a key written without a value has none. */
+type ConfigEntry = readonly [name: string, value: string | undefined];
+
+function escapedPattern(text: string): string {
+  return text.replaceAll(REGEXP_SPECIAL, ESCAPED_MATCH);
+}
+
+/** Every configuration entry whose name matches `pattern`, or none when the answer is not whole. */
+async function configEntries(
   scope: SyncDestinationPinScope,
-  remoteAlias: string,
+  pattern: string,
   options: GitProcessOptions,
-): Promise<readonly RemoteSetting[] | undefined> {
-  const prefix = `remote.${remoteAlias}.`;
+): Promise<readonly ConfigEntry[] | undefined> {
   const result = await scope.resolve(
-    [
-      ...GIT_BASE_ARGS,
-      "-C",
-      options.cwd,
-      "config",
-      "--null",
-      "--get-regexp",
-      `^${prefix.replaceAll(REGEXP_SPECIAL, ESCAPED_MATCH)}`,
-    ],
+    [...GIT_BASE_ARGS, "-C", options.cwd, "config", "--null", "--get-regexp", pattern],
     {
       cwd: options.cwd,
       expectedExitCodes: [0, 1],
@@ -180,10 +181,32 @@ async function remoteSettings(
   if (result.truncated || result.timedOut === true || result.aborted === true) return undefined;
   if (result.exitCode === 1 && result.stdout === "") return [];
   if (result.exitCode !== 0 || !result.stdout.endsWith("\0")) return undefined;
-  const settings = result.stdout
+  return result.stdout
     .slice(0, -1)
     .split("\0")
-    .map((entry) => remoteSetting(entry, prefix));
+    .map((entry): ConfigEntry => {
+      const separator = entry.indexOf("\n");
+      return separator < 0
+        ? [entry, undefined]
+        : [entry.slice(0, separator), entry.slice(separator + 1)];
+    });
+}
+
+/**
+ * Every `remote.<alias>.<key>` setting the network run's Git reads, or none when one cannot be
+ * carried. A variable name never holds a dot, so the pattern ends the name there: the settings of
+ * a remote whose name continues the alias with a dot (`origin.backup` beside `origin`) are not read.
+ */
+async function remoteSettings(
+  scope: SyncDestinationPinScope,
+  remoteAlias: string,
+  options: GitProcessOptions,
+): Promise<readonly RemoteSetting[] | undefined> {
+  const prefix = `remote.${remoteAlias}.`;
+  const pattern = `^${escapedPattern(prefix)}${VARIABLE_NAME_END}`;
+  const entries = await configEntries(scope, pattern, options);
+  if (entries === undefined) return undefined;
+  const settings = entries.map((entry) => remoteSetting(entry, prefix));
   if (settings.includes(undefined)) return undefined;
   return settings.filter(
     (setting): setting is RemoteSetting =>
@@ -214,6 +237,93 @@ async function effectiveAddress(
 
 // A configuration value or section name may not carry a line break or a NUL byte.
 const UNSAFE_VALUE = /[\0\r\n]/u;
+
+// A full ref name Git can be given as the one source of a pull: never a refspec with a destination
+// (`:`), a forced (`+`) or negative (`^`) one, or a pattern.
+const MERGE_REF = /^refs\/[^\s:*?[\\^~]+$/u;
+const BRANCH_REFS = "refs/heads/";
+const PULL_UPSTREAM_FORMAT =
+  "--format=%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)";
+
+/** The remote branch a pull merges: the card's, the branch tracking another one now, or unread. */
+type PullMerge = { readonly ref: string } | "changed" | undefined;
+
+/**
+ * Reads, right before Git runs, which remote branch the pull's branch tracks. Git is then given
+ * that ref by name, so a `branch.<name>.merge` written after this read is never followed.
+ */
+async function pullMerge(
+  pin: SyncDestinationPin,
+  scope: SyncDestinationPinScope,
+  branch: string,
+  options: GitProcessOptions,
+): Promise<PullMerge> {
+  const result = await scope.resolve(
+    [
+      ...GIT_BASE_ARGS,
+      "-C",
+      options.cwd,
+      "for-each-ref",
+      PULL_UPSTREAM_FORMAT,
+      `refs/heads/${branch}`,
+    ],
+    {
+      cwd: options.cwd,
+      maxBytes: 16_384,
+      timeoutMs: Math.min(options.timeoutMs, 5_000),
+      abortSignal: options.abortSignal,
+    },
+  );
+  if (result.exitCode !== 0 || result.truncated) return undefined;
+  // A branch with no commit yet, as in a clone of an empty repository, is no ref Git can list.
+  if (result.stdout === "") return unbornPullMerge(pin, scope, branch, options);
+  const [upstream, remote, ref, ...rest] = result.stdout.replace(/\r?\n$/u, "").split("\0");
+  if (ref === undefined || rest.length > 0) return undefined;
+  if (upstream !== pin.upstream || remote !== pin.remoteAlias) return "changed";
+  return mergeRef(ref);
+}
+
+function mergeRef(ref: string | undefined): PullMerge {
+  return ref !== undefined && MERGE_REF.test(ref) && !UNSAFE_VALUE.test(ref) ? { ref } : undefined;
+}
+
+/**
+ * The upstream of a branch with no commit yet, read from its settings in one Git run. Only the
+ * default refspec says which remote branch the card's upstream names, so any other stops the run.
+ */
+async function unbornPullMerge(
+  pin: SyncDestinationPin,
+  scope: SyncDestinationPinScope,
+  branch: string,
+  options: GitProcessOptions,
+): Promise<PullMerge> {
+  const section = `branch.${branch}.`;
+  const fetch = `remote.${pin.remoteAlias}.fetch`;
+  const pattern = `^(${escapedPattern(section)}(remote|merge)|${escapedPattern(fetch)})$`;
+  const entries = await configEntries(scope, pattern, options);
+  if (entries === undefined) return undefined;
+  const values = (name: string): readonly (string | undefined)[] =>
+    entries.filter(([key]) => key === name).map(([, value]) => value);
+  const refspecs = values(fetch);
+  if (refspecs.length !== 1 || refspecs[0] !== `+refs/heads/*:refs/remotes/${pin.remoteAlias}/*`) {
+    return undefined;
+  }
+  const [merge, ...more] = values(`${section}merge`);
+  const remote = values(`${section}remote`).at(-1);
+  const upstream = defaultUpstream(pin.remoteAlias, merge);
+  if (more.length > 0 || remote !== pin.remoteAlias || upstream !== pin.upstream) return "changed";
+  return mergeRef(merge);
+}
+
+/**
+ * The upstream the default refspec gives a remote branch: `refs/heads/main` of `origin` is
+ * `origin/main`.
+ */
+function defaultUpstream(remoteAlias: string, merge: string | undefined): string | null {
+  return merge?.startsWith(BRANCH_REFS) === true
+    ? `${remoteAlias}/${merge.slice(BRANCH_REFS.length)}`
+    : null;
+}
 
 const ESCAPED_BACKSLASH = String.raw`\\`;
 const ESCAPED_QUOTE = String.raw`\"`;
@@ -246,7 +356,7 @@ function pinConfiguration(
   plan: FetchRefspecs,
   settings: readonly RemoteSetting[],
 ): string | undefined {
-  const values = [...plan.refspecs, ...plan.pruning.map(([, value]) => value), plan.branch ?? ""];
+  const values = [...plan.refspecs, ...plan.pruning.map(([, value]) => value)];
   if (values.some((value) => UNSAFE_VALUE.test(value))) return undefined;
   const lines = [
     `[remote "${remote.name}"]`,
@@ -258,9 +368,6 @@ function pinConfiguration(
     ),
     `[url ${quoted(address)}]`,
     `\tinsteadOf = ${quoted(remote.placeholder)}`,
-    ...(plan.branch === undefined
-      ? []
-      : [`[branch ${quoted(plan.branch)}]`, `\tremote = ${remote.name}`]),
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -301,9 +408,9 @@ function pinnedArgs(
   cwd: string,
   configuration: string,
   privateRemote: string,
-  plan: FetchRefspecs,
+  target: PinnedTarget,
 ): readonly string[] {
-  const command = plan.branch === undefined ? ["fetch"] : ["pull", "--ff-only", "--no-edit"];
+  const command = target.merge === undefined ? ["fetch"] : ["pull", "--ff-only", "--no-edit"];
   return [
     ...GIT_BASE_ARGS,
     "-C",
@@ -311,17 +418,23 @@ function pinnedArgs(
     "-c",
     `include.path=${configuration}`,
     ...command,
-    ...plan.tags,
+    ...target.plan.tags,
     "--",
     privateRemote,
+    ...(target.merge === undefined ? [] : [target.merge]),
   ];
 }
 
-/** What the pinned run is handed: the remote's plan and settings, and the reviewed address. */
+/**
+ * What the pinned run is handed: the remote's plan and settings, the reviewed address and the
+ * remote branch a pull merges.
+ */
 interface PinnedTarget {
   readonly plan: FetchRefspecs;
   readonly settings: readonly RemoteSetting[];
   readonly address: string;
+  /** The remote branch a pull merges, as the card showed it; none for a fetch. */
+  readonly merge: string | undefined;
 }
 
 async function runPinned(
@@ -340,7 +453,7 @@ async function runPinned(
     const path = await writePinConfiguration(scope, directory, configuration);
     // `writePinConfiguration` has recorded why it could not write the file.
     if (path === undefined) return NOT_STARTED;
-    return await runner(pinnedArgs(options.cwd, path, remote.name, target.plan), options);
+    return await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
   } finally {
     await removePinScratch(directory, scope);
   }
@@ -349,6 +462,29 @@ async function runPinned(
 /** The reviewed address as the card showed it: the same address, or it under the floor. */
 function reviewedAddress(address: string, reviewed: string): boolean {
   return address === reviewed || redact(address) === reviewed;
+}
+
+/**
+ * What the network run's Git would do now, read once: the target the pinned run is handed, the
+ * destination or a pull's upstream changed since the card, or a plan that cannot be read.
+ */
+async function readPinnedTarget(
+  pin: SyncDestinationPin,
+  scope: SyncDestinationPinScope,
+  args: readonly string[],
+  options: GitProcessOptions,
+): Promise<PinnedTarget | "changed" | undefined> {
+  const plan = await readGitHubFetchRefspecs(scope.resolve, pin.remoteAlias, args, options);
+  if (plan === undefined) return undefined;
+  const address = await effectiveAddress(scope, pin.remoteAlias, options);
+  if (address === undefined) return undefined;
+  if (!reviewedAddress(address, pin.url)) return "changed";
+  const settings = await remoteSettings(scope, pin.remoteAlias, options);
+  if (settings === undefined) return undefined;
+  if (plan.branch === undefined) return { plan, settings, address, merge: undefined };
+  const merge = await pullMerge(pin, scope, plan.branch, options);
+  if (merge === undefined || merge === "changed") return merge;
+  return { plan, settings, address, merge: merge.ref };
 }
 
 /** A fetch or pull bound to the remote and the address the person approved on its card. */
@@ -366,14 +502,10 @@ export function pinSyncDestination(
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {
-        const plan = await readGitHubFetchRefspecs(scope.resolve, pin.remoteAlias, args, options);
-        if (plan === undefined) return stopped(scope, "plan-unavailable");
-        const address = await effectiveAddress(scope, pin.remoteAlias, options);
-        if (address === undefined) return stopped(scope, "plan-unavailable");
-        if (!reviewedAddress(address, pin.url)) return stop();
-        const settings = await remoteSettings(scope, pin.remoteAlias, options);
-        if (settings === undefined) return stopped(scope, "plan-unavailable");
-        return runPinned(runner, scope, { plan, settings, address }, options);
+        const target = await readPinnedTarget(pin, scope, args, options);
+        if (target === "changed") return stop();
+        if (target === undefined) return stopped(scope, "plan-unavailable");
+        return runPinned(runner, scope, target, options);
       },
   };
 }

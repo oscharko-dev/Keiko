@@ -765,16 +765,21 @@ ended also carries the error's `failureKind`, `frames` and `causeChain`, never i
 cleanup failure after import retains the native operation's result. The record contains no ref
 names, filesystem paths, remote identifiers or credential data.
 
-`git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped before Git
-contacted the network. The run reads the remote's effective address once, compares it with the
-address its card showed and hands Git a private remote pinned to that address, carrying every
-other setting of the remote (refspecs, tag option, pruning, proxy, upload-pack command,
-partial-clone filter and the rest) and, for a pull, the branch's upstream. Its URL is a random
+`git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped. Every stage
+but `cleanup` ends the run before Git contacts the network; `cleanup` runs after Git. The run reads
+the remote's effective address once, compares it with the address its card showed and hands Git a
+private remote pinned to that address, carrying every other setting of the remote (refspecs, tag
+option, pruning, proxy, upload-pack command, partial-clone filter and the rest; never a setting of
+another remote whose name continues it with a dot). A pull names to Git the remote branch it merges:
+the one its branch tracks when the run reads it once more, which must be the upstream the card
+showed (a branch with no commit yet is read from its settings, under the default refspec only), so
+a branch setting written afterwards is never followed. The private remote's URL is a random
 placeholder only the run's own rewrite rule maps to that address, so a remote or rewrite rule
 pointed elsewhere after the last check is never read. The stage is `destination-changed` (the
-remote no longer reaches the reviewed address, recorded beside `chat.git.write` with
-`changed-since-review`), `plan-unavailable` (its refspecs, settings or address could not be read,
-or a value spans a line), `scratch-unavailable` (the private configuration could not be written) or `cleanup`
+remote no longer reaches the reviewed address, or a pull's branch tracks another upstream than the
+card showed, recorded beside `chat.git.write` with `changed-since-review`), `plan-unavailable` (its
+refspecs, settings, address or a pull's upstream could not be read, a value spans a line, or the
+upstream is no plain ref), `scratch-unavailable` (the private configuration could not be written) or `cleanup`
 (it could not be removed afterwards, the run's own result kept). A stage a throw ended also carries
 the error's `failureKind`, `frames` and `causeChain`. The record contains no address, ref name,
 filesystem path or credential data.
