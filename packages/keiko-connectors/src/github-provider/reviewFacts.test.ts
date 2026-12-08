@@ -219,6 +219,71 @@ function reviewInvocation(): ManagedMcpInvocationContext {
   };
 }
 
+function stagingWithPatch(): {
+  readonly staged: { comments: readonly unknown[] }[];
+  readonly stage: ManagedMcpTool<ManagedMcpInvocationContext>;
+} {
+  const staged: { comments: readonly unknown[] }[] = [];
+  const facts = upstream();
+  const tools = createGitHubReadProvider({
+    binding: () => binding,
+    request: (_binding, operation) =>
+      operation.kind === "rest" && operation.path.endsWith("/files")
+        ? reply([{ filename: "README.md", patch: "@@ -1,2 +1,2 @@\n existing\n-removed\n+added" }])
+        : facts(operation),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+    reviewSnapshotOwner: (context: ManagedMcpInvocationContext) => context,
+    reviewTemplates: () => ({}),
+    reviewSession: () => ({
+      stage: (draft): ReturnType<GitHubReviewToolSession["stage"]> => {
+        staged.push(draft);
+        return { ...draft, id: "synthetic-draft" };
+      },
+      submit: vi.fn(),
+      reply: vi.fn(),
+    }),
+  }).tools();
+  const stage = tools.find(({ name }) => name === "github.stage-review");
+  if (stage === undefined) throw new TypeError("GitHub tool unavailable");
+  return { staged, stage };
+}
+
+it.each([
+  ["RIGHT", undefined, "RIGHT"],
+  ["LEFT", undefined, "LEFT"],
+  ["RIGHT", "LEFT", "LEFT"],
+] as const)(
+  "never turns a range on the %s side with start side %s into a single-line comment",
+  async (side, startSide, expected) => {
+    const { staged, stage } = stagingWithPatch();
+    const comment = {
+      path: "README.md",
+      line: 2,
+      side,
+      body: "Please clarify.",
+      startLine: 1,
+      ...(startSide === undefined ? {} : { startSide }),
+    };
+    await expect(
+      stage.execute(
+        { number: 2, summary: "Change summary", comments: [comment] },
+        reviewInvocation(),
+      ),
+    ).resolves.toMatchObject({ data: { outcome: "staged" } });
+    expect(staged[0]?.comments).toEqual([
+      {
+        path: "README.md",
+        line: 2,
+        side,
+        body: "Please clarify.",
+        startLine: 1,
+        startSide: expected,
+      },
+    ]);
+  },
+);
+
 it("stages only a named template offered for that turn", async () => {
   const { request, reads } = templateRequests();
   const { stage, list } = reviewToolFixture(request);

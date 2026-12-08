@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -291,6 +291,7 @@ function connectedPull(
   fixture: ImportFixture,
   merge: PullMerge,
   activityLog: ReturnType<typeof captureActivityLog>,
+  pullStrategy?: "rebase" | "merge",
 ): {
   readonly run: () => Promise<GitProcessResult>;
   readonly pullMerge: ReturnType<typeof vi.fn>;
@@ -314,7 +315,7 @@ function connectedPull(
     },
     fetchIsCurrent: () => true,
     importIsCurrent: () => Promise.resolve(true),
-    reviewed: { pullMerge, stop },
+    reviewed: { pullMerge, stop, pullStrategy },
     activityLog: activityLog.sink,
     correlationId: "github-native-fetch-merge",
   });
@@ -334,7 +335,11 @@ it("imports a connected pull of the card's upstream by name, whatever the branch
   const fixture = await importFixture();
   const activityLog = captureActivityLog();
   try {
-    const pull = connectedPull(fixture, { ref: "refs/heads/main" }, activityLog);
+    const pull = connectedPull(
+      fixture,
+      { ref: "refs/heads/main", tracking: "refs/remotes/origin/main" },
+      activityLog,
+    );
     await expect(pull.run()).resolves.toMatchObject({ exitCode: 0 });
     expect(pull.pullMerge).toHaveBeenCalledWith(
       "main",
@@ -354,6 +359,120 @@ it("imports a connected pull of the card's upstream by name, whatever the branch
     expect(activityLog.events.filter((line) => line.op === "github.fetch.stage-failed")).toEqual(
       [],
     );
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+/** The checkout moved on from the base by a commit of its own, so the connected `main` diverges. */
+function divergedFixture(fixture: ImportFixture): void {
+  writeFileSync(join(fixture.root, "local.txt"), "local\n");
+  gitIn(fixture.root, "add", "local.txt");
+  commitIn(fixture.root, "Local");
+}
+
+it("carries the card's merge strategy through a connected pull, and records no scratch address", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    divergedFixture(fixture);
+    const pull = connectedPull(
+      fixture,
+      { ref: "refs/heads/main", tracking: "refs/remotes/origin/main" },
+      activityLog,
+      "merge",
+    );
+    await expect(pull.run()).resolves.toMatchObject({ exitCode: 0 });
+    expect(gitIn(fixture.root, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(
+      3,
+    );
+    expect(gitIn(fixture.root, "rev-parse", "HEAD^2")).toBe(fixture.mainHead);
+    // The merge commit names no address of the import's private scratch repository.
+    const message = gitIn(fixture.root, "log", "-1", "--format=%B");
+    expect(message).toBe("Merge remote-tracking branch 'origin/main'");
+    expect(message).not.toMatch(/file:|keiko-github-fetch/u);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("carries the card's rebase strategy through a connected pull", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    divergedFixture(fixture);
+    const pull = connectedPull(
+      fixture,
+      { ref: "refs/heads/main", tracking: "refs/remotes/origin/main" },
+      activityLog,
+      "rebase",
+    );
+    await expect(pull.run()).resolves.toMatchObject({ exitCode: 0 });
+    expect(gitIn(fixture.root, "log", "--format=%s", "HEAD")).toBe("Local\nMain\nBase");
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("leaves a conflicting merge in progress for the caller's undo, as a pull's own run does", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const work = join(fixture.state, "work");
+    writeFileSync(join(work, "same.txt"), "remote\n");
+    gitIn(work, "checkout", "--quiet", "main");
+    gitIn(work, "reset", "--quiet", "--hard", fixture.mainHead);
+    gitIn(work, "add", "same.txt");
+    commitIn(work, "Remote edit");
+    gitIn(work, "push", "--quiet", fixture.bare, "main");
+    writeFileSync(join(fixture.root, "same.txt"), "local\n");
+    gitIn(fixture.root, "add", "same.txt");
+    commitIn(fixture.root, "Local edit");
+    const pull = connectedPull(
+      fixture,
+      { ref: "refs/heads/main", tracking: "refs/remotes/origin/main" },
+      activityLog,
+      "merge",
+    );
+    const result = await pull.run();
+    expect(result.exitCode).not.toBe(0);
+    expect(existsSync(join(fixture.root, ".git", "MERGE_HEAD"))).toBe(true);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("stops a connected pull that would overwrite a file Git ignores, and says so in the log", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const work = join(fixture.state, "work");
+    gitIn(work, "reset", "--quiet", "--hard", fixture.mainHead);
+    writeFileSync(join(work, ".env"), "remote\n");
+    gitIn(work, "add", ".env");
+    commitIn(work, "Tracked env");
+    gitIn(work, "push", "--quiet", fixture.bare, "main");
+    writeFileSync(join(fixture.root, ".git", "info", "exclude"), ".env\n");
+    writeFileSync(join(fixture.root, ".env"), "mine\n");
+    for (const strategy of [undefined, "merge", "rebase"] as const) {
+      const pull = connectedPull(
+        fixture,
+        { ref: "refs/heads/main", tracking: "refs/remotes/origin/main" },
+        activityLog,
+        strategy,
+      );
+      const result = await pull.run();
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).toContain("untracked working tree files would be overwritten");
+      expect(readFileSync(join(fixture.root, ".env"), "utf8")).toBe("mine\n");
+    }
+    expect(
+      activityLog.events.filter(
+        (line) =>
+          line.op === "github.fetch.stage-failed" &&
+          (line.extra as { stage?: string } | undefined)?.stage === "ignored-file-overwrite",
+      ),
+    ).toHaveLength(3);
   } finally {
     await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
   }

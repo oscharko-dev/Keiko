@@ -38,7 +38,11 @@ import {
   GITHUB_REVIEW_SUMMARY_FIELDS,
   GITHUB_REVIEW_PAGE_REFUSAL,
 } from "./reviewSummaryTool.js";
-import { GITHUB_REVIEW_AUDIT, GITHUB_REVIEW_AUDIT_DECLARATION } from "./reviewAuditTool.js";
+import {
+  GITHUB_AUDIT_WINDOW_FILTERS,
+  GITHUB_REVIEW_AUDIT,
+  GITHUB_REVIEW_AUDIT_DECLARATION,
+} from "./reviewAuditTool.js";
 import { GITHUB_REVIEW_RISKS_INPUT } from "./reviewBody.js";
 import { GITHUB_WRITE } from "./writeDispatcher.js";
 import { GITHUB_REVIEW_WORKFLOW } from "./reviewTools.js";
@@ -166,6 +170,8 @@ const READ = declaration(
       repository: GITHUB_READ_REPOSITORY,
       ...GITHUB_READ_INPUT_FIELDS,
       page: GITHUB_READ_ANY_PAGE,
+      // The windowed review audit's filters; `cursor` above already carries its continuation.
+      ...GITHUB_AUDIT_WINDOW_FILTERS,
       template: GITHUB_TEMPLATE_NAME_INPUT,
       language: GITHUB_REVIEW_LANGUAGE_INPUT,
       risks: GITHUB_REVIEW_RISKS_INPUT,

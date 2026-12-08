@@ -1,3 +1,7 @@
+import {
+  GITHUB_RERUN_WORKFLOW_MAX,
+  type GitHubRerunConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GitHubReadRefusal } from "./refusals.js";
 import { repositoryRead } from "./requests.js";
@@ -8,6 +12,15 @@ export interface GitHubRerunPin {
   readonly head: string;
   /** The run's attempt before the request: the re-run is proven by the attempt after it. */
   readonly attempt: number;
+}
+
+/** A run that is still queued or running has no failed jobs to run again yet. */
+export type GitHubRerunRefusal = GitHubReadRefusal | "run-in-progress";
+
+/** The pin and what the card shows about the run, read from the same row. */
+export interface GitHubRerunPreview {
+  readonly pin: GitHubRerunPin;
+  readonly rerun: GitHubRerunConfirmation;
 }
 
 /** A run whose failed jobs can be run again: finished, and not green. */
@@ -39,13 +52,14 @@ function pullHead(row: Readonly<Record<string, unknown>>, number: number): strin
 /**
  * Reads the pull request and the run and pins the re-run to them. The run must belong to this
  * repository, have finished unsuccessfully and be at the pull request's current head, so a person
- * never re-runs jobs of a commit the pull request has left.
+ * never re-runs jobs of a commit the pull request has left. The preview carries what the card
+ * shows: the workflow, the event that started it, its attempt and the head.
  */
-export async function readGitHubRerunPin(
+export async function previewGitHubRerun(
   read: GitHubReviewRead,
   repositoryId: number,
   args: CatalogJsonObject,
-): Promise<GitHubRerunPin | { readonly reason: GitHubReadRefusal }> {
+): Promise<GitHubRerunPreview | { readonly reason: GitHubRerunRefusal }> {
   const { number, runId } = args;
   if (!positive(number) || !positive(runId)) return { reason: "invalid-arguments" };
   const pulled = await readRow(read, repositoryId, `pulls/${String(number)}`);
@@ -57,34 +71,89 @@ export async function readGitHubRerunPin(
   return pinRun(found.row, { repositoryId, runId, head });
 }
 
+export async function readGitHubRerunPin(
+  read: GitHubReviewRead,
+  repositoryId: number,
+  args: CatalogJsonObject,
+): Promise<GitHubRerunPin | { readonly reason: GitHubRerunRefusal }> {
+  const preview = await previewGitHubRerun(read, repositoryId, args);
+  return "reason" in preview ? preview : preview.pin;
+}
+
+function isEventName(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z_]{1,64}$/u.test(value);
+}
+
+function workflowName(run: Readonly<Record<string, unknown>>): string | undefined {
+  const raw = typeof run.name === "string" ? run.name : run.path;
+  if (typeof raw !== "string") return undefined;
+  // Untrusted text shown on a card: one line, bounded, no control characters.
+  const name = raw
+    .replaceAll(/[\p{Cc}\s]+/gu, " ")
+    .trim()
+    .slice(0, GITHUB_RERUN_WORKFLOW_MAX);
+  return name === "" ? undefined : name;
+}
+
 function pinRun(
   run: Readonly<Record<string, unknown>>,
   target: { readonly repositoryId: number; readonly runId: number; readonly head: string },
-): GitHubRerunPin | { readonly reason: GitHubReadRefusal } {
+): GitHubRerunPreview | { readonly reason: GitHubRerunRefusal } {
   const { repositoryId, runId, head } = target;
-  const { run_attempt: attempt } = run;
+  const { run_attempt: attempt, event } = run;
+  const workflow = workflowName(run);
   if (
     run.id !== runId ||
     !positive(attempt) ||
+    workflow === undefined ||
+    !isEventName(event) ||
     gitHubJsonObject(run.repository)?.id !== repositoryId
   )
     return { reason: "github-response-unavailable" };
   if (run.head_sha !== head) return { reason: "pull-request-changed" };
-  if (run.status !== "completed" || !RERUNNABLE.has(run.conclusion))
-    return { reason: "invalid-arguments" };
-  return { head, attempt };
+  if (run.status !== "completed") return { reason: "run-in-progress" };
+  if (!RERUNNABLE.has(run.conclusion)) return { reason: "invalid-arguments" };
+  return { pin: { head, attempt }, rerun: { workflow, event, attempt, head } };
 }
 
-/** The independent readback: the same run, at the same head, one attempt further. */
+/** After the request GitHub registers the next attempt asynchronously; the readback waits for it. */
+export const GITHUB_RERUN_READBACK_DELAYS_MS: readonly number[] = [500, 1000, 2000, 3000];
+export type GitHubRerunPause = (milliseconds: number) => Promise<void>;
+const realPause: GitHubRerunPause = (milliseconds) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+
+async function attemptAdvanced(
+  read: GitHubReviewRead,
+  repositoryId: number,
+  runId: number,
+  pin: GitHubRerunPin,
+): Promise<boolean> {
+  const found = await readRow(read, repositoryId, `actions/runs/${String(runId)}`);
+  if ("reason" in found) return false;
+  const { row: run } = found;
+  return run.id === runId && run.head_sha === pin.head && run.run_attempt === pin.attempt + 1;
+}
+
+/**
+ * The independent readback: the same run, at the same head, one attempt further. One immediate read
+ * is not enough, because the attempt appears a moment after GitHub accepts the request, so the read
+ * repeats within a short, fixed bound.
+ */
 export async function gitHubRerunAdvanced(
   read: GitHubReviewRead,
   repositoryId: number,
   args: CatalogJsonObject,
   pin: GitHubRerunPin | undefined,
+  pause: GitHubRerunPause = realPause,
 ): Promise<boolean> {
-  if (pin === undefined || !positive(args.runId)) return false;
-  const found = await readRow(read, repositoryId, `actions/runs/${String(args.runId)}`);
-  if ("reason" in found) return false;
-  const { row: run } = found;
-  return run.id === args.runId && run.head_sha === pin.head && run.run_attempt === pin.attempt + 1;
+  const { runId } = args;
+  if (pin === undefined || !positive(runId)) return false;
+  if (await attemptAdvanced(read, repositoryId, runId, pin)) return true;
+  for (const delay of GITHUB_RERUN_READBACK_DELAYS_MS) {
+    await pause(delay);
+    if (await attemptAdvanced(read, repositoryId, runId, pin)) return true;
+  }
+  return false;
 }

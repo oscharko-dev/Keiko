@@ -415,6 +415,7 @@
   "git-change.chat.stale": "editor-delivery",
   "git.ci-observation": "editor-delivery",
   "git.ci-repair.budget": "tools-workflows",
+  "git.clone.outcome": "editor-delivery",
   "git.commit.draft.attempt.completed": "editor-delivery",
   "git.commit.draft.completed": "editor-delivery",
   "git.commit.preview.completed": "editor-delivery",

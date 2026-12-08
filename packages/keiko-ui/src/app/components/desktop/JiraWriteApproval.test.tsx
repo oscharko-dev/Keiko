@@ -608,6 +608,7 @@ describe("Jira Chat write approvals", () => {
     [{ state: "kept" }, "keeps every section heading"],
     [{ state: "headings-missing", missingCount: 2 }, "(2 missing)"],
     [{ state: "none" }, "has no pull request template"],
+    [{ state: "no-sections" }, "has no section headings to compare"],
     [{ state: "unavailable" }, "could not read the repository's pull request template"],
   ] as const)(
     "says on a pull request creation, without blocking it, that the template is %j",
@@ -652,6 +653,52 @@ describe("Jira Chat write approvals", () => {
       expect(decide).not.toHaveBeenCalled();
     },
   );
+
+  it("labels the run of a re-run and shows the workflow, event, attempt and head it runs again", async () => {
+    const view: ChatToolWriteApprovalView = {
+      kind: "mcp-chat-write",
+      configurationDigest: "c".repeat(64),
+      chatId: "chat",
+      invocationId: "call-1",
+      approvalId: "approval-1",
+      operation: "github.rerun-failed-jobs",
+      actionDigest: "a".repeat(64),
+      state: "pending",
+      requestedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      githubMutation: {
+        operation: "github.rerun-failed-jobs",
+        repository: "fixture/project",
+        repositoryId: 9,
+        rerun: { workflow: "Nightly build", event: "schedule", attempt: 2, head: "b".repeat(40) },
+      },
+    };
+    render(
+      <JiraWriteApproval
+        approval={view}
+        call={{ id: "call-1", name: "github_write", arguments: { number: 12, runId: 900 } }}
+        turnState="pending"
+        observe={vi.fn().mockResolvedValue(view)}
+        decide={vi.fn()}
+      />,
+    );
+    await ready();
+    const details = screen.getByRole("group", { name: "Proposed action details" });
+    for (const text of [
+      "Workflow run ID",
+      "900",
+      "Workflow",
+      "Nightly build",
+      "Started by event",
+      "schedule",
+      "Current attempt",
+      "2",
+      "Source commit",
+      "b".repeat(40),
+    ])
+      expect(details).toHaveTextContent(text);
+    expect(details).not.toHaveTextContent("runId");
+  });
 
   it("names the labels, assignees and milestone that a GitHub update removes", async () => {
     const view: ChatToolWriteApprovalView = {

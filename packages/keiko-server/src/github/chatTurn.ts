@@ -7,6 +7,7 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import {
   parseGitHubPullLink,
   foreignGitHubPullLink,
+  isBoundGitHubWebOrigin,
   githubRepositorySlug,
   type GitHubEverydayWriteInput,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -259,16 +260,22 @@ function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly st
 
 type PullLink = NonNullable<ReturnType<typeof parseGitHubPullLink>>;
 
-/** The first pull request link of a message that belongs to another GitHub than the Pod's. */
+/**
+ * The first pull request link of a message that belongs to another GitHub than the Pod's. A
+ * message that also links a pull request of the Pod's own GitHub is answered from that one: the
+ * foreign link is never resolved, and it no longer blocks the turn.
+ */
 export function foreignPullLink(
   content: string,
   pod: ResolvedGitHubPod,
 ): GitHubCatalogContext["foreignLink"] {
+  let foreignHost: string | undefined;
   for (const [link] of content.matchAll(URL_TEXT)) {
-    const foreign = foreignGitHubPullLink(withoutTrailingMarks(link), pod.binding.endpoints);
-    if (foreign !== undefined) return { podHost: foreign.podHost };
+    const text = withoutTrailingMarks(link);
+    if (parseGitHubPullLink(text, pod.binding.endpoints) !== undefined) return undefined;
+    foreignHost ??= foreignGitHubPullLink(text, pod.binding.endpoints)?.podHost;
   }
-  return undefined;
+  return foreignHost === undefined ? undefined : { podHost: foreignHost };
 }
 
 /** A message links at most this many distinct pull requests that are held as its targets. */
@@ -296,7 +303,8 @@ function writeRepositoryLinks(content: string, pod: ResolvedGitHubPod): Readonly
   const prefix = `${root.pathname.replace(/\/$/u, "")}/`;
   for (const [raw] of content.matchAll(URL_TEXT)) {
     const link = URL.parse(withoutTrailingMarks(raw));
-    if (link?.origin !== root.origin || !link.pathname.startsWith(prefix)) continue;
+    if (link === null || !isBoundGitHubWebOrigin(link, root) || !link.pathname.startsWith(prefix))
+      continue;
     const slug = githubRepositorySlug(link.pathname.slice(prefix.length).replace(/\/$/u, ""));
     if (slug !== undefined) targets.add(slug);
   }

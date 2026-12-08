@@ -29,6 +29,9 @@ export interface GitHubReviewAuditObservation {
   readonly unverified?: number;
   readonly reviewers?: number;
   readonly complete?: boolean;
+  /** Pull requests whose reviews were not all read, and of those, how many a reviewer filter could not place. */
+  readonly reviewsIncomplete?: number;
+  readonly reviewerUnknown?: number;
 }
 
 /** The facts every result carries: a page audit says which page and where it goes on. */

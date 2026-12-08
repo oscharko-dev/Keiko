@@ -34,6 +34,7 @@ import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github
 import { searchGitHubPod } from "./podSearch.js";
 import { fitGitHubResult } from "./resultFit.js";
 import {
+  GITHUB_RELEASE_NOTES_PERMISSION_RULE,
   githubReadRefusal as refusal,
   isGitHubReadRefusal,
   type GitHubReadRefusal,
@@ -223,7 +224,16 @@ function observedRemoteFailure(
     const { status: _status, reason, ...hints } = failure;
     return refusal(reason, hints);
   }
-  return refusal(failure.reason);
+  return permissionRule(tool, refusal(failure.reason));
+}
+
+/** Generating notes is a POST: GitHub's 403 asks for contents:write, not a read permission. */
+function permissionRule(tool: GitHubReadTool, refused: ManagedMcpToolResult): ManagedMcpToolResult {
+  const { reason } = refused.data;
+  return tool === "github.release-notes" &&
+    (reason === "missing-permission" || reason === "access-forbidden")
+    ? { ...refused, data: { ...refused.data, rule: GITHUB_RELEASE_NOTES_PERMISSION_RULE } }
+    : refused;
 }
 
 function budget(value: number): number {

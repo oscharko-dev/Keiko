@@ -68,6 +68,21 @@ describe("recoverStoppedPull", () => {
     expect(ran.map((args) => args.join(" "))).toContain(abort.join(" "));
   });
 
+  it("runs the abort on the abort port, as the pull ran, and every read on the read port", async () => {
+    const { ports: p, ran } = ports({ states: ["merge", undefined], conflicts: "a.ts\0" });
+    const aborted: string[][] = [];
+    const split: PullRecoveryPorts = {
+      ...p,
+      abort: (args) => {
+        aborted.push([...args]);
+        return Promise.resolve(result(""));
+      },
+    };
+    await expect(recoverStoppedPull(split, BEFORE)).resolves.toMatchObject({ restored: true });
+    expect(aborted).toEqual([["merge", "--abort"]]);
+    expect(ran.map((args) => args[0])).not.toContain("merge");
+  });
+
   it("does not claim a restore when the abort failed, the operation remains or the head moved", async () => {
     const failed = ports({ states: ["merge", undefined], abortExit: 1 });
     expect((await recoverStoppedPull(failed.ports, BEFORE))?.restored).toBe(false);

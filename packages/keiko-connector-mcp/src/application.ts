@@ -11,6 +11,7 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import { parseInvocation, usageText, type Invocation } from "./cli.js";
 import { InputError, loadConfiguration, type CredentialReference } from "./config.js";
+import { checkLocalFiles } from "./check.js";
 import { connectorCredential } from "./credential.js";
 import {
   connectorCauseChain,
@@ -31,11 +32,15 @@ interface Configuration {
   readonly credential: CredentialReference;
   readonly writesEnabled: boolean;
   readonly unconfirmedWrites?: boolean;
+  readonly caBundle?: string;
+  readonly templateDirectory?: string;
 }
 
 export interface ApplicationPorts {
   readonly state: ConnectorState;
   readonly credential: ReturnType<typeof connectorCredential>;
+  /** Set by `--check`: the composition verifies the whole connection instead of only building it. */
+  readonly check?: true;
 }
 
 function diagnostics(message: string): void {
@@ -186,8 +191,16 @@ function recordStartupFailure(
   },
 ): void {
   const { error, phase, state, startup } = failure;
-  const startupReason = reportStartupFailure(error, diagnostics, phase);
-  if (mode === "check") diagnostics("Check failed. The connector is not ready.");
+  // A failed check is one line: the verdict and its reason together.
+  const startupReason = reportStartupFailure(
+    error,
+    mode === "check"
+      ? (message): void => {
+          diagnostics(`Check failed. The connector is not ready. ${message}`);
+        }
+      : diagnostics,
+    phase,
+  );
   if (state === undefined) return;
   recordStandalone(state.log, connector, startup, "startup", "failed", {
     startupReason,
@@ -214,6 +227,12 @@ export async function runConnector<Config extends Configuration>(
   else await startConnector(connector, invocation, parse, compose);
 }
 
+function finishCheck(connector: "jira" | "github", state: ConnectorState, startup: string): void {
+  recordStandalone(state.log, connector, startup, "startup", "ready");
+  state.close();
+  stdout(`Keiko ${connector} connector check passed. The connection is ready.\n`);
+}
+
 async function startConnector<Config extends Configuration>(
   connector: "jira" | "github",
   invocation: Extract<Invocation, { kind: "check" | "serve" }>,
@@ -230,16 +249,20 @@ async function startConnector<Config extends Configuration>(
     const config = loadConfiguration(invocation.args, parse);
     phase = "state";
     state = openConnectorState(config.stateDirectory, connector);
-    const log = state.log;
+    const { log } = state;
     phase = "credential";
     const credential = connectorCredential(config.credential, log);
     credential.assertNoCredential(JSON.stringify(config));
-    const ports = { state, credential };
+    const checking = invocation.kind === "check";
+    const ports: ApplicationPorts = { state, credential, ...(checking ? { check: true } : {}) };
+    if (checking) {
+      phase = "config";
+      checkLocalFiles(config, credential.assertNoCredential);
+    }
     phase = "compose";
     const app = await compose(config, ports);
-    if (invocation.kind === "check") {
-      state.close();
-      stdout(`Keiko ${connector} connector check passed. The connection is ready.\n`);
+    if (checking) {
+      finishCheck(connector, state, startup);
       return;
     }
     phase = "stdio";

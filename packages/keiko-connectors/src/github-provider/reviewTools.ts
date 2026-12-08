@@ -162,6 +162,7 @@ const RESULT = object(
     changedCommits: COUNT,
     changedFiles: COUNT,
     changedFilesAtLeast: { type: "boolean" },
+    changedHistoryRewritten: { type: "boolean" },
     draftId: ID,
     replacedDraftId: ID,
     digest: ID,
@@ -325,14 +326,18 @@ function rows(value: CatalogJsonValue | undefined): readonly Readonly<Record<str
     : [];
 }
 
-/** A range needs both ends; a lone half is dropped so the comment stays a single-line one. */
+/**
+ * A range runs from `startLine` to `line`. Without a start side it starts on the comment's own
+ * side, as a person reads "lines 4 to 9" of one diff side; a start side without a start line is
+ * dropped, so a lone half never silently turns a range into a single-line comment.
+ */
 function inlineRange(
   startLine: unknown,
   startSide: unknown,
+  side: "LEFT" | "RIGHT",
 ): Pick<GitHubReviewInlineComment, "startLine" | "startSide"> {
-  return typeof startLine === "number" && (startSide === "LEFT" || startSide === "RIGHT")
-    ? { startLine, startSide }
-    : {};
+  if (typeof startLine !== "number") return {};
+  return { startLine, startSide: startSide === "LEFT" || startSide === "RIGHT" ? startSide : side };
 }
 
 function content(args: CatalogJsonObject): GitHubReviewContent {
@@ -346,7 +351,7 @@ function content(args: CatalogJsonObject): GitHubReviewContent {
       typeof line === "number" &&
       (side === "LEFT" || side === "RIGHT") &&
       typeof body === "string"
-        ? [{ path, line, side, body, ...inlineRange(startLine, startSide) }]
+        ? [{ path, line, side, body, ...inlineRange(startLine, startSide, side) }]
         : [],
   );
   return {
@@ -531,6 +536,7 @@ function headMovedFacts(delta: GitHubReviewDelta): CatalogJsonObject {
     changedCommits: delta.commits,
     changedFiles: delta.files,
     ...(delta.filesAtLeast ? { changedFilesAtLeast: true } : {}),
+    ...(delta.rewritten ? { changedHistoryRewritten: true } : {}),
     message: headMovedMessage(delta),
   };
 }

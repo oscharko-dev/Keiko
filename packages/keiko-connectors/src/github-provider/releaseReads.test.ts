@@ -6,6 +6,7 @@ import type {
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { createGitHubReadProvider, type GitHubHttpReadResult } from "./provider.js";
 import { wereReleaseNotesGenerated } from "./releaseNotesLedger.js";
+import { GITHUB_READ_REFUSAL_SCHEMA, GITHUB_RELEASE_NOTES_PERMISSION_RULE } from "./refusals.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 
 const repository = { id: 17, owner: "fixture", name: "sample" };
@@ -162,6 +163,17 @@ describe("generated release notes", () => {
     expect(wereReleaseNotesGenerated(18, "Remembered notes body")).toBe(false);
     expect(wereReleaseNotesGenerated(17, "Remembered notes body, edited")).toBe(false);
     expect(wereReleaseNotesGenerated(17, "")).toBe(false);
+  });
+
+  it("asks for contents:write when GitHub refuses release notes with a 403", async () => {
+    const refused = tool("github.release-notes", { message: "Resource not accessible" }, 403);
+    const result = await refused.run.execute({ tag: "v8.0.0" }, context);
+    expect(result).toMatchObject({
+      isError: true,
+      data: { reason: "access-forbidden", rule: GITHUB_RELEASE_NOTES_PERMISSION_RULE },
+    });
+    expect(GITHUB_RELEASE_NOTES_PERMISSION_RULE).toContain("contents:write");
+    expect(GITHUB_READ_REFUSAL_SCHEMA.rule.enum).toContain(GITHUB_RELEASE_NOTES_PERMISSION_RULE);
   });
 
   it("remembers nothing when GitHub refuses and refuses hostile or missing arguments", async () => {

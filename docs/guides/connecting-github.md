@@ -27,16 +27,16 @@ until an administrator approves it.
 
 GitHub adds **Metadata: Read-only** by itself. Set the others under **Repository permissions**.
 
-| What Keiko does                                                                                 | Permission                          |
-| ----------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Read pull requests, reviews, review threads and comments                                        | Pull requests: Read-only            |
-| Read files, commits, branches, comparisons and releases                                         | Contents: Read-only                 |
-| Read issues and issue comments                                                                  | Issues: Read-only                   |
-| Read commit statuses, workflow runs, jobs and failed job logs (why a check failed)              | Commit statuses, Actions: Read-only |
-| Publish reviews and comments, open and update pull requests, request reviewers, resolve threads | Pull requests: Read and write       |
-| Create, update and comment on issues                                                            | Issues: Read and write              |
-| Create and delete branches, merge pull requests, create and publish releases                    | Contents: Read and write            |
-| Re-run the failed jobs of a workflow run                                                        | Actions: Read and write             |
+| What Keiko does                                                                                      | Permission                          |
+| ---------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Read pull requests, reviews, review threads and comments                                             | Pull requests: Read-only            |
+| Read files, commits, branches, comparisons and releases                                              | Contents: Read-only                 |
+| Read issues and issue comments                                                                       | Issues: Read-only                   |
+| Read commit statuses, workflow runs, jobs and failed job logs (why a check failed)                   | Commit statuses, Actions: Read-only |
+| Publish reviews and comments, open and update pull requests, request reviewers, resolve threads      | Pull requests: Read and write       |
+| Create, update and comment on issues                                                                 | Issues: Read and write              |
+| Create and delete branches, merge pull requests, create and publish releases, generate release notes | Contents: Read and write            |
+| Re-run the failed jobs of a workflow run                                                             | Actions: Read and write             |
 
 Check runs and their annotations are not listed among the permissions of a fine-grained token, and
 GitHub lists the Checks API as a fine-grained token limitation. When GitHub refuses check results to

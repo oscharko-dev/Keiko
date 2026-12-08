@@ -21,6 +21,10 @@ import {
   createGitHubReviewAuditTool,
   type GitHubReviewAuditObservation,
 } from "./reviewAuditTool.js";
+import {
+  GITHUB_AUDIT_REVIEWS_PAGES_MAX,
+  GITHUB_AUDIT_REVIEWS_PAGE_SIZE,
+} from "./reviewAuditReads.js";
 import { reviewDraftBody, sourceRevision } from "./reviewBody.js";
 import type { GitHubReviewFacts } from "./reviewFacts.js";
 
@@ -303,6 +307,8 @@ describe("review audit read operation", () => {
     readonly source?: string;
     readonly pulls?: number;
     readonly reviews?: (pull: number, page: number) => GitHubHttpReadResult;
+    readonly foreignTarget?: () => { readonly podHost: string } | undefined;
+    readonly requests?: string[];
   }
 
   function defaultReviews(pull: number): GitHubHttpReadResult {
@@ -329,9 +335,11 @@ describe("review audit read operation", () => {
       }),
       reviewTemplates: () => ({}),
       observe,
+      ...(options.foreignTarget === undefined ? {} : { foreignTarget: options.foreignTarget }),
       request: (_binding, request) => {
         if (request.kind !== "rest") return Promise.resolve(reply([], 404));
         const { path } = request;
+        options.requests?.push(path);
         if (path.endsWith("/commits")) return Promise.resolve(reply([{ sha: REVISION }]));
         if (path.endsWith("/review-templates"))
           return Promise.resolve(
@@ -400,6 +408,26 @@ describe("review audit read operation", () => {
     });
   });
 
+  it("refuses every read, and requests nothing, while the turn links another GitHub host", async () => {
+    const requests: string[] = [];
+    const { tool, observe } = fixture({
+      requests,
+      foreignTarget: () => ({ podHost: "github.com" }),
+    });
+    await expect(tool.execute({}, context)).resolves.toMatchObject({
+      isError: true,
+      data: { outcome: "refused", reason: "repository-outside-scope" },
+    });
+    await expect(tool.execute({ since: "2026-01-01" }, context)).resolves.toMatchObject({
+      data: { reason: "repository-outside-scope" },
+    });
+    expect(requests).toEqual([]);
+    expect(observe).toHaveBeenCalledWith(
+      "audit-correlation",
+      expect.objectContaining({ outcome: "refused", reason: "repository-outside-scope" }),
+    );
+  });
+
   function commented(count: number, first = 1): readonly Record<string, unknown>[] {
     return Array.from({ length: count }, (_, index) => ({
       id: first + index,
@@ -426,7 +454,7 @@ describe("review audit read operation", () => {
     expect(audited?.reviews.at(-1)).toMatchObject({ id: 500, status: "follows" });
   });
 
-  it("stops after three pages of reviews and marks the pull request truncated", async () => {
+  it("stops after 300 reviews and marks the pull request truncated", async () => {
     const pages: number[] = [];
     const { tool } = fixture({
       pulls: 1,
@@ -436,7 +464,11 @@ describe("review audit read operation", () => {
       },
     });
     const result = await tool.execute({}, context);
-    expect(pages).toEqual([1, 2, 3]);
+    // Review pages are small enough for the transport; 300 reviews is still where the read stops.
+    expect(pages).toEqual(
+      Array.from({ length: GITHUB_AUDIT_REVIEWS_PAGES_MAX }, (_, index) => index + 1),
+    );
+    expect(GITHUB_AUDIT_REVIEWS_PAGES_MAX * GITHUB_AUDIT_REVIEWS_PAGE_SIZE).toBe(300);
     expect(result.data).toMatchObject({ truncated: true, pulls: [{ truncated: true }] });
   });
 

@@ -44,6 +44,11 @@ function withAbortSignal(): unknown {
   return expect.objectContaining({ signal });
 }
 
+// The private staging folder a clone runs in: a sibling of the destination, named by this run.
+function stagingOf(_destination: string): unknown {
+  return expect.stringMatching(/[\\/]\.keiko-clone-[0-9a-f-]{36}$/u);
+}
+
 function fakeResponse(): ServerResponse {
   return Object.assign(new EventEmitter(), {
     writableFinished: false,
@@ -230,7 +235,7 @@ describe("git repository routes", () => {
   it("clones a repository into a destination folder and registers it", async () => {
     const destination = join(tmp, "app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath);
+      mkdirSync(destinationPath, { recursive: true });
       return Promise.resolve(null);
     });
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -255,7 +260,9 @@ describe("git repository routes", () => {
     });
     expect(cloneRunner).toHaveBeenCalledWith(
       "https://github.com/acme/app.git",
-      destination,
+      // The clone runs in a private staging folder beside the destination and is published by one
+      // rename (#4659 finding 23); the destination itself is never claimed or removed.
+      stagingOf(destination),
       // The handler now hands the clone the OBSERVED network runner, so a failed clone
       // reports itself on the activity log under this request's correlation id.
       expect.any(Function),
@@ -272,7 +279,7 @@ describe("git repository routes", () => {
     // by Unicode code point and must not misclassify it as a control character (codes < 32 or 127).
     const destination = join(tmp, "app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath);
+      mkdirSync(destinationPath, { recursive: true });
       return Promise.resolve(null);
     });
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -289,7 +296,7 @@ describe("git repository routes", () => {
     expect(result.status).toBe(201);
     expect(cloneRunner).toHaveBeenCalledWith(
       "https://github.com/acme/app-😀.git",
-      destination,
+      stagingOf(destination),
       // The handler now hands the clone the OBSERVED network runner, so a failed clone
       // reports itself on the activity log under this request's correlation id.
       expect.any(Function),
@@ -330,13 +337,15 @@ describe("git repository routes", () => {
         readonly args: readonly string[];
         readonly env: NodeJS.ProcessEnv;
       };
-      expect(capture.args.slice(-5)).toEqual([
+      expect(capture.args.slice(-5, -1)).toEqual([
         "clone",
         "--progress",
         "--",
         "https://github.com/acme/app.git",
-        destination,
       ]);
+      // The clone runs in a staging sibling and is published by one rename.
+      expect(capture.args.at(-1)).toMatch(/[\\/]\.keiko-clone-[0-9a-f-]{36}$/u);
+      expect(existsSync(destination)).toBe(true);
       expect(capture.args).toContain("protocol.ext.allow=never");
       expect(capture.args).toContain("credential.helper=");
       expect(capture.env.GIT_TERMINAL_PROMPT).toBe("0");
@@ -385,7 +394,7 @@ describe("git repository routes", () => {
     const destination = join(tmp, "app");
     const repositoryUrl = "ssh://git@bitbucket.example.test:7999/team/repo.git";
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath);
+      mkdirSync(destinationPath, { recursive: true });
       return Promise.resolve(null);
     });
 
@@ -397,7 +406,7 @@ describe("git repository routes", () => {
     expect(result.status).toBe(201);
     expect(cloneRunner).toHaveBeenCalledWith(
       repositoryUrl,
-      destination,
+      stagingOf(destination),
       expect.any(Function),
       withAbortSignal(),
     );
@@ -539,7 +548,7 @@ describe("git repository routes", () => {
   it("preserves PROJECT_EXISTS after a successful clone", async () => {
     const destination = join(tmp, "registered-app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath);
+      mkdirSync(destinationPath, { recursive: true });
       return Promise.resolve(null);
     });
     const baseDeps = deps();
@@ -821,7 +830,7 @@ describe("clone route cancellation, cleanup and progress", () => {
       started = resolve;
     });
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
-      mkdirSync(destinationPath);
+      mkdirSync(destinationPath, { recursive: true });
       started();
       return new Promise((resolve) => {
         run?.signal?.addEventListener("abort", () => {
@@ -841,7 +850,7 @@ describe("clone route cancellation, cleanup and progress", () => {
     const destination = join(tmp, "app");
     const context = ctx({ repositoryUrl: url, destinationPath: destination });
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath) => {
-      mkdirSync(destinationPath);
+      mkdirSync(destinationPath, { recursive: true });
       context.res.emit("close");
       return Promise.resolve(null);
     };
@@ -872,7 +881,7 @@ describe("clone route cancellation, cleanup and progress", () => {
       },
     }) as unknown as ServerResponse;
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
-      mkdirSync(destinationPath);
+      mkdirSync(destinationPath, { recursive: true });
       run?.onProgress?.({ phase: "receiving", percent: 7 });
       return Promise.resolve(null);
     };

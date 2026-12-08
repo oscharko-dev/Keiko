@@ -8,12 +8,14 @@ import type { GitHubAuditPull, GitHubAuditReview, GitHubReviewAudit } from "./re
 
 /** Reviewers a result names. The rest are counted, not listed. */
 export const GITHUB_AUDIT_REVIEWERS_MAX = 50;
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/u;
+// A login is at most 39 characters; an Enterprise Managed User adds an underscore and the
+// company's short code to it (`jdoe_acme`).
+const LOGIN = /^(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:_[A-Za-z0-9_-]{1,23})?)(?:\[bot\])?$/u;
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/u;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/u;
 /** The accepted shape of `since` and `until`: a day, or an instant with its offset. */
 export const GITHUB_AUDIT_DATE_PATTERN = String.raw`^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$`;
-export const GITHUB_AUDIT_LOGIN_PATTERN = String.raw`^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$`;
+export const GITHUB_AUDIT_LOGIN_PATTERN = String.raw`^[A-Za-z0-9][A-Za-z0-9-]{0,38}(_[A-Za-z0-9_-]{1,23})?(\[bot\])?$`;
 
 export interface GitHubAuditWindow {
   /** Milliseconds since the epoch, inclusive. */
@@ -54,6 +56,8 @@ export function parseAuditDate(value: unknown, end: boolean): number | undefined
   const day = dayStart(value);
   if (day !== undefined) return end ? day + 86_400_000 - 1 : day;
   if (!INSTANT.test(value)) return undefined;
+  // The calendar day of an instant is held to the same rule as a bare day: no rolling over.
+  if (dayStart(value.slice(0, 10)) === undefined || value.slice(11, 13) === "24") return undefined;
   const at = Date.parse(value);
   return Number.isFinite(at) ? at : undefined;
 }
@@ -202,18 +206,28 @@ function standing(
 /**
  * How a merged pull request stood on the commit that was merged: GitHub's own rule, the latest
  * approving or blocking review of each reviewer on that commit decides, a dismissal clears it, a
- * comment changes nothing. Reviews on an earlier commit do not count. A pull request whose reviews
- * were not all read, or whose merged commit or a reviewer is unknown, is unverified, never guessed.
+ * comment changes nothing. Reviews on an earlier commit do not count, and neither do reviews
+ * submitted after the merge: they did not stand when the code was merged. A pull request whose
+ * reviews were not all read, or whose merged commit, merge time, a reviewer or a review's time is
+ * unknown, is unverified, never guessed.
  */
 export function mergedDecision(
   pull: GitHubAuditPull,
   head: string | undefined,
+  mergedAt: number | undefined,
 ): GitHubAuditDecision {
-  if (head === undefined || pull.reviewsTruncated) return "unverified";
+  if (head === undefined || mergedAt === undefined || pull.reviewsTruncated) return "unverified";
   const onHead = pull.reviews
     .filter(({ state }) => state !== "PENDING")
     .filter((review) => review.commit === head);
-  if (onHead.some((review) => review.login === undefined)) return "unverified";
+  // A review without a time cannot be placed before or after the merge; it is not guessed.
+  if (onHead.some((review) => review.login === undefined || review.submittedAt === undefined))
+    return "unverified";
+  const standingAtMerge = onHead.filter(({ submittedAt }) => (submittedAt ?? 0) <= mergedAt);
+  return decisionOf(standingAtMerge);
+}
+
+function decisionOf(onHead: readonly GitHubAuditReview[]): GitHubAuditDecision {
   const logins = new Set(onHead.flatMap(({ login }) => (login === undefined ? [] : [login])));
   const states = new Set([...logins].map((login) => standing(onHead, login)));
   if (states.has("CHANGES_REQUESTED")) return "changes-requested";
@@ -241,6 +255,13 @@ export interface GitHubAuditTally {
   readonly reviewers: ReadonlyMap<string, GitHubAuditReviewerCount>;
   /** Every pull request read for this question, counted or not: none is read or counted twice. */
   readonly evaluated: ReadonlySet<number>;
+  /** Pull requests read for this question whose reviews were not all read, counted or not. */
+  readonly reviewsIncomplete: number;
+  /**
+   * Of those, the ones a reviewer filter could neither keep nor drop: the reviewer may be among
+   * the reviews that were not read.
+   */
+  readonly reviewerUnknown: number;
 }
 
 const NO_REASONS = {
@@ -271,6 +292,8 @@ export function emptyTally(): GitHubAuditTally {
     },
     reviewers: new Map(),
     evaluated: new Set(),
+    reviewsIncomplete: 0,
+    reviewerUnknown: 0,
   };
 }
 
@@ -284,12 +307,19 @@ function lastDecision(pull: GitHubAuditPull, login: string): "approved" | "chang
   return last;
 }
 
-/** Everyone who wrote a (non-draft) review on the pull request, once each. */
-function reviewersOf(pull: GitHubAuditPull): readonly string[] {
+/**
+ * Everyone but the author who wrote a (non-draft) review on the pull request, once each. GitHub
+ * records the author's own replies in a review thread as reviews; they review nothing.
+ */
+function reviewersOf(pull: GitHubAuditPull, author: string | undefined): readonly string[] {
   return [
     ...new Set(
       pull.reviews.flatMap(({ login, state }) =>
-        login === undefined || state === "PENDING" ? [] : [login],
+        login === undefined ||
+        state === "PENDING" ||
+        (author !== undefined && sameLogin(login, author))
+          ? []
+          : [login],
       ),
     ),
   ];
@@ -299,8 +329,9 @@ function countReviewers(
   into: Map<string, GitHubAuditReviewerCount>,
   pull: GitHubAuditPull,
   only: string | undefined,
+  author: string | undefined,
 ): void {
-  for (const login of reviewersOf(pull)) {
+  for (const login of reviewersOf(pull, author)) {
     if (only !== undefined && !sameLogin(login, only)) continue;
     const before = into.get(login) ?? {
       login,
@@ -351,6 +382,10 @@ export function addToTally(
     readonly entries: readonly GitHubWindowEntry[];
     readonly scanned: number;
     readonly evaluated: readonly number[];
+    /** Pull requests this chunk read whose reviews were not all read, counted or not. */
+    readonly reviewsIncomplete: number;
+    /** Of those, the ones a reviewer filter could neither keep nor drop. */
+    readonly reviewerUnknown: number;
     readonly audit: GitHubReviewAudit;
     /** With a reviewer filter, only that person is counted as a reviewer. */
     readonly reviewer?: string | undefined;
@@ -361,10 +396,10 @@ export function addToTally(
   const evaluated = new Set([...before.evaluated, ...chunk.evaluated]);
   let merged = 0;
   for (const { pull, listed } of chunk.entries) {
-    countReviewers(reviewers, pull, chunk.reviewer);
+    countReviewers(reviewers, pull, chunk.reviewer, listed.author);
     if (listed.mergedAt === undefined) continue;
     merged += 1;
-    decisions[mergedDecision(pull, listed.head)] += 1;
+    decisions[mergedDecision(pull, listed.head, listed.mergedAt)] += 1;
   }
   return {
     scanned: before.scanned + chunk.scanned,
@@ -375,6 +410,8 @@ export function addToTally(
     templates: addTemplates(before.templates, chunk.audit.totals),
     reviewers,
     evaluated,
+    reviewsIncomplete: before.reviewsIncomplete + chunk.reviewsIncomplete,
+    reviewerUnknown: before.reviewerUnknown + chunk.reviewerUnknown,
   };
 }
 
@@ -392,7 +429,18 @@ export function listedReviewers(tally: GitHubAuditTally): {
   };
 }
 
-/** Whether the reviewer filter keeps a pull request, once its reviews are read. */
-export function reviewedBy(pull: GitHubAuditPull, reviewer: string | undefined): boolean {
-  return reviewer === undefined || reviewersOf(pull).some((login) => sameLogin(login, reviewer));
+/**
+ * What the reviewer filter makes of a pull request once its reviews are read: it keeps it, drops
+ * it, or cannot tell because some reviews were not read and the reviewer may be among them. The
+ * author is never a reviewer of their own pull request.
+ */
+export function reviewedBy(
+  pull: GitHubAuditPull,
+  reviewer: string | undefined,
+  author: string | undefined,
+): "match" | "none" | "unknown" {
+  if (reviewer === undefined) return "match";
+  if (author !== undefined && sameLogin(author, reviewer)) return "none";
+  if (reviewersOf(pull, author).some((login) => sameLogin(login, reviewer))) return "match";
+  return pull.reviewsTruncated ? "unknown" : "none";
 }

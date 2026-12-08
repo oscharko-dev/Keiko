@@ -170,6 +170,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "gitChangeRoutes", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitChangeSnapshotRegistry", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitChangeSnapshotService", surface: "editor-delivery" },
+  { owner: "keiko-server", emitterPrefix: "gitCloneActivity", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitDelivery", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitDiffView", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitStatusBounded", surface: "editor-delivery" },

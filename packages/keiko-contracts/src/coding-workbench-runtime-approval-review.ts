@@ -83,7 +83,22 @@ export interface CodingWorkbenchNativeGitHubThread {
   readonly repository: string;
   readonly number: number;
   readonly threadId: string;
+  /**
+   * What the person needs to recognise the thread, read from GitHub by Keiko: the file, the line
+   * (`null` when GitHub has none any more), who opened it and the start of the opening comment.
+   * All optional: a read that fails or reflects a credential leaves them out and the card names
+   * only the ids.
+   */
+  readonly path?: string;
+  readonly line?: number | null;
+  readonly author?: string;
+  readonly excerpt?: string;
+  readonly excerptTruncated?: true;
 }
+
+const CODING_WORKBENCH_NATIVE_GITHUB_THREAD_PATH_MAX_CHARS = 1_024;
+const CODING_WORKBENCH_NATIVE_GITHUB_THREAD_EXCERPT_MAX_CHARS = 640;
+const CODING_WORKBENCH_NATIVE_GITHUB_THREAD_AUTHOR_MAX_CHARS = 128;
 
 /** What Jira itself called the ids of a call, from reads this run already made: [id, name]. */
 export type CodingWorkbenchNativeJiraNames = readonly (readonly [string, string])[];
@@ -365,12 +380,37 @@ function isGitHubPullNumber(value: unknown): boolean {
   );
 }
 
+function isNativeGitHubThreadDetail(thread: Record<string, unknown>): boolean {
+  const { path, line, author, excerpt, excerptTruncated } = thread;
+  return (
+    (path === undefined ||
+      validateUntrustedDisplayText(path, CODING_WORKBENCH_NATIVE_GITHUB_THREAD_PATH_MAX_CHARS)) &&
+    (line === undefined || line === null || isGitHubPullNumber(line)) &&
+    (author === undefined ||
+      validateUntrustedDisplayText(
+        author,
+        CODING_WORKBENCH_NATIVE_GITHUB_THREAD_AUTHOR_MAX_CHARS,
+      )) &&
+    (excerpt === undefined ||
+      validateUntrustedDisplayText(
+        excerpt,
+        CODING_WORKBENCH_NATIVE_GITHUB_THREAD_EXCERPT_MAX_CHARS,
+      )) &&
+    (excerptTruncated === undefined || (excerptTruncated === true && excerpt !== undefined))
+  );
+}
+
 function isNativeGitHubThread(value: Record<string, unknown>, thread: unknown): boolean {
   return (
     isRecord(thread) &&
     value.jira === undefined &&
     value.githubReview === undefined &&
-    exactKeys(thread, ["repository", "number", "threadId"], "githubThread").length === 0 &&
+    exactKeys(
+      thread,
+      ["repository", "number", "threadId", "path", "line", "author", "excerpt", "excerptTruncated"],
+      "githubThread",
+    ).length === 0 &&
+    isNativeGitHubThreadDetail(thread) &&
     isGitHubConnectorRepositorySlug(thread.repository) &&
     isGitHubPullNumber(thread.number) &&
     typeof thread.threadId === "string" &&

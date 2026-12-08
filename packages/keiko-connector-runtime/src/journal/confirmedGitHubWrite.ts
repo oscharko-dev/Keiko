@@ -17,9 +17,11 @@ import {
   previewGitHubIssueRemovals,
   previewGitHubPullTemplate,
   previewGitHubRelease,
+  previewGitHubRerun,
   wereReleaseNotesGenerated,
   type GitHubEverydayWriteInput,
   type GitHubReleasePin,
+  type GitHubRerunPin,
   type GitHubMergePin,
   type GitHubReviewJournal,
   type GitHubReviewSubmitPorts,
@@ -35,6 +37,7 @@ interface Prepared {
   readonly branch?: GitHubBranchDeletionPin;
   readonly pin?: GitHubMergePin;
   readonly release?: GitHubReleasePin;
+  readonly rerun?: GitHubRerunPin;
 }
 export interface ConfirmedGitHubWriteSession {
   readonly requireThreadReply?: boolean;
@@ -113,6 +116,21 @@ async function prepareRelease(
   return { release, confirmation: { ...confirmation, release: shown } };
 }
 
+/**
+ * The card names the workflow, event, attempt and head of the run it will run again, read from
+ * GitHub now. The same attempt and head must still hold at dispatch, and the attempt is part of the
+ * journal key: an earlier unknown outcome of an older attempt never blocks a later one.
+ */
+async function prepareRerun(
+  input: GitHubEverydayWriteInput,
+  session: ConfirmedGitHubWriteSession,
+  confirmation: GitHubMutationConfirmation,
+): Promise<Prepared | ManagedMcpToolResult> {
+  const preview = await previewGitHubRerun(session.read, input.repository.id, input.arguments);
+  if ("reason" in preview) return refusal(input, preview.reason);
+  return { rerun: preview.pin, confirmation: { ...confirmation, rerun: preview.rerun } };
+}
+
 /** Advisory only: a read that fails says "unavailable" on the card and never stops the creation. */
 async function pullTemplateAdvisory(
   input: GitHubEverydayWriteInput,
@@ -159,6 +177,7 @@ async function prepare(
   if (operation === "github.delete-branch")
     return prepareBranchDeletion(input, session, confirmation);
   if (operation === "github.publish-release") return prepareRelease(input, session, confirmation);
+  if (operation === "github.rerun-failed-jobs") return prepareRerun(input, session, confirmation);
   if (operation === "github.create-release")
     return { confirmation: draftConfirmation(input, confirmation) };
   if (operation !== "github.merge-pull-request") return { confirmation };
@@ -272,6 +291,7 @@ async function execute(
     ...ports,
     approvedBranch: prepared.branch,
     approvedRelease: prepared.release,
+    approvedRerun: prepared.rerun,
   });
   return result.outcome === "refused"
     ? refusal(input, result.reason)
@@ -389,6 +409,7 @@ export async function executeConfirmedGitHubWrite(
       fields,
       ...(prepared.pin ? { merge: prepared.confirmation.merge } : {}),
       ...(prepared.release ? { release: prepared.release.digest } : {}),
+      ...(prepared.rerun ? { rerun: prepared.rerun } : {}),
     }),
   );
   const conflict = previousEffect(session, key);

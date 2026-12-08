@@ -20,37 +20,48 @@ export const GITHUB_PULL_REQUEST_TEMPLATE_MAX_BYTES = 32_768;
 /**
  * What the card says about the pull request body, advisorily and never as a block:
  * `kept` all of the template's section headings are in the body, `headings-missing` some are not,
- * `none` the repository has no usable template (or it has no headings to keep), and `unavailable`
- * Keiko could not read it.
+ * `none` the repository has no usable template, `no-sections` it has one without level-two
+ * headings to compare (comments and front matter do not count), and `unavailable` Keiko could not
+ * read it.
  */
 export type GitHubPullTemplateAdvisory =
-  | { readonly state: "kept" | "none" | "unavailable" }
+  | { readonly state: "kept" | "none" | "no-sections" | "unavailable" }
   | { readonly state: "headings-missing"; readonly missingCount: number };
 
 /** The most headings a template can have to be compared; more is a document, not a template. */
 export const GITHUB_PULL_TEMPLATE_HEADINGS_MAX = 100;
 
+const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/u;
+const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/gu;
+
+/** What GitHub renders: no YAML front matter and no HTML comment, which a person never sees. */
+function visibleMarkdown(markdown: string): string {
+  return markdown.replace(FRONT_MATTER, "").replaceAll(HTML_COMMENT, "");
+}
+
 function headingKeys(markdown: string): readonly string[] {
-  return readMarkdownH2Sections(markdown).map(({ heading }) =>
+  return readMarkdownH2Sections(visibleMarkdown(markdown)).map(({ heading }) =>
     normalizeTemplateSectionHeading(heading),
   );
 }
 
 /**
  * Compares the section headings (level two, like Keiko's review templates) of a template with a
- * body. A body that keeps every heading of the template, in any order, is `kept`; a template
- * without headings has nothing to keep.
+ * body, after removing YAML front matter and HTML comments from both. A body that keeps every
+ * heading of the template, in any order, is `kept`; a template without headings has nothing to keep.
  */
 export function assessPullRequestBodyAgainstTemplate(
   template: string,
   body: string | undefined,
 ): GitHubPullTemplateAdvisory {
   const wanted = [...new Set(headingKeys(template))].slice(0, GITHUB_PULL_TEMPLATE_HEADINGS_MAX);
-  if (wanted.length === 0) return { state: "none" };
+  if (wanted.length === 0) return { state: template.trim() === "" ? "none" : "no-sections" };
   const present = new Set(headingKeys(body ?? ""));
   const missingCount = wanted.filter((key) => !present.has(key)).length;
   return missingCount === 0 ? { state: "kept" } : { state: "headings-missing", missingCount };
 }
+
+const PLAIN_STATES: ReadonlySet<unknown> = new Set(["kept", "none", "no-sections", "unavailable"]);
 
 export function isGitHubPullTemplateAdvisory(value: unknown): value is GitHubPullTemplateAdvisory {
   if (!isRecord(value)) return false;
@@ -63,8 +74,5 @@ export function isGitHubPullTemplateAdvisory(value: unknown): value is GitHubPul
       value.missingCount >= 1 &&
       value.missingCount <= GITHUB_PULL_TEMPLATE_HEADINGS_MAX
     );
-  return (
-    count === 1 &&
-    (value.state === "kept" || value.state === "none" || value.state === "unavailable")
-  );
+  return count === 1 && PLAIN_STATES.has(value.state);
 }

@@ -94,7 +94,7 @@ export const GITHUB_REVIEW_THREADS_QUERY = `query KeikoPullRequestReviewThreads(
             id isResolved isOutdated path line
             comments(first: 8) {
               totalCount
-              nodes { id body authorAssociation url }
+              nodes { id body authorAssociation url author { login } }
             }
           }
         }

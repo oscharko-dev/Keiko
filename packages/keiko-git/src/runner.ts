@@ -711,23 +711,73 @@ export function createGitConnectorFetchRunner(
 }
 
 /**
- * Connector-owned clone of one HTTPS repository. The caller's credential channel supplies the only
- * helper; the machine's own helpers, hooks and SSH command stay switched off like every network run.
+ * Connector-owned TRANSFER of one HTTPS repository (ADR-0128: a configuration-isolated Git receives
+ * the connection's token, like the connected fetch). The environment and the global configuration
+ * are the isolated ones (`gitEnv`), so a global `http.<url>.sslVerify=false` or `insteadOf` rewrite
+ * can neither carry the token to an untrusted server nor redirect the clone, and redirects are never
+ * followed. Nothing is checked out: the caller checks the files out afterwards with
+ * `createGitConnectorCheckoutRunner`, under the person's own configuration and with no credential.
  */
 export function createGitConnectorCloneRunner(
   credentialConfig: readonly string[],
   dispatch: GitProcessSpawn,
 ): GitProcessRunner {
   const run = createGitProcessRunnerWithFixedArgs(
-    () => ({ ...networkGitEnv(), GIT_ALLOW_PROTOCOL: "https" }),
-    [...NETWORK_CONFIG_ARGS, ...credentialConfig],
+    () => ({ ...gitEnv(), GIT_ALLOW_PROTOCOL: "https" }),
+    [...NETWORK_CONFIG_ARGS, "-c", "http.followRedirects=false", ...credentialConfig],
     dispatch,
   );
   return async (args, options) => {
+    const index = findSubcommandIndex(args);
+    if (index === undefined || args[index] !== "clone")
+      return refusedOptionResult(gitSubcommand(args) ?? "clone", "config-override");
+    // The transfer never checks out: smudge filters would need the credential again, and the
+    // person's configuration must never run next to it.
+    const transfer = args.includes("--no-checkout")
+      ? args
+      : [...args.slice(0, index + 1), "--no-checkout", ...args.slice(index + 1)];
+    return await run(transfer, options);
+  };
+}
+
+const CHECKOUT_LISTING_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Checks out the files of a repository the connector already transferred. It runs under the
+ * person's own Git configuration (line endings, attributes) but with no credential helper, no
+ * hooks, no network protocol and no smudge: every configured filter driver is neutralized and Git
+ * LFS is told to skip its smudge, so a filter that would need the one-use credential again cannot
+ * fail the clone. The result reports how many drivers were neutralized.
+ */
+export function createGitConnectorCheckoutRunner(): GitProcessRunner {
+  const buildEnv = (): NodeJS.ProcessEnv => ({
+    ...networkGitEnv(),
+    GIT_ALLOW_PROTOCOL: "",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_LFS_SKIP_SMUDGE: "1",
+  });
+  const runWith = (extra: readonly string[]): GitProcessRunner =>
+    createGitProcessRunnerWithFixedArgs(buildEnv, [...NETWORK_CONFIG_ARGS, ...extra]);
+  return async (args, options) => {
     const command = gitSubcommand(args);
-    return command === "clone"
-      ? await run(args, options)
-      : refusedOptionResult(command ?? "clone", "config-override");
+    if (command !== "checkout")
+      return refusedOptionResult(command ?? "checkout", "config-override");
+    if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
+    const listing = await runWith([])(configNamesArgs(args), {
+      ...options,
+      maxBytes: CHECKOUT_LISTING_MAX_BYTES,
+      onOutput: undefined,
+      stallTimeoutMs: undefined,
+    });
+    if (listing.timedOut === true || listing.aborted === true)
+      return { ...listing, stdout: "", stderr: "" };
+    if (listing.truncated || listing.exitCode !== 0)
+      return refusedOptionResult("filter", "config-override");
+    const names = filterDriverNames(listing.stdout);
+    if (!names.every((name) => FILTER_DRIVER_NAME_OVERRIDABLE.test(name)))
+      return refusedOptionResult("filter", "config-override");
+    const result = await runWith(filterNeutralizingArgs(names))(args, options);
+    return { ...result, skippedFilterDrivers: names.length };
   };
 }
 
@@ -923,6 +973,32 @@ export const gitFileOnlySyncRunner: GitProcessRunner = async (args, options) => 
     return refusedOptionResult(command ?? "sync", "config-override");
   if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
   const env = { ...networkGitEnv(), GIT_ALLOW_PROTOCOL: "file" };
+  return await createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS)(args, options);
+};
+
+// The subcommands that rewrite the person's checkout from commits already in the repository, and
+// the two reads (`diff`, `ls-files`) that tell whether such a rewrite would overwrite an ignored file.
+const WORKTREE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "switch",
+  "merge",
+  "rebase",
+  "diff",
+  "ls-files",
+]);
+
+/**
+ * A run that rewrites the person's checkout from commits already in the repository: the pull
+ * request switch, the merge or rebase after a pinned fetch, and the undo of a pull that stopped.
+ * It runs with the person's own Git configuration, as their pull does, so checkout filters such as
+ * Git LFS convert files the same way and an undo sees the tree the pull made, and with hooks off,
+ * so a hook a pull request brings along never runs. Nothing remote-facing is allowed.
+ */
+export const gitWorktreeWriteRunner: GitProcessRunner = async (args, options) => {
+  const command = gitSubcommand(args);
+  if (command === undefined || !WORKTREE_WRITE_SUBCOMMANDS.has(command))
+    return refusedOptionResult(command ?? "worktree-write", "config-override");
+  if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
+  const env = networkGitEnv();
   return await createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS)(args, options);
 };
 

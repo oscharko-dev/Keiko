@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 430,
-  "completeClassCount": 430,
+  "supportedClassCount": 431,
+  "completeClassCount": 431,
   "completeness": "complete",
   "classes": [
     {
@@ -35351,6 +35351,74 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "git-clone-outcome",
+      "requirementContract": "git-clone-outcome",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["end"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": [],
+        "end": ["git.clone.outcome"],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "git.clone.outcome",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["git.clone.outcome"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "git.clone.outcome",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "connected",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "filtersSkipped",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "removed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.clone.outcome.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "git-commit-draft",
       "requirementContract": "git-commit-draft",
       "productSurfaces": ["keiko-server"],
@@ -42228,6 +42296,12 @@
               "required": false
             },
             {
+              "name": "reviewerUnknown",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "reviewers",
               "type": "integer",
               "dataClass": "count",
@@ -42238,6 +42312,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "reviewsIncomplete",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "templates",

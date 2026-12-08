@@ -3,6 +3,7 @@ import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { MAX_GITHUB_POD_REPOSITORIES } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import * as windows from "@oscharko-dev/keiko-security/windows-owner-private";
 import {
   gitHubConfig,
@@ -259,6 +260,40 @@ it("accepts repository slugs and defers their numeric IDs to startup", () => {
     expect(() => gitHubConfig({ ...config, repositories: ["team/project"] }, base)).toThrow(
       /numeric repository ID/u,
     );
+  });
+});
+
+it("accepts the owners the product contract accepts, such as one with an underscore", () => {
+  inDirectory((base) => {
+    const setup = gitHubSetup(
+      {
+        ...BASE,
+        url: "https://github.com",
+        repositories: ["mona_acme/repo", { owner: "mona_acme", name: "other" }],
+        defaultRepository: "mona_acme/repo",
+      },
+      base,
+    );
+    expect(setup.repositories.map(({ owner, name }) => `${owner}/${name}`)).toEqual([
+      "mona_acme/repo",
+      "mona_acme/other",
+    ]);
+    expect(setup.defaultRepository).toEqual({ slug: "mona_acme/repo" });
+  });
+});
+
+it("refuses a scope beyond the contract's repository limit while parsing, before any request", () => {
+  inDirectory((base) => {
+    const repositories = Array.from(
+      { length: MAX_GITHUB_POD_REPOSITORIES + 1 },
+      (_, index) => `team/repo-${String(index)}`,
+    );
+    expect(() =>
+      gitHubSetup(
+        { ...BASE, url: "https://github.com", repositories, defaultRepository: "team/repo-0" },
+        base,
+      ),
+    ).toThrow(new RegExp(`${String(MAX_GITHUB_POD_REPOSITORIES)} repositories`, "u"));
   });
 });
 

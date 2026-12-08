@@ -322,6 +322,8 @@ class CodingGitHubPodService implements CodingGitHubPods {
     };
     return {
       previewThread: (args) => reviews()?.previewThread(args),
+      describeThread: (args, signal) =>
+        reviews()?.describeThread(args, signal) ?? Promise.resolve(undefined),
       preview: (tool, args, signal) =>
         reviews()?.preview(tool, args, signal) ??
         Promise.resolve({ reason: "confirmation-required" }),

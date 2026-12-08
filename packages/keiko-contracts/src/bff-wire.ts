@@ -974,6 +974,11 @@ export interface ProjectResponseWarning {
 export interface ProjectResponse {
   readonly project: ProjectWithAvailability;
   readonly warning?: ProjectResponseWarning | undefined;
+  /**
+   * A clone through a Pod connection skipped configured checkout filters (Git LFS), so large files
+   * may be pointer files until the person fetches them.
+   */
+  readonly notice?: "filters-skipped" | undefined;
 }
 
 export interface ChatsResponse {

@@ -2501,7 +2501,10 @@ export function GitClientWindow({
       layout={useCommitWorkspace ? "workspace" : "sidebar"}
       onPreview={previewCommitDraft}
       onCommit={commitChanges}
-      onCreateBranch={openNewBranchDialog}
+      onCreateBranch={
+        activeStatus?.operationInProgress === undefined ? openNewBranchDialog : undefined
+      }
+      operationInProgress={activeStatus?.operationInProgress}
       onCreatePullRequest={() => openRightPane("pull-request")}
       onMerge={() => openRightPane("merge")}
     />
@@ -2681,7 +2684,16 @@ export function GitClientWindow({
           currentBranch={
             activeStatus?.branch ?? activeBranches.find((branch) => branch.current)?.name ?? ""
           }
-          detachedCommit={activeStatus?.detached === true ? activeStatus.headCommit : undefined}
+          detachedCommit={
+            activeStatus?.detached === true && activeStatus.operationInProgress === undefined
+              ? activeStatus.headCommit
+              : undefined
+          }
+          blockedReason={
+            activeStatus?.operationInProgress === undefined
+              ? undefined
+              : optionalT(`gitClientWindow.ui.operation.${activeStatus.operationInProgress}`)
+          }
           busy={branchActions.flow.busy}
           outcome={branchOutcome}
           error={branchActions.flow.error}

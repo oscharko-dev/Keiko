@@ -29,6 +29,7 @@ export type GitSyncOutcome =
   | "no-upstream"
   | "detached-head"
   | "dirty-worktree" // pull blocked: local changes would be overwritten
+  | "ignored-file-overwrite" // pull blocked: a file Git ignores would be overwritten
   | "not-fast-forward" // pull --ff-only refused
   | "authority-denied" // admitted authority changed or narrowed before remote dispatch
   | "auth-failed"
@@ -48,6 +49,7 @@ export const GIT_SYNC_OUTCOMES: readonly GitSyncOutcome[] = Object.freeze([
   "no-upstream",
   "detached-head",
   "dirty-worktree",
+  "ignored-file-overwrite",
   "not-fast-forward",
   "authority-denied",
   "auth-failed",

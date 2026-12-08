@@ -115,12 +115,16 @@ const TOTALS = object(
 
 const WINDOW_DATE = { type: "string", pattern: GITHUB_AUDIT_DATE_PATTERN } as const;
 const WINDOW_LOGIN = { type: "string", pattern: GITHUB_AUDIT_LOGIN_PATTERN } as const;
-const WINDOW_INPUT = {
+/** The filters of a windowed question: what Chat's `github.read` must accept as well. */
+export const GITHUB_AUDIT_WINDOW_FILTERS = {
   since: WINDOW_DATE,
   until: WINDOW_DATE,
   mergedOnly: { type: "boolean" },
   author: WINDOW_LOGIN,
   reviewer: WINDOW_LOGIN,
+} as const;
+const WINDOW_INPUT = {
+  ...GITHUB_AUDIT_WINDOW_FILTERS,
   cursor: { type: "string", pattern: GITHUB_AUDIT_CURSOR_PATTERN },
 } as const;
 const REVIEWER = object(
@@ -155,6 +159,19 @@ const WINDOW_RESULT = object(
     ),
     reviewers: { type: "array", maxItems: GITHUB_AUDIT_REVIEWERS_MAX, items: REVIEWER },
     reviewersOmitted: NATURAL,
+    // Which date places a pull request, how a bare day is read and what the reviewer counts cover.
+    dateBasis: object(
+      {
+        placedBy: { type: "string", enum: ["merged_at", "updated_at"] },
+        bareDays: { type: "string", enum: ["utc"] },
+        reviews: { type: "string", enum: ["all-dates"] },
+      },
+      ["placedBy", "bareDays", "reviews"],
+    ),
+    // Pull requests whose reviews were not all read; of those, the ones a reviewer filter could not
+    // place because the reviewer may be among the reviews that were not read.
+    reviewsIncomplete: NATURAL,
+    reviewerUnknown: NATURAL,
     complete: { type: "boolean" },
   },
   ["mergedOnly", "scanned", "pulls", "merged", "notMerged", "decisions", "complete"],
@@ -212,7 +229,7 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
 
 export interface GitHubReviewAuditOptions<Context extends ManagedMcpInvocationContext> extends Pick<
   GitHubReadProviderOptions<Context>,
-  "binding" | "request" | "reviewTemplates"
+  "binding" | "request" | "reviewTemplates" | "foreignTarget"
 > {
   readonly observe?: (correlationId: string, observation: GitHubReviewAuditObservation) => void;
   /** The clock a windowed question starts by; milliseconds since the epoch. */
@@ -265,6 +282,8 @@ function connect<Context extends ManagedMcpInvocationContext>(
   args: CatalogJsonObject,
   context: Context,
 ): Connection | GitHubReadRefusal {
+  // A link to another GitHub host refuses every read of the turn, like the other reads.
+  if (options.foreignTarget?.(context) !== undefined) return "repository-outside-scope";
   const binding = options.binding(context);
   if (binding === undefined) return "connector-scope-missing";
   const page = args.page === undefined ? 1 : positive(args.page);

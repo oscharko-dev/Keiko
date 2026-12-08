@@ -111,7 +111,10 @@ identity check returned (`node(id: $repository) { ... on Repository { databaseId
 and the projection refuses a page whose `databaseId` is not the approved repository ID. It passed
 GraphQL.js 16.12.0 validation against GitHub's published SDL for every supported deployment; the
 new document was re-validated against all six snapshots below on 2026-12-03 with empty error
-arrays and matching digests. The hermetic managed-provider test pins the
+arrays and matching digests. On 2026-12-08 each comment gained `author { login }`, so a thread
+resolution approval can name who opened the thread (#4659); the changed document was re-validated
+against the same six digest-verified snapshots with six empty error arrays, and a negative control
+(`author { loginX }`) was rejected by every snapshot. The hermetic managed-provider test pins the
 SHA-256 of that exact production document. GitHub publishes the SDL through its public schema
 documentation. [GitHub GraphQL public schema](https://docs.github.com/en/graphql/overview/public-schema)
 

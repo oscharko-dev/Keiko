@@ -208,7 +208,7 @@ const RESULT_FIXTURES: readonly ResultFixture[] = [
     item: { id: "7001", name: "keiko.tgz", byteCount: 14, digest: `sha256:${"d".repeat(64)}` },
     facts: [
       ["14 bytes", "14 Byte"],
-      ["Checksum sha256:dddddddddddd", "Prüfsumme sha256:dddddddddddd"],
+      ["Checksum sha256:dddddddddddd…", "Prüfsumme sha256:dddddddddddd…"],
     ],
   },
   {
@@ -2504,5 +2504,141 @@ describe("operations Keiko does not support yet", () => {
     expect(gitHubResultView({ ...row, call: { ...call, name: "github_write" } })?.refusalHint).toBe(
       "githubChange.rerunPermission",
     );
+  });
+});
+
+describe("review finding fixes (#4659)", () => {
+  const refusal = (extra: CatalogJsonObject): ChatToolExchange =>
+    refusalExchange({
+      operation: "github.submit-review",
+      outcome: "refused",
+      reason: "pull-request-changed",
+      ...extra,
+    });
+
+  it("renders the counts of a moved head, with at least and the rewritten history", () => {
+    renderTranscript(
+      refusal({
+        changedCommits: 1,
+        changedFiles: 3,
+        changedFilesAtLeast: true,
+        changedHistoryRewritten: true,
+        message: "ignored model-facing text",
+      }),
+    );
+    expect(
+      screen.getByText(
+        "Since the staged revision: 1 commit and at least 3 files changed. The branch history was rewritten.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("says one file and several commits in the singular and plural", () => {
+    renderTranscript(refusal({ changedCommits: 2, changedFiles: 1 }));
+    expect(
+      screen.getByText("Since the staged revision: 2 commits and 1 file changed."),
+    ).toBeVisible();
+  });
+
+  it("shows no Not supported card for a tool that is not a GitHub tool", () => {
+    const row = refusalExchange(
+      { outcome: "refused", reason: "operation-not-supported", grade: "deferred" },
+      "mcp.acme.lookup" as CanonicalToolId,
+    );
+    expect(
+      gitHubResultView({ ...row, call: { ...call, name: "mcp.acme.lookup" } }),
+    ).toBeUndefined();
+  });
+
+  it("uses the singular for exactly one byte and shortens a checksum with an ellipsis", () => {
+    const row = readExchange({
+      operation: "github.content",
+      items: [{ path: "a.txt", type: "file", byteCount: 1 }],
+    });
+    renderTranscript(row);
+    expect(screen.getByText(/1 byte(?!s)/u)).toBeVisible();
+  });
+
+  it("names both sides of a range that crosses versions", () => {
+    render(
+      <I18nProvider>
+        <GitHubReviewConfirmation
+          review={{
+            repository: "fixture/project",
+            repositoryId: 1,
+            number: 33,
+            head: "a".repeat(40),
+            digest: "b".repeat(64),
+            event: "COMMENT",
+            body: "Cross.",
+            comments: [
+              {
+                path: "src/a.ts",
+                line: 12,
+                side: "RIGHT",
+                startLine: 40,
+                startSide: "LEFT",
+                body: "x",
+              },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    );
+    expect(
+      screen.getAllByText(
+        "Comment on lines 40 (previous version) to 12 (new version) in src/a.ts",
+      )[0],
+    ).toBeVisible();
+  });
+});
+
+describe("review audit caveats (#4659)", () => {
+  const audit = (window: Record<string, unknown>): ChatToolExchange =>
+    readExchange({
+      operation: "github.review-audit",
+      outcome: "succeeded",
+      repository: "synthetic/review",
+      totals: { pulls: 1, follows: 0, lacks: 0, none: 1, reviewsConsidered: 1, reviewsOmitted: 0 },
+      pullsOmitted: 0,
+      truncated: true,
+      templateCount: 0,
+      untrusted: true,
+      detailOmitted: false,
+      window: {
+        scanned: 1,
+        pulls: 1,
+        merged: 1,
+        notMerged: 0,
+        decisions: { approved: 0, changesRequested: 0, noApproval: 1, unverified: 0 },
+        reviewers: [],
+        complete: true,
+        ...window,
+      },
+      pulls: [],
+    });
+
+  it("says which date places a pull request and what the counts could not cover", () => {
+    renderTranscript(
+      audit({
+        dateBasis: { placedBy: "merged_at", bareDays: "utc", reviews: "all-dates" },
+        reviewsIncomplete: 2,
+        reviewerUnknown: 1,
+      }),
+    );
+    expect(screen.getByText(/placed in the window by the date it was merged/u)).toBeVisible();
+    expect(screen.getByText(/counts as a UTC day/u)).toBeVisible();
+    expect(
+      screen.getByText(/Pull requests whose reviews were read only in part: 2/u),
+    ).toBeVisible();
+    expect(
+      screen.getByText("1 review has no known reviewer. It is in no reviewer's count."),
+    ).toBeVisible();
+  });
+
+  it("shows no caveat for a complete audit", () => {
+    renderTranscript(audit({ reviewsIncomplete: 0, reviewerUnknown: 0 }));
+    expect(screen.queryByText(/read only in part/u)).toBeNull();
+    expect(screen.queryByText(/no known reviewer/u)).toBeNull();
   });
 });

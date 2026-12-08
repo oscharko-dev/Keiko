@@ -187,14 +187,14 @@ describe("pull request creation advisory", () => {
     });
   });
 
-  it("treats a template without headings as nothing to keep", async () => {
+  it("says a template without section headings has none to compare, not that there is no template", async () => {
     const contents = {
       "": [entry("pull_request_template.md")],
       "pull_request_template.md": file("pull_request_template.md", "Describe your change."),
     };
     expect(
       await previewGitHubPullTemplate(input({ base: "main" }), repositoryWith(contents) as never),
-    ).toEqual({ pullTemplate: { state: "none" } });
+    ).toEqual({ pullTemplate: { state: "no-sections" } });
   });
 });
 

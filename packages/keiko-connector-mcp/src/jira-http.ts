@@ -11,10 +11,9 @@ import type { ApplicationPorts } from "./application.js";
 import type { JiraConfig } from "./config.js";
 
 type Lifecycle = Omit<AtlassianHttpLifecycleOptions, "reportObservationFailure">;
-type HttpFactory = (
-  context: ConnectorMcpInvocation,
-  lifecycle?: Lifecycle,
-) => AtlassianHttpBodyPort;
+/** What an outbound call needs of its caller: a correlation and the live-authority check. */
+export type JiraCallContext = Pick<ConnectorMcpInvocation, "correlationId" | "beforeEffect">;
+type HttpFactory = (context: JiraCallContext, lifecycle?: Lifecycle) => AtlassianHttpBodyPort;
 
 function target(
   baseUrl: string,

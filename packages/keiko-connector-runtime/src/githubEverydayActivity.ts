@@ -36,6 +36,7 @@ const REASONS = [
   "branch-protected",
   "branch-open-base",
   "branch-changed",
+  "run-in-progress",
   "outcome-unknown",
   "transport",
   "aborted",
@@ -253,6 +254,10 @@ const REVIEW_AUDIT = defineActivityLogOperation({
     noApproval: { type: "integer", dataClass: "count", required: false },
     unverified: { type: "integer", dataClass: "count", required: false },
     reviewers: { type: "integer", dataClass: "count", required: false },
+    // Pull requests whose reviews were not all read, and of those, the ones a reviewer filter
+    // could not place.
+    reviewsIncomplete: { type: "integer", dataClass: "count", required: false },
+    reviewerUnknown: { type: "integer", dataClass: "count", required: false },
     complete: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],
@@ -405,6 +410,7 @@ const ERROR_KIND: Readonly<
   "branch-protected": null,
   "branch-open-base": null,
   "branch-changed": null,
+  "run-in-progress": null,
   aborted: null,
 };
 

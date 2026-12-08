@@ -820,6 +820,27 @@ describe("local mutation routes — real specs through the route group (direct h
     expect(adapter.calls()).toEqual([]);
   });
 
+  it.each(["HEAD~1", "main", "HEAD", "0123456", "0123456789abcdef0123456789abcdef0123456g"])(
+    "refuses a revision start that is not an object id (%s) before Git runs",
+    async (startPointRefHash) => {
+      const adapter = recordingAdapter();
+      const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+        ctxFor(CREATE, {
+          schemaVersion: "1",
+          projectId,
+          branchName: "keep-work",
+          baseBranchName: "HEAD",
+          startPointRefHash,
+          startPointKind: "revision",
+          userInitiated: true,
+        }),
+        deps(),
+      );
+      expect(res.status).toBe(400);
+      expect(adapter.calls()).toEqual([]);
+    },
+  );
+
   it("denies branch creation outside the accepted run head and allowed prefix", async () => {
     const adapter = recordingAdapter();
     const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { executeGitHubMutation } from "./everydayMutation.js";
+import { GITHUB_RERUN_READBACK_DELAYS_MS, previewGitHubRerun } from "./rerunFailedJobs.js";
 import { gitHubReviewWriteWire } from "./requests.js";
 import { GITHUB_NOT_SUPPORTED_RULE } from "./refusals.js";
 import { githubWriteOperations } from "./registry.js";
@@ -20,6 +21,7 @@ const MOVED = "b".repeat(40);
 const PULL_PATH = "/repositories/17/pulls/7";
 const RUN_PATH = "/repositories/17/actions/runs/900";
 const ARGS = { number: 7, runId: 900 };
+const instant = (): Promise<void> => Promise.resolve();
 
 function response(
   body: unknown,
@@ -32,6 +34,8 @@ const pull = (head = HEAD): ReturnType<typeof response> =>
 const run = (overrides: Readonly<Record<string, unknown>> = {}): ReturnType<typeof response> =>
   response({
     id: 900,
+    name: "CI",
+    event: "pull_request",
     head_sha: HEAD,
     status: "completed",
     conclusion: "failure",
@@ -60,8 +64,10 @@ function ports(
   read: Mock<GitHubReviewSubmitPorts["read"]>;
   write: Mock<GitHubReviewSubmitPorts["write"]>;
   current: () => boolean;
+  pause: () => Promise<void>;
 } {
   return {
+    pause: instant,
     read: read as Mock<GitHubReviewSubmitPorts["read"]>,
     write: vi.fn<GitHubReviewSubmitPorts["write"]>(() => Promise.resolve(write)),
     current: () => true,
@@ -91,6 +97,60 @@ describe("re-running failed jobs", () => {
     expect(p.write).toHaveBeenCalledTimes(1);
   });
 
+  it("waits, within a bound, for GitHub to register the next attempt before reading it back", async () => {
+    const pause = vi.fn(instant);
+    const read = github({
+      [PULL_PATH]: [pull()],
+      [RUN_PATH]: [run(), run(), run(), run({ run_attempt: 2 })],
+    });
+    const p = { ...ports(read), pause };
+    await expect(
+      executeGitHubMutation("github.rerun-failed-jobs", ARGS, binding, p),
+    ).resolves.toEqual({ outcome: "completed", number: 7 });
+    expect(pause).toHaveBeenCalledTimes(2);
+    expect(p.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting after the bounded number of reads", async () => {
+    const pause = vi.fn(instant);
+    const read = github({ [PULL_PATH]: [pull()], [RUN_PATH]: [run()] });
+    const p = { ...ports(read), pause };
+    await executeGitHubMutation("github.rerun-failed-jobs", ARGS, binding, p);
+    expect(pause).toHaveBeenCalledTimes(GITHUB_RERUN_READBACK_DELAYS_MS.length);
+  });
+
+  it("does not run a run that moved on since the card showed it", async () => {
+    const p = {
+      ...ports(github({ [PULL_PATH]: [pull()], [RUN_PATH]: [run({ run_attempt: 3 })] })),
+      approvedRerun: { head: HEAD, attempt: 2 },
+    };
+    await expect(
+      executeGitHubMutation("github.rerun-failed-jobs", ARGS, binding, p),
+    ).resolves.toEqual({ outcome: "refused", reason: "approval-stale" });
+    expect(p.write).not.toHaveBeenCalled();
+  });
+
+  it("reads the workflow, event, attempt and head the card shows", async () => {
+    const read = github({
+      [PULL_PATH]: [pull()],
+      [RUN_PATH]: [run({ name: "  Release\u0007 build  ", event: "workflow_dispatch" })],
+    });
+    await expect(previewGitHubRerun(read, 17, ARGS)).resolves.toEqual({
+      pin: { head: HEAD, attempt: 1 },
+      rerun: { workflow: "Release build", event: "workflow_dispatch", attempt: 1, head: HEAD },
+    });
+  });
+
+  it.each([
+    ["no name", { name: undefined, path: undefined }],
+    ["an event that is not a plain word", { event: "push; drop" }],
+  ])("shows nothing for a run with %s", async (_name, overrides) => {
+    const read = github({ [PULL_PATH]: [pull()], [RUN_PATH]: [run(overrides)] });
+    await expect(previewGitHubRerun(read, 17, ARGS)).resolves.toEqual({
+      reason: "github-response-unavailable",
+    });
+  });
+
   it("does not report success when the readback shows another head", async () => {
     const p = ports(
       github({
@@ -105,11 +165,7 @@ describe("re-running failed jobs", () => {
 
   it.each([
     ["a run at another head than the pull request", { head_sha: MOVED }, "pull-request-changed"],
-    [
-      "a run that is still running",
-      { status: "in_progress", conclusion: null },
-      "invalid-arguments",
-    ],
+    ["a run that is still running", { status: "in_progress", conclusion: null }, "run-in-progress"],
     ["a successful run", { conclusion: "success" }, "invalid-arguments"],
     ["a run of another repository", { repository: { id: 18 } }, "github-response-unavailable"],
     ["a run with another id", { id: 901 }, "github-response-unavailable"],

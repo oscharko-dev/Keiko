@@ -1027,19 +1027,21 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.branchChanged": "The branch changed while Keiko was working. Ask again.",
   "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
   "chat.git.reason.mergeInProgress":
-    "A merge is waiting to be finished in this repository. Resolve the conflicted files and commit to finish it, or abort the merge. Nothing was changed.",
+    "A merge is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
   "chat.git.reason.rebaseInProgress":
-    "A rebase is waiting to be finished in this repository. Resolve the conflicted files and continue the rebase, or abort it. Nothing was changed.",
+    "A rebase is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
   "chat.git.reason.cherryPickInProgress":
-    "A cherry-pick is waiting to be finished in this repository. Resolve the conflicted files and commit to finish it, or abort the cherry-pick. Nothing was changed.",
+    "A cherry-pick is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
   "chat.git.reason.revertInProgress":
-    "A revert is waiting to be finished in this repository. Resolve the conflicted files and commit to finish it, or abort the revert. Nothing was changed.",
+    "A revert is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
   "chat.git.reason.startPointNotFound":
     "The starting point is not a branch or commit of this repository. Nothing was changed.",
   "chat.git.reason.pullConflicts":
     "The pull would conflict with your local commits, so Keiko undid it. Nothing was changed. The answer names the conflicting files.",
   "chat.git.reason.pullAbortFailed":
     "The pull stopped on a conflict and Keiko could not fully undo it. Check the Git status before you go on.",
+  "chat.git.reason.ignoredFileOverwrite":
+    "A file Git ignores, such as a local settings file, would be overwritten. Move or remove it first. Nothing was changed.",
   "chat.git.reason.pullRequestNotFound":
     "The remote has no pull request with this number. Nothing was changed.",
   "chat.git.reason.operationInProgress":
@@ -2604,7 +2606,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.tokenGuide.write.issues":
     "Issues: Read and write (create, update and comment on issues and pull requests)",
   "githubPods.tokenGuide.write.contents":
-    "Contents: Read and write (create and delete branches, merge pull requests, create and publish releases)",
+    "Contents: Read and write (create and delete branches, merge pull requests, create and publish releases, generate release notes)",
   "githubPods.tokenGuide.write.actions": "Actions: Read and write (re-run failed jobs)",
   "githubPods.tokenGuide.access":
     "Choose the account or organization that owns the repositories as the resource owner. If the organization has to approve tokens, the token reads only public data until an administrator approves it. A classic token for an organization with single sign-on needs Configure SSO after it is created.",
@@ -2667,6 +2669,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "An inline comment is outside the current diff. Update its file or line and stage the review again.",
   "githubReview.movedHead":
     "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft.",
+  "githubReview.movedHeadSince": "Since the staged revision: {commits} and {files} changed.",
+  "githubReview.movedHeadCommits": "{count} commits",
+  "githubReview.movedHeadCommitOne": "1 commit",
+  "githubReview.movedHeadFiles": "{count} files",
+  "githubReview.movedHeadFileOne": "1 file",
+  "githubReview.movedHeadFilesAtLeast": "at least {count} files",
+  "githubReview.movedHeadFilesAtLeastOne": "at least 1 file",
+  "githubReview.movedHeadRewritten": "The branch history was rewritten.",
   "githubReview.alreadyPublished":
     "This text is already on the pull request. Open GitHub to verify it.",
   "githubReview.turnBlocked":
@@ -2755,9 +2765,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubReview.replyExcerptShortened": "The original comment is shortened here.",
   "githubReview.hiddenCharacters":
     "The text contains {count} hidden characters. They are marked below as ‹U+…›.",
+  "githubReview.hiddenCharactersOne":
+    "The text contains 1 hidden character. It is marked below as ‹U+…›.",
   "githubReview.digest": "Content digest",
   "githubReview.inline": "Comment on line {line} in {path} ({side})",
   "githubReview.inlineRange": "Comment on lines {start} to {line} in {path} ({side})",
+  "githubReview.inlineRangeSides":
+    "Comment on lines {start} ({startSide}) to {line} ({side}) in {path}",
   "githubReview.replacesEarlierDraft":
     "This draft replaces your earlier draft for this pull request. The earlier one can no longer be published.",
   "githubReview.inlineFileWithoutDiff":
@@ -2893,11 +2907,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubChange.value.no": "No",
   "githubChange.field.assets": "Attached files",
   "githubChange.field.pullTemplate": "Pull request template",
+  "githubChange.field.runId": "Workflow run ID",
+  "githubChange.field.workflow": "Workflow",
+  "githubChange.field.event": "Started by event",
+  "githubChange.field.attempt": "Current attempt",
   "githubChange.value.pullTemplate.kept":
     "The description keeps every section heading of the repository's template.",
   "githubChange.value.pullTemplate.missing":
     "The description lacks section headings of the repository's template ({count} missing). You can still create the pull request.",
   "githubChange.value.pullTemplate.none": "The repository has no pull request template.",
+  "githubChange.value.pullTemplate.no-sections":
+    "The repository's pull request template has no section headings to compare, so Keiko cannot check the description against it.",
   "githubChange.value.pullTemplate.unavailable":
     "Keiko could not read the repository's pull request template.",
   "githubChange.field.becomesLatest": "Becomes the latest release",
@@ -2961,6 +2981,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The pull request changed after the preview. Keiko did not send the merge. Review the current revisions and request it again.",
   "githubChange.unknown":
     "GitHub did not confirm the outcome. Check the target before trying again.",
+  "githubChange.runInProgress":
+    "This workflow run has not finished yet, so it has no failed jobs to run again. Wait until it ends and ask again.",
   "githubChange.mergeBlocked":
     "Merge blocked by the current pull request checks or branch requirements.",
   "githubChange.declined": "The change was declined.",
@@ -2992,6 +3014,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.additions": "Added: {count}",
   "githubResults.deletions": "Removed: {count}",
   "githubResults.byteCount": "{count} bytes",
+  "githubResults.byteCountOne": "1 byte",
   "githubResults.line": "Line {count}",
   "githubResults.open": "Open",
   "githubResults.closed": "Closed",
@@ -3028,6 +3051,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.auditReviews": "Reviews audited: {count}",
   "githubResults.auditSummaryPulls":
     "{pulls} pull requests in the window: {merged} merged, {notMerged} not merged",
+  "githubResults.auditSummaryPullsOne":
+    "1 pull request in the window: {merged} merged, {notMerged} not merged",
   "githubResults.auditSummaryFilters": "Window: {filters}",
   "githubResults.auditFilterSince": "since {value}",
   "githubResults.auditFilterUntil": "until {value}",
@@ -3039,13 +3064,35 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Merged with changes requested on the merged version: {count}",
   "githubResults.auditDecisionNone": "Merged without an approval: {count}",
   "githubResults.auditDecisionUnverified": "Could not be verified, reviews not fully read: {count}",
-  "githubResults.auditTemplates":
-    "Review template: {follows} follow it, {lacks} lack sections, {none} follow none",
+  "githubResults.auditTemplates": "Review template: {parts}",
+  "githubResults.auditTemplatesFollows": "{count} follow it",
+  "githubResults.auditTemplatesFollowsOne": "1 follows it",
+  "githubResults.auditTemplatesLacks": "{count} lack sections",
+  "githubResults.auditTemplatesLacksOne": "1 lacks sections",
+  "githubResults.auditTemplatesNone": "{count} follow none",
+  "githubResults.auditTemplatesNoneOne": "1 follows none",
   "githubResults.auditReviewer":
     "{login}: {pulls} pull requests (approved {approved}, changes requested {changes}, comments only {comments})",
+  "githubResults.auditReviewerOne":
+    "{login}: 1 pull request (approved {approved}, changes requested {changes}, comments only {comments})",
   "githubResults.auditReviewersMore": "{count} more reviewers are not listed",
+  "githubResults.auditReviewersMoreOne": "1 more reviewer is not listed",
   "githubResults.auditPartial":
     "Not complete yet: {scanned} pull requests read so far. These counts cover only those.",
+  "githubResults.auditPlacedByMerged":
+    "A pull request is placed in the window by the date it was merged. A date without a time counts as a UTC day. Reviews of any date are included.",
+  "githubResults.auditPlacedByUpdated":
+    "A pull request is placed in the window by the date it was last updated. A date without a time counts as a UTC day. Reviews of any date are included.",
+  "githubResults.auditReviewsIncomplete":
+    "Pull requests whose reviews were read only in part: {count}. Their counts may be too low.",
+  "githubResults.auditReviewsIncompleteOne":
+    "1 pull request had its reviews read only in part. Its counts may be too low.",
+  "githubResults.auditReviewerUnknown":
+    "Reviews without a known reviewer: {count}. They are in no reviewer's count.",
+  "githubResults.auditReviewerUnknownOne":
+    "1 review has no known reviewer. It is in no reviewer's count.",
+  "githubResults.auditPartialOne":
+    "Not complete yet: 1 pull request read so far. These counts cover only that one.",
   "githubResults.auditRowApproved": "Merged with an approval",
   "githubResults.auditRowChanges": "Merged with changes requested",
   "githubResults.auditRowNone": "Merged without an approval",
@@ -3117,6 +3164,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The organization only allows approved IP addresses, and this computer's address is not on its list. Ask the organization's GitHub administrator to allow it.",
   "githubResults.rateLimitReset": "The limit resets at {time}.",
   "githubResults.rateLimitRetry": "Try again in {seconds} seconds.",
+  "githubResults.rateLimitRetryOne": "Try again in 1 second.",
   "githubResults.refused": "This GitHub read could not be completed.",
   "githubResults.morePages": "Only this page is shown. More results are available.",
   "githubResults.showMore": "Show more GitHub results",
@@ -3128,7 +3176,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.hidden": "Hidden content removed: {count}",
   "githubResults.empty": "No results.",
   "githubResults.searchCoverage": "Searched {searched} of {total} repositories.",
+  "githubResults.searchCoverageOne": "Searched {searched} of 1 repository.",
   "githubResults.searchWait": "Wait {seconds} seconds before continuing this search.",
+  "githubResults.searchWaitOne": "Wait 1 second before continuing this search.",
   "githubResults.searchWindow":
     "The local search window is full. Wait before continuing this search.",
   "githubResults.searchIncomplete":
@@ -3861,6 +3911,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko could not open this repository. If it is private, add it to a GitHub Pod in Knowledge Pods so Keiko can use your GitHub connection.",
   "gitClientWindow.addRepository.code.connectionUnavailable":
     "Keiko could not use your GitHub connection for this repository. Check the connection in Knowledge Pods and try again.",
+  "gitClientWindow.addRepository.code.registrationFailed":
+    "The repository was cloned and kept in its folder, but Keiko could not add it. Use Open local repository to add that folder.",
+  "gitClientWindow.addRepository.notice.filtersSkipped":
+    "The repository was cloned. Your Git filters (for example Git LFS) were not run during this clone, so large files may still be pointer files. Fetch them in the folder with git lfs pull.",
+  "gitClientWindow.addRepository.done": "Done",
   "gitClientWindow.addRepository.progress.starting": "Connecting to the repository…",
   "gitClientWindow.addRepository.progress.preparing":
     "The server is preparing the files… {percent}%",
@@ -4118,6 +4173,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commitComposer.action.createPullRequest": "Create pull request",
   "commitComposer.action.merge": "Merge…",
   "commitComposer.action.commit": "Commit",
+  "commitComposer.preview.operationTitle": "Unfinished Git operation",
   "commitComposer.action.commitTo": "Commit to {branch}",
   "commitComposer.action.createBranchFirst": "Create branch first",
   "commitComposer.action.useDraft": "Use commit draft",
@@ -6578,6 +6634,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.result.noUpstream": "no upstream branch is configured",
   "gitClientWindow.sync.result.detachedHead": "HEAD is detached",
   "gitClientWindow.sync.result.dirtyWorktree": "local changes would be overwritten",
+  "gitClientWindow.sync.result.ignoredFileOverwrite": "an ignored file would be overwritten",
   "gitClientWindow.sync.result.notFastForward": "the branches have diverged",
   "gitClientWindow.sync.result.authFailed": "the credentials were rejected",
   "gitClientWindow.sync.result.untrustedHostKey": "the host key is not trusted",
@@ -6657,14 +6714,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.detachedHeadAt":
     "Detached HEAD at {commit}. Create a branch here to keep your work, or switch to an existing branch, before committing or syncing.",
   "gitClientWindow.ui.operation.merge":
-    "A merge is in progress. Resolve the conflicted files and commit to finish it, or abort the merge.",
+    "A merge is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
   "gitClientWindow.ui.operation.rebase":
-    "A rebase is in progress. Resolve the conflicted files and continue the rebase, or abort it.",
+    "A rebase is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
   "gitClientWindow.ui.operation.cherry-pick":
-    "A cherry-pick is in progress. Resolve the conflicted files and commit to finish it, or abort the cherry-pick.",
+    "A cherry-pick is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
   "gitClientWindow.ui.operation.revert":
-    "A revert is in progress. Resolve the conflicted files and commit to finish it, or abort the revert.",
+    "A revert is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
   "gitClientWindow.sync.detachedAt": "Detached HEAD at {commit}",
+  "gitClientWindow.sync.operationInProgress": "Unfinished Git operation",
   "gitClientWindow.ui.loadingRepos": "Loading repositories…",
   "gitClientWindow.ui.noReposYet": "No repositories yet. Connect or clone one to get started.",
   "gitClientWindow.ui.noRepoConnected": "No repository connected",

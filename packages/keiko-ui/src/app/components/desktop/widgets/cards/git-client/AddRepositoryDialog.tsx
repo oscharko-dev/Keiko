@@ -379,6 +379,8 @@ export function AddRepositoryDialog({
   const [cloneParent, setCloneParent] = useState<string | null>(null);
   const [destinationFollowsUrl, setDestinationFollowsUrl] = useState(true);
   const [busy, setBusy] = useState(false);
+  // A clone that finished with a notice stays open until the person has read it.
+  const [addedNotice, setAddedNotice] = useState(false);
   const [error, setError] = useState<string | null>(() =>
     initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
   );
@@ -475,7 +477,8 @@ export function AddRepositoryDialog({
         if (closedRef.current) return;
         setBusy(false);
         onAdded(res.project);
-        onClose();
+        if (res.notice === "filters-skipped") setAddedNotice(true);
+        else onClose();
       },
       (err: unknown) => {
         const outcome = closedRef.current ? "discarded-failed" : "failed";
@@ -542,15 +545,24 @@ export function AddRepositoryDialog({
 
   const chooserUnavailable = busy || chooser.picking || !chooser.supported;
 
+  // A running clone is stopped only by the person's explicit Cancel or Close: a click on the
+  // backdrop or Escape must not abort a long transfer and delete what it fetched.
+  const cloning = busy && mode === "clone";
+
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
       event.preventDefault();
-      onClose();
+      if (!cloning) onClose();
     }
   };
 
   const dialog = (
-    <div style={OVERLAY_STYLE} onPointerDown={onClose}>
+    <div
+      style={OVERLAY_STYLE}
+      onPointerDown={() => {
+        if (!cloning) onClose();
+      }}
+    >
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the native dialog owns Escape and backdrop pointer containment */}
       <dialog
         open
@@ -585,101 +597,118 @@ export function AddRepositoryDialog({
             </button>
           </div>
 
-          <fieldset
-            style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
-            aria-label={t("gitClientWindow.addRepository.mode")}
-          >
-            <button
-              type="button"
-              aria-pressed={mode === "clone"}
-              disabled={busy}
-              style={{
-                ...MODE_TAB_STYLE,
-                ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}),
-                ...disabledStyle(busy),
-              }}
-              onClick={() => {
-                setMode("clone");
-                setError(null);
-              }}
-            >
-              {t("gitClientWindow.addRepository.clone")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "open"}
-              disabled={busy}
-              style={{
-                ...MODE_TAB_STYLE,
-                ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}),
-                ...disabledStyle(busy),
-              }}
-              onClick={() => {
-                setMode("open");
-                setError(null);
-              }}
-            >
-              {t("gitClientWindow.addRepository.openLocal")}
-            </button>
-          </fieldset>
+          {addedNotice ? (
+            <>
+              <output style={{ ...SUBTLE_TEXT_STYLE, display: "block" }}>
+                {t("gitClientWindow.addRepository.notice.filtersSkipped")}
+              </output>
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button type="button" style={PRIMARY_BTN} onClick={onClose}>
+                  {t("gitClientWindow.addRepository.done")}
+                </button>
+              </div>
+            </>
+          ) : null}
 
-          {mode === "clone" ? (
-            <CloneFields
-              repositoryUrl={repositoryUrl}
-              destinationPath={shownDestination}
-              onRepositoryUrl={changeRepositoryUrl}
-              onDestinationPath={changeDestinationPath}
-              onChooseFolder={chooseCloneFolder}
-              chooserUnavailable={chooserUnavailable}
-              firstFieldRef={firstFieldRef}
-              t={t}
-            />
-          ) : (
-            <label style={FIELD_LABEL_STYLE}>
-              {t("gitClientWindow.addRepository.localPath")}
-              <span style={{ display: "flex", gap: "var(--space-3)" }}>
-                <input
-                  ref={firstFieldRef}
-                  style={{ ...INPUT_STYLE, flex: 1 }}
-                  value={localPath}
-                  onChange={(event) => {
-                    setLocalPath(event.target.value);
+          {addedNotice ? null : (
+            <>
+              <fieldset
+                style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
+                aria-label={t("gitClientWindow.addRepository.mode")}
+              >
+                <button
+                  type="button"
+                  aria-pressed={mode === "clone"}
+                  disabled={busy}
+                  style={{
+                    ...MODE_TAB_STYLE,
+                    ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}),
+                    ...disabledStyle(busy),
+                  }}
+                  onClick={() => {
+                    setMode("clone");
                     setError(null);
                   }}
-                  aria-label={t("gitClientWindow.addRepository.localPath")}
-                  placeholder={examplePath("existing-repo")}
+                >
+                  {t("gitClientWindow.addRepository.clone")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === "open"}
+                  disabled={busy}
+                  style={{
+                    ...MODE_TAB_STYLE,
+                    ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}),
+                    ...disabledStyle(busy),
+                  }}
+                  onClick={() => {
+                    setMode("open");
+                    setError(null);
+                  }}
+                >
+                  {t("gitClientWindow.addRepository.openLocal")}
+                </button>
+              </fieldset>
+
+              {mode === "clone" ? (
+                <CloneFields
+                  repositoryUrl={repositoryUrl}
+                  destinationPath={shownDestination}
+                  onRepositoryUrl={changeRepositoryUrl}
+                  onDestinationPath={changeDestinationPath}
+                  onChooseFolder={chooseCloneFolder}
+                  chooserUnavailable={chooserUnavailable}
+                  firstFieldRef={firstFieldRef}
+                  t={t}
                 />
-                <FolderButton
-                  label={t("gitClientWindow.addRepository.chooseLocal")}
-                  unavailable={chooserUnavailable}
-                  onChoose={chooseLocalRepository}
-                />
-              </span>
-            </label>
+              ) : (
+                <label style={FIELD_LABEL_STYLE}>
+                  {t("gitClientWindow.addRepository.localPath")}
+                  <span style={{ display: "flex", gap: "var(--space-3)" }}>
+                    <input
+                      ref={firstFieldRef}
+                      style={{ ...INPUT_STYLE, flex: 1 }}
+                      value={localPath}
+                      onChange={(event) => {
+                        setLocalPath(event.target.value);
+                        setError(null);
+                      }}
+                      aria-label={t("gitClientWindow.addRepository.localPath")}
+                      placeholder={examplePath("existing-repo")}
+                    />
+                    <FolderButton
+                      label={t("gitClientWindow.addRepository.chooseLocal")}
+                      unavailable={chooserUnavailable}
+                      onChoose={chooseLocalRepository}
+                    />
+                  </span>
+                </label>
+              )}
+
+              {busy && mode === "clone" ? (
+                <output style={CLONE_PROGRESS_STYLE}>{cloneProgressText(progress, t)}</output>
+              ) : null}
+
+              {error !== null ? (
+                <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>
+                  {error}
+                </p>
+              ) : null}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-4)" }}>
+                <button type="button" style={SECONDARY_BTN} onClick={onClose}>
+                  {t("gitClientWindow.addRepository.cancel")}
+                </button>
+                <button
+                  type="submit"
+                  style={{ ...PRIMARY_BTN, ...disabledStyle(busy || !canSubmit) }}
+                  disabled={busy || !canSubmit}
+                >
+                  {submitButtonLabel(busy, mode, t)}
+                </button>
+              </div>
+            </>
           )}
-
-          {busy && mode === "clone" ? (
-            <output style={CLONE_PROGRESS_STYLE}>{cloneProgressText(progress, t)}</output>
-          ) : null}
-
-          {error !== null ? (
-            <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>
-              {error}
-            </p>
-          ) : null}
-
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-4)" }}>
-            <button type="button" style={SECONDARY_BTN} onClick={onClose}>
-              {t("gitClientWindow.addRepository.cancel")}
-            </button>
-            <button
-              type="submit"
-              style={{ ...PRIMARY_BTN, ...disabledStyle(busy || !canSubmit) }}
-              disabled={busy || !canSubmit}
-            >
-              {submitButtonLabel(busy, mode, t)}
-            </button>
-          </div>
         </form>
       </dialog>
     </div>

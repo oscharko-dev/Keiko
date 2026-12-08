@@ -231,6 +231,23 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it("looks up a repository whose owner contains an underscore, as the product contract does", async () => {
+    vi.mocked(listGitHubRepositories).mockResolvedValue({ status: "listed", repositories: [] });
+    vi.mocked(findGitHubRepository).mockResolvedValue({
+      status: "found",
+      repository: { id: 77, owner: "mona_acme", name: "repo" },
+    });
+    const user = userEvent.setup();
+    await show(locale, <Selectable />);
+    await user.type(screen.getByRole("textbox", { name: labels.byName }), "mona_acme/repo{Enter}");
+    expect(await screen.findByRole("checkbox", { name: "mona_acme/repo" })).toBeChecked();
+    expect(findGitHubRepository).toHaveBeenCalledExactlyOnceWith(
+      CONNECTION,
+      "mona_acme/repo",
+      expect.any(AbortSignal),
+    );
+  });
+
   it("keeps a repository checked in the list while its lookup by name was running", async () => {
     vi.mocked(listGitHubRepositories).mockResolvedValue({
       status: "listed",

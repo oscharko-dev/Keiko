@@ -27,6 +27,7 @@ import {
   classifyGitRemoteFailure,
   createGitProcessRunner,
   GIT_BASE_ARGS,
+  gitWorktreeWriteRunner,
   networkGitEnv,
   type GitProcessOptions,
   type GitRemoteFailureReason,
@@ -63,6 +64,7 @@ import {
   type PullConflictRecovery,
   type PullRecoveryPorts,
 } from "./syncPullRecovery.js";
+import { UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
 import {
   pinSyncDestination,
   type PinnedSyncDestination,
@@ -113,6 +115,8 @@ type SyncRunner<Result> = (
 interface NormalizedSyncSeams {
   // Local config-isolated reads (status / remote / post-op re-read): never authenticate.
   readonly readRunner: GitProcessRunner;
+  // The undo of a stopped pull: the person's own configuration, as the pull ran with, hooks off.
+  readonly worktreeRunner: GitProcessRunner;
   // The actual `git fetch` / `git pull` network command: credential-capable, still fail-closed.
   readonly networkRunner: SyncRunner<GitHubSyncTransportResult>;
   readonly maxBytes: number;
@@ -188,6 +192,7 @@ function normalizeSeams(
   };
   return {
     readRunner,
+    worktreeRunner: seams.runner === undefined ? observe(gitWorktreeWriteRunner) : readRunner,
     networkRunner: seams.runner === undefined ? networkRunner : pinned(observe(seams.runner)),
     maxBytes: seams.maxBytes ?? DEFAULT_SYNC_MAX_BYTES,
     timeoutMs: seams.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS,
@@ -467,6 +472,8 @@ function classifyPullStderr(stderr: string): GitSyncOutcome | undefined {
     return "no-upstream";
   }
   if (text.includes("not possible to fast-forward")) return "not-fast-forward";
+  // Before the general case: a file Git does not track, or ignores, is in the way.
+  if (text.includes(UNTRACKED_OVERWRITE_PHRASE)) return "ignored-file-overwrite";
   if (text.includes("local changes") || text.includes("would be overwritten")) {
     return "dirty-worktree";
   }
@@ -474,7 +481,9 @@ function classifyPullStderr(stderr: string): GitSyncOutcome | undefined {
 }
 
 function isAlreadyUpToDate(stdout: string): boolean {
-  return stdout.toLowerCase().includes("already up to date");
+  const text = stdout.toLowerCase();
+  // A rebase says "Current branch main is up to date."
+  return text.includes("already up to date") || text.includes("is up to date");
 }
 
 function classifyOutcome(operation: GitSyncOperation, result: GitProcessResult): GitSyncOutcome {
@@ -557,9 +566,16 @@ async function readPostState(
   }
 }
 
+/** A network run, and the undo of a pull it stopped in the middle of a merge or rebase. */
+interface NetworkRun {
+  readonly result: GitHubSyncTransportResult | "authority-denied";
+  readonly conflict?: PullConflictRecovery | undefined;
+}
+
 /**
  * A pull rewrites the worktree: it waits for a runtime revert write in flight and never runs beside
- * one (`busy` when that write does not end in time). A fetch touches no worktree file.
+ * one (`busy` when that write does not end in time), and the undo of a pull it stopped runs inside
+ * the same hold. A fetch touches no worktree file.
  */
 async function runSyncNetworkGit(
   operation: GitSyncOperation,
@@ -567,10 +583,13 @@ async function runSyncNetworkGit(
   seams: ReturnType<typeof normalizeSeams>,
   remote: string | undefined,
   report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId" | "beforeRemoteDispatch">,
-): Promise<GitHubSyncTransportResult | "busy" | "authority-denied"> {
-  const run = async (): Promise<GitHubSyncTransportResult | "authority-denied"> => {
-    if (report.beforeRemoteDispatch?.() === false) return "authority-denied";
-    return await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+  recovery?: () => Promise<PullConflictRecovery | undefined>,
+): Promise<NetworkRun | "busy"> {
+  const run = async (): Promise<NetworkRun> => {
+    if (report.beforeRemoteDispatch?.() === false) return { result: "authority-denied" };
+    const result = await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+    const stopped = typeof result === "object" && !isSettledOk(classifyOutcome(operation, result));
+    return { result, conflict: stopped ? await recovery?.() : undefined };
   };
   if (operation !== "pull") return run();
   try {
@@ -588,6 +607,7 @@ async function runSyncNetworkGit(
 function recoveryPorts(repoRoot: string, seams: NormalizedSyncSeams): PullRecoveryPorts {
   return {
     run: (args) => runGit(repoRoot, seams, args),
+    abort: (args) => runWith(seams.worktreeRunner, repoRoot, seams, args),
     operationInProgress: () => gitOperationInProgressKind(repoRoot),
     nameable: (path) => !isDenied(path),
   };
@@ -651,16 +671,21 @@ export async function runSyncExecute(
   const recovery = await pullRecovery(operation, repoRoot, normalized, seams);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below
   // stays on the hardened local read runner.
-  const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, {
-    ...seams,
-    beforeRemoteDispatch: checkAuthority,
-  });
-  if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
+  const ran = await runSyncNetworkGit(
+    operation,
+    repoRoot,
+    normalized,
+    remote,
+    { ...seams, beforeRemoteDispatch: checkAuthority },
+    recovery,
+  );
   // A Coding run is still writing the files: nothing was started, the person retries.
-  if (result === "busy") return { outcome: "git-error", truncated: false };
+  if (ran === "busy") return { outcome: "git-error", truncated: false };
+  const { result } = ran;
+  if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
   if (result === "github-connection-required") return { outcome: result, truncated: false };
   const outcome = classifyOutcome(operation, result);
-  if (!isSettledOk(outcome)) return stoppedResult(outcome, result, await recovery?.());
+  if (!isSettledOk(outcome)) return stoppedResult(outcome, result, ran.conflict);
   const post = await readPostState(repoRoot, normalized);
   return { outcome, ...post, truncated: result.truncated };
 }

@@ -331,6 +331,19 @@ describe("native action review boundaries (#3897)", () => {
         nativeReview({ ...thread, githubThread: { ...githubThread, number: 2_147_483_647 } }),
       ),
     ).toEqual([]);
+    // #4659: what lets the person recognise the thread, each field at its bound.
+    const described = {
+      ...githubThread,
+      path: "a".repeat(1_024),
+      line: null,
+      author: "a".repeat(128),
+      excerpt: "a".repeat(640),
+      excerptTruncated: true,
+    };
+    expect(errorsFor(nativeReview({ ...thread, githubThread: described }))).toEqual([]);
+    expect(
+      errorsFor(nativeReview({ ...thread, githubThread: { ...githubThread, line: 12 } })),
+    ).toEqual([]);
     const malformed: readonly unknown[] = [
       "resolve-thread",
       null,
@@ -347,6 +360,18 @@ describe("native action review boundaries (#3897)", () => {
       { ...githubThread, threadId: "" },
       { ...githubThread, threadId: "PRRT kwDOA1" },
       { ...githubThread, threadId: "a".repeat(257) },
+      { ...githubThread, path: "" },
+      { ...githubThread, path: "a".repeat(1_025) },
+      { ...githubThread, path: "src/\u202Ea.ts" },
+      { ...githubThread, line: 0 },
+      { ...githubThread, line: "12" },
+      { ...githubThread, author: "" },
+      { ...githubThread, author: "a".repeat(129) },
+      { ...githubThread, author: "fixture\u200Breviewer" },
+      { ...githubThread, excerpt: "a".repeat(641) },
+      { ...githubThread, excerpt: "Fix\u202Eexe" },
+      { ...githubThread, excerpt: "Shortened", excerptTruncated: false },
+      { ...githubThread, excerptTruncated: true },
     ];
     for (const value of malformed) {
       expect(errorsFor(nativeReview({ ...thread, githubThread: value }))).toContain(

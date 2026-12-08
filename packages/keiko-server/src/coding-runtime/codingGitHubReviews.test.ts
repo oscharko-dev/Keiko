@@ -109,12 +109,34 @@ function response(
   return { kind: "response", status, headers: new Headers(), body };
 }
 
+interface TransportState {
+  callback?: () => void;
+  baseRef?: string;
+  head?: string;
+  /** A review thread GitHub returns for the repository's pull request #7. */
+  thread?: Record<string, unknown>;
+}
+
+function threadReply(
+  state: TransportState,
+  query: { readonly kind: string; readonly path?: string },
+): Awaited<ReturnType<GitHubConnectionRuntime["request"]>> | undefined {
+  if (state.thread === undefined) return undefined;
+  if (query.kind === "rest" && query.path === `/repositories/${String(REPOSITORY.id)}`)
+    return response({ id: REPOSITORY.id, node_id: "R_source", full_name: "synthetic/source" });
+  if (query.kind !== "review-threads") return undefined;
+  const reviewThreads = { pageInfo: { hasNextPage: false }, nodes: [state.thread] };
+  return response({
+    data: { node: { databaseId: REPOSITORY.id, pullRequest: { reviewThreads } } },
+  });
+}
+
 function transportFixture(): {
   readonly transport: GitHubConnectionRuntime;
   readonly write: ReturnType<typeof vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>>;
-  readonly beforeReviews: { callback?: () => void; baseRef?: string; head?: string };
+  readonly beforeReviews: TransportState;
 } {
-  const beforeReviews: { callback?: () => void; baseRef?: string; head?: string } = {};
+  const beforeReviews: TransportState = {};
   const write = vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>(() =>
     Promise.resolve(
       response({ message: "Forbidden", documentation_url: "https://docs.github.com/rest" }, 403),
@@ -136,6 +158,8 @@ function transportFixture(): {
     read: () => undefined,
     write,
     request: (_identity, query) => {
+      const thread = threadReply(beforeReviews, query);
+      if (thread !== undefined) return Promise.resolve(thread);
       if (query.kind === "rest" && query.path.endsWith("/reviews")) {
         beforeReviews.callback?.();
         return Promise.resolve(response([]));
@@ -401,6 +425,37 @@ it.each(["replaceTurn", "revoke", "abort"] as const)(
     expect(f.write).not.toHaveBeenCalled();
   },
 );
+
+// #4659: the approval names the thread as GitHub shows it, so the person can recognise it.
+it("reads the thread's file, line, author and opening comment for the approval", async () => {
+  const f = fixture(onTestFinished);
+  const args = { number: 7, threadId: "PRRT_fixture", repository: "synthetic/source" };
+  const signal = new AbortController().signal;
+  await expect(f.owner.describeThread(args, signal)).resolves.toBeUndefined();
+  f.beforeReviews.thread = {
+    id: "PRRT_fixture",
+    isResolved: false,
+    path: "src/moved.ts",
+    line: 4,
+    comments: {
+      totalCount: 2,
+      nodes: [{ body: "Rename this.", author: { login: "fixture-reviewer" } }],
+    },
+  };
+  await expect(f.owner.describeThread(args, signal)).resolves.toEqual({
+    path: "src/moved.ts",
+    line: 4,
+    author: "fixture-reviewer",
+    excerpt: "Rename this.",
+  });
+  await expect(
+    f.owner.describeThread({ ...args, repository: "other/outside" }, signal),
+  ).resolves.toBeUndefined();
+  await expect(
+    f.owner.describeThread({ ...args, threadId: "PRRT_other" }, signal),
+  ).resolves.toBeUndefined();
+  expect(f.write).not.toHaveBeenCalled();
+});
 
 it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
   "requires the exact reviewed repository and thread before resolving feedback in %s",

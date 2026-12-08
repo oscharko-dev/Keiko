@@ -32,12 +32,13 @@ import { recordStandalone, type TargetFailure } from "./activity.js";
 import { standaloneCatalog, StandaloneWriteRefusal, type StandaloneInvocation } from "./catalog.js";
 import { persistedDrafts } from "./drafts.js";
 import { findUnsettledJiraEffect, jiraEffectGuard, type EarlierEffect } from "./jira-effects.js";
-import { jiraHttp } from "./jira-http.js";
+import { jiraHttp, type JiraCallContext } from "./jira-http.js";
 import { jiraTemplates } from "./jira-templates.js";
 
 type Executor = JiraManagedMutationExecutor<StandaloneInvocation>;
 type ExecuteArguments = Parameters<Executor>;
-type JiraIdentity = (context: StandaloneInvocation) => Promise<string>;
+type IdentityContext = JiraCallContext & Pick<StandaloneInvocation, "signal">;
+type JiraIdentity = (context: IdentityContext) => Promise<string>;
 const JIRA_IDENTITY_FAILURE =
   "Jira identity verification failed. Check the URL, credential and TLS trust, then retry.";
 
@@ -337,7 +338,7 @@ async function readJiraActor(
   config: JiraConfig,
   ports: ApplicationPorts,
   connection: Context,
-  context: StandaloneInvocation,
+  context: IdentityContext,
 ): Promise<ActorResult> {
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(30_000)]);
   try {
@@ -375,15 +376,24 @@ function parseActorDocument(body: string): ActorResult {
     : { targetFailure: "invalid-identity" };
 }
 
-export function composeJira(
+const CHECK_DEADLINE_MS = 60_000;
+
+export async function composeJira(
   config: JiraConfig,
   ports: ApplicationPorts,
   fetchImpl?: typeof fetch,
 ): Promise<ConnectorApplication> {
   const connection = jiraConnections(config, ports, fetchImpl);
   const identity = jiraActor(config, ports, connection);
+  // `--check` proves the connection: the identity read must succeed before the verdict.
+  if (ports.check === true)
+    await identity({
+      correlationId: randomUUID(),
+      signal: AbortSignal.timeout(CHECK_DEADLINE_MS),
+      beforeEffect: () => true,
+    });
   const operations = JIRA_MANAGED_READ_TOOLS.filter((name) => name !== "jira.draft-batch");
-  return Promise.resolve({
+  return {
     instructions: jiraStandaloneGuidance,
     templates: (signal): ReturnType<ConnectorApplication["templates"]> => {
       signal.throwIfAborted();
@@ -409,5 +419,5 @@ export function composeJira(
       config.writesEnabled,
       true,
     ),
-  });
+  };
 }

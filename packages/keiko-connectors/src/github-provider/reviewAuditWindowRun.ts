@@ -21,8 +21,12 @@ export const GITHUB_AUDIT_WINDOW_PULLS_PER_CALL = 30;
  * a call, never a cap on the window: the rest is reported as left out with a cursor to continue.
  */
 export const GITHUB_AUDIT_WINDOW_READS_PER_CALL = 120;
-/** GitHub's largest list page. */
-export const GITHUB_AUDIT_LIST_PAGE_SIZE = 100;
+/**
+ * Rows of one list page. A pull request row carries its whole body and both repositories: measured
+ * on GitHub, a page of 100 was 3.6 MB and a page of 30 was 1.2 MB, over the transport's 1 MB cap,
+ * which refuses the read. Ten rows stay under it for bodies up to GitHub's 65,536-character limit.
+ */
+export const GITHUB_AUDIT_LIST_PAGE_SIZE = 10;
 const CURSOR = /^aw-([0-9a-f]{32})-([1-9]\d{0,4})-(\d{1,2})$/u;
 /** Continuations kept in memory, oldest dropped first. */
 const MEMO_MAX = 32;
@@ -66,6 +70,10 @@ export interface WindowChunk {
   readonly scanned: number;
   /** Every pull request this chunk read, counted or not. */
   readonly evaluated: readonly number[];
+  /** Of those, the ones whose reviews were not all read. */
+  readonly reviewsIncomplete: number;
+  /** Of those, the ones a reviewer filter could neither keep nor drop. */
+  readonly reviewerUnknown: number;
   /** Where to continue, or nothing when the whole window was read. */
   readonly next: WindowPosition | undefined;
 }
@@ -77,6 +85,8 @@ interface Walk {
   readonly entries: readonly GitHubWindowEntry[];
   readonly scanned: number;
   readonly evaluated: readonly number[];
+  readonly reviewsIncomplete: number;
+  readonly reviewerUnknown: number;
 }
 
 /** Identifies the question a continuation belongs to: the connection, the repository, the filters. */
@@ -136,7 +146,14 @@ export function startOfWindow(startedAt: number, question: string): WindowProgre
 const GITHUB_AUDIT_CLOCK_MARGIN_MS = 600_000;
 
 function stopped(walk: Walk, next: WindowPosition | undefined): WindowChunk {
-  return { entries: walk.entries, scanned: walk.scanned, evaluated: walk.evaluated, next };
+  return {
+    entries: walk.entries,
+    scanned: walk.scanned,
+    evaluated: walk.evaluated,
+    reviewsIncomplete: walk.reviewsIncomplete,
+    reviewerUnknown: walk.reviewerUnknown,
+    next,
+  };
 }
 
 /** Where a walk stands, as a cursor can carry it: past the last row of a page is the next page. */
@@ -205,12 +222,15 @@ async function visit(
     return step(advance, context);
   const pull = await reads.readPull(listed.number);
   if ("refused" in pull) return pull;
+  const match = reviewedBy(pull, window.reviewer, listed.author);
   const read = {
     ...advance,
     scanned: walk.scanned + 1,
     evaluated: [...walk.evaluated, listed.number],
+    reviewsIncomplete: walk.reviewsIncomplete + Number(pull.reviewsTruncated),
+    reviewerUnknown: walk.reviewerUnknown + Number(match === "unknown"),
   };
-  if (!reviewedBy(pull, window.reviewer)) return step(read, context);
+  if (match !== "match") return step(read, context);
   return step({ ...read, entries: [...walk.entries, { pull, listed }] }, context);
 }
 
@@ -252,7 +272,7 @@ function front(
 }
 
 /**
- * Whether the list's first page holds a pull request of the window that was updated since the
+ * Whether a page of the list holds a pull request of the window that was updated since the
  * question started and is not read yet. Any update moves a pull request to the very front, so one
  * that moved while the last front pass ran is found here.
  */
@@ -272,15 +292,47 @@ function movedToFront(page: ListPage, walk: Walk, base: Base): boolean {
 }
 
 /**
- * The end of the walk: the first page is read once more, and while it shows a pull request that
- * moved to the front during the last pass, the front is read again. Each repeat reads at least one
- * more pull request, so it ends; the budget can park it, never skip it.
+ * Whether a page may be followed by more rows updated since the question started: a pull request
+ * that moved to the front can sit behind a whole page of others that moved there before it.
+ */
+function runsOnRecent(page: ListPage, base: Base): boolean {
+  const last = page.more ? page.rows.at(-1) : undefined;
+  const listed = last === undefined ? undefined : listedPull(last);
+  if (listed === undefined) return false;
+  const since = base.startedAt - GITHUB_AUDIT_CLOCK_MARGIN_MS;
+  return (
+    (listed.updatedAt === undefined || listed.updatedAt >= since) &&
+    !listEndsBefore(base.window, listed)
+  );
+}
+
+/**
+ * The list from its first page for as long as its rows were updated since the question started:
+ * whether one of the window is there that is not read yet, or that the budget parked the look.
+ */
+async function recentUnread(
+  walk: Walk,
+  base: Base,
+  page: number,
+): Promise<"moved" | "quiet" | "parked" | Refused> {
+  if (page > 1 && overBudget(walk, base.reads)) return "parked";
+  const list = await base.reads.listPage(page);
+  if ("refused" in list) return list;
+  if (movedToFront(list, walk, base)) return "moved";
+  return runsOnRecent(list, base) ? recentUnread(walk, base, page + 1) : "quiet";
+}
+
+/**
+ * The end of the walk: the list's newest pages are read once more, and while they show a pull
+ * request that moved to the front during the last pass, the front is read again. Each repeat reads
+ * at least one more pull request, so it ends; the budget can park it, never skip it.
  */
 async function settle(walk: Walk, base: Base, at: WindowPosition): Promise<WindowChunk | Refused> {
   if (overBudget(walk, base.reads)) return stopped(walk, at);
-  const page = await base.reads.listPage(1);
-  if ("refused" in page) return page;
-  if (!movedToFront(page, walk, base)) return stopped(walk, undefined);
+  const seen = await recentUnread(walk, base, 1);
+  if (typeof seen !== "string") return seen;
+  if (seen === "parked") return stopped(walk, at);
+  if (seen === "quiet") return stopped(walk, undefined);
   return front(walk, base, at, (final) => settle(final, base, at));
 }
 
@@ -308,6 +360,8 @@ export function readWindowChunk(
     entries: [],
     scanned: 0,
     evaluated: [],
+    reviewsIncomplete: 0,
+    reviewerUnknown: 0,
   };
   const resumed = from.position.page > 1 || from.position.index > 0;
   const resume: Lane["done"] = (walk) => main(walk, base, from.position);

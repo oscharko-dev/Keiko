@@ -42,6 +42,10 @@ const SYNC_OUTCOME: Readonly<Record<GitSyncOutcome, OutcomePresentation>> = {
   "no-upstream": { labelKey: "gitClientWindow.sync.result.noUpstream", failed: true },
   "detached-head": { labelKey: "gitClientWindow.sync.result.detachedHead", failed: true },
   "dirty-worktree": { labelKey: "gitClientWindow.sync.result.dirtyWorktree", failed: true },
+  "ignored-file-overwrite": {
+    labelKey: "gitClientWindow.sync.result.ignoredFileOverwrite",
+    failed: true,
+  },
   "not-fast-forward": { labelKey: "gitClientWindow.sync.result.notFastForward", failed: true },
   "authority-denied": { labelKey: "gitClientWindow.sync.result.blockedByPolicy", failed: true },
   "auth-failed": { labelKey: "gitClientWindow.sync.result.authFailed", failed: true },

@@ -1,0 +1,334 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import { captureActivityLog } from "../activityLogCapture.test-support.js";
+import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
+import { buildUiHandlerDeps } from "../deps.js";
+import {
+  isChatGitWriteRefusal,
+  planChatGitWrite,
+  type ChatGitWritePlan,
+  type ChatGitWriteResult,
+} from "./chatGitWritePlans.js";
+
+// What a Chat Git write does to the person's checkout: a pull request switch and the undo of a pull
+// that stopped run with hooks off and with the person's own Git configuration, never overwrite a
+// file Git ignores, a rebase pull keeps Git's fork-point detection, and a start point names the
+// branch the person said (#4659 review). Every test runs real Git on real temporary repositories.
+
+const cleanup: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  for (const dispose of cleanup.splice(0)) await dispose();
+});
+
+function scratch(prefix: string): string {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), prefix));
+  cleanup.push(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+/** The person's own Git configuration: what `~/.gitconfig` holds, for this test only. */
+function personalConfig(state: string, content: string): void {
+  const home = join(state, "home");
+  mkdirSync(join(home, "xdg"), { recursive: true });
+  writeFileSync(join(home, ".gitconfig"), content);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
+}
+
+/** Git as the person runs it: their configuration applies, so a filter converts the files. */
+function git(root: string, ...args: string[]): string {
+  return execFileSync(
+    "git",
+    ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+    {
+      cwd: root,
+      env: { ...process.env, GIT_ALLOW_PROTOCOL: "file", GIT_CONFIG_NOSYSTEM: "1" },
+      encoding: "utf8",
+    },
+  ).trim();
+}
+
+function write(root: string, file: string, content: string, mode = 0o644): void {
+  const path = join(root, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+  chmodSync(path, mode);
+}
+
+function commitFile(root: string, file: string, content: string, message: string): string {
+  write(root, file, content);
+  git(root, "add", "--force", file);
+  git(root, "commit", "--quiet", "-m", message);
+  return git(root, "rev-parse", "HEAD");
+}
+
+type Operation = "git.pr-checkout" | "git.pull" | "git.branch-create";
+
+async function plan(
+  fixture: Repositories,
+  operation: Operation,
+  args: Readonly<Record<string, unknown>>,
+  capture = captureActivityLog(),
+): Promise<ChatGitWritePlan> {
+  const { state, root } = fixture;
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: join(state, "evidence"),
+    uiDbPath: join(state, "ui.db"),
+    env: { KEIKO_MEMORY_DIR: join(state, "memory"), KEIKO_OS_KEYCHAIN: "off" },
+  });
+  cleanup.unshift(async () => {
+    await deps.dispose?.();
+  });
+  const planned = await planChatGitWrite(
+    {
+      deps: { ...deps, activityLog: capture.sink },
+      workspace: contentFreeWorkspaceFor(root),
+      fs: nodeWorkspaceFs,
+      signal: new AbortController().signal,
+      correlationId: "chat-worktree",
+      current: () => true,
+      run: { runId: "run", envelopeDigest: "digest" },
+    },
+    operation,
+    args,
+  );
+  if (isChatGitWriteRefusal(planned)) throw new Error(`Refused: ${String(planned.reason)}`);
+  return planned;
+}
+
+/** Plans the write and runs it as approved, with the authority still current. */
+async function chat(
+  fixture: Repositories,
+  operation: Operation,
+  args: Readonly<Record<string, unknown>>,
+  capture = captureActivityLog(),
+): Promise<ChatGitWriteResult> {
+  const planned = await plan(fixture, operation, args, capture);
+  return planned.run({ approvals: [], current: () => true });
+}
+
+interface Repositories {
+  readonly state: string;
+  readonly root: string;
+  /** The bare remote the checkout's `origin` names. */
+  readonly remote: string;
+  /** A clone the test publishes from. */
+  readonly work: string;
+}
+
+/** A remote with one commit `Base`, a clone of it to publish from and the person's checkout. */
+function repositories(
+  files: Readonly<Record<string, string>> = { "README.md": "base\n" },
+): Repositories {
+  const state = scratch("keiko-chat-worktree-");
+  const work = join(state, "work");
+  git(state, "init", "--quiet", "--initial-branch=main", work);
+  for (const [file, content] of Object.entries(files)) write(work, file, content);
+  git(work, "add", "--all");
+  git(work, "commit", "--quiet", "-m", "Base");
+  const remote = join(state, "remote.git");
+  git(state, "clone", "--quiet", "--bare", work, remote);
+  git(work, "remote", "add", "origin", remote);
+  const root = join(state, "repository");
+  git(state, "clone", "--quiet", remote, root);
+  settle(root);
+  return { state, root, remote, work };
+}
+
+/**
+ * Ages every file of a fresh checkout and refreshes the index, so none is "racily clean": a status
+ * that cannot run the person's filters then still reads the checkout as unchanged, as it does for
+ * a checkout made earlier.
+ */
+function settle(root: string): void {
+  const past = new Date(Date.now() - 60_000);
+  for (const file of git(root, "ls-files").split("\n")) utimesSync(join(root, file), past, past);
+  git(root, "update-index", "--really-refresh");
+}
+
+/** A second clone, to move the remote on. */
+function incomingClone(fixture: Repositories): string {
+  const incoming = join(fixture.state, "incoming");
+  git(fixture.state, "clone", "--quiet", fixture.remote, incoming);
+  return incoming;
+}
+
+/** Publishes the commit the work clone is at as pull request `number`'s head. */
+function publishPullRequest(fixture: Repositories, number: number): void {
+  git(fixture.work, "push", "--quiet", "origin", `HEAD:refs/pull/${String(number)}/head`);
+}
+
+describe("a pull request checkout", () => {
+  it("never runs a hook the pull request itself brings along", async () => {
+    const fixture = repositories();
+    personalConfig(fixture.state, "");
+    git(fixture.root, "config", "core.hooksPath", ".githooks");
+    git(fixture.work, "switch", "--quiet", "--create", "pr");
+    write(fixture.work, ".githooks/post-checkout", "#!/bin/sh\ntouch .git/hook-ran\n", 0o755);
+    git(fixture.work, "add", "--all");
+    git(fixture.work, "commit", "--quiet", "-m", "Pull request");
+    publishPullRequest(fixture, 7);
+    const result = await chat(fixture, "git.pr-checkout", { number: 7 });
+    expect(result).toMatchObject({ outcome: "completed" });
+    expect(git(fixture.root, "branch", "--show-current")).toBe("pull/7");
+    expect(existsSync(join(fixture.root, ".githooks", "post-checkout"))).toBe(true);
+    expect(existsSync(join(fixture.root, ".git", "hook-ran"))).toBe(false);
+  });
+
+  it("refuses, naming why, instead of overwriting a file the person's Git ignores", async () => {
+    const fixture = repositories({ ".gitignore": ".env\n", "README.md": "base\n" });
+    personalConfig(fixture.state, "");
+    git(fixture.work, "switch", "--quiet", "--create", "pr");
+    commitFile(fixture.work, ".env", "from the pull request\n", "Pull request");
+    publishPullRequest(fixture, 7);
+    write(fixture.root, ".env", "the person's own settings\n");
+    const result = await chat(fixture, "git.pr-checkout", { number: 7 });
+    expect(result).toEqual({ outcome: "blocked", reason: "ignored-file-overwrite" });
+    expect(readFileSync(join(fixture.root, ".env"), "utf8")).toBe("the person's own settings\n");
+    expect(git(fixture.root, "branch", "--show-current")).toBe("main");
+    expect(git(fixture.root, "branch", "--list", "pull/7")).toBe("");
+  });
+});
+
+// A filter driver such as the one `git lfs install` writes into the person's own configuration.
+const FILTER_CONFIG = [
+  '[filter "keiko"]',
+  "\tclean = sed -e 's/^SMUDGED //'",
+  "\tsmudge = sed -e 's/^/SMUDGED /'",
+  "\trequired = true",
+  "",
+].join("\n");
+
+describe("a filtered file under the person's own configuration", () => {
+  it("is written by the pull request checkout as the filter converts it", async () => {
+    const state = scratch("keiko-chat-worktree-config-");
+    personalConfig(state, FILTER_CONFIG);
+    const fixture = repositories({ ".gitattributes": "*.bin filter=keiko\n", "asset.bin": "v1\n" });
+    git(fixture.work, "switch", "--quiet", "--create", "pr");
+    commitFile(fixture.work, "asset.bin", "v2\n", "Pull request");
+    publishPullRequest(fixture, 7);
+    expect(readFileSync(join(fixture.root, "asset.bin"), "utf8")).toBe("SMUDGED v1\n");
+    const result = await chat(fixture, "git.pr-checkout", { number: 7 });
+    expect(result).toMatchObject({ outcome: "completed" });
+    expect(readFileSync(join(fixture.root, "asset.bin"), "utf8")).toBe("SMUDGED v2\n");
+  });
+
+  it("is restored by the undo of a pull that stopped on a conflict", async () => {
+    const state = scratch("keiko-chat-worktree-config-");
+    personalConfig(state, FILTER_CONFIG);
+    const fixture = repositories({
+      ".gitattributes": "*.bin filter=keiko\n",
+      "asset.bin": "v1\n",
+      "conflict.txt": "base\n",
+    });
+    const incoming = incomingClone(fixture);
+    write(incoming, "asset.bin", "v2\n");
+    commitFile(incoming, "conflict.txt", "theirs\n", "Incoming");
+    git(incoming, "add", "asset.bin");
+    git(incoming, "commit", "--quiet", "--amend", "--no-edit");
+    git(incoming, "push", "--quiet", "origin", "main");
+    commitFile(fixture.root, "conflict.txt", "ours\n", "Local");
+    const result = await chat(fixture, "git.pull", { strategy: "merge" });
+    expect(result).toEqual({
+      outcome: "blocked",
+      reason: "pull-conflicts",
+      paths: ["conflict.txt"],
+    });
+    expect(existsSync(join(fixture.root, ".git", "MERGE_HEAD"))).toBe(false);
+    expect(readFileSync(join(fixture.root, "conflict.txt"), "utf8")).toBe("ours\n");
+  });
+});
+
+describe("a pull that would overwrite a file Git ignores", () => {
+  it.each(["fast-forward", "merge", "rebase"] as const)(
+    "%s stops with its own reason and leaves the file",
+    async (strategy) => {
+      const fixture = repositories({ ".gitignore": ".env\n", "README.md": "base\n" });
+      personalConfig(fixture.state, "");
+      const incoming = incomingClone(fixture);
+      commitFile(incoming, ".env", "from the remote\n", "Incoming");
+      git(incoming, "push", "--quiet", "origin", "main");
+      if (strategy !== "fast-forward") commitFile(fixture.root, "local.txt", "local\n", "Local");
+      write(fixture.root, ".env", "the person's own settings\n");
+      const before = git(fixture.root, "rev-parse", "HEAD");
+      const args = strategy === "fast-forward" ? {} : { strategy };
+      const log = captureActivityLog();
+      const result = await chat(fixture, "git.pull", args, log);
+      expect(result).toEqual({ outcome: "failed", reason: "ignored-file-overwrite" });
+      // The run says why it stopped, body-free: the stage and the correlation, never a path.
+      const [stopped] = log.withOp("git.sync.destination-pin.stopped");
+      expect(stopped).toMatchObject({
+        correlationId: "chat-worktree",
+        errorKind: "conflict",
+        extra: { stage: "ignored-file-overwrite" },
+      });
+      expect(JSON.stringify(stopped)).not.toContain(".env");
+      expect(readFileSync(join(fixture.root, ".env"), "utf8")).toBe("the person's own settings\n");
+      expect(git(fixture.root, "rev-parse", "HEAD")).toBe(before);
+      expect(existsSync(join(fixture.root, ".git", "rebase-merge"))).toBe(false);
+    },
+  );
+});
+
+describe("a rebase pull", () => {
+  it("does not bring back a commit the remote removed after the branch pulled it", async () => {
+    const fixture = repositories();
+    personalConfig(fixture.state, "");
+    const incoming = incomingClone(fixture);
+    const base = git(incoming, "rev-parse", "HEAD");
+    commitFile(incoming, "dropped.txt", "dropped\n", "Dropped upstream");
+    git(incoming, "push", "--quiet", "origin", "main");
+    // The branch pulled the commit the remote removes afterwards.
+    git(fixture.root, "pull", "--quiet", "--ff-only");
+    git(incoming, "reset", "--quiet", "--hard", base);
+    commitFile(incoming, "rewritten.txt", "rewritten\n", "Rewritten upstream");
+    git(incoming, "push", "--quiet", "--force", "origin", "main");
+    commitFile(fixture.root, "ours.txt", "ours\n", "Ours");
+    // Git's own `pull --rebase`, on a copy of the same repository, is the reference history.
+    const copy = join(fixture.state, "copy");
+    cpSync(fixture.root, copy, { recursive: true });
+    git(copy, "pull", "--quiet", "--rebase", "--no-autostash");
+    const reference = git(copy, "log", "--format=%s", "main").split("\n");
+    expect(reference).toEqual(["Ours", "Rewritten upstream", "Base"]);
+    const result = await chat(fixture, "git.pull", { strategy: "rebase" });
+    expect(result).toMatchObject({ outcome: "completed" });
+    expect(git(fixture.root, "log", "--format=%s", "main").split("\n")).toEqual(reference);
+  });
+});
+
+describe("a start point", () => {
+  it("starts at the branch the person named when a tag has the same name", async () => {
+    const fixture = repositories();
+    personalConfig(fixture.state, "");
+    git(fixture.root, "switch", "--quiet", "--create", "release");
+    const branchHead = commitFile(fixture.root, "release.txt", "release\n", "Release branch");
+    git(fixture.root, "tag", "release", "main");
+    git(fixture.root, "switch", "--quiet", "main");
+    expect(git(fixture.root, "rev-parse", "release^{commit}")).not.toBe(branchHead);
+    const planned = await plan(fixture, "git.branch-create", {
+      branch: "feature/from-release",
+      startPoint: "release",
+    });
+    expect(planned.preview.revision).toBe(branchHead);
+  });
+});

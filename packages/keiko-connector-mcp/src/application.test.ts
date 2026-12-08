@@ -8,7 +8,7 @@ import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { ConnectorDrainDeadlineError, serveConnectorStdio } from "@oscharko-dev/keiko-mcp";
 import { SafeArtifactFileError } from "@oscharko-dev/keiko-security/fs-hardening";
 import { afterEach, expect, it, vi, type Mock } from "vitest";
-import { runConnector, type ConnectorApplication } from "./application.js";
+import { runConnector, type ApplicationPorts, type ConnectorApplication } from "./application.js";
 import { InputError, jiraConfig, loadConfiguration, type JiraConfig } from "./config.js";
 import { openConnectorState, type ConnectorState } from "./state.js";
 import {
@@ -414,6 +414,56 @@ it("fails the check with a non-zero exit code and no token in any output", async
   const reported = terminalStderr.mock.calls.join("");
   expect(reported).toMatch(/verification failed/u);
   expect(reported).toMatch(/not ready/u);
+  expect(reported.trimEnd().split("\n")).toHaveLength(1);
   expect(reported).not.toContain(SECRET);
   expect(state.close).toHaveBeenCalledOnce();
+});
+
+it("tells the composition it is checking and records the outcome without a body", async () => {
+  const state = fixtureState();
+  vi.stubEnv(KEY, SECRET);
+  process.argv.splice(2, process.argv.length, "--check", "--config", "/fixture.json");
+  vi.mocked(loadConfiguration).mockReturnValue(CONFIG);
+  vi.mocked(openConnectorState).mockReturnValue(state);
+  const compose = vi.fn((_config: JiraConfig, _ports: ApplicationPorts) => APP);
+  await runConnector("jira", jiraConfig, compose);
+  expect(compose.mock.calls[0]?.[1]).toMatchObject({ check: true });
+  expect(state.log.write.mock.calls.map(([event]: unknown[]) => event)).toEqual([
+    expect.objectContaining({
+      correlationId: expect.any(String) as unknown,
+      extra: expect.objectContaining({
+        phase: "startup",
+        outcome: "ready",
+      }) as unknown,
+    }),
+  ]);
+  expect(JSON.stringify(state.log.write.mock.calls)).not.toContain(SECRET);
+});
+
+it.each([
+  ["caBundle", "/nonexistent/keiko-ca.pem"],
+  ["templateDirectory", "/nonexistent/keiko-templates"],
+])("fails the check on a missing %s before any request, in one line", async (key, path) => {
+  const state = fixtureState();
+  vi.stubEnv(KEY, SECRET);
+  process.argv.splice(2, process.argv.length, "--check", "--config", "/fixture.json");
+  vi.mocked(loadConfiguration).mockReturnValue({ ...CONFIG, [key]: path });
+  vi.mocked(openConnectorState).mockReturnValue(state);
+  const compose = vi.fn(() => APP);
+  await runConnector("jira", jiraConfig, compose);
+  expect(compose).not.toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+  const reported = terminalStderr.mock.calls.join("");
+  expect(reported.trimEnd().split("\n")).toHaveLength(1);
+  expect(reported).toMatch(/config-invalid\./u);
+  expect(reported).not.toContain(path);
+  expect(state.log.write.mock.calls.map(([event]: unknown[]) => event)).toEqual([
+    expect.objectContaining({
+      extra: expect.objectContaining({
+        phase: "startup",
+        outcome: "failed",
+        startupReason: "config-invalid",
+      }) as unknown,
+    }),
+  ]);
 });

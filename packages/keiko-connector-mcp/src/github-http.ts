@@ -11,10 +11,12 @@ import {
   type GitHubRepository,
   type GitHubReviewSubmitPorts,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { githubResponseFailure } from "@oscharko-dev/keiko-connectors";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-mcp";
 import { InputError, type GitHubConfig } from "./config.js";
 import type { ApplicationPorts } from "./application.js";
 import { recordStandalone } from "./activity.js";
+import { gitHubRefusalAdvice, type GitHubRefusal } from "./github-failure.js";
 
 type Read = GitHubReviewSubmitPorts["read"];
 type Write = GitHubReviewSubmitPorts["write"];
@@ -55,14 +57,42 @@ function field(value: unknown, key: string): unknown {
     : undefined;
 }
 
-/** Resolves an `owner/name` pair to the repository GitHub reports for it, or `undefined`. */
+export type GitHubLookup =
+  | { readonly status: "found"; readonly repository: GitHubRepository }
+  | { readonly status: "failed"; readonly failure: GitHubRefusal };
+
+const LOOKUP_FAILED: GitHubLookup = {
+  status: "failed",
+  failure: { status: "failed", reason: "unreachable" },
+};
+
+function lookupAnswer(
+  response: Awaited<ReturnType<typeof requestGatewayGitHubRead>>,
+): GitHubLookup {
+  if (response.kind === "stale-connection") return LOOKUP_FAILED;
+  const failure = githubResponseFailure(response);
+  if (failure !== undefined) return { status: "failed", failure };
+  const notGitHub: GitHubLookup = {
+    status: "failed",
+    failure: { status: "failed", reason: "not-github-api" },
+  };
+  if (response.kind !== "response" || response.truncated === true) return notGitHub;
+  const repository = parseGitHubRepositoryIdentity(
+    field(response.body, "id"),
+    field(field(response.body, "owner"), "login"),
+    field(response.body, "name"),
+  );
+  return repository === undefined ? notGitHub : { status: "found", repository };
+}
+
+/** Reads an `owner/name` pair through the verified connection; a refusal keeps its closed reason. */
 export async function lookupGitHubRepository(
   link: GitHubLink,
   owner: string,
   name: string,
   signal: AbortSignal,
   correlationId: string,
-): Promise<GitHubRepository | undefined> {
+): Promise<GitHubLookup> {
   const response = await requestGatewayGitHubRead(
     { ...link.source, signal, correlationId },
     link.target,
@@ -72,13 +102,8 @@ export async function lookupGitHubRepository(
       query: new URLSearchParams(),
       accept: "json",
     },
-  );
-  if (response.kind !== "response" || response.truncated === true) return undefined;
-  return parseGitHubRepositoryIdentity(
-    field(response.body, "id"),
-    field(field(response.body, "owner"), "login"),
-    field(response.body, "name"),
-  );
+  ).catch(() => undefined);
+  return response === undefined ? LOOKUP_FAILED : lookupAnswer(response);
 }
 
 export async function connectGitHub(
@@ -103,9 +128,7 @@ export async function connectGitHub(
     recordStandalone(log, "github", setup, "target-admission", "refused", {
       targetFailure: checked.reason,
     });
-    throw new InputError(
-      "GitHub verification failed. Check the configured GitHub URL, token access and TLS trust.",
-    );
+    throw new InputError(`GitHub verification failed. ${gitHubRefusalAdvice(checked)}`);
   }
   const { target, account } = checked;
   recordStandalone(log, "github", setup, "target-admission", "ready");

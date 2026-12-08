@@ -101,6 +101,7 @@ export {
   parseGitHubRepositoryIdentity,
   parseGitHubPullLink,
   foreignGitHubPullLink,
+  isBoundGitHubWebOrigin,
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./github-provider/repositoryScope.js";
@@ -120,10 +121,19 @@ export {
 } from "./github-provider/writeDispatcher.js";
 export { previewGitHubIssueRemovals } from "./github-provider/issueRemovals.js";
 export {
+  previewGitHubRerun,
+  type GitHubRerunPin,
+  type GitHubRerunPreview,
+} from "./github-provider/rerunFailedJobs.js";
+export {
   previewGitHubPullTemplate,
   readGitHubPullRequestTemplate,
   type GitHubPullTemplateRead,
 } from "./github-provider/pullTemplate.js";
+export {
+  readGitHubThreadTarget,
+  type GitHubThreadTarget,
+} from "./github-provider/everydayThread.js";
 export {
   executeGitHubMutation,
   gitHubCreationReceipt,

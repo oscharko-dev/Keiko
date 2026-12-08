@@ -13,6 +13,7 @@
 // type are enforced centrally by server.ts.
 
 import type { IncomingMessage } from "node:http";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import type { GitMutationCommand } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
@@ -127,7 +128,9 @@ const BRANCH_CREATE_SPEC: LocalMutationSpec = {
       isNonEmptyString(obj.branchName) &&
       isNonEmptyString(obj.baseBranchName) &&
       isNonEmptyString(obj.startPointRefHash) &&
-      (obj.startPointKind === undefined || obj.startPointKind === "revision")
+      (obj.startPointKind === undefined || obj.startPointKind === "revision") &&
+      // A revision start names its commit by object id, never by an expression Git would resolve.
+      (obj.startPointKind !== "revision" || isGitObjectId(obj.startPointRefHash))
     ) {
       return {
         ok: true,

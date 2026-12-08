@@ -41,6 +41,8 @@ export interface GitHubAuditReview {
   readonly login?: string;
   /** The commit the review was written against, lowercase; absent when GitHub sent none. */
   readonly commit?: string;
+  /** When the review was submitted, in milliseconds since the epoch; absent when GitHub sent none. */
+  readonly submittedAt?: number;
 }
 
 export interface GitHubAuditPull {

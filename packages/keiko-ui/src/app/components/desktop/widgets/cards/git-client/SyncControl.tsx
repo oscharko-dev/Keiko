@@ -54,6 +54,17 @@ function detachedView(summary: GitRepositorySummary, t: OptionalWidgetTranslate)
   return blockedView(label, t("gitClientWindow.sync.switchBranch"));
 }
 
+/** A merge, rebase, cherry-pick or revert still waits: Keiko pushes and pulls only after it ends. */
+function operationSyncView(
+  operation: NonNullable<GitRepositorySummary["operationInProgress"]>,
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  return blockedView(
+    t("gitClientWindow.sync.operationInProgress"),
+    t(`gitClientWindow.ui.operation.${operation}`),
+  );
+}
+
 function conflictedSyncView(t: OptionalWidgetTranslate): GitSyncView {
   return blockedView(
     t("gitClientWindow.sync.conflicts"),
@@ -77,6 +88,8 @@ export function deriveSyncView(
   if (!summary.available) {
     return blockedView(t("gitClientWindow.sync.unavailable"), t("gitClientWindow.sync.openRepo"));
   }
+  if (summary.operationInProgress !== undefined)
+    return operationSyncView(summary.operationInProgress, t);
   if (summary.detached) return detachedView(summary, t);
   if (summary.conflictedCount > 0) {
     return conflictedSyncView(t);

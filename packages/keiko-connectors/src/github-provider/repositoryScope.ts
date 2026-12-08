@@ -83,6 +83,15 @@ export function resolveGitHubRepository(
   return scope.repositories.find(({ owner, name }) => `${owner}/${name}`.toLowerCase() === slug);
 }
 
+/**
+ * Whether a link is on the bound GitHub's web origin. github.com also answers on www.github.com,
+ * which is the same GitHub, not another one.
+ */
+export function isBoundGitHubWebOrigin(link: URL, root: URL): boolean {
+  if (link.origin === root.origin) return true;
+  return root.origin === "https://github.com" && link.origin === "https://www.github.com";
+}
+
 /** User navigation input yields a repository selector and number. The provider never receives a URL. */
 export function parseGitHubPullLink(
   value: string,
@@ -92,7 +101,8 @@ export function parseGitHubPullLink(
   const link = new URL(value);
   const root = new URL(endpoints.webUrl);
   const prefix = root.pathname.replace(/\/$/u, "");
-  if (link.origin !== root.origin || !link.pathname.startsWith(`${prefix}/`)) return undefined;
+  if (!isBoundGitHubWebOrigin(link, root) || !link.pathname.startsWith(`${prefix}/`))
+    return undefined;
   return parsePullPath(link.pathname.slice(prefix.length));
 }
 
@@ -108,7 +118,7 @@ export function foreignGitHubPullLink(
   if (value.length > 2048 || !URL.canParse(value) || /\s|\\|@/u.test(value)) return undefined;
   const link = new URL(value);
   const root = new URL(endpoints.webUrl);
-  if (link.origin === root.origin || link.protocol !== "https:") return undefined;
+  if (isBoundGitHubWebOrigin(link, root) || link.protocol !== "https:") return undefined;
   return parsePullPath(link.pathname) === undefined
     ? undefined
     : { linkHost: link.host, podHost: root.host };

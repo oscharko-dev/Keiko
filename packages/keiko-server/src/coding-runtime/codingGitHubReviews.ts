@@ -21,6 +21,7 @@ import {
   publishGitHubReview,
   publishGitHubReviewReply,
   readGitHubReviewReplyTarget,
+  readGitHubThreadTarget,
   resolveGitHubReviewAccess,
   validateGitHubReviewPublicationResult,
   validateGitHubReviewReplyPublication,
@@ -32,6 +33,7 @@ import {
   type GitHubReviewDelta,
   type GitHubReviewSubmitFailure,
   type GitHubReviewToolSession,
+  type GitHubThreadTarget,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { recordGitHubChatSourceError } from "../github/chatAuthority.js";
@@ -73,6 +75,11 @@ interface ThreadPreview {
 }
 export interface CodingGitHubReviewAdmission {
   readonly previewThread?: (args: CatalogJsonObject) => ThreadPreview | undefined;
+  /** The thread's file, line and opening comment, read from GitHub so the approval names them. */
+  readonly describeThread?: (
+    args: CatalogJsonObject,
+    signal: AbortSignal,
+  ) => Promise<GitHubThreadTarget | undefined>;
   readonly preview: (
     tool: string,
     args: CatalogJsonObject,
@@ -477,6 +484,19 @@ function previewThread(options: Options, args: CatalogJsonObject): ThreadPreview
   };
 }
 
+async function describeThread(
+  options: Options,
+  args: CatalogJsonObject,
+  signal: AbortSignal,
+): Promise<GitHubThreadTarget | undefined> {
+  const binding = options.current();
+  const repo =
+    binding === undefined ? undefined : resolveGitHubRepository(binding.scope, args.repository);
+  const { number, threadId } = args;
+  if (!repo || !isPullNumber(number) || typeof threadId !== "string") return undefined;
+  return readGitHubThreadTarget(previewTransport(options, signal).read, repo, number, threadId);
+}
+
 function resolveThread(
   options: Options,
   input: GitHubEverydayWriteInput,
@@ -507,6 +527,10 @@ function resolveThread(
 
 export function createCodingGitHubReviews(options: Options): CodingGitHubReviewAdmission & {
   readonly previewThread: (args: CatalogJsonObject) => ThreadPreview | undefined;
+  readonly describeThread: (
+    args: CatalogJsonObject,
+    signal: AbortSignal,
+  ) => Promise<GitHubThreadTarget | undefined>;
   readonly resolveThread: (
     input: GitHubEverydayWriteInput,
     context: CodingGitHubManagedContext,
@@ -528,6 +552,7 @@ export function createCodingGitHubReviews(options: Options): CodingGitHubReviewA
   return {
     resolveThread: (input, context) => resolveThread(options, input, context),
     previewThread: (args) => previewThread(options, args),
+    describeThread: (args, signal) => describeThread(options, args, signal),
     preview: (tool, args, signal = new AbortController().signal) =>
       previewNativeReview(options, drafts, tool, args, signal),
     authorize: (request) => authorize(options, grants, request, drafts),

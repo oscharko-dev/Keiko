@@ -167,10 +167,22 @@ describe("a pull request link that belongs to another GitHub than the Pod's", ()
     expect(explicitPull(`Please review ${link} today`, pod)).toBeUndefined();
   });
 
-  it("finds a foreign link behind a Pod link and behind trailing punctuation", () => {
-    const own = "https://github.com/upstream-organization/primary/pull/7";
+  it("finds a foreign link behind trailing punctuation", () => {
     const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7).";
-    expect(foreignPullLink(`${own} and ${foreign}`, pod)).toEqual({ podHost: "github.com" });
+    expect(foreignPullLink(`Compare ${foreign}`, pod)).toEqual({ podHost: "github.com" });
+  });
+
+  it("does not block a turn that also links a pull request of the Pod's own GitHub", () => {
+    const own = "https://github.com/upstream-organization/primary/pull/7";
+    const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7";
+    expect(foreignPullLink(`${own} and ${foreign}`, pod)).toBeUndefined();
+    expect(foreignPullLink(`${foreign} and ${own}`, pod)).toBeUndefined();
+  });
+
+  it("counts www.github.com as the Pod's own GitHub, not as another one", () => {
+    const www = "https://www.github.com/upstream-organization/primary/pull/7";
+    expect(foreignPullLink(`Review ${www}`, pod)).toBeUndefined();
+    expect(explicitPull(`Review ${www}`, pod)).toBeDefined();
   });
 
   it.each([

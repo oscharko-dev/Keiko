@@ -185,6 +185,7 @@ it.each([
   "page-limit",
   "removal-preview-sensitive",
   "merge-blocked",
+  "run-in-progress",
   "approval-expired",
   "repository-outside-scope",
   "turn-capacity",
@@ -276,6 +277,8 @@ it("persists body-free counts of a review audit, completed and refused", () => {
     noApproval: 1,
     unverified: 0,
     reviewers: 2,
+    reviewsIncomplete: 1,
+    reviewerUnknown: 1,
     complete: false,
   };
   recordGitHubReviewAudit(log, "audit-correlation", {

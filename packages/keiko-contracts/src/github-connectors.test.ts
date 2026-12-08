@@ -213,6 +213,26 @@ describe("GitHub write approval receipts in Chat", () => {
     number: 9,
     strategy: "squash",
   };
+  const RERUN = { workflow: "CI", event: "pull_request", attempt: 2, head: "a".repeat(40) };
+  it.each([
+    [{ ...RERUN }, true],
+    [{ ...RERUN, workflow: "" }, false],
+    [{ ...RERUN, workflow: "x".repeat(201) }, false],
+    [{ ...RERUN, workflow: "line\nbreak" }, false],
+    [{ ...RERUN, event: "Push" }, false],
+    [{ ...RERUN, attempt: 0 }, false],
+    [{ ...RERUN, head: "abc" }, false],
+    [{ ...RERUN, extra: 1 }, false],
+    [undefined, false],
+  ])("validates the re-run preview %j as %s", (rerun, valid) => {
+    const githubMutation = {
+      ...target,
+      operation: "github.rerun-failed-jobs",
+      ...(rerun === undefined ? {} : { rerun }),
+    };
+    const view = { ...approval, operation: "github.rerun-failed-jobs", githubMutation };
+    expect(validateChatToolWriteApprovalView(view).ok).toBe(valid);
+  });
   it.each(GITHUB_EVERYDAY_WRITE_OPERATIONS)("binds approval and preview to %s", (operation) => {
     const merging = operation === "github.merge-pull-request";
     const githubMutation = {
@@ -225,6 +245,7 @@ describe("GitHub write approval receipts in Chat", () => {
       ...(operation === "github.delete-branch"
         ? { branchDeletion: { headSha: "a".repeat(40), openPullCount: 0 } }
         : {}),
+      ...(operation === "github.rerun-failed-jobs" ? { rerun: RERUN } : {}),
     };
     const view = { ...approval, operation, githubMutation };
     expect(validateChatToolWriteApprovalView(view).ok).toBe(true);

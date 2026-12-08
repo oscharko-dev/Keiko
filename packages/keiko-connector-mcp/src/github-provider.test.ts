@@ -811,6 +811,28 @@ it("withholds unverified native merge, refuses foreign repositories before any f
   }
 });
 
+it("chooses the fallback advice by operation when a client cannot confirm", async () => {
+  const f = fixture(true);
+  try {
+    const app = await f.compose();
+    const unsupported = { ...call(noConfirmation), supportsConfirmation: false };
+    const issue = await operation(
+      app,
+      "keiko.github.update.issue",
+      { number: 2, state: "closed" },
+      unsupported,
+      "write",
+    );
+    expect(issue).toMatchObject({ reason: "confirmation-unavailable" });
+    const advice = typeof issue.guidance === "string" ? issue.guidance : "";
+    expect(advice).toMatch(/nothing was changed/u);
+    expect(advice).not.toMatch(/staged review text/u);
+    expect(f.fixtureRemote.deliveries).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
 function slugSetup(path: string, repositories: unknown[]): ReturnType<typeof gitHubSetup> {
   return gitHubSetup(
     {
@@ -868,3 +890,226 @@ it.each([["team/missing"], ["team/moved"]])(
     }
   },
 );
+
+interface Setup {
+  readonly path: string;
+  readonly state: ReturnType<typeof openConnectorState>;
+  readonly ports: Parameters<typeof composeGitHubSetup>[1];
+  readonly targetFailures: () => readonly unknown[];
+  readonly close: () => void;
+}
+
+function openSetup(check = false): Setup {
+  const path = mkdtempSync(join(realpathSync(tmpdir()), "keiko-standalone-failure-"));
+  const state = openConnectorState(join(path, "state"), "github");
+  const write = vi.spyOn(state.log, "write");
+  const credential = { resolve: (): string => "synthetic-github-pat", assertNoCredential: vi.fn() };
+  return {
+    path,
+    state,
+    ports: { state, credential, ...(check ? { check: true as const } : {}) },
+    targetFailures: () =>
+      write.mock.calls
+        .map(([event]) => (event.extra as Record<string, unknown>).targetFailure)
+        .filter((failure) => failure !== undefined),
+    close: (): void => {
+      state.close();
+      rmSync(path, { recursive: true, force: true });
+    },
+  };
+}
+
+type Answer = (path: string) => Response | undefined;
+
+/** The fixture remote with some paths answered differently. */
+function remoteWith(answer: Answer): { fetchImpl: typeof fetch; paths: string[] } {
+  const base = fixtureRemote().fetchImpl;
+  const paths: string[] = [];
+  const fetchImpl = vi.fn<typeof fetch>((input, init) => {
+    const { pathname } = new URL(new Request(input, init).url);
+    paths.push(pathname);
+    const response = answer(pathname);
+    return response === undefined ? base(input, init) : Promise.resolve(response);
+  });
+  return { fetchImpl, paths };
+}
+
+const RESET_AT = 1_900_000_000;
+const REFUSALS = [
+  [
+    "sso-authorization-required",
+    (): Response =>
+      Response.json(
+        {},
+        { status: 403, headers: { "x-github-sso": "required; url=https://x.test" } },
+      ),
+    /SSO/u,
+  ],
+  [
+    "ip-allow-list-blocked",
+    (): Response =>
+      Response.json(
+        { message: "Forbidden: your IP address is not permitted by the IP allow list." },
+        { status: 403 },
+      ),
+    /IP allow list/u,
+  ],
+  ["github-unavailable", (): Response => Response.json({}, { status: 503 }), /server error/u],
+  [
+    "primary-rate-limit",
+    (): Response =>
+      Response.json(
+        {},
+        {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(RESET_AT) },
+        },
+      ),
+    /2030-03-17T17:46:40Z/u,
+  ],
+] as const;
+
+it.each(REFUSALS)(
+  "names %s for a scoped repository in the message and the Activity Log",
+  async (reason, respond, message) => {
+    const setup = openSetup();
+    try {
+      const remote = remoteWith((path) => (path === "/repos/team/gated" ? respond() : undefined));
+      await expect(
+        composeGitHubSetup(
+          slugSetup(setup.path, ["team/project", "team/gated"]),
+          setup.ports,
+          remote.fetchImpl,
+        ),
+      ).rejects.toThrow(message);
+      expect(setup.targetFailures()).toContain(reason);
+      expect(setup.targetFailures()).not.toContain("invalid-identity");
+    } finally {
+      setup.close();
+    }
+  },
+);
+
+it.each(REFUSALS)(
+  "names %s at startup in the message and the Activity Log",
+  async (reason, respond, message) => {
+    const setup = openSetup();
+    try {
+      const remote = remoteWith((path) => (path === "/user" ? respond() : undefined));
+      const failure = composeGitHubSetup(
+        slugSetup(setup.path, ["team/project"]),
+        setup.ports,
+        remote.fetchImpl,
+      );
+      await expect(failure).rejects.toThrow(message);
+      await expect(failure).rejects.not.toThrow(/Check the configured GitHub URL/u);
+      expect(setup.targetFailures()).toEqual([reason]);
+    } finally {
+      setup.close();
+    }
+  },
+);
+
+it("keeps invalid-identity for a repository that answers as another one", async () => {
+  const setup = openSetup();
+  try {
+    await expect(
+      composeGitHubSetup(
+        slugSetup(setup.path, ["team/project", "team/moved"]),
+        setup.ports,
+        fixtureRemote().fetchImpl,
+      ),
+    ).rejects.toThrow(/Could not look up the repository team\/moved/u);
+    expect(setup.targetFailures()).toContain("invalid-identity");
+  } finally {
+    setup.close();
+  }
+});
+
+it("bounds the repository lookups to a few at a time", async () => {
+  const setup = openSetup();
+  try {
+    const slugs = Array.from({ length: 40 }, (_, index) => `team/repo-${String(index)}`);
+    let open = 0;
+    let peak = 0;
+    const answered = remoteWith((path) => {
+      const match = /^\/repos\/team\/repo-(\d+)$/u.exec(path);
+      return match === null
+        ? undefined
+        : Response.json({
+            id: Number(match[1]) + 1,
+            name: `repo-${String(match[1])}`,
+            owner: { login: "team" },
+          });
+    });
+    const gated = vi.fn<typeof fetch>(async (input, init) => {
+      open += 1;
+      peak = Math.max(peak, open);
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      open -= 1;
+      return answered.fetchImpl(input, init);
+    });
+    const setupConfig = gitHubSetup(
+      {
+        url: "https://github.com",
+        repositories: slugs,
+        defaultRepository: "team/repo-0",
+        stateDirectory: join(setup.path, "state"),
+        credential: { kind: "environment", name: "SYN_GITHUB_PAT" },
+      },
+      setup.path,
+    );
+    await composeGitHubSetup(setupConfig, setup.ports, gated);
+    expect(answered.paths.filter((path) => path.startsWith("/repos/"))).toHaveLength(40);
+    expect(peak).toBeLessThanOrEqual(8);
+  } finally {
+    setup.close();
+  }
+});
+
+it("reads every scoped repository in check mode, including one that carries its ID", async () => {
+  const setup = openSetup(true);
+  try {
+    const remote = remoteWith(() => undefined);
+    await composeGitHubSetup(
+      slugSetup(setup.path, [{ id: 8, owner: "team", name: "project" }]),
+      setup.ports,
+      remote.fetchImpl,
+    );
+    expect(remote.paths).toContain("/repos/team/project");
+  } finally {
+    setup.close();
+  }
+});
+
+it.each([
+  [
+    "a repository the token cannot read",
+    { id: 9, owner: "team", name: "gone" },
+    "repository-unavailable",
+  ],
+  [
+    "an ID that is not the repository's",
+    { id: 99, owner: "team", name: "project" },
+    "invalid-identity",
+  ],
+] as const)("fails the check for %s", async (_label, entry, reason) => {
+  const setup = openSetup(true);
+  try {
+    const remote = remoteWith((path) =>
+      path === "/repos/team/gone" ? Response.json({}, { status: 404 }) : undefined,
+    );
+    await expect(
+      composeGitHubSetup(
+        slugSetup(setup.path, [{ id: 8, owner: "team", name: "project" }, entry]),
+        setup.ports,
+        remote.fetchImpl,
+      ),
+    ).rejects.toThrow(/Could not look up the repository/u);
+    expect(setup.targetFailures()).toContain(reason);
+  } finally {
+    setup.close();
+  }
+});

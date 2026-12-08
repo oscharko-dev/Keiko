@@ -3,6 +3,11 @@ import { isSafeGitRefName } from "./git-repository.js";
 import { isRecord } from "./contract-validation-primitives.js";
 export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
 export {
+  githubConnectionEndpoints,
+  githubConnectionInputUrl,
+  type GitHubConnectionEndpoints,
+} from "./github-connection-url.js";
+export {
   GIT_DELIVERY_JOURNEY_QUERY,
   type GitDeliveryObservationRead,
 } from "./github-delivery-observation.js";
@@ -144,6 +149,18 @@ export interface GitHubMergeConfirmation {
   readonly baseRef: string;
   readonly strategy: "merge-commit" | "squash" | "rebase";
 }
+/**
+ * What a re-run starts, as GitHub reports the run just before the card: the workflow's name, the
+ * event that started it, the attempt it is on and the commit it ran at. The run id itself is an
+ * argument of the action, so the card can say which workflow it names.
+ */
+export interface GitHubRerunConfirmation {
+  readonly workflow: string;
+  readonly event: string;
+  readonly attempt: number;
+  readonly head: string;
+}
+export const GITHUB_RERUN_WORKFLOW_MAX = 200;
 const POD_SEARCH_OPERATIONS: ReadonlySet<unknown> = new Set([
   "github.search-issues",
   "github.search-pulls",
@@ -276,6 +293,8 @@ export interface GitHubMutationConfirmation {
   /** A draft release whose notes are the notes Keiko generated and showed (a computed fact). */
   readonly notesGenerated?: true;
   readonly issueRemovals?: GitHubIssueRemovals;
+  /** Only a re-run of failed jobs: the run it starts, read from GitHub for the card. */
+  readonly rerun?: GitHubRerunConfirmation;
   /** Only a pull request creation: whether its body keeps the repository template's headings. */
   readonly pullTemplate?: GitHubPullTemplateAdvisory;
 }
@@ -318,6 +337,28 @@ function isMergeConfirmation(value: unknown): boolean {
     /^[a-f0-9]{40}$/u.test(value.baseSha) &&
     isGitHubBranchName(value.baseRef) &&
     MERGE_STRATEGIES.has(value.strategy)
+  );
+}
+
+function isRerunWorkflowName(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= GITHUB_RERUN_WORKFLOW_MAX &&
+    !/\p{Cc}/u.test(value)
+  );
+}
+
+function isRerunConfirmation(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    isRerunWorkflowName(value.workflow) &&
+    typeof value.event === "string" &&
+    /^[a-z_]{1,64}$/u.test(value.event) &&
+    positiveReviewCount(value.attempt) &&
+    typeof value.head === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.head)
   );
 }
 
@@ -417,20 +458,32 @@ export function isGitHubMutationConfirmation(value: unknown): value is GitHubMut
   return hasExactPreview(value);
 }
 
+const KEYED_PREVIEWS: Readonly<
+  Record<string, { readonly key: string; readonly valid: (value: unknown) => boolean }>
+> = {
+  "github.merge-pull-request": { key: "merge", valid: isMergeConfirmation },
+  "github.delete-branch": { key: "branchDeletion", valid: isBranchDeletionConfirmation },
+  "github.publish-release": { key: "release", valid: isReleaseConfirmation },
+  "github.rerun-failed-jobs": { key: "rerun", valid: isRerunConfirmation },
+};
+
 /** Each operation with a server-resolved target carries exactly that preview and no other. */
 function hasExactPreview(value: Record<string, unknown>): boolean {
   const count = Object.keys(value).length;
-  if (value.operation === "github.merge-pull-request")
-    return count === 4 && isMergeConfirmation(value.merge);
-  if (value.operation === "github.delete-branch")
-    return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
-  if (value.operation === "github.publish-release")
-    return count === 4 && isReleaseConfirmation(value.release);
+  const operation = String(value.operation);
+  if (Object.hasOwn(KEYED_PREVIEWS, operation)) {
+    const keyed = KEYED_PREVIEWS[operation];
+    return count === 4 && keyed?.valid(value[keyed.key]) === true;
+  }
   if (value.operation === "github.create-release")
     return (
       count === 3 + Number(value.notesGenerated !== undefined) &&
       (value.notesGenerated === undefined || value.notesGenerated === true)
     );
+  return hasOptionalPreviewCount(value, count);
+}
+
+function hasOptionalPreviewCount(value: Record<string, unknown>, count: number): boolean {
   return (
     count ===
     3 + Number(value.issueRemovals !== undefined) + Number(value.pullTemplate !== undefined)

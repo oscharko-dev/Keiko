@@ -975,6 +975,17 @@ describe("annotations related to the pull request's changes", () => {
     ).resolves.toEqual({ "src/a.ts": "inside", "docs/other.md": "outside" });
   });
 
+  it("says unknown, never outside, for a job-level annotation that GitHub puts on the .github path", async () => {
+    const jobLevel = {
+      ...ANNOTATION,
+      path: ".github",
+      message: "Process completed with exit code 1.",
+    };
+    await expect(
+      relations({ ...BASE_ROUTES, "/check-runs/301/annotations": ok([ANNOTATION, jobLevel]) }),
+    ).resolves.toEqual({ "src/a.ts": "inside", ".github": "unknown" });
+  });
+
   it("counts the previous name of a renamed file as part of the change", async () => {
     await expect(
       relations({

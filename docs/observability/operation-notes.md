@@ -1997,10 +1997,13 @@ validation-failed`, never the frame. None carries a path, an endpoint or content
 `github.review-audit` keeps its page-by-page counts (`pulls`, `reviews`, `follows`, `lacks`, `none`,
 `templates`, `truncated`). A windowed call (since, until, merged-only, author or reviewer) adds
 `windowed`, and the window's counts so far: `merged`, `approved`, `changesRequested`, `noApproval`
-and `unverified` (decisions on the merged commit), `reviewers` (distinct people, never their
-logins) and `complete`. `complete=false` means the call ended on its read budget and a cursor
-continues it; the same line carries `truncated=true`. Dates, logins, pull request numbers and
-cursors are never logged.
+and `unverified` (decisions on the merged commit; only reviews submitted at or before the merge
+count, and a review without a time is `unverified`), `reviewers` (distinct people other than the
+author, never their logins), `reviewsIncomplete` (pull requests whose reviews were not all read),
+`reviewerUnknown` (of those, the ones a reviewer filter could not place) and `complete`.
+`complete=false` means the call ended on its read budget and a cursor continues it; the same line
+carries `truncated=true`, which stays true on every later call once a pull request was read in
+part. Dates, logins, pull request numbers and cursors are never logged.
 
 `github.release-by-tag`, `github.release-assets` and `github.release-notes` log like
 `github.releases`: outcome, closed reason, hidden-content count and trimming. The notes text, tag

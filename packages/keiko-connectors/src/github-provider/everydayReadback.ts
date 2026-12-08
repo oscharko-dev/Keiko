@@ -11,7 +11,7 @@ import {
 } from "./everydayWire.js";
 import { gitHubTagCommit } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
-import { gitHubRerunAdvanced } from "./rerunFailedJobs.js";
+import { gitHubRerunAdvanced, type GitHubRerunPause } from "./rerunFailedJobs.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -111,6 +111,8 @@ interface ReadbackTarget {
   readonly binding: GitHubReadBinding;
   readonly read: GitHubReviewRead;
   readonly receipt: Row | undefined;
+  /** Waits between the bounded readbacks of a re-run; tests supply an immediate one. */
+  readonly pause?: GitHubRerunPause | undefined;
 }
 
 async function matchesComment(row: Row, target: ReadbackTarget, number: number): Promise<boolean> {
@@ -267,6 +269,7 @@ function unnumberedMutation(target: ReadbackTarget): Promise<boolean> | undefine
       target.repository.id,
       target.request.args,
       target.request.rerun,
+      target.pause,
     );
   if (tool === "github.create-release" || tool === "github.publish-release")
     return releaseMatches(target);

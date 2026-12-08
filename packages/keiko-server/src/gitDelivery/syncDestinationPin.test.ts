@@ -197,23 +197,22 @@ describe("a fetch pinned to the reviewed address", () => {
       expect(transport.runs).toHaveLength(3);
       const [fetch, head, run] = transport.runs as [Run, Run, Run];
       expect(head.args).toContain("ls-remote");
-      const remote = run.args.at(-2) ?? "";
+      const remote = fetch.args.at(-1) ?? "";
       expect(remote).toMatch(/^keiko-sync-[0-9a-f]{24}$/u);
       expect(fetch.args.slice(-4)).toEqual(["fetch", "--no-tags", "--", remote]);
-      expect(fetch.configuration).toBe(run.configuration);
-      expect(run.args.slice(-7)).toEqual([
-        "pull",
+      // The pull joins the remote-tracking branch the fetch updated, never the remote again, and
+      // never overwrites a file Git ignores.
+      expect(run.args.slice(-5)).toEqual([
+        "merge",
+        "--no-overwrite-ignore",
         "--ff-only",
-        "--no-edit",
-        "--no-tags",
-        "--",
-        remote,
-        "refs/heads/main",
+        "--end-of-options",
+        "refs/remotes/origin/main",
       ]);
-      // The merge target is on the command line, so no branch setting of the run's own decides it.
-      expect(run.configuration).not.toContain("[branch");
-      expect(run.configuration).toContain(`[remote "${remote}"]`);
-      expect(run.configuration).toContain("\tskipfetchall\n");
+      expect(run.args.join(" ")).not.toContain(remote);
+      expect(fetch.configuration).toContain(`[remote "${remote}"]`);
+      expect(fetch.configuration).not.toContain("[branch");
+      expect(fetch.configuration).toContain("\tskipfetchall\n");
     },
   );
 
@@ -388,7 +387,8 @@ describe("a fetch pinned to the reviewed address", () => {
     const [fetch] = transport.runs;
     const pull = transport.runs.at(-1);
     expect(fetch?.configuration).toContain('fetch = "+refs/heads/trunk:refs/remotes/origin/main"');
-    expect(pull?.args.at(-1)).toBe("refs/heads/trunk");
+    // The remote's `trunk` is what the fetch wrote to `origin/main`, the upstream the card showed.
+    expect(pull?.args.at(-1)).toBe("refs/remotes/origin/main");
   });
 
   it("stops a pull whose upstream keeps its name but now names another remote branch", async () => {

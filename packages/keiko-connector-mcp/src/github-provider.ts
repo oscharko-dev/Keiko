@@ -12,7 +12,13 @@ import {
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
 import type { ApplicationPorts, ConnectorApplication } from "./application.js";
-import { InputError, settleGitHubSetup, type GitHubConfig, type GitHubSetup } from "./config.js";
+import {
+  InputError,
+  settleGitHubSetup,
+  type GitHubConfig,
+  type GitHubSetup,
+  type RepositoryRef,
+} from "./config.js";
 import { recordStandalone } from "./activity.js";
 import { standaloneCatalog } from "./catalog.js";
 import {
@@ -22,7 +28,9 @@ import {
   scopedGitHubHttp,
   type GitHubHttp,
   type GitHubLink,
+  type GitHubLookup,
 } from "./github-http.js";
+import { gitHubRefusalAdvice, type GitHubRefusal } from "./github-failure.js";
 import { gitHubPublications } from "./github-reviews.js";
 import { gitHubTemplateCatalog, gitHubTemplateOptions } from "./github-templates.js";
 
@@ -59,42 +67,92 @@ function scopedActivity(
 }
 
 const LOOKUP_DEADLINE_MS = 30_000;
+const LOOKUP_CONCURRENCY = 5;
 
-/** Resolves each configured `owner/name` once through the verified connection, or fails closed. */
+type Settled = GitHubLookup | undefined;
+
+/** Looks each repository up a few at a time, and starts no further lookup after a refusal. */
+async function lookupAll(
+  refs: readonly RepositoryRef[],
+  wanted: (ref: RepositoryRef) => boolean,
+  lookup: (ref: RepositoryRef) => Promise<GitHubLookup>,
+): Promise<readonly Settled[]> {
+  const settled: Settled[] = refs.map(() => undefined);
+  let next = 0;
+  let refused = false;
+  const work = async (): Promise<void> => {
+    for (let index = next++; index < refs.length && !refused; index = next++) {
+      const ref = refs[index];
+      if (ref === undefined || !wanted(ref)) continue;
+      const outcome = await lookup(ref);
+      settled[index] = outcome;
+      refused ||= outcome.status === "failed";
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LOOKUP_CONCURRENCY, refs.length) }, work));
+  return settled;
+}
+
+function sameRepository(ref: RepositoryRef, found: GitHubRepository): boolean {
+  return (
+    found.owner.toLowerCase() === ref.owner.toLowerCase() &&
+    found.name.toLowerCase() === ref.name.toLowerCase() &&
+    (ref.id === undefined || ref.id === found.id)
+  );
+}
+
+function refuseRepository(
+  app: ApplicationPorts,
+  correlationId: string,
+  ref: RepositoryRef,
+  failure: GitHubRefusal,
+): never {
+  recordStandalone(app.state.log, "github", correlationId, "target-admission", "refused", {
+    targetFailure: failure.reason,
+  });
+  throw new InputError(
+    `Could not look up the repository ${ref.owner}/${ref.name}. ${gitHubRefusalAdvice(failure)}`,
+  );
+}
+
+/**
+ * Resolves each configured `owner/name` through the verified connection, or fails closed. A
+ * repository that already carries its ID is read only when `verifyAll` asks for it (`--check`),
+ * and then its ID must be the one GitHub reports.
+ */
 async function resolveRepositories(
   setup: GitHubSetup,
   link: GitHubLink,
   app: ApplicationPorts,
 ): Promise<readonly GitHubRepository[]> {
   const correlationId = randomUUID();
-  const found = await Promise.all(
-    setup.repositories.map((ref) =>
-      ref.id === undefined
-        ? lookupGitHubRepository(
-            link,
-            ref.owner,
-            ref.name,
-            AbortSignal.timeout(LOOKUP_DEADLINE_MS),
-            correlationId,
-          ).catch(() => undefined)
-        : Promise.resolve(undefined),
-    ),
+  const verifyAll = app.check === true;
+  const found = await lookupAll(
+    setup.repositories,
+    (ref) => verifyAll || ref.id === undefined,
+    (ref) =>
+      lookupGitHubRepository(
+        link,
+        ref.owner,
+        ref.name,
+        AbortSignal.timeout(LOOKUP_DEADLINE_MS),
+        correlationId,
+      ),
   );
   return setup.repositories.map((ref, position) => {
-    if (ref.id !== undefined) return { id: ref.id, owner: ref.owner, name: ref.name };
-    const match = found[position];
-    if (
-      match?.owner.toLowerCase() !== ref.owner.toLowerCase() ||
-      match.name.toLowerCase() !== ref.name.toLowerCase()
-    ) {
-      recordStandalone(app.state.log, "github", correlationId, "target-admission", "refused", {
-        targetFailure: "invalid-identity",
-      });
-      throw new InputError(
-        `Could not look up the repository ${ref.owner}/${ref.name}. Check its name and that the token can read it.`,
-      );
+    const outcome = found[position];
+    if (outcome === undefined) {
+      if (ref.id !== undefined) return { id: ref.id, owner: ref.owner, name: ref.name };
+      return refuseRepository(app, correlationId, ref, { status: "failed", reason: "unreachable" });
     }
-    return match;
+    if (outcome.status === "failed")
+      return refuseRepository(app, correlationId, ref, outcome.failure);
+    if (!sameRepository(ref, outcome.repository))
+      return refuseRepository(app, correlationId, ref, {
+        status: "failed",
+        reason: "invalid-identity",
+      });
+    return outcome.repository;
   });
 }
 

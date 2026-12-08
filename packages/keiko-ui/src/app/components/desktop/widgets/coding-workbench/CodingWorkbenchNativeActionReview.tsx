@@ -170,6 +170,70 @@ export function CodingWorkbenchNativeActionReview({
   );
 }
 
+/** The start of the thread's first comment, as plain text in one bounded, focusable block. */
+function ThreadExcerpt({
+  thread,
+  t,
+}: {
+  readonly thread: CodingWorkbenchNativeGitHubThread;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (thread.excerpt === undefined) return null;
+  return (
+    <>
+      <pre
+        className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
+        aria-label={t("codingWorkbench.approval.native.githubThread.excerpt")}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded third-party text must be keyboard-scrollable
+        tabIndex={0}
+      >
+        {thread.excerpt}
+      </pre>
+      {thread.excerptTruncated === true ? (
+        <p className={styles.approvalResearchDetail}>
+          {t("codingWorkbench.approval.native.githubThread.excerptShortened")}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** The file, line and author of the thread, when Keiko could read them from GitHub. */
+function threadLocationFacts(
+  thread: CodingWorkbenchNativeGitHubThread,
+  t: CodingWorkbenchTranslate,
+): readonly { readonly id: string; readonly label: string; readonly value: string }[] {
+  return [
+    ...(thread.path === undefined
+      ? []
+      : [
+          {
+            id: "file",
+            label: t("codingWorkbench.approval.native.githubThread.file"),
+            value: thread.path,
+          },
+        ]),
+    ...(thread.line === undefined || thread.line === null
+      ? []
+      : [
+          {
+            id: "line",
+            label: t("codingWorkbench.approval.native.githubThread.line"),
+            value: String(thread.line),
+          },
+        ]),
+    ...(thread.author === undefined
+      ? []
+      : [
+          {
+            id: "author",
+            label: t("codingWorkbench.approval.native.githubThread.author"),
+            value: thread.author,
+          },
+        ]),
+  ];
+}
+
 /**
  * A review thread the run would resolve, named as Chat names it: the repository, the pull request
  * and the thread, never the tool's operation name or its raw resource list (#4612).
@@ -181,23 +245,25 @@ function GitHubThreadResolution({
   readonly thread: CodingWorkbenchNativeGitHubThread;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const facts = [
-    {
-      id: "repository",
-      label: t("codingWorkbench.approval.native.githubThread.repository"),
-      value: thread.repository,
-    },
-    {
-      id: "pull-request",
-      label: t("codingWorkbench.approval.native.githubThread.pullRequest"),
-      value: `#${String(thread.number)}`,
-    },
-    {
-      id: "thread",
-      label: t("codingWorkbench.approval.native.githubThread.thread"),
-      value: thread.threadId,
-    },
-  ] as const;
+  const facts: readonly { readonly id: string; readonly label: string; readonly value: string }[] =
+    [
+      {
+        id: "repository",
+        label: t("codingWorkbench.approval.native.githubThread.repository"),
+        value: thread.repository,
+      },
+      {
+        id: "pull-request",
+        label: t("codingWorkbench.approval.native.githubThread.pullRequest"),
+        value: `#${String(thread.number)}`,
+      },
+      {
+        id: "thread",
+        label: t("codingWorkbench.approval.native.githubThread.thread"),
+        value: thread.threadId,
+      },
+      ...threadLocationFacts(thread, t),
+    ];
   return (
     <fieldset
       className={styles.approvalResearch}
@@ -211,6 +277,7 @@ function GitHubThreadResolution({
           </div>
         ))}
       </dl>
+      <ThreadExcerpt thread={thread} t={t} />
       <p className={styles.approvalResearchDetail}>
         {t("codingWorkbench.approval.native.help.githubThread")}
       </p>

@@ -22,6 +22,11 @@ export interface PullConflictRecovery {
 
 export interface PullRecoveryPorts {
   readonly run: (args: readonly string[]) => Promise<GitProcessResult>;
+  /**
+   * The undo itself, run as the pull ran: with the person's own Git configuration, hooks off. Each
+   * read stays on `run`; a recovery given no abort port aborts through `run`.
+   */
+  readonly abort?: ((args: readonly string[]) => Promise<GitProcessResult>) | undefined;
   readonly operationInProgress: () => Promise<GitOperationInProgressKind | undefined>;
   /** Whether a path is one Keiko may show a person. */
   readonly nameable: (path: string) => boolean;
@@ -64,7 +69,7 @@ export async function recoverStoppedPull(
   const kind = await ports.operationInProgress();
   if (kind === undefined) return undefined;
   const conflicts = await conflictedFiles(ports);
-  const aborted = await ports.run(ABORT_ARGS[kind]);
+  const aborted = await (ports.abort ?? ports.run)(ABORT_ARGS[kind]);
   const left = await ports.operationInProgress();
   const headAfter = await readHeadCommit(ports.run);
   const restored =

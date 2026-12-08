@@ -30,6 +30,7 @@ import {
 } from "../activity-line-fields.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { readGitHubFetchRefspecs, type FetchRefspecs } from "./githubFetchRefspecs.js";
+import { integrateTracking, trackingRef, UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
 
 /** The remote and the one fetch address a fetch or pull card showed the person. */
 export interface SyncDestinationPin {
@@ -82,8 +83,12 @@ export interface PullUpstream {
   readonly ref: string | undefined;
 }
 
-/** The remote branch a pull merges: the card's, the branch tracking another one now, or unread. */
-export type PullMerge = { readonly ref: string } | "changed" | undefined;
+/**
+ * The remote branch a pull merges: the card's and the remote-tracking ref its fetch updates, the
+ * branch tracking another one now, or unread.
+ */
+export type PullMerge =
+  { readonly ref: string; readonly tracking?: string | undefined } | "changed" | undefined;
 
 export interface PinnedSyncDestination {
   /** Whether a fetch from `url` through `remoteAlias` is the one the person approved. */
@@ -97,6 +102,8 @@ export interface PinnedSyncDestination {
    * transport as by Git; undefined for a fetch or pull of the configured refspecs.
    */
   readonly explicitRefspec: string | undefined;
+  /** How the card said a pull joins a diverged branch; a fast-forward only when absent. */
+  readonly pullStrategy: "rebase" | "merge" | undefined;
   /** The remote branch a pull of `branch` merges, read now and held to the card's upstream. */
   readonly pullMerge: (branch: string, options: GitProcessOptions) => Promise<PullMerge>;
 }
@@ -105,6 +112,7 @@ const PIN_STOP_ERROR = {
   "plan-unavailable": "unavailable",
   "destination-changed": "target-mutated",
   "scratch-unavailable": "write-failed",
+  "ignored-file-overwrite": "conflict",
   cleanup: "write-failed",
 } as const satisfies Readonly<Record<string, ActivityLogErrorKind>>;
 type PinStopStage = keyof typeof PIN_STOP_ERROR;
@@ -121,7 +129,13 @@ const PIN_STOPPED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["plan-unavailable", "destination-changed", "scratch-unavailable", "cleanup"],
+      values: [
+        "plan-unavailable",
+        "destination-changed",
+        "scratch-unavailable",
+        "ignored-file-overwrite",
+        "cleanup",
+      ],
     },
     // A stage a throw ended carries the error's class, frames and cause chain; never its message.
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
@@ -354,7 +368,9 @@ async function pullMerge(
   if (live.name !== reviewed.name || live.remote !== pin.remoteAlias || live.ref !== reviewed.ref) {
     return "changed";
   }
-  return isMergeRef(reviewed.ref) ? { ref: reviewed.ref } : undefined;
+  return isMergeRef(reviewed.ref)
+    ? { ref: reviewed.ref, tracking: trackingRef(reviewed.name) }
+    : undefined;
 }
 
 /**
@@ -476,37 +492,23 @@ async function removePinScratch(directory: string, scope: SyncDestinationPinScop
   }
 }
 
-// What a pull's strategy asks of Git. Only the card's strategy reaches the argv, never a value the
-// remote or the model supplied.
-const PULL_STRATEGY_FLAGS = {
-  "fast-forward": ["--ff-only", "--no-edit"],
-  // `--ff` overrides a configured `pull.ff=only`, which older Git applies even to `--no-rebase`.
-  merge: ["--no-rebase", "--ff", "--no-edit"],
-  rebase: ["--rebase", "--no-autostash"],
-} as const;
-
 function pinnedArgs(
   cwd: string,
   configuration: string,
   privateRemote: string,
   target: PinnedTarget,
 ): readonly string[] {
-  const command =
-    target.merge === undefined
-      ? ["fetch"]
-      : ["pull", ...PULL_STRATEGY_FLAGS[target.strategy ?? "fast-forward"]];
   return [
     ...GIT_BASE_ARGS,
     "-C",
     cwd,
     "-c",
     `include.path=${configuration}`,
-    ...command,
+    "fetch",
     ...target.plan.tags,
     "--",
     privateRemote,
-    ...(target.merge === undefined ? [] : [target.merge]),
-    ...(target.merge === undefined && target.refspec !== undefined ? [target.refspec] : []),
+    ...(target.refspec === undefined ? [] : [target.refspec]),
   ];
 }
 
@@ -522,6 +524,8 @@ interface PinnedTarget {
   readonly alias: string;
   /** The remote branch a pull merges, as the card showed it; none for a fetch. */
   readonly merge: string | undefined;
+  /** The remote-tracking ref the fetch updates for that branch, which the pull then joins. */
+  readonly tracking?: string | undefined;
   /** How a pull joins the branch; a fast-forward when absent. */
   readonly strategy?: "rebase" | "merge" | undefined;
   /** The one refspec a fetch is limited to; the remote's configured ones when absent. */
@@ -544,18 +548,36 @@ async function runPinned(
     const path = await writePinConfiguration(scope, directory, configuration);
     // `writePinConfiguration` has recorded why it could not write the file.
     if (path === undefined) return NOT_STARTED;
-    // A pull names the remote branch it merges, which limits its own fetch to that branch. Every
-    // refspec of the remote is fetched first, as a plain pull does, so the other remote-tracking
-    // branches move and pruning applies; then the pull merges the card's upstream by name.
-    const fetch = { ...target, merge: undefined };
-    const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, fetch), options);
+    // Every refspec of the remote is fetched first, as a plain pull does, so the remote-tracking
+    // branches move and pruning applies; a pull then joins the card's upstream from the local
+    // remote-tracking branch the fetch updated, never from the remote again.
+    const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
     if (fetched.exitCode !== 0) return fetched;
     await followRemoteHead(runner, scope, { path, remote, target }, options);
     if (target.merge === undefined) return fetched;
-    return await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
+    return await joinFetched(runner, scope, target, options);
   } finally {
     await removePinScratch(directory, scope);
   }
+}
+
+/** A pull's second step: the fetched remote-tracking branch joined into the checked-out branch. */
+async function joinFetched(
+  runner: GitProcessRunner,
+  scope: SyncDestinationPinScope,
+  target: PinnedTarget,
+  options: GitProcessOptions,
+): Promise<GitProcessResult> {
+  if (target.tracking === undefined) return stopped(scope, "plan-unavailable");
+  const joined = await integrateTracking(
+    runner,
+    target.strategy ?? "fast-forward",
+    target.tracking,
+    options,
+  );
+  if (joined.stderr.includes(UNTRACKED_OVERWRITE_PHRASE))
+    recordPinStop(scope, "ignored-file-overwrite");
+  return joined;
 }
 
 /** One pinned run: its include file, its private remote and what it was handed. */
@@ -678,7 +700,15 @@ async function readPinnedTarget(
     return { plan, settings, address, alias, merge: undefined, refspec: pin.fetchRefspec };
   const merge = await pullMerge(pin, scope, plan.branch, options);
   if (merge === undefined || merge === "changed") return merge;
-  return { plan, settings, address, alias, merge: merge.ref, strategy: pin.pullStrategy };
+  return {
+    plan,
+    settings,
+    address,
+    alias,
+    merge: merge.ref,
+    tracking: merge.tracking,
+    strategy: pin.pullStrategy,
+  };
 }
 
 /** A fetch or pull bound to the remote and the address the person approved on its card. */
@@ -695,6 +725,7 @@ export function pinSyncDestination(
     stop,
     pullMerge: (branch, options) => pullMerge(pin, scope, branch, options),
     explicitRefspec: pin.fetchRefspec,
+    pullStrategy: pin.pullStrategy,
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {

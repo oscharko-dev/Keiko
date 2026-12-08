@@ -22,11 +22,53 @@ describe("assessPullRequestBodyAgainstTemplate", () => {
     expect(assessPullRequestBodyAgainstTemplate(TEMPLATE, body)).toEqual(expected);
   });
 
-  it("finds nothing to keep in an empty template or one without headings", () => {
+  it("treats an empty template as none, but a template of only comments as one without sections", () => {
     expect(assessPullRequestBodyAgainstTemplate("", "## A")).toEqual({ state: "none" });
-    expect(assessPullRequestBodyAgainstTemplate("Describe it.", undefined)).toEqual({
-      state: "none",
+    expect(assessPullRequestBodyAgainstTemplate(" \n", "## A")).toEqual({ state: "none" });
+    expect(assessPullRequestBodyAgainstTemplate("<!-- only a note -->\n", "## A")).toEqual({
+      state: "no-sections",
     });
+    expect(assessPullRequestBodyAgainstTemplate("---\nname: default\n---\n", "## A")).toEqual({
+      state: "no-sections",
+    });
+  });
+
+  it.each([
+    ["text without headings", "Describe it."],
+    ["only third-level headings", "### Summary\n### Tests\n"],
+    ["only a checklist", "- [ ] Tests added\n- [ ] Docs updated\n"],
+    ["only a commented section", "Intro\n<!--\n## Optional\n-->\n"],
+  ])("gives a template with %s its own state", (_case, template) => {
+    expect(assessPullRequestBodyAgainstTemplate(template, "## Summary")).toEqual({
+      state: "no-sections",
+    });
+  });
+
+  it("ignores a heading inside an HTML comment of the template", () => {
+    const template = "## Summary\n<!--\n## Optional\n-->\n## Tests\n";
+    expect(assessPullRequestBodyAgainstTemplate(template, "## Summary\n## Tests")).toEqual({
+      state: "kept",
+    });
+  });
+
+  it("does not count a heading that only a comment of the body holds", () => {
+    expect(
+      assessPullRequestBodyAgainstTemplate(
+        "## Summary\n## Tests",
+        "<!--\n## Summary\n## Tests\n-->",
+      ),
+    ).toEqual({ state: "headings-missing", missingCount: 2 });
+    expect(
+      assessPullRequestBodyAgainstTemplate("## Summary\n## Tests", "## Summary\n<!-- ## Tests"),
+    ).toEqual({ state: "headings-missing", missingCount: 1 });
+  });
+
+  it("skips YAML front matter of the template and of the body", () => {
+    const template = "---\nname: default\nabout: x\n---\n## Summary\n";
+    expect(assessPullRequestBodyAgainstTemplate(template, "## Summary")).toEqual({ state: "kept" });
+    expect(
+      assessPullRequestBodyAgainstTemplate("## Summary", "---\n## Summary\n---\ntext"),
+    ).toEqual({ state: "headings-missing", missingCount: 1 });
   });
 
   it("counts a repeated template heading once", () => {
@@ -41,6 +83,7 @@ describe("the advisory on a confirmation", () => {
   it.each([
     [{ state: "kept" }, true],
     [{ state: "none" }, true],
+    [{ state: "no-sections" }, true],
     [{ state: "unavailable" }, true],
     [{ state: "headings-missing", missingCount: 2 }, true],
     [{ state: "headings-missing", missingCount: 0 }, false],

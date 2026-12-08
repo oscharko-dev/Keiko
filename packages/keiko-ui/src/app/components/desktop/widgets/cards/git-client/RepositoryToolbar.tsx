@@ -427,6 +427,11 @@ function BranchCell({
         branchesError={branchesError}
         onSwitchBranch={onSwitchBranch}
         onCreateBranch={onCreateBranch}
+        createBlockedReason={
+          status?.operationInProgress === undefined
+            ? undefined
+            : t(`gitClientWindow.ui.operation.${status.operationInProgress}`)
+        }
         onRetryBranches={onRetryBranches}
       />
     </ToolbarCell>

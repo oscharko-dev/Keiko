@@ -68,6 +68,8 @@ export interface GitProcessResult {
    * exact test for "Keiko itself refused this", never a stderr match.
    */
   readonly refusal?: GitRefusalClass | undefined;
+  /** A connected checkout neutralized this many configured filter drivers (body-free count). */
+  readonly skippedFilterDrivers?: number | undefined;
 }
 
 export interface GitProcessOptions {

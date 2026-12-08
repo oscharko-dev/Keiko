@@ -35,6 +35,7 @@ import {
   GIT_BASE_ARGS,
   createGitProcessRunner,
   defaultGitProcessRunner,
+  gitWorktreeWriteRunner,
   isAdmittedPushDestination,
   networkGitEnv,
 } from "@oscharko-dev/keiko-git";
@@ -65,7 +66,7 @@ import {
   runHumanWorkspaceWrite,
 } from "../coding-runtime/nativeWriteGate.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
-import type { GitProcessResult } from "../gitRoutes.js";
+import type { GitProcessResult, GitProcessRunner } from "../gitRoutes.js";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalBinding } from "./approvalStore.js";
 import {
@@ -117,6 +118,7 @@ export const CHAT_GIT_PLAN_REASONS = [
   "destination-not-allowed",
   "destination-too-long",
   "detached-head",
+  "ignored-file-overwrite",
   "intent-to-add-staged",
   "merge-in-progress",
   "message-policy",
@@ -496,13 +498,12 @@ async function planBranch(
 }
 
 /**
- * The commit a start point names, or undefined when it names none. The name was admitted as a safe
- * branch, remote-tracking branch or commit name; Git reads it after `--end-of-options`, so it can
- * never be taken as an option, and only a commit is accepted.
+ * The commit a revision names, or undefined when it names none. Git reads it after
+ * `--end-of-options`, so it can never be taken as an option, and only a commit is accepted.
  */
-async function resolveStartPoint(
+async function resolveCommit(
   context: ChatGitWriteContext,
-  startPoint: string,
+  revision: string,
 ): Promise<string | undefined> {
   const root = context.workspace.root;
   const log = context.deps.activityLog ?? processServerLogSink();
@@ -516,7 +517,7 @@ async function resolveStartPoint(
       "--verify",
       "--quiet",
       "--end-of-options",
-      `${startPoint}^{commit}`,
+      `${revision}^{commit}`,
     ],
     {
       cwd: root,
@@ -529,6 +530,28 @@ async function resolveStartPoint(
   );
   const sha = result.exitCode === 0 ? result.stdout.trim() : "";
   return isGitObjectId(sha) ? sha : undefined;
+}
+
+/**
+ * The commit a start point names, or undefined when it names none. The name was admitted as a safe
+ * branch, remote-tracking branch or commit name and is read as the branch it says first, then as a
+ * remote-tracking branch, then as an object id, so a tag of the same name never stands in for the
+ * branch the person named.
+ */
+async function resolveStartPoint(
+  context: ChatGitWriteContext,
+  startPoint: string,
+): Promise<string | undefined> {
+  const candidates = [
+    `refs/heads/${startPoint}`,
+    `refs/remotes/${startPoint}`,
+    ...(isGitObjectId(startPoint) ? [startPoint] : []),
+  ];
+  for (const candidate of candidates) {
+    const sha = await resolveCommit(context, candidate);
+    if (sha !== undefined) return sha;
+  }
+  return undefined;
 }
 
 /**
@@ -1321,12 +1344,16 @@ function switchToFetchedBranch(
   return async (approval) => {
     const root = context.workspace.root;
     const log = context.deps.activityLog ?? processServerLogSink();
-    const runner = observedGitRunner(defaultGitProcessRunner, log, context.correlationId);
-    const run = (
+    const runWith = (
+      base: GitProcessRunner,
       args: readonly string[],
       expectedExitCodes: readonly number[],
-    ): ReturnType<typeof runner> =>
-      runner([...GIT_BASE_ARGS, "-C", root, ...args], {
+    ): ReturnType<GitProcessRunner> =>
+      observedGitRunner(
+        base,
+        log,
+        context.correlationId,
+      )([...GIT_BASE_ARGS, "-C", root, ...args], {
         cwd: root,
         maxBytes: 16_384,
         timeoutMs: PULL_REQUEST_CHECKOUT_TIMEOUT_MS,
@@ -1334,30 +1361,53 @@ function switchToFetchedBranch(
         expectedExitCodes,
       });
     // The fetch's own record, so a fetch run by anything else meanwhile cannot supply the commit.
-    const sha = await fetchedPullRequestHead(root, (args) => run(args, []), number);
+    const sha = await fetchedPullRequestHead(
+      root,
+      (args) => runWith(defaultGitProcessRunner, args, []),
+      number,
+    );
     if (sha === undefined) return CHANGED_SINCE_REVIEW;
     const state = await planningSnapshot(context);
     if (isRefusal(state)) return { outcome: "blocked", reason: state.reason ?? "unavailable" };
-    if (hasLocalChanges(state) || state.existingLocalBranchNames.includes(branch))
+    // HEAD must still be on a branch, as the plan required, and the tree as clean as it was.
+    if (
+      state.currentBranchName === undefined ||
+      hasLocalChanges(state) ||
+      state.existingLocalBranchNames.includes(branch)
+    )
       return CHANGED_SINCE_REVIEW;
     if (!approval.current()) return { outcome: "blocked", reason: "authority-denied" };
-    return switchTo(root, run, branch, sha);
+    // The switch runs as the person's own pull does, their configuration applying and hooks off.
+    return switchTo(root, (args) => runWith(gitWorktreeWriteRunner, args, []), branch, sha);
   };
 }
 
+const IGNORED_FILE_PHRASE = "untracked working tree files would be overwritten";
+
 async function switchTo(
   root: string,
-  run: (args: readonly string[], expectedExitCodes: readonly number[]) => Promise<GitProcessResult>,
+  run: (args: readonly string[]) => Promise<GitProcessResult>,
   branch: string,
   sha: string,
 ): Promise<ChatGitWriteResult> {
   try {
     // The switch rewrites the checkout: it waits for a runtime write in flight, as a pull does.
+    // `--no-overwrite-ignore`: Git's default replaces a file `.gitignore` names, which the dirty
+    // check never sees and Git keeps no copy of.
     const switched = await runHumanWorkspaceWrite(root, () =>
-      run(["switch", "--no-track", "--create", branch, "--end-of-options", sha], []),
+      run([
+        "switch",
+        "--no-track",
+        "--no-overwrite-ignore",
+        "--create",
+        branch,
+        "--end-of-options",
+        sha,
+      ]),
     );
-    return switched.exitCode === 0
-      ? { outcome: "completed" }
+    if (switched.exitCode === 0) return { outcome: "completed" };
+    return switched.stderr.toLowerCase().includes(IGNORED_FILE_PHRASE)
+      ? { outcome: "blocked", reason: "ignored-file-overwrite" }
       : { outcome: "failed", reason: "precondition-failed" };
   } catch (error) {
     if (error instanceof HumanWriteGateTimeoutError)

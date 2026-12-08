@@ -4,6 +4,10 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { canonicalAtlassianConnectorBaseUrl } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import {
+  isGitHubConnectorRepositorySlug,
+  MAX_GITHUB_POD_REPOSITORIES,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
   createGitHubRepositoryScope,
   parseGitHubRepositoryIdentity,
   type GitHubRepository,
@@ -168,11 +172,10 @@ export interface GitHubSetup extends Configuration {
   readonly organizationTemplateRepository?: RepositoryChoice;
 }
 
-const SLUG = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/u;
-
+/** The product contract's own slug rule, so a scope the app accepts is accepted here too. */
 function slugParts(value: unknown): { owner: string; name: string } | undefined {
-  const match = typeof value === "string" ? SLUG.exec(value) : null;
-  const [, owner, name] = match ?? [];
+  if (!isGitHubConnectorRepositorySlug(value)) return undefined;
+  const [owner, name] = value.split("/");
   return owner === undefined || name === undefined ? undefined : { owner, name };
 }
 
@@ -219,10 +222,14 @@ function repositoryChoice(
   return { slug: `${parts.owner}/${parts.name}` };
 }
 
+const SCOPE_LIMIT = `List each scoped repository once and keep the scope to ${String(MAX_GITHUB_POD_REPOSITORIES)} repositories.`;
+
 function repositoryList(config: Record<string, unknown>): readonly RepositoryRef[] {
   if (!Array.isArray(config.repositories))
     throw new InputError("Provide the scoped repositories and their default repository.");
-  const refs = (config.repositories as readonly unknown[]).map(repositoryRef);
+  const listed = config.repositories as readonly unknown[];
+  if (listed.length > MAX_GITHUB_POD_REPOSITORIES) throw new InputError(SCOPE_LIMIT);
+  const refs = listed.map(repositoryRef);
   if (refs.length === 0)
     throw new InputError("Provide the scoped repositories and their default repository.");
   return refs;
@@ -294,9 +301,7 @@ export function settleGitHubSetup(
   try {
     scope = createGitHubRepositoryScope(repositories, fallback.id, 1);
   } catch {
-    throw new InputError(
-      "List each scoped repository once and keep the scope to 100 repositories.",
-    );
+    throw new InputError(SCOPE_LIMIT);
   }
   return {
     url: setup.url,

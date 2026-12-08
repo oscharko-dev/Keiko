@@ -9,6 +9,7 @@ import { spellsGitHubCredential, type GitHubCheckFailures } from "./checkFailure
 import { fitGitHubResult } from "./resultFit.js";
 import { githubReadRefusal } from "./refusals.js";
 
+const JOB_LEVEL_PATH = ".github";
 const JOB_TEXT = "Workflow job failed.";
 const JOB_DETAIL_NOTE =
   "Workflow job steps could not be read with this connection's permissions. Name the missing detail.";
@@ -78,6 +79,8 @@ function relation(
   failures: GitHubCheckFailures,
 ): { readonly inChange: "inside" | "outside" | "unknown" } | Record<string, never> {
   if (entry.kind !== "annotation" || entry.path === undefined) return {};
+  // GitHub puts a job-level annotation, one about the job rather than a file, on this path.
+  if (entry.path === JOB_LEVEL_PATH) return { inChange: "unknown" };
   if (failures.changedFiles.has(entry.path)) return { inChange: "inside" };
   return { inChange: failures.changedFilesKnown ? "outside" : "unknown" };
 }

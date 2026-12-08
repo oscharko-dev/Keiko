@@ -68,6 +68,7 @@ const WRITE_REFUSALS = hintTable({
   "githubChange.connectionChanged": "connection-changed authorization-changed",
   "githubChange.accessDenied": "access-forbidden missing-permission",
   "githubChange.targetChanged": "pull-request-changed",
+  "githubChange.runInProgress": "run-in-progress",
 });
 
 function resultRefusalHint(
@@ -237,6 +238,11 @@ export interface GitHubAuditSummary {
     readonly commentedOnly: number;
   }[];
   readonly reviewersOmitted: number;
+  /** Which date places a pull request in the window; bare days are read as UTC days. */
+  readonly placedBy?: "merged_at" | "updated_at";
+  /** Pull requests whose reviews were read only in part, and reviews with no known reviewer. */
+  readonly reviewsIncomplete: number;
+  readonly reviewerUnknown: number;
   readonly since?: string;
   readonly until?: string;
   readonly mergedOnly: boolean;
@@ -319,8 +325,17 @@ export type GitHubReviewResult =
       readonly message: WidgetMessageKey;
       readonly maximum?: number;
       readonly matchingEffectObserved?: true;
+      readonly movedHead?: GitHubReviewMovedHead;
       readonly url?: string;
     };
+
+/** What Keiko counted since the staged revision when a review was refused for a moved head. */
+export interface GitHubReviewMovedHead {
+  readonly commits: number;
+  readonly files: number;
+  readonly filesAtLeast: boolean;
+  readonly rewritten: boolean;
+}
 
 interface GitHubReviewEvidenceView {
   readonly id: string;
@@ -514,6 +529,19 @@ const REVIEW_REFUSALS = new Map<unknown, WidgetMessageKey>(
   ),
 );
 
+function movedHeadOf(data: GitHubResultRecord): GitHubReviewMovedHead | undefined {
+  if (data.reason !== "pull-request-changed") return undefined;
+  const commits = gitHubResultCount(data.changedCommits);
+  const files = gitHubResultCount(data.changedFiles);
+  if (commits === undefined || files === undefined) return undefined;
+  return {
+    commits,
+    files,
+    filesAtLeast: data.changedFilesAtLeast === true,
+    rewritten: data.changedHistoryRewritten === true,
+  };
+}
+
 function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
   if (data.reason === "keiko-limit")
     return {
@@ -524,9 +552,11 @@ function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
   const message =
     REVIEW_REFUSALS.get(data.reason) ?? gitHubReadRefusalHint(gitHubResultText(data.reason));
   const url = uncertainPullHref(data.url);
+  const movedHead = movedHeadOf(data);
   return {
     kind: "refused",
     message: message ?? "githubReview.refusedNextStep",
+    ...(movedHead === undefined ? {} : { movedHead }),
     ...(url === undefined ? {} : { url }),
     ...(data.reason === "outcome-unknown" && data.matchingEffectObserved === true
       ? { matchingEffectObserved: true as const }
@@ -783,8 +813,12 @@ const NOT_SUPPORTED_HINTS: Readonly<Record<string, WidgetMessageKey>> = {
   unavailable: "githubResults.notSupportedUnavailable",
 };
 
-function notSupportedHint(data: GitHubResultRecord): WidgetMessageKey | undefined {
-  if (data.reason !== "operation-not-supported") return undefined;
+function notSupportedHint(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+): WidgetMessageKey | undefined {
+  if (data.reason !== "operation-not-supported" || !isGitHubToolExchange(exchange))
+    return undefined;
   const grade = gitHubResultText(data.grade);
   return (
     (grade === undefined ? undefined : NOT_SUPPORTED_HINTS[grade]) ??
@@ -804,7 +838,7 @@ function operationTitle(
   exchange: ChatToolExchange,
   data: GitHubResultRecord,
 ): WidgetMessageKey | undefined {
-  if (notSupportedHint(data) !== undefined) return "githubResults.notSupported";
+  if (notSupportedHint(exchange, data) !== undefined) return "githubResults.notSupported";
   const operation = data.operation;
   if (typeof operation !== "string") return undefined;
   const canonicalId = exchange.result?.toolRef?.canonicalId;
@@ -934,6 +968,11 @@ function auditFilters(window: GitHubResultRecord): Partial<GitHubAuditSummary> {
 }
 
 /** The window's counts as the audit computed them, or nothing when the result carries no window. */
+function placedByOf(window: GitHubResultRecord): Pick<GitHubAuditSummary, "placedBy"> {
+  const placedBy = record(window.dateBasis)?.placedBy;
+  return placedBy === "merged_at" || placedBy === "updated_at" ? { placedBy } : {};
+}
+
 function auditSummary(data: GitHubResultRecord): GitHubAuditSummary | undefined {
   if (data.operation !== "github.review-audit") return undefined;
   const window = record(data.window);
@@ -952,6 +991,9 @@ function auditSummary(data: GitHubResultRecord): GitHubAuditSummary | undefined 
     decisions,
     reviewers: reviewerRows(window.reviewers),
     reviewersOmitted: gitHubResultCount(window.reviewersOmitted) ?? 0,
+    ...placedByOf(window),
+    reviewsIncomplete: gitHubResultCount(window.reviewsIncomplete) ?? 0,
+    reviewerUnknown: gitHubResultCount(window.reviewerUnknown) ?? 0,
     mergedOnly: false,
     ...auditFilters(window),
     ...(templates === undefined ? {} : { templates }),
@@ -1080,7 +1122,9 @@ function otherGitHub(
 /** A release file shows the start of its checksum: enough to compare, short enough to read. */
 function assetItem(item: GitHubResultRecord): GitHubResultRecord {
   const digest = gitHubResultText(item.digest);
-  return digest === undefined ? item : { ...item, assetDigest: digest.slice(0, 19) };
+  if (digest === undefined) return item;
+  const shown = digest.length > 19 ? `${digest.slice(0, 19)}…` : digest;
+  return { ...item, assetDigest: shown };
 }
 
 /** The further pages, the scope a failed read could add, and the release and audit extras. */
@@ -1104,7 +1148,11 @@ function refusalHintOf(
   data: GitHubResultRecord,
   reason: string | undefined,
 ): WidgetMessageKey | undefined {
-  return notSupportedHint(data) ?? rerunPermissionHint(data) ?? resultRefusalHint(exchange, reason);
+  return (
+    notSupportedHint(exchange, data) ??
+    rerunPermissionHint(data) ??
+    resultRefusalHint(exchange, reason)
+  );
 }
 
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {

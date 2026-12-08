@@ -26,6 +26,42 @@ it.each([
 });
 
 it.each([
+  "Re-run the failed jobs on PR #12.",
+  "Rerun failed jobs for pull request 12",
+  "Restart the failed jobs of PR #12",
+  "Retry the failed jobs on PR #12",
+  "Run the failed jobs of PR #12 again.",
+  "Can you rerun the failed jobs on PR #12?",
+  "Please re-run the failed checks of PR #12",
+  "Starte die fehlgeschlagenen Jobs von PR #12 neu.",
+  "Starte bitte die fehlgeschlagenen Jobs von PR #12 neu",
+  "Wiederhole die fehlgeschlagenen Jobs im PR #12",
+  "Führe die fehlgeschlagenen Jobs von PR #12 erneut aus.",
+  "Kannst du die fehlgeschlagenen Jobs von PR #12 neu starten?",
+])("offers the write catalog for a re-run request in %j", (command) => {
+  expect(requestsGitHubChange(command)).toBe(true);
+});
+
+it.each([
+  "Do not re-run the failed jobs on PR #12.",
+  "Don't rerun the failed jobs on PR #12",
+  "Never restart the failed jobs of PR #12",
+  "Starte die fehlgeschlagenen Jobs von PR #12 nicht neu.",
+  "Wiederhole die fehlgeschlagenen Jobs im PR #12 nicht",
+  "Führe die Jobs von PR #12 nicht erneut aus.",
+  "How do I re-run the failed jobs on PR #12?",
+  "If the checks fail, rerun the failed jobs on PR #12",
+  "Wenn die Prüfung fehlschlägt, starte die Jobs von PR #12 neu",
+  "Wie starte ich die fehlgeschlagenen Jobs von PR #12 neu?",
+  "Why did the rerun on PR #12 fail?",
+  "Show the re-run history of PR #12",
+  "Zeige die Wiederholungen der Jobs von PR #12",
+  "Explain the example ‘Re-run the failed jobs on PR #12’.",
+])("keeps a negated, conditional or question re-run out of the write catalog in %j", (command) => {
+  expect(requestsGitHubChange(command)).toBe(false);
+});
+
+it.each([
   "If the checks pass, merge PR #7",
   "Wenn die Prüfungen grün sind, führe PR #7 zusammen",
   "Bitte keinesfalls Issue #5 schließen",

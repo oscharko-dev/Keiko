@@ -113,11 +113,22 @@ export const GITHUB_READ_REFUSAL_RULES = {
 export const GITHUB_READ_INCOMPLETE_RULE =
   "This is only one part of the result. Say in the answer that you read only this part and that the rest was left out. Do not describe items you did not read. Read a further page only when the question needs it.";
 
+/**
+ * Generating release notes is a POST on GitHub, so its permission is Contents: write even though
+ * Keiko only reads the result: a refusal says so instead of asking for a read permission.
+ */
+export const GITHUB_RELEASE_NOTES_PERMISSION_RULE =
+  "Generating release notes needs the Contents: Read and write permission (contents:write) on the connection, although nothing is written. Ask the person to grant it and verify the connection.";
+
 export const GITHUB_READ_REFUSAL_SCHEMA = {
   reason: { type: "string", enum: GITHUB_READ_REFUSAL_REASONS },
   rule: {
     type: "string",
-    enum: [...Object.values(GITHUB_READ_REFUSAL_RULES), GITHUB_READ_INCOMPLETE_RULE],
+    enum: [
+      ...Object.values(GITHUB_READ_REFUSAL_RULES),
+      GITHUB_READ_INCOMPLETE_RULE,
+      GITHUB_RELEASE_NOTES_PERMISSION_RULE,
+    ],
   },
 } as const;
 

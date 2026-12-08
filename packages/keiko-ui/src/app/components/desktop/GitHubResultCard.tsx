@@ -61,6 +61,33 @@ const STATES = new Map<string, WidgetMessageKey>([
 
 type Translate = ReturnType<typeof useOptionalWidgetTranslate>;
 
+/** Counts whose phrase changes for exactly one: the singular wording, by the plural key. */
+const SINGULAR_PHRASES = {
+  "githubResults.byteCount": "githubResults.byteCountOne",
+  "githubResults.auditSummaryPulls": "githubResults.auditSummaryPullsOne",
+  "githubResults.auditReviewer": "githubResults.auditReviewerOne",
+  "githubResults.auditReviewersMore": "githubResults.auditReviewersMoreOne",
+  "githubResults.auditPartial": "githubResults.auditPartialOne",
+  "githubResults.auditReviewsIncomplete": "githubResults.auditReviewsIncompleteOne",
+  "githubResults.auditReviewerUnknown": "githubResults.auditReviewerUnknownOne",
+  "githubResults.rateLimitRetry": "githubResults.rateLimitRetryOne",
+  "githubResults.searchWait": "githubResults.searchWaitOne",
+  "githubResults.searchCoverage": "githubResults.searchCoverageOne",
+  "githubResults.auditTemplatesFollows": "githubResults.auditTemplatesFollowsOne",
+  "githubResults.auditTemplatesLacks": "githubResults.auditTemplatesLacksOne",
+  "githubResults.auditTemplatesNone": "githubResults.auditTemplatesNoneOne",
+} as const satisfies Readonly<Record<string, WidgetMessageKey>>;
+
+/** The phrase for `count`: its singular wording for one, the plural wording otherwise. */
+function countPhrase(
+  t: Translate,
+  key: keyof typeof SINGULAR_PHRASES,
+  count: number,
+  values: Readonly<Record<string, string | number>>,
+): string {
+  return t(count === 1 ? SINGULAR_PHRASES[key] : key, values);
+}
+
 /** A release names its tag and ID, and a draft says when it is to be a pre-release. */
 function releaseFacts(item: GitHubResultRecord, t: Translate): string[] {
   const tag = gitHubResultText(item.releaseTag);
@@ -153,6 +180,86 @@ function auditFilters(audit: GitHubAuditSummary, t: Translate): string {
     .join(", ");
 }
 
+/** The template counts as one sentence; each count carries its own singular or plural verb. */
+function auditTemplates(
+  templates: NonNullable<GitHubAuditSummary["templates"]>,
+  t: Translate,
+): string {
+  const parts = [
+    countPhrase(t, "githubResults.auditTemplatesFollows", templates.follows, {
+      count: templates.follows,
+    }),
+    countPhrase(t, "githubResults.auditTemplatesLacks", templates.lacks, {
+      count: templates.lacks,
+    }),
+    countPhrase(t, "githubResults.auditTemplatesNone", templates.none, { count: templates.none }),
+  ];
+  return t("githubResults.auditTemplates", { parts: parts.join(", ") });
+}
+
+/** The reviewers of an audit window, each with their own pull request count, and how many more. */
+function AuditReviewers({ audit }: { readonly audit: GitHubAuditSummary }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <>
+      {audit.reviewers.length === 0 ? null : (
+        <ul>
+          {audit.reviewers.map((reviewer) => (
+            <li key={reviewer.login}>
+              {countPhrase(t, "githubResults.auditReviewer", reviewer.pulls, {
+                login: reviewer.login,
+                pulls: reviewer.pulls,
+                approved: reviewer.approved,
+                changes: reviewer.changesRequested,
+                comments: reviewer.commentedOnly,
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+      {audit.reviewersOmitted === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditReviewersMore", audit.reviewersOmitted, {
+            count: audit.reviewersOmitted,
+          })}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Which date places a pull request in the window, and what the counts could not cover. */
+function AuditCaveats({ audit }: { readonly audit: GitHubAuditSummary }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <>
+      {audit.placedBy === undefined ? null : (
+        <p>
+          {t(
+            audit.placedBy === "merged_at"
+              ? "githubResults.auditPlacedByMerged"
+              : "githubResults.auditPlacedByUpdated",
+          )}
+        </p>
+      )}
+      {audit.reviewsIncomplete === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditReviewsIncomplete", audit.reviewsIncomplete, {
+            count: audit.reviewsIncomplete,
+          })}
+        </p>
+      )}
+      {audit.reviewerUnknown === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditReviewerUnknown", audit.reviewerUnknown, {
+            count: audit.reviewerUnknown,
+          })}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Keiko's counts over the whole window read so far: what the model says is checked against these. */
 function AuditSummary({ audit }: { readonly audit: GitHubAuditSummary }): ReactNode {
   const t = useOptionalWidgetTranslate();
@@ -162,7 +269,7 @@ function AuditSummary({ audit }: { readonly audit: GitHubAuditSummary }): ReactN
     <div>
       {filters === "" ? null : <p>{t("githubResults.auditSummaryFilters", { filters })}</p>}
       <p>
-        {t("githubResults.auditSummaryPulls", {
+        {countPhrase(t, "githubResults.auditSummaryPulls", audit.pulls, {
           pulls: audit.pulls,
           merged: audit.merged,
           notMerged: audit.notMerged,
@@ -176,26 +283,14 @@ function AuditSummary({ audit }: { readonly audit: GitHubAuditSummary }): ReactN
           <li>{t("githubResults.auditDecisionUnverified", { count: decisions.unverified })}</li>
         )}
       </ul>
-      {templates === undefined ? null : <p>{t("githubResults.auditTemplates", templates)}</p>}
-      {audit.reviewers.length === 0 ? null : (
-        <ul>
-          {audit.reviewers.map((reviewer) => (
-            <li key={reviewer.login}>
-              {t("githubResults.auditReviewer", {
-                login: reviewer.login,
-                pulls: reviewer.pulls,
-                approved: reviewer.approved,
-                changes: reviewer.changesRequested,
-                comments: reviewer.commentedOnly,
-              })}
-            </li>
-          ))}
-        </ul>
+      {templates === undefined ? null : <p>{auditTemplates(templates, t)}</p>}
+      <AuditReviewers audit={audit} />
+      <AuditCaveats audit={audit} />
+      {audit.complete ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditPartial", audit.scanned, { scanned: audit.scanned })}
+        </p>
       )}
-      {audit.reviewersOmitted === 0 ? null : (
-        <p>{t("githubResults.auditReviewersMore", { count: audit.reviewersOmitted })}</p>
-      )}
-      {audit.complete ? null : <p>{t("githubResults.auditPartial", { scanned: audit.scanned })}</p>}
     </div>
   );
 }
@@ -281,7 +376,10 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
   const author = gitHubResultText(item.author);
   const metadata = ITEM_COUNTS.flatMap(([field, key]) => {
     const count = gitHubResultCount(item[field]);
-    return count === undefined ? [] : [t(key, { count })];
+    if (count === undefined) return [];
+    return [
+      key === "githubResults.byteCount" ? countPhrase(t, key, count, { count }) : t(key, { count }),
+    ];
   });
   const commit = gitHubResultText(item.shortCommit);
   const digest = gitHubResultText(item.assetDigest);
@@ -487,7 +585,8 @@ function RateLimitTime({ view }: { readonly view: GitHubResultView }): ReactNode
       </p>
     );
   if (view.rateLimitRetrySeconds === undefined) return null;
-  return <p>{t("githubResults.rateLimitRetry", { seconds: view.rateLimitRetrySeconds })}</p>;
+  const seconds = view.rateLimitRetrySeconds;
+  return <p>{countPhrase(t, "githubResults.rateLimitRetry", seconds, { seconds })}</p>;
 }
 
 function RefusalHint({ view }: { readonly view: GitHubResultView }): ReactNode {
@@ -503,10 +602,21 @@ function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode
   return (
     <>
       {view.searchCoverage === undefined ? null : (
-        <p>{t("githubResults.searchCoverage", view.searchCoverage)}</p>
+        <p>
+          {countPhrase(
+            t,
+            "githubResults.searchCoverage",
+            view.searchCoverage.total,
+            view.searchCoverage,
+          )}
+        </p>
       )}
       {view.searchRetrySeconds === undefined ? null : (
-        <p>{t("githubResults.searchWait", { seconds: view.searchRetrySeconds })}</p>
+        <p>
+          {countPhrase(t, "githubResults.searchWait", view.searchRetrySeconds, {
+            seconds: view.searchRetrySeconds,
+          })}
+        </p>
       )}
       <RefusalHint view={view} />
       <RateLimitTime view={view} />

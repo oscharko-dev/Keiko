@@ -1311,6 +1311,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.githubThread.repository": "Repository",
   "codingWorkbench.approval.native.githubThread.pullRequest": "Pull Request",
   "codingWorkbench.approval.native.githubThread.thread": "Review-Diskussion",
+  "codingWorkbench.approval.native.githubThread.file": "Datei",
+  "codingWorkbench.approval.native.githubThread.line": "Zeile",
+  "codingWorkbench.approval.native.githubThread.author": "Autor",
+  "codingWorkbench.approval.native.githubThread.excerpt": "Anfang des ersten Kommentars",
+  "codingWorkbench.approval.native.githubThread.excerptShortened":
+    "Der Kommentar ist hier gekürzt.",
   "codingWorkbench.approval.native.help.schedule":
     "Ändert, wann Keiko diese Aufgabe selbst fortsetzt, im Modus, den du dafür gewählt hast.",
   "codingWorkbench.approval.native.resources": "Angeforderter Befehl, Pfade oder Adressen",

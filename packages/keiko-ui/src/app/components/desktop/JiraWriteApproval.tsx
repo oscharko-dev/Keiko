@@ -17,6 +17,7 @@ import type {
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   GitHubPullTemplateAdvisory,
+  GitHubRerunConfirmation,
   GitHubReleaseConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
@@ -326,6 +327,10 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   assets: "githubChange.field.assets",
   becomesLatest: "githubChange.field.becomesLatest",
   pullTemplate: "githubChange.field.pullTemplate",
+  runId: "githubChange.field.runId",
+  workflow: "githubChange.field.workflow",
+  event: "githubChange.field.event",
+  attempt: "githubChange.field.attempt",
   notesGenerated: "githubChange.field.notesGenerated",
   releaseId: "githubChange.field.releaseId",
   id: "githubChange.field.releaseId",
@@ -383,6 +388,13 @@ function pullTemplateFacts(
   return { pullTemplate: t(`githubChange.value.pullTemplate.${advisory.state}`) };
 }
 
+/** What a re-run runs again, as GitHub reported it for the preview; the commit reads as `headSha`. */
+function rerunFacts(rerun: GitHubRerunConfirmation | undefined): Record<string, unknown> {
+  if (rerun === undefined) return {};
+  const { head, ...facts } = rerun;
+  return { ...facts, headSha: head };
+}
+
 function GitHubChangeDetails({
   approval,
   args,
@@ -406,6 +418,7 @@ function GitHubChangeDetails({
     ...approval.merge,
     ...releaseFacts(approval.release, t, locale),
     ...pullTemplateFacts(approval.pullTemplate, t),
+    ...rerunFacts(approval.rerun),
     ...(approval.notesGenerated === true ? { notesGenerated: true } : {}),
   };
   const named = Object.fromEntries(

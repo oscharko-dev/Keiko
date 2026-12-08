@@ -1,5 +1,6 @@
 import {
   classifyWorkspaceRemoteHost,
+  createGitConnectorCheckoutRunner,
   createGitConnectorCloneRunner,
   isHostedGitHubHostname,
   type GitProcessOptions,
@@ -20,7 +21,12 @@ export type CloneCredentialPlan =
       readonly kind: "connection";
       /** The exact address the credential is bound to; the clone must use it. */
       readonly repositoryUrl: string;
+      /** The isolated transfer: it carries the credential and checks nothing out. */
       readonly runner: (
+        observe: (runner: GitProcessRunner) => GitProcessRunner,
+      ) => GitProcessRunner;
+      /** The checkout of the transferred files: the person's configuration, no credential. */
+      readonly checkoutRunner: (
         observe: (runner: GitProcessRunner) => GitProcessRunner,
       ) => GitProcessRunner;
     }
@@ -82,6 +88,7 @@ export function planCloneCredential(
   return {
     kind: "connection",
     repositoryUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
+    checkoutRunner: (observe) => observe(createGitConnectorCheckoutRunner()),
     runner: (observe) =>
       observe(
         createGitConnectorCloneRunner(credential.configArgs, (command, args, cwd, environment) => {

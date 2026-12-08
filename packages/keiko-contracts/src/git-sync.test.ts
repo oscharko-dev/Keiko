@@ -113,6 +113,7 @@ describe("isGitSyncOutcome", () => {
       "no-upstream": true,
       "detached-head": true,
       "dirty-worktree": true,
+      "ignored-file-overwrite": true,
       "not-fast-forward": true,
       "authority-denied": true,
       "github-connection-required": true,

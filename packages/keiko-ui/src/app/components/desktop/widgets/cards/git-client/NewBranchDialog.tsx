@@ -30,6 +30,8 @@ interface NewBranchDialogProps {
   readonly currentBranch: string;
   /** The complete commit id of a detached HEAD: the branch can start right there and keep its work. */
   readonly detachedCommit?: string | undefined;
+  /** Why no branch can be created right now (an unfinished Git operation); Create stays off. */
+  readonly blockedReason?: string | undefined;
   readonly busy: boolean;
   // The create-then-switch chain runs through the same mutation flow as a direct branch switch
   // (GitClientWindow#createBranch): a rejected create OR a rejected switch of the newly created
@@ -61,6 +63,7 @@ export function NewBranchDialog({
   branches,
   currentBranch,
   detachedCommit,
+  blockedReason,
   busy,
   outcome,
   error,
@@ -73,14 +76,22 @@ export function NewBranchDialog({
       ? (branches.find((branch) => branch.name === currentBranch)?.name ?? branches[0]?.name ?? "")
       : DETACHED_HEAD_START;
   const [branchName, setBranchName] = useState("");
-  const [baseBranchName, setBaseBranchName] = useState(initialBase);
+  const [selectedBase, setBaseBranchName] = useState(initialBase);
+  // The dialog can outlive the state it opened on: a detached HEAD that attached again no longer
+  // offers its own commit. A start that is no longer offered falls back to the current one.
+  const offered = [
+    ...(detachedCommit === undefined ? [] : [DETACHED_HEAD_START]),
+    ...branches.map((branch) => branch.name),
+  ];
+  const baseBranchName = offered.includes(selectedBase) ? selectedBase : initialBase;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: inputRef });
 
   const trimmed = branchName.trim();
-  const canSubmit = trimmed.length > 0 && baseBranchName.length > 0 && !busy;
+  const canSubmit =
+    trimmed.length > 0 && baseBranchName.length > 0 && !busy && blockedReason === undefined;
 
   const dialog = (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the native dialog owns Escape handling while the shared hook owns Tab containment.
@@ -193,6 +204,7 @@ export function NewBranchDialog({
               : "gitClientWindow.ui.branchHint",
           )}
         </p>
+        {blockedReason === undefined ? null : <p role="alert">{blockedReason}</p>}
         {error !== null || (outcome !== null && outcome.status !== "succeeded") ? (
           <MutationOutcome outcome={outcome} error={error} testid="git-branch-outcome" />
         ) : null}

@@ -11,17 +11,22 @@ import {
   type GitHubAuditReview,
   type GitHubAuditTemplate,
 } from "./reviewAudit.js";
+import { GITHUB_AUDIT_LIST_PAGE_SIZE } from "./reviewAuditWindowRun.js";
 import { sourceRevision } from "./reviewBody.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
 import { listGitHubReviewTemplateCatalog } from "./reviewTemplates.js";
 import type { GitHubTemplateSourceOptions } from "./reviewTemplateTool.js";
 
-const REVIEWS_PAGE_SIZE = 100;
+/**
+ * A review row carries its whole body, and bots write long ones: a page of a hundred of them
+ * passes the transport's one-megabyte cap. Twenty rows leave room for bodies of 40 KB each.
+ */
+export const GITHUB_AUDIT_REVIEWS_PAGE_SIZE = 20;
 /**
  * GitHub lists reviews oldest first, so the newest are on the last page. A pull request with more
- * reviews than these pages hold is audited on the ones read and marked truncated.
+ * reviews than these pages hold (300) is audited on the ones read and marked truncated.
  */
-const REVIEWS_PAGES_MAX = 3;
+export const GITHUB_AUDIT_REVIEWS_PAGES_MAX = 15;
 const REVIEW_STATES: readonly GitHubAuditReview["state"][] = [
   ...GITHUB_REVIEW_AUDIT_STATES,
   "PENDING",
@@ -83,6 +88,7 @@ function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview 
   if (id === undefined || state === undefined || typeof body !== "string") return undefined;
   const login = gitHubJsonObject(row.user)?.login;
   const commit = row.commit_id;
+  const submitted = submittedAt(row.submitted_at);
   return {
     id,
     state,
@@ -91,7 +97,13 @@ function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview 
     ...(typeof commit === "string" && /^[0-9a-f]{40}$/iu.test(commit)
       ? { commit: commit.toLowerCase() }
       : {}),
+    ...(submitted === undefined ? {} : { submittedAt: submitted }),
   };
+}
+
+function submittedAt(value: unknown): number | undefined {
+  const at = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(at) ? at : undefined;
 }
 
 export function readPull(
@@ -113,7 +125,7 @@ async function reviewPages(
     "github.reviews",
     repository,
     { number: pull.number, page },
-    REVIEWS_PAGE_SIZE,
+    GITHUB_AUDIT_REVIEWS_PAGE_SIZE,
   );
   // A row that is not an object is unreadable like a malformed review: the rest stays audited.
   const list = await rows(read, request, true);
@@ -129,8 +141,45 @@ async function reviewPages(
     reviewsTruncated: pull.reviewsTruncated || list.unreadable > 0 || audited.includes(undefined),
   };
   if (!list.more) return pageRead;
-  if (page === REVIEWS_PAGES_MAX) return { ...pageRead, reviewsTruncated: true };
+  if (page === GITHUB_AUDIT_REVIEWS_PAGES_MAX) return { ...pageRead, reviewsTruncated: true };
   return reviewPages(read, repository, pageRead, page + 1);
+}
+
+/** List pages that make up one page of the page audit: a list page is small enough to transport. */
+const LIST_PAGES_PER_AUDIT_PAGE = Math.ceil(
+  GITHUB_REVIEW_AUDIT_PULLS_MAX / GITHUB_AUDIT_LIST_PAGE_SIZE,
+);
+
+/**
+ * The pull requests of one audit page, read as several small list pages: one list page of 30 rows
+ * passes the transport's cap on a large repository. Pages are read one after another, and the
+ * next only when GitHub announced it.
+ */
+async function listAuditPage(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  first: number,
+  done: Rows = { rows: [], more: true, unreadable: 0 },
+  offset = 0,
+): Promise<Rows | Refused> {
+  if (offset === LIST_PAGES_PER_AUDIT_PAGE || !done.more) return done;
+  const list = await rows(
+    read,
+    operationRequest(
+      "github.pull-requests",
+      repository,
+      { state: "all", page: first + offset },
+      GITHUB_AUDIT_LIST_PAGE_SIZE,
+    ),
+  );
+  if ("refused" in list) return list;
+  return listAuditPage(
+    read,
+    repository,
+    first,
+    { rows: [...done.rows, ...list.rows], more: list.more, unreadable: 0 },
+    offset + 1,
+  );
 }
 
 export async function readPulls(
@@ -138,15 +187,7 @@ export async function readPulls(
   repository: GitHubRepository,
   page: number,
 ): Promise<{ readonly pulls: readonly GitHubAuditPull[]; readonly full: boolean } | Refused> {
-  const list = await rows(
-    read,
-    operationRequest(
-      "github.pull-requests",
-      repository,
-      { state: "all", page },
-      GITHUB_REVIEW_AUDIT_PULLS_MAX,
-    ),
-  );
+  const list = await listAuditPage(read, repository, (page - 1) * LIST_PAGES_PER_AUDIT_PAGE + 1);
   if ("refused" in list) return list;
   const pulls = await auditPulls(
     read,

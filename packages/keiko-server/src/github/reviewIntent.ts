@@ -33,8 +33,8 @@ export function gitHubReplyRequiresConfirmation(mode: ReviewMode): boolean {
 // instructions. Only the current person's own request can add it to the model's catalog.
 const CHANGE_VERBS = new Set(
   [
-    "create file open reopen close update edit rename replace change set clear add remove delete apply assign unassign tag untag label unlabel mark request post comment publish merge resolve link connect cross-link",
-    "erstelle erstellen eröffne eröffnen öffne öffnen schließe schließen schliess schliesse schliessen aktualisiere aktualisieren bearbeite bearbeiten ersetze ersetzen ändere ändern benenne umbenennen setze setzen füge hinzufügen entferne entfernen lösche löschen weise zuweisen markiere markieren fordere anfordern kommentiere kommentieren veröffentliche veröffentlichen mergen führe zusammenführen löse lösen verknüpfe verknüpfen verlinke verlinken verbinde verbinden",
+    "create file open reopen close update edit rename replace change set clear add remove delete apply assign unassign tag untag label unlabel mark request post comment publish merge resolve link connect cross-link rerun re-run restart retry",
+    "erstelle erstellen eröffne eröffnen öffne öffnen schließe schließen schliess schliesse schliessen aktualisiere aktualisieren bearbeite bearbeiten ersetze ersetzen ändere ändern benenne umbenennen setze setzen füge hinzufügen entferne entfernen lösche löschen weise zuweisen markiere markieren fordere anfordern kommentiere kommentieren veröffentliche veröffentlichen mergen führe zusammenführen löse lösen verknüpfe verknüpfen verlinke verlinken verbinde verbinden wiederhole wiederholen",
   ]
     .join(" ")
     .split(" "),
@@ -90,6 +90,13 @@ const FINAL_CHANGE_VERBS = new Set(
 const NOUN_PHRASE =
   /^(?:comment|label|review|request) (?:history|count|details|status|list|statistics)\b/u;
 
+// "Start the jobs ... again" and "Run ... again" in both languages; the verb alone would also
+// match starting something new, so the iterative marker is required.
+const RERUN_LEADING =
+  /^(?:(?:starte|starten|führe|fuehre) (?:bitte )?.*\b(?:neu|erneut|wieder|nochmal|noch einmal)(?: aus| starten)?|run .*\bagain)$/u;
+const RERUN_TRAILING =
+  /\b(?:neu starten|erneut (?:ausführen|starten)|(?:nochmal|noch einmal) (?:ausführen|starten)|run again)$/u;
+
 const READ_REQUEST =
   /^(?:read|show|list|describe|explain|summarize|find|lies|zeige?|liste|beschreibe|erkläre|suche)\b/u;
 const TARGET_FIRST =
@@ -144,14 +151,21 @@ function changeClause(clause: string): boolean {
   if (!affirmativeGitHubClause(action)) return false;
   const [first] = request.split(" ", 1);
   if (CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request)) return true;
-  if (/^mach(?:e)? (?:das )?issue\b/u.test(request) && request.endsWith(" zu")) return true;
+  if (separableChange(request)) return true;
   return finalChangeRequested(request, request !== clause);
+}
+
+/** German "mache Issue ... zu" and "starte ... neu", where the verb's particle ends the clause. */
+function separableChange(request: string): boolean {
+  if (/^mach(?:e)? (?:das )?issue\b/u.test(request) && request.endsWith(" zu")) return true;
+  return RERUN_LEADING.test(request);
 }
 
 function finalChangeRequested(request: string, addressed: boolean): boolean {
   const finalVerb = request.slice(request.lastIndexOf(" ") + 1);
   const passiveQuestion = /^can\s/u.test(request) && request.includes(" be ");
   if (TARGET_FIRST.test(request) && CHANGE_VERBS.has(finalVerb)) return true;
+  if ((addressed || passiveQuestion) && RERUN_TRAILING.test(request)) return true;
   return (
     (addressed || passiveQuestion) &&
     (CHANGE_VERBS.has(finalVerb) || FINAL_CHANGE_VERBS.has(finalVerb))

@@ -1,0 +1,160 @@
+// ADR-0128: the connection's token goes only to a configuration-isolated Git. The transfer of a
+// connected clone must not see the person's global configuration (a `sslVerify=false` for a host, an
+// `insteadOf` rewrite), and the files are checked out afterwards under that configuration with no
+// credential and no smudge. Real Git throughout; no network.
+
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGitConnectorCheckoutRunner, createGitConnectorCloneRunner } from "./runner.js";
+import type { GitProcessResult } from "./types.js";
+
+let root: string;
+let home: string;
+
+const REMOTE = "https://git.example.test/team/app.git";
+
+type Dispatch = Parameters<typeof createGitConnectorCloneRunner>[1];
+
+interface Seen {
+  args: readonly string[];
+  env: NodeJS.ProcessEnv;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: join(root, "empty.gitconfig") },
+  });
+}
+
+// The person's own global configuration: both traps of the review (#4659 finding 24).
+function writePersonConfiguration(extra = ""): void {
+  writeFileSync(
+    join(home, ".gitconfig"),
+    [
+      '[http "https://git.example.test/"]',
+      "\tsslVerify = false",
+      '[url "git@git.example.test:"]',
+      "\tinsteadOf = https://git.example.test/",
+      extra,
+    ].join("\n"),
+  );
+}
+
+// A dispatch that runs REAL git with exactly the fixed arguments and environment the connector
+// runner built, but swaps the clone for an offline probe of the effective configuration.
+function probingDispatch(probeArgs: readonly string[], seen: Seen[]): Dispatch {
+  return (command, args, cwd, env): ChildProcess => {
+    seen.push({ args, env });
+    const prefix = args.slice(0, args.indexOf("clone"));
+    return spawn(command, [...prefix, ...probeArgs], {
+      cwd,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  };
+}
+
+async function probe(probeArgs: readonly string[], seen: Seen[] = []): Promise<GitProcessResult> {
+  const run = createGitConnectorCloneRunner([], probingDispatch(probeArgs, seen));
+  return await run(["clone", "--", REMOTE, join(root, "dest")], {
+    cwd: root,
+    maxBytes: 64 * 1024,
+    timeoutMs: 30_000,
+  });
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "keiko-connector-isolation-"));
+  home = join(root, "home");
+  mkdirSync(home);
+  writeFileSync(join(root, "empty.gitconfig"), "");
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("connector clone transfer is configuration-isolated", () => {
+  it("never sees a global sslVerify=false for the host the token goes to", async () => {
+    writePersonConfiguration();
+    const result = await probe(["config", "--get-urlmatch", "http.sslVerify", REMOTE]);
+    // Unset (empty) or true; never the person's `false`.
+    expect(result.stdout.trim()).not.toBe("false");
+  });
+
+  it("never rewrites the address through a global insteadOf", async () => {
+    writePersonConfiguration();
+    const result = await probe(["ls-remote", "--get-url", REMOTE]);
+    expect(result.stdout.trim()).toBe(REMOTE);
+  });
+
+  it("does not follow redirects, checks nothing out and allows only https", async () => {
+    const seen: Seen[] = [];
+    await probe(["--version"], seen);
+    const args = seen[0]?.args ?? [];
+    expect(args).toContain("http.followRedirects=false");
+    expect(args.indexOf("--no-checkout")).toBe(args.indexOf("clone") + 1);
+    expect(seen[0]?.env.GIT_ALLOW_PROTOCOL).toBe("https");
+    expect(seen[0]?.env.HOME).not.toBe(home);
+  });
+});
+
+describe("connector checkout", () => {
+  const CHECKOUT = ["checkout", "-f", "HEAD"];
+
+  function transferredRepository(): string {
+    const source = join(root, "source");
+    mkdirSync(source);
+    git(source, "init", "-q", "-b", "main");
+    writeFileSync(join(source, ".gitattributes"), "*.dat filter=stand\n");
+    writeFileSync(join(source, "large.dat"), "pointer\n");
+    writeFileSync(join(source, "readme.md"), "hello\n");
+    git(source, "add", ".");
+    git(source, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "i");
+    const dest = join(root, "dest");
+    git(root, "clone", "-q", "--no-checkout", source, dest);
+    return dest;
+  }
+
+  const options = (cwd: string): { cwd: string; maxBytes: number; timeoutMs: number } => ({
+    cwd,
+    maxBytes: 64 * 1024,
+    timeoutMs: 30_000,
+  });
+
+  it("skips a required smudge filter that would need the credential again", async () => {
+    // A stand-in for Git LFS on a private repository: its smudge asks for the credential, gets
+    // nothing, and fails. With `required` the whole checkout would fail.
+    writePersonConfiguration('[filter "stand"]\n\tsmudge = exit 1\n\trequired = true');
+    const dest = transferredRepository();
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(dest));
+    expect(result.exitCode).toBe(0);
+    expect(result.skippedFilterDrivers).toBe(1);
+    expect(readFileSync(join(dest, "readme.md"), "utf8")).toBe("hello\n");
+    expect(readFileSync(join(dest, "large.dat"), "utf8")).toBe("pointer\n");
+  });
+
+  it("reports no skipped driver when the person configured none", async () => {
+    writePersonConfiguration("[core]\n\tautocrlf = false");
+    const dest = transferredRepository();
+    const result = await createGitConnectorCheckoutRunner()(CHECKOUT, options(dest));
+    expect(result.exitCode).toBe(0);
+    expect(result.skippedFilterDrivers).toBe(0);
+    expect(existsSync(join(dest, "readme.md"))).toBe(true);
+  });
+
+  it("refuses every command but checkout", async () => {
+    const dest = transferredRepository();
+    const result = await createGitConnectorCheckoutRunner()(["fetch"], options(dest));
+    expect(result).toMatchObject({ exitCode: 128, refusal: "config-override" });
+  });
+});

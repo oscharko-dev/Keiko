@@ -26,7 +26,11 @@ keiko-github-mcp --help
    `github-token` and the configuration in `github.json` (see below).
 2. Run the check from your own terminal. It loads the configuration, reads the credential and
    verifies the connection exactly as the server does at startup, prints one line and exits.
-   Exit code `0` means ready, `1` means not ready. It never prints the token or the URL.
+   It reads the Jira identity, or the GitHub identity and every scoped repository (also those
+   that carry a numeric ID), and opens the CA bundle and the template directory. Exit code `0`
+   means ready, `1` means not ready, with one line that names the closed reason (for example SSO
+   authorization, an IP allow list, a GitHub outage, or a rate limit with its reset time). It
+   never prints the token or the URL.
 
    ```sh
    keiko-github-mcp --check --config /absolute/path/to/github.json
@@ -102,7 +106,9 @@ For GitHub, list the repositories the server may touch as `"owner/name"`. The se
 one up once at startup through the verified connection and fails closed, with a message that
 names the repository, when GitHub cannot be reached or the token cannot read it. Use
 `defaultRepository` for the repository that is selected when a read omits it. With exactly one
-repository you can leave the default out.
+repository you can leave the default out. Owners may contain an underscore, as in the app. A
+scope holds at most 50 repositories; a longer list is refused before any request, and the
+lookups run a few at a time.
 
 ```json
 {
@@ -126,17 +132,17 @@ choice exists for the organization template repository (`organizationTemplateRep
 Create a fine-grained personal access token for the repositories you list and grant only what
 you use. When GitHub refuses a read, the result names the refusal rather than the token.
 
-| Use                                                                     | Fine-grained token permission                       |
-| ----------------------------------------------------------------------- | --------------------------------------------------- |
-| Read pull requests, files, commits, comparisons and review templates    | Metadata: read, Contents: read, Pull requests: read |
-| Read commit statuses, workflow runs and jobs (why a check failed)       | Commit statuses: read, Actions: read                |
-| Read check runs and their annotations                                   | see the note below                                  |
-| Read issues                                                             | Issues: read                                        |
-| Publish a review or reply to a review comment                           | Pull requests: write                                |
-| Create or update pull requests, request or remove reviewers             | Pull requests: write                                |
-| Comment on an issue or pull request conversation, create or edit issues | Issues: write                                       |
-| Create or delete a remote branch, merge, create or publish a release    | Contents: write                                     |
-| Re-run the failed jobs of a workflow run                                | Actions: write                                      |
+| Use                                                                                          | Fine-grained token permission                       |
+| -------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Read pull requests, files, commits, comparisons and review templates                         | Metadata: read, Contents: read, Pull requests: read |
+| Read commit statuses, workflow runs and jobs (why a check failed)                            | Commit statuses: read, Actions: read                |
+| Read check runs and their annotations                                                        | see the note below                                  |
+| Read issues                                                                                  | Issues: read                                        |
+| Publish a review or reply to a review comment                                                | Pull requests: write                                |
+| Create or update pull requests, request or remove reviewers                                  | Pull requests: write                                |
+| Comment on an issue or pull request conversation, create or edit issues                      | Issues: write                                       |
+| Create or delete a remote branch, merge, create or publish a release, generate release notes | Contents: write                                     |
+| Re-run the failed jobs of a workflow run                                                     | Actions: write                                      |
 
 GitHub does not list check runs and their annotations among the endpoints a fine-grained token can
 call. If check results are reported as unavailable for a private repository, use a classic token

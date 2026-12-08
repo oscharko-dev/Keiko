@@ -135,6 +135,30 @@ describe("CodingWorkbenchNativeActionReview", () => {
       expect(nativeActionTitle({ permission, resources: ["*"] }, en)).toBe("Native action");
     });
 
+    it("shows the file, line and opening comment of a thread so it can be recognised", () => {
+      const { container } = render(
+        review({
+          permission,
+          resources: threadResources,
+          githubThread: {
+            ...githubThread,
+            path: "src/a.ts",
+            line: 12,
+            author: "fixture-reviewer",
+            excerpt: "Please rename this.",
+            excerptTruncated: true,
+          },
+        }),
+      );
+      const text = container.textContent;
+      expect(text).toContain("src/a.ts");
+      expect(text).toContain("12");
+      expect(text).toContain("Author");
+      expect(text).toContain("fixture-reviewer");
+      expect(text).toContain("Please rename this.");
+      expect(text).toContain("The comment is shortened here.");
+    });
+
     // The thread card listed "github.resolve-thread", "fixture/project#33" and the raw permission:
     // it now names the repository, the pull request and the thread as facts, in both languages.
     it.each([

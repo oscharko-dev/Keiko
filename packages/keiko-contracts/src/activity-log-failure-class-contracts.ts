@@ -7920,6 +7920,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "git-clone-outcome",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["git.clone.outcome"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["git.clone.outcome"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["git.clone.outcome"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["git.clone.outcome"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "git-runtime-action",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

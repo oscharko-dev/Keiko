@@ -14,6 +14,8 @@ type ProbeResult =
       readonly reason:
         | "unreachable"
         | "repository-unavailable"
+        | "ip-allow-list-blocked"
+        | "sso-authorization-required"
         | "primary-rate-limit"
         | "secondary-rate-limit"
         | "invalid-or-expired-token";
@@ -411,6 +413,28 @@ describe("proveEachGitHubRepository", () => {
     expect(harness.started).toHaveLength(1 + 5 * 2);
     expect(harness.peak()).toBeLessThanOrEqual(GITHUB_POD_VERIFICATION_CONCURRENCY);
   });
+
+  it.each(["ip-allow-list-blocked", "sso-authorization-required"] as const)(
+    "holds back only the repository an organization refuses with %s",
+    async (reason) => {
+      const harness = gatedProbe((path) =>
+        path === `/repos/${OWNER}/repo-2` ? { status: "failed", reason } : undefined,
+      );
+      let done = false;
+      const outcome = proveEachGitHubRepository(harness.probe, repositories(3)).then((result) => {
+        done = true;
+        return result;
+      });
+      await drain(harness, () => done);
+      const result = await outcome;
+      if ("status" in result) throw new Error("Expected one proof per repository.");
+      expect(result.map((proof) => ("status" in proof ? proof.reason : proof.id))).toEqual([
+        1,
+        reason,
+        3,
+      ]);
+    },
+  );
 
   it.each(["primary-rate-limit", "secondary-rate-limit", "invalid-or-expired-token"] as const)(
     "ends the whole verification on %s and asks no further repository",

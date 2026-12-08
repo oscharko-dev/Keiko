@@ -74,6 +74,9 @@ describe("clone credential plan", () => {
       repositoryUrl: "https://github.com/acme/app.git",
     });
     expect(prepareFetchCredential).toHaveBeenCalledOnce();
+    // The files are checked out by a second runner that never holds the credential channel.
+    const aFunction: unknown = expect.any(Function);
+    expect(plan).toMatchObject({ checkoutRunner: aFunction });
     // The credential never appears in the plan: only the channel's wrapper holds it.
     expect(JSON.stringify(plan)).not.toMatch(/token|password/iu);
   });

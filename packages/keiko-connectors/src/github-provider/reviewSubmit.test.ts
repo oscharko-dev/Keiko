@@ -757,6 +757,60 @@ it("sends a multi-line comment to GitHub and verifies its start and end on readb
   expect(sent?.kind === "create-review" ? sent.comments : undefined).toEqual(comments);
 });
 
+const replacedLine = [
+  {
+    path: "README.md",
+    side: "RIGHT",
+    line: 2,
+    body: "Please clarify.",
+    startLine: 2,
+    startSide: "LEFT",
+  },
+] as const;
+
+it("verifies a range from old line N to new line N on the REST readback", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 2,
+    start_side: "LEFT",
+  });
+  const ranged = {
+    ...anchored,
+    comments: replacedLine,
+    digest: gitHubReviewContentDigest(draft.body, replacedLine),
+  };
+  await expect(
+    publishGitHubReview({ ...ports, read, write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it("verifies a range from old line N to new line N on the GraphQL readback", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 1,
+  });
+  const graph: GitHubReviewSubmitPorts["read"] = async (operation) => {
+    const result = await read(operation);
+    if (operation.kind !== "review-thread-anchors" || result.kind !== "response") return result;
+    const text = JSON.stringify(result.body).replaceAll(
+      '"originalStartLine":null',
+      '"originalStartLine":2,"startDiffSide":"LEFT"',
+    );
+    return { ...result, body: JSON.parse(text) as unknown };
+  };
+  const ranged = {
+    ...anchored,
+    comments: replacedLine,
+    digest: gitHubReviewContentDigest(draft.body, replacedLine),
+  };
+  await expect(
+    publishGitHubReview({ ...ports, read: graph, write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+});
+
 it("does not verify a ranged draft against a native single-line comment", async () => {
   const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
     side: "RIGHT",

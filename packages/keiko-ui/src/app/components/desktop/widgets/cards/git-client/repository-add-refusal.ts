@@ -38,6 +38,7 @@ type CodeMessageKey =
       | "authFailed"
       | "needsPod"
       | "connectionUnavailable"
+      | "registrationFailed"
       | "timeout"
       | "unsafeRepository"
       | "cancelled"
@@ -55,6 +56,7 @@ const CODE_MESSAGE_KEYS: Readonly<Record<string, CodeMessageKey>> = {
   GIT_CLONE_AUTH_FAILED: "gitClientWindow.addRepository.code.authFailed",
   GIT_CLONE_PRIVATE_NEEDS_POD: "gitClientWindow.addRepository.code.needsPod",
   GIT_CLONE_CONNECTION_UNAVAILABLE: "gitClientWindow.addRepository.code.connectionUnavailable",
+  GIT_CLONE_REGISTRATION_FAILED: "gitClientWindow.addRepository.code.registrationFailed",
   GIT_CLONE_TIMEOUT: "gitClientWindow.addRepository.code.timeout",
   GIT_CLONE_UNSAFE_REPOSITORY: "gitClientWindow.addRepository.code.unsafeRepository",
   GIT_CLONE_CANCELLED: "gitClientWindow.addRepository.code.cancelled",

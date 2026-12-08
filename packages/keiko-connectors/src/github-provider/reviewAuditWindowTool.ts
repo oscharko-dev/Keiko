@@ -87,14 +87,30 @@ function echoOf(args: CatalogJsonObject, window: GitHubAuditWindow): GitHubAudit
   };
 }
 
+/**
+ * What the dates of a result mean, so a count is never read against another range: a pull request
+ * is placed by its merge date for a merged-only question and by its last activity otherwise; a bare
+ * day is a UTC day; the reviewers are counted over every review of a matching pull request, whenever
+ * it was written.
+ */
+function dateBasis(window: GitHubAuditWindow): Record<string, string> {
+  return {
+    placedBy: window.mergedOnly ? "merged_at" : "updated_at",
+    bareDays: "utc",
+    reviews: "all-dates",
+  };
+}
+
 function windowFacts(
   echo: GitHubAuditWindowEcho,
   tally: GitHubAuditTally,
   complete: boolean,
+  window: GitHubAuditWindow,
 ): Record<string, unknown> {
   const { decisions } = tally;
   return {
     ...echo,
+    dateBasis: dateBasis(window),
     scanned: tally.scanned,
     pulls: tally.matched,
     merged: tally.merged,
@@ -106,6 +122,8 @@ function windowFacts(
       unverified: decisions.unverified,
     },
     ...listedReviewers(tally),
+    reviewsIncomplete: tally.reviewsIncomplete,
+    reviewerUnknown: tally.reviewerUnknown,
     complete,
   };
 }
@@ -119,7 +137,7 @@ function windowObservation(
   const { decisions } = tally;
   return {
     ...observation(audit, templates),
-    truncated: audit.truncated || !complete,
+    truncated: audit.truncated || !complete || tally.reviewsIncomplete > 0,
     windowed: true,
     merged: tally.merged,
     approved: decisions.approved,
@@ -128,6 +146,8 @@ function windowObservation(
     unverified: decisions.unverified,
     reviewers: tally.reviewers.size,
     complete,
+    reviewsIncomplete: tally.reviewsIncomplete,
+    reviewerUnknown: tally.reviewerUnknown,
   };
 }
 
@@ -138,7 +158,8 @@ function windowedPulls(
   return audit.pulls.map((pull, index) => {
     const entry = entries[index];
     if (entry?.listed.mergedAt === undefined) return { ...pull, merged: false };
-    return { ...pull, merged: true, decision: mergedDecision(entry.pull, entry.listed.head) };
+    const { head, mergedAt } = entry.listed;
+    return { ...pull, merged: true, decision: mergedDecision(entry.pull, head, mergedAt) };
   });
 }
 
@@ -165,6 +186,8 @@ interface Collected {
   readonly entries: readonly GitHubWindowEntry[];
   readonly scanned: number;
   readonly evaluated: readonly number[];
+  readonly reviewsIncomplete: number;
+  readonly reviewerUnknown: number;
   readonly next: ReturnType<typeof startOfWindow>["position"] | undefined;
   readonly audit: GitHubReviewAudit;
 }
@@ -220,6 +243,8 @@ export async function auditWindow(
     entries,
     scanned: collected.scanned,
     evaluated: collected.evaluated,
+    reviewsIncomplete: collected.reviewsIncomplete,
+    reviewerUnknown: collected.reviewerUnknown,
     audit,
     reviewer: window.reviewer,
   });
@@ -236,8 +261,9 @@ export async function auditWindow(
       pulls: windowedPulls(audit, entries),
       extra: {
         totals: tally.templates,
-        window: windowFacts(echoOf(args, window), tally, complete),
-        truncated: audit.truncated || !complete,
+        window: windowFacts(echoOf(args, window), tally, complete, window),
+        // Once a pull request was read in part, every later result says so too.
+        truncated: audit.truncated || !complete || tally.reviewsIncomplete > 0,
         ...(cursor === undefined ? {} : { nextCursor: cursor }),
       },
     },

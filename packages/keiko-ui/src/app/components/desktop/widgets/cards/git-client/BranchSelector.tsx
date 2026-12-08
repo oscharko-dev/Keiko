@@ -34,6 +34,8 @@ interface BranchSelectorProps {
   readonly branchesError: string | null;
   readonly onSwitchBranch: (branchName: string, trigger: HTMLButtonElement) => void;
   readonly onCreateBranch: (trigger: HTMLButtonElement) => void;
+  /** Why New branch cannot be used right now (an unfinished Git operation); the button says so. */
+  readonly createBlockedReason?: string | undefined;
   readonly onRetryBranches: () => void;
 }
 
@@ -64,6 +66,7 @@ export function BranchSelector({
   branchesError,
   onSwitchBranch,
   onCreateBranch,
+  createBlockedReason,
   onRetryBranches,
 }: BranchSelectorProps): ReactNode {
   const tUi = useOptionalWidgetTranslate();
@@ -200,8 +203,14 @@ export function BranchSelector({
       <button
         type="button"
         aria-label={t("gitClientWindow.ui.newBranch")}
-        disabled={disabled || loading || branches.length === 0 || busy}
-        style={{ ...COMPACT_BTN, ...disabledStyle(disabled || loading || busy) }}
+        disabled={
+          disabled || loading || branches.length === 0 || busy || createBlockedReason !== undefined
+        }
+        title={createBlockedReason}
+        style={{
+          ...COMPACT_BTN,
+          ...disabledStyle(disabled || loading || busy || createBlockedReason !== undefined),
+        }}
         onClick={(event) => onCreateBranch(event.currentTarget)}
       >
         <PlusIcon size={11} style={HEADER_ACCENT_ICON_STYLE} /> {tUi("gitClientWindow.ui.new")}

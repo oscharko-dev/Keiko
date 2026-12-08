@@ -306,6 +306,20 @@ export type GitHubInlineAnchor = Pick<
   "line" | "side" | "startLine" | "startSide"
 >;
 
+/**
+ * A comment is single-line when it has no start, or its start line AND start side equal its end.
+ * A range from old line N to new line N shares the number but not the side.
+ */
+export function isSingleLineAnchor(
+  start: unknown,
+  line: number,
+  startSide: unknown,
+  side: string,
+): boolean {
+  if (start === undefined || start === null) return true;
+  return start === line && (startSide === undefined || startSide === null || startSide === side);
+}
+
 function originalAnchor(row: FactRow): GitHubInlineAnchor | undefined {
   const { diffSide, originalLine, originalStartLine, startDiffSide } = row;
   if (
@@ -315,7 +329,7 @@ function originalAnchor(row: FactRow): GitHubInlineAnchor | undefined {
     originalLine < 1
   )
     return undefined;
-  if (originalStartLine === null || originalStartLine === originalLine)
+  if (isSingleLineAnchor(originalStartLine, originalLine, startDiffSide, diffSide))
     return { side: diffSide, line: originalLine };
   const start = originalRangeStart(originalStartLine, startDiffSide);
   return start === undefined ? undefined : { side: diffSide, line: originalLine, ...start };

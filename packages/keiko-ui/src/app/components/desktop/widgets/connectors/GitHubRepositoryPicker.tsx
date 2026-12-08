@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
+  isGitHubConnectorRepositorySlug,
   MAX_GITHUB_POD_REPOSITORIES,
   type GitHubRepositoryPageFailure,
   type GitHubConnectionIdentity,
@@ -139,9 +140,6 @@ function EmptyRepositories({
   return <p className="acx-meta">{t("githubPods.noRepositories")}</p>;
 }
 
-// GitHub's own shape of an owner and a repository name; the server decides again.
-const REPOSITORY_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/u;
-
 type LookupProblem = GitHubRepositoryPageFailure | "request" | "invalid";
 
 interface RepositoryLookup {
@@ -156,7 +154,8 @@ function useRepositoryLookup(connection: GitHubConnectionIdentity): RepositoryLo
   const request = useRef<AbortController>(undefined);
   useEffect(() => (): void => request.current?.abort(), []);
   const find = async (name: string): Promise<GitHubRepositoryIdentity | undefined> => {
-    if (!REPOSITORY_NAME.test(name)) {
+    // The product contract's own slug rule (owners may contain an underscore); the server decides again.
+    if (!isGitHubConnectorRepositorySlug(name)) {
       setProblem("invalid");
       return undefined;
     }
