@@ -1220,3 +1220,6 @@ names the upstream branch, and the Git window disables branch switching and crea
 unfinished operation, with German strings in du-form. The nine Chromium cases passed in the Linux
 gates image with Node 26.13.1, including real BFF outage recovery. The three records and the Editor
 bundle record were renewed from a clean export of `10b0c63ae`; the B1, B2 and B3 budgets passed.
+After the German operation notices and the remaining formal Git window strings were corrected in
+`85c740bf7`, the three records were renewed again from a clean export of that commit; the nine cases
+and the three budgets passed again and the Editor bundle record did not change.
