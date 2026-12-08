@@ -137,8 +137,10 @@ function transportFixture(): {
   readonly transport: GitHubConnectionRuntime;
   readonly write: ReturnType<typeof vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>>;
   readonly beforeReviews: TransportState;
+  readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
 } {
   const beforeReviews: TransportState = {};
+  const activityLog = createBufferedServerLogSink();
   const write = vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>(() =>
     Promise.resolve(
       response({ message: "Forbidden", documentation_url: "https://docs.github.com/rest" }, 403),
@@ -146,7 +148,7 @@ function transportFixture(): {
   );
   const transport: GitHubConnectionRuntime = {
     reserveSearch: () => undefined,
-    activityLog: createBufferedServerLogSink(),
+    activityLog,
     custody: {
       list: () => [],
       save: vi.fn(),
@@ -190,7 +192,7 @@ function transportFixture(): {
       );
     },
   };
-  return { transport, write, beforeReviews };
+  return { transport, write, beforeReviews, activityLog };
 }
 
 type Owner = ReturnType<typeof createCodingGitHubReviews>;
@@ -203,12 +205,13 @@ function fixture(
   readonly context: ManagedMcpInvocationContext;
   readonly write: ReturnType<typeof transportFixture>["write"];
   readonly beforeReviews: ReturnType<typeof transportFixture>["beforeReviews"];
+  readonly activityLog: ReturnType<typeof transportFixture>["activityLog"];
   readonly revoke: () => void;
   readonly abort: () => void;
   readonly replaceTurn: () => void;
 } {
   const { store, snapshots, replaceTurn } = nativeStore(registerCleanup, mode);
-  const { transport, write, beforeReviews } = transportFixture();
+  const { transport, write, beforeReviews, activityLog } = transportFixture();
   const controller = new AbortController();
   let mayWrite = true;
   const owner = createCodingGitHubReviews({
@@ -241,6 +244,7 @@ function fixture(
     context,
     write,
     beforeReviews,
+    activityLog,
     replaceTurn,
     abort: (): void => {
       controller.abort();
@@ -458,7 +462,10 @@ it("reads the thread's file, line, author and opening comment for the approval",
   const f = fixture(onTestFinished);
   const args = { number: 7, threadId: "PRRT_fixture", repository: "synthetic/source" };
   const signal = new AbortController().signal;
-  await expect(f.owner.describeThread(args, signal)).resolves.toBeUndefined();
+  // A thread GitHub does not return is named as such, not as an opaque failure.
+  await expect(f.owner.describeThread(args, signal)).resolves.toEqual({
+    reason: "github-response-unavailable",
+  });
   f.beforeReviews.thread = {
     id: "PRRT_fixture",
     isResolved: false,
@@ -480,8 +487,21 @@ it("reads the thread's file, line, author and opening comment for the approval",
   ).resolves.toBeUndefined();
   await expect(
     f.owner.describeThread({ ...args, threadId: "PRRT_other" }, signal),
-  ).resolves.toBeUndefined();
+  ).resolves.toEqual({ reason: "invalid-arguments" });
   expect(f.write).not.toHaveBeenCalled();
+});
+
+it("carries the closed reason of a failed thread read to the model and the Activity Log", async () => {
+  const f = fixture(onTestFinished);
+  const args = { number: 7, threadId: "PRRT_fixture", repository: "synthetic/source" };
+  f.beforeReviews.thread = { id: "PRRT_other", isResolved: false, path: "a.ts", comments: {} };
+  const described = await f.owner.describeThread(args, new AbortController().signal);
+  expect(described).toEqual({ reason: "invalid-arguments" });
+  const refused = f.activityLog.events.filter((event) => event.op === "github.review.workflow");
+  expect(refused.at(-1)).toMatchObject({
+    op: "github.review.workflow",
+    extra: { phase: "confirm", outcome: "refused", reason: "invalid-arguments" },
+  });
 });
 
 it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(

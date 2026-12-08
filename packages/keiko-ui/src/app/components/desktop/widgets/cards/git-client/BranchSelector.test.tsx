@@ -1,3 +1,4 @@
+import { axe } from "jest-axe";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -117,5 +118,29 @@ describe("BranchSelector", () => {
     await user.click(screen.getByRole("button", { name: /^Branch:/ }));
     await user.click(screen.getByRole("menuitemradio", { name: "main" }));
     expect(onSwitchBranch).toHaveBeenCalledWith("main", expect.any(HTMLButtonElement));
+  });
+
+  // #4659: a `clone --branch <tag>` checkout is detached with no local branch; the banner tells the
+  // person to create a branch here, so New branch must stay available.
+  it("keeps New branch enabled on a detached HEAD with a commit and no local branch", async () => {
+    const user = userEvent.setup();
+    const onCreateBranch = vi.fn();
+    const props = {
+      branches: [],
+      currentBranch: "",
+      loading: false,
+      disabled: false,
+      busy: false,
+      branchesError: null,
+      onSwitchBranch: vi.fn(),
+      onCreateBranch,
+      onRetryBranches: vi.fn(),
+    } as const;
+    const { container, rerender } = render(<BranchSelector {...props} />);
+    expect(screen.getByRole("button", { name: "New branch" })).toBeDisabled();
+    rerender(<BranchSelector {...props} detachedWithCommit />);
+    await user.click(screen.getByRole("button", { name: "New branch" }));
+    expect(onCreateBranch).toHaveBeenCalledTimes(1);
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

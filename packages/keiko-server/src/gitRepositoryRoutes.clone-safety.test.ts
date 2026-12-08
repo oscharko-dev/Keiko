@@ -40,7 +40,10 @@ const renaming = vi.hoisted(
     calls: number;
     // An lstat refusal answered only once a rename was attempted: the publication's own probe.
     probeFailsWith: string | undefined;
+    // Runs inside the publication's rename: a Cancel that arrives while the server publishes.
+    onRename: (() => void) | undefined;
   } => ({
+    onRename: undefined,
     failWith: undefined,
     failures: 0,
     calls: 0,
@@ -58,6 +61,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ...actual,
     rename: (from: string, to: string): Promise<void> => {
       renaming.calls += 1;
+      renaming.onRename?.();
       if (renaming.failWith === undefined || renaming.failures <= 0) return actual.rename(from, to);
       renaming.failures -= 1;
       return Promise.reject(
@@ -155,6 +159,7 @@ afterEach(() => {
   renaming.failures = 0;
   renaming.calls = 0;
   renaming.probeFailsWith = undefined;
+  renaming.onRename = undefined;
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -313,6 +318,30 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       publishAttempts: 2,
     });
     expect(entries()).toEqual(["app"]);
+  });
+
+  it("registers nothing for a Cancel that arrives while the server publishes, and keeps the folder", async () => {
+    const activity = captureActivityLog();
+    const destination = join(tmp, "app");
+    const runner: CloneRepositoryRunner = (_url, staging) => {
+      mkdirSync(join(staging, ".git"));
+      return Promise.resolve(null);
+    };
+    const request = ctx(
+      { repositoryUrl: URL_, destinationPath: destination },
+      "corr-cancel-publish",
+    );
+    renaming.onRename = (): void => {
+      request.res.emit("close");
+    };
+    const answer = await handler(runner, activity.sink)(request, deps());
+    expect(answer).toMatchObject({ status: 499, body: { error: { code: "GIT_CLONE_CANCELLED" } } });
+    expect(store.listProjects()).toEqual([]);
+    expect(readdirSync(destination)).toEqual([".git"]);
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "cancelled",
+      removed: false,
+    });
   });
 
   it.each(["EPERM", "EACCES", "EBUSY"])(
@@ -645,7 +674,7 @@ describe("findings 24 and 28: a connected clone transfers isolated and checks ou
     });
   });
 
-  it("gives no notice when no filter was skipped and skips the checkout of an empty repository", async () => {
+  it("gives no notice when no filter was skipped, and a stderr line that says empty repository skips nothing", async () => {
     const calls: string[] = [];
     const transfer: GitProcessRunner = (args) => {
       calls.push("clone");
@@ -665,7 +694,54 @@ describe("findings 24 and 28: a connected clone transfers isolated and checks ou
     );
     expect(answer.status).toBe(201);
     expect(answer.body).not.toHaveProperty("notice");
-    expect(calls).toEqual(["clone"]);
+    // The transfer's stderr decides nothing: the checkout always runs, and the checkout runner
+    // answers an unborn HEAD as a finished checkout.
+    expect(calls).toEqual(["clone", "checkout"]);
+  });
+
+  it("registers a clone whose stderr only carries remote or destination text, with its work tree", async () => {
+    const calls: string[] = [];
+    const transfer: GitProcessRunner = (args) => {
+      calls.push("clone");
+      mkdirSync(join(args.at(-1) ?? "", ".git"), { recursive: true });
+      return Promise.resolve(
+        result({
+          stderr: `Cloning into '${args.at(-1) ?? ""}'...\nremote: cloned an empty repository banner\n`,
+        }),
+      );
+    };
+    const checkout: GitProcessRunner = () => {
+      calls.push("checkout");
+      return Promise.resolve(result({}));
+    };
+    planned.current = connectedPlan(transfer, checkout);
+    const answer = await handler()(
+      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    expect(answer.status).toBe(201);
+    expect(calls).toEqual(["clone", "checkout"]);
+  });
+
+  it("answers a failed local checkout as a checkout failure, not as a rejected credential", async () => {
+    const transfer: GitProcessRunner = (args) => {
+      mkdirSync(join(args.at(-1) ?? "", ".git"), { recursive: true });
+      return Promise.resolve(result({}));
+    };
+    const checkout: GitProcessRunner = () =>
+      Promise.resolve(
+        result({
+          exitCode: 128,
+          stderr: "error: unable to create file publickey-xxxxxxxx: File name too long",
+        }),
+      );
+    planned.current = connectedPlan(transfer, checkout);
+    const answer = await handler()(
+      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    expect(answer).toMatchObject({ status: 409, body: { error: { code: "GIT_CLONE_FAILED" } } });
+    expect(JSON.stringify(answer.body)).not.toContain("credentials");
   });
 
   it("removes the staging folder when the checkout fails", async () => {
@@ -702,6 +778,25 @@ describe("finding 29: an unavailable connection is its own answer", () => {
     expect(entries()).toEqual([]);
     expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
       outcome: "connection-unavailable",
+      connected: false,
+    });
+  });
+
+  it("records a connected run that threw before Git finished as carried by the credential", async () => {
+    planned.current = connectedPlan(
+      () => Promise.reject(new Error("unused")),
+      () => Promise.reject(new Error("unused")),
+    );
+    const runner = vi.fn<CloneRepositoryRunner>(() => Promise.reject(new Error("spawn failed")));
+    const activity = captureActivityLog();
+    await handler(runner, activity.sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    expect(runner).toHaveBeenCalledOnce();
+    expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
+      outcome: "failed",
+      connected: true,
     });
   });
 });

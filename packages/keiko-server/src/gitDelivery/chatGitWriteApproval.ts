@@ -80,7 +80,14 @@ function policy(
   )
     return "denied";
   const effect = chatGitWriteEffect(envelope.effectiveMode, approval.operation);
-  return effect === "approval-required" ? "review-required" : effect;
+  if (effect === "approval-required") return "review-required";
+  // A pull with a strategy merges or rebases: it creates or rewrites commits, so the person is
+  // asked in every mode, Full access included (ADR-0098). A plain fast-forward follows the mode.
+  return effect === "allowed" && joinsWithStrategy(approval) ? "review-required" : effect;
+}
+
+function joinsWithStrategy(approval: ApprovalEntry["approval"]): boolean {
+  return approval.operation === "git.pull" && approval.gitWrite?.strategy !== undefined;
 }
 
 function pending(

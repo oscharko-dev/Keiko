@@ -58,6 +58,14 @@ describe("AddRepositoryDialog notice with a consumer that unmounts it on onAdded
     expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
   });
 
+  it("describes Done by the notice, so the filled notice is read when focus lands", async () => {
+    await cloneWithNotice(vi.fn());
+    const done = screen.getByRole("button", { name: "Done" });
+    expect(done).toHaveAccessibleDescription(/pointer files/u);
+    const noticeId = done.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(noticeId)?.tagName).toBe("OUTPUT");
+  });
+
   it("activates the repository when Done is pressed", async () => {
     const activated = vi.fn();
     await cloneWithNotice(activated);

@@ -817,7 +817,17 @@ the error's class, code, frames and cause chain; the clone, fetch or push then r
 above.
 
 `git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped. Every stage
-but `cleanup` ends the run before Git contacts the network; `cleanup` runs after Git. The run reads
+but `join-undone`, `other-remote` and `cleanup` ends the run before Git contacts the network or
+joins; `cleanup` runs after Git. `join-undone` records that Keiko aborted the merge or rebase its own
+join left in progress, with the closed `undone` fact `merge-aborted`, `rebase-aborted` or
+`abort-not-proven` (the abort failed or the head was not proven restored; that line is an error with
+`write-failed`). A merge or rebase that was the person's own is never aborted and records no such
+line. A pull whose branch is switched after its fetch stops before the join as
+`destination-changed`, and the join and the abort run for the join's own time, not the sync bound.
+The stage `other-remote` is the one closed reason for a pull, connected or not, that names a remote
+other than its branch's upstream remote: it joins no upstream and reports nothing as up to date
+(`invalid-request`; the connected import has fetched into its private scratch at most, the
+unconnected pull ran no Git fetch). The run reads
 the remote's effective address once, compares it with the address its card showed and hands Git a
 private remote pinned to that address, carrying the remote's other settings (refspecs, tag option,
 pruning, proxy, upload-pack command, partial-clone filter and the rest; never a setting of another
@@ -1856,7 +1866,9 @@ upstream response, credential or endpoint.
 `read`, `no-redirect` (GitHub answered without the documented redirect), `redirect-refused` (an
 address that is not absolute HTTPS, carries user information, is too long, names a host that is not
 GitHub's log storage for a hosted connection, or a second redirect), `storage-refused` (the storage
-did not serve the log), `too-large` (past 16 MiB), `credential-reflected` (the address or the log's
+did not serve the log; the status and a closed `errorKind` are recorded), `encoding-refused` (the
+storage answered with a compressed `Content-Encoding`; Keiko asks for `identity` and reads no
+other encoding), `too-large` (past 16 MiB), `credential-reflected` (the address or the log's
 end spells the credential), `route-refused` (GitHub itself refused the log route; the status is
 recorded), `cancelled` (the person's Stop ended the storage read, level `info`) or `unreachable`
 (the storage could not be reached, the egress policy refused it, the read ran out of time or the

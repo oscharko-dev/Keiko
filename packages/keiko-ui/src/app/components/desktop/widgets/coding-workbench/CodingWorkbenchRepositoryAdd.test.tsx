@@ -1,7 +1,7 @@
 // #4616: the composer's repository menu clones a repository or opens a folder by itself, selects
 // what it added and names a refusal in plain language, without the Git window.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,6 +139,43 @@ describe("Coding Workbench composer adds a repository (#4616)", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(registerRepository).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  // #4659: the chooser's answer arrives after the person started a clone from the same menu.
+  it.each([
+    ["cancelled", { kind: "cancelled" }],
+    ["picked", { kind: "picked", paths: ["/work/late"] }],
+  ])("keeps a running clone when the system chooser answers %s late", async (_name, late) => {
+    nativeFileDialogSupported.mockResolvedValue(true);
+    let answer: (outcome: unknown) => void = () => undefined;
+    pickWithNativeDialog.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    let cloneSignal: AbortSignal | undefined;
+    cloneRepository.mockImplementation(
+      (_body: unknown, _correlation: string, options?: { signal?: AbortSignal }) => {
+        cloneSignal = options?.signal;
+        return new Promise(() => undefined);
+      },
+    );
+    const { user } = await openMenu();
+    await user.click(screen.getByRole("option", { name: "Open folder…" }));
+    await waitFor(() => expect(pickWithNativeDialog).toHaveBeenCalled());
+    await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+    await user.click(screen.getByRole("option", { name: "Clone repository…" }));
+    await user.type(screen.getByLabelText("Repository URL"), "https://example.test/o/r.git");
+    await user.type(screen.getByLabelText("Clone to folder"), "/work/cloned{Enter}");
+    await waitFor(() => expect(cloneSignal).toBeDefined());
+    await act(async () => {
+      answer(late);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("dialog", { name: "Add repository" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Repository URL")).toHaveValue("https://example.test/o/r.git");
+    expect(cloneSignal?.aborted).toBe(false);
+    expect(registerRepository).not.toHaveBeenCalled();
   });
 
   it("changes nothing while the system chooser is already open", async () => {

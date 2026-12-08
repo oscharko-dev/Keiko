@@ -1096,6 +1096,23 @@ model against the marked synthetic GitHub repository. Run one model at a time un
 resource guard. For a write, select and verify the effective access mode and record the
 decisions presented before the write. Read back the effect independently of Keiko.
 
+The Release 2 walks are repository scripts, run by hand from the repository root on a built product
+(`npm run build && npm run build:ui`) with a verified local model; none is part of an automated gate.
+Each starts as `node scripts/testing/github-chat-lab/<file> <private-session-folder> ...` and
+refuses to start without the folder. The folder is the validated private lab session, and every
+work folder, picture and evidence file goes under it. The model comes from `--model=<id>` or
+`LAB_MODEL` and defaults to `keiko-gemma4-31b-8bit`. The walks are
+[`release2-chat-git.mjs`](../../scripts/testing/github-chat-lab/release2-chat-git.mjs) (the Chat Git
+table; optional access modes, `--no-reads` and `--no-beyond`),
+[`release2-pr-checkout.mjs`](../../scripts/testing/github-chat-lab/release2-pr-checkout.mjs)
+(`LAB_PR` names the pull request),
+[`release2-fetch-pull.mjs`](../../scripts/testing/github-chat-lab/release2-fetch-pull.mjs),
+[`release2-workbench.mjs`](../../scripts/testing/github-chat-lab/release2-workbench.mjs) (exactly
+one access mode),
+[`release2-composer.mjs`](../../scripts/testing/github-chat-lab/release2-composer.mjs) and
+[`milestone2-workbench-browser.mjs`](../../scripts/testing/github-chat-lab/milestone2-workbench-browser.mjs)
+(optional access mode; `KEIKO_LAB_WORKBENCH_TASK=thread` walks the review thread card).
+
 | Issue | Walk or check                                                                                                                                                                                                     | Required observation                                                                                                                                                                                                                                                                              |
 | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | #4614 | Open, update and explicitly merge a disposable pull request from Coding Workbench in Ask for approval, Supervised workspace and Full access.                                                                      | Each successful merge requires its own personal confirmation recorded before dispatch in every mode. A decline leaves the PR open and a later merge needs a fresh confirmation. Fail the walk if any confirmation is missing. Native reads match the PR, the approved update and the merged head. |
@@ -1374,7 +1391,7 @@ How the run went:
 | `notes`    | `5e42006ce` | Generated release notes for a new tag, Ask for approval, no card                                                                                                 | `notesByteCount` 130; the text's SHA-256 equals GitHub's own generated notes                                                    | `a6cb6c071cba025cd5debca13ceacbe7c233264a10a3a0225c8f62e57df72afd` |
 | `window`   | `5e42006ce` | One UTC day by last activity, then by merge date, Ask for approval, no card                                                                                      | Activity day: 7 pull requests, 4 merged, 1 reviewer; merge day: 4 pull requests, 4 merged; every row equals the rebuild         | `60ed98028c8ce98d80abc2bd266a79e2cd1e120a337204051e768dba6367ed7d` |
 
-The fetch and pull walk (`walk-4617-fetch.mjs`) ran on `afcd8f230` as well: 7 of 7 checks passed.
+The fetch and pull walk ([`release2-fetch-pull.mjs`](../../scripts/testing/github-chat-lab/release2-fetch-pull.mjs)) ran on `afcd8f230` as well: 7 of 7 checks passed.
 Each card named its destination and was read back, and the run whose remote was re-pointed while
 its card was open was refused and fetched nothing. Its body-free receipt SHA-256 is
 `7b648a12f34ca77fe65c60e7da67e357f6ab9e9daa495dfb4a630480ae124715`.
@@ -1382,7 +1399,7 @@ its card was open was refused and fetched nothing. Its body-free receipt SHA-256
 Every Release 3 operation, the job log included, now has a receipt on the head of pull request
 #4659; none is left as not walked.
 
-The connected pull request checkout walk (`walk-4615-prcheckout.mjs`) ran on `10dd33f3f`, whose
+The connected pull request checkout walk ([`release2-pr-checkout.mjs`](../../scripts/testing/github-chat-lab/release2-pr-checkout.mjs)) ran on `10dd33f3f`, whose
 product code equals `afcd8f230`. 14 of 14 checks passed. The card named the operation, its
 destination and the host. The checkout switched to `pull/<number>` at the pull request's head, kept
 the local `main` and imported no remote branches. A pull request that does not exist was refused as

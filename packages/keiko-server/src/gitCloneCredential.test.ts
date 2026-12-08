@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rootCertificates } from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { gitConnectorTransportSettings } from "@oscharko-dev/keiko-git";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 
@@ -189,6 +190,19 @@ describe("governed transport for the connected clone", () => {
     });
   });
 
+  it("hands the target to the transport so a host:port bypass rule is kept only for it", () => {
+    const transport = gitConnectorTransport(
+      egressDeps(
+        { httpsProxy: "http://proxy.corp.test:3128", noProxy: ["corp.example:8443"] },
+        scratch(),
+      ),
+      "corr-target",
+      "https://github.corp.example",
+    );
+    expect(transport).toMatchObject({ target: "https://github.corp.example" });
+    expect(gitConnectorTransportSettings(transport)?.env).toEqual({});
+  });
+
   // #4659 review: the gateway sends an HTTPS target through the HTTP proxy when only that one is
   // configured; Git went direct, past the corporate proxy.
   it("sends Git through the HTTP proxy when no HTTPS proxy is configured, as the gateway does", () => {
@@ -286,6 +300,7 @@ describe("governed transport for the connected clone", () => {
     expect(keikoGit.cloneRunner).toHaveBeenCalledOnce();
     expect(keikoGit.cloneRunner.mock.calls[0]?.[2]).toEqual({
       httpsProxy: "http://proxy.corp.test:3128",
+      target: "https://github.com",
     });
   });
 });

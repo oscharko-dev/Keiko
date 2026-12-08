@@ -418,6 +418,12 @@ const ITEM = {
       description:
         "Check run id of a check summary or annotation row. It is not a workflow run id.",
     },
+    // What a failed-check summary could not cover, as closed flags the card localises.
+    gaps: {
+      type: "array",
+      maxItems: 4,
+      items: { type: "string", enum: ["left-out", "status", "job-detail", "log"] },
+    },
     labels: { type: "array", maxItems: 100, items: { type: "string" } },
     assignees: { type: "array", maxItems: 100, items: { type: "string" } },
     untrusted: { type: "boolean", enum: [true] },

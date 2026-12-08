@@ -345,6 +345,51 @@ it("imports a connected pull of the card's upstream by name, whatever the branch
   }
 });
 
+it("refuses a connected pull of a remote that is not its branch's upstream remote, with one logged reason", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    const before = gitIn(fixture.root, "rev-parse", "HEAD");
+    const fetch = createGitHubNativeFetch({
+      remoteAlias: "mirror",
+      remoteUrl: REMOTE_URL,
+      credential: {
+        configArgs: [],
+        wrapSpawn:
+          (spawn): SpawnFn =>
+          (command, args, options) =>
+            spawn(
+              command,
+              args.map((arg) => (arg === REMOTE_URL ? fixture.bare : arg)),
+              { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
+            ),
+      },
+      fetchIsCurrent: () => true,
+      importIsCurrent: () => Promise.resolve(true),
+      activityLog: activityLog.sink,
+      correlationId: "github-native-fetch-other-remote",
+    });
+    const result = await fetch(["pull", "--ff-only", "--no-edit", "mirror"], {
+      cwd: fixture.root,
+      timeoutMs: 30_000,
+      maxBytes: 65_536,
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(gitIn(fixture.root, "rev-parse", "HEAD")).toBe(before);
+    const [stopped] = activityLog.events.filter(
+      (line) => line.op === "git.sync.destination-pin.stopped",
+    );
+    expect(stopped).toMatchObject({
+      correlationId: "github-native-fetch-other-remote",
+      errorKind: "invalid-request",
+      extra: { stage: "other-remote" },
+    });
+    expect(JSON.stringify(stopped)).not.toContain(fixture.state);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 /** The checkout moved on from the base by a commit of its own, so the connected `main` diverges. */
 function divergedFixture(fixture: ImportFixture): void {
   writeFileSync(join(fixture.root, "local.txt"), "local\n");

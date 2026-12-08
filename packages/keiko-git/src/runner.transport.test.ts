@@ -115,7 +115,11 @@ describe("connected transfer transport", () => {
 
     const without = await clone(createGitConnectorCloneRunner([], realDispatch), url);
     expect(without.exitCode).not.toBe(0);
-    expect(classifyGitRemoteFailure(without)).toBe("certificate-not-trusted");
+    // Git's own words go into the failure message, so a platform whose TLS library words the refusal
+    // differently shows them in CI instead of a bare reason.
+    expect(classifyGitRemoteFailure(without), without.stderr.slice(0, 600)).toBe(
+      "certificate-not-trusted",
+    );
 
     rmSync(join(root, "dest"), { recursive: true, force: true });
     const withCa = await clone(
@@ -208,20 +212,26 @@ describe("the transport settings Git is given", () => {
     expect(http?.configArgs).not.toContain(`http.proxySSLCAInfo=${ca}`);
   });
 
-  // #4659 review: curl knows no port in a NO_PROXY entry, so `host:port` never matched and Git sent a
-  // host the gateway reaches directly through the proxy.
+  // #4659 review: curl knows no port in a NO_PROXY entry. A `host:port` rule is kept (as `host`) only
+  // for the target's own host and port: written bare it would bypass every port and subdomain.
   it.each([
     [
-      ["internal.test:8443", ".corp.test", "[::1]:8080", "10.0.0.0/8"],
-      "internal.test,.corp.test,::1,10.0.0.0/8",
+      ["internal.test:8443", ".corp.test", "[::1]:8080", "10.0.0.0/8", "[::2]", "::3"],
+      "https://git.example.test/",
+      ".corp.test,10.0.0.0/8,::2,::3",
     ],
-    [["internal.test", "internal.test:443"], "internal.test"],
-    [["internal.test", "*"], "*"],
-  ])("gives curl the bypass list %j as %s", (noProxy, expected) => {
-    expect(gitConnectorTransportSettings({ noProxy })?.env).toEqual({
-      NO_PROXY: expected,
-      no_proxy: expected,
-    });
+    [["internal.test", "internal.test:443"], "https://internal.test/", "internal.test"],
+    [["internal.test:443"], "https://internal.test/a/b.git", "internal.test"],
+    [["Internal.Test:8443"], "https://internal.test:8443/a.git", "internal.test"],
+    [["[::1]:8443"], "https://[::1]:8443/a.git", "::1"],
+    [["internal.test:8443"], "https://internal.test/", ""],
+    [["corp.example:8443"], "https://github.corp.example/", ""],
+    [["internal.test:443"], undefined, ""],
+    [["internal.test", "*"], "https://x.test/", "*"],
+  ])("gives curl the bypass list %j for target %s as %j", (noProxy, target, expected) => {
+    expect(gitConnectorTransportSettings({ noProxy, target })?.env).toEqual(
+      expected === "" ? {} : { NO_PROXY: expected, no_proxy: expected },
+    );
   });
 
   it("sets no bypass for an empty list and refuses a control character", () => {

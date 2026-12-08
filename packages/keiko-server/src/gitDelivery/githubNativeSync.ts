@@ -267,7 +267,7 @@ async function scopedFetch(
       remoteUrl: connectedFetchUrl(binding),
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
-      transport: gitConnectorTransport(deps, correlationId),
+      transport: gitConnectorTransport(deps, correlationId, binding.endpoints.webUrl),
       fetchIsCurrent: current,
       reviewed: invocation.reviewed,
       explicitRefspec: invocation.reviewed?.explicitRefspec,
@@ -397,10 +397,10 @@ export async function runGitHubNativeSync(
   const deadline = AbortSignal.timeout(Math.ceil(options.timeoutMs));
   const signal =
     options.abortSignal === undefined ? deadline : AbortSignal.any([options.abortSignal, deadline]);
-  const result = await dispatchSync(deps, {
-    ...invocation,
-    options: { ...options, abortSignal: signal },
-  });
+  // The deadline bounds the network phase; the join that follows (it writes the checkout) stays
+  // cancellable by the person alone, so a slow checkout is not cut off half-way (#4659 review).
+  const bounded = { ...options, abortSignal: signal, joinAbortSignal: options.abortSignal };
+  const result = await dispatchSync(deps, { ...invocation, options: bounded });
   return typeof result !== "string" &&
     result.aborted === true &&
     deadline.aborted &&

@@ -99,4 +99,54 @@ describe("inline comment anchors", () => {
       "inline-anchor-invalid",
     );
   });
+
+  // #4659 review: 100 files with patches can pass the response cap; the cut page refused every
+  // inline comment. A smaller page must be tried, down to one file.
+  it.each([100, 30, 7, 1])(
+    "halves the page size when the transport cuts pages above %i files",
+    async (largest) => {
+      const names = Array.from({ length: 40 }, (_, index) => `src/f${String(index)}.ts`);
+      const sizes: number[] = [];
+      const read = (request: {
+        readonly query?: URLSearchParams;
+      }): Promise<GitHubHttpReadResult> => {
+        const size = Number(request.query?.get("per_page"));
+        const page = Number(request.query?.get("page"));
+        sizes.push(size);
+        const rows = names
+          .slice((page - 1) * size, page * size)
+          .map((filename) => ({ filename, patch: PATCH }));
+        return Promise.resolve({
+          kind: "response",
+          status: 200,
+          headers: new Headers(),
+          body: rows,
+          more: page * size < names.length,
+          ...(size > largest ? { truncated: true } : {}),
+        } as GitHubHttpReadResult);
+      };
+      await expect(
+        validateGitHubReviewAnchors(
+          read as never,
+          [{ ...base, path: "src/f39.ts", line: 3 }],
+          pull,
+        ),
+      ).resolves.toBeUndefined();
+      expect(Math.max(...sizes.slice(-1))).toBeLessThanOrEqual(largest);
+    },
+  );
+
+  it("refuses with a closed reason when even one file's page is cut", async () => {
+    const read = (): Promise<GitHubHttpReadResult> =>
+      Promise.resolve({
+        kind: "response",
+        status: 200,
+        headers: new Headers(),
+        body: [],
+        truncated: true,
+      } as GitHubHttpReadResult);
+    await expect(
+      validateGitHubReviewAnchors(read as never, [{ ...base, line: 3 }], pull),
+    ).resolves.toBe("github-response-unavailable");
+  });
 });

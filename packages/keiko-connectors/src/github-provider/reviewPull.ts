@@ -83,6 +83,17 @@ export function gitHubRefusalTiming(refusal: GitHubReviewReadRefusal): CatalogJs
   };
 }
 
+/** The `author_association` values of an account that may decide a pull request's review state. */
+const WRITE_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+/**
+ * The one writer rule of every review count: only an owner, member or collaborator decides. The
+ * review audit and the review summary both use it, so they never disagree on one pull request.
+ */
+export function isGitHubReviewWriter(associationValue: unknown): boolean {
+  return WRITE_ASSOCIATIONS.has(String(associationValue));
+}
+
 export function gitHubReviewReadReply(response: GitHubHttpReadResult): GitHubReviewReadReply {
   if (response.kind === "stale-connection") return { reason: "connection-changed" };
   const failure = githubResponseFailure(response);

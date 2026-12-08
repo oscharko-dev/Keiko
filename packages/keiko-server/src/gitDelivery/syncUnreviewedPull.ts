@@ -11,7 +11,9 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { readGitHubFetchRefspecs } from "./githubFetchRefspecs.js";
-import { readPullUpstream } from "./syncDestinationPin.js";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { processServerLogSink } from "../process-log-sink.js";
+import { readPullUpstream, recordOtherRemoteRefusal } from "./syncDestinationPin.js";
 import { integrateTracking, trackingRef } from "./syncIntegration.js";
 
 /** The branch's own upstream, as Git resolves it: what a plain `git pull` joins. */
@@ -72,7 +74,7 @@ const OTHER_REMOTE = "other-remote";
  * Stops a pull that names another remote than the branch's upstream before it fetches anything:
  * joining the upstream would then fast-forward a branch Keiko never refreshed and report it current.
  */
-const OTHER_REMOTE_REFUSAL: GitProcessResult = {
+export const OTHER_REMOTE_REFUSAL: GitProcessResult = {
   exitCode: 1,
   signal: null,
   stdout: "",
@@ -112,6 +114,12 @@ function plainFetch(args: readonly string[], index: number): readonly string[] {
   ];
 }
 
+/** Where a refused pull reports why: the sync's own log and correlation, the process log otherwise. */
+export interface PullDiagnostics {
+  readonly activityLog?: ServerLogSink | undefined;
+  readonly correlationId?: string | undefined;
+}
+
 /**
  * Runs `pull` as its fetch and then the fast-forward join; any other command as given. `network`
  * runs the fetch, `worktree` the join (the person's own configuration, hooks off) and `read` the
@@ -121,12 +129,19 @@ export function pullInTwoSteps(
   network: GitProcessRunner,
   worktree: GitProcessRunner,
   read: GitProcessRunner,
+  diagnostics: PullDiagnostics = {},
 ): GitProcessRunner {
   return async (args, options) => {
     const index = args.indexOf("pull");
     if (gitSubcommand(args) !== "pull" || index < 0) return network(args, options);
     const named = await pullFetch(read, args, options);
-    if (named === OTHER_REMOTE) return OTHER_REMOTE_REFUSAL;
+    if (named === OTHER_REMOTE) {
+      recordOtherRemoteRefusal(
+        diagnostics.activityLog ?? processServerLogSink(),
+        diagnostics.correlationId,
+      );
+      return OTHER_REMOTE_REFUSAL;
+    }
     const fetchArgs =
       named === undefined
         ? plainFetch(args, index)

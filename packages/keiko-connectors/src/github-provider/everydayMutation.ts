@@ -132,8 +132,13 @@ function writeFailure(result: GitHubReviewWriteResult): Refusal | undefined {
 function responseFailure(
   result: Extract<GitHubReviewWriteResult, { kind: "response" }>,
 ): Refusal | undefined {
-  if (nativeRefusalStatus(result) !== undefined)
-    return refused(githubResponseFailure(result)?.reason ?? "review-rejected");
+  const status = nativeRefusalStatus(result);
+  if (status !== undefined)
+    return refused(
+      status === 409 || status === 422
+        ? "review-rejected"
+        : (githubResponseFailure(result)?.reason ?? "review-rejected"),
+    );
   if (
     result.truncated === true ||
     githubResponseFailure(result) !== undefined ||

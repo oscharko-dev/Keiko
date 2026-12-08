@@ -208,8 +208,8 @@ function openEphemeralState(directory: string, connector: Connector): ConnectorS
 
 /**
  * Opens the connector state. `serve` takes the exclusive writer lock, so a second server in the
- * directory is refused. `check` takes it when it is free (the check then records its outcome like
- * a start does) and otherwise runs on an in-memory copy, so a check never needs the server to stop.
+ * directory is refused. `check` never takes it: it verifies on an in-memory copy, so a running
+ * check does not stop a server from starting and a check never needs the server to stop.
  */
 export function openConnectorState(
   directory: string,
@@ -218,11 +218,10 @@ export function openConnectorState(
 ): ConnectorState {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   assertPrivateDirectory(directory, nullServerLogSink());
+  if (mode === "check") return openEphemeralState(directory, connector);
   const writer = sqliteGuard(directory, "state-writer.sqlite");
-  if (writer === undefined) {
-    if (mode === "check") return openEphemeralState(directory, connector);
+  if (writer === undefined)
     throw new InputError("The connector state directory is already in use.");
-  }
   try {
     return openLockedState(directory, connector, writer);
   } catch (error) {

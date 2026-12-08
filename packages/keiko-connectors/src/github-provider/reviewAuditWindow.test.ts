@@ -4,12 +4,13 @@ import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import type { GitHubHttpReadResult } from "./provider.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
-import type { GitHubAuditPull, GitHubAuditReview } from "./reviewAudit.js";
+import type { GitHubAuditPull, GitHubAuditReview, GitHubReviewDismissal } from "./reviewAudit.js";
 import {
   listedPull,
   listedPullMatches,
   hasOutsideDecision,
   mergedDecision,
+  needsDismissals,
   parseAuditDate,
   parseAuditWindow,
   GITHUB_AUDIT_LOGIN_PATTERN,
@@ -32,6 +33,8 @@ const MERGED_MS = Date.parse(MERGED_AT);
 /** An hour before the merge: a review that counts for "approved at merge". */
 const BEFORE_MERGE = "2026-11-10T09:00:00Z";
 
+let nextReviewId = 1;
+
 function review(
   login: string | undefined,
   state: GitHubAuditReview["state"],
@@ -39,7 +42,7 @@ function review(
   submittedAt: number | null = MERGED_MS - 3_600_000,
 ): GitHubAuditReview {
   return {
-    id: 1,
+    id: nextReviewId++,
     state,
     body: "",
     writer: true,
@@ -150,8 +153,9 @@ describe("the decision on the merged commit", () => {
     expect(decide(pull([review("ada", "APPROVED"), review("ada", "COMMENTED")]), HEAD)).toBe(
       "approved",
     );
+    // The dismissal could have come after the merge: not guessed (see the dismissal tests below).
     expect(decide(pull([review("ada", "APPROVED"), review("ada", "DISMISSED")]), HEAD)).toBe(
-      "no-approval",
+      "unverified",
     );
     expect(
       decide(pull([review("ada", "APPROVED"), review("bob", "CHANGES_REQUESTED")]), HEAD),
@@ -202,7 +206,8 @@ describe("the decision on the merged commit", () => {
       review("alice", "CHANGES_REQUESTED", OLD),
       review("alice", "DISMISSED", OLD),
     ];
-    expect(decide(pull([...dismissed, review("bob", "APPROVED")]), HEAD)).toBe("approved");
+    // Her dismissed request may have been dismissed after the merge, so it is not guessed.
+    expect(decide(pull([...dismissed, review("bob", "APPROVED")]), HEAD)).toBe("unverified");
     // A comment does not lift it, and an approval of an earlier commit is still no approval.
     const commented = [review("alice", "CHANGES_REQUESTED", OLD), review("alice", "COMMENTED")];
     expect(decide(pull(commented), HEAD)).toBe("changes-requested");
@@ -223,12 +228,75 @@ describe("the decision on the merged commit", () => {
   });
 
   it("counts a dismissal as its own decision in the reviewer rows and in the merge decision", () => {
-    // One reviewer, APPROVED then DISMISSED: the pull request has no approval and the reviewer's
-    // row says dismissed, never approved.
-    expect(decide(pull([review("ada", "APPROVED"), review("ada", "DISMISSED")]), HEAD)).toBe(
-      "no-approval",
+    // A dismissal whose time is not known cannot be placed before or after the merge.
+    expect(decide(pull([review("ada", "DISMISSED")]), HEAD)).toBe("unverified");
+    expect(decide(pull([review("ada", "DISMISSED"), review("bob", "APPROVED")]), HEAD)).toBe(
+      "unverified",
     );
-    expect(decide(pull([review("ada", "DISMISSED")]), HEAD)).toBe("no-approval");
+  });
+
+  describe("a dismissed review (GitHub rewrites the row in place; its time is in the issue events)", () => {
+    const dismissedAt = (
+      offset: number,
+      originalState: "APPROVED" | "CHANGES_REQUESTED",
+    ): GitHubReviewDismissal => ({
+      dismissedAt: MERGED_MS + offset,
+      originalState,
+    });
+    const withDismissals = (
+      reviews: readonly GitHubAuditReview[],
+      entries: readonly (readonly [GitHubAuditReview, GitHubReviewDismissal])[],
+    ): GitHubAuditPull => ({
+      ...pull(reviews),
+      dismissals: new Map(entries.map(([row, dismissal]) => [row.id, dismissal])),
+    });
+
+    it("keeps a change request standing when it was dismissed after the merge", () => {
+      const request = review("alice", "DISMISSED", OLD);
+      const reviews = [request, review("bob", "APPROVED")];
+      const subject = withDismissals(reviews, [
+        [request, dismissedAt(60_000, "CHANGES_REQUESTED")],
+      ]);
+      expect(decide(subject, HEAD)).toBe("changes-requested");
+    });
+
+    it("lets a dismissal before the merge clear the review, as it always did", () => {
+      const request = review("alice", "DISMISSED", OLD);
+      const reviews = [request, review("bob", "APPROVED")];
+      const subject = withDismissals(reviews, [
+        [request, dismissedAt(-60_000, "CHANGES_REQUESTED")],
+      ]);
+      expect(decide(subject, HEAD)).toBe("approved");
+      const merged = withDismissals([request], [[request, dismissedAt(0, "CHANGES_REQUESTED")]]);
+      expect(decide(merged, HEAD)).toBe("no-approval");
+    });
+
+    it("counts an approval dismissed after the merge, on the merged commit, as an approval", () => {
+      const approval = review("ada", "DISMISSED");
+      const subject = withDismissals([approval], [[approval, dismissedAt(1, "APPROVED")]]);
+      expect(decide(subject, HEAD)).toBe("approved");
+      const earlier = review("ada", "DISMISSED", OLD);
+      const old = withDismissals([earlier], [[earlier, dismissedAt(1, "APPROVED")]]);
+      expect(decide(old, HEAD)).toBe("no-approval");
+    });
+
+    it("is unverified when the dismissal of a deciding review is missing or was unreadable", () => {
+      const request = review("alice", "DISMISSED", OLD);
+      const reviews = [request, review("bob", "APPROVED")];
+      expect(decide(pull(reviews), HEAD)).toBe("unverified");
+      expect(decide({ ...pull(reviews), dismissals: new Map() }, HEAD)).toBe("unverified");
+      expect(decide({ ...pull(reviews), dismissalsUnavailable: true }, HEAD)).toBe("unverified");
+    });
+
+    it("does not need a dismissal that another decision of the reviewer superseded", () => {
+      const reviews = [review("ada", "DISMISSED"), review("ada", "APPROVED")];
+      expect(needsDismissals(pull(reviews), MERGED_MS)).toBe(false);
+      expect(decide(pull(reviews), HEAD)).toBe("approved");
+      expect(needsDismissals(pull([review("ada", "DISMISSED")]), MERGED_MS)).toBe(true);
+      expect(
+        needsDismissals(pull([review("ada", "DISMISSED", HEAD, MERGED_MS + 1)]), MERGED_MS),
+      ).toBe(false);
+    });
   });
 
   it("counts only reviews submitted at or before the merge", () => {
@@ -406,6 +474,8 @@ describe("windowed review audit", () => {
     /** Called before every list page is answered, with the page asked for. */
     readonly onList?: (page: number) => void;
     readonly reviews?: (number: number, page: number, size: number) => GitHubHttpReadResult;
+    /** The issue events of a pull request: where GitHub says when a review was dismissed. */
+    readonly events?: (number: number) => GitHubHttpReadResult;
     readonly failList?: boolean;
     /** Characters of body each listed pull request carries, as real rows do. */
     readonly listBodyChars?: number;
@@ -447,9 +517,19 @@ describe("windowed review audit", () => {
   function answer(options: Fixture, path: string, query: URLSearchParams): GitHubHttpReadResult {
     if (path.endsWith("/commits")) return reply([{ sha: "b".repeat(40) }]);
     if (path.endsWith("/review-templates")) return reply([]);
-    const page = Number(query.get("page") ?? "1");
     if (path.endsWith("/pulls"))
       return options.failList === true ? reply({}, 500) : list(options, query);
+    return answerForPull(options, path, query);
+  }
+
+  function answerForPull(
+    options: Fixture,
+    path: string,
+    query: URLSearchParams,
+  ): GitHubHttpReadResult {
+    const page = Number(query.get("page") ?? "1");
+    const events = /\/issues\/(\d+)\/events$/u.exec(path)?.[1];
+    if (events !== undefined) return options.events?.(Number(events)) ?? reply([]);
     const number = Number(/\/pulls\/(\d+)\/reviews$/u.exec(path)?.[1]);
     const size = Number(query.get("per_page") ?? "30");
     return withAssociation(options.reviews?.(number, page, size) ?? reply(DEFAULT_REVIEW));
@@ -1025,6 +1105,115 @@ describe("windowed review audit", () => {
       submitted_at: BEFORE_MERGE,
     });
 
+    function dismissalEvent(reviewId: number, state: string, createdAt: string): unknown {
+      return {
+        event: "review_dismissed",
+        created_at: createdAt,
+        dismissed_review: { review_id: reviewId, state },
+      };
+    }
+    const AFTER_MERGE = "2026-11-10T11:00:00Z";
+    const dismissedRequest = [row(1, "alice", "DISMISSED", OLD), row(2, "bob", "APPROVED")];
+
+    it("keeps a change request standing when it is dismissed after the merge", async () => {
+      const { tool, requested } = setup({
+        rows: PULL_ROWS,
+        reviews: () => reply(dismissedRequest),
+        events: () => reply([dismissalEvent(1, "changes_requested", AFTER_MERGE)]),
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        window: { decisions: { approved: 0, changesRequested: 1, noApproval: 0, unverified: 0 } },
+        pulls: [{ merged: true, decision: "changes-requested" }],
+      });
+      expect(requested.filter((path) => path.includes("/events"))).toHaveLength(1);
+    });
+
+    it("clears a change request dismissed before the merge", async () => {
+      const { tool } = setup({
+        rows: PULL_ROWS,
+        reviews: () => reply(dismissedRequest),
+        events: () => reply([dismissalEvent(1, "changes_requested", BEFORE_MERGE)]),
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({ pulls: [{ decision: "approved" }] });
+    });
+
+    it.each([
+      ["refused", (): GitHubHttpReadResult => reply({}, 500)],
+      ["without the dismissal", (): GitHubHttpReadResult => reply([])],
+      [
+        "malformed",
+        (): GitHubHttpReadResult => reply([dismissalEvent(1, "commented", AFTER_MERGE)]),
+      ],
+      [
+        "cut by the transport",
+        (): GitHubHttpReadResult => ({ ...reply([]), truncated: true }) as GitHubHttpReadResult,
+      ],
+    ])("is unverified when the events read is %s", async (_label, events) => {
+      const { tool } = setup({
+        rows: PULL_ROWS,
+        reviews: () => reply(dismissedRequest),
+        events,
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        window: { decisions: { approved: 0, changesRequested: 0, unverified: 1 } },
+      });
+    });
+
+    it("reads no issue events for a pull request without a dismissed review", async () => {
+      const { tool, requested } = setup({ rows: PULL_ROWS });
+      await tool.execute(NOVEMBER, context);
+      expect(requested.filter((path) => path.includes("/events"))).toHaveLength(0);
+    });
+
+    it("ends the call with GitHub's reset time when the events read is rate limited", async () => {
+      const { tool } = setup({
+        rows: PULL_ROWS,
+        reviews: () => reply(dismissedRequest),
+        events: () => ({
+          kind: "response",
+          status: 403,
+          headers: new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1765200000" }),
+          body: {},
+        }),
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({ reason: "primary-rate-limit", resetAt: 1765200000 });
+    });
+
+    it("keeps GitHub's reset time when a review read is rate limited", async () => {
+      const { tool } = setup({
+        rows: PULL_ROWS,
+        reviews: () => ({
+          kind: "response",
+          status: 403,
+          headers: new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1765200000" }),
+          body: {},
+        }),
+      });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        outcome: "refused",
+        reason: "primary-rate-limit",
+        resetAt: 1765200000,
+      });
+    });
+
+    it("tells the model what a merge decision counts", async () => {
+      const { tool } = setup({ rows: PULL_ROWS });
+      const result = await tool.execute(NOVEMBER, context);
+      expect(result.data).toMatchObject({
+        window: {
+          decisionBasis: {
+            approval: "on-merged-commit",
+            changesRequested: "latest-decision-any-commit",
+          },
+        },
+      });
+    });
+
     it("does not call a merge over a standing request for changes approved", async () => {
       const { tool } = setup({
         rows: PULL_ROWS,
@@ -1045,11 +1234,16 @@ describe("windowed review audit", () => {
           number === 1
             ? reply([row(1, "bob", "DISMISSED")])
             : reply([row(2, "bob", "APPROVED"), row(3, "bob", "DISMISSED")]),
+        events: () =>
+          reply([
+            dismissalEvent(1, "approved", BEFORE_MERGE),
+            dismissalEvent(3, "approved", BEFORE_MERGE),
+          ]),
       });
       const result = await tool.execute(NOVEMBER, context);
       expect(result.data).toMatchObject({
         window: {
-          decisions: { approved: 0, noApproval: 2 },
+          decisions: { approved: 0, noApproval: 2, unverified: 0 },
           reviewers: [
             {
               login: "bob",

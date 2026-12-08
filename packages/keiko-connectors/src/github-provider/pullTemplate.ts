@@ -121,7 +121,7 @@ async function readFile(
   if (request === undefined) return UNREADABLE;
   const reply = gitHubReviewReadReply(await read(request));
   if ("reason" in reply) return { kind: "refused", reason: reply.reason };
-  const text = decodedBody(reply.body, path);
+  const text = decodedBody(reply.body, path, GITHUB_PULL_REQUEST_TEMPLATE_MAX_BYTES);
   if (typeof text !== "string") return text === undefined ? UNREADABLE : TOO_LARGE;
   if (Buffer.byteLength(text, "utf8") > GITHUB_PULL_REQUEST_TEMPLATE_MAX_BYTES) return TOO_LARGE;
   const exposed = reply.exposesCredential?.(text) === true;

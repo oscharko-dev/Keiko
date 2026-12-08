@@ -13,7 +13,7 @@
 // sub-folder.
 
 import { createHash } from "node:crypto";
-import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { isLocalAbsolutePath } from "@oscharko-dev/keiko-contracts/text-safety";
 import type { EvidenceAtom, RetrievalQuery } from "@oscharko-dev/keiko-contracts/connected-context";
 import { redact } from "@oscharko-dev/keiko-security";
@@ -464,6 +464,65 @@ export function resolveGitdir(
 // its common directory, which authorizeWorktreeGitdir already proved is `<repo>/.git`.
 function gitConfigBase(gitdir: AuthorizedGitMetadataBase): string {
   return isCanonicalWorktreeGitdir(gitdir.path) ? dirname(dirname(gitdir.path)) : gitdir.path;
+}
+
+// Git's own `is_git_directory` test: a real directory that holds `HEAD`, `objects` and `refs`.
+function looksLikeGitDirectory(fs: WorkspaceFs, dir: string): boolean {
+  const head = statOrUndefined(fs, join(dir, "HEAD"));
+  const objects = statOrUndefined(fs, join(dir, "objects"));
+  const refs = statOrUndefined(fs, join(dir, "refs"));
+  return head?.isFile === true && objects?.isDirectory === true && refs?.isDirectory === true;
+}
+
+// The directory a plain `gitdir: <path>` pointer names, as Git reads it: an absolute local path, or
+// a path relative to the folder that holds the `.git` file; undefined for anything else.
+function pointerFileTarget(
+  fs: WorkspaceFs,
+  location: CanonicalWorkspaceGitLocation,
+): string | undefined {
+  const stat = statOrUndefined(fs, location.dotGit);
+  if (stat?.isFile !== true || stat.isSymbolicLink) return undefined;
+  const target = readWorktreePointerTarget(fs, location.workspaceRoot, location.dotGit);
+  if (target === undefined || target.includes("\u0000")) return undefined;
+  if (!isAbsolute(target)) return resolve(location.workspaceRoot, target);
+  return isLocalAbsolutePath(target) ? normalize(target) : undefined;
+}
+
+// Its metadata is read for the existence of fixed state entries only (never content), and only
+// when the pointer names a real Git directory.
+function pointerFileGitdir(
+  fs: WorkspaceFs,
+  location: CanonicalWorkspaceGitLocation,
+): AuthorizedGitMetadataBase | undefined {
+  const target = pointerFileTarget(fs, location);
+  if (target === undefined) return undefined;
+  try {
+    const canonical = fs.realPath(target);
+    const resolved = statOrUndefined(fs, canonical);
+    if (resolved?.isDirectory !== true || resolved.isSymbolicLink) return undefined;
+    return looksLikeGitDirectory(fs, canonical) ? { path: canonical } : undefined;
+  } catch (error) {
+    // A pointer the filesystem cannot resolve names no Git directory; any other fault propagates,
+    // so an unreadable state is never taken for "no operation in progress".
+    if (isUnresolvablePathError(error)) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The git directory whose per-worktree state (`MERGE_HEAD`, `rebase-merge`, ...) belongs to this
+ * workspace: the authorized `.git` folder, a contained or linked-worktree pointer, and otherwise a
+ * `.git` file that points at a real Git directory elsewhere (a submodule's `.git/modules/<name>`
+ * folder, or a `git init --separate-git-dir` repository). `undefined` only when none can be read.
+ */
+export function resolveGitStateDirectory(
+  fs: WorkspaceFs,
+  root: string,
+): AuthorizedGitMetadataBase | undefined {
+  const authorized = resolveGitdirSync(fs, root);
+  if (authorized !== undefined) return authorized;
+  const location = canonicalWorkspaceDotGit(fs, root);
+  return location === undefined ? undefined : pointerFileGitdir(fs, location);
 }
 
 /**

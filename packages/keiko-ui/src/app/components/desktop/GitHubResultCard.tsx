@@ -70,6 +70,7 @@ const SINGULAR_PHRASES = {
   "githubResults.auditPartial": "githubResults.auditPartialOne",
   "githubResults.auditReviewsIncomplete": "githubResults.auditReviewsIncompleteOne",
   "githubResults.auditReviewerUnknown": "githubResults.auditReviewerUnknownOne",
+  "githubResults.auditOutsideDecisions": "githubResults.auditOutsideDecisionsOne",
   "githubResults.rateLimitRetry": "githubResults.rateLimitRetryOne",
   "githubResults.searchWait": "githubResults.searchWaitOne",
   "githubResults.searchCoverage": "githubResults.searchCoverageOne",
@@ -257,6 +258,13 @@ function AuditCaveats({ audit }: { readonly audit: GitHubAuditSummary }): ReactN
           })}
         </p>
       )}
+      {audit.outsideDecisions === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditOutsideDecisions", audit.outsideDecisions, {
+            count: audit.outsideDecisions,
+          })}
+        </p>
+      )}
     </>
   );
 }
@@ -398,6 +406,22 @@ function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
     ...metadata,
   ].filter((part) => part !== undefined);
   return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
+}
+
+const CHECK_GAP_KEYS = {
+  "left-out": "githubResults.checkGapLeftOut",
+  status: "githubResults.checkGapStatus",
+  "job-detail": "githubResults.checkGapJobDetail",
+  log: "githubResults.checkGapLog",
+} as const;
+
+/** What a failed-check read could not cover, in the person's language. */
+function CheckGaps({ item }: { readonly item: GitHubResultRecord }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const gaps = Array.isArray(item.checkGaps)
+    ? item.checkGaps.filter((gap): gap is keyof typeof CHECK_GAP_KEYS => gap in CHECK_GAP_KEYS)
+    : [];
+  return gaps.length === 0 ? null : <p>{gaps.map((gap) => t(CHECK_GAP_KEYS[gap])).join(" ")}</p>;
 }
 
 function IssueFields({ item }: { readonly item: GitHubResultRecord }): ReactNode {
@@ -550,6 +574,7 @@ function ResultItem({
     <li className={githubStyles.cmpEntry}>
       <ItemHeading item={item} repository={repository} issue={issue} />
       <ItemFacts item={item} />
+      <CheckGaps item={item} />
       <AuditVerdict item={item} />
       <IssueFields item={item} />
       {body === undefined ? null : <ItemBody item={item} body={body} />}
@@ -803,7 +828,8 @@ function WriteOrEmptyResult({ view }: { readonly view: GitHubResultView }): Reac
   const t = useOptionalWidgetTranslate();
   const receipt = view.writeReceipt;
   if (receipt === undefined)
-    return view.items.length === 0 && view.reason === undefined ? (
+    // An audit states its own counts, so a last page without rows is not "no results".
+    return view.items.length === 0 && view.reason === undefined && view.audit === undefined ? (
       <EmptyResult trimmed={view.trimmed} />
     ) : null;
   return (

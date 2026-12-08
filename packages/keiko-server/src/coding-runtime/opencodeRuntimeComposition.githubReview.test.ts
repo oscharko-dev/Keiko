@@ -102,6 +102,30 @@ describe("a GitHub review write asked of the person", () => {
     ).resolves.toEqual({ reason: "confirmation-required" });
   });
 
+  it.each(["primary-rate-limit", "unreachable", "invalid-arguments"] as const)(
+    "tells the model why the thread read failed (%s) instead of asking for a confirmation",
+    async (reason) => {
+      const owner = {
+        previewThread: (): unknown => ({
+          proof: { digest: "digest-fixture", turnRef: "turn-fixture" },
+          resources: [],
+          thread: { repository: "o/r", number: 7, threadId: "T_1" },
+        }),
+        describeThread: (): Promise<{ readonly reason: typeof reason }> =>
+          Promise.resolve({ reason }),
+      };
+      await expect(
+        githubWriteAsk(
+          ask,
+          runFor("github.resolve-thread"),
+          request,
+          { githubWriteReview: owner } as unknown as Deps,
+          undefined,
+        ),
+      ).resolves.toEqual({ reason });
+    },
+  );
+
   it("tells the person how far the head moved when the review is refused", async () => {
     const headDelta = { commits: 2, files: 1, filesAtLeast: false, rewritten: false } as const;
     const owner = {

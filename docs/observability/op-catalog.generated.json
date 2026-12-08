@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "855eeb0df5d472823d487d7fbf12a01a11093cb128e014999686425ca94ed990",
+    "catalogDigest": "88671be57c895596d5ee05592caa4f86b4cba9ac9edc5a7fc4e0b69306cb7ba3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -14837,9 +14837,9 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-step.changed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5382",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5390",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5423"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5431"
         ]
       },
       {
@@ -36332,8 +36332,16 @@
               "scratch-unavailable",
               "ignored-file-overwrite",
               "ignored-file-check-unavailable",
+              "other-remote",
+              "join-undone",
               "cleanup"
             ]
+          },
+          "undone": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["merge-aborted", "rebase-aborted", "abort-not-proven"]
           },
           "failureKind": {
             "type": "string",
@@ -36362,8 +36370,8 @@
         "failureClasses": ["git-delivery-precondition"],
         "proofIds": ["git.sync.destination-pin.stopped.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:134",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:169"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:137",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:187"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37081,6 +37089,7 @@
               "no-redirect",
               "redirect-refused",
               "storage-refused",
+              "encoding-refused",
               "too-large",
               "credential-reflected",
               "unreachable",
@@ -37116,8 +37125,8 @@
         "failureClasses": ["github-transport"],
         "proofIds": ["github.check-log.read.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-connector-runtime/src/githubJobLog.ts:42",
-        "emitterSites": ["packages/keiko-connector-runtime/src/githubJobLog.ts:100"]
+        "registrationSite": "packages/keiko-connector-runtime/src/githubJobLog.ts:44",
+        "emitterSites": ["packages/keiko-connector-runtime/src/githubJobLog.ts:103"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38329,8 +38338,8 @@
         "failureClasses": ["github-connection-custody"],
         "proofIds": ["github.fetch.stage-failed.body-free"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:147",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:204"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:151",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:208"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -112191,6 +112200,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "undone",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 }
               ],
               "evidenceClasses": [
@@ -137345,7 +137360,7 @@
     {
       "op": "github.check-log.read",
       "category": "http",
-      "site": "packages/keiko-connector-runtime/src/githubJobLog.ts:45",
+      "site": "packages/keiko-connector-runtime/src/githubJobLog.ts:47",
       "package": "keiko-connector-runtime"
     },
     {
@@ -139103,7 +139118,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:212",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:216",
       "package": "keiko-server"
     },
     {
@@ -140777,7 +140792,7 @@
     {
       "op": "coding-runtime.native-step.changed",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5385",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5393",
       "package": "keiko-server"
     },
     {
@@ -141246,42 +141261,42 @@
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5503",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5511",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5536",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5544",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5651",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5659",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6051",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6059",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6120",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6128",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6175",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6183",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142808,13 +142823,13 @@
     {
       "op": "git.sync.destination-pin.stopped",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:137",
+      "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:140",
       "package": "keiko-server"
     },
     {
       "op": "git.transport.ca-bundle",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitCloneCredential.ts:134",
+      "site": "packages/keiko-server/src/gitCloneCredential.ts:137",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142860,7 +142875,7 @@
     {
       "op": "github.fetch.stage-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:150",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:154",
       "package": "keiko-server"
     },
     {

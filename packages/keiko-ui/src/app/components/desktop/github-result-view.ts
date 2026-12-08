@@ -244,9 +244,14 @@ export interface GitHubAuditSummary {
   readonly reviewersOmitted: number;
   /** Which date places a pull request in the window; bare days are read as UTC days. */
   readonly placedBy?: "merged_at" | "updated_at";
-  /** Pull requests whose reviews were read only in part, and reviews with no known reviewer. */
+  /**
+   * Pull requests whose reviews were read only in part, and of those, the ones a reviewer filter
+   * could not place.
+   */
   readonly reviewsIncomplete: number;
   readonly reviewerUnknown: number;
+  /** Merged pull requests with a decision by an account GitHub does not show as a writer. */
+  readonly outsideDecisions: number;
   readonly since?: string;
   readonly until?: string;
   readonly mergedOnly: boolean;
@@ -1001,6 +1006,17 @@ function placedByOf(window: GitHubResultRecord): Pick<GitHubAuditSummary, "place
   return placedBy === "merged_at" || placedBy === "updated_at" ? { placedBy } : {};
 }
 
+/** What the counts could not cover: pull requests read in part, not placed, or set aside. */
+function auditCaveatCounts(
+  window: GitHubResultRecord,
+): Pick<GitHubAuditSummary, "reviewsIncomplete" | "reviewerUnknown" | "outsideDecisions"> {
+  return {
+    reviewsIncomplete: gitHubResultCount(window.reviewsIncomplete) ?? 0,
+    reviewerUnknown: gitHubResultCount(window.reviewerUnknown) ?? 0,
+    outsideDecisions: gitHubResultCount(window.outsideDecisions) ?? 0,
+  };
+}
+
 function auditSummary(data: GitHubResultRecord): GitHubAuditSummary | undefined {
   if (data.operation !== "github.review-audit") return undefined;
   const window = record(data.window);
@@ -1020,8 +1036,7 @@ function auditSummary(data: GitHubResultRecord): GitHubAuditSummary | undefined 
     reviewers: reviewerRows(window.reviewers),
     reviewersOmitted: gitHubResultCount(window.reviewersOmitted) ?? 0,
     ...placedByOf(window),
-    reviewsIncomplete: gitHubResultCount(window.reviewsIncomplete) ?? 0,
-    reviewerUnknown: gitHubResultCount(window.reviewerUnknown) ?? 0,
+    ...auditCaveatCounts(window),
     mergedOnly: false,
     ...auditFilters(window),
     ...(templates === undefined ? {} : { templates }),
@@ -1092,6 +1107,12 @@ function checkRowId(parts: readonly unknown[], line: unknown): string {
   return (line === undefined ? parts : [...parts, line]).join(":");
 }
 
+const CHECK_GAPS = ["left-out", "status", "job-detail", "log"] as const;
+
+function closedGaps(value: unknown): readonly (typeof CHECK_GAPS)[number][] {
+  return Array.isArray(value) ? CHECK_GAPS.filter((gap) => value.includes(gap)) : [];
+}
+
 /**
  * The failed-check read's own rows: the summary row states the outcome (a count only when the
  * connector knows it exactly), whether detail is missing, and the short commit; an annotation names its file as `path:line`.
@@ -1100,14 +1121,14 @@ function checkFailureItem(item: GitHubResultRecord): GitHubResultRecord {
   if (item.type === "summary") {
     const { outcome, count, detailIncomplete } = checkOutcome(item);
     const sha = gitHubResultText(item.commit);
-    const note = gitHubResultText(item.text);
+    // The model's English instruction in `text` is not shown; the closed `gaps` flags are localised.
     return {
       id: "summary",
+      checkGaps: closedGaps(item.gaps),
       checkOutcome: outcome,
       ...(count === undefined ? {} : { checkCount: count }),
       ...(detailIncomplete === undefined ? {} : { checkDetailIncomplete: true }),
       ...(sha === undefined ? {} : { shortCommit: sha.slice(0, 7) }),
-      ...(note === undefined ? {} : { text: note }),
     };
   }
   const { path, line, ...fields } = item;
@@ -1181,7 +1202,12 @@ function resultExtras(
       gitHubResultCount(data.nextPage) !== undefined ||
       gitHubResultText(data.nextCursor) !== undefined,
     scopeAdd: exchange.result?.status === "failed" ? scopeAddOf(data) : undefined,
-    ...(data.operation === "github.release-notes" ? { notesPreview: true } : {}),
+    // Only notes that were generated are a preview; a refused read has nothing to preview.
+    ...(data.operation === "github.release-notes" &&
+    data.outcome === "succeeded" &&
+    exchange.result?.status !== "failed"
+      ? { notesPreview: true }
+      : {}),
     ...(audit === undefined ? {} : { audit }),
   };
 }

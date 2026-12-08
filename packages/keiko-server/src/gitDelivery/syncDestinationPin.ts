@@ -32,6 +32,7 @@ import {
 import { correlationIdOrUnknown } from "../correlation.js";
 import { readGitHubFetchRefspecs, type FetchRefspecs } from "./githubFetchRefspecs.js";
 import {
+  headChangedBeforeJoin,
   ignoredFileCheckUnavailable,
   integrateTracking,
   trackingRef,
@@ -127,6 +128,8 @@ const PIN_STOP_ERROR = {
   "scratch-unavailable": "write-failed",
   "ignored-file-overwrite": "conflict",
   "ignored-file-check-unavailable": "unavailable",
+  "other-remote": "invalid-request",
+  "join-undone": "conflict",
   cleanup: "write-failed",
 } as const satisfies Readonly<Record<string, ActivityLogErrorKind>>;
 type PinStopStage = keyof typeof PIN_STOP_ERROR;
@@ -149,8 +152,18 @@ const PIN_STOPPED = defineActivityLogOperation({
         "scratch-unavailable",
         "ignored-file-overwrite",
         "ignored-file-check-unavailable",
+        "other-remote",
+        "join-undone",
         "cleanup",
       ],
+    },
+    // What Keiko did to a merge or rebase its own join left half done: aborted it and proved the
+    // head restored, or could not prove it. Only the `join-undone` stage carries it.
+    undone: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["merge-aborted", "rebase-aborted", "abort-not-proven"],
     },
     // A stage a throw ended carries the error's class, frames and cause chain; never its message.
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
@@ -164,18 +177,45 @@ const PIN_STOPPED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-function recordPinStop(scope: SyncDestinationPinScope, stage: PinStopStage, error?: unknown): void {
+function recordPinStop(
+  scope: Pick<SyncDestinationPinScope, "activityLog" | "correlationId">,
+  stage: PinStopStage,
+  error?: unknown,
+  undone?: PullUndone,
+): void {
   scope.activityLog.write(
     activityLogEvent(
       PIN_STOPPED,
       {
-        level: "warn",
+        level: undone === "abort-not-proven" ? "error" : "warn",
         correlationId: correlationIdOrUnknown(scope.correlationId),
-        errorKind: PIN_STOP_ERROR[stage],
+        errorKind: undone === "abort-not-proven" ? "write-failed" : PIN_STOP_ERROR[stage],
       },
-      { stage, ...thrownActivityFields(error) },
+      { stage, ...(undone === undefined ? {} : { undone }), ...thrownActivityFields(error) },
     ),
   );
+}
+
+/**
+ * Records that a pull named another remote than its branch's upstream remote and was refused
+ * before its upstream was joined: one closed reason for the connected and the unconnected path.
+ */
+export function recordOtherRemoteRefusal(
+  activityLog: ServerLogSink,
+  correlationId: string | undefined,
+): void {
+  recordPinStop({ activityLog, correlationId }, "other-remote");
+}
+
+/** What Keiko did to the merge or rebase a pull's join left half done. */
+export type PullUndone = "merge-aborted" | "rebase-aborted" | "abort-not-proven";
+
+/** Records that Keiko aborted the merge or rebase its own join left in progress, and how it ended. */
+export function recordPullUndone(
+  scope: Pick<SyncDestinationPinScope, "activityLog" | "correlationId">,
+  undone: PullUndone,
+): void {
+  recordPinStop(scope, "join-undone", undefined, undone);
 }
 
 const NOT_STARTED: GitProcessResult = {
@@ -607,6 +647,8 @@ async function joinFetched(
     recordPinStop(scope, "ignored-file-overwrite");
   // The read of the ignored files was not whole, so Git did not run: not a refusal by Git.
   if (ignoredFileCheckUnavailable(joined)) recordPinStop(scope, "ignored-file-check-unavailable");
+  // HEAD left the reviewed branch after the fetch: nothing was joined, and the card is stale.
+  if (headChangedBeforeJoin(joined)) recordPinStop(scope, "destination-changed");
   return joined;
 }
 

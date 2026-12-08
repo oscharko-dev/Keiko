@@ -806,6 +806,8 @@ describe("check list size and commit statuses", () => {
     expect(summary).not.toHaveProperty("checkCount");
     expect(String(summary?.text)).toMatch(/commit statuses could not be read/iu);
     expect(String(summary?.text)).toMatch(/job steps could not be read/iu);
+    // The card shows these closed flags in the person's language, never the model's note.
+    expect(summary?.gaps).toEqual(["status", "job-detail"]);
   });
 
   it("refuses the read when a status description spells the connection credential", async () => {
@@ -1462,5 +1464,32 @@ describe("a page above the transport cap", () => {
     if ("reason" in result) throw new Error(result.reason);
     expect(result.checkCountKnown).toBe(false);
     expect(result.context.completeness.complete).toBe(false);
+  });
+});
+
+describe("a job log's excerpt window", () => {
+  // #4659 review: the projection ran over the whole tail, so one secret-named block scalar far
+  // above the window made the redactor mask everything after it, the error mark included.
+  it("keeps the error mark when a block scalar far above the window is redacted", async () => {
+    const secret = ["early", "block", "value"].join("-");
+    const log = [
+      "config:",
+      "  token: |-",
+      `    ${secret}`,
+      ...Array.from({ length: 300 }, (_, index) => `output ${String(index)}`),
+      "> vitest run",
+      "AssertionError: expected 2 to be 3",
+      "##[error]Process completed with exit code 1.",
+    ]
+      .map((line) => `2026-12-08T10:00:00.0000000Z ${line}`)
+      .join("\n");
+    const { read } = reader({ ...BASE_ROUTES, "/logs": ok(log) });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const text = result.context.entries.at(-1)?.text ?? "";
+    expect(text.split("\n")).toHaveLength(40);
+    expect(text).toContain("AssertionError: expected 2 to be 3");
+    expect(text).toMatch(/\n##\[error\]Process completed with exit code 1\.$/u);
+    expect(text).not.toContain(secret);
   });
 });

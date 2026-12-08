@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -474,6 +474,9 @@ export function AddRepositoryDialog({
   const [destinationFollowsUrl, setDestinationFollowsUrl] = useState(true);
   const [busy, setBusy] = useState(false);
   const { addedNotice, doneButtonRef, settleAdded, leave } = useAddedNotice(onAdded, onClose);
+  // The notice mounts already filled, which a live region may not announce; focus lands on Done,
+  // which therefore names the notice as its description.
+  const noticeId = useId();
   const [error, setError] = useState<string | null>(() =>
     initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
   );
@@ -683,11 +686,17 @@ export function AddRepositoryDialog({
 
           {addedNotice && (
             <>
-              <output style={{ ...SUBTLE_TEXT_STYLE, display: "block" }}>
+              <output id={noticeId} style={{ ...SUBTLE_TEXT_STYLE, display: "block" }}>
                 {t("gitClientWindow.addRepository.notice.filtersSkipped")}
               </output>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button type="button" ref={doneButtonRef} style={PRIMARY_BTN} onClick={leave}>
+                <button
+                  type="button"
+                  ref={doneButtonRef}
+                  aria-describedby={noticeId}
+                  style={PRIMARY_BTN}
+                  onClick={leave}
+                >
                   {t("gitClientWindow.addRepository.done")}
                 </button>
               </div>

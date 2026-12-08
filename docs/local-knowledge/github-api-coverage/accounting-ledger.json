@@ -4,12 +4,12 @@
   "rulesSha256": "453e185698c9d1993306abab79be98ec5c54a0e073da2c970bf527cf40462239",
   "grades": ["executable", "deferred", "unavailable", "not-planned"],
   "counts": {
-    "api.github.com": { "executable": 52, "deferred": 927, "unavailable": 440, "not-planned": 290 },
-    "ghec": { "executable": 52, "deferred": 1037, "unavailable": 143, "not-planned": 477 },
-    "ghes-3.20": { "executable": 52, "deferred": 588, "unavailable": 647, "not-planned": 422 },
-    "ghes-3.21": { "executable": 52, "deferred": 593, "unavailable": 638, "not-planned": 426 },
-    "ghes-3.22": { "executable": 52, "deferred": 593, "unavailable": 634, "not-planned": 430 },
-    "ghes-3.23": { "executable": 52, "deferred": 607, "unavailable": 604, "not-planned": 446 }
+    "api.github.com": { "executable": 53, "deferred": 926, "unavailable": 440, "not-planned": 290 },
+    "ghec": { "executable": 53, "deferred": 1036, "unavailable": 143, "not-planned": 477 },
+    "ghes-3.20": { "executable": 53, "deferred": 587, "unavailable": 647, "not-planned": 422 },
+    "ghes-3.21": { "executable": 53, "deferred": 592, "unavailable": 638, "not-planned": 426 },
+    "ghes-3.22": { "executable": 53, "deferred": 592, "unavailable": 634, "not-planned": 430 },
+    "ghes-3.23": { "executable": 53, "deferred": 606, "unavailable": 604, "not-planned": 446 }
   },
   "reasons": {
     "absent-from-description": "The deployment's official description does not contain this operation.",
@@ -92,6 +92,7 @@
     "keiko:github.releases": "Registered Keiko operation github.releases.",
     "keiko:github.repositories": "Registered Keiko operation github.repositories.",
     "keiko:github.rerun-failed-jobs": "Registered Keiko operation github.rerun-failed-jobs.",
+    "keiko:github.review-audit": "Registered Keiko operation github.review-audit.",
     "keiko:github.review-comments": "Registered Keiko operation github.review-comments.",
     "keiko:github.review-queue+github.search-issues+github.search-pulls": "Registered Keiko operation github.review-queue, github.search-issues, github.search-pulls.",
     "keiko:github.search-code": "Registered Keiko operation github.search-code.",
@@ -7414,12 +7415,12 @@
       "ghes-3.23": "deferred|family:issues"
     },
     "GET /repos/{owner}/{repo}/issues/{issue_number}/events": {
-      "api.github.com": "deferred|family:issues",
-      "ghec": "deferred|family:issues",
-      "ghes-3.20": "deferred|family:issues",
-      "ghes-3.21": "deferred|family:issues",
-      "ghes-3.22": "deferred|family:issues",
-      "ghes-3.23": "deferred|family:issues"
+      "api.github.com": "executable|keiko:github.review-audit",
+      "ghec": "executable|keiko:github.review-audit",
+      "ghes-3.20": "executable|keiko:github.review-audit",
+      "ghes-3.21": "executable|keiko:github.review-audit",
+      "ghes-3.22": "executable|keiko:github.review-audit",
+      "ghes-3.23": "executable|keiko:github.review-audit"
     },
     "GET /repos/{owner}/{repo}/issues/{issue_number}/issue-field-values": {
       "api.github.com": "deferred|family:issues",

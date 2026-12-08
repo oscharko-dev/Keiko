@@ -217,10 +217,11 @@ function lastDecisive(
  * How a merged pull request stood when it was merged. A reviewer's latest approval counts only
  * when it was written on the merged commit; their latest request for changes blocks wherever it
  * was written, because on GitHub it stands until the reviewer decides again or it is dismissed. A
- * dismissal clears it and a comment changes nothing. Reviews submitted after the merge did not
- * stand when the code was merged. A pull request whose reviews were not all read, or whose merged
- * commit, merge time, a reviewer or a relevant review's time is unknown, is unverified, never
- * guessed.
+ * dismissal at or before the merge clears it; one after the merge does not (the review stood, in
+ * the state the dismissal events name). A comment changes nothing. Reviews submitted after the
+ * merge did not stand when the code was merged. A pull request whose reviews were not all read, or
+ * whose merged commit, merge time, a reviewer, a relevant review's time or the dismissal time of a
+ * review that decides is unknown, is unverified, never guessed.
  *
  * Only owners, members and collaborators decide. GitHub shows that relationship
  * (`author_association`) only as far as the reading account may see it, so a member whose
@@ -239,11 +240,66 @@ export function mergedDecision(
   if (placed.some((review) => unplaceable(review) && matters(review, placed, head)))
     return "unverified";
   const standingAtMerge = placed.filter(({ submittedAt }) => (submittedAt ?? 0) <= mergedAt);
+  const resolved = resolveDismissals(pull, standingAtMerge, mergedAt);
+  return resolved === undefined ? "unverified" : standingVerdict(resolved, head);
+}
+
+/**
+ * The reviews as they stood at the merge. GitHub rewrites a dismissed review to DISMISSED in place
+ * (its submission time stays), so the row alone cannot say whether the dismissal came before or
+ * after the merge. The issue events carry it: a dismissal at or before the merge clears the review,
+ * a later one leaves the review standing in the state it had. A dismissed review that is a
+ * reviewer's latest decision and whose dismissal is not known makes the verdict unknown.
+ */
+function resolveDismissals(
+  pull: GitHubAuditPull,
+  standing: readonly GitHubAuditReview[],
+  mergedAt: number,
+): readonly GitHubAuditReview[] | undefined {
+  const rows: GitHubAuditReview[] = [];
+  for (const review of standing) {
+    if (!isLastDismissal(review, standing)) {
+      rows.push(review);
+      continue;
+    }
+    const dismissal =
+      pull.dismissalsUnavailable === true ? undefined : pull.dismissals?.get(review.id);
+    if (dismissal === undefined) return undefined;
+    rows.push(
+      dismissal.dismissedAt <= mergedAt ? review : { ...review, state: dismissal.originalState },
+    );
+  }
+  return rows;
+}
+
+/** Whether the merge decision needs the dismissal time of one of the pull request's reviews. */
+export function needsDismissals(pull: GitHubAuditPull, mergedAt: number): boolean {
+  const standing = pull.reviews.filter(
+    ({ state, submittedAt }) => state !== "PENDING" && (submittedAt ?? 0) <= mergedAt,
+  );
+  return standing.some((review) => isLastDismissal(review, standing));
+}
+
+function standingVerdict(
+  standing: readonly GitHubAuditReview[],
+  head: string,
+): GitHubAuditDecision {
   const byWriters = decisionOf(
-    standingAtMerge.filter(({ writer }) => writer === true),
+    standing.filter(({ writer }) => writer === true),
     head,
   );
-  return decisionOf(standingAtMerge, head) === byWriters ? byWriters : "unverified";
+  return decisionOf(standing, head) === byWriters ? byWriters : "unverified";
+}
+
+function isLastDismissal(
+  review: GitHubAuditReview,
+  reviews: readonly GitHubAuditReview[],
+): boolean {
+  return (
+    review.state === "DISMISSED" &&
+    review.login !== undefined &&
+    lastDecisive(reviews, review.login) === review
+  );
 }
 
 /**

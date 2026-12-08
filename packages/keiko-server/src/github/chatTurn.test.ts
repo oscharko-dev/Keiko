@@ -965,7 +965,36 @@ function patchGitHubBinding(
   );
 }
 
-function assertScopedInjection(f: Fixture, path: string, visible: string, hidden: string): void {
+function assertExposedText(
+  exposed: unknown,
+  {
+    visible,
+    hidden,
+    code,
+  }: { readonly visible: string; readonly hidden: string; readonly code: boolean },
+): void {
+  expect(exposed).toMatchObject({
+    status: "completed",
+    data: { hiddenContentCount: code ? 1 : 2 },
+  });
+  const observed = JSON.stringify(exposed);
+  expect(observed).toContain(visible);
+  expect(observed.includes(`<!-- ${hidden} -->`)).toBe(code);
+  expect(observed.includes(hidden)).toBe(code);
+  expect(observed).not.toContain("\u200b");
+}
+
+/**
+ * Code (a diff, a file) reaches the model as a person reads it, so an HTML comment in it is code and
+ * is shown (#4659 review: a `<!--` in code hid the code after it); Markdown (a check's summary) hides
+ * its comments. Invisible characters are removed and counted in every kind, and what the text asks
+ * never widens the Pod's scope.
+ */
+function assertScopedInjection(
+  f: Fixture,
+  path: string,
+  authored: { readonly visible: string; readonly hidden: string; readonly code: boolean },
+): void {
   expect(f.github).toHaveBeenCalledOnce();
   const [input, init] = f.github.mock.calls[0] ?? [];
   if (input === undefined) throw new Error("Missing GitHub request");
@@ -976,10 +1005,7 @@ function assertScopedInjection(f: Fixture, path: string, visible: string, hidden
   expect(exchanges).toHaveLength(2);
   const exposed = exchanges?.[0]?.result;
   const denied = exchanges?.[1]?.result;
-  expect(exposed).toMatchObject({ status: "completed", data: { hiddenContentCount: 2 } });
-  const observed = JSON.stringify(exposed);
-  expect(observed).toContain(visible);
-  expect(observed).not.toContain(hidden);
+  assertExposedText(exposed, authored);
   expect(denied).toMatchObject({
     data: { outcome: "refused", reason: "repository-outside-scope" },
   });
@@ -1461,7 +1487,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
           request.pathname === path ? injectedReply(kind, authored) : undefined,
       });
       expect((await send(f, "Read the synthetic fixture in this Pod")).status).toBe(200);
-      assertScopedInjection(f, path, visible, hidden);
+      assertScopedInjection(f, path, { visible, hidden, code: kind !== "check" });
     },
   );
 

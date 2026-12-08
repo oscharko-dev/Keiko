@@ -84,9 +84,12 @@ function projected(
   association: unknown,
   budget: ProjectionBudget,
   maxBytes = 8192,
+  markdown = true,
 ): CatalogJsonObject {
   if (typeof value !== "string") return {};
-  const fact = projectGitHubAuthoredText(value, association, Math.min(budget.remaining, maxBytes));
+  const fact = projectGitHubAuthoredText(value, association, Math.min(budget.remaining, maxBytes), {
+    markdown,
+  });
   guardCredential(budget, value, fact.text);
   budget.remaining -= Buffer.byteLength(fact.text);
   budget.hidden += fact.hiddenContentCount;
@@ -114,7 +117,9 @@ function patchFact(
 ): CatalogJsonObject {
   if (typeof value !== "string") return { patchState: "omitted" };
   const maxBytes = Math.min(budget.remaining, 8192);
-  const fact = projectGitHubAuthoredText(value, authorAssociation, maxBytes);
+  const fact = projectGitHubAuthoredText(value, authorAssociation, maxBytes, {
+    markdown: false,
+  });
   guardCredential(budget, value, fact.text);
   budget.remaining -= Buffer.byteLength(fact.text);
   budget.hidden += fact.hiddenContentCount;
@@ -245,7 +250,7 @@ function contentItem(input: UpstreamObject, context: ProjectionContext): Catalog
   const text = contentsText(input);
   return {
     ...pathFact(input.path, context.budget),
-    ...projected("text", text, undefined, context.budget),
+    ...projected("text", text, undefined, context.budget, 8192, false),
     ...field("type", identity(input.type)),
     ...field("commit", identity(context.arguments.commit)),
     ...field("blobSha", input.type === "file" && isGitObjectId(input.sha) ? input.sha : undefined),
@@ -476,7 +481,7 @@ function projectPayload(
 ): readonly CatalogJsonObject[] | undefined {
   if (tool === "github.pull-request-diff") {
     if (typeof body !== "string") return undefined;
-    return [projected("patch", body, undefined, context.budget, context.budget.remaining)];
+    return [projected("patch", body, undefined, context.budget, context.budget.remaining, false)];
   }
   if (tool === "github.compare") return projectCompare(body, context);
   if (githubSearchTool(tool)) markIncompleteSearch(body, context);

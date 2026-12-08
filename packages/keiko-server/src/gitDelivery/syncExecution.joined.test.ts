@@ -11,7 +11,9 @@ import {
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
 import { openNativeWriteGateEntries } from "../coding-runtime/nativeWriteGate.js";
+import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { runSyncExecute } from "./syncExecution.js";
+import { JOIN_TIMEOUT_MS } from "./syncIntegration.js";
 import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
 // A merge or rebase pull that moved the branch is reported as it ended, never as a failure its
@@ -66,6 +68,7 @@ function repositories(): Repositories {
 function pin(
   f: Repositories,
   pullStrategy: "merge" | "rebase",
+  onChanged: () => void = () => undefined,
 ): Parameters<typeof runSyncExecute>[3] {
   return {
     destinationPin: {
@@ -73,7 +76,7 @@ function pin(
       url: f.remote,
       upstream: { name: "origin/main", ref: "refs/heads/main" },
       pullStrategy,
-      onChanged: () => undefined,
+      onChanged,
     },
   };
 }
@@ -184,6 +187,101 @@ describe("the undo of a stopped pull", () => {
   });
 });
 
+// What a conflicted pull's undo runs with and records (#4659 review).
+describe("the undo of a pull's conflicted join", () => {
+  function conflicted(): Repositories {
+    const f = repositories();
+    write(f.incoming, "conflict.txt", "theirs\n");
+    git(f.incoming, "add", "--all");
+    git(f.incoming, "commit", "--quiet", "-m", "Incoming");
+    git(f.incoming, "push", "--quiet", "origin", "main");
+    write(f.root, "conflict.txt", "ours\n");
+    git(f.root, "add", "--all");
+    git(f.root, "commit", "--quiet", "-m", "Local");
+    return f;
+  }
+
+  function routing(seen: { command: string; timeoutMs: number }[]): GitProcessRunner {
+    return (args, options) => {
+      const command = gitSubcommand(args) ?? "";
+      if (args.includes("--abort")) seen.push({ command, timeoutMs: options.timeoutMs });
+      if (["merge", "rebase", "diff", "ls-files", "update-ref"].includes(command))
+        return gitWorktreeWriteRunner(args, options);
+      return ["fetch", "ls-remote"].includes(command)
+        ? defaultGitNetworkProcessRunner(args, options)
+        : defaultGitProcessRunner(args, options);
+    };
+  }
+
+  it.each(["merge", "rebase"] as const)(
+    "gives the %s abort the join's own time, not the sync bound, and records that it was undone",
+    async (strategy) => {
+      const f = conflicted();
+      const seen: { command: string; timeoutMs: number }[] = [];
+      const activity = captureActivityLog();
+      const result = await runSyncExecute("pull", f.root, undefined, {
+        ...pin(f, strategy),
+        runner: routing(seen),
+        timeoutMs: 3_000,
+        activityLog: activity.sink,
+        correlationId: "synthetic-undo-pull",
+      });
+      expect(result.conflict).toMatchObject({ restored: true, files: ["conflict.txt"] });
+      expect(seen.map(({ command }) => command)).toEqual([strategy]);
+      expect(seen[0]?.timeoutMs).toBeGreaterThanOrEqual(JOIN_TIMEOUT_MS);
+      const undone = activity.events.find(
+        (event) => event.op === "git.sync.destination-pin.stopped",
+      );
+      expect(undone).toMatchObject({
+        correlationId: "synthetic-undo-pull",
+        errorKind: "conflict",
+        extra: { stage: "join-undone", undone: `${strategy}-aborted` },
+      });
+    },
+  );
+});
+
+// A branch switched while the fetch runs is not the branch the card reviewed (#4659 review).
+describe("a pull whose branch is switched while the fetch runs", () => {
+  it.each(["merge", "rebase"] as const)(
+    "joins nothing into the other branch and stops as changed since the review (%s)",
+    async (strategy) => {
+      const f = repositories();
+      write(f.incoming, "incoming.txt", "incoming\n");
+      git(f.incoming, "add", "--all");
+      git(f.incoming, "commit", "--quiet", "-m", "Incoming");
+      git(f.incoming, "push", "--quiet", "origin", "main");
+      write(f.root, "local.txt", "local\n");
+      git(f.root, "add", "--all");
+      git(f.root, "commit", "--quiet", "-m", "Local");
+      git(f.root, "branch", "release");
+      const mainBefore = git(f.root, "rev-parse", "main");
+      const releaseBefore = git(f.root, "rev-parse", "release");
+      const runner: GitProcessRunner = async (args, options) => {
+        const command = gitSubcommand(args) ?? "";
+        if (["merge", "rebase", "diff", "ls-files", "update-ref"].includes(command))
+          return gitWorktreeWriteRunner(args, options);
+        if (!["fetch", "ls-remote"].includes(command))
+          return defaultGitProcessRunner(args, options);
+        const fetched = await defaultGitNetworkProcessRunner(args, options);
+        if (command === "fetch") git(f.root, "switch", "--quiet", "release");
+        return fetched;
+      };
+      let changed = 0;
+      const result = await runSyncExecute("pull", f.root, undefined, {
+        ...pin(f, strategy, () => {
+          changed += 1;
+        }),
+        runner,
+      });
+      expect(changed).toBe(1);
+      expect(result.outcome).not.toBe("succeeded");
+      expect(git(f.root, "rev-parse", "main")).toBe(mainBefore);
+      expect(git(f.root, "rev-parse", "release")).toBe(releaseBefore);
+    },
+  );
+});
+
 describe("a pull no card reviewed", () => {
   it("is a success when the diffstat of a fast-forward would fill the output cap", async () => {
     const f = repositories();
@@ -221,10 +319,22 @@ describe("a pull no card reviewed", () => {
     git(dirname(f.root), "clone", "--quiet", "--bare", f.remote, other);
     git(f.root, "remote", "add", "other", other);
     const before = git(f.root, "rev-parse", "HEAD");
-    const result = await runSyncExecute("pull", f.root, "other", {});
+    const log = captureActivityLog();
+    const result = await runSyncExecute("pull", f.root, "other", {
+      activityLog: log.sink,
+      correlationId: "unreviewed-other-remote",
+    });
     expect(result.outcome).not.toBe("up-to-date");
     expect(result.outcome).not.toBe("succeeded");
     expect(git(f.root, "rev-parse", "HEAD")).toBe(before);
     expect(git(f.root, "for-each-ref", "refs/remotes/other")).toBe("");
+    // The refusal is said on the sync's own log line, under the sync's correlation.
+    const stopped = log.withOp("git.sync.destination-pin.stopped");
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]).toMatchObject({
+      correlationId: "unreviewed-other-remote",
+      errorKind: "invalid-request",
+      extra: { stage: "other-remote" },
+    });
   });
 });

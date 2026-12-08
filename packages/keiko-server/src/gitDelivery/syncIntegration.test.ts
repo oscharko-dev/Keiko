@@ -26,6 +26,7 @@ import {
   scalingRatio,
 } from "../../../../tests/support/property-testing.js";
 import {
+  headChangedBeforeJoin,
   ignoredFileCheckUnavailable,
   ignoredFileWouldBeWritten,
   integrateTracking,
@@ -506,6 +507,144 @@ describe("a join Git refuses to start because the person began one first", () =>
       expect(existsSync(join(f.root, ".git", state))).toBe(true);
     },
   );
+});
+
+// The join's own flags and bounds: no output a person's configuration can inflate, no stash a
+// person's configuration can reapply over conflict markers, no path listing capped below real work.
+describe("a join under the person's own Git configuration", () => {
+  it("passes a rebase through with rebase.stat on and more incoming files than the output holds", async () => {
+    const f = fixture();
+    for (let at = 0; at < 6; at += 1) {
+      for (let file = 0; file < 400; file += 1)
+        write(
+          f.incoming,
+          `incoming/directory-${String(at)}/file-number-${String(file)}.txt`,
+          "x\n",
+        );
+    }
+    git(f.incoming, "add", "--all");
+    git(f.incoming, "commit", "--quiet", "-m", "Many incoming files");
+    publish(f.incoming);
+    commit(f.root, "local.txt", "local\n", "Local");
+    git(f.root, "config", "rebase.stat", "true");
+    git(f.root, "fetch", "--quiet", "origin");
+    // An output cap far below the diffstat of 2,400 incoming files: only `--no-stat` stays within it.
+    const result = await integrateTracking(
+      gitWorktreeWriteRunner,
+      "rebase",
+      "refs/remotes/origin/main",
+      { ...options(f.root), maxBytes: 16_384 },
+      { read: defaultGitProcessRunner },
+    );
+    expect(result.truncated).toBe(false);
+    expect(result.exitCode).toBe(0);
+    expect(git(f.root, "log", "--format=%s", "-2").split("\n")).toEqual([
+      "Local",
+      "Many incoming files",
+    ]);
+  });
+
+  it("does not report a merge over conflict markers when merge.autostash is on", async () => {
+    const f = fixture({ "shared.txt": "base\n" });
+    commit(f.incoming, "shared.txt", "theirs\n", "Theirs");
+    publish(f.incoming);
+    commit(f.root, "other.txt", "local\n", "Local");
+    write(f.root, "shared.txt", "the person's edit\n");
+    git(f.root, "config", "merge.autostash", "true");
+    const result = await integrate(f.root, "merge");
+    expect(result.exitCode).not.toBe(0);
+    expect(readFileSync(join(f.root, "shared.txt"), "utf8")).toBe("the person's edit\n");
+    expect(git(f.root, "stash", "list")).toBe("");
+  });
+
+  it.each(["merge", "rebase"] as const)(
+    "joins a %s beside tens of thousands of ignored build products",
+    async (integration) => {
+      const f = fixture({ ".gitignore": "*.o\n", "src/main.c": "int main(void);\n" });
+      commit(f.incoming, "src/incoming.c", "int incoming(void);\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      for (let at = 0; at < 30_000; at += 1)
+        write(f.root, `src/compiled-object-file-with-a-long-name-${String(at)}.o`, "");
+      const result = await integrate(f.root, integration);
+      expect(result.stderr).not.toContain("ignored file");
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(join(f.root, "src", "incoming.c"))).toBe(true);
+    },
+    120_000,
+  );
+});
+
+describe("a join after HEAD left the branch the pull was reviewed for", () => {
+  it.each(["merge", "rebase"] as const)("runs no %s and tells the witness", async (integration) => {
+    const f = fixture();
+    commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+    publish(f.incoming);
+    commit(f.root, "local.txt", "local\n", "Local");
+    git(f.root, "branch", "release");
+    git(f.root, "fetch", "--quiet", "origin");
+    git(f.root, "switch", "--quiet", "release");
+    const before = git(f.root, "rev-parse", "release");
+    let told = 0;
+    const witness = createPullJoinWitness({
+      reviewedBranch: "main",
+      onHeadChanged: () => {
+        told += 1;
+      },
+    });
+    const result = await integrateTracking(
+      gitWorktreeWriteRunner,
+      integration,
+      "refs/remotes/origin/main",
+      options(f.root),
+      { read: defaultGitProcessRunner, witness },
+    );
+    expect(headChangedBeforeJoin(result)).toBe(true);
+    expect(told).toBe(1);
+    expect(witness.started()).toBe(false);
+    expect(git(f.root, "rev-parse", "release")).toBe(before);
+  });
+
+  it("joins as before while HEAD is still the reviewed branch", async () => {
+    const f = fixture();
+    commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+    publish(f.incoming);
+    commit(f.root, "local.txt", "local\n", "Local");
+    git(f.root, "fetch", "--quiet", "origin");
+    const result = await integrateTracking(
+      gitWorktreeWriteRunner,
+      "rebase",
+      "refs/remotes/origin/main",
+      options(f.root),
+      { read: defaultGitProcessRunner, witness: createPullJoinWitness({ reviewedBranch: "main" }) },
+    );
+    expect(result.exitCode).toBe(0);
+  });
+});
+
+describe("what cancels a join", () => {
+  it("is the person's own cancel, not the transport deadline merged into the abort signal", async () => {
+    const f = fixture();
+    commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+    publish(f.incoming);
+    git(f.root, "fetch", "--quiet", "origin");
+    const deadline = AbortSignal.abort();
+    const seen: (AbortSignal | undefined)[] = [];
+    const recording: GitProcessRunner = (args, runOptions) => {
+      if (args.includes("merge")) seen.push(runOptions.abortSignal);
+      return gitWorktreeWriteRunner(args, runOptions);
+    };
+    const joinable = { ...options(f.root), abortSignal: deadline, joinAbortSignal: undefined };
+    const result = await integrateTracking(
+      recording,
+      "fast-forward",
+      "refs/remotes/origin/main",
+      joinable,
+      { read: defaultGitProcessRunner },
+    );
+    expect(seen).toEqual([undefined]);
+    expect(result.exitCode).toBe(0);
+  });
 });
 
 // A hook the incoming commits bring along (a tracked hooks directory the repository points to) never

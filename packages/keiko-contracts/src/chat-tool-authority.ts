@@ -866,6 +866,19 @@ function isPushDestination(value: unknown): boolean {
   );
 }
 
+/**
+ * The remote-tracking branch a pull card shows, as the repository names it (`origin/feature/prüfung`):
+ * bounded display text without hidden characters, never an option or a full ref.
+ */
+function isUpstreamDisplayName(value: unknown): boolean {
+  return (
+    isPushDestination(value) &&
+    typeof value === "string" &&
+    !value.startsWith("-") &&
+    !value.startsWith("refs/")
+  );
+}
+
 function isPreviewCommitMessage(value: unknown): boolean {
   return (
     typeof value === "string" &&
@@ -880,7 +893,7 @@ const GIT_WRITE_PREVIEW_DETAIL_CHECKS: Readonly<
 > = {
   branch: isChatGitBranchName,
   remote: isChatGitRemoteName,
-  upstream: isChatGitStartPoint,
+  upstream: isUpstreamDisplayName,
   destination: isPushDestination,
   revision: (value) => typeof value === "string" && /^[a-f0-9]{40,64}$/u.test(value),
   startPoint: isChatGitStartPoint,
@@ -914,9 +927,20 @@ function isGitWriteApprovalPreview(value: unknown): value is ChatGitWriteApprova
     isGitWritePreviewPaths(operation, value.paths, value.pathCount) &&
     (operation !== "git.commit" || isCommitPreviewChanges(value)) &&
     GIT_WRITE_PREVIEW_DETAIL_KEYS[operation].every(
-      (key) => !Object.hasOwn(value, key) || GIT_WRITE_PREVIEW_DETAIL_CHECKS[key](value[key]),
+      (key) => !Object.hasOwn(value, key) || previewDetailCheck(operation, key)(value[key]),
     )
   );
+}
+
+// A pull names the branch the checkout is on as the repository states it, so its card shows that
+// name as display text (`feature/prüfung`); every other operation shows a ref the model typed.
+function previewDetailCheck(
+  operation: ChatGitWriteOperation,
+  key: GitWritePreviewDetailKey,
+): (value: unknown) => boolean {
+  return operation === "git.pull" && key === "branch"
+    ? isPushDestination
+    : GIT_WRITE_PREVIEW_DETAIL_CHECKS[key];
 }
 
 /** A GitHub review or everyday write approval carries exactly one matching preview. */

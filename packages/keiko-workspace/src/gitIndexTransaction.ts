@@ -24,7 +24,7 @@ import {
   type WorkspaceFileReader,
   type WorkspaceFs,
 } from "./fs.js";
-import { resolveGitdir } from "./gitHistory.js";
+import { resolveGitdir, resolveGitStateDirectory } from "./gitHistory.js";
 import { assertContainedRealPath, resolveExistingAllowedWorkspaceRealRoot } from "./realpath.js";
 import { isDenied } from "./ignore.js";
 import { resolveWithinWorkspace } from "./paths.js";
@@ -440,14 +440,29 @@ const SEQUENCER_HEAD_FILES = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] a
  * head files exists in its own gitdir. Any entry counts, whatever it holds, and a gitdir or entry
  * that cannot be examined throws, so an unreadable state is never reported as "none".
  */
-export async function gitSequencerOperationInProgress(
+export function gitSequencerOperationInProgress(
   workspaceRoot: string,
   fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<boolean> {
+  return new Promise((settle) => {
+    settle(
+      readGitState(fs, workspaceRoot, (base) =>
+        SEQUENCER_HEAD_FILES.some((name) => entryPresent(fs, join(base, name))),
+      ),
+    );
+  });
+}
+
+/**
+ * Reads this worktree's own gitdir synchronously. Any gitdir or entry that cannot be examined
+ * throws `GIT_SEQUENCER_STATE_UNAVAILABLE` with its cause, so the promises built on it reject
+ * instead of answering "none".
+ */
+function readGitState<T>(fs: WorkspaceFs, workspaceRoot: string, read: (base: string) => T): T {
   try {
-    const base = await resolveGitdir(fs, workspaceRoot);
+    const base = resolveGitStateDirectory(fs, workspaceRoot);
     if (base === undefined) throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE);
-    return SEQUENCER_HEAD_FILES.some((name) => entryPresent(fs, join(base.path, name)));
+    return read(base.path);
   } catch (error) {
     throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE, { cause: error });
   }
@@ -473,17 +488,19 @@ const OPERATION_MARKERS: readonly (readonly [GitOperationInProgressKind, string]
  * a merge, rebase, cherry-pick or revert, or undefined when none is. A gitdir or entry that cannot
  * be examined throws, so an unreadable state is never reported as "none".
  */
-export async function gitOperationInProgressKind(
+export function gitOperationInProgressKind(
   workspaceRoot: string,
   fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<GitOperationInProgressKind | undefined> {
-  try {
-    const base = await resolveGitdir(fs, workspaceRoot);
-    if (base === undefined) throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE);
-    return OPERATION_MARKERS.find(([, name]) => entryPresent(fs, join(base.path, name)))?.[0];
-  } catch (error) {
-    throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE, { cause: error });
-  }
+  return new Promise((settle) => {
+    settle(
+      readGitState(
+        fs,
+        workspaceRoot,
+        (base) => OPERATION_MARKERS.find(([, name]) => entryPresent(fs, join(base, name)))?.[0],
+      ),
+    );
+  });
 }
 
 const COMMIT_MESSAGE_STATE_FILES = ["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG"] as const;

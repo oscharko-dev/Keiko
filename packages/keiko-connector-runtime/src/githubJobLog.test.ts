@@ -96,7 +96,8 @@ describe("a failed job's log through GitHub's one redirect (owner decision 2026-
     const sent = headersOf(storage);
     expect(sent.get("authorization")).toBeNull();
     expect(sent.get("x-github-api-version")).toBeNull();
-    expect([...sent.keys()]).toEqual(["accept"]);
+    expect([...sent.keys()].sort()).toEqual(["accept", "accept-encoding"]);
+    expect(sent.get("accept-encoding")).toBe("identity");
     const line = checkLog(write);
     expect(expectActivityLogProof("github.check-log.read.body-free", line)).toMatchObject({
       outcome: "read",
@@ -214,6 +215,47 @@ describe("a failed job's log through GitHub's one redirect (owner decision 2026-
     expect(
       expectActivityLogProof("github.check-log.read.body-free", checkLog(write)),
     ).toMatchObject({ outcome: "storage-refused" });
+  });
+
+  // #4659 review: every storage refusal recorded no status or errorKind, and a compressed answer
+  // was passed on as the log's text.
+  it.each([
+    [403, "permission-denied"],
+    [404, "unavailable"],
+    [503, "unavailable"],
+    [429, "rate-limited"],
+    [400, "read-failed"],
+  ])("records a storage refusal %i with its status and error kind", async (status, errorKind) => {
+    const { write, options } = wire(redirect(STORAGE), () => new Response("denied", { status }));
+    await requestGatewayGitHubRead(options, hosted(), LOG_ROUTE);
+    const [event] = checkLogEvents(write);
+    expect(event).toMatchObject({ errorKind, extra: { outcome: "storage-refused", status } });
+    expect(
+      expectActivityLogProof("github.check-log.read.body-free", checkLog(write)),
+    ).toMatchObject({ outcome: "storage-refused", status });
+  });
+
+  it("refuses a compressed answer instead of excerpting its bytes", async () => {
+    const { write, options } = wire(
+      redirect(STORAGE),
+      () => new Response("\u001f\u008b gzip bytes", { headers: { "content-encoding": "gzip" } }),
+    );
+    const result = await requestGatewayGitHubRead(options, hosted(), LOG_ROUTE);
+    expect(result).toMatchObject({ kind: "response", body: undefined, truncated: false });
+    expect(checkLogEvents(write)[0]).toMatchObject({
+      errorKind: "read-failed",
+      extra: { outcome: "encoding-refused" },
+    });
+  });
+
+  it("reads an answer that declares the identity encoding", async () => {
+    const { options } = wire(
+      redirect(STORAGE),
+      () => new Response("plain log\n", { headers: { "content-encoding": "identity" } }),
+    );
+    await expect(requestGatewayGitHubRead(options, hosted(), LOG_ROUTE)).resolves.toMatchObject({
+      body: "plain log\n",
+    });
   });
 
   it("stops reading a log past its bound and reports it too large", async () => {

@@ -537,8 +537,8 @@ async function afterTransfer(
       : transferred;
   }
   if (run.checkoutRunner === undefined) return null;
-  // An empty repository has no commit to check out; Git says so on stderr (LC_ALL=C).
-  if (result.stderr.includes("cloned an empty repository")) return null;
+  // An empty repository needs no special case here: the checkout runner answers an unborn HEAD as a
+  // finished checkout. Nothing is read from the transfer's stderr, which a remote can fill.
   // A transfer that left no repository is never checked out: the publication refuses the folder.
   if (!(await hasOwnGitDirectory(destinationPath))) return null;
   return await checkoutTransferred(destinationPath, run.checkoutRunner, run, reader);
@@ -577,7 +577,7 @@ async function checkoutTransferred(
     ...(reader === undefined ? {} : { onOutput: reader }),
     ...(run.signal === undefined ? {} : { abortSignal: run.signal }),
   });
-  const failed = classifyCloneOutcome(result);
+  const failed = classifyCheckoutOutcome(result);
   if (failed === null && (result.skippedFilterDrivers ?? 0) > 0) run.onFiltersSkipped?.();
   return failed;
 }
@@ -676,6 +676,27 @@ const CLONE_FAILURE: Readonly<Record<Exclude<GitRemoteFailureReason, "none">, Cl
     },
   };
 
+// A checkout runs locally, with no network: its output names repository files and filter programs,
+// so remote phrases (`publickey`, `denied`) in it say nothing about credentials. Only Keiko's own
+// stops are read from it; any other failure is a local checkout failure.
+const CHECKOUT_FAILED: CloneFailureShape = {
+  status: 409,
+  code: "GIT_CLONE_FAILED",
+  message:
+    "The repository was transferred, but Keiko could not check out its files into the folder. Check the free disk space and the file names in the repository, then try again.",
+};
+
+export function classifyCheckoutOutcome(result: GitProcessResult): RouteResult | null {
+  if (result.exitCode === 0 && !result.truncated) return null;
+  const reason = classifyGitRemoteFailure(result);
+  if (reason === "none") return null;
+  const failure =
+    reason === "cancelled" || reason === "timeout" || reason === "output-truncated"
+      ? CLONE_FAILURE[reason]
+      : CHECKOUT_FAILED;
+  return { status: failure.status, body: errorBody(failure.code, failure.message) };
+}
+
 /**
  * Pure projection from ONE bounded clone run to its HTTP outcome; `null` means the clone succeeded.
  * Exported so the mapping is testable without spawning git.
@@ -702,13 +723,15 @@ export function classifyCloneOutcome(
   return { status: failure.status, body: errorBody(failure.code, failure.message) };
 }
 
-// A GitHub host answered "no": the repository is private, or not reachable with the machine's own
-// Git sign-in, and Keiko uses the person's GitHub connection only for repositories of their Pods.
+// A GitHub host answered "no": the repository is private, or not reachable. Keiko never lends this
+// computer's own Git sign-in to GitHub (the helpers for GitHub hosts are cleared), and Pods are the one
+// place a GitHub connection is configured, so without a connection a private github.com repository
+// needs a GitHub Pod.
 const PRIVATE_NEEDS_POD: CloneFailureShape = {
   status: 409,
   code: "GIT_CLONE_PRIVATE_NEEDS_POD",
   message:
-    "The repository is private or not visible. Add it to a GitHub Pod in Knowledge Pods so Keiko can use your GitHub connection.",
+    "The repository is private or not visible. Keiko does not use this computer's Git sign-in for GitHub, so a private repository needs a GitHub Pod: connect GitHub and add the repository to a Pod in Knowledge Pods.",
 };
 
 // KEIKO-0341: map each typed body-validation error to its own distinguishable
@@ -861,7 +884,7 @@ const CONNECTION_UNAVAILABLE: CloneTransfer = {
     body: errorBody("GIT_CLONE_CONNECTION_UNAVAILABLE", CREDENTIAL_UNAVAILABLE_MESSAGE),
   },
   end: "connection-unavailable",
-  connected: true,
+  connected: false,
   filtersSkipped: false,
 };
 
@@ -876,6 +899,7 @@ async function runClone(
   request: CloneRequest,
   staging: string,
   effects: CloneEffects,
+  carried: { connected: boolean },
 ): Promise<CloneTransfer> {
   const correlationId = ctx.correlationId ?? randomUUID();
   const plan: CloneCredentialPlan = planCloneCredential(deps, request.repositoryUrl, {
@@ -900,6 +924,9 @@ async function runClone(
         }
       : { checkoutRunner: plan.checkoutRunner(observe) }),
   };
+  // The credential carries the transfer from the moment the connected runner is handed to Git, even
+  // when that run then throws.
+  carried.connected = plan.kind === "connection";
   const failed = await effects.cloneRunner(
     plan.kind === "connection" ? plan.repositoryUrl : request.repositoryUrl,
     staging,
@@ -909,7 +936,7 @@ async function runClone(
   return {
     failed,
     end: failed?.status === 499 ? "cancelled" : "failed",
-    connected: plan.kind === "connection",
+    connected: carried.connected,
     filtersSkipped,
   };
 }
@@ -1002,6 +1029,7 @@ async function transferClone(
   let created = false;
   let keep = false;
   let publishAttempts: number | undefined;
+  const carried = { connected: false };
   let transfer: CloneTransfer = {
     failed: null,
     end: "failed",
@@ -1015,7 +1043,7 @@ async function transferClone(
     created = true;
     transfer = await settledTransfer(
       staging,
-      await runClone(ctx, deps, request, staging, effects),
+      await runClone(ctx, deps, request, staging, effects, carried),
       effects.signal,
     );
     if (transfer.failed === null) {
@@ -1025,7 +1053,12 @@ async function transferClone(
       publishAttempts = published.attempts;
     }
   } catch (error) {
-    transfer = { ...transfer, failed: reportGitPhaseError(ctx, deps, error), end: "failed" };
+    transfer = {
+      ...transfer,
+      failed: reportGitPhaseError(ctx, deps, error),
+      end: "failed",
+      connected: carried.connected,
+    };
   }
   const removed =
     transfer.failed !== null && created && !keep && (await removeStaging(ctx, deps, staging));
@@ -1038,6 +1071,11 @@ function reportGitPhaseError(ctx: RouteContext, deps: UiHandlerDeps, error: unkn
   if (error instanceof UiStoreError) return reportCloneError(ctx, deps, error);
   return reportCloneFailedResult(ctx, deps, error);
 }
+
+const CLONE_CANCELLED: RouteResult = {
+  status: 499,
+  body: errorBody("GIT_CLONE_CANCELLED", "The clone was cancelled."),
+};
 
 const REGISTRATION_FAILED_MESSAGE =
   "The repository was cloned and kept in its folder, but Keiko could not add it. Open the folder with Open local repository.";
@@ -1109,6 +1147,13 @@ async function executeClone(
       record(phase.end, phase.failed.status, phase);
       return phase.failed;
     }
+    // A Cancel that arrived while the clone was being published still ends the add: nothing is
+    // registered for a person who has gone. The published folder is never deleted (it may hold what
+    // the person already uses), and the answer says the clone was cancelled.
+    if (effects.signal.aborted) {
+      record("cancelled", CLONE_CANCELLED.status, phase);
+      return CLONE_CANCELLED;
+    }
     try {
       const registered = await registerClone(ctx, deps, request, phase.filtersSkipped);
       record("cloned", registered.status, phase);
@@ -1166,18 +1211,14 @@ async function streamClone(
 }
 
 function cancelledBeforeClone(activityLog: ServerLogSink, correlationId: string): RouteResult {
-  const cancelled = {
-    status: 499,
-    body: errorBody("GIT_CLONE_CANCELLED", "The clone was cancelled."),
-  };
   recordCloneOutcome(activityLog, correlationId, {
     outcome: "cancelled",
-    status: cancelled.status,
+    status: CLONE_CANCELLED.status,
     removed: false,
     connected: false,
     filtersSkipped: false,
   });
-  return cancelled;
+  return CLONE_CANCELLED;
 }
 
 export function createCloneRepositoryHandler(

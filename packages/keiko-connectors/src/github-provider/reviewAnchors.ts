@@ -93,6 +93,36 @@ function checkPageAnchors(
   return undefined;
 }
 
+type PageOutcome = GitHubReviewSubmitFailure | "settled" | "cut";
+
+/** One scan of the files at one page size; a page the transport cut asks for a smaller size. */
+async function scanFiles(
+  read: GitHubReviewRead,
+  remaining: Set<GitHubReviewInlineComment>,
+  pull: GitHubReviewPull,
+  size: number,
+): Promise<PageOutcome> {
+  const watch = { cut: false };
+  const watching: GitHubReviewRead = async (request) => {
+    const response = await read(request);
+    if (response.kind === "response" && response.status === 200 && response.truncated === true)
+      watch.cut = true;
+    return response;
+  };
+  for await (const files of gitHubPublicationPages(
+    watching,
+    pull,
+    "github.pull-request-files",
+    size,
+  )) {
+    if ("reason" in files) return watch.cut ? "cut" : files.reason;
+    const failure = checkPageAnchors(files, remaining);
+    if (failure !== undefined) return failure;
+    if (remaining.size === 0) return "settled";
+  }
+  return "inline-anchor-invalid";
+}
+
 export async function validateGitHubReviewAnchors(
   read: GitHubReviewRead,
   comments: readonly GitHubReviewInlineComment[],
@@ -100,11 +130,12 @@ export async function validateGitHubReviewAnchors(
 ): Promise<GitHubReviewSubmitFailure | undefined> {
   if (comments.length === 0) return undefined;
   const remaining = new Set(comments);
-  for await (const files of gitHubPublicationPages(read, pull, "github.pull-request-files")) {
-    if ("reason" in files) return files.reason;
-    const failure = checkPageAnchors(files, remaining);
-    if (failure !== undefined) return failure;
-    if (remaining.size === 0) return undefined;
+  // Every page carries patches, so 100 files can pass the response cap: halve the page size down
+  // to one file. A smaller page moves the REST offset, so each size scans from page one.
+  for (let size = 100; size > 0; size = Math.floor(size / 2)) {
+    const outcome = await scanFiles(read, remaining, pull, size);
+    if (outcome === "settled") return undefined;
+    if (outcome !== "cut") return outcome;
   }
-  return "inline-anchor-invalid";
+  return "github-response-unavailable";
 }

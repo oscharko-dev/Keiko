@@ -130,6 +130,22 @@ export async function readGitHubThreadTarget(
   return "id" in thread ? thread.target : undefined;
 }
 
+/**
+ * The file, line and opening comment of a thread, or the closed reason GitHub could not show them:
+ * the read itself failed (a rate limit, an unreachable GitHub), the thread is not on this pull
+ * request, or GitHub described it without a target a person could recognise.
+ */
+export async function describeGitHubThread(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  number: number,
+  threadId: string,
+): Promise<GitHubThreadTarget | { readonly reason: GitHubReadRefusal }> {
+  const thread = await readScopedThread(read, repository, number, threadId);
+  if ("id" in thread) return thread.target ?? { reason: "github-response-unavailable" };
+  return { reason: thread.reason === "page-limit" ? "github-response-unavailable" : thread.reason };
+}
+
 /** Never dereference a caller-provided node ID. Locate it under the selected immutable repository. */
 export async function readScopedThread(
   read: GitHubReviewRead,

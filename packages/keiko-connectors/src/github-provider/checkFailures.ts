@@ -407,26 +407,55 @@ async function annotationPages(
   return annotationPages(session, run, page + 1, limit);
 }
 
+const KEY_LINE = /^\s*(?:-\s+)?[^\s:#][^:]*:(?:\s*[|>][+-]?\d?)?\s*$/u;
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/**
+ * The lines above a window that can own its first line: the chain of less indented `key:` or
+ * `key: |` lines up to the top level. Nothing else above the window may decide what it holds.
+ */
+function owningKeys(lines: readonly string[], start: number): readonly string[] {
+  const first = lines.slice(start).find((line) => line.trim() !== "");
+  if (first === undefined) return [];
+  let indent = indentOf(first);
+  const chain: string[] = [];
+  for (let index = start - 1; index >= 0 && indent > 0; index -= 1) {
+    const line = lines[index] ?? "";
+    if (line.trim() === "" || indentOf(line) >= indent) continue;
+    if (!KEY_LINE.test(line)) break;
+    chain.unshift(line);
+    indent = indentOf(line);
+  }
+  return chain;
+}
+
 /**
  * The end of a failed job's log that explains it: the last lines up to GitHub's last `##[error]`
  * mark, or the log's last lines when it has none. Line times are dropped; the text stays untrusted.
- * `project` sees the whole log before it is cut: a key above the window (`password: |`) still
- * makes the value inside the window a secret.
+ * `project` sees the window and the keys that own its first line (a key above the window,
+ * `password: |`, still makes the value inside it a secret); text far from the window never
+ * decides what the window shows.
  */
 export function gitHubJobLogExcerpt(
   log: string,
   project: (text: string) => string = (text) => text,
 ): string {
-  const timeless = log
-    .split("\n")
-    .map((line) => line.replace(/\r$/u, "").replace(LOG_LINE_TIME, ""))
-    .join("\n");
-  const lines = project(timeless).split("\n");
+  const lines = log.split("\n").map((line) => line.replace(/\r$/u, "").replace(LOG_LINE_TIME, ""));
   while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
   let end = lines.length;
   while (end > 0 && !(lines[end - 1] ?? "").startsWith("##[error]")) end -= 1;
   if (end === 0) end = lines.length;
-  return lines.slice(Math.max(0, end - LOG_EXCERPT_LINES), end).join("\n");
+  const start = Math.max(0, end - LOG_EXCERPT_LINES);
+  const prefix = owningKeys(lines, start);
+  const input = [...prefix, ...lines.slice(start, end)];
+  const projected = project(input.join("\n")).split("\n");
+  // A refused block collapses lines: the prefix can then no longer be told from the window.
+  return (projected.length === input.length ? projected.slice(prefix.length) : projected).join(
+    "\n",
+  );
 }
 
 function logRead(repository: GitHubRepository, job: number): GitHubRestReadRequest {

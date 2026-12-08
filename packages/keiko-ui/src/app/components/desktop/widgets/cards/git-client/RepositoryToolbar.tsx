@@ -434,6 +434,7 @@ function BranchCell({
         onCreateBranch={onCreateBranch}
         createBlockedReason={operationReason}
         switchBlockedReason={operationReason}
+        detachedWithCommit={status?.detached === true && status.headCommit !== undefined}
         onRetryBranches={onRetryBranches}
       />
     </ToolbarCell>

@@ -116,6 +116,23 @@ describe("pull request template read through the connector", () => {
     expect(await read(contents)).toEqual({ kind: "unusable", reason });
   });
 
+  it("accepts a template up to the pull request template contract's size and no more", async () => {
+    const path = "pull_request_template.md";
+    const listing = { "": [entry(path)] };
+    const fits = `${TEMPLATE}${"x".repeat(25_011 - TEMPLATE.length)}`;
+    expect(await read({ ...listing, [path]: file(path, fits) })).toMatchObject({
+      kind: "template",
+    });
+    const exact = `${TEMPLATE}${"x".repeat(32_768 - TEMPLATE.length)}`;
+    expect(await read({ ...listing, [path]: file(path, exact) })).toMatchObject({
+      kind: "template",
+    });
+    expect(await read({ ...listing, [path]: file(path, `${exact}x`) })).toEqual({
+      kind: "unusable",
+      reason: "too-large",
+    });
+  });
+
   it("refuses a template over the size bound, an undecodable one and a credential", async () => {
     const path = "pull_request_template.md";
     const listing = { "": [entry(path)] };

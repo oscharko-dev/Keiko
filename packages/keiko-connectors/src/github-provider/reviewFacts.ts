@@ -15,6 +15,7 @@ import {
 } from "./reviewFactsReads.js";
 import {
   gitHubJsonObject,
+  isGitHubReviewWriter,
   readGitHubReviewPull,
   sameGitHubReviewBase,
   type GitHubReviewPull,
@@ -206,6 +207,12 @@ function checkEvidence(
 
 type Decision = "APPROVED" | "CHANGES_REQUESTED";
 
+/** An approval or request for changes by an owner, member or collaborator: the audit's rule. */
+function writersDecision(row: Readonly<Record<string, unknown>>): Decision | undefined {
+  if (!isGitHubReviewWriter(row.author_association)) return undefined;
+  return row.state === "APPROVED" || row.state === "CHANGES_REQUESTED" ? row.state : undefined;
+}
+
 function decisions(reviews: NativeRows | undefined, head: string): GitHubReviewFacts["decisions"] {
   if (reviews === undefined) return null;
   const current = new Map<number, Decision>();
@@ -213,8 +220,9 @@ function decisions(reviews: NativeRows | undefined, head: string): GitHubReviewF
   for (const row of reviews.all) {
     const user = gitHubJsonObject(row.user)?.id;
     if (typeof row.commit_id !== "string" || typeof user !== "number") continue;
-    if (row.state !== "APPROVED" && row.state !== "CHANGES_REQUESTED") continue;
-    (row.commit_id === head ? current : earlier).set(user, row.state);
+    const decision = writersDecision(row);
+    if (decision === undefined) continue;
+    (row.commit_id === head ? current : earlier).set(user, decision);
   }
   for (const user of current.keys()) earlier.delete(user);
   const approved = countOf(current, "APPROVED");

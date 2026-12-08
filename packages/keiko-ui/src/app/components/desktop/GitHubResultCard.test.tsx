@@ -1316,16 +1316,75 @@ describe("GitHub tool receipts in Chat history", () => {
   });
 
   it.each([
+    ["en", "This is a preview. Nothing was created on GitHub."],
+    ["de", "Das ist eine Vorschau. Auf GitHub wurde nichts angelegt."],
+  ] as const)(
+    "shows no preview line for a refused release-notes read in %s",
+    async (locale, line) => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      await loadLocaleMessages(locale);
+      await loadOptionalWidgetMessages(locale);
+      renderTranscript(
+        refusalExchange({
+          operation: "github.release-notes",
+          outcome: "refused",
+          reason: "missing-permission",
+          repository: "synthetic/review",
+        }),
+      );
+      expect(screen.queryByText(line, { exact: false })).toBeNull();
+    },
+  );
+
+  it('does not say "no results" under the counts of a finished audit\'s last page', async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    await loadLocaleMessages("en");
+    await loadOptionalWidgetMessages("en");
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        totals: {
+          pulls: 0,
+          follows: 0,
+          lacks: 0,
+          none: 0,
+          reviewsConsidered: 0,
+          reviewsOmitted: 0,
+        },
+        pullsOmitted: 0,
+        truncated: false,
+        templateCount: 0,
+        untrusted: true,
+        detailOmitted: false,
+        window: {
+          scanned: 0,
+          pulls: 30,
+          merged: 30,
+          notMerged: 0,
+          decisions: { approved: 30, changesRequested: 0, noApproval: 0, unverified: 0 },
+          reviewers: [],
+          complete: true,
+        },
+        pulls: [],
+      }),
+    );
+    expect(screen.getByText(/30 pull requests in the window/u)).toBeVisible();
+    expect(screen.queryByText("No results.")).toBeNull();
+  });
+
+  it.each([
     [
       "en",
       [
         "Window: since 2026-11-01, until 2026-11-30, merged only",
         "4 pull requests in the window: 4 merged, 0 not merged",
         "Merged with an approval on the merged version: 1",
-        "Merged without an approval: 2",
+        "No approval on the merged commit: 2",
         "bob: 3 pull requests (approved 2, changes requested 0, dismissed 0, comments only 1)",
         "Not complete yet: 120 pull requests read so far. These counts cover only those.",
-        "Merged without an approval",
+        "No approval on the merged commit",
       ],
     ],
     [
@@ -1334,10 +1393,10 @@ describe("GitHub tool receipts in Chat history", () => {
         "Zeitraum: ab 2026-11-01, bis 2026-11-30, nur zusammengeführte",
         "4 Pull Requests im Zeitraum: 4 zusammengeführt, 0 nicht zusammengeführt",
         "Mit Freigabe auf dem zusammengeführten Stand: 1",
-        "Ohne Freigabe zusammengeführt: 2",
+        "Keine Freigabe auf dem zusammengeführten Commit: 2",
         "bob: 3 Pull Requests (freigegeben 2, Änderungen gefordert 0, verworfen 0, nur kommentiert 1)",
         "Noch nicht vollständig: bisher 120 Pull Requests gelesen. Diese Zahlen betreffen nur sie.",
-        "Ohne Freigabe zusammengeführt",
+        "Keine Freigabe auf dem zusammengeführten Commit",
       ],
     ],
   ] as const)("shows Keiko's window counts of a review audit in %s", async (locale, lines) => {
@@ -2305,7 +2364,12 @@ describe("the failed checks card", () => {
     renderTranscript(
       readExchange(
         failures([
-          { ...summary, checkCount: 3, text: "Workflow job steps could not be read." },
+          {
+            ...summary,
+            checkCount: 3,
+            text: "Workflow job steps could not be read with this connection's permissions. Name the missing detail.",
+            gaps: ["job-detail"],
+          },
           {
             type: "check-summary",
             checkRunId: 1,
@@ -2322,10 +2386,37 @@ describe("the failed checks card", () => {
     expect(card.getByText("3 checks failed")).toBeVisible();
     expect(card.getByText("Commit 366710e")).toBeVisible();
     expect(card.queryByText(HEAD)).toBeNull();
-    expect(card.getByText("Workflow job steps could not be read.")).toBeVisible();
+    // The closed flag is shown in words; the instruction written for the model is not.
+    expect(
+      card.getByText("Workflow job steps could not be read with this connection's permissions."),
+    ).toBeVisible();
+    expect(card.queryByText(/Name the missing detail/u)).toBeNull();
     expect(card.getByText("src/a.ts:3")).toBeVisible();
     expect(card.queryByText("Line 3")).toBeNull();
     expect(card.getByText("ci/lint")).toBeVisible();
+  });
+
+  it("shows what a failed-check read could not cover in German, never the model's English", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    await loadLocaleMessages("de");
+    await loadOptionalWidgetMessages("de");
+    renderTranscript(
+      readExchange(
+        failures([
+          {
+            ...summary,
+            status: "incomplete",
+            text: "Commit statuses could not be read completely, so more checks may have failed. Name the missing detail.",
+            gaps: ["status", "log"],
+          },
+        ]),
+      ),
+    );
+    expect(
+      screen.getByText(/Commit-Status konnten nicht vollständig gelesen werden/u),
+    ).toBeVisible();
+    expect(screen.getByText(/konnte das Log ausgezogen werden/u)).toBeVisible();
+    expect(screen.queryByText(/Name the missing detail/u)).toBeNull();
   });
 
   // A job, step or log row carries runId and an annotation or check summary checkRunId; the card
@@ -2733,14 +2824,29 @@ describe("review audit caveats (#4659)", () => {
       screen.getByText(/Pull requests whose reviews were read only in part: 2/u),
     ).toBeVisible();
     expect(
-      screen.getByText("1 review has no known reviewer. It is in no reviewer's count."),
+      screen.getByText("1 pull request could not be checked for this reviewer and is not counted."),
     ).toBeVisible();
+    expect(screen.queryByText(/review has no known reviewer/u)).toBeNull();
+  });
+
+  it("says that decisions of accounts GitHub does not show as writers were not counted", () => {
+    renderTranscript(
+      audit({
+        dateBasis: { placedBy: "merged_at", bareDays: "utc", reviews: "all-dates" },
+        outsideDecisions: 2,
+      }),
+    );
+    expect(
+      screen.getByText(/Merged pull requests with a decision by an account GitHub does not show/u),
+    ).toBeVisible();
+    expect(screen.getByText(/private organization membership/u)).toBeVisible();
   });
 
   it("shows no caveat for a complete audit", () => {
     renderTranscript(audit({ reviewsIncomplete: 0, reviewerUnknown: 0 }));
     expect(screen.queryByText(/read only in part/u)).toBeNull();
-    expect(screen.queryByText(/no known reviewer/u)).toBeNull();
+    expect(screen.queryByText(/could not be checked for this reviewer/u)).toBeNull();
+    expect(screen.queryByText(/does not show as owner/u)).toBeNull();
   });
 });
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import {
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
 import { runGitHubNativeSync, type GitHubNativeSyncDeps } from "./githubNativeSync.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
+import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 import { runSyncExecute } from "./syncExecution.js";
 
 vi.mock("./githubNativeFetch.js", () => ({ createGitHubNativeFetch: vi.fn() }));
@@ -286,7 +287,11 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
     });
     expect(result.outcome).toBe("succeeded");
     expect(createGitHubNativeFetch).toHaveBeenCalledOnce();
-    expect(vi.mocked(createGitHubNativeFetch).mock.calls[0]?.[0].transport).toEqual(expected);
+    expect(vi.mocked(createGitHubNativeFetch).mock.calls[0]?.[0].transport).toEqual(
+      expected === undefined
+        ? undefined
+        : { ...expected, target: "https://forge.example:8443/github" },
+    );
   });
 
   it("never starts an anonymous fetch after the admitted connection is revoked", async () => {
@@ -300,4 +305,72 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
     expect(deps.githubConnections?.prepareFetchCredential).not.toHaveBeenCalled();
     expect(createGitHubNativeFetch).not.toHaveBeenCalled();
   });
+});
+
+// The 30 s transport deadline is merged into the abort signal for the network phase; the join that
+// writes the checkout afterwards must not be killed by it (#4659 review).
+function fixtureGit(cwd: string, ...args: string[]): void {
+  execFileSync("git", args, {
+    cwd,
+    env: { ...process.env, GIT_ALLOW_PROTOCOL: "file" },
+    stdio: "ignore",
+  });
+}
+
+describe("a pull whose checkout takes longer than the transport deadline", () => {
+  function pullFixture(): string {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-join-")));
+    cleanup.push(() => {
+      rmSync(state, { force: true, recursive: true });
+    });
+    isolateGitConfiguration(join(state, "home"));
+    const remote = join(state, "remote.git");
+    const root = join(state, "repository");
+    const incoming = join(state, "incoming");
+    fixtureGit(state, "init", "--quiet", "--bare", "--initial-branch=main", remote);
+    fixtureGit(state, "clone", "--quiet", remote, root);
+    writeFileSync(join(root, "README.md"), "base\n");
+    fixtureGit(root, "add", "--all");
+    fixtureGit(root, "commit", "--quiet", "-m", "Base");
+    fixtureGit(root, "push", "--quiet", "origin", "main");
+    fixtureGit(state, "clone", "--quiet", remote, incoming);
+    writeFileSync(join(incoming, ".gitattributes"), "*.dat filter=slow\n");
+    writeFileSync(join(incoming, "big.dat"), "payload\n");
+    fixtureGit(incoming, "add", "--all");
+    fixtureGit(incoming, "commit", "--quiet", "-m", "Incoming");
+    fixtureGit(incoming, "push", "--quiet", "origin", "main");
+    // The smudge filter runs while Git writes the incoming file: slower than the test's deadline.
+    fixtureGit(root, "config", "filter.slow.smudge", "sleep 4; cat");
+    return root;
+  }
+
+  it("finishes the join the deadline would have killed, through the ordinary sync entry point", async () => {
+    const root = pullFixture();
+    const result = await runSyncExecute("pull", root, "origin", {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: connector(() => true),
+      timeoutMs: 2_000,
+      activityLog: captureActivityLog().sink,
+    });
+    expect(result.outcome).toBe("succeeded");
+    expect(existsSync(join(root, "big.dat"))).toBe(true);
+    expect(existsSync(join(root, ".gitattributes"))).toBe(true);
+  }, 30_000);
+
+  it("is still cancelled by the person's own abort", async () => {
+    const root = pullFixture();
+    const person = new AbortController();
+    const running = runSyncExecute("pull", root, "origin", {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: connector(() => true),
+      timeoutMs: 2_000,
+      abortSignal: person.signal,
+      activityLog: captureActivityLog().sink,
+    });
+    setTimeout(() => {
+      person.abort();
+    }, 1_000);
+    const result = await running;
+    expect(result.outcome).not.toBe("succeeded");
+  }, 30_000);
 });

@@ -1,6 +1,8 @@
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { stripVTControlCharacters } from "node:util";
+import { labJobLogApi } from "./lab-api.mjs";
 import { listActivityLogFiles } from "@oscharko-dev/keiko-activity-log";
 import { CHECK_NAMES } from "./fixtures.mjs";
 import { read } from "./everyday-issue-walk.mjs";
@@ -143,15 +145,47 @@ function storageLogReads(state, session) {
   );
 }
 
-/** The failed job's own log excerpt: untrusted, named by its job and run, ending at its error. */
-export function jobLogExcerptShown(result, job) {
+const LOG_LINE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z /u;
+
+function logLines(text) {
+  return stripVTControlCharacters(text)
+    .split("\n")
+    .map((line) => line.replace(/\r$/u, "").replace(LOG_LINE_TIME, ""));
+}
+
+/**
+ * Whether an excerpt's lines appear in the log GitHub returned, in the same order. A line Keiko
+ * redacted is not compared (it carries `[REDACTED]`); every other line must be GitHub's own, so
+ * an excerpt of another job or an invented one fails.
+ */
+export function excerptFollowsLog(excerpt, log) {
+  const source = logLines(log);
+  let from = 0;
+  let matched = 0;
+  for (const line of logLines(excerpt)) {
+    if (line.includes("[REDACTED]")) continue;
+    const at = source.indexOf(line, from);
+    if (at < 0) return false;
+    from = at + 1;
+    matched += 1;
+  }
+  return matched > 0;
+}
+
+/**
+ * The failed job's own log excerpt: untrusted, named by its job and run, ending at its error, and
+ * equal to the end of the log GitHub returns for that job.
+ */
+export function jobLogExcerptShown(result, job, githubLog) {
   const log = (result.items ?? []).find(
     (x) => x.type === "log" && x.runId === job.run_id && x.title === job.name,
   );
   return (
     log?.untrusted === true &&
     typeof log.text === "string" &&
-    /##\[error\][^\n]*$/u.test(log.text) && {
+    typeof githubLog === "string" &&
+    /##\[error\][^\n]*$/u.test(log.text) &&
+    excerptFollowsLog(log.text, githubLog) && {
       passed: true,
       extra: { logExcerptBytes: Buffer.byteLength(log.text) },
     }
@@ -166,6 +200,9 @@ export async function jobLogWalk(ctx) {
   const { number } = ctx.lab.generation.pulls.checks;
   const pull = await ctx.native("/pulls/" + String(number));
   const job = await ensureFailedJob(ctx, pull);
+  const githubLog = await labJobLogApi(ctx.session.reviewerToken, { signal: ctx.signal })(
+    `${ctx.root}/actions/jobs/${String(job.id)}/logs`,
+  );
   const before = storageLogReads(ctx.browser.state, ctx.session);
   await ctx.step(
     "check-failures-log",
@@ -174,7 +211,7 @@ export async function jobLogWalk(ctx) {
       { number },
       `Why did the checks of pull request #${String(number)} fail? Show what the failed job's log says.`,
     ),
-    (result) => jobLogExcerptShown(result, job),
+    (result) => jobLogExcerptShown(result, job, githubLog),
   );
   requireLab(storageLogReads(ctx.browser.state, ctx.session) > before, "check-log-read-missing");
 }

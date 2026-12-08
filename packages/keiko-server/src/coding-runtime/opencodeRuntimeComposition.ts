@@ -5063,6 +5063,12 @@ async function describedThread(
   return target === undefined || signal?.aborted === true ? "refused" : target;
 }
 
+function isThreadReadRefusal(
+  target: Awaited<ReturnType<typeof describedThread>>,
+): target is { readonly reason: GitHubReviewSubmitFailure } {
+  return typeof target === "object" && "reason" in target;
+}
+
 function threadPreviewOf(
   request: OpenCodeNativePolicyRequest,
   owner: CodingGitHubReviewAdmission | undefined,
@@ -5085,6 +5091,8 @@ async function threadResolutionAsk(
   if (!args || !preview || !action || signal?.aborted) return { reason: "confirmation-required" };
   const target = await describedThread(owner, args, signal);
   if (target === "refused") return { reason: "confirmation-required" };
+  // The read failed for a named reason (rate limit, network, unknown thread): the model is told it.
+  if (isThreadReadRefusal(target)) return { reason: target.reason };
   return {
     proof: preview.proof,
     decision: {

@@ -275,7 +275,7 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
   "pull-request-changed":
     "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft for your confirmation.",
   "outcome-unknown":
-    "Keiko could not verify the outcome. This draft stays locked. Check on GitHub. If nothing arrived, you can prepare a new draft.",
+    "Keiko could not verify the outcome. This draft stays locked, and staging the same text again stays locked too. Check on GitHub. If nothing arrived, prepare a new draft whose text differs from this one (change at least one sentence).",
   "review-rejected":
     "GitHub rejected the review. Check its current state, your permissions, and any inline comments before preparing a new review.",
   "reply-target-unavailable":

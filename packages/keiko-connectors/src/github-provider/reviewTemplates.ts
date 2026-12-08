@@ -91,7 +91,6 @@ const SHA = /^[a-f0-9]{40}$/iu;
 const FILE = /^[\p{L}\p{M}\p{N} _.-]{1,180}\.md$/iu;
 const NATIVE_DIRECTORY_LIMIT = 1000;
 const GITHUB_REVIEW_TEMPLATE_FILES_MAX = 50;
-const MAX_ENCODING_BYTES = Math.ceil(GITHUB_REVIEW_TEMPLATE_BYTES_MAX / 3) * 4;
 const MAX_ERRORS = 20;
 
 function unavailable(work: SelectionWork, reason: GitHubReadRefusal): void {
@@ -165,21 +164,22 @@ async function templatePaths(
     : files(result.body, directory);
 }
 
+/** `maxBytes` is the owning template contract's limit; a review template's is the default. */
 export function decodedBody(
   value: unknown,
   path: string,
+  maxBytes: number = GITHUB_REVIEW_TEMPLATE_BYTES_MAX,
 ): string | { readonly oversized: true } | undefined {
   const file = gitHubJsonObject(value);
   if (file?.type !== "file" || file.path !== path) return undefined;
-  if (typeof file.size === "number" && file.size > GITHUB_REVIEW_TEMPLATE_BYTES_MAX)
-    return { oversized: true };
+  if (typeof file.size === "number" && file.size > maxBytes) return { oversized: true };
   if (file.encoding !== "base64" || typeof file.content !== "string") return undefined;
-  return decodeTemplateContent(file.content);
+  return decodeTemplateContent(file.content, maxBytes);
 }
 
-function decodeTemplateContent(content: string): ReturnType<typeof decodedBody> {
+function decodeTemplateContent(content: string, maxBytes: number): ReturnType<typeof decodedBody> {
   const value64 = content.replaceAll(/\s/gu, "");
-  if (value64.length > MAX_ENCODING_BYTES) return { oversized: true };
+  if (value64.length > Math.ceil(maxBytes / 3) * 4) return { oversized: true };
   const bytes = Buffer.from(value64, "base64");
   if (bytes.toString("base64") !== value64 || !isUtf8(bytes)) return undefined;
   return bytes.toString("utf8");

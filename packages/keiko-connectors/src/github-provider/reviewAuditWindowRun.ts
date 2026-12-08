@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubAuditPull } from "./reviewAudit.js";
@@ -7,6 +8,7 @@ import {
   listEndsBefore,
   listedPull,
   listedPullMatches,
+  needsDismissals,
   reviewedBy,
   type GitHubAuditTally,
   type GitHubAuditWindow,
@@ -43,6 +45,8 @@ export interface Refused {
   readonly refused: GitHubReadRefusal;
   /** What the model does next, when the refusal has a remedy of its own. */
   readonly message?: string;
+  /** GitHub's timing facts of a rate limit (`resetAt`, `retryAfterSeconds`). */
+  readonly facts?: CatalogJsonObject;
 }
 
 /** One page of GitHub's pull request list. */
@@ -55,6 +59,8 @@ interface ListPage {
 export interface WindowReads {
   readonly listPage: (page: number) => Promise<ListPage | Refused>;
   readonly readPull: (number: number) => Promise<GitHubAuditPull | Refused>;
+  /** The dismissal times of a merged pull request whose merge decision needs them. */
+  readonly readDismissals: (pull: GitHubAuditPull) => Promise<GitHubAuditPull | Refused>;
   readonly spent: () => number;
 }
 
@@ -216,6 +222,19 @@ function alreadyRead(number: number, walk: Walk, context: Context): boolean {
   return context.tally.evaluated.has(number) || walk.evaluated.includes(number);
 }
 
+/** Only a merged pull request whose verdict depends on a dismissed review reads its issue events. */
+function withDismissals(
+  pull: GitHubAuditPull,
+  listed: GitHubListedPull,
+  reads: WindowReads,
+): Promise<GitHubAuditPull | Refused> | GitHubAuditPull {
+  const needed =
+    listed.mergedAt !== undefined &&
+    !pull.reviewsTruncated &&
+    needsDismissals(pull, listed.mergedAt);
+  return needed ? reads.readDismissals(pull) : pull;
+}
+
 async function visit(
   row: Readonly<Record<string, unknown>>,
   walk: Walk,
@@ -228,7 +247,9 @@ async function visit(
   if (lane.ends(listed)) return lane.done(walk, { page: walk.page, index: walk.index });
   if (!listedPullMatches(window, listed) || alreadyRead(listed.number, walk, context))
     return step(advance, context);
-  const pull = await reads.readPull(listed.number);
+  const listedPullRead = await reads.readPull(listed.number);
+  if ("refused" in listedPullRead) return listedPullRead;
+  const pull = await withDismissals(listedPullRead, listed, reads);
   if ("refused" in pull) return pull;
   const match = reviewedBy(pull, window.reviewer, listed.author);
   const read = {

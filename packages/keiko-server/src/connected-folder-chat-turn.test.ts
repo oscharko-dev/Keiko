@@ -2418,6 +2418,41 @@ describe("Chat Git write refusals and drift", () => {
   );
 
   it.each(["rebase", "merge"] as const)(
+    "asks for a %s pull in Full access, which creates or rewrites commits",
+    async (strategy) => {
+      const f = repositoryFixture("autonomous-delivery");
+      const { local } = await divergedBranch(f, undefined, undefined);
+      const pending = await writeTurn(f, { operation: "git.pull", strategy });
+      expect(pending?.gitWrite).toMatchObject({ operation: "git.pull", strategy });
+      expect(git(f.root, ["rev-parse", "HEAD"])).not.toBe(local);
+      expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+    },
+  );
+
+  it("does not ask for a plain fast-forward pull in Full access", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare, undefined);
+    expect(await writeTurn(f, { operation: "git.pull" })).toBeUndefined();
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(remoteHead);
+    expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+  });
+
+  it.each(MODES.flatMap((mode) => ["topic/prüfung", "fix/#12"].map((name) => [mode, name])))(
+    "pulls a branch whose name is not plain ASCII in %s (%s)",
+    async (mode, name) => {
+      const f = repositoryFixture(mode as CodingWorkbenchMode);
+      git(f.root, ["switch", "--quiet", "-c", name]);
+      await withHttpRemote(f);
+      await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", name]);
+      const pending = await writeTurn(f, { operation: "git.pull" });
+      expect(pending !== undefined).toBe(mode !== "autonomous-delivery");
+      expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+    },
+  );
+
+  it.each(["rebase", "merge"] as const)(
     "undoes a %s pull that conflicts, changes nothing and names the conflicted files",
     async (strategy) => {
       const f = repositoryFixture("autonomous-delivery");

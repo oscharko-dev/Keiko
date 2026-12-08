@@ -221,6 +221,24 @@ describe("a clone without a Pod runs on the machine's Git with its real options"
     expect(listNativeSyncWebUrls).toHaveBeenCalledOnce();
   });
 
+  it("ends a github.com clone without any GitHub connection, where the machine's helpers are cleared, as needs-a-Pod", async () => {
+    machineGit.run.mockResolvedValue(
+      gitResult({
+        exitCode: 128,
+        stderr:
+          "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      }),
+    );
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: join(tmp, "private") }),
+      deps({ listNativeSyncWebUrls: () => [] }),
+    );
+    expect(answer.body).toMatchObject({ error: { code: "GIT_CLONE_PRIVATE_NEEDS_POD" } });
+    expect(JSON.stringify(answer.body)).not.toContain("Username");
+    const [, options] = machineGit.run.mock.calls[0] as [readonly string[], GitProcessOptions];
+    expect(options.githubCredentialWebUrls).toEqual([]);
+  });
+
   it("tells the person a refused GitHub clone needs a Pod, and a non-GitHub host just failed", async () => {
     machineGit.run.mockResolvedValue(AUTH_FAILED);
     const hinted = await clone(
@@ -284,7 +302,7 @@ describe("a clone inside a verified Pod runs on the connection and never on the 
         "  process.exit(128);",
         "}",
         'if (!fs.existsSync(process.env.KEIKO_TEST_CAPTURE + ".norepo"))',
-        '  fs.mkdirSync(require("node:path").join(process.argv.at(-1), ".git"));',
+        '  require("node:child_process").execFileSync("git", ["init", "-q", process.argv.at(-1)]);',
         'process.stderr.write("warning: You appear to have cloned an empty repository.\\n");',
         "process.exit(0);",
       ].join("\n"),
@@ -379,7 +397,7 @@ describe("a clone inside a verified Pod runs on the connection and never on the 
     expect(entries()).toEqual([]);
     expect(activity.withOp("git.clone.outcome")[0]?.extra).toMatchObject({
       outcome: "connection-unavailable",
-      connected: true,
+      connected: false,
     });
   });
 });

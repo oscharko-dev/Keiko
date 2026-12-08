@@ -610,7 +610,7 @@ const DESCRIPTION = [
   "git.stage and git.unstage take exact relative file `paths`, or `all: true` for every change; unstaging keeps worktree changes.",
   "git.commit commits the staged changes with `message`.",
   "git.branch-create creates `branch` and switches to it; it starts at the current commit, also on a detached HEAD, or at an optional `startPoint` (a local branch, a remote-tracking branch such as origin/main, or a commit); git.branch-switch switches to `branch`.",
-  "git.fetch and git.pull take an optional `remote`; a pull fast-forwards the current branch unless it names a `strategy`.",
+  "git.fetch and git.pull take an optional `remote`; a pull fast-forwards the current branch unless it names a `strategy`; a pull with a `strategy` creates or rewrites commits, so the person is asked first in every mode.",
   "A pull refused as not-fast-forward means the branches have diverged: fetching or pulling again does not change that. Ask the person whether to pull with `strategy` rebase or merge; on a conflict Keiko undoes the pull, changes nothing and returns the conflicted files in `paths`.",
   "git.pr-checkout takes a pull request `number`, an optional `remote` (default origin) and an optional new local `branch` (default pull/<number>); it fetches the pull request and switches to that new branch, and needs a clean working tree.",
   "git.push pushes the current commit of the current branch to an optional `remote` without force and tracks it when it had no upstream.",

@@ -1189,3 +1189,9 @@ it("keeps the plain refusal when the comparison cannot be read", async () => {
     reason: "pull-request-changed",
   });
 });
+
+it("tells the model that a draft after an unknown outcome must carry different text", () => {
+  // No-replay keeps the same text locked, so the remedy has to say the text must change.
+  expect(gitHubReviewWorkflowMessage("outcome-unknown")).toContain("text differs");
+  expect(gitHubReviewWorkflowMessage("outcome-unknown")).toContain("stays locked too");
+});

@@ -50,8 +50,22 @@ export interface GitHubAuditReview {
   readonly writer?: boolean;
 }
 
+/** When GitHub dismissed a review, and what the review was before: read from the issue events. */
+export interface GitHubReviewDismissal {
+  readonly dismissedAt: number;
+  readonly originalState: "APPROVED" | "CHANGES_REQUESTED";
+}
+
 export interface GitHubAuditPull {
   readonly number: number;
+  /**
+   * The dismissal of each dismissed review, by review id. Present only where a dismissed review can
+   * change the merge decision of a merged pull request; the row of a dismissed review keeps its
+   * submission time and carries no dismissal time.
+   */
+  readonly dismissals?: ReadonlyMap<number, GitHubReviewDismissal>;
+  /** The dismissals were needed and could not be read completely. */
+  readonly dismissalsUnavailable?: true;
   /** Reviews in the order GitHub returned them, oldest first. */
   readonly reviews: readonly GitHubAuditReview[];
   /** Not every review was read: GitHub held more than the reader fetched, or a row was unreadable. */

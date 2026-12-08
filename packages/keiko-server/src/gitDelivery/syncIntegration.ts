@@ -36,8 +36,17 @@ function mergeFlags(integration: "fast-forward" | "merge", tracking: string): re
   // `--no-stat`: the diffstat of a large join would fill the output cap and turn a finished join
   // into a stop that only looks like a failure.
   if (integration === "fast-forward") return ["--ff-only", "--no-stat"];
+  // `--no-autostash`: a person's `merge.autostash` would stash their changes, merge, and reapply
+  // them over the merge's own conflict markers, which a pull must not report as a success.
   const name = tracking.startsWith(REMOTES) ? tracking.slice(REMOTES.length) : tracking;
-  return ["--ff", "--no-edit", "--no-stat", "-m", `Merge remote-tracking branch '${name}'`];
+  return [
+    "--ff",
+    "--no-edit",
+    "--no-stat",
+    "--no-autostash",
+    "-m",
+    `Merge remote-tracking branch '${name}'`,
+  ];
 }
 
 // What a join says when a merge or rebase of the person's is already in progress: Keiko starts none.
@@ -69,6 +78,17 @@ function git(options: GitProcessOptions, ...args: string[]): readonly string[] {
 
 function bounded(options: GitProcessOptions): GitProcessOptions {
   return { ...options, maxBytes: 1_048_576, expectedExitCodes: [0, 1] };
+}
+
+/**
+ * What a listing of paths (the ignored files, the incoming files) may hold. It protects memory only:
+ * a repository with tens of thousands of ignored build products beside its sources is healthy work,
+ * and a 1 MiB cap ended every merge or rebase pull there. A listing beyond it still fails closed.
+ */
+export const PATH_LISTING_MAX_BYTES = 32 * 1024 * 1024;
+
+function listed(options: GitProcessOptions): GitProcessOptions {
+  return { ...options, maxBytes: PATH_LISTING_MAX_BYTES, expectedExitCodes: [0, 1] };
 }
 
 // Every path is named from the top of the repository (`--full-name`, the `:/` pathspec), as `diff`
@@ -166,7 +186,7 @@ async function ignoredFileExists(
         "--",
         ...chunk,
       ),
-      bounded(options),
+      listed(options),
     );
     if (found.exitCode !== 0 || found.truncated) return undefined;
     if (found.stdout.length > 0) return true;
@@ -235,7 +255,7 @@ async function incomingPaths(
       "--",
       ...pathspecs,
     ),
-    bounded(options),
+    listed(options),
   );
   if (added.exitCode !== 0 || added.truncated) return undefined;
   const paths = added.stdout.split("\0").filter((path) => path.length > 0);
@@ -260,7 +280,7 @@ async function incomingPaths(
       "--",
       ...pathspecs,
     ),
-    bounded(options),
+    listed(options),
   );
   if (own.exitCode !== 0 || own.truncated) return undefined;
   return [...paths, ...own.stdout.split("\0").filter((path) => path.length > 0)];
@@ -348,7 +368,7 @@ async function ignoredFileInTheWay(
 ): Promise<boolean | undefined> {
   const ignoreCase = await ignoresCase(read, options);
   if (ignoreCase === undefined) return undefined;
-  const listing = await run(git(options, ...IGNORED_LISTING), bounded(options));
+  const listing = await run(git(options, ...IGNORED_LISTING), listed(options));
   if (listing.exitCode !== 0 || listing.truncated) return undefined;
   const ignored = indexIgnored(listing.stdout, ignoreCase ? foldCase : samePath);
   if (ignored.entries.size === 0) return false;
@@ -392,6 +412,50 @@ async function mayJoin(
  * writes the checkout leaves half the incoming files untracked behind it. A hung Git still ends.
  */
 export const JOIN_TIMEOUT_MS = 600_000;
+
+/**
+ * What a join runs with: the time it needs, and the person's own cancel only. The transport
+ * deadline (`joinAbortSignal`, set where it was merged into `abortSignal`) bounds the network phase;
+ * a join it killed would leave half the incoming files behind.
+ */
+function joinProcessOptions(options: GitProcessOptions): GitProcessOptions {
+  const timeoutMs = Math.max(options.timeoutMs, JOIN_TIMEOUT_MS);
+  if (!("joinAbortSignal" in options)) return { ...options, timeoutMs };
+  const cancel =
+    options.joinAbortSignal instanceof AbortSignal ? options.joinAbortSignal : undefined;
+  return { ...options, timeoutMs, abortSignal: cancel };
+}
+
+/**
+ * The stop a join makes when HEAD is no longer the branch the pull was reviewed for: the fetch ran
+ * for that branch, so joining another one would rewrite a branch nobody reviewed.
+ */
+const HEAD_CHANGED = refusal("");
+
+/** Whether `result` is the stop made because HEAD left the reviewed branch before the join. */
+export function headChangedBeforeJoin(result: GitProcessResult): boolean {
+  return result === HEAD_CHANGED;
+}
+
+function headChanged(context: JoinContext): GitProcessResult {
+  context.witness?.headChanged?.();
+  return HEAD_CHANGED;
+}
+
+/** Whether HEAD is still the branch the pull was reviewed for; true when no branch was recorded. */
+async function headIsReviewed(
+  run: GitProcessRunner,
+  options: GitProcessOptions,
+  context: JoinContext,
+): Promise<boolean> {
+  const reviewed = context.witness?.reviewedBranch;
+  if (reviewed === undefined) return true;
+  const head = await (context.read ?? run)(
+    git(options, "symbolic-ref", "--quiet", "--short", "HEAD"),
+    bounded(options),
+  );
+  return head.exitCode === 0 && !head.truncated && head.stdout.trim() === reviewed;
+}
 
 /** What a join says when an ignored file is in the way: only Keiko's own check says it. */
 export const IGNORED_FILE_IN_THE_WAY = "an ignored file is in the way";
@@ -448,7 +512,8 @@ export async function integrateTracking(
   options: GitProcessOptions,
   context: JoinContext = {},
 ): Promise<GitProcessResult> {
-  const joinOptions = { ...options, timeoutMs: Math.max(options.timeoutMs, JOIN_TIMEOUT_MS) };
+  const joinOptions = joinProcessOptions(options);
+  if (!(await headIsReviewed(run, joinOptions, context))) return headChanged(context);
   if (integration !== "fast-forward") {
     // Git's merge machinery replaces an ignored file when it merges rather than fast-forwards, and a
     // rebase cannot be told to keep one, so what the join would write is read first.
@@ -459,7 +524,7 @@ export async function integrateTracking(
   // remote removed after this branch pulled it is not replayed.
   const args =
     integration === "rebase"
-      ? ["rebase", "--fork-point", "--no-autostash", "--end-of-options", tracking]
+      ? ["rebase", "--fork-point", "--no-autostash", "--no-stat", "--end-of-options", tracking]
       : [
           "merge",
           "--no-overwrite-ignore",

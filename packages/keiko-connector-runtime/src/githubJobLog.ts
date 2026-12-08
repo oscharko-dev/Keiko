@@ -4,6 +4,7 @@ import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   GatewayResponseBodyValidationError,
@@ -31,6 +32,7 @@ const OUTCOMES = [
   "no-redirect",
   "redirect-refused",
   "storage-refused",
+  "encoding-refused",
   "too-large",
   "credential-reflected",
   "unreachable",
@@ -95,6 +97,7 @@ function recordCheckLog(
   hop: Pick<GitHubJobLogHop, "gatewayLog" | "correlationId">,
   outcome: JobLogOutcome,
   facts: CheckLogFacts = {},
+  errorKind?: ActivityLogErrorKind,
 ): void {
   hop.gatewayLog().write(
     activityLogEvent(
@@ -102,10 +105,18 @@ function recordCheckLog(
       {
         level: outcome === "read" || outcome === "cancelled" ? "info" : "warn",
         correlationId: hop.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+        ...(errorKind === undefined ? {} : { errorKind }),
       },
       { outcome, ...facts },
     ),
   );
+}
+
+/** The closed failure kind of a storage refusal, by the status the storage answered with. */
+function storageRefusalKind(status: number): ActivityLogErrorKind {
+  if (status === 401 || status === 403) return "permission-denied";
+  if (status === 429) return "rate-limited";
+  return status === 404 || status === 410 || status >= 500 ? "unavailable" : "read-failed";
 }
 
 /** Records GitHub's own refusal of the log route, by its status only. */
@@ -183,7 +194,7 @@ async function storageResponse(
     return await fetchGovernedConnector(url.toString(), {
       method: "GET",
       // The signed address carries the access. No GitHub credential and no GitHub header goes there.
-      prepareHeaders: () => new Headers({ Accept: "text/plain" }),
+      prepareHeaders: () => new Headers({ Accept: "text/plain", "Accept-Encoding": "identity" }),
       signal: hop.signal,
       egress: connectorEgressPolicy(hop.egress, hop.addressClass),
       maxResponseBytes: GITHUB_JOB_LOG_LIMIT_BYTES + 65_536,
@@ -263,6 +274,30 @@ function admittedStorage(
   return { url, storage };
 }
 
+/** A storage answer that is not the plain log: a refusal or a compressed body. */
+async function refusedStorageAnswer(
+  hop: GitHubJobLogHop,
+  response: Response,
+  storage: "github-storage" | "other",
+): Promise<GitHubHttpReadResult | undefined> {
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    recordCheckLog(
+      hop,
+      "storage-refused",
+      { storage, status: response.status },
+      storageRefusalKind(response.status),
+    );
+    return unavailable(false);
+  }
+  const encoding = response.headers.get("content-encoding")?.trim().toLowerCase();
+  if (encoding === undefined || encoding === "" || encoding === "identity") return undefined;
+  // A compressed answer is not log text: it would be excerpted as bytes.
+  await response.body?.cancel().catch(() => undefined);
+  recordCheckLog(hop, "encoding-refused", { storage }, "read-failed");
+  return unavailable(false);
+}
+
 /**
  * Follows GitHub's one redirect from a job's log route to its log storage (owner decision
  * 2026-12-08): HTTPS only, without the GitHub credential, through the connector's governed egress
@@ -280,10 +315,7 @@ export async function followGitHubJobLogRedirect(
     recordCheckLog(hop, "redirect-refused", { storage });
     return { kind: "transport-failure", reason: "target-refused" };
   }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
-    recordCheckLog(hop, "storage-refused", { storage });
-    return unavailable(false);
-  }
+  const refused = await refusedStorageAnswer(hop, response, storage);
+  if (refused !== undefined) return refused;
   return readStoredLog(hop, response, storage);
 }

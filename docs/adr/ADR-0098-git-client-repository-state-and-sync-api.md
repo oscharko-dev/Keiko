@@ -190,8 +190,10 @@ The Chat's access mode decides who approves, through the product-wide matrix (AD
 - commit and push are `delivery`.
 
 So Ask for approval asks for every write. Supervised workspace asks for fetch, pull, commit and
-push. Full access asks only for commit and push: outside an accepted Code task, delivery stays
-approval-gated in every mode. An approval binds the digest of every governed step the write runs.
+push. Full access asks only for commit and push, and for a pull that names a `strategy`:
+outside an accepted Code task, delivery stays approval-gated in every mode, and a merge or rebase
+pull creates or rewrites commits, so it asks with a card in every mode, Full access included. A plain
+fast-forward pull (no `strategy`) follows the mode as listed above. An approval binds the digest of every governed step the write runs.
 For a branch creation that is the creation and the switch to it. The approval card shows the
 paths, branch, remote, commit (in Git's 12-character short form) and commit message that digest
 covers; a commit card lists the staged paths it takes, and the change's result does not repeat
@@ -284,8 +286,8 @@ or unborn HEAD or an existing branch name. A remote bound to a connected GitHub 
 one refspec through the connection like any other fetch: from the address the Pod binds, into a
 private scratch repository, and imported into FETCH_HEAD alone, so a private repository needs no
 credential of the person's own. The connected plan admits exactly `refs/pull/<n>/head` and stops
-anything else before it reaches GitHub; a remote that no Pod binds is fetched by Git. `git.pull` with a `strategy` (`rebase` or `merge`) joins a diverged branch under
-the same card, refused on a dirty tree; when the pull stops in the middle of a merge or rebase, the
+anything else before it reaches GitHub; a remote that no Pod binds is fetched by Git. `git.pull` with a `strategy` (`rebase` or `merge`) joins a diverged branch behind a
+card in every mode, Full access included, refused on a dirty tree; when the pull stops in the middle of a merge or rebase, the
 run reads the conflicted files, aborts the operation, proves HEAD and the absence of any operation
 are as before and reports `pull-conflicts` with the files (`pull-abort-failed` when it could not
 prove that). Without a strategy a pull still only fast-forwards. A commit
@@ -563,7 +565,8 @@ the extension grants no new authority and requires no schema-version bump.
 - A `pull --ff-only` refuses any non-fast-forward, so a divergent branch reports `not-fast-forward`
   and the user must resolve it through the governed merge gateway. This is intentional: the sync
   executor never creates a merge commit on its own. The Chat's `git.pull` may name a `strategy`
-  (`rebase` or `merge`) under the same approval; that path undoes a conflicting run exactly.
+  (`rebase` or `merge`) behind an approval card in every mode, Full access included; that path undoes
+  a conflicting run exactly.
 
 ### Neutral
 

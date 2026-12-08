@@ -3222,6 +3222,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.noFailedChecks": "Keine fehlgeschlagenen Checks",
   "githubResults.checksIncomplete": "Unvollständig: Weitere Checks könnten fehlgeschlagen sein",
   "githubResults.checkDetailsIncomplete": "Details sind unvollständig",
+  "githubResults.checkGapLeftOut":
+    "Einige Fehlerzeilen oder Texte wurden wegen der Größenbegrenzung weggelassen, daher können weitere Prüfungen fehlgeschlagen sein.",
+  "githubResults.checkGapStatus":
+    "Commit-Status konnten nicht vollständig gelesen werden, daher können weitere Prüfungen fehlgeschlagen sein.",
+  "githubResults.checkGapJobDetail":
+    "Die Schritte des Workflow-Jobs konnten mit den Berechtigungen dieser Verbindung nicht gelesen werden.",
+  "githubResults.checkGapLog":
+    "Nicht von jedem fehlgeschlagenen Job konnte das Log ausgezogen werden, daher fehlen einige letzte Logzeilen.",
   "githubResults.notSupported": "Nicht unterstützt",
   "githubResults.notSupportedDeferred":
     "Keiko unterstützt diese GitHub-Funktion noch nicht. Sie ist für eine spätere Version vorgesehen.",
@@ -3257,11 +3265,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.auditFilterAuthor": "Autor {value}",
   "githubResults.auditFilterReviewer": "geprüft von {value}",
   "githubResults.auditDecisionApproved": "Mit Freigabe auf dem zusammengeführten Stand: {count}",
-  "githubResults.auditDecisionChanges":
-    "Mit offener Änderungsanforderung auf dem zusammengeführten Stand: {count}",
-  "githubResults.auditDecisionNone": "Ohne Freigabe zusammengeführt: {count}",
+  "githubResults.auditDecisionChanges": "Mit Änderungsanforderung zusammengeführt: {count}",
+  "githubResults.auditDecisionNone": "Keine Freigabe auf dem zusammengeführten Commit: {count}",
   "githubResults.auditDecisionUnverified":
-    "Nicht prüfbar, Reviews nicht vollständig gelesen: {count}",
+    "Nicht prüfbar (Reviews nicht vollständig gelesen oder unklare Entscheidung): {count}",
   "githubResults.auditTemplates": "Review-Vorlage: {parts}",
   "githubResults.auditTemplatesFollows": "{count} halten sie ein",
   "githubResults.auditTemplatesFollowsOne": "1 hält sie ein",
@@ -3286,14 +3293,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.auditReviewsIncompleteOne":
     "Bei 1 Pull Request wurden die Reviews nur teilweise gelesen. Seine Zahlen können zu niedrig sein.",
   "githubResults.auditReviewerUnknown":
-    "Reviews ohne bekannten Reviewer: {count}. Diese Reviews stehen in keiner Reviewer-Zahl.",
+    "{count} Pull Requests konnten für diesen Reviewer nicht geprüft werden und sind nicht mitgezählt.",
   "githubResults.auditReviewerUnknownOne":
-    "1 Review hat keinen bekannten Reviewer. Es steht in keiner Reviewer-Zahl.",
+    "1 Pull Request konnte für diesen Reviewer nicht geprüft werden und ist nicht mitgezählt.",
+  "githubResults.auditOutsideDecisions":
+    "Zusammengeführte Pull Requests mit einer Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt: {count}. Diese Entscheidungen wurden nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
+  "githubResults.auditOutsideDecisionsOne":
+    "1 zusammengeführter Pull Request hat eine Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt. Diese Entscheidung wurde nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
   "githubResults.auditPartialOne":
     "Noch nicht vollständig: bisher 1 Pull Request gelesen. Diese Zahlen betreffen nur ihn.",
   "githubResults.auditRowApproved": "Mit Freigabe zusammengeführt",
   "githubResults.auditRowChanges": "Mit Änderungsanforderung zusammengeführt",
-  "githubResults.auditRowNone": "Ohne Freigabe zusammengeführt",
+  "githubResults.auditRowNone": "Keine Freigabe auf dem zusammengeführten Commit",
   "githubResults.auditRowUnverified": "Zusammengeführt, Freigabe nicht prüfbar",
   "githubResults.auditRowNotMerged": "Nicht zusammengeführt",
   "githubResults.passed": "Bestanden",
@@ -4144,7 +4155,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.code.timeout":
     "Git hat 10 Minuten lang keinen Fortschritt gemeldet, deshalb hat Keiko das Klonen beendet. Die Netzwerkverbindung prüfen und noch einmal versuchen.",
   "gitClientWindow.addRepository.code.needsPod":
-    "Keiko konnte dieses Repository nicht öffnen. Ist es privat, bitte zu einem GitHub-Pod in den Knowledge Pods hinzufügen, damit Keiko die GitHub-Verbindung nutzen kann.",
+    "Keiko konnte dieses Repository nicht öffnen. Ist es privat, bitte GitHub verbinden und das Repository zu einem GitHub-Pod in den Knowledge Pods hinzufügen: Keiko nutzt die Git-Anmeldung dieses Computers nicht für GitHub.",
   "gitClientWindow.addRepository.code.connectionUnavailable":
     "Keiko konnte die GitHub-Verbindung für dieses Repository nicht nutzen. Die Verbindung in den Knowledge Pods prüfen und noch einmal versuchen.",
   "gitClientWindow.addRepository.code.registrationFailed":

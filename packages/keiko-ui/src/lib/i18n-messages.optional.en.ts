@@ -3047,6 +3047,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.noFailedChecks": "No failed checks",
   "githubResults.checksIncomplete": "Incomplete: more checks may have failed",
   "githubResults.checkDetailsIncomplete": "Details are incomplete",
+  "githubResults.checkGapLeftOut":
+    "Some failure rows or text were left out to fit the size limit, so more may have failed.",
+  "githubResults.checkGapStatus":
+    "Commit statuses could not be read completely, so more checks may have failed.",
+  "githubResults.checkGapJobDetail":
+    "Workflow job steps could not be read with this connection's permissions.",
+  "githubResults.checkGapLog":
+    "Not every failed job's log could be excerpted, so some last log lines are missing.",
   "githubResults.commitShort": "Commit {value}",
   "githubResults.notSupported": "Not supported",
   "githubResults.notSupportedDeferred":
@@ -3079,10 +3087,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.auditFilterAuthor": "author {value}",
   "githubResults.auditFilterReviewer": "reviewed by {value}",
   "githubResults.auditDecisionApproved": "Merged with an approval on the merged version: {count}",
-  "githubResults.auditDecisionChanges":
-    "Merged with changes requested on the merged version: {count}",
-  "githubResults.auditDecisionNone": "Merged without an approval: {count}",
-  "githubResults.auditDecisionUnverified": "Could not be verified, reviews not fully read: {count}",
+  "githubResults.auditDecisionChanges": "Merged with changes requested: {count}",
+  "githubResults.auditDecisionNone": "No approval on the merged commit: {count}",
+  "githubResults.auditDecisionUnverified":
+    "Could not be verified (reviews not fully read, or a decision whose standing is unclear): {count}",
   "githubResults.auditTemplates": "Review template: {parts}",
   "githubResults.auditTemplatesFollows": "{count} follow it",
   "githubResults.auditTemplatesFollowsOne": "1 follows it",
@@ -3107,14 +3115,18 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.auditReviewsIncompleteOne":
     "1 pull request had its reviews read only in part. Its counts may be too low.",
   "githubResults.auditReviewerUnknown":
-    "Reviews without a known reviewer: {count}. They are in no reviewer's count.",
+    "{count} pull requests could not be checked for this reviewer and are not counted.",
   "githubResults.auditReviewerUnknownOne":
-    "1 review has no known reviewer. It is in no reviewer's count.",
+    "1 pull request could not be checked for this reviewer and is not counted.",
+  "githubResults.auditOutsideDecisions":
+    "Merged pull requests with a decision by an account GitHub does not show as owner, member or collaborator: {count}. Those decisions were not counted. GitHub hides a private organization membership from accounts that may not see it.",
+  "githubResults.auditOutsideDecisionsOne":
+    "1 merged pull request has a decision by an account GitHub does not show as owner, member or collaborator. That decision was not counted. GitHub hides a private organization membership from accounts that may not see it.",
   "githubResults.auditPartialOne":
     "Not complete yet: 1 pull request read so far. These counts cover only that one.",
   "githubResults.auditRowApproved": "Merged with an approval",
   "githubResults.auditRowChanges": "Merged with changes requested",
-  "githubResults.auditRowNone": "Merged without an approval",
+  "githubResults.auditRowNone": "No approval on the merged commit",
   "githubResults.auditRowUnverified": "Merged, approval could not be verified",
   "githubResults.auditRowNotMerged": "Not merged",
   "githubResults.passed": "Passed",
@@ -3931,7 +3943,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.addRepository.code.timeout":
     "Git reported no progress for 10 minutes, so Keiko stopped the clone. Check the network connection and try again.",
   "gitClientWindow.addRepository.code.needsPod":
-    "Keiko could not open this repository. If it is private, add it to a GitHub Pod in Knowledge Pods so Keiko can use your GitHub connection.",
+    "Keiko could not open this repository. If it is private, connect GitHub and add the repository to a GitHub Pod in Knowledge Pods: Keiko does not use this computer's Git sign-in for GitHub.",
   "gitClientWindow.addRepository.code.connectionUnavailable":
     "Keiko could not use your GitHub connection for this repository. Check the connection in Knowledge Pods and try again.",
   "gitClientWindow.addRepository.code.registrationFailed":

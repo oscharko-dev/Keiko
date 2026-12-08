@@ -254,3 +254,20 @@ describe("shared CI failure context assembly", () => {
     expect(context.completeness.complete).toBe(false);
   });
 });
+
+describe("the failure context's repository slug", () => {
+  // #4659 review: an Enterprise Managed Users owner such as `jdoe_acme` passes the Pod scope and
+  // must pass here; the narrower issue-reference rule made the explanation always unavailable.
+  const observed = (repository: string): boolean => {
+    const collection = createGitCiFailureCollection();
+    const context = boundGitCiFailureContext({ ...identity, repository }, collection);
+    return isGitCiFailureContextResult({ status: "observed", context });
+  };
+
+  it("admits an owner with an underscore and refuses a malformed slug", () => {
+    expect(observed("jdoe_acme/repo")).toBe(true);
+    expect(observed("owner/repo")).toBe(true);
+    for (const bad of ["owner", "a/b/c", "_owner/repo", "owner/..", "owner/repo.git", "o wner/r"])
+      expect(observed(bad)).toBe(false);
+  });
+});

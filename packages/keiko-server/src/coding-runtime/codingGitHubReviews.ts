@@ -21,7 +21,7 @@ import {
   publishGitHubReview,
   publishGitHubReviewReply,
   readGitHubReviewReplyTarget,
-  readGitHubThreadTarget,
+  describeGitHubThread,
   resolveGitHubReviewAccess,
   validateGitHubReviewPublicationResult,
   validateGitHubReviewReplyPublication,
@@ -73,13 +73,20 @@ interface ThreadPreview {
   /** The same target as named facts, so the approval card reads like Chat's (#4612). */
   readonly thread: CodingWorkbenchNativeGitHubThread;
 }
+/**
+ * What describing a thread yields: its target, the closed reason GitHub could not show it, or
+ * nothing when the run holds no live binding for it.
+ */
+export type CodingGitHubThreadDescription =
+  GitHubThreadTarget | { readonly reason: GitHubReviewSubmitFailure } | undefined;
+
 export interface CodingGitHubReviewAdmission {
   readonly previewThread?: (args: CatalogJsonObject) => ThreadPreview | undefined;
   /** The thread's file, line and opening comment, read from GitHub so the approval names them. */
   readonly describeThread?: (
     args: CatalogJsonObject,
     signal: AbortSignal,
-  ) => Promise<GitHubThreadTarget | undefined>;
+  ) => Promise<CodingGitHubThreadDescription>;
   readonly preview: (
     tool: string,
     args: CatalogJsonObject,
@@ -488,18 +495,22 @@ async function describeThread(
   options: Options,
   args: CatalogJsonObject,
   signal: AbortSignal,
-): Promise<GitHubThreadTarget | undefined> {
+): Promise<CodingGitHubThreadDescription> {
   const binding = options.current();
   const repo =
     binding === undefined ? undefined : resolveGitHubRepository(binding.scope, args.repository);
   const { number, threadId } = args;
   if (!repo || !isPullNumber(number) || typeof threadId !== "string") return undefined;
-  return await readGitHubThreadTarget(
+  const described = await describeGitHubThread(
     previewTransport(options, signal).read,
     repo,
     number,
     threadId,
   );
+  // The cause stays on the Activity Log's workflow line; an aborted run is not a failed read.
+  if ("reason" in described && !signal.aborted)
+    recordNativeRefusal(options, "confirm", described.reason);
+  return described;
 }
 
 function resolveThread(
@@ -535,7 +546,7 @@ export function createCodingGitHubReviews(options: Options): CodingGitHubReviewA
   readonly describeThread: (
     args: CatalogJsonObject,
     signal: AbortSignal,
-  ) => Promise<GitHubThreadTarget | undefined>;
+  ) => Promise<CodingGitHubThreadDescription>;
   readonly resolveThread: (
     input: GitHubEverydayWriteInput,
     context: CodingGitHubManagedContext,

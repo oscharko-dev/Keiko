@@ -2,12 +2,13 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import type { GitHubReadBinding } from "./provider.js";
 import { githubReadOperations } from "./registry.js";
 import type { GitHubReadRefusal } from "./refusals.js";
-import { githubOperationRequest } from "./requests.js";
+import { githubOperationRequest, type GitHubRestReadRequest } from "./requests.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import {
   GITHUB_REVIEW_AUDIT_PULLS_MAX,
   GITHUB_REVIEW_AUDIT_STATES,
   type GitHubAuditPull,
+  type GitHubReviewDismissal,
   type GitHubAuditReview,
   type GitHubAuditTemplate,
 } from "./reviewAudit.js";
@@ -16,7 +17,13 @@ import {
   GITHUB_AUDIT_LIST_PART_SIZES,
 } from "./reviewAuditWindowRun.js";
 import { sourceRevision } from "./reviewBody.js";
-import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
+import {
+  gitHubJsonObject,
+  gitHubRefusalTiming,
+  isGitHubReviewWriter,
+  gitHubReviewReadReply,
+  type GitHubReviewRead,
+} from "./reviewPull.js";
 import { listGitHubReviewTemplateCatalog } from "./reviewTemplates.js";
 import type { GitHubTemplateSourceOptions } from "./reviewTemplateTool.js";
 
@@ -43,6 +50,8 @@ export interface Refused {
   readonly refused: GitHubReadRefusal;
   /** What the model does next, when the refusal has a remedy of its own. */
   readonly message?: string;
+  /** GitHub's timing facts of a rate limit (`resetAt`, `retryAfterSeconds`), so no one retries early. */
+  readonly facts?: CatalogJsonObject;
 }
 
 export function operationRequest(
@@ -71,7 +80,10 @@ function rowsOf(
   keepReadable: boolean,
 ): Rows | Refused {
   const reply = gitHubReviewReadReply(response);
-  if ("reason" in reply) return { refused: reply.reason };
+  if ("reason" in reply) {
+    const facts = gitHubRefusalTiming(reply);
+    return { refused: reply.reason, ...(Object.keys(facts).length === 0 ? {} : { facts }) };
+  }
   if (!Array.isArray(reply.body)) return { refused: "github-response-unavailable" };
   const objects = reply.body.map(gitHubJsonObject);
   const readable = objects.filter((row) => row !== undefined);
@@ -128,9 +140,6 @@ export function positive(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-/** The `author_association` values of an account that may decide a pull request's review state. */
-const WRITE_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
-
 /**
  * A review row of a documented state, a usable id and a text (which may be empty); anything else
  * is not guessed at.
@@ -152,7 +161,7 @@ function auditReview(row: Readonly<Record<string, unknown>>): GitHubAuditReview 
       ? { commit: commit.toLowerCase() }
       : {}),
     ...(submitted === undefined ? {} : { submittedAt: submitted }),
-    writer: WRITE_ASSOCIATIONS.has(String(row.author_association)),
+    writer: isGitHubReviewWriter(row.author_association),
   };
 }
 
@@ -199,6 +208,78 @@ async function reviewPages(
   if (!list.more) return pageRead;
   if (page === GITHUB_AUDIT_REVIEWS_PAGES_MAX) return { ...pageRead, reviewsTruncated: true };
   return reviewPages(read, repository, pageRead, page + 1);
+}
+
+/** Event rows are small; a page is read whole, and halved when the transport cuts it. */
+const GITHUB_AUDIT_EVENTS_PART_SIZES = [100, 20, 4, 1] as const;
+/** A pull request with more event pages than this (1,000 events) is not read to its end. */
+const GITHUB_AUDIT_EVENTS_PAGES_MAX = 10;
+const DISMISSED_STATES: Readonly<Record<string, GitHubReviewDismissal["originalState"]>> = {
+  approved: "APPROVED",
+  changes_requested: "CHANGES_REQUESTED",
+};
+
+/** One `review_dismissed` event as a dismissal, or nothing when a field is not what GitHub documents. */
+function dismissalEvent(
+  row: Readonly<Record<string, unknown>>,
+): readonly [number, GitHubReviewDismissal] | undefined {
+  if (row.event !== "review_dismissed") return undefined;
+  const dismissed = gitHubJsonObject(row.dismissed_review);
+  const id = positive(dismissed?.review_id);
+  const state =
+    typeof dismissed?.state === "string" ? DISMISSED_STATES[dismissed.state] : undefined;
+  const at = submittedAt(row.created_at);
+  return id === undefined || state === undefined || at === undefined
+    ? undefined
+    : [id, { dismissedAt: at, originalState: state }];
+}
+
+function eventsRequest(
+  repository: GitHubRepository,
+  number: number,
+  page: number,
+  size: number,
+): GitHubRestReadRequest {
+  return {
+    kind: "rest",
+    accept: "json",
+    path: `/repositories/${String(repository.id)}/issues/${String(number)}/events`,
+    query: new URLSearchParams({ per_page: String(size), page: String(page) }),
+  };
+}
+
+/**
+ * The dismissals of a pull request's reviews, read from its issue events, one page after another.
+ * A rate limit ends the audit call with GitHub's reset time; any other failure, a page GitHub
+ * still holds past the bound, or a dismissal event that cannot be read leaves the pull request
+ * marked, and its merge decision is then unverified, never guessed.
+ */
+export async function readDismissals(
+  read: GitHubReviewRead,
+  repository: GitHubRepository,
+  pull: GitHubAuditPull,
+): Promise<GitHubAuditPull | Refused> {
+  const found = new Map<number, GitHubReviewDismissal>();
+  for (let page = 1; page <= GITHUB_AUDIT_EVENTS_PAGES_MAX; page += 1) {
+    const list = await pagedRows(
+      read,
+      (at, size) => eventsRequest(repository, pull.number, at, size),
+      page,
+      GITHUB_AUDIT_EVENTS_PART_SIZES,
+      true,
+    );
+    if ("refused" in list)
+      return list.refused === "primary-rate-limit" || list.refused === "secondary-rate-limit"
+        ? list
+        : { ...pull, dismissalsUnavailable: true };
+    for (const row of list.rows) {
+      const entry = dismissalEvent(row);
+      if (entry !== undefined && !found.has(entry[0])) found.set(entry[0], entry[1]);
+    }
+    if (list.unreadable > 0) return { ...pull, dismissalsUnavailable: true };
+    if (!list.more) return { ...pull, dismissals: found };
+  }
+  return { ...pull, dismissalsUnavailable: true };
 }
 
 /** List pages that make up one page of the page audit: a list page is small enough to transport. */

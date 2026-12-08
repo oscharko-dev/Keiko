@@ -3,6 +3,7 @@ import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import {
   explicitPull,
   foreignLinkBesideOwnGuidance,
+  foreignLinkOfTurn,
   foreignPullLink,
   foreignPullLinkBesideOwn,
 } from "./chatTurn.js";
@@ -240,5 +241,33 @@ describe("a pull request link that belongs to another GitHub than the Pod's", ()
     expect(
       foreignPullLink(`${filler} https://octo.ghe.com/upstream-organization/primary/pull/7`, pod),
     ).toEqual({ podHost: "github.com", linkHost: "octo.ghe.com" });
+  });
+});
+
+describe("a link inside the text of a comment command", () => {
+  const hosted = githubConnectionEndpoints("https://ghe.example.test");
+  if (hosted === undefined) throw new TypeError("Invalid fixture URL");
+  const pod = {
+    pod: { repositories: [UPSTREAM] },
+    binding: { endpoints: hosted },
+  } as unknown as ResolvedGitHubPod;
+  const COMMENT = "Comment on PR #7: fixed upstream in https://github.com/org/lib/pull/42";
+
+  it("does not refuse the turn: only the write target decides", () => {
+    // The Pod's own #7 is the target; the link to another GitHub is part of the comment text.
+    expect(foreignPullLink(COMMENT, pod)).toEqual({
+      podHost: "ghe.example.test",
+      linkHost: "github.com",
+    });
+    expect(foreignLinkOfTurn(COMMENT, pod)).toBeUndefined();
+  });
+
+  it("still names a foreign link in the target of the command and in an ordinary request", () => {
+    const foreign = "https://github.com/org/lib/pull/42";
+    expect(foreignLinkOfTurn(`Please review ${foreign}`, pod)).toEqual({
+      podHost: "ghe.example.test",
+      linkHost: "github.com",
+    });
+    expect(foreignLinkOfTurn(`Comment on PR #7: fine. Also see ${foreign}`, pod)).toBeUndefined();
   });
 });

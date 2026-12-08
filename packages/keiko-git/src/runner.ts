@@ -706,6 +706,12 @@ export interface GitConnectorTransport {
   readonly noProxy?: readonly string[] | undefined;
   /** Absolute path of the governed PEM bundle Git must trust in addition to its own roots. */
   readonly caBundlePath?: string | undefined;
+  /**
+   * The HTTPS address this process talks to. curl's NO_PROXY knows no port, so a `host:port` rule
+   * is kept (as `host`) only when it names this target's host and port, and dropped otherwise: the
+   * gateway matches such a rule against that exact host and port only.
+   */
+  readonly target?: string | undefined;
 }
 
 /** The `-c` values and environment one governed transport adds to a connected Git process. */
@@ -740,10 +746,10 @@ function validProxyUrl(value: string): boolean {
 export function gitConnectorTransportSettings(
   transport: GitConnectorTransport | undefined,
 ): GitConnectorTransportSettings | undefined {
-  const { httpsProxy, noProxy, caBundlePath } = transport ?? {};
+  const { httpsProxy, noProxy, caBundlePath, target } = transport ?? {};
   const trust = caConfigArgs(caBundlePath);
   const proxy = proxyConfigArgs(httpsProxy, caBundlePath);
-  const env = noProxyEnv(noProxy);
+  const env = noProxyEnv(noProxy, target);
   if (trust === undefined || proxy === undefined || env === undefined) return undefined;
   return { configArgs: [...proxy, ...trust], env };
 }
@@ -768,29 +774,54 @@ function proxyConfigArgs(
   return args;
 }
 
-// curl reads NO_PROXY itself and knows no port in an entry, so `host:port` would never match and Git
-// would send a host the gateway reaches directly through the proxy. Each entry is given without its
-// port, and a list that holds `*` is `*` alone, which is how curl reads "every host".
+// curl reads NO_PROXY itself and knows no port in an entry, so a `host:port` rule would never match.
+// Giving it without its port would widen it to every port and subdomain, so such a rule is kept as
+// `host` only when it names the target's own host and port, and dropped otherwise. A list that holds
+// `*` is `*` alone, which is how curl reads "every host".
 function noProxyEnv(
   noProxy: readonly string[] | undefined,
+  target: string | undefined,
 ): Readonly<Record<string, string>> | undefined {
-  const entries = curlNoProxyEntries(noProxy ?? []);
+  const entries = curlNoProxyEntries(noProxy ?? [], target);
   if (entries.length === 0) return {};
   const joined = entries.join(",");
   if (hasControlCharacter(joined)) return undefined;
   return { NO_PROXY: joined, no_proxy: joined };
 }
 
-function curlNoProxyEntries(noProxy: readonly string[]): readonly string[] {
+function curlNoProxyEntries(
+  noProxy: readonly string[],
+  target: string | undefined,
+): readonly string[] {
   const entries = noProxy.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
   if (entries.includes("*")) return ["*"];
-  return [...new Set(entries.map(withoutPort))];
+  const goal = noProxyTarget(target);
+  const kept: string[] = [];
+  for (const entry of entries) {
+    const rule = portRule(entry);
+    if (rule === undefined) kept.push(entry.replace(/^\[([^\]]+)\]$/u, "$1"));
+    else if (rule.host === goal?.host && rule.port === goal.port) kept.push(rule.host);
+  }
+  return [...new Set(kept)];
 }
 
-function withoutPort(entry: string): string {
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/u.exec(entry);
-  if (bracketed !== null) return bracketed[1] ?? entry;
-  return entry.replace(/^([^:]+):\d+$/u, "$1");
+interface HostPort {
+  readonly host: string;
+  readonly port: string;
+}
+
+function noProxyTarget(target: string | undefined): HostPort | undefined {
+  if (target === undefined || !URL.canParse(target)) return undefined;
+  const url = new URL(target);
+  const host = url.hostname.toLowerCase().replace(/^\[/u, "").replace(/\]$/u, "");
+  return { host, port: url.port === "" ? (url.protocol === "https:" ? "443" : "80") : url.port };
+}
+
+// A rule that names a port: `host:port` or `[ipv6]:port`. A bare IPv6 address has several colons.
+function portRule(entry: string): HostPort | undefined {
+  const match = /^\[([^\]]+)\]:(\d+)$|^([^:]+):(\d+)$/u.exec(entry.toLowerCase());
+  if (match === null) return undefined;
+  return { host: match[1] ?? match[3] ?? "", port: String(Number(match[2] ?? match[4])) };
 }
 
 /**

@@ -38,14 +38,18 @@ import {
   readGitHubFetchRefspecs,
   type FetchRefspecs,
 } from "./githubFetchRefspecs.js";
-import { readPullUpstream, type PinnedSyncDestination } from "./syncDestinationPin.js";
+import {
+  readPullUpstream,
+  recordOtherRemoteRefusal,
+  type PinnedSyncDestination,
+} from "./syncDestinationPin.js";
 import {
   ignoredFileCheckUnavailable,
   integrateTracking,
   trackingRef,
   IGNORED_FILE_IN_THE_WAY,
 } from "./syncIntegration.js";
-import { BRANCH_UPSTREAM } from "./syncUnreviewedPull.js";
+import { BRANCH_UPSTREAM, OTHER_REMOTE_REFUSAL } from "./syncUnreviewedPull.js";
 
 interface GitHubNativeFetchOptions {
   readonly remoteAlias: string;
@@ -365,7 +369,11 @@ function nativeTransfer(
 
 /** The remote branch a pull merges: the card's, the branch tracking another one, unread, or none. */
 type ImportMerge =
-  { readonly ref: string; readonly tracking?: string | undefined } | "changed" | "unread" | "none";
+  | { readonly ref: string; readonly tracking?: string | undefined }
+  | "changed"
+  | "unread"
+  | "none"
+  | "other-remote";
 
 /**
  * A Chat pull reads, right before the import, which remote branch its branch tracks and holds it to
@@ -393,6 +401,14 @@ async function unreviewedMerge(
 ): Promise<ImportMerge> {
   const upstream = await readPullUpstream(read, options.remoteAlias, branch, invocation);
   const tracking = trackingRef(upstream?.name);
+  // The pull names a remote that is not its branch's upstream remote: the upstream is a ref this
+  // fetch never refreshed, so joining it would report a stale branch as current.
+  if (
+    upstream?.remote !== undefined &&
+    upstream.remote !== "." &&
+    upstream.remote !== options.remoteAlias
+  )
+    return "other-remote";
   return upstream?.remote !== options.remoteAlias ||
     upstream.ref === undefined ||
     tracking === undefined
@@ -412,6 +428,23 @@ interface PrivateImport {
   readonly started: number;
 }
 
+type StoppedMerge = "changed" | "unread" | "other-remote";
+
+function isStoppedMerge(merge: ImportMerge): merge is StoppedMerge {
+  return merge === "changed" || merge === "unread" || merge === "other-remote";
+}
+
+/** The result of a pull whose merge cannot be joined: the card changed, unread, or another remote. */
+function stoppedImportMerge(
+  options: GitHubNativeFetchOptions,
+  merge: StoppedMerge,
+): GitProcessResult {
+  if (merge === "changed") return options.reviewed?.stop() ?? NOT_STARTED;
+  if (merge === "unread") return stoppedFetch(options, "plan-unavailable");
+  recordOtherRemoteRefusal(options.activityLog ?? processServerLogSink(), options.correlationId);
+  return OTHER_REMOTE_REFUSAL;
+}
+
 async function importPrivately(
   options: GitHubNativeFetchOptions,
   read: GitProcessRunner,
@@ -420,8 +453,7 @@ async function importPrivately(
   invocation: GitProcessOptions,
 ): Promise<GitProcessResult> {
   const merge = await importMerge(options, read, plan, invocation);
-  if (merge === "changed") return options.reviewed?.stop() ?? NOT_STARTED;
-  if (merge === "unread") return stoppedFetch(options, "plan-unavailable");
+  if (isStoppedMerge(merge)) return stoppedImportMerge(options, merge);
   // A pull with a card joins the card's upstream; a pull without one joins the branch's own.
   const tracking = merge === "none" ? undefinedUnlessPull(plan) : merge.tracking;
   if (merge !== "none" && tracking === undefined) return stoppedFetch(options, "plan-unavailable");

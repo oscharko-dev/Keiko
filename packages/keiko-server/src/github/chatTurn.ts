@@ -274,6 +274,18 @@ export function foreignPullLink(
 }
 
 /**
+ * The foreign link that blocks a turn. A comment command ("Comment on PR #7: ...") names its write
+ * target before the colon; what follows is the text to post, and a link to another GitHub inside
+ * it is only text, so only the target part is scanned.
+ */
+export function foreignLinkOfTurn(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  return foreignPullLink(githubWriteTargetText(content), pod);
+}
+
+/**
  * The first foreign pull request link of a message that also links one of the Pod's own GitHub.
  * The turn is answered from the own link, so this link is never read; it is named to the model
  * so Pod data is not presented as that other host's.
@@ -765,7 +777,7 @@ function reviewContext(
     observeRead,
     personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
     explicitPull: targets.explicit,
-    foreignLink: foreignPullLink(targets.message.content, pod),
+    foreignLink: foreignLinkOfTurn(targets.message.content, pod),
     writeTarget: writeTargetFor(targets.message.content, pod),
     continuation: targets.continuation,
     listSnapshots: new Map(),

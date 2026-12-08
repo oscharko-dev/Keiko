@@ -171,22 +171,38 @@ it.each(["jira", "github"] as const)(
   },
 );
 
-it("keeps the full state for a check in an idle directory and frees the lock afterwards", () => {
-  inDirectory((directory) => {
-    const check = openConnectorState(directory, "jira", "check");
-    expect(existsSync(join(directory, "jira.sqlite"))).toBe(true);
-    check.close();
-    openConnectorState(directory, "jira").close();
-  });
-});
+// #4659 review: a check took the exclusive writer lock whenever it was free, so a running check
+// stopped the server from starting ("already in use"). A check never holds the lock.
+it.each(["jira", "github"] as const)(
+  "lets a %s server start while a check is open, and a check start beside the server",
+  (connector) => {
+    inDirectory((directory) => {
+      const check = openConnectorState(directory, connector, "check");
+      try {
+        expect(existsSync(join(directory, `${connector}.sqlite`))).toBe(false);
+        const server = openConnectorState(directory, connector);
+        try {
+          const second = openConnectorState(directory, connector, "check");
+          second.close();
+          expect(() => openConnectorState(directory, connector)).toThrow(/already in use/u);
+        } finally {
+          server.close();
+        }
+      } finally {
+        check.close();
+      }
+      openConnectorState(directory, connector).close();
+    });
+  },
+);
 
-it("still refuses a second server start while a check or a server holds the directory", () => {
+it("still refuses a second server start while a server holds the directory", () => {
   inDirectory((directory) => {
-    const check = openConnectorState(directory, "github", "check");
+    const server = openConnectorState(directory, "github");
     try {
       expect(() => openConnectorState(directory, "github")).toThrow(/already in use/u);
     } finally {
-      check.close();
+      server.close();
     }
   });
 });

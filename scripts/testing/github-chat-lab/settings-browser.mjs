@@ -45,7 +45,7 @@ export async function selectPort() {
   return port;
 }
 
-function systemProgramPaths() {
+export function systemProgramPaths() {
   if (process.platform !== "win32") return ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   return [join(process.env.SystemRoot ?? "C:\\Windows", "System32")];
 }
@@ -56,7 +56,7 @@ function systemProgramPaths() {
  * well; otherwise it resolves the state directory from this driver's environment and those lines
  * land in the working directory's `.keiko`, outside the run's evidence.
  */
-function labActivityLog(directory) {
+export function labActivityLog(directory) {
   const activityLog = createFileServerLogSink(directory, { level: "debug" });
   const previous = getServerLogger();
   setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
@@ -66,6 +66,28 @@ function labActivityLog(directory) {
       setServerLogger(previous);
       activityLog.close?.();
     },
+  };
+}
+
+/** Serves the built UI and the product's handlers on one loopback port; returns the function that stops them. */
+export async function serveProduct(deps, port, { activityLog, closeLog }) {
+  const csp = buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8")));
+  const server = createUiServer({ port, handlerDeps: deps, staticRoot: STATIC, csp, activityLog });
+  try {
+    await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
+  } catch (error) {
+    await deps.dispose?.();
+    closeLog();
+    throw error;
+  }
+  return async () => {
+    try {
+      server.closeAllConnections();
+      await new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
+    } finally {
+      await deps.dispose?.();
+      closeLog();
+    }
   };
 }
 
@@ -97,24 +119,7 @@ export async function startProduct(directory, port, secret, { nativeCoding = fal
   mkdirSync(projectPath, { recursive: true, mode: 0o700 });
   if (!deps.store.listProjects().some(({ path }) => path === projectPath))
     deps.store.createProject(projectPath);
-  const csp = buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8")));
-  const server = createUiServer({ port, handlerDeps: deps, staticRoot: STATIC, csp, activityLog });
-  try {
-    await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
-  } catch (error) {
-    await deps.dispose?.();
-    closeLog();
-    throw error;
-  }
-  return async () => {
-    try {
-      server.closeAllConnections();
-      await new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
-    } finally {
-      await deps.dispose?.();
-      closeLog();
-    }
-  };
+  return await serveProduct(deps, port, { activityLog, closeLog });
 }
 
 export async function openPodHub(page) {

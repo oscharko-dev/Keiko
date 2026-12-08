@@ -39,6 +39,11 @@ interface BranchSelectorProps {
   /** Why switching branches cannot be used right now (an unfinished Git operation); the trigger says so. */
   readonly switchBlockedReason?: string | undefined;
   readonly onRetryBranches: () => void;
+  /**
+   * HEAD is detached and has a commit (a `clone --branch <tag>` checkout), so a branch can start
+   * there even when the repository lists no local branch.
+   */
+  readonly detachedWithCommit?: boolean | undefined;
 }
 
 function branchMatches(branch: GitBranchListEntry, query: string): boolean {
@@ -71,8 +76,10 @@ export function BranchSelector({
   createBlockedReason,
   switchBlockedReason,
   onRetryBranches,
+  detachedWithCommit = false,
 }: BranchSelectorProps): ReactNode {
   const switchBlocked = switchBlockedReason !== undefined;
+  const nothingToStartFrom = branches.length === 0 && !detachedWithCommit;
   const tUi = useOptionalWidgetTranslate();
   const t = useOptionalWidgetTranslate();
   const [open, setOpen] = useState(false);
@@ -213,7 +220,7 @@ export function BranchSelector({
         type="button"
         aria-label={t("gitClientWindow.ui.newBranch")}
         disabled={
-          disabled || loading || branches.length === 0 || busy || createBlockedReason !== undefined
+          disabled || loading || nothingToStartFrom || busy || createBlockedReason !== undefined
         }
         title={createBlockedReason}
         style={{

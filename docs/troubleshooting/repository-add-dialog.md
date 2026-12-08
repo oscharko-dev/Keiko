@@ -78,6 +78,13 @@ moved into the destination, and the finished clone was kept. Its `keptClone` fie
 folder and why: `busy` when something held the folder, `other` for any other refusal (a disk
 error, a name the system refuses). The dialog keeps that sentence in sight on the Open local
 repository tab, where the person adds the kept folder.
+`GIT_CLONE_PRIVATE_NEEDS_POD` (`repository-access-refused`) means a GitHub host (github.com,
+`*.ghe.com` or a GitHub connection's host) refused the clone. Keiko never lends this computer's own
+Git sign-in to GitHub, and Pods are the one place a GitHub connection is configured, so a private
+github.com repository needs a GitHub Pod, also when no GitHub connection exists yet. A Git message
+such as "could not read Username" never reaches the person; this sentence names Knowledge Pods
+instead. A checkout that fails after a finished transfer (a file name the system refuses, a full
+disk) is `GIT_CLONE_FAILED` with its own sentence, never a credential refusal.
 
 **Diagnostic Steps**
 
@@ -93,7 +100,7 @@ sentence.
 **Resolution**
 
 Follow the sentence shown. For a refused sign-in, check the GitHub connection in Knowledge Pods or
-the sign-in for that server. For a clone that took too long, try again or clone a smaller
+the sign-in for that server. For a private github.com repository without a connection, connect GitHub and add the repository to a GitHub Pod in Knowledge Pods. For a clone that took too long, try again or clone a smaller
 repository. For a destination that belongs to another user, choose another destination. For
 `folder-denied`, choose a folder outside the denied locations or enter its path by hand. For two
 Pods holding one repository, keep it in one Pod in Knowledge Pods. For an untrusted certificate

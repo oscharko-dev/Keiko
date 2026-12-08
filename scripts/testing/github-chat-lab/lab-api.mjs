@@ -137,6 +137,65 @@ export function labUploadApi(token, { fetchImpl = globalThis.fetch, signal } = {
   };
 }
 
+const LOG_ROUTE =
+  /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/actions\/jobs\/[1-9]\d{0,18}\/logs$/u;
+const LOG_STORAGE_SUFFIXES = [".blob.core.windows.net", ".actions.githubusercontent.com"];
+const LOG_MAX_BYTES = 16 * 1024 * 1024;
+
+function logStorageUrl(location) {
+  const url = typeof location === "string" ? URL.parse(location) : null;
+  requireLab(
+    url !== null &&
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      LOG_STORAGE_SUFFIXES.some((suffix) => url.hostname.toLowerCase().endsWith(suffix)),
+    "github-log-storage-refused",
+  );
+  return url;
+}
+
+async function boundedText(response) {
+  requireLab(response.ok && response.body !== null, "github-log-unreadable");
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    requireLab(length <= LOG_MAX_BYTES, "github-response-too-large");
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * A failed job's log as GitHub serves it, read independently of Keiko: the credential goes to the
+ * API only, the one redirect is followed to GitHub's own log storage without it, and nothing else.
+ */
+export function labJobLogApi(token, { fetchImpl = globalThis.fetch, signal } = {}) {
+  return async function readJobLog(path) {
+    requireLab(typeof path === "string" && LOG_ROUTE.test(path), "bad-api-route");
+    try {
+      const first = await fetchImpl(
+        requestUrl(path),
+        requestOptions(token, signal, "GET", undefined, "json"),
+      );
+      await first.body?.cancel();
+      requireLab(first.status === 302, "github-log-redirect-missing");
+      const storage = logStorageUrl(first.headers.get("location"));
+      const second = await fetchImpl(storage, {
+        method: "GET",
+        redirect: "manual",
+        headers: { Accept: "text/plain", "Accept-Encoding": "identity" },
+        signal: requestSignal(signal),
+      });
+      return await boundedText(second);
+    } catch (error) {
+      if (error instanceof LabError) throw error;
+      throw new LabError(signal?.aborted ? "journey-interrupted" : "github-transport-failed");
+    }
+  };
+}
+
 export function expectGitHub(response, expected, code) {
   requireLab(response.status === expected, code);
   return response.value;

@@ -50,6 +50,8 @@ export interface PullRecoveryPorts {
   readonly operationTarget: (kind: GitOperationInProgressKind) => Promise<string | undefined>;
   /** Whether a path is one Keiko may show a person. */
   readonly nameable: (path: string) => boolean;
+  /** Told once Keiko aborted a merge or rebase its own join left in progress, and how it ended. */
+  readonly undone?: ((kind: "merge" | "rebase", restored: boolean) => void) | undefined;
 }
 
 /**
@@ -69,11 +71,23 @@ export interface PullJoinWitness {
   readonly refusedToStart: () => void;
   /** Whether a join was started by this pull. */
   readonly started: () => boolean;
+  /** The branch the pull was reviewed for; the join runs only while HEAD is still that branch. */
+  readonly reviewedBranch?: string | undefined;
+  /** Told when the join did not run because HEAD left the reviewed branch after the fetch. */
+  readonly headChanged?: (() => void) | undefined;
 }
 
-export function createPullJoinWitness(): PullJoinWitness {
+/** What a join's witness is created with: the reviewed branch and who learns it was left. */
+export interface PullJoinWitnessOptions {
+  readonly reviewedBranch?: string | undefined;
+  readonly onHeadChanged?: (() => void) | undefined;
+}
+
+export function createPullJoinWitness(options: PullJoinWitnessOptions = {}): PullJoinWitness {
   let started = false;
   return {
+    reviewedBranch: options.reviewedBranch,
+    headChanged: options.onHeadChanged,
     beforeJoin: async (operationInProgress): Promise<boolean> => {
       if (await operationInProgress()) return false;
       started = true;
@@ -151,6 +165,16 @@ export async function recoverStoppedPull(
   if (!pull.joinStarted || !(await startedByThisPull(ports, kind, pull)))
     return { files: [], fileCount: 0, restored: false, foreign: true };
   const conflicts = await conflictedFiles(ports);
+  const restored = await abortOperation(ports, kind, headBefore);
+  return { files: conflicts.files, fileCount: conflicts.count, restored };
+}
+
+/** Aborts the operation and proves it: the abort ran, nothing is left and HEAD is where it was. */
+async function abortOperation(
+  ports: PullRecoveryPorts,
+  kind: GitOperationInProgressKind,
+  headBefore: string | undefined,
+): Promise<boolean> {
   const aborted = await (ports.abort ?? ports.run)(ABORT_ARGS[kind]);
   const left = await ports.operationInProgress();
   const headAfter = await readHeadCommit(ports.run);
@@ -159,7 +183,9 @@ export async function recoverStoppedPull(
     left === undefined &&
     headBefore !== undefined &&
     headAfter === headBefore;
-  return { files: conflicts.files, fileCount: conflicts.count, restored };
+  // A pull only ever starts a merge or a rebase, and that is all the abort here undoes.
+  if (kind === "merge" || kind === "rebase") ports.undone?.(kind, restored);
+  return restored;
 }
 
 /** What a strategy pull that stopped in the middle of a merge or rebase reports after the undo. */

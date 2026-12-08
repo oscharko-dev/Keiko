@@ -140,13 +140,32 @@ function statusItem(
   };
 }
 
-function summaryNote(failures: GitHubCheckFailures, leftOut: boolean): string | undefined {
-  const notes = [
-    ...(leftOut ? [LEFT_OUT_NOTE] : []),
-    ...(failures.statusUnavailable ? [STATUS_NOTE] : []),
-    ...(failures.jobDetailUnavailable ? [JOB_DETAIL_NOTE] : []),
-    ...(failures.logUnavailable ? [LOG_NOTE] : []),
-  ];
+const GAP_NOTES = [
+  ["left-out", LEFT_OUT_NOTE],
+  ["status", STATUS_NOTE],
+  ["job-detail", JOB_DETAIL_NOTE],
+  ["log", LOG_NOTE],
+] as const;
+
+/**
+ * The closed flags of what this read could not cover, in the order the model is told. The card
+ * localises them; the model reads the English note.
+ */
+function summaryGaps(
+  failures: GitHubCheckFailures,
+  leftOut: boolean,
+): readonly (typeof GAP_NOTES)[number][0][] {
+  const present = {
+    "left-out": leftOut,
+    status: failures.statusUnavailable,
+    "job-detail": failures.jobDetailUnavailable,
+    log: failures.logUnavailable,
+  };
+  return GAP_NOTES.flatMap(([gap]) => (present[gap] ? [gap] : []));
+}
+
+function summaryNote(gaps: readonly (typeof GAP_NOTES)[number][0][]): string | undefined {
+  const notes = GAP_NOTES.flatMap(([gap, note]) => (gaps.includes(gap) ? [note] : []));
   return notes.length === 0 ? undefined : notes.join(" ");
 }
 
@@ -172,7 +191,8 @@ function summaryItem(
   countKnown: boolean,
   leftOut: boolean,
 ): CatalogJsonObject {
-  const note = summaryNote(failures, leftOut);
+  const gaps = summaryGaps(failures, leftOut);
+  const note = summaryNote(gaps);
   return {
     type: "summary",
     commit: failures.context.headSha,
@@ -182,7 +202,7 @@ function summaryItem(
       : {}),
     status:
       failures.context.completeness.complete && countKnown && !leftOut ? "complete" : "incomplete",
-    ...(note === undefined ? {} : { text: note }),
+    ...(note === undefined ? {} : { text: note, gaps: [...gaps] }),
   };
 }
 

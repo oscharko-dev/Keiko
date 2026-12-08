@@ -50,6 +50,7 @@ function pageRequest(
   key: FactRead,
   page: number,
   commit?: string,
+  size: number = MAX_FACT_ROWS,
 ): GitHubOperationRequest | undefined {
   const operation = OPERATIONS.get(key);
   if (operation === undefined) return undefined;
@@ -58,7 +59,7 @@ function pageRequest(
     ...(commit === undefined ? {} : { commit }),
     page,
   });
-  if (request?.kind === "rest") request.query.set("per_page", String(MAX_FACT_ROWS));
+  if (request?.kind === "rest") request.query.set("per_page", String(size));
   return request;
 }
 
@@ -192,12 +193,13 @@ export async function* gitHubPublicationPages(
   read: GitHubReviewRead,
   pull: GitHubReviewPull,
   key: PublicationRead,
+  size: number = MAX_FACT_ROWS,
 ): AsyncGenerator<readonly FactRow[] | { readonly reason: GitHubReadRefusal }> {
   const seen = new Set<string>();
   for (let page = 1; ; page += 1) {
     const result = await factPage(
       read,
-      pageRequest(pull, key, page, pull.snapshot.head),
+      pageRequest(pull, key, page, pull.snapshot.head, size),
       undefined,
     );
     if ("reason" in result) {

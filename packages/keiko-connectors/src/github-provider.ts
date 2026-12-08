@@ -132,6 +132,7 @@ export {
   type GitHubPullTemplateRead,
 } from "./github-provider/pullTemplate.js";
 export {
+  describeGitHubThread,
   readGitHubThreadTarget,
   type GitHubThreadTarget,
 } from "./github-provider/everydayThread.js";

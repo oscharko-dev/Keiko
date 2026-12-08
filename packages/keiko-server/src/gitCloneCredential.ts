@@ -25,8 +25,11 @@ import { currentGatewayEgressConfig } from "./redaction-secrets.js";
 /**
  * How one clone authenticates. A repository inside a verified GitHub Pod is cloned with that
  * connection's credential through the one-use channel (never argv, URL or environment). Any other
- * address keeps the machine's Git credentials, except that the origins of the person's GitHub
- * connections never fall back to the machine's helpers (the same rule as sync).
+ * address keeps the machine's Git credentials, except that github.com, *.ghe.com and the origins of
+ * the person's GitHub connections never fall back to the machine's helpers (the same rule as sync).
+ * This is deliberate, also when the person has no GitHub connection at all: Pods are the one place
+ * a GitHub connection is configured, so a private GitHub repository without a connection needs a
+ * GitHub Pod, and the clone ends with GIT_CLONE_PRIVATE_NEEDS_POD naming Knowledge Pods.
  */
 export type CloneCredentialPlan =
   | {
@@ -157,6 +160,7 @@ interface TransportReport {
 export function gitConnectorTransport(
   deps: Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env" | "diagnostics">>,
   correlationId: string = UNKNOWN_CORRELATION_ID,
+  target?: string,
 ): GitConnectorTransport | undefined {
   const { env } = deps;
   // Every production caller knows its environment; a narrow test seam that does not has none.
@@ -168,16 +172,19 @@ export function gitConnectorTransport(
     env,
   });
   if (egress === undefined) return undefined;
-  return transportOf(egress, resolveRuntimeStateDir(env), {
-    diagnostics: deps.diagnostics,
-    correlationId,
-  });
+  return transportOf(
+    egress,
+    resolveRuntimeStateDir(env),
+    { diagnostics: deps.diagnostics, correlationId },
+    target,
+  );
 }
 
 function transportOf(
   egress: NonNullable<ReturnType<typeof currentGatewayEgressConfig>>,
   stateDir: string,
   report: TransportReport,
+  target: string | undefined,
 ): GitConnectorTransport | undefined {
   const { noProxy, caBundlePath } = egress;
   // Git's target is always HTTPS, and the gateway sends an HTTPS target through the HTTPS proxy, or
@@ -191,8 +198,20 @@ function transportOf(
   if (httpsProxy === undefined && ca === undefined) return undefined;
   return {
     ...(httpsProxy === undefined ? {} : { httpsProxy }),
-    ...(noProxy === undefined || noProxy.length === 0 ? {} : { noProxy }),
     ...(ca === undefined ? {} : { caBundlePath: ca }),
+    ...bypassFields(noProxy, target),
+  };
+}
+
+// The bypass list and the address the transfer talks to: a `host:port` NO_PROXY rule survives only
+// for this target.
+function bypassFields(
+  noProxy: readonly string[] | undefined,
+  target: string | undefined,
+): Pick<GitConnectorTransport, "noProxy" | "target"> {
+  return {
+    ...(noProxy === undefined || noProxy.length === 0 ? {} : { noProxy }),
+    ...(target === undefined ? {} : { target }),
   };
 }
 
@@ -214,7 +233,7 @@ export function planCloneCredential(
   if (credential === undefined) return { kind: "unavailable" };
   const { owner, name } = binding.repository;
   const spawn = credential.wrapSpawn(nodeSpawnFn);
-  const transport = gitConnectorTransport(deps, scope.correlationId);
+  const transport = gitConnectorTransport(deps, scope.correlationId, binding.endpoints.webUrl);
   return {
     kind: "connection",
     repositoryUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,

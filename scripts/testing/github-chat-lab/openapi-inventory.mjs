@@ -81,6 +81,9 @@ export const SECONDARY_READS = new Map([
   ["GET /repos/{owner}/{repo}/issues/comments/{comment_id}", ["github.comment-issue"]],
   ["GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", ["governed-write"]],
   ["GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", ["governed-write"]],
+  // The windowed review audit reads when a dismissed review was dismissed: the review row keeps
+  // its submission time, the issue's review_dismissed event carries the dismissal time.
+  ["GET /repos/{owner}/{repo}/issues/{issue_number}/events", ["github.review-audit"]],
   [
     "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments",
     ["governed-write"],

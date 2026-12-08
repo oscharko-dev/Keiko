@@ -1,5 +1,6 @@
 import { isGitObjectId } from "./git-repository.js";
-import { isGitHubOwnerAndRepo, GITHUB_ISSUE_NUMBER_MAX } from "./github-issue-reference.js";
+import { GITHUB_ISSUE_NUMBER_MAX } from "./github-issue-reference.js";
+import { isGitHubConnectorRepositorySlug } from "./github-connectors.js";
 import {
   gitDeliveryObservationFailure,
   isGitDeliveryObservationFailure,
@@ -138,7 +139,7 @@ function contextIdentity(value: Record<string, unknown>): boolean {
     value.trust === "untrusted-provider-content" &&
     value.usage === "diagnostic-data-only" &&
     typeof value.repository === "string" &&
-    isGitHubOwnerAndRepo(value.repository) &&
+    isGitHubConnectorRepositorySlug(value.repository) &&
     count(value.prNumber, GITHUB_ISSUE_NUMBER_MAX, 1) &&
     isGitObjectId(value.headSha) &&
     isGitObjectId(value.baseSha)

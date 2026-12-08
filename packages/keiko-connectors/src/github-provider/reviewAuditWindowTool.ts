@@ -11,6 +11,7 @@ import { withRecordedTemplates } from "./reviewAuditHistory.js";
 import {
   operationRequest,
   pagedRows,
+  readDismissals,
   readPull,
   type Refused,
   type Rows,
@@ -121,6 +122,16 @@ function dateBasis(window: GitHubAuditWindow): Record<string, string> {
   };
 }
 
+/**
+ * What the merge decisions mean, so the model never reads `noApproval` as "merged without any
+ * approval": an approval counts only when written on the merged commit, and a reviewer's request
+ * for changes blocks whichever commit it was written on until they decide again or it is dismissed.
+ */
+const DECISION_BASIS = {
+  approval: "on-merged-commit",
+  changesRequested: "latest-decision-any-commit",
+} as const;
+
 function windowFacts(
   echo: GitHubAuditWindowEcho,
   tally: GitHubAuditTally,
@@ -131,6 +142,7 @@ function windowFacts(
   return {
     ...echo,
     dateBasis: dateBasis(window),
+    decisionBasis: DECISION_BASIS,
     scanned: tally.scanned,
     pulls: tally.matched,
     merged: tally.merged,
@@ -239,6 +251,7 @@ async function collect(
   const reads: WindowReads = {
     listPage: (page) => listWindowPage(read, repository, page),
     readPull: (number) => readPull(read, repository, number),
+    readDismissals: (pull) => readDismissals(read, repository, pull),
     spent: () => spent,
   };
   const chunk = await readWindowChunk(from, window, reads);

@@ -94,11 +94,14 @@ function upstream(readback: Readonly<Record<string, unknown>> = upstreamPull): G
       return reply({ statuses: [{ id: 10, context: "build", state: "success" }] });
     if (operation.path.endsWith("/reviews"))
       return reply([
-        { commit_id: head, user: { id: 15 }, state: "CHANGES_REQUESTED" },
-        { commit_id: head, user: { id: 15 }, state: "APPROVED" },
+        { commit_id: head, user: { id: 15 }, state: "CHANGES_REQUESTED", ...WRITER },
+        { commit_id: head, user: { id: 15 }, state: "APPROVED", ...WRITER },
         { commit_id: head, user: { id: 15 }, state: "COMMENTED" },
         { commit_id: head, user: { id: 17 }, state: "DISMISSED" },
-        { commit_id: base, user: { id: 16 }, state: "CHANGES_REQUESTED" },
+        { commit_id: base, user: { id: 16 }, state: "CHANGES_REQUESTED", ...WRITER },
+        // Accounts GitHub does not show as a writer decide nothing, as in the review audit.
+        { commit_id: head, user: { id: 18 }, state: "APPROVED", author_association: "NONE" },
+        { commit_id: head, user: { id: 19, login: "ci[bot]" }, state: "APPROVED" },
       ]);
     if (operation.path.endsWith("/pulls/2")) return reply(readback);
     return reply({ id: 8, full_name: "team/product", node_id: "NODE_team_product" });
@@ -564,6 +567,8 @@ describe("GitHub review summary title", () => {
     expect(JSON.stringify(reflected.data)).not.toContain(connectionValue);
   });
 });
+
+const WRITER = { author_association: "MEMBER" } as const;
 
 describe("GitHub review facts", () => {
   it("joins every GitHub fact source and renders the same result from the same head", async () => {

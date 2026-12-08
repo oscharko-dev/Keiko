@@ -72,10 +72,11 @@ import {
   type PullConflictRecovery,
   type PullRecoveryPorts,
 } from "./syncPullRecovery.js";
-import { IGNORED_FILE_IN_THE_WAY, trackingRef } from "./syncIntegration.js";
+import { IGNORED_FILE_IN_THE_WAY, JOIN_TIMEOUT_MS, trackingRef } from "./syncIntegration.js";
 import { pullInTwoSteps } from "./syncUnreviewedPull.js";
 import {
   pinSyncDestination,
+  recordPullUndone,
   type PinnedSyncDestination,
   type SyncDestinationPin,
 } from "./syncDestinationPin.js";
@@ -183,8 +184,9 @@ function normalizeSeams(
   // A pull with a card runs through the pin; any other pull fetches and then fast-forwards, so a
   // file Git ignores is never replaced (`git pull` itself has no flag that keeps it).
   const joinRunner = seams.runner === undefined ? observe(gitWorktreeWriteRunner) : readRunner;
+  const diagnostics = { activityLog: sink, correlationId: seams.correlationId };
   const pinned = (runner: GitProcessRunner): GitProcessRunner =>
-    pin?.wrap(runner) ?? pullInTwoSteps(runner, joinRunner, readRunner);
+    pin?.wrap(runner) ?? pullInTwoSteps(runner, joinRunner, readRunner, diagnostics);
   const fallback = pinned(observe(defaultGitNetworkProcessRunner));
   const networkRunner: NormalizedSyncSeams["networkRunner"] = (args, options) => {
     const networkOptions = {
@@ -691,10 +693,24 @@ async function readTargetFile(
 function recoveryPorts(repoRoot: string, seams: NormalizedSyncSeams): PullRecoveryPorts {
   return {
     run: (args) => runGit(repoRoot, seams, args),
-    abort: (args) => runWith(seams.worktreeRunner, repoRoot, seams, args),
+    // The undo of a join gets the join's own time: a bound that ends it first leaves the merge or
+    // rebase in progress, with the join's half-written files behind it.
+    abort: (args) =>
+      runWith(
+        seams.worktreeRunner,
+        repoRoot,
+        { ...seams, timeoutMs: Math.max(seams.timeoutMs, JOIN_TIMEOUT_MS) },
+        args,
+      ),
     operationInProgress: () => gitOperationInProgressKind(repoRoot),
     operationTarget: (kind) => readOperationTarget(repoRoot, seams, kind),
     nameable: (path) => !isDenied(path),
+    undone: (kind, restored): void => {
+      recordPullUndone(
+        { activityLog: seams.statusLog.sink, correlationId: seams.statusLog.correlationId },
+        restored ? `${kind}-aborted` : "abort-not-proven",
+      );
+    },
   };
 }
 
@@ -797,6 +813,18 @@ async function settledOutcome(
   return (await watch.joined()) ? "succeeded" : outcome;
 }
 
+/** What a pull's join reports about itself: the branch it was reviewed for, and who learns it left. */
+function joinWitnessFor(
+  operation: GitSyncOperation,
+  preview: GitSyncPreview,
+  seams: GitDeliverySyncSeams,
+): PullJoinWitness {
+  return createPullJoinWitness({
+    reviewedBranch: operation === "pull" ? preview.branch : undefined,
+    onHeadChanged: seams.destinationPin?.onChanged,
+  });
+}
+
 /**
  * Runs ONE bounded fetch/pull and classifies the outcome. Never governs (no kernel, no policy) — the
  * control surface is the fixed argv + hardened env of the reused runner. After a settled op the
@@ -816,7 +844,7 @@ export async function runSyncExecute(
     authority.denied ||= seams.beforeRemoteDispatch?.() === false;
     return !authority.denied;
   };
-  const witness = createPullJoinWitness();
+  const witness = joinWitnessFor(operation, preview, seams);
   const normalized = normalizeSeams(seams, checkAuthority, preview, witness);
   const watch = await pullRecovery(operation, repoRoot, normalized, seams, witness);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below

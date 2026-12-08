@@ -402,6 +402,35 @@ describe("repository-bound Chat Git write approval", () => {
   });
 
   it.each([
+    "origin/feature/prüfung",
+    "origin/fix/übersicht",
+    "origin/fix/#12",
+    "upstream/feature/日本語",
+  ])("accepts the pull card of a branch tracking %s", (upstream) => {
+    const value = gitWriteApproval({
+      operation: "git.pull",
+      branch: upstream.slice(upstream.indexOf("/") + 1),
+      remote: "origin",
+      upstream,
+      destination: "a.invalid/r",
+    });
+    expect(validateChatToolWriteApprovalView(value)).toEqual({ ok: true, value });
+  });
+
+  it.each(["origin/a\u202Eb", "origin/a\u200Bb", "origin/a\nb", "origin/a\tb", ""])(
+    "refuses a pull card whose upstream is %j",
+    (upstream) => {
+      const value = gitWriteApproval({
+        operation: "git.pull",
+        remote: "origin",
+        upstream,
+        destination: "a.invalid/r",
+      });
+      expect(validateChatToolWriteApprovalView(value).ok).toBe(false);
+    },
+  );
+
+  it.each([
     ["a commit without its message", { operation: "git.commit" }],
     [
       "a commit without its change kinds",

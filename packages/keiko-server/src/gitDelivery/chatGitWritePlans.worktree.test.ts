@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
@@ -420,6 +421,38 @@ describe("a pull whose upstream branch the remote deleted", () => {
     expect(result).toEqual({ outcome: "failed", reason: "upstream-branch-missing" });
     expect(git(fixture.root, "rev-parse", "HEAD")).toBe(before);
   });
+});
+
+describe("a pull on a branch whose name is not plain ASCII", () => {
+  it.each(["feature/prüfung", "fix/übersicht", "fix/#12"])(
+    "shows a card the contract accepts and pulls on %s",
+    async (name) => {
+      const fixture = repositories();
+      personalConfig(fixture.state, "");
+      git(fixture.root, "switch", "--quiet", "--create", name);
+      commitFile(fixture.root, "feature.txt", "feature\n", "Feature");
+      git(fixture.root, "push", "--quiet", "--set-upstream", "origin", name);
+      const planned = await plan(fixture, "git.pull", {});
+      expect(planned.preview).toMatchObject({ branch: name, upstream: `origin/${name}` });
+      const view = {
+        kind: "mcp-chat-write",
+        approvalId: "approval-1",
+        chatId: "chat-1",
+        invocationId: "invocation-1",
+        configurationDigest: "c".repeat(64),
+        actionDigest: "a".repeat(64),
+        state: "pending",
+        operation: "git.pull",
+        gitWrite: { ...planned.preview, effectDigest: "d".repeat(64) },
+      };
+      const checked = validateChatToolWriteApprovalView(view);
+      expect(checked.ok ? [] : checked.errors).not.toContain(
+        "chatWriteApproval.gitWrite is invalid",
+      );
+      const result = await planned.run({ approvals: [], current: () => true });
+      expect(result).toMatchObject({ outcome: "completed" });
+    },
+  );
 });
 
 describe("a pull that would overwrite a file Git ignores", () => {
