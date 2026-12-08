@@ -210,8 +210,16 @@ async function importFixture(): Promise<ImportFixture> {
   const state = await mkdtemp(join(realpathSync(tmpdir()), "keiko-native-fetch-merge-"));
   const home = join(state, "home");
   mkdirSync(join(home, "xdg"), { recursive: true });
+  // The join under test commits with the person's configuration. Git on macOS guesses an identity
+  // where Linux cannot; useConfigOnly makes every platform need the one written here (#4659).
+  writeFileSync(
+    join(home, ".gitconfig"),
+    "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n",
+  );
   vi.stubEnv("HOME", home);
   vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
   const work = join(state, "work");
   gitIn(state, "init", "--quiet", "--initial-branch=main", work);
   const base = commitIn(work, "Base");

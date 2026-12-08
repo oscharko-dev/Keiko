@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
@@ -32,6 +32,26 @@ import {
 
 const cleanup: (() => Promise<void> | void)[] = [];
 
+const FIXTURE_GIT_CONFIG =
+  "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n";
+
+/**
+ * Git runs with a configuration of this test's own, never the developer's: a real `~/.gitconfig`
+ * with commit signing would call their signer with their key (#4659 review).
+ */
+function isolateGitConfiguration(home: string, extra = ""): void {
+  mkdirSync(join(home, "xdg"), { recursive: true });
+  writeFileSync(join(home, ".gitconfig"), FIXTURE_GIT_CONFIG + extra);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+}
+
+beforeEach(() => {
+  isolateGitConfiguration(scratch("keiko-worktree-git-home-"));
+});
+
 afterEach(async () => {
   vi.unstubAllEnvs();
   for (const dispose of cleanup.splice(0)) await dispose();
@@ -47,11 +67,7 @@ function scratch(prefix: string): string {
 
 /** The person's own Git configuration: what `~/.gitconfig` holds, for this test only. */
 function personalConfig(state: string, content: string): void {
-  const home = join(state, "home");
-  mkdirSync(join(home, "xdg"), { recursive: true });
-  writeFileSync(join(home, ".gitconfig"), content);
-  vi.stubEnv("HOME", home);
-  vi.stubEnv("XDG_CONFIG_HOME", join(home, "xdg"));
+  isolateGitConfiguration(join(state, "home"), content);
 }
 
 /** Git as the person runs it: their configuration applies, so a filter converts the files. */
