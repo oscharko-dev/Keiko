@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "91bffbc25d79aa1c39763aeabe199faf0ed57d41a33bb3103047d1656fd79932",
+    "catalogDigest": "e9d9b2ba71b9889e59507f449cf02f92f5d3a0d693733f388f946c817a36ba1c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36220,8 +36220,8 @@
         "failureClasses": ["git-delivery-precondition"],
         "proofIds": ["git.sync.destination-pin.stopped.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:109",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:137"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:112",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:140"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38057,8 +38057,8 @@
         "failureClasses": ["github-connection-custody"],
         "proofIds": ["github.fetch.stage-failed.body-free"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:117",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:172"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:123",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:178"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -138244,7 +138244,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:180",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:186",
       "package": "keiko-server"
     },
     {
@@ -141937,7 +141937,7 @@
     {
       "op": "git.sync.destination-pin.stopped",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:112",
+      "site": "packages/keiko-server/src/gitDelivery/syncDestinationPin.ts:115",
       "package": "keiko-server"
     },
     {
@@ -141982,7 +141982,7 @@
     {
       "op": "github.fetch.stage-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:120",
+      "site": "packages/keiko-server/src/gitDelivery/githubNativeFetch.ts:126",
       "package": "keiko-server"
     },
     {
