@@ -62,6 +62,7 @@ export {
   gitHubReviewEffectKey,
   publishGitHubReview,
   validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
 } from "./github-provider/reviewSubmit.js";
 export {
   gitHubReplyConfirmation,

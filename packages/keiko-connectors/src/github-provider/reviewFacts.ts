@@ -1,9 +1,11 @@
 import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubReadBinding } from "./provider.js";
 import { gitHubReviewCodeSpan } from "./reviewProse.js";
+import { readGitHubReviewDelta, type GitHubReviewDelta } from "./reviewSince.js";
 import {
   fetchFactPages,
   fetchThreadFacts,
@@ -37,10 +39,27 @@ export interface GitHubReviewFacts {
   readonly areas: readonly { readonly name: string; readonly files: number }[] | null;
   readonly checkCounts: CheckCounts | null;
   readonly threads: { readonly open: number; readonly resolved: number } | null;
-  readonly decisions: { readonly approved: number; readonly changesRequested: number } | null;
+  readonly decisions: GitHubReviewDecisions | null;
+  /** Present only when the viewing person has an earlier review on another revision. */
+  readonly sinceReview?: GitHubReviewSince;
   readonly evidence: readonly GitHubReviewEvidenceLink[];
   readonly gaps: GitHubReviewFactGaps;
   readonly partial?: readonly ReviewPartialCount[];
+}
+
+export interface GitHubReviewDecisions {
+  readonly approved: number;
+  readonly changesRequested: number;
+  /** People whose latest decision is on an earlier revision and who did not decide on this one. */
+  readonly approvedEarlier: number;
+  readonly changesRequestedEarlier: number;
+}
+
+export interface GitHubReviewSince {
+  /** The revision the viewing person last reviewed. */
+  readonly commit: string;
+  /** Absent when the comparison could not be read. */
+  readonly delta?: GitHubReviewDelta;
 }
 
 type ReviewSource = "files" | "runs" | "statuses" | "reviews" | "threads";
@@ -185,17 +204,58 @@ function checkEvidence(
   };
 }
 
+type Decision = "APPROVED" | "CHANGES_REQUESTED";
+
 function decisions(reviews: NativeRows | undefined, head: string): GitHubReviewFacts["decisions"] {
   if (reviews === undefined) return null;
-  const byPerson = new Map<number, "APPROVED" | "CHANGES_REQUESTED">();
+  const current = new Map<number, Decision>();
+  const earlier = new Map<number, Decision>();
   for (const row of reviews.all) {
     const user = gitHubJsonObject(row.user)?.id;
-    if (row.commit_id !== head || typeof user !== "number") continue;
-    if (row.state === "APPROVED" || row.state === "CHANGES_REQUESTED")
-      byPerson.set(user, row.state);
+    if (typeof row.commit_id !== "string" || typeof user !== "number") continue;
+    if (row.state !== "APPROVED" && row.state !== "CHANGES_REQUESTED") continue;
+    (row.commit_id === head ? current : earlier).set(user, row.state);
   }
-  const approved = [...byPerson.values()].filter((state) => state === "APPROVED").length;
-  return { approved, changesRequested: byPerson.size - approved };
+  for (const user of current.keys()) earlier.delete(user);
+  const approved = countOf(current, "APPROVED");
+  const approvedEarlier = countOf(earlier, "APPROVED");
+  return {
+    approved,
+    changesRequested: current.size - approved,
+    approvedEarlier,
+    changesRequestedEarlier: earlier.size - approvedEarlier,
+  };
+}
+
+function countOf(decided: ReadonlyMap<number, Decision>, state: Decision): number {
+  return [...decided.values()].filter((value) => value === state).length;
+}
+
+/** The viewing person's latest submitted review, when it is on a revision other than the head. */
+function earlierReviewCommit(
+  reviews: NativeRows | undefined,
+  accountId: number,
+  head: string,
+): string | undefined {
+  let latest: string | undefined;
+  for (const row of reviews?.all ?? []) {
+    if (gitHubJsonObject(row.user)?.id !== accountId || row.state === "PENDING") continue;
+    if (typeof row.commit_id === "string" && isGitObjectId(row.commit_id)) latest = row.commit_id;
+  }
+  return latest === head ? undefined : latest;
+}
+
+async function readSinceReview(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  commit: string | undefined,
+): Promise<GitHubReviewSince | undefined> {
+  if (commit === undefined) return undefined;
+  const delta = await readGitHubReviewDelta(read, pull.repository, {
+    base: commit,
+    head: pull.snapshot.head,
+  });
+  return "reason" in delta ? { commit } : { commit, delta };
 }
 
 function threadCounts(states: readonly boolean[] | undefined): GitHubReviewFacts["threads"] {
@@ -218,6 +278,11 @@ export async function readGitHubReviewFacts(
   if ("reason" in after) return after;
   if (pull.snapshot.head !== after.snapshot.head || !sameGitHubReviewBase(pull, after))
     return { reason: "pull-request-changed" };
+  const since = await readSinceReview(
+    read,
+    pull,
+    earlierReviewCommit(available(reviews), binding.accountId, pull.snapshot.head),
+  );
   const url = `${binding.endpoints.webUrl}/${pull.repository.owner}/${pull.repository.name}/pull/${String(pull.number)}`;
   const changes = fileEvidence(available(files), pull.files, url);
   const checks = checkEvidence(available(runs), available(statuses), url);
@@ -239,6 +304,7 @@ export async function readGitHubReviewFacts(
     checkCounts: checks.checkCounts,
     threads: threadCounts(available(threads)?.all),
     decisions: decisions(available(reviews), pull.snapshot.head),
+    ...(since === undefined ? {} : { sinceReview: since }),
     evidence: [...changes.evidence, ...checks.evidence].sort((a, b) =>
       compareGitHubText(a.id, b.id),
     ),
@@ -290,6 +356,18 @@ const COPY = {
     approvals: "Approvals on this revision",
     changeRequests: "Requests for changes on this revision",
     decisions: "Review decisions",
+    earlierDecisions: "On an earlier revision, not counted above",
+    earlierApprovals: "approvals",
+    earlierChangeRequests: "requests for changes",
+    readiness: "Readiness",
+    failingChecks: "failing checks",
+    approvalsNow: "approvals on this revision",
+    openThreads: "open review conversations",
+    since: "Changed since your last review at commit",
+    sinceRewritten: "History was rewritten since your last review at commit",
+    sinceUnavailable: "Changes since your last review could not be read, last reviewed commit",
+    sinceCommits: "commits",
+    sinceFiles: "files",
     unavailable: "unavailable",
     read: "Keiko read",
     atLeast: "At least",
@@ -326,6 +404,19 @@ const COPY = {
     approvals: "Freigaben für diesen Stand",
     changeRequests: "Änderungswünsche für diesen Stand",
     decisions: "Review-Entscheidungen",
+    earlierDecisions: "Für einen früheren Stand, oben nicht mitgezählt",
+    earlierApprovals: "Freigaben",
+    earlierChangeRequests: "Änderungswünsche",
+    readiness: "Stand der Bereitschaft",
+    failingChecks: "fehlgeschlagene Prüfungen",
+    approvalsNow: "Freigaben für diesen Stand",
+    openThreads: "offene Review-Diskussionen",
+    since: "Geändert seit dem letzten eigenen Review bei Commit",
+    sinceRewritten: "Der Verlauf wurde seit dem letzten eigenen Review neu geschrieben, Commit",
+    sinceUnavailable:
+      "Änderungen seit dem letzten eigenen Review konnten nicht gelesen werden, zuletzt geprüfter Commit",
+    sinceCommits: "Commits",
+    sinceFiles: "Dateien",
     unavailable: "nicht verfügbar",
     read: "Keiko hat",
     atLeast: "Mindestens",
@@ -373,13 +464,13 @@ export function renderGitHubReviewFacts(
   const partsOfChecks = partial.filter(({ source }) => source === "runs" || source === "statuses");
   const partsOfThreads = partial.filter(({ source }) => source === "threads");
   return [
+    readinessText(facts, copy),
     `${copy.files}: ${String(facts.fileCount)}. ${copy.additions}: ${String(facts.additions)}. ${copy.deletions}: ${String(facts.deletions)}.`,
     `${copy.areas}: ${areasText(facts.areas, areaPage, copy)}.`,
     factLine(checksText(facts.checkCounts, copy), partsOfChecks, copy),
     factLine(`${copy.threads}: ${threadText}`, partsOfThreads, copy),
-    choices === null
-      ? `${copy.decisions}: ${copy.unavailable}.`
-      : `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`,
+    decisionsText(choices, copy),
+    ...(facts.sinceReview === undefined ? [] : [sinceText(facts.sinceReview, copy)]),
     ...partial
       .filter(({ source }) => source === "files" || source === "reviews")
       .map(
@@ -387,6 +478,29 @@ export function renderGitHubReviewFacts(
           `${copy.read} ${String(readCount)} ${copy.sources[source]}. ${copy.moreRows}.`,
       ),
   ].join("\n");
+}
+
+function decisionsText(choices: GitHubReviewFacts["decisions"], copy: Copy): string {
+  if (choices === null) return `${copy.decisions}: ${copy.unavailable}.`;
+  const now = `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`;
+  if (choices.approvedEarlier === 0 && choices.changesRequestedEarlier === 0) return now;
+  return `${now} ${copy.earlierDecisions}: ${copy.earlierApprovals} ${String(choices.approvedEarlier)}, ${copy.earlierChangeRequests} ${String(choices.changesRequestedEarlier)}.`;
+}
+
+function sinceText(since: GitHubReviewSince, copy: Copy): string {
+  const commit = since.commit.slice(0, 7);
+  const { delta } = since;
+  if (delta === undefined) return `${copy.sinceUnavailable} ${commit}.`;
+  const files = `${delta.filesAtLeast ? `${copy.atLeast.toLowerCase()} ` : ""}${String(delta.files)}`;
+  const label = delta.rewritten ? copy.sinceRewritten : copy.since;
+  return `${label} ${commit}: ${copy.sinceCommits} ${String(delta.commits)}, ${copy.sinceFiles} ${files}.`;
+}
+
+function readinessText(facts: GitHubReviewFacts, copy: Copy): string {
+  const failed = facts.checkCounts === null ? copy.unavailable : String(facts.checkCounts.failed);
+  const approved = facts.decisions === null ? copy.unavailable : String(facts.decisions.approved);
+  const open = facts.threads === null ? copy.unavailable : String(facts.threads.open);
+  return `${copy.readiness}: ${copy.failingChecks} ${failed}, ${copy.approvalsNow} ${approved}, ${copy.openThreads} ${open}.`;
 }
 
 function factLine(text: string, partial: readonly ReviewPartialCount[], copy: Copy): string {

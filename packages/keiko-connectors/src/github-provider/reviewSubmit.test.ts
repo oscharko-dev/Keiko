@@ -2,7 +2,11 @@ import { expect, it, vi, type Mock } from "vitest";
 import { GITHUB_REVIEW_INLINE_MAX } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import { gitHubReviewContentDigest } from "./reviewBody.js";
-import { publishGitHubReview, validateGitHubReviewPublication } from "./reviewSubmit.js";
+import {
+  publishGitHubReview,
+  validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
+} from "./reviewSubmit.js";
 import type { GitHubReviewDraft, GitHubReviewSubmitPorts } from "./reviewPublication.js";
 import type { GitHubHttpReadResult } from "./provider.js";
 import { gitHubReviewWorkflowMessage } from "./reviewTools.js";
@@ -927,3 +931,52 @@ it.each([
     expect(write).toHaveBeenCalledOnce();
   },
 );
+
+it("refuses a moved head with the commits and files that arrived since the staged head", async () => {
+  const { ports, write } = fixture();
+  const moved = "d".repeat(40);
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/pulls/2"))
+      return reply({ ...upstreamPull, head: { ...upstreamPull.head, sha: moved } });
+    if (operation.path.includes("/compare/"))
+      return reply({ total_commits: 2, behind_by: 0, files: [{ filename: "a.ts" }] });
+    return ports.read(operation);
+  };
+  const expected = {
+    outcome: "refused",
+    reason: "pull-request-changed",
+    headDelta: { commits: 2, files: 1, filesAtLeast: false, rewritten: false },
+  };
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual(
+    expected,
+  );
+  await expect(validateGitHubReviewPublicationResult(read, draft, "APPROVE")).resolves.toEqual(
+    expected,
+  );
+  await expect(validateGitHubReviewPublication(read, draft, "APPROVE")).resolves.toBe(
+    "pull-request-changed",
+  );
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("keeps the plain refusal when the comparison cannot be read", async () => {
+  const { ports } = fixture();
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/pulls/2"))
+      return reply({ ...upstreamPull, head: { ...upstreamPull.head, sha: "d".repeat(40) } });
+    if (operation.path.includes("/compare/"))
+      return Promise.resolve({
+        kind: "response",
+        status: 404,
+        headers: new Headers(),
+        body: { message: "Not Found" },
+      });
+    return ports.read(operation);
+  };
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "pull-request-changed",
+  });
+});

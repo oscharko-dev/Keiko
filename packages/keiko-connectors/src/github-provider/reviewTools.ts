@@ -32,6 +32,7 @@ import {
   type GitHubReviewContent,
   type GitHubReviewDraftBody,
 } from "./reviewBody.js";
+import type { GitHubReviewDelta } from "./reviewSince.js";
 import { readGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.js";
 import {
   gitHubJsonObject,
@@ -155,6 +156,9 @@ const RESULT = object(
     revisionState: { type: "string", enum: ["current", "superseded", "unverified"] },
     journalStatus: { type: "string", enum: ["unavailable"] },
     matchingEffectObserved: { type: "boolean" },
+    changedCommits: COUNT,
+    changedFiles: COUNT,
+    changedFilesAtLeast: { type: "boolean" },
     draftId: ID,
     digest: ID,
     repository: GITHUB_READ_REPOSITORY,
@@ -493,6 +497,19 @@ function persistDraft(
   };
 }
 
+/** Keiko-computed counts since the staged head; the message names them so the person knows what
+ * to look at before preparing a fresh draft. */
+function headMovedFacts(delta: GitHubReviewDelta): CatalogJsonObject {
+  const files = `${delta.filesAtLeast ? "at least " : ""}${String(delta.files)}`;
+  const history = delta.rewritten ? " The branch history was rewritten." : "";
+  return {
+    changedCommits: delta.commits,
+    changedFiles: delta.files,
+    ...(delta.filesAtLeast ? { changedFilesAtLeast: true } : {}),
+    message: `${READ_MESSAGES["pull-request-changed"] ?? ""} Since the staged revision: ${String(delta.commits)} commits and ${files} files changed.${history}`,
+  };
+}
+
 function submissionResult(
   operation: string,
   result: GitHubReviewSubmitResult,
@@ -505,6 +522,7 @@ function submissionResult(
       ...failure.data,
       ...(result.url === undefined ? {} : { url: result.url }),
       ...(result.matchingEffectObserved === true ? { matchingEffectObserved: true } : {}),
+      ...(result.headDelta === undefined ? {} : headMovedFacts(result.headDelta)),
     },
   };
 }

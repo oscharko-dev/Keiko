@@ -66,6 +66,14 @@ function identity(value: unknown): string | undefined {
   return numeric === undefined ? undefined : String(numeric);
 }
 
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/u;
+
+function timestamp(value: unknown): string | undefined {
+  return typeof value === "string" && ISO_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value))
+    ? value
+    : undefined;
+}
+
 function field(name: string, value: CatalogJsonValue | undefined): CatalogJsonObject {
   return value === undefined ? {} : { [name]: value };
 }
@@ -210,6 +218,8 @@ function displayItem(input: UpstreamObject, context: ProjectionContext): Catalog
     ...field("id", identity(input.id)),
     ...field("commit", identity(input.sha)),
     ...field("state", identity(input.state)),
+    ...field("reviewCommit", isGitObjectId(input.commit_id) ? input.commit_id : undefined),
+    ...field("submittedAt", timestamp(input.submitted_at)),
     ...field("status", identity(input.status)),
     ...field("conclusion", identity(input.conclusion)),
     ...field("author", identity(record(input.user ?? input.author)?.login)),

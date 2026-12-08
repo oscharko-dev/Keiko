@@ -343,8 +343,29 @@ const OPERATION_CASES = [
   [
     "github.reviews",
     { number: 42 },
-    [{ ...COMMENT, state: "CHANGES_REQUESTED" }],
-    [{ text: COMMENT.body, state: "CHANGES_REQUESTED", untrusted: true }],
+    [
+      {
+        ...COMMENT,
+        state: "CHANGES_REQUESTED",
+        commit_id: "a".repeat(40),
+        submitted_at: "2026-12-01T10:20:30Z",
+      },
+    ],
+    [
+      {
+        text: COMMENT.body,
+        state: "CHANGES_REQUESTED",
+        reviewCommit: "a".repeat(40),
+        submittedAt: "2026-12-01T10:20:30Z",
+        untrusted: true,
+      },
+    ],
+  ],
+  [
+    "github.reviews",
+    { number: 42 },
+    [{ ...COMMENT, state: "APPROVED", commit_id: "not-a-sha", submitted_at: "yesterday" }],
+    [{ text: COMMENT.body, state: "APPROVED", untrusted: true }],
   ],
   [
     "github.pending-review",
