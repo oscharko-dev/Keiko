@@ -714,10 +714,14 @@ async function verifyAddRepositoryDialog(page: Page, gitWindow: Locator): Promis
   await connectButton.click();
   const addDialog = page.getByRole("dialog", { name: "Add repository" });
   await expectViewportModal(page, addDialog);
+  // The dialog's first frame moves the focus into its first field, and again on a mode switch.
+  await expect(addDialog.getByLabel("Local repository path")).toBeFocused();
   const addMode = addDialog.getByRole("group", { name: "Add mode" });
-  await expect(addMode.getByRole("button", { name: "Clone repository" })).toBeVisible();
+  await addMode.getByRole("button", { name: "Clone repository" }).click();
+  await expect(addDialog.getByLabel("Repository URL")).toBeFocused();
   await addMode.getByRole("button", { name: "Open local repository" }).click();
   await expect(addDialog.getByLabel("Local repository path")).toBeVisible();
+  await expect(addDialog.getByLabel("Local repository path")).toBeFocused();
   await addDialog.getByLabel("Local repository path").fill(EVIDENCE_PROJECT_PATH);
   await addDialog.getByRole("button", { name: "Open repository" }).click();
   await expect(gitWindow.getByRole("button", { name: "Branch: main" })).toBeVisible();

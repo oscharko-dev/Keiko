@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
 import { DEFAULT_GIT_CLIENT, type GitClientSeam } from "./git-client-seam";
@@ -56,6 +56,33 @@ describe("AddRepositoryDialog notice with a consumer that unmounts it on onAdded
     await cloneWithNotice(activated);
     expect(activated).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+  });
+
+  it("keeps focus on Done when the dialog's first frame comes only after the notice", async () => {
+    // A clone can finish before the browser paints the dialog's first frame; the frame that moves
+    // the initial focus into the form must not take it back from Done.
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 0;
+    const requestFrame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        nextFrame += 1;
+        frames.set(nextFrame, callback);
+        return nextFrame;
+      });
+    const cancelFrame = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+    try {
+      await cloneWithNotice(vi.fn());
+      act(() => {
+        for (const callback of [...frames.values()]) callback(0);
+      });
+      expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+    } finally {
+      requestFrame.mockRestore();
+      cancelFrame.mockRestore();
+    }
   });
 
   it("describes Done by the notice, so the filled notice is read when focus lands", async () => {

@@ -451,6 +451,28 @@ function useAddedNotice(
   return { addedNotice: pendingAdded !== null, doneButtonRef, settleAdded, leave };
 }
 
+// Moves the initial focus into the dialog (first field, or the dialog container itself when a mode
+// has no field yet) so the Tab trap and Escape handler — both bound to the dialog — start receiving
+// keys at once. Re-runs on a mode switch because the field changes. Once a notice replaced the
+// form, Done owns the focus: a frame still pending from the first render is cancelled instead of
+// taking it back.
+function useInitialFieldFocus(
+  mode: AddMode,
+  addedNotice: boolean,
+  firstFieldRef: RefObject<HTMLInputElement | null>,
+  dialogRef: RefObject<HTMLDialogElement | null>,
+): void {
+  useEffect((): (() => void) | undefined => {
+    if (addedNotice) return undefined;
+    const raf = requestAnimationFrame(() => {
+      (firstFieldRef.current ?? dialogRef.current)?.focus();
+    });
+    return (): void => {
+      cancelAnimationFrame(raf);
+    };
+  }, [mode, addedNotice, firstFieldRef, dialogRef]);
+}
+
 // The progress line is an <output> (it owns role="status"); a <p> was a block, an <output> is not.
 const CLONE_PROGRESS_STYLE: CSSProperties = { ...SUBTLE_TEXT_STYLE, display: "block" };
 
@@ -506,15 +528,7 @@ export function AddRepositoryDialog({
     };
   }, []);
 
-  // Move initial focus into the dialog (first field, or the dialog container itself when a
-  // mode has no field yet) so the Tab trap and Escape handler — both bound to the dialog —
-  // start receiving keys immediately. Re-runs on mode switch because the field changes.
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => {
-      (firstFieldRef.current ?? dialogRef.current)?.focus();
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [mode]);
+  useInitialFieldFocus(mode, addedNotice, firstFieldRef, dialogRef);
 
   const { shownDestination, canSubmit, submitDisabled } = addTarget({
     mode,

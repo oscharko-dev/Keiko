@@ -955,9 +955,6 @@
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/AddRepositoryDialog.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    },
     "complexity": {
       "count": 1
     },
