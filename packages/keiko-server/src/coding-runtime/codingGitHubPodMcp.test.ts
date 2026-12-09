@@ -188,7 +188,7 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
           arguments: { number: 7, head: "a".repeat(40), strategy: "squash" },
         }),
       ).resolves.toMatchObject({ isError: true });
-      expect(f.fetchImpl.mock.calls.length).toBe(callsBefore);
+      expect(f.fetchImpl.mock.calls).toHaveLength(callsBefore);
     });
   }
 
