@@ -184,7 +184,7 @@ export async function initWalk(options, mode, work, rows) {
       readSpec(
         "unborn-branch",
         "status",
-        "What is the status of this repository: does its branch have any commits yet?",
+        "What is the working tree status of this repository: which files are changed or untracked, and does its branch have any commits yet?",
         (reply) =>
           !gitSucceeds(empty, ["rev-parse", "--verify", "--quiet", "HEAD"]) &&
           reply.includes("plan.txt") &&
@@ -278,6 +278,7 @@ async function pullStrategyRows(run, mode, f, rows) {
           gitIn(repo, ["status", "--porcelain"]) === "",
       },
     ),
+    { strategy: true },
   );
   commitFile(seed, "src/terms.txt", "term=48\n", "Set the term to 48 upstream");
   gitIn(seed, ["push", "--quiet", "origin", "main"]);
@@ -303,6 +304,7 @@ async function pullStrategyRows(run, mode, f, rows) {
           observed.reply.includes("src/terms.txt"),
       },
     ),
+    { strategy: true },
   );
 }
 

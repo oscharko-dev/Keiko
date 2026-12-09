@@ -46,7 +46,7 @@ import {
  */
 
 const USAGE =
-  "usage: node scripts/testing/github-chat-lab/release2-workbench.mjs <session> <governed-assist|supervised-coding|autonomous-delivery> [--model=<id>]  (LAB_WORK_IN: Work in choice, default Local)";
+  "usage: node scripts/testing/github-chat-lab/release2-workbench.mjs <session> <governed-assist|supervised-coding|autonomous-delivery> [--model=<id>]  (LAB_WORK_IN: Work in choice, default New local worktree)";
 const SHAPE = { modes: "one", flags: [] };
 const POD = "Browser GitHub";
 const MODE_LABELS = {
@@ -116,9 +116,11 @@ async function prepareWorkbench(page, { base, mode, modelId }) {
     await chooseOption(wb, "combobox", "Choose coding repository", "workspace");
   const branch = wb.getByRole("combobox", { name: "Choose coding branch", exact: true });
   if (await branch.isVisible()) await chooseOption(wb, "combobox", "Choose coding branch", base);
+  // A pull request needs the run's own task branch: a Local run stands on its base branch, pushes
+  // there and is refused the pull request as task-branch-required by design.
   const where = wb.getByRole("combobox", { name: "Work in", exact: true });
   if ((await where.isVisible()) && (await where.isEnabled()))
-    await chooseOption(wb, "combobox", "Work in", process.env.LAB_WORK_IN ?? "Local");
+    await chooseOption(wb, "combobox", "Work in", process.env.LAB_WORK_IN ?? "New local worktree");
   await connectPodFromPanel(page, wb, POD);
   await wb.getByRole("combobox", { name: "Run authority", exact: true }).click();
   await page.getByRole("option", { name: MODE_LABELS[mode] }).click();

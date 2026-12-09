@@ -42,6 +42,7 @@ import {
   type DraftDeliveryDependencies,
   isIssueBoundContext,
   type DraftDeliveryRunContext,
+  type DraftLocalCandidateDrift,
   type IssueBoundDraftDeliveryRunContext,
 } from "./draftDeliveryTypes.js";
 
@@ -344,12 +345,23 @@ export async function assertDraftLocalCandidate(
   const facts = await readVerifiedCommitFacts(context, execution);
   const tree = await boundCandidateTree(options, context, binding, facts);
   assertDraftAuthority(context);
-  if (
-    !(facts.clean || admitsUntrackedBesidePush(options, context, facts)) ||
-    verifiedHeadObjectId(facts) !== binding.headSha ||
-    facts.stagedTreeDigest !== tree
-  )
-    throw new DraftDeliveryFailure("remote-drift");
+  // The failure line names the local fact, so "remote drift" is reconstructible from the log.
+  const code = localCandidateDrift(
+    facts.clean || admitsUntrackedBesidePush(options, context, facts),
+    verifiedHeadObjectId(facts) === binding.headSha,
+    facts.stagedTreeDigest === tree,
+  );
+  if (code !== undefined) throw new DraftDeliveryFailure("remote-drift", undefined, { code });
+}
+
+function localCandidateDrift(
+  clean: boolean,
+  sameHead: boolean,
+  sameTree: boolean,
+): DraftLocalCandidateDrift | undefined {
+  if (!clean) return "local-worktree-not-clean";
+  if (!sameHead) return "local-head-moved";
+  return sameTree ? undefined : "local-tree-changed";
 }
 
 export interface DraftRemoteState {

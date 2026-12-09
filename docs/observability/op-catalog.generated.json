@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a5f32e5941baf47458df41c3bb8e85d7e2f3163da1fd23845c8e0353b34896be",
+    "catalogDigest": "5aa603675cb123011d01da79222e10601a4b65a5cde5c2f0a7df9a74ca2c6bb8",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -33897,8 +33897,8 @@
         "failureClasses": ["git-draft-repository-drift"],
         "proofIds": ["git.draft-delivery.repository-drift.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:48",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:197"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:49",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:198"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -34146,8 +34146,8 @@
         "failureClasses": ["git-draft-remote-observation"],
         "proofIds": ["git.draft-remote.observed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:77",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:393"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:78",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:405"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142665,7 +142665,7 @@
     {
       "op": "git.draft-delivery.repository-drift",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:51",
+      "site": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:52",
       "package": "keiko-server"
     },
     {
@@ -142683,7 +142683,7 @@
     {
       "op": "git.draft-remote.observed",
       "category": "process",
-      "site": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:80",
+      "site": "packages/keiko-server/src/gitDelivery/draftDeliveryFacts.ts:81",
       "package": "keiko-server"
     },
     {

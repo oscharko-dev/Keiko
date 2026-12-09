@@ -885,7 +885,7 @@ same change means the same operation on the same repository with the same argume
 digest); a change with any other detail gets its own card. Neither carries an `errorKind`: an everyday
 write records both at `info` level, and `github.review.workflow` keeps `warn` for every refusal.
 
-`git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`.
+`git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`. When the local candidate refuses a push or a pull request as `remote-drift`, the `failed` line's `code` names the local fact: `local-worktree-not-clean`, `local-head-moved` or `local-tree-changed`.
 
 ## Governed index transaction cleanup
 

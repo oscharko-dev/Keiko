@@ -461,7 +461,8 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
   run starts without that grant, a missing one blocks the pull request as `github-access-required`,
   which names the setting to turn on, while its push stays admissible), whose head is
   the run's task branch and whose base is the branch the task was cut from. A run that still stands
-  on that base branch (a Local checkout where no task branch was created) is refused as
+  on that base branch (a Local checkout where no task branch was created), or whose recorded push
+  went to that base branch before the run moved to a new branch, is refused as
   `task-branch-required` before its delivery record changes, so a completed push keeps reading as
   delivered. The remote base head is
   drift-checked against the verified commit's `baseSha` and the remote head against the pushed

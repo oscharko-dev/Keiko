@@ -2,8 +2,12 @@ import { chatGitWriteEffect } from "../../../packages/keiko-server/dist/gitDeliv
 import { gitChatTurn } from "./release2-git-chat.mjs";
 import { walkLog } from "./release2-walk-support.mjs";
 
-/** The mode matrix says "approval-required" where the Chat asks the person first. */
-function expectedDecisions(mode, operation) {
+/**
+ * The mode matrix says "approval-required" where the Chat asks the person first. A pull that names
+ * a strategy merges or rebases, so it asks in every mode, Full access included (ADR-0098).
+ */
+function expectedDecisions(mode, operation, options) {
+  if (options?.strategy === true) return 1;
   return chatGitWriteEffect(mode, operation) === "approval-required" ? 1 : 0;
 }
 
@@ -19,7 +23,7 @@ function writeRowFields(spec, mode, options, observed) {
   const { id, operation } = spec;
   const matching = observed.writes.filter((data) => data.operation === operation);
   const last = matching.at(-1);
-  const expected = options?.decline ? 1 : expectedDecisions(mode, operation);
+  const expected = options?.decline ? 1 : expectedDecisions(mode, operation, options);
   const decisionsMatch = options?.refusalMayPrecedeDecision
     ? observed.decisions <= expected
     : observed.decisions === expected;

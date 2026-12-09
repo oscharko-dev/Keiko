@@ -97,6 +97,18 @@ function branchBindingOf(
   if (isDraftDeliveryIssueBinding(binding)) throw new DraftDeliveryFailure("remote-drift");
   return binding;
 }
+// Why a recorded delivery cannot become a pull request's record, before the record is touched.
+function pullRequestRecordRefusal(
+  record: DraftDeliveryRecord,
+): "proposal-unavailable" | "task-branch-required" | undefined {
+  // A branch-push record was bound before this run's origin was known to be GitHub (it predates
+  // repository bindings) and cannot become a pull request's record without changing its target.
+  if (isDraftDeliveryBranchBinding(record.binding)) return "proposal-unavailable";
+  // The recorded push went to the base branch itself, so it can never be a pull request's head,
+  // also after the run moved to a new branch (lab walk, 2026-12-09). Refused like a run that stands
+  // on its base branch, so the delivered push keeps reading as delivered.
+  return record.binding.headRef === record.binding.baseRef ? "task-branch-required" : undefined;
+}
 // An issue-free run's pull request needs a forge: no `origin` at all and a foreign `origin` are
 // different truths, and neither is "no issue" (ADR-0086 D13).
 function pullRequestOriginRefusal(
@@ -434,9 +446,8 @@ export class DraftDeliveryController implements DraftDeliveryService {
     await resolveDraftRepository(this.options, context);
     const current = this.getOrAdopt(context);
     if (current === undefined) return unavailable("verified-commit-required");
-    // A branch-push record was bound before this run's origin was known to be GitHub (it predates
-    // repository bindings) and cannot become a pull request's record without changing its target.
-    if (isDraftDeliveryBranchBinding(current.binding)) return unavailable("proposal-unavailable");
+    const recordRefusal = pullRequestRecordRefusal(current);
+    if (recordRefusal !== undefined) return unavailable(recordRefusal);
     const binding = pullRequestBindingOf(current.binding);
     await assertDraftLocalCandidate(this.options, context, binding);
     if (this.samePrProposal(current, title)) return recorded(current);
