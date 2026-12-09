@@ -11,7 +11,7 @@ const ASK_AGAIN = "Do it only when the person asks for it again in a new message
 const CONFIRMED_GITHUB_WRITE_MESSAGES: ReadonlyMap<string, string> = new Map(
   Object.entries({
     "invalid-arguments": "Use the declared arguments and types for this operation.",
-    "confirmation-required": `Keiko merges only when the person's own current message asks for exactly this merge. ${NOTHING_CHANGED} Do not ask for a merge yourself.`,
+    "confirmation-required": `This action needs the person's own confirmation for exactly this change. ${NOTHING_CHANGED} ${ASK_AGAIN}`,
     "confirmation-unavailable": `Keiko cannot show a confirmation in this session. ${NOTHING_CHANGED} Tell the person.`,
     "confirmation-conflict": `Another confirmation is waiting for this action. ${NOTHING_CHANGED} Let the person finish it first.`,
     "approval-expired": `The confirmation expired. ${NOTHING_CHANGED} Ask the person whether to try again.`,
@@ -37,6 +37,11 @@ const CONFIRMED_GITHUB_WRITE_MESSAGES: ReadonlyMap<string, string> = new Map(
 
 const OTHER_REFUSAL = `Keiko did not perform this GitHub action. ${NOTHING_CHANGED} Tell the person the reason. ${ASK_AGAIN}`;
 
-export function confirmedGitHubWriteMessage(reason: string): string {
+// A merge is never the model's own idea: it needs the person's current, explicit merge command.
+const MERGE_NOT_REQUESTED = `Keiko merges only when the person's own current message asks for exactly this merge. ${NOTHING_CHANGED} Do not ask for a merge yourself.`;
+
+export function confirmedGitHubWriteMessage(operation: string, reason: string): string {
+  if (operation === "github.merge-pull-request" && reason === "confirmation-required")
+    return MERGE_NOT_REQUESTED;
   return CONFIRMED_GITHUB_WRITE_MESSAGES.get(reason) ?? OTHER_REFUSAL;
 }

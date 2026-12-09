@@ -42,7 +42,7 @@
       }
     },
     "keiko-connector-runtime": {
-      "files": 24,
+      "files": 25,
       "uncoveredFiles": 0,
       "uncoveredLines": 37,
       "totalLines": 672,

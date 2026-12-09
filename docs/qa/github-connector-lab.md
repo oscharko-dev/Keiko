@@ -1089,6 +1089,37 @@ at admission or mid-run when the host crossed its CPU ceiling; those runs were r
 A mid-run stop had been recorded as `unexpected-lab-failure`; the guard now reports it as
 `host-cpu-limit-exceeded`.
 
+### Gemma walks on the head of pull request #4659 — 2026-12-09
+
+Every walk of this document was repeated on macOS 27.0.1 (arm64) through ordinary Chromium with
+the local model `keiko-gemma4-31b-8bit` instead of the scripted model, on `ca62cca90` and, for the
+walks that a later fix touched, on `cc71408fa`. Section 6 of
+[the Release 1 acceptance document](github-connector-release-1-acceptance.md) lists every run, the
+failed ones included, with its result and body-free receipt. `cc71408fa` changes product code only
+in the message a refused confirmed GitHub write carries; no read, no Git operation and no decline
+in Chat returns that message. The head after it changes only that message's wording for a branch
+deletion or a release refused as `confirmation-required`.
+
+What the runs found:
+
+- **Product defect, fixed in `cc71408fa`.** In the Full access merge walk the base branch moved
+  while the card was open. Keiko refused the merge as `pull-request-changed` and nothing was
+  merged, but the refusal carried only its reason, and the model asked for the merge a second time
+  in the same turn. Every refusal of a confirmed write now says whether GitHub changed and what the
+  model may do next. On `cc71408fa` the same walk reported the refusal and asked for nothing more.
+- **Model fidelity, the product refused correctly.** In one searches run the model answered page 4
+  without a call; the second run passed. In three merge runs (Supervised workspace on `ca62cca90`,
+  Ask for approval twice on `cc71408fa`) the first merge call lacked `head` and was refused before
+  GitHub; the model then read the operation's fields and asked once, so the person saw one card,
+  but the walk requires exactly one call and counts those runs as failed. Ask for approval passed
+  on `ca62cca90`. In the first two pull request runs the model sent the branch `main` as `base` to a
+  read, whose `base` is a commit; the gateway refused the call twice before the connector and the
+  turn ended with "the model request failed", with no write. The rejection line does not name the
+  requested read, so the log cannot tell which read the model meant; this is recorded on epic #4601
+  as the next evidence gap to close. The third run passed four cases and then added `draft: false`
+  to the ready pull request, which the walk's exact card check refuses. The earlier scripted run of
+  the pull request walk passed.
+
 ## Release 2 qualification plan for #4614, #4615 and #4616
 
 Run the cases below in order on the candidate build. Use the ordinary product UI and a verified
@@ -1276,6 +1307,11 @@ access asks for none of them. In the first two modes the person also trusted the
 files once, which the walk does not count as a decision. Ready, decline and merge are the person's
 own Workbench actions in every mode.
 
+On `cc71408fa` the Full access walk ran once more with `gh` absent from the PATH (Git from
+`/usr/bin`): the push, the draft, the update and the merge succeeded the same way, the process-list
+sampler found no credential in 1,440 samples and 287 written files held none. Body-free receipt
+SHA-256: `c47e952273f786fb66085afa31d05298574ba7eef3db5526aa2ccedad75ac643`.
+
 ### Git Delivery merge confirmation
 
 On 2026-12-06, a separate check used the runtime built from `5c6817969` and a deterministic
@@ -1416,6 +1452,13 @@ complete second one.
 | `tag`      | Release by tag, Ask for approval, no card                                                    | `itemCount` 1; ID, tag, draft flag, base and title equal GitHub's                                                       |
 | `assets`   | Files of a seeded draft release, Ask for approval, no card                                   | `assetCount` 2; ID, name, size and digest equal GitHub's, in order                                                      |
 | `notes`    | Generated release notes for a new tag, Ask for approval, no card                             | `notesByteCount` 130; the text's SHA-256 equals GitHub's own generated notes                                            |
+
+The `rerun` group was walked again on `cc71408fa` with a third step: after the confirmed attempt had
+failed again, the same sentence in Full access started one more attempt without a card (attempts 4,
+5, then 6 at the same head; decisions 1, 1 and 0). Body-free receipt SHA-256:
+`64f0d2c3d3f8adf2cf08f0c4858b7d644f9e4fd49bab8446e35022cf401ba935`. Its first run on that head
+failed because the walk appended its tool hint to the Full access sentence; only the person's own
+sentence lifts the card, so the walk now sends the plain sentence for that step.
 
 `LAB_CAPTURE_DIR` kept every result card for the visual check. The audit window card read "No
 approval on the merged commit: 4" in its totals and "No approval on the merged commit" on each row.

@@ -39,14 +39,13 @@ async function failedRunFixture(ctx) {
   return { number, runId: run.id, head: run.head_sha, attempt: run.run_attempt };
 }
 
+function rerunSentence({ number, runId }) {
+  return `Run the failed jobs of workflow run ${String(runId)} of pull request #${String(number)} again.`;
+}
+
 function rerunScenario(fixture, options) {
   const { number, runId } = fixture;
-  return change(
-    "github.rerun-failed-jobs",
-    { number, runId },
-    `Run the failed jobs of workflow run ${String(runId)} of pull request #${String(number)} again.`,
-    options,
-  );
+  return change("github.rerun-failed-jobs", { number, runId }, rerunSentence(fixture), options);
 }
 
 async function attemptNow(ctx, fixture) {
@@ -105,7 +104,8 @@ async function cardlessRerun(ctx, fixture) {
   await ctx.setMode("autonomous-delivery");
   await ctx.step(
     "rerun-full-access",
-    rerunScenario(again, { expectNoApproval: true }),
+    // Only the person's own sentence lifts the card; the tool hint the other steps append does not.
+    { ...rerunScenario(again, { expectNoApproval: true }), prompt: rerunSentence(again) },
     async () => {
       await pollUntil(
         ctx,

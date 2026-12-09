@@ -69,7 +69,7 @@ function refusal(
       outcome: "refused",
       reason,
       ...(blockers === undefined ? {} : { blockers }),
-      message: confirmedGitHubWriteMessage(reason),
+      message: confirmedGitHubWriteMessage(input.operation, reason),
     },
   };
 }
