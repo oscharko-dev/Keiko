@@ -1361,6 +1361,14 @@ SHA-256 is `8e5957d3225e749929a82d784579853009bf810b54186d25a2471caa7b6a3297`.
 This walk found the denied-folder gap fixed in `23be0063c`. Before that fix, the chooser's
 deny-listed folder showed the generic invalid-selection sentence and recorded no refusal.
 
+On 2026-12-09 the walk ran again on `8c6e322f0` (#4662) with `keiko-gemma4-31b-8bit`. Since that
+head, each synthetic folder names itself in its README's first heading. Each Coding run must be
+started for the selected folder (the start request's `expectedWorkspace.root`) and must answer
+with that folder's own heading. The private lab repository was cloned through the Pod's
+credential. Both runs, in the clone and in Open folder…'s repository, passed every check. The
+credential scan read every folder of the walk and found the Pod's token in none. Body-free receipt
+SHA-256: `71220008501aebed85ef24e81916731dd499f19af72ed5a0d1bfe755e86646bf`.
+
 ## Release 3 qualification (#4617)
 
 Release 3 adds the release reads (`github.releases`, `github.release`), the draft release write
@@ -1467,6 +1475,14 @@ sentence lifts the card, so the walk now sends the plain sentence for that step.
 
 `LAB_CAPTURE_DIR` kept every result card for the visual check. The audit window card read "No
 approval on the merged commit: 4" in its totals and "No approval on the merged commit" on each row.
+
+The `audit` group was walked again on `1ad56d06a` (#4662) with the lacking review seeded from the
+first valid template on the default branch. Both cases passed: the first page held 30 pull requests
+without a template review, and page 4 held 1 that follows its template, 1 that lacks a section
+and 28 without. An independent count with `gh`, `jq` and `awk` only, which reads each cited template
+at its revision, gave the same three numbers for every page. Body-free receipt SHA-256:
+`9d58bbe0491a3a6c125623ffcdebdb1fb894da55886463a2b1da406323c01620` (cases digest
+`6fb5c8eb368c161f148944ed397a6ab7662409b80d8d4dc7c1c4344b85b70cdf`).
 
 The fetch and pull walk ([`release2-fetch-pull.mjs`](../../scripts/testing/github-chat-lab/release2-fetch-pull.mjs)) ran on `ca62cca90` as well: 7 of 7 checks passed.
 Each card named its destination and was read back, and the run whose remote was re-pointed while
