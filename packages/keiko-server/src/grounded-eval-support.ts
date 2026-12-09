@@ -232,6 +232,12 @@ export async function materializeConnectedFixture(
  */
 const FIXTURE_GIT_TIMEOUT_MS = 30_000;
 
+/**
+ * The test timeout of a suite that materializes a connected fixture: above the three bounded Git
+ * commands together, so a hung Git ends with the fixture's named cause instead of a test timeout.
+ */
+export const CONNECTED_FIXTURE_TEST_TIMEOUT_MS = 4 * FIXTURE_GIT_TIMEOUT_MS;
+
 function fixtureGitFailure(result: GitProcessResult): string {
   if (result.timedOut === true) return "timed out";
   if (result.truncated) return "output cut";

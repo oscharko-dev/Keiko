@@ -1,18 +1,24 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_EXPLORATION_BUDGET } from "@oscharko-dev/keiko-contracts/connected-context";
 import { memFs } from "@oscharko-dev/keiko-workspace/testing";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { retrieveConnectedContextPack, type OrchestratorInput } from "./grounded-orchestrator.js";
-import { materializeConnectedFixture } from "./grounded-eval-support.js";
+import {
+  CONNECTED_FIXTURE_TEST_TIMEOUT_MS,
+  materializeConnectedFixture,
+} from "./grounded-eval-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+
+// A hung Git in the fixture must fail with its named cause, so the suite outlasts the Git bounds.
+vi.setConfig({ testTimeout: CONNECTED_FIXTURE_TEST_TIMEOUT_MS });
 
 const ROOT = "/private/customer/ring-decisions";
 const CORRELATION = "ring-decision-review-0001";
