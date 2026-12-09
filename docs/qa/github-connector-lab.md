@@ -1312,6 +1312,17 @@ On `cc71408fa` the Full access walk ran once more with `gh` absent from the PATH
 sampler found no credential in 1,440 samples and 287 written files held none. Body-free receipt
 SHA-256: `c47e952273f786fb66085afa31d05298574ba7eef3db5526aa2ccedad75ac643`.
 
+On 2026-12-09 all four walks ran again on `61c5bcb9a` (#4662). Every check passed. The process-list
+sampler found no credential in 1,388 to 2,613 samples per walk, and 301 or 302 written files held
+none, with no folder left unread:
+
+| Access mode               | Decisions (open, update, ready, decline, merge) | Body-free receipt SHA-256                                          |
+| ------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
+| Ask for approval          | 18 (10, 5, 1, 1, 1)                             | `c920318853c6e1006304e8144ef82382ad413cfcd2c8c4e853a6e459a7b6e420` |
+| Supervised workspace      | 8 (3, 2, 1, 1, 1)                               | `99e2e13f64bee4822d841bd307659d0804e79fd9a1dcdd81b7e84ef6587fd9d7` |
+| Full access               | 3 (0, 0, 1, 1, 1)                               | `b698037a8a003b4591cc2f24db1a50e2e2f32007871e0f09a7bf97f6bbcbbec4` |
+| Full access, `gh` removed | 3 (0, 0, 1, 1, 1)                               | `f00f070a0c169c88e9efae2be8aa4a639f845a1e2d09ee0922bc926e7421a81d` |
+
 ### Git Delivery merge confirmation
 
 On 2026-12-06, a separate check used the runtime built from `5c6817969` and a deterministic
