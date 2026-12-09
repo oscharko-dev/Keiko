@@ -476,7 +476,9 @@ describe("defaultGitFileHistoryEvidenceProvider", () => {
     expect(atoms[0]?.score).toBeGreaterThan(atoms[1]?.score ?? 0);
     const logArgs = mutableCalls[1] ?? [];
     expect(logArgs).toEqual(expect.arrayContaining(["-c", "core.quotepath=false", "log"]));
-    expect(logArgs).toEqual(expect.arrayContaining(["--no-renames", "--name-only"]));
+    expect(logArgs).toEqual(
+      expect.arrayContaining(["--no-show-signature", "--no-renames", "--name-only"]),
+    );
     expect(logArgs.some((arg) => arg.startsWith("--max-count="))).toBe(true);
     // KEIKO-0421: git log must be pathspec-scoped so GIT_HISTORY_COMMIT_LIMIT is spent
     // inside the selected root, not repo-wide. Repo root == scope root here → "." pathspec.

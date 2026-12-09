@@ -235,6 +235,24 @@
   line-height: 1.4;
 }
 
+.cmpTokenGuide summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.cmpTokenGuide p,
+.cmpTokenGuide ul {
+  margin: var(--space-2) 0;
+}
+
+.cmpTokenGuideHeading {
+  font-weight: 600;
+}
+
+.cmpTokenGuideList {
+  padding-left: var(--space-7);
+}
+
 .scope :global(.acx-error) {
   margin: 0;
   font-size: 11.5px;

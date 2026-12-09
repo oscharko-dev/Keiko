@@ -23,10 +23,11 @@ import {
   gitHubReplyConfirmation,
   publishGitHubReview,
   publishGitHubReviewReply,
-  validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
   validateGitHubReviewReplyPublication,
   type GitHubEverydayWriteInput,
   type GitHubReviewDraft,
+  type StagedGitHubReview,
   type GitHubReviewSubmitFailure,
   type GitHubReviewSubmitResult,
   type GitHubReviewSubmitPorts,
@@ -43,7 +44,7 @@ import {
   type GitHubWaitForConsent,
 } from "./reviewApproval.js";
 import { executeChatGitHubWrite } from "./chatEverydayWrites.js";
-import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
+import { createCardlessRerunLimit, exactGitHubWriteEffect } from "./chatWriteEffect.js";
 import {
   gitHubMutationApprovalDigest,
   gitHubReviewApprovalDigest,
@@ -384,11 +385,11 @@ async function submitReview(
   const key = gitHubReviewEffectKey(draft, event);
   if (ports.journal.state(key) !== "fresh")
     return observeReview(options, drafts, ports, draft, event, key);
-  const invalid =
-    checkGitHubReviewJournal(ports, key) ??
-    (await validateGitHubReviewPublication(ports.read, draft, event));
-  if (invalid !== undefined)
-    return reportWorkflow(options, "confirm", { outcome: "refused", reason: invalid });
+  const journal = checkGitHubReviewJournal(ports, key);
+  if (journal !== undefined)
+    return reportWorkflow(options, "confirm", { outcome: "refused", reason: journal });
+  const invalid = await validateGitHubReviewPublicationResult(ports.read, draft, event);
+  if (invalid !== undefined) return reportWorkflow(options, "confirm", invalid);
   const guard = await submitGuard(options, draft, event, invocationId, signal, argumentsDigest);
   if ("reason" in guard)
     return reportWorkflow(options, "confirm", { outcome: "refused", reason: guard.reason });
@@ -566,6 +567,7 @@ function everydayWrite(
 }
 
 function writeOnce(options: ChatReviewOptions): NonNullable<GitHubChatReviews["write"]> {
+  const cardlessRerun = createCardlessRerunLimit();
   return async (input, invocationId, signal, beforeEffect) => {
     const text = options.message.content;
     if (!requestsGitHubChange(text))
@@ -600,7 +602,9 @@ function writeOnce(options: ChatReviewOptions): NonNullable<GitHubChatReviews["w
             invocationId,
             operation: input.operation,
             githubMutation,
-            ...(exactGitHubWriteEffect(text, input) ? {} : { githubEffectAmbiguous: true }),
+            ...(exactGitHubWriteEffect(text, input) && cardlessRerun(input)
+              ? {}
+              : { githubEffectAmbiguous: true }),
             actionDigest: gitHubMutationApprovalDigest(input.argumentsDigest, githubMutation),
           },
           signal,
@@ -631,10 +635,16 @@ function reviewToolSession(
     stageRefused: (reason, count): void => {
       if (log !== undefined) recordGitHubReviewStageRefusal(log, correlationId, reason, count);
     },
-    stage: (review, body): GitHubReviewDraft | undefined => {
+    stage: (review, body): StagedGitHubReview | undefined => {
       const result = drafts.stage(review);
       if (log !== undefined)
-        recordGitHubReviewStage(log, correlationId, result !== undefined, body);
+        recordGitHubReviewStage(
+          log,
+          correlationId,
+          result !== undefined,
+          body,
+          result?.replacedDraftId === undefined ? 0 : 1,
+        );
       return result;
     },
     submit: (id, digest, _event, argumentsDigest): Promise<GitHubReviewSubmitResult> => {

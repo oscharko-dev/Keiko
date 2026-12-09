@@ -9,8 +9,11 @@ import type { GitHubConnectionStorageError } from "../github-connection-custody.
 import type { GitHubHttpReadResult } from "./provider.js";
 import type { GitHubReviewWriteRequest } from "./requests.js";
 import type { GitHubReadRefusal } from "./refusals.js";
+import type { GitHubReviewDelta } from "./reviewSince.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
+
+export type { GitHubReviewDelta };
 
 export interface GitHubReviewDraft {
   readonly id: string;
@@ -43,6 +46,7 @@ export type GitHubReviewSubmitFailure =
   | "own-pull-request"
   | "closed-pull-request"
   | "inline-anchor-invalid"
+  | "inline-file-without-diff"
   | "outcome-unknown"
   | "review-rejected"
   | "review-already-published"
@@ -67,6 +71,8 @@ export type GitHubReviewSubmitResult =
       /** A native GitHub error document proved that no write was accepted. Journal only. */
       readonly providerRejection?: number;
       readonly notDispatched?: true;
+      /** Keiko-computed commits and files between the staged head and the pull request's head. */
+      readonly headDelta?: GitHubReviewDelta;
     };
 
 export type GitHubReviewJournalRefusal =

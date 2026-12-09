@@ -10,9 +10,15 @@ import {
 } from "../testing/github-chat-lab/openapi-grades.mjs";
 import {
   checkAccounting,
+  checkSentRoutes,
   checkTrackedManifest,
   readTrackedAccounting,
+  registeredRoutes,
 } from "../testing/github-chat-lab/openapi-inventory.mjs";
+import {
+  providerSources,
+  sentIdentities,
+} from "../testing/github-chat-lab/openapi-sent-routes.mjs";
 
 const COVERAGE = new URL("../../docs/local-knowledge/github-api-coverage/", import.meta.url);
 const read = (name) => JSON.parse(readFileSync(new URL(name, COVERAGE), "utf8"));
@@ -106,6 +112,8 @@ describe("GitHub API accounting grades", () => {
       ["github.delete-branch", "github.merge-pull-request"],
     ],
     ["GET /repos/{owner}/{repo}/rules/branches/{branch}", ["github.merge-pull-request"]],
+    ["GET /repos/{owner}/{repo}/actions/runs/{run_id}", ["github.rerun-failed-jobs"]],
+    ["GET /repos/{owner}/{repo}/issues/comments/{comment_id}", ["github.comment-issue"]],
   ])("names the tools that read %s", (identity, tools) => {
     for (const entry of Object.values(ledgerOnDisk.operations[identity]))
       expect(entry).toBe(`executable|keiko:${tools.join("+")}`);
@@ -198,5 +206,63 @@ describe("GitHub API accounting fails closed", () => {
     expect(failure((ledger) => (ledger.reasons["family:issues"] = "changed"))).toThrow(
       "ledger-drift",
     );
+  });
+
+  // The provider sends GET actions/runs/{run_id} (re-run read and readback), comment, review and
+  // reply readbacks; an unregistered one is graded deferred and Chat calls it not supported (#4659).
+  describe("routes the provider code sends", () => {
+    const RUN = "GET /repos/{owner}/{repo}/actions/runs/{run_id}";
+    const sentFixture = [
+      {
+        name: "sent.ts",
+        text: [
+          "const a = `actions/runs/${String(run)}`;",
+          'const b = "issues/comments/" + String(id);',
+          "const c = `pulls/comments/${String(id)}`;",
+          "const d = `pulls/${String(n)}/reviews/${String(r)}`;",
+        ].join("\n"),
+      },
+    ];
+    const without = (identity) => {
+      const routes = registeredRoutes();
+      routes.delete(identity);
+      return routes;
+    };
+
+    it("are all registered routes, so each is graded executable", async () => {
+      const sources = await providerSources();
+      expect(sources.length).toBeGreaterThan(30);
+      expect(() => checkSentRoutes(manifest, registeredRoutes(), sources)).not.toThrow();
+    });
+
+    it("finds the re-run read in the provider code instead of a hand list", async () => {
+      const sent = sentIdentities(await providerSources(), Object.keys(manifest.operations));
+      expect(sent.get("actions/runs/{}")).toContain(RUN);
+    });
+
+    it.each([
+      RUN,
+      "GET /repos/{owner}/{repo}/issues/comments/{comment_id}",
+      "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}",
+      "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}",
+    ])("fails when the sent route %s is not a registered route", (identity) => {
+      expect(() => checkSentRoutes(manifest, without(identity), sentFixture)).toThrow(
+        "sent-route-not-executable",
+      );
+    });
+
+    it("fails for a route a new provider file sends that no operation registers", () => {
+      const text = "export const p = (id: number) => `actions/runs/${String(id)}/logs`;";
+      expect(() =>
+        checkSentRoutes(manifest, registeredRoutes(), [{ name: "new.ts", text }]),
+      ).toThrow("sent-route-not-executable");
+    });
+
+    it("ignores text that is not a route", () => {
+      const text = 'export const a = "issues/ and pulls/ differ"; export const b = "x/y";';
+      expect(() =>
+        checkSentRoutes(manifest, registeredRoutes(), [{ name: "prose.ts", text }]),
+      ).not.toThrow();
+    });
   });
 });

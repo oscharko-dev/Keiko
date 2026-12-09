@@ -241,12 +241,16 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
     const native = await nativeWriteInFlight();
     const running = runSyncExecute("pull", "/repo", undefined, { runner: recordingRunner(seen) });
     await untilWaiting();
-    expect(seen).not.toContain("pull");
+    // A pull runs as its fetch and then the fast-forward join (`merge --no-overwrite-ignore`).
+    expect(seen).not.toContain("fetch");
+    expect(seen).not.toContain("merge");
 
     await native.release();
     const result = await running;
 
-    expect(seen).toContain("pull");
+    expect(seen).toContain("fetch");
+    expect(seen).toContain("merge");
+    expect(seen).not.toContain("pull");
     expect(result.outcome).not.toBe("git-error");
   });
 
@@ -267,6 +271,8 @@ describe("runSyncExecute — a pull waits for a runtime revert write in the nati
 
     // The sync outcome vocabulary is a wire contract, so the refusal's reason is on the log line.
     expect(result.outcome).toBe("git-error");
+    expect(seen).not.toContain("fetch");
+    expect(seen).not.toContain("merge");
     expect(seen).not.toContain("pull");
     expect(capture.withOp("coding-runtime.revert.refused")).toMatchObject([
       {

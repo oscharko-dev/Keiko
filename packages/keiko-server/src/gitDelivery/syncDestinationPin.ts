@@ -7,6 +7,7 @@
 // private one (its refspecs, tag option and pruning, and its transport: proxy, upload-pack command,
 // helper, partial-clone filter, server options), and a pull merges exactly the upstream branch its
 // card showed, named to Git.
+import type { PullJoinWitness } from "./syncPullRecovery.js";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,6 +31,16 @@ import {
 } from "../activity-line-fields.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { readGitHubFetchRefspecs, type FetchRefspecs } from "./githubFetchRefspecs.js";
+import {
+  headChangedBeforeJoin,
+  ignoredFileCheckUnavailable,
+  integrateTracking,
+  trackingRef,
+  IGNORED_FILE_IN_THE_WAY,
+} from "./syncIntegration.js";
+
+/** How a pull joins a diverged branch: rebasing onto or merging the card's upstream branch. */
+type PullJoinStrategy = "rebase" | "merge";
 
 /** The remote and the one fetch address a fetch or pull card showed the person. */
 export interface SyncDestinationPin {
@@ -41,6 +52,17 @@ export interface SyncDestinationPin {
    * stops when the branch tracks another one by the time it runs.
    */
   readonly upstream?: ReviewedUpstream | undefined;
+  /**
+   * How a pull joins a diverged branch. Absent, a pull only fast-forwards; set, it rebases onto or
+   * merges the card's upstream branch, and the caller undoes a run that stops on a conflict.
+   */
+  readonly pullStrategy?: PullJoinStrategy | undefined;
+  /**
+   * A fetch of this one explicit refspec (a pull request's head) instead of the remote's configured
+   * ones, recorded in FETCH_HEAD alone. A remote bound to a connected GitHub Pod fetches it through
+   * the connection; every other remote through Git.
+   */
+  readonly fetchRefspec?: string | undefined;
   /** Told when the remote no longer reaches that address: the run stops before the network. */
   readonly onChanged: () => void;
 }
@@ -56,6 +78,8 @@ export interface SyncDestinationPinScope {
   readonly removeScratch?: typeof rm | undefined;
   readonly activityLog: ServerLogSink;
   readonly correlationId: string | undefined;
+  /** Told when the pull's own join starts, so only an operation it created is ever undone. */
+  readonly joinWitness?: PullJoinWitness | undefined;
 }
 
 /** The upstream a pull's card showed: its name (`origin/main`) and the remote branch it names. */
@@ -71,8 +95,12 @@ export interface PullUpstream {
   readonly ref: string | undefined;
 }
 
-/** The remote branch a pull merges: the card's, the branch tracking another one now, or unread. */
-export type PullMerge = { readonly ref: string } | "changed" | undefined;
+/**
+ * The remote branch a pull merges: the card's and the remote-tracking ref its fetch updates, the
+ * branch tracking another one now, or unread.
+ */
+export type PullMerge =
+  { readonly ref: string; readonly tracking?: string | undefined } | "changed" | undefined;
 
 export interface PinnedSyncDestination {
   /** Whether a fetch from `url` through `remoteAlias` is the one the person approved. */
@@ -81,6 +109,15 @@ export interface PinnedSyncDestination {
   readonly stop: () => GitProcessResult;
   /** Runs `runner`'s fetch or pull against the reviewed address only. */
   readonly wrap: (runner: GitProcessRunner) => GitProcessRunner;
+  /**
+   * The one refspec a pull request checkout fetches (`refs/pull/<n>/head`), carried by the connected
+   * transport as by Git; undefined for a fetch or pull of the configured refspecs.
+   */
+  readonly explicitRefspec: string | undefined;
+  /** How the card said a pull joins a diverged branch; a fast-forward only when absent. */
+  readonly pullStrategy: PullJoinStrategy | undefined;
+  /** Told when the pull's own join starts; see {@link SyncDestinationPinScope.joinWitness}. */
+  readonly joinWitness: PullJoinWitness | undefined;
   /** The remote branch a pull of `branch` merges, read now and held to the card's upstream. */
   readonly pullMerge: (branch: string, options: GitProcessOptions) => Promise<PullMerge>;
 }
@@ -89,6 +126,10 @@ const PIN_STOP_ERROR = {
   "plan-unavailable": "unavailable",
   "destination-changed": "target-mutated",
   "scratch-unavailable": "write-failed",
+  "ignored-file-overwrite": "conflict",
+  "ignored-file-check-unavailable": "unavailable",
+  "other-remote": "invalid-request",
+  "join-undone": "conflict",
   cleanup: "write-failed",
 } as const satisfies Readonly<Record<string, ActivityLogErrorKind>>;
 type PinStopStage = keyof typeof PIN_STOP_ERROR;
@@ -105,7 +146,24 @@ const PIN_STOPPED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["plan-unavailable", "destination-changed", "scratch-unavailable", "cleanup"],
+      values: [
+        "plan-unavailable",
+        "destination-changed",
+        "scratch-unavailable",
+        "ignored-file-overwrite",
+        "ignored-file-check-unavailable",
+        "other-remote",
+        "join-undone",
+        "cleanup",
+      ],
+    },
+    // What Keiko did to a merge or rebase its own join left half done: aborted it and proved the
+    // head restored, or could not prove it. Only the `join-undone` stage carries it.
+    undone: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["merge-aborted", "rebase-aborted", "abort-not-proven"],
     },
     // A stage a throw ended carries the error's class, frames and cause chain; never its message.
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
@@ -119,18 +177,56 @@ const PIN_STOPPED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-function recordPinStop(scope: SyncDestinationPinScope, stage: PinStopStage, error?: unknown): void {
+function recordPinStop(
+  scope: Pick<SyncDestinationPinScope, "activityLog" | "correlationId">,
+  stage: PinStopStage,
+  error?: unknown,
+  undone?: PullUndone,
+): void {
   scope.activityLog.write(
     activityLogEvent(
       PIN_STOPPED,
       {
-        level: "warn",
+        level: undone === "abort-not-proven" ? "error" : "warn",
         correlationId: correlationIdOrUnknown(scope.correlationId),
-        errorKind: PIN_STOP_ERROR[stage],
+        errorKind: undone === "abort-not-proven" ? "write-failed" : PIN_STOP_ERROR[stage],
       },
-      { stage, ...thrownActivityFields(error) },
+      { stage, ...(undone === undefined ? {} : { undone }), ...thrownActivityFields(error) },
     ),
   );
+}
+
+/**
+ * Records that a pull named another remote than its branch's upstream remote and was refused
+ * before its upstream was joined: one closed reason for the connected and the unconnected path.
+ */
+export function recordOtherRemoteRefusal(
+  activityLog: ServerLogSink,
+  correlationId: string | undefined,
+): void {
+  recordPinStop({ activityLog, correlationId }, "other-remote");
+}
+
+/**
+ * Records that a pull's join did not run because HEAD left the reviewed branch after the fetch: the
+ * same closed reason for the connected and the unconnected path.
+ */
+export function recordDestinationChanged(
+  activityLog: ServerLogSink,
+  correlationId: string | undefined,
+): void {
+  recordPinStop({ activityLog, correlationId }, "destination-changed");
+}
+
+/** What Keiko did to the merge or rebase a pull's join left half done. */
+export type PullUndone = "merge-aborted" | "rebase-aborted" | "abort-not-proven";
+
+/** Records that Keiko aborted the merge or rebase its own join left in progress, and how it ended. */
+export function recordPullUndone(
+  scope: Pick<SyncDestinationPinScope, "activityLog" | "correlationId">,
+  undone: PullUndone,
+): void {
+  recordPinStop(scope, "join-undone", undefined, undone);
 }
 
 const NOT_STARTED: GitProcessResult = {
@@ -338,7 +434,9 @@ async function pullMerge(
   if (live.name !== reviewed.name || live.remote !== pin.remoteAlias || live.ref !== reviewed.ref) {
     return "changed";
   }
-  return isMergeRef(reviewed.ref) ? { ref: reviewed.ref } : undefined;
+  return isMergeRef(reviewed.ref)
+    ? { ref: reviewed.ref, tracking: trackingRef(reviewed.name) }
+    : undefined;
 }
 
 /**
@@ -460,24 +558,35 @@ async function removePinScratch(directory: string, scope: SyncDestinationPinScop
   }
 }
 
+/**
+ * What the fetch names after the remote. A pull names the card's own branch too, so a remote that
+ * deleted it (a merged and removed branch) fails the fetch instead of leaving a stale remote-tracking
+ * ref that a join reads as "already up to date"; the remote's configured refspecs travel with it, so
+ * every other branch is fetched as before.
+ */
+function pinnedRefspecs(target: PinnedTarget): readonly string[] {
+  if (target.refspec !== undefined) return [target.refspec];
+  if (target.merge === undefined || target.tracking === undefined) return [];
+  return [...new Set([...target.plan.refspecs, `+${target.merge}:${target.tracking}`])];
+}
+
 function pinnedArgs(
   cwd: string,
   configuration: string,
   privateRemote: string,
   target: PinnedTarget,
 ): readonly string[] {
-  const command = target.merge === undefined ? ["fetch"] : ["pull", "--ff-only", "--no-edit"];
   return [
     ...GIT_BASE_ARGS,
     "-C",
     cwd,
     "-c",
     `include.path=${configuration}`,
-    ...command,
+    "fetch",
     ...target.plan.tags,
     "--",
     privateRemote,
-    ...(target.merge === undefined ? [] : [target.merge]),
+    ...pinnedRefspecs(target),
   ];
 }
 
@@ -493,6 +602,12 @@ interface PinnedTarget {
   readonly alias: string;
   /** The remote branch a pull merges, as the card showed it; none for a fetch. */
   readonly merge: string | undefined;
+  /** The remote-tracking ref the fetch updates for that branch, which the pull then joins. */
+  readonly tracking?: string | undefined;
+  /** How a pull joins the branch; a fast-forward when absent. */
+  readonly strategy?: PullJoinStrategy | undefined;
+  /** The one refspec a fetch is limited to; the remote's configured ones when absent. */
+  readonly refspec?: string | undefined;
 }
 
 async function runPinned(
@@ -511,18 +626,41 @@ async function runPinned(
     const path = await writePinConfiguration(scope, directory, configuration);
     // `writePinConfiguration` has recorded why it could not write the file.
     if (path === undefined) return NOT_STARTED;
-    // A pull names the remote branch it merges, which limits its own fetch to that branch. Every
-    // refspec of the remote is fetched first, as a plain pull does, so the other remote-tracking
-    // branches move and pruning applies; then the pull merges the card's upstream by name.
-    const fetch = { ...target, merge: undefined };
-    const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, fetch), options);
+    // Every refspec of the remote is fetched first, as a plain pull does, so the remote-tracking
+    // branches move and pruning applies; a pull then joins the card's upstream from the local
+    // remote-tracking branch the fetch updated, never from the remote again.
+    const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
     if (fetched.exitCode !== 0) return fetched;
     await followRemoteHead(runner, scope, { path, remote, target }, options);
     if (target.merge === undefined) return fetched;
-    return await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
+    return await joinFetched(runner, scope, target, options);
   } finally {
     await removePinScratch(directory, scope);
   }
+}
+
+/** A pull's second step: the fetched remote-tracking branch joined into the checked-out branch. */
+async function joinFetched(
+  runner: GitProcessRunner,
+  scope: SyncDestinationPinScope,
+  target: PinnedTarget,
+  options: GitProcessOptions,
+): Promise<GitProcessResult> {
+  if (target.tracking === undefined) return stopped(scope, "plan-unavailable");
+  const joined = await integrateTracking(
+    runner,
+    target.strategy ?? "fast-forward",
+    target.tracking,
+    options,
+    { witness: scope.joinWitness, read: scope.resolve },
+  );
+  if (joined.stderr.includes(IGNORED_FILE_IN_THE_WAY))
+    recordPinStop(scope, "ignored-file-overwrite");
+  // The read of the ignored files was not whole, so Git did not run: not a refusal by Git.
+  if (ignoredFileCheckUnavailable(joined)) recordPinStop(scope, "ignored-file-check-unavailable");
+  // HEAD left the reviewed branch after the fetch: nothing was joined, and the card is stale.
+  if (headChangedBeforeJoin(joined)) recordPinStop(scope, "destination-changed");
+  return joined;
 }
 
 /** One pinned run: its include file, its private remote and what it was handed. */
@@ -641,10 +779,19 @@ async function readPinnedTarget(
   const settings = await remoteSettings(scope, pin.remoteAlias, options);
   if (settings === undefined) return undefined;
   const alias = pin.remoteAlias;
-  if (plan.branch === undefined) return { plan, settings, address, alias, merge: undefined };
+  if (plan.branch === undefined)
+    return { plan, settings, address, alias, merge: undefined, refspec: pin.fetchRefspec };
   const merge = await pullMerge(pin, scope, plan.branch, options);
   if (merge === undefined || merge === "changed") return merge;
-  return { plan, settings, address, alias, merge: merge.ref };
+  return {
+    plan,
+    settings,
+    address,
+    alias,
+    merge: merge.ref,
+    tracking: merge.tracking,
+    strategy: pin.pullStrategy,
+  };
 }
 
 /** A fetch or pull bound to the remote and the address the person approved on its card. */
@@ -660,6 +807,9 @@ export function pinSyncDestination(
     admits: (remoteAlias, url) => remoteAlias === pin.remoteAlias && reviewedAddress(url, pin.url),
     stop,
     pullMerge: (branch, options) => pullMerge(pin, scope, branch, options),
+    explicitRefspec: pin.fetchRefspec,
+    pullStrategy: pin.pullStrategy,
+    joinWitness: scope.joinWitness,
     wrap:
       (runner) =>
       async (args, options): Promise<GitProcessResult> => {

@@ -11,6 +11,7 @@ import {
 } from "./everydayWire.js";
 import { gitHubTagCommit } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
+import { gitHubRerunAdvanced, type GitHubRerunPause } from "./rerunFailedJobs.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -110,6 +111,10 @@ interface ReadbackTarget {
   readonly binding: GitHubReadBinding;
   readonly read: GitHubReviewRead;
   readonly receipt: Row | undefined;
+  /** Waits between the bounded readbacks of a re-run; tests supply an immediate one. */
+  readonly pause?: GitHubRerunPause | undefined;
+  /** The person's abort: it ends the re-run readback at once. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 async function matchesComment(row: Row, target: ReadbackTarget, number: number): Promise<boolean> {
@@ -260,6 +265,15 @@ async function releaseMatches(target: ReadbackTarget): Promise<boolean> {
 /** Mutations whose target is a release or a ref, not an issue or pull request number. */
 function unnumberedMutation(target: ReadbackTarget): Promise<boolean> | undefined {
   const { tool } = target.request;
+  if (tool === "github.rerun-failed-jobs")
+    return gitHubRerunAdvanced(
+      target.read,
+      target.repository.id,
+      target.request.args,
+      target.request.rerun,
+      target.pause,
+      target.signal,
+    );
   if (tool === "github.create-release" || tool === "github.publish-release")
     return releaseMatches(target);
   return tool === "github.create-branch" || tool === "github.delete-branch"

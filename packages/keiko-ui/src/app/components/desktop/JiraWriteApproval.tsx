@@ -15,7 +15,11 @@ import type {
   ChatGitWriteApprovalPreview,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { ChatToolExchange, ChatTurnState } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { GitHubReleaseConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type {
+  GitHubPullTemplateAdvisory,
+  GitHubRerunConfirmation,
+  GitHubReleaseConfirmation,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
   decideJiraChatWriteApproval,
   getJiraChatWriteApproval,
@@ -322,6 +326,12 @@ const GITHUB_ARGUMENT_LABELS: Readonly<Record<string, WidgetMessageKey>> = {
   bodyTruncated: "githubChange.field.bodyTruncated",
   assets: "githubChange.field.assets",
   becomesLatest: "githubChange.field.becomesLatest",
+  pullTemplate: "githubChange.field.pullTemplate",
+  runId: "githubChange.field.runId",
+  workflow: "githubChange.field.workflow",
+  event: "githubChange.field.event",
+  attempt: "githubChange.field.attempt",
+  notesGenerated: "githubChange.field.notesGenerated",
   releaseId: "githubChange.field.releaseId",
   id: "githubChange.field.releaseId",
 };
@@ -365,6 +375,26 @@ function releaseFacts(
   return { ...facts, assets: releaseAssetsText(release, t, locale) };
 }
 
+/** The advisory about the pull request body as one plain sentence; it never blocks the creation. */
+function pullTemplateFacts(
+  advisory: GitHubPullTemplateAdvisory | undefined,
+  t: ReturnType<typeof useTranslate>,
+): Record<string, unknown> {
+  if (advisory === undefined) return {};
+  if (advisory.state === "headings-missing")
+    return {
+      pullTemplate: t("githubChange.value.pullTemplate.missing", { count: advisory.missingCount }),
+    };
+  return { pullTemplate: t(`githubChange.value.pullTemplate.${advisory.state}`) };
+}
+
+/** What a re-run runs again, as GitHub reported it for the preview; the commit reads as `headSha`. */
+function rerunFacts(rerun: GitHubRerunConfirmation | undefined): Record<string, unknown> {
+  if (rerun === undefined) return {};
+  const { head, ...facts } = rerun;
+  return { ...facts, headSha: head };
+}
+
 function GitHubChangeDetails({
   approval,
   args,
@@ -387,6 +417,9 @@ function GitHubChangeDetails({
     ...approval.issueRemovals,
     ...approval.merge,
     ...releaseFacts(approval.release, t, locale),
+    ...pullTemplateFacts(approval.pullTemplate, t),
+    ...rerunFacts(approval.rerun),
+    ...(approval.notesGenerated === true ? { notesGenerated: true } : {}),
   };
   const named = Object.fromEntries(
     Object.entries(proposed)
@@ -468,15 +501,31 @@ function GitWriteFiles({ preview }: { readonly preview: ChatGitWriteApprovalPrev
   );
 }
 
-const GIT_WRITE_FACTS = ["branch", "remote", "destination", "revision"] as const;
+const GIT_WRITE_FACTS = [
+  "branch",
+  "remote",
+  "upstream",
+  "destination",
+  "startPoint",
+  "revision",
+  "strategy",
+  "pullRequest",
+] as const;
 /** Git's own short form of a commit: enough to tell it apart, short enough to read at a glance. */
 const SHORT_REVISION_CHARS = 12;
 
 function gitFactText(
   preview: ChatGitWriteApprovalPreview,
   fact: (typeof GIT_WRITE_FACTS)[number],
+  t: ReturnType<typeof useTranslate>,
 ): string | undefined {
-  return fact === "revision" ? preview.revision?.slice(0, SHORT_REVISION_CHARS) : preview[fact];
+  if (fact === "revision") return preview.revision?.slice(0, SHORT_REVISION_CHARS);
+  if (fact === "pullRequest") return preview.pullRequest?.toString();
+  if (fact === "strategy")
+    return preview.strategy === undefined
+      ? undefined
+      : t(`chat.git.write.strategy.${preview.strategy}`);
+  return preview[fact];
 }
 
 function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPreview }): ReactNode {
@@ -489,7 +538,7 @@ function GitWriteFacts({ preview }: { readonly preview: ChatGitWriteApprovalPrev
         <div key={fact}>
           <dt>{t(`chat.git.write.${fact}`)}</dt>
           <dd>
-            <code className={styles.cmpDraftValue}>{gitFactText(preview, fact)}</code>
+            <code className={styles.cmpDraftValue}>{gitFactText(preview, fact, t)}</code>
           </dd>
         </div>
       ))}

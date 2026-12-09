@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -8,6 +8,7 @@ import type {
   RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import type { CloneRepositoryProgress } from "@/lib/api";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { useTranslate } from "@/lib/i18n";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -30,7 +31,9 @@ import { useModalInteractionLock } from "../../../hooks/useModalInteractionLock"
 import { reportGitClientOperationDiagnostic } from "./git-client-operation-diagnostics";
 import type { GitClientSeam } from "./git-client-seam";
 import {
+  keepsClone,
   repositoryAddFailureKey,
+  repositoryAddFailureValues,
   repositoryAddRefusal,
   type RepositoryAddMode,
 } from "./repository-add-refusal";
@@ -167,7 +170,13 @@ function useFolderChooser(
   blocked: boolean,
   onProblem: (problem: string) => void,
   t: OptionalWidgetTranslate,
-): { readonly picking: boolean; readonly supported: boolean; readonly choose: FolderChooser } {
+): {
+  readonly picking: boolean;
+  readonly supported: boolean;
+  /** Busy, already picking, or no system chooser: the folder buttons are disabled. */
+  readonly unavailable: boolean;
+  readonly choose: FolderChooser;
+} {
   const [picking, setPicking] = useState(false);
   const supported = useNativeFileDialogCapability();
   const choose = useCallback<FolderChooser>(
@@ -197,7 +206,7 @@ function useFolderChooser(
     },
     [blocked, onProblem, picking, supported, t],
   );
-  return { picking, supported, choose };
+  return { picking, supported, unavailable: blocked || picking || !supported, choose };
 }
 
 interface FolderButtonProps {
@@ -297,7 +306,7 @@ function gitClientAddOperation(mode: AddMode): ClientGitClientOperationKind {
 // Every failure reads as a localized sentence: its own, its class's, or a generic one. The server's
 // English message and its internal code never reach the person (#4616).
 function addFailureMessage(err: unknown, mode: AddMode, t: OptionalWidgetTranslate): string {
-  return t(repositoryAddFailureKey(err, mode));
+  return t(repositoryAddFailureKey(err, mode), repositoryAddFailureValues(err));
 }
 
 function pickerProblem(
@@ -334,6 +343,16 @@ function useChooserRefusalDiagnostic(outcome: NativeDialogPickOutcome | undefine
   }, [outcome]);
 }
 
+function cloneProgressText(
+  progress: CloneRepositoryProgress | null,
+  t: OptionalWidgetTranslate,
+): string {
+  if (progress === null) return t("gitClientWindow.addRepository.progress.starting");
+  return t(`gitClientWindow.addRepository.progress.${progress.phase}`, {
+    percent: progress.percent,
+  });
+}
+
 function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTranslate): string {
   let label: string;
   if (busy) {
@@ -345,6 +364,117 @@ function submitButtonLabel(busy: boolean, mode: AddMode, t: OptionalWidgetTransl
   }
   return label;
 }
+
+// A screen reader hears the phase, which changes a few times; the percentage, which changes with
+// every few bytes git reports, stays visual only.
+function cloneProgressAnnouncement(
+  progress: CloneRepositoryProgress | null,
+  t: OptionalWidgetTranslate,
+): string {
+  if (progress === null) return t("gitClientWindow.addRepository.progress.starting");
+  return t(`gitClientWindow.addRepository.progress.phase.${progress.phase}`);
+}
+
+interface AddTargetInput {
+  readonly mode: AddMode;
+  readonly repositoryUrl: string;
+  readonly destinationPath: string;
+  readonly localPath: string;
+  /** The folder chosen for a clone, or null while none is chosen. */
+  readonly cloneParent: string | null;
+  readonly destinationFollowsUrl: boolean;
+  /** A request is in flight: nothing can be sent until it settles. */
+  readonly busy: boolean;
+}
+
+// The destination follows the address inside the chosen folder until it is edited by hand; a clone
+// needs an address and a destination, an opened repository its folder.
+function addTarget(input: AddTargetInput): {
+  readonly shownDestination: string;
+  readonly canSubmit: boolean;
+  readonly submitDisabled: boolean;
+} {
+  const shownDestination =
+    input.cloneParent !== null && input.destinationFollowsUrl
+      ? cloneDestinationIn(input.cloneParent, input.repositoryUrl)
+      : input.destinationPath;
+  const canSubmit =
+    input.mode === "clone"
+      ? input.repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
+      : input.localPath.trim() !== "";
+  return { shownDestination, canSubmit, submitDisabled: input.busy || !canSubmit };
+}
+
+// Busy disables the focused submit button, and focus would fall out of the dialog, out of reach of
+// its Escape handler and Tab trap: it moves to the dialog until the answer comes.
+function keepFocusInDialog(dialog: HTMLDialogElement | null): void {
+  const focused = dialog?.ownerDocument.activeElement;
+  if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
+}
+
+type AddedRepository = Awaited<ReturnType<GitClientSeam["registerRepository"]>>;
+
+interface AddedNotice {
+  readonly addedNotice: boolean;
+  readonly doneButtonRef: RefObject<HTMLButtonElement | null>;
+  /** Hands the repository over at once, or holds it back behind its notice. */
+  readonly settleAdded: (res: AddedRepository) => void;
+  /** Every way out (Done, the close button, Escape, the backdrop): a held repository first. */
+  readonly leave: () => void;
+}
+
+// A clone that finished with a notice stays open until the person has read it. The consumer hears
+// of the repository only when the notice is dismissed: activating it earlier remounts the window
+// that owns this dialog and the notice would vanish unread. The notice replaces the form, so focus
+// moves to Done.
+function useAddedNotice(
+  onAdded: AddRepositoryDialogProps["onAdded"],
+  onClose: AddRepositoryDialogProps["onClose"],
+): AddedNotice {
+  const [pendingAdded, setPendingAdded] = useState<ProjectWithAvailability | null>(null);
+  const doneButtonRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (pendingAdded !== null) doneButtonRef.current?.focus();
+  }, [pendingAdded]);
+  const settleAdded = (res: AddedRepository): void => {
+    if (res.notice === "filters-skipped") {
+      setPendingAdded(res.project);
+      return;
+    }
+    onAdded(res.project);
+    onClose();
+  };
+  const leave = (): void => {
+    if (pendingAdded !== null) onAdded(pendingAdded);
+    onClose();
+  };
+  return { addedNotice: pendingAdded !== null, doneButtonRef, settleAdded, leave };
+}
+
+// Moves the initial focus into the dialog (first field, or the dialog container itself when a mode
+// has no field yet) so the Tab trap and Escape handler — both bound to the dialog — start receiving
+// keys at once. Re-runs on a mode switch because the field changes. Once a notice replaced the
+// form, Done owns the focus: a frame still pending from the first render is cancelled instead of
+// taking it back.
+function useInitialFieldFocus(
+  mode: AddMode,
+  addedNotice: boolean,
+  firstFieldRef: RefObject<HTMLInputElement | null>,
+  dialogRef: RefObject<HTMLDialogElement | null>,
+): void {
+  useEffect((): (() => void) | undefined => {
+    if (addedNotice) return undefined;
+    const raf = requestAnimationFrame(() => {
+      (firstFieldRef.current ?? dialogRef.current)?.focus();
+    });
+    return (): void => {
+      cancelAnimationFrame(raf);
+    };
+  }, [mode, addedNotice, firstFieldRef, dialogRef]);
+}
+
+// The progress line is an <output> (it owns role="status"); a <p> was a block, an <output> is not.
+const CLONE_PROGRESS_STYLE: CSSProperties = { ...SUBTLE_TEXT_STYLE, display: "block" };
 
 export function AddRepositoryDialog({
   client,
@@ -365,9 +495,16 @@ export function AddRepositoryDialog({
   const [cloneParent, setCloneParent] = useState<string | null>(null);
   const [destinationFollowsUrl, setDestinationFollowsUrl] = useState(true);
   const [busy, setBusy] = useState(false);
+  const { addedNotice, doneButtonRef, settleAdded, leave } = useAddedNotice(onAdded, onClose);
+  // The notice mounts already filled, which a live region may not announce; focus lands on Done,
+  // which therefore names the notice as its description.
+  const noticeId = useId();
   const [error, setError] = useState<string | null>(() =>
     initialPickerOutcome === undefined ? null : pickerProblem(initialPickerOutcome, t),
   );
+  // A clone that finished but was not added stays named on both tabs: the person adds it with Open
+  // local repository, so switching there must not erase the only place its folder is shown.
+  const [keptNotice, setKeptNotice] = useState<string | null>(null);
   useChooserRefusalDiagnostic(initialPickerOutcome);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
@@ -387,52 +524,47 @@ export function AddRepositoryDialog({
     closedRef.current = false;
     return (): void => {
       closedRef.current = true;
+      cloneAbortRef.current?.abort();
     };
   }, []);
 
-  // Move initial focus into the dialog (first field, or the dialog container itself when a
-  // mode has no field yet) so the Tab trap and Escape handler — both bound to the dialog —
-  // start receiving keys immediately. Re-runs on mode switch because the field changes.
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => {
-      (firstFieldRef.current ?? dialogRef.current)?.focus();
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [mode]);
+  useInitialFieldFocus(mode, addedNotice, firstFieldRef, dialogRef);
 
-  const shownDestination =
-    cloneParent !== null && destinationFollowsUrl
-      ? cloneDestinationIn(cloneParent, repositoryUrl)
-      : destinationPath;
-  const canSubmit =
-    mode === "clone"
-      ? repositoryUrl.trim() !== "" && shownDestination.trim() !== ""
-      : localPath.trim() !== "";
+  const { shownDestination, canSubmit, submitDisabled } = addTarget({
+    mode,
+    repositoryUrl,
+    destinationPath,
+    localPath,
+    cloneParent,
+    destinationFollowsUrl,
+    busy,
+  });
 
-  const addRepository = (correlationId: string): ReturnType<GitClientSeam["registerRepository"]> =>
-    mode === "clone"
-      ? client.cloneRepository(
-          {
-            repositoryUrl: repositoryUrl.trim(),
-            destinationPath: shownDestination.trim(),
-          },
-          correlationId,
-        )
-      : client.registerRepository({ path: localPath.trim() }, correlationId);
-
-  // Busy disables the focused submit button, and focus would fall out of the dialog, out of reach of
-  // its Escape handler and Tab trap: it moves to the dialog until the answer comes.
-  const keepFocusInDialog = (): void => {
-    const dialog = dialogRef.current;
-    const focused = dialog?.ownerDocument.activeElement;
-    if (dialog && focused instanceof HTMLButtonElement && dialog.contains(focused)) dialog.focus();
+  // The clone streams git's progress, and closing the dialog (Cancel, Escape, the backdrop) aborts
+  // the request: the server then stops git and removes the folder it created for this clone.
+  const [progress, setProgress] = useState<CloneRepositoryProgress | null>(null);
+  const cloneAbortRef = useRef<AbortController | null>(null);
+  const addRepository = (
+    correlationId: string,
+  ): ReturnType<GitClientSeam["registerRepository"]> => {
+    if (mode !== "clone")
+      return client.registerRepository({ path: localPath.trim() }, correlationId);
+    const controller = new AbortController();
+    cloneAbortRef.current = controller;
+    return client.cloneRepository(
+      { repositoryUrl: repositoryUrl.trim(), destinationPath: shownDestination.trim() },
+      correlationId,
+      { signal: controller.signal, onProgress: setProgress },
+    );
   };
 
   const submit = (): void => {
     if (busy || !canSubmit) return;
-    keepFocusInDialog();
+    keepFocusInDialog(dialogRef.current);
     setBusy(true);
     setError(null);
+    if (mode === "clone") setKeptNotice(null);
+    setProgress(null);
     const operation = gitClientAddOperation(mode);
     const correlationId = newClientCorrelationId();
     reportGitClientOperationDiagnostic(
@@ -451,8 +583,7 @@ export function AddRepositoryDialog({
         );
         if (closedRef.current) return;
         setBusy(false);
-        onAdded(res.project);
-        onClose();
+        settleAdded(res);
       },
       (err: unknown) => {
         const outcome = closedRef.current ? "discarded-failed" : "failed";
@@ -471,7 +602,7 @@ export function AddRepositoryDialog({
         );
         if (closedRef.current) return;
         setBusy(false);
-        setError(addFailureMessage(err, mode, t));
+        (keepsClone(err) ? setKeptNotice : setError)(addFailureMessage(err, mode, t));
       },
     );
   };
@@ -517,17 +648,22 @@ export function AddRepositoryDialog({
     setError(null);
   };
 
-  const chooserUnavailable = busy || chooser.picking || !chooser.supported;
+  const chooserUnavailable = chooser.unavailable;
+
+  // A running clone is stopped only by the person's explicit Cancel or Close: a click on the
+  // backdrop or Escape must not abort a long transfer and delete what it fetched.
+  const cloning = busy && mode === "clone";
+  const closeUnlessCloning = cloning ? undefined : leave;
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>): void => {
     if (event.key === "Escape") {
       event.preventDefault();
-      onClose();
+      closeUnlessCloning?.();
     }
   };
 
   const dialog = (
-    <div style={OVERLAY_STYLE} onPointerDown={onClose}>
+    <div style={OVERLAY_STYLE} onPointerDown={closeUnlessCloning}>
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the native dialog owns Escape and backdrop pointer containment */}
       <dialog
         open
@@ -554,7 +690,7 @@ export function AddRepositoryDialog({
             <button
               type="button"
               style={{ ...SECONDARY_BTN, padding: "0 var(--space-3)" }}
-              onClick={onClose}
+              onClick={leave}
               aria-label={t("gitClientWindow.addRepository.close")}
               title={t("gitClientWindow.addRepository.close")}
             >
@@ -562,97 +698,133 @@ export function AddRepositoryDialog({
             </button>
           </div>
 
-          <fieldset
-            style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
-            aria-label={t("gitClientWindow.addRepository.mode")}
-          >
-            <button
-              type="button"
-              aria-pressed={mode === "clone"}
-              disabled={busy}
-              style={{
-                ...MODE_TAB_STYLE,
-                ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}),
-                ...disabledStyle(busy),
-              }}
-              onClick={() => {
-                setMode("clone");
-                setError(null);
-              }}
-            >
-              {t("gitClientWindow.addRepository.clone")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "open"}
-              disabled={busy}
-              style={{
-                ...MODE_TAB_STYLE,
-                ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}),
-                ...disabledStyle(busy),
-              }}
-              onClick={() => {
-                setMode("open");
-                setError(null);
-              }}
-            >
-              {t("gitClientWindow.addRepository.openLocal")}
-            </button>
-          </fieldset>
-
-          {mode === "clone" ? (
-            <CloneFields
-              repositoryUrl={repositoryUrl}
-              destinationPath={shownDestination}
-              onRepositoryUrl={changeRepositoryUrl}
-              onDestinationPath={changeDestinationPath}
-              onChooseFolder={chooseCloneFolder}
-              chooserUnavailable={chooserUnavailable}
-              firstFieldRef={firstFieldRef}
-              t={t}
-            />
-          ) : (
-            <label style={FIELD_LABEL_STYLE}>
-              {t("gitClientWindow.addRepository.localPath")}
-              <span style={{ display: "flex", gap: "var(--space-3)" }}>
-                <input
-                  ref={firstFieldRef}
-                  style={{ ...INPUT_STYLE, flex: 1 }}
-                  value={localPath}
-                  onChange={(event) => {
-                    setLocalPath(event.target.value);
-                    setError(null);
-                  }}
-                  aria-label={t("gitClientWindow.addRepository.localPath")}
-                  placeholder={examplePath("existing-repo")}
-                />
-                <FolderButton
-                  label={t("gitClientWindow.addRepository.chooseLocal")}
-                  unavailable={chooserUnavailable}
-                  onChoose={chooseLocalRepository}
-                />
-              </span>
-            </label>
+          {addedNotice && (
+            <>
+              <output id={noticeId} style={{ ...SUBTLE_TEXT_STYLE, display: "block" }}>
+                {t("gitClientWindow.addRepository.notice.filtersSkipped")}
+              </output>
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  ref={doneButtonRef}
+                  aria-describedby={noticeId}
+                  style={PRIMARY_BTN}
+                  onClick={leave}
+                >
+                  {t("gitClientWindow.addRepository.done")}
+                </button>
+              </div>
+            </>
           )}
 
-          {error !== null ? (
-            <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>
-              {error}
-            </p>
-          ) : null}
+          {!addedNotice && (
+            <>
+              <fieldset
+                style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
+                aria-label={t("gitClientWindow.addRepository.mode")}
+              >
+                <button
+                  type="button"
+                  aria-pressed={mode === "clone"}
+                  disabled={busy}
+                  style={{
+                    ...MODE_TAB_STYLE,
+                    ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}),
+                    ...disabledStyle(busy),
+                  }}
+                  onClick={() => {
+                    setMode("clone");
+                    setError(null);
+                  }}
+                >
+                  {t("gitClientWindow.addRepository.clone")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === "open"}
+                  disabled={busy}
+                  style={{
+                    ...MODE_TAB_STYLE,
+                    ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}),
+                    ...disabledStyle(busy),
+                  }}
+                  onClick={() => {
+                    setMode("open");
+                    setError(null);
+                  }}
+                >
+                  {t("gitClientWindow.addRepository.openLocal")}
+                </button>
+              </fieldset>
 
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-4)" }}>
-            <button type="button" style={SECONDARY_BTN} onClick={onClose}>
-              {t("gitClientWindow.addRepository.cancel")}
-            </button>
-            <button
-              type="submit"
-              style={{ ...PRIMARY_BTN, ...disabledStyle(busy || !canSubmit) }}
-              disabled={busy || !canSubmit}
-            >
-              {submitButtonLabel(busy, mode, t)}
-            </button>
-          </div>
+              {mode === "clone" ? (
+                <CloneFields
+                  repositoryUrl={repositoryUrl}
+                  destinationPath={shownDestination}
+                  onRepositoryUrl={changeRepositoryUrl}
+                  onDestinationPath={changeDestinationPath}
+                  onChooseFolder={chooseCloneFolder}
+                  chooserUnavailable={chooserUnavailable}
+                  firstFieldRef={firstFieldRef}
+                  t={t}
+                />
+              ) : (
+                <label style={FIELD_LABEL_STYLE}>
+                  {t("gitClientWindow.addRepository.localPath")}
+                  <span style={{ display: "flex", gap: "var(--space-3)" }}>
+                    <input
+                      ref={firstFieldRef}
+                      style={{ ...INPUT_STYLE, flex: 1 }}
+                      value={localPath}
+                      onChange={(event) => {
+                        setLocalPath(event.target.value);
+                        setError(null);
+                      }}
+                      aria-label={t("gitClientWindow.addRepository.localPath")}
+                      placeholder={examplePath("existing-repo")}
+                    />
+                    <FolderButton
+                      label={t("gitClientWindow.addRepository.chooseLocal")}
+                      unavailable={chooserUnavailable}
+                      onChoose={chooseLocalRepository}
+                    />
+                  </span>
+                </label>
+              )}
+
+              {cloning ? (
+                <output style={CLONE_PROGRESS_STYLE}>
+                  <span aria-hidden="true">{cloneProgressText(progress, t)}</span>
+                  <span className="sr-only">{cloneProgressAnnouncement(progress, t)}</span>
+                </output>
+              ) : null}
+
+              {keptNotice !== null ? (
+                <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>
+                  {keptNotice}
+                </p>
+              ) : null}
+
+              {error !== null ? (
+                <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>
+                  {error}
+                </p>
+              ) : null}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-4)" }}>
+                <button type="button" style={SECONDARY_BTN} onClick={onClose}>
+                  {t("gitClientWindow.addRepository.cancel")}
+                </button>
+                <button
+                  type="submit"
+                  style={{ ...PRIMARY_BTN, ...disabledStyle(submitDisabled) }}
+                  disabled={submitDisabled}
+                >
+                  {submitButtonLabel(busy, mode, t)}
+                </button>
+              </div>
+            </>
+          )}
         </form>
       </dialog>
     </div>

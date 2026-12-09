@@ -12,7 +12,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertLabRepository } from "../testing/github-chat-lab/lab-api.mjs";
+import { assertLabRepository, labJobLogApi } from "../testing/github-chat-lab/lab-api.mjs";
 import { withLabLock } from "../testing/github-chat-lab/lab-lock.mjs";
 import { mergeFixtureSuffix } from "../testing/github-chat-lab/merge-link-fixtures.mjs";
 import { provisionRepository } from "../testing/github-chat-lab/seed-author.mjs";
@@ -240,4 +240,52 @@ describe("GitHub lab session lock", () => {
       expect(warn).toHaveBeenCalledExactlyOnceWith("GitHub lab lock cleanup failed.\n");
     },
   );
+});
+
+describe("the lab's independent read of a job log", () => {
+  const ROUTE = "/repos/fixture/sample/actions/jobs/77/logs";
+  const STORAGE = "https://productionresultssa1.blob.core.windows.net/log?sig=x";
+
+  it("sends the credential to the API only and follows the one redirect to GitHub's storage", async () => {
+    const calls = [];
+    const fetchImpl = (url, init) => {
+      calls.push({ url: String(url), headers: { ...init.headers } });
+      return Promise.resolve(
+        calls.length === 1
+          ? new globalThis.Response(null, { status: 302, headers: { location: STORAGE } })
+          : new globalThis.Response("line one\n##[error]boom\n"),
+      );
+    };
+    const text = await labJobLogApi("lab-token", { fetchImpl })(ROUTE);
+    expect(text).toBe("line one\n##[error]boom\n");
+    expect(calls[0].headers.Authorization).toBe("Bearer lab-token");
+    expect(calls[1].url).toBe(STORAGE);
+    expect(calls[1].headers.Authorization).toBeUndefined();
+  });
+
+  it.each([
+    ["a storage host that is not GitHub's", "https://evil.example.com/log"],
+    ["plain http", "http://x.blob.core.windows.net/log"],
+    ["user information", "https://u:p@x.blob.core.windows.net/log"],
+    ["no address", null],
+  ])("refuses %s", async (_case, location) => {
+    const fetchImpl = () =>
+      Promise.resolve(
+        new globalThis.Response(null, {
+          status: 302,
+          headers: location === null ? {} : { location },
+        }),
+      );
+    await expect(labJobLogApi("lab-token", { fetchImpl })(ROUTE)).rejects.toThrow(
+      /storage|redirect/u,
+    );
+  });
+
+  it("refuses a route that is not a job log", async () => {
+    await expect(
+      labJobLogApi("lab-token", { fetchImpl: () => Promise.resolve(new globalThis.Response("")) })(
+        "/user",
+      ),
+    ).rejects.toThrow("bad-api-route");
+  });
 });

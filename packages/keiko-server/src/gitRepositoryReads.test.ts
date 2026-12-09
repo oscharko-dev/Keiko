@@ -6,12 +6,14 @@ import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitHistoryResponse } from "@oscharko-dev/keiko-contracts";
+import { validateGitRepositorySummary } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
 import {
   buildRedactor,
   createInMemoryUiStore,
   createRunRegistry,
   type UiHandlerDeps,
 } from "./index.js";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { RouteContext } from "./routes.js";
 import type { UiStore } from "./store/index.js";
 import {
@@ -273,6 +275,72 @@ describe("GET /api/git/summary", () => {
 
     expect(result.body).toMatchObject({ available: true, detached: true });
     expect((result.body as { branch?: unknown }).branch).toBeUndefined();
+  });
+
+  it("names the commit of a detached HEAD and validates against the contract", async () => {
+    const oid = "0123456789abcdef0123456789abcdef01234567";
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(porcelain([`# branch.oid ${oid}`, "# branch.head (detached)"])))
+      .mockResolvedValueOnce(ok(""))
+      .mockResolvedValueOnce(fail("missing", 1));
+    const result = await handleGitSummary(
+      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      deps(runner, (value) => value),
+    );
+    expect(result.body).toMatchObject({ detached: true, headCommit: oid });
+    expect(validateGitRepositorySummary(result.body)).toEqual({ ok: true });
+  });
+
+  it("reports an operation state it cannot read and leaves the fact out", async () => {
+    const records: ServerDiagnosticRecord[] = [];
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(porcelain(["# branch.oid (initial)", "# branch.head main"])))
+      .mockResolvedValueOnce(ok(""))
+      .mockResolvedValueOnce(fail("missing", 1));
+    invalidateGitSummaryCache(deps(runner));
+    // No Git directory: the state of a merge or rebase cannot be examined.
+    const result = await handleGitSummary(
+      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      {
+        ...deps(runner, (value) => value),
+        diagnostics: { record: (record): void => void records.push(record) },
+      },
+    );
+    expect(result.status).toBe(200);
+    expect((result.body as { operationInProgress?: unknown }).operationInProgress).toBeUndefined();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ operation: "GET /api/git/summary", source: "git-routes" });
+    expect(records[0]?.correlationId).toEqual(expect.any(String));
+  });
+
+  it("names the merge in progress and omits it when the repository is quiet", async () => {
+    const run = async (): Promise<unknown> => {
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(ok(`${root}\n`))
+        .mockResolvedValueOnce(ok(porcelain(["# branch.oid (initial)", "# branch.head main"])))
+        .mockResolvedValueOnce(ok(""))
+        .mockResolvedValueOnce(fail("missing", 1));
+      invalidateGitSummaryCache(deps(runner));
+      return (
+        await handleGitSummary(
+          ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+          deps(runner, (value) => value),
+        )
+      ).body;
+    };
+    await mkdir(join(root, ".git"));
+    const quiet = await run();
+    expect((quiet as { operationInProgress?: unknown }).operationInProgress).toBeUndefined();
+    expect((quiet as { headCommit?: unknown }).headCommit).toBeUndefined();
+    await writeFile(join(root, ".git", "MERGE_HEAD"), "x\n");
+    const merging = await run();
+    expect(merging).toMatchObject({ operationInProgress: "merge" });
+    expect(validateGitRepositorySummary(merging)).toEqual({ ok: true });
   });
 
   it("returns an empty remotes list when none are configured", async () => {

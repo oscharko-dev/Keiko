@@ -50,6 +50,7 @@ function pageRequest(
   key: FactRead,
   page: number,
   commit?: string,
+  size: number = MAX_FACT_ROWS,
 ): GitHubOperationRequest | undefined {
   const operation = OPERATIONS.get(key);
   if (operation === undefined) return undefined;
@@ -58,7 +59,7 @@ function pageRequest(
     ...(commit === undefined ? {} : { commit }),
     page,
   });
-  if (request?.kind === "rest") request.query.set("per_page", String(MAX_FACT_ROWS));
+  if (request?.kind === "rest") request.query.set("per_page", String(size));
   return request;
 }
 
@@ -192,12 +193,13 @@ export async function* gitHubPublicationPages(
   read: GitHubReviewRead,
   pull: GitHubReviewPull,
   key: PublicationRead,
+  size: number = MAX_FACT_ROWS,
 ): AsyncGenerator<readonly FactRow[] | { readonly reason: GitHubReadRefusal }> {
   const seen = new Set<string>();
   for (let page = 1; ; page += 1) {
     const result = await factPage(
       read,
-      pageRequest(pull, key, page, pull.snapshot.head),
+      pageRequest(pull, key, page, pull.snapshot.head, size),
       undefined,
     );
     if ("reason" in result) {
@@ -301,19 +303,50 @@ export async function fetchThreadFacts(
   }
   return { reason: "page-limit", readCount: states.length };
 }
-export type GitHubInlineAnchor = Pick<GitHubReviewInlineComment, "line" | "side">;
+export type GitHubInlineAnchor = Pick<
+  GitHubReviewInlineComment,
+  "line" | "side" | "startLine" | "startSide"
+>;
+
+/**
+ * A comment is single-line when it has no start, or its start line AND start side equal its end.
+ * A range from old line N to new line N shares the number but not the side.
+ */
+export function isSingleLineAnchor(
+  start: unknown,
+  line: number,
+  startSide: unknown,
+  side: string,
+): boolean {
+  if (start === undefined || start === null) return true;
+  return start === line && (startSide === undefined || startSide === null || startSide === side);
+}
 
 function originalAnchor(row: FactRow): GitHubInlineAnchor | undefined {
-  const { diffSide, originalLine, originalStartLine } = row;
+  const { diffSide, originalLine, originalStartLine, startDiffSide } = row;
   if (
     (diffSide !== "LEFT" && diffSide !== "RIGHT") ||
     typeof originalLine !== "number" ||
     !Number.isSafeInteger(originalLine) ||
-    originalLine < 1 ||
-    (originalStartLine !== null && originalStartLine !== originalLine)
+    originalLine < 1
   )
     return undefined;
-  return { side: diffSide, line: originalLine };
+  if (isSingleLineAnchor(originalStartLine, originalLine, startDiffSide, diffSide))
+    return { side: diffSide, line: originalLine };
+  const start = originalRangeStart(originalStartLine, startDiffSide);
+  return start === undefined ? undefined : { side: diffSide, line: originalLine, ...start };
+}
+
+function originalRangeStart(
+  line: unknown,
+  side: unknown,
+): Pick<GitHubReviewInlineComment, "startLine" | "startSide"> | undefined {
+  return typeof line === "number" &&
+    Number.isSafeInteger(line) &&
+    line > 0 &&
+    (side === "LEFT" || side === "RIGHT")
+    ? { startLine: line, startSide: side }
+    : undefined;
 }
 
 function collectAnchors(

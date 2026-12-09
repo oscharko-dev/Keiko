@@ -66,6 +66,14 @@ function identity(value: unknown): string | undefined {
   return numeric === undefined ? undefined : String(numeric);
 }
 
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/u;
+
+function timestamp(value: unknown): string | undefined {
+  return typeof value === "string" && ISO_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value))
+    ? value
+    : undefined;
+}
+
 function field(name: string, value: CatalogJsonValue | undefined): CatalogJsonObject {
   return value === undefined ? {} : { [name]: value };
 }
@@ -76,9 +84,12 @@ function projected(
   association: unknown,
   budget: ProjectionBudget,
   maxBytes = 8192,
+  markdown = true,
 ): CatalogJsonObject {
   if (typeof value !== "string") return {};
-  const fact = projectGitHubAuthoredText(value, association, Math.min(budget.remaining, maxBytes));
+  const fact = projectGitHubAuthoredText(value, association, Math.min(budget.remaining, maxBytes), {
+    markdown,
+  });
   guardCredential(budget, value, fact.text);
   budget.remaining -= Buffer.byteLength(fact.text);
   budget.hidden += fact.hiddenContentCount;
@@ -106,7 +117,9 @@ function patchFact(
 ): CatalogJsonObject {
   if (typeof value !== "string") return { patchState: "omitted" };
   const maxBytes = Math.min(budget.remaining, 8192);
-  const fact = projectGitHubAuthoredText(value, authorAssociation, maxBytes);
+  const fact = projectGitHubAuthoredText(value, authorAssociation, maxBytes, {
+    markdown: false,
+  });
   guardCredential(budget, value, fact.text);
   budget.remaining -= Buffer.byteLength(fact.text);
   budget.hidden += fact.hiddenContentCount;
@@ -210,6 +223,8 @@ function displayItem(input: UpstreamObject, context: ProjectionContext): Catalog
     ...field("id", identity(input.id)),
     ...field("commit", identity(input.sha)),
     ...field("state", identity(input.state)),
+    ...field("reviewCommit", isGitObjectId(input.commit_id) ? input.commit_id : undefined),
+    ...field("submittedAt", timestamp(input.submitted_at)),
     ...field("status", identity(input.status)),
     ...field("conclusion", identity(input.conclusion)),
     ...field("author", identity(record(input.user ?? input.author)?.login)),
@@ -235,7 +250,7 @@ function contentItem(input: UpstreamObject, context: ProjectionContext): Catalog
   const text = contentsText(input);
   return {
     ...pathFact(input.path, context.budget),
-    ...projected("text", text, undefined, context.budget),
+    ...projected("text", text, undefined, context.budget, 8192, false),
     ...field("type", identity(input.type)),
     ...field("commit", identity(context.arguments.commit)),
     ...field("blobSha", input.type === "file" && isGitObjectId(input.sha) ? input.sha : undefined),
@@ -304,6 +319,32 @@ function releaseItem(input: UpstreamObject, context: ProjectionContext): Catalog
   };
 }
 
+/** An asset of a release: its file name, size and GitHub's content digest, never a download URL. */
+function releaseAssetItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const { budget } = context;
+  return {
+    ...projected("name", input.name, undefined, budget, 512),
+    ...field("id", identity(input.id)),
+    ...field("byteCount", integer(input.size)),
+    ...field("state", typeof input.state === "string" ? input.state.slice(0, 32) : undefined),
+    ...field(
+      "digest",
+      typeof input.digest === "string" && /^[a-z0-9]{3,16}:[0-9a-f]{16,128}$/u.test(input.digest)
+        ? input.digest
+        : undefined,
+    ),
+  };
+}
+
+/** Generated notes: a proposed title and the notes text, both untrusted GitHub text. */
+function releaseNotesItem(input: UpstreamObject, context: ProjectionContext): CatalogJsonObject {
+  const { budget } = context;
+  return {
+    ...projected("title", input.name, undefined, budget, 512),
+    ...projected("text", input.body, undefined, budget),
+  };
+}
+
 type RowProjector = (input: UpstreamObject, context: ProjectionContext) => CatalogJsonObject;
 const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.pull-request": pullItem,
@@ -326,6 +367,9 @@ const PROJECTORS: Readonly<Partial<Record<GitHubReadTool, RowProjector>>> = {
   "github.content": contentItem,
   "github.releases": releaseItem,
   "github.release": releaseItem,
+  "github.release-by-tag": releaseItem,
+  "github.release-assets": releaseAssetItem,
+  "github.release-notes": releaseNotesItem,
 };
 
 function compareSummary(input: UpstreamObject): readonly CatalogJsonObject[] {
@@ -371,6 +415,7 @@ function objectRows(
   tool: GitHubReadTool,
   value: UpstreamObject,
   releaseId: unknown,
+  tag: unknown,
 ): readonly UpstreamObject[] | undefined {
   switch (tool) {
     case "github.pull-request":
@@ -378,6 +423,11 @@ function objectRows(
       return [value];
     case "github.release":
       return value.id === releaseId ? [value] : undefined;
+    // A tag read answers only for the tag it was asked for, never for another release.
+    case "github.release-by-tag":
+      return value.tag_name === tag ? [value] : undefined;
+    case "github.release-notes":
+      return [value];
     case "github.check-runs":
       return readonlyRows(value.check_runs);
     case "github.commit-status":
@@ -392,12 +442,15 @@ function payloadRows(
   body: unknown,
   number: unknown,
   releaseId: unknown,
+  tag: unknown,
 ): readonly UpstreamObject[] | undefined {
   if (tool === "github.issue") return issueRow(body, number);
   if (Array.isArray(body)) return readonlyRows(body);
   const value = record(body);
   if (value === undefined) return undefined;
-  return githubSearchTool(tool) ? readonlyRows(value.items) : objectRows(tool, value, releaseId);
+  return githubSearchTool(tool)
+    ? readonlyRows(value.items)
+    : objectRows(tool, value, releaseId, tag);
 }
 
 function scopedRows(
@@ -428,7 +481,7 @@ function projectPayload(
 ): readonly CatalogJsonObject[] | undefined {
   if (tool === "github.pull-request-diff") {
     if (typeof body !== "string") return undefined;
-    return [projected("patch", body, undefined, context.budget, context.budget.remaining)];
+    return [projected("patch", body, undefined, context.budget, context.budget.remaining, false)];
   }
   if (tool === "github.compare") return projectCompare(body, context);
   if (githubSearchTool(tool)) markIncompleteSearch(body, context);
@@ -436,7 +489,13 @@ function projectPayload(
     return readonlyRows(threadConnection(body, context.repository)?.nodes)?.flatMap((thread) =>
       threadItems(thread, context),
     );
-  const rows = payloadRows(tool, body, context.arguments.number, context.arguments.releaseId);
+  const rows = payloadRows(
+    tool,
+    body,
+    context.arguments.number,
+    context.arguments.releaseId,
+    context.arguments.tag,
+  );
   const project = PROJECTORS[tool] ?? displayItem;
   return rows === undefined
     ? undefined

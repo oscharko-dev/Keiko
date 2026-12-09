@@ -13,6 +13,10 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { GatewayFetchOptions } from "@oscharko-dev/keiko-model-gateway/internal/http";
 
+// The two count shapes every operation below declares.
+const COUNT = { type: "integer", dataClass: "count", required: true } as const;
+const OPTIONAL_COUNT = { type: "integer", dataClass: "count", required: false } as const;
+
 const REASONS = [
   ...GITHUB_READ_REFUSAL_REASONS,
   "confirmation-required",
@@ -36,6 +40,8 @@ const REASONS = [
   "branch-protected",
   "branch-open-base",
   "branch-changed",
+  "run-in-progress",
+  "run-not-current",
   "outcome-unknown",
   "transport",
   "aborted",
@@ -48,9 +54,12 @@ const TECHNICAL_REASONS = [
   "github-diff-unavailable",
   "github-response-unavailable",
   "invalid-arguments",
+  "github-unavailable",
   "invalid-or-expired-token",
+  "ip-allow-list-blocked",
   "missing-permission",
   "not-github-api",
+  "operation-not-supported",
   "primary-rate-limit",
   "redirect-refused",
   "repository-unavailable",
@@ -79,8 +88,9 @@ const TERMINAL_FIELDS = {
     values: ["completed", "refused", "uncertain"],
   },
   reason: { type: "string", dataClass: "closed-enum", required: false, values: REASONS },
-  hiddenContentCount: { type: "integer", dataClass: "count", required: false },
+  hiddenContentCount: OPTIONAL_COUNT,
   trimmed: { type: "boolean", dataClass: "closed-enum", required: false },
+  otherGitHub: { type: "boolean", dataClass: "closed-enum", required: false },
 } as const;
 const TERMINAL = {
   contractKind: "activity-log-operation",
@@ -105,6 +115,11 @@ const CHECK_FAILURES = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.check-failures",
   proofIds: ["github.check-failures.body-free"],
+});
+const PULL_REQUEST_TEMPLATE = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.pull-request-template",
+  proofIds: ["github.pull-request-template.body-free"],
 });
 const COMMENT_ISSUE = defineActivityLogOperation({
   ...TERMINAL,
@@ -171,6 +186,21 @@ const RELEASES = defineActivityLogOperation({
   op: "github.releases",
   proofIds: ["github.releases.body-free"],
 });
+const RELEASE_BY_TAG = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.release-by-tag",
+  proofIds: ["github.release-by-tag.body-free"],
+});
+const RELEASE_ASSETS = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.release-assets",
+  proofIds: ["github.release-assets.body-free"],
+});
+const RELEASE_NOTES = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.release-notes",
+  proofIds: ["github.release-notes.body-free"],
+});
 const REMOVE_REVIEWERS = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.remove-reviewers",
@@ -180,6 +210,11 @@ const REOPEN_THREAD = defineActivityLogOperation({
   ...TERMINAL,
   op: "github.reopen-thread",
   proofIds: ["github.reopen-thread.body-free"],
+});
+const RERUN_FAILED_JOBS = defineActivityLogOperation({
+  ...TERMINAL,
+  op: "github.rerun-failed-jobs",
+  proofIds: ["github.rerun-failed-jobs.body-free"],
 });
 const REQUEST_REVIEWERS = defineActivityLogOperation({
   ...TERMINAL,
@@ -210,13 +245,32 @@ const REVIEW_AUDIT = defineActivityLogOperation({
       values: ["completed", "refused"],
     },
     reason: { type: "string", dataClass: "closed-enum", required: false, values: REASONS },
-    pulls: { type: "integer", dataClass: "count", required: true },
-    reviews: { type: "integer", dataClass: "count", required: true },
-    follows: { type: "integer", dataClass: "count", required: true },
-    lacks: { type: "integer", dataClass: "count", required: true },
-    none: { type: "integer", dataClass: "count", required: true },
-    templates: { type: "integer", dataClass: "count", required: true },
+    pulls: COUNT,
+    reviews: COUNT,
+    follows: COUNT,
+    lacks: COUNT,
+    none: COUNT,
+    templates: COUNT,
     truncated: { type: "boolean", dataClass: "closed-enum", required: true },
+    // A windowed audit (since, until, merged-only, author, reviewer) adds its counts so far.
+    windowed: { type: "boolean", dataClass: "closed-enum", required: false },
+    merged: OPTIONAL_COUNT,
+    approved: OPTIONAL_COUNT,
+    changesRequested: OPTIONAL_COUNT,
+    noApproval: OPTIONAL_COUNT,
+    unverified: OPTIONAL_COUNT,
+    reviewers: OPTIONAL_COUNT,
+    // Pull requests whose reviews were not all read, and of those, the ones a reviewer filter
+    // could not place.
+    reviewsIncomplete: OPTIONAL_COUNT,
+    reviewerUnknown: OPTIONAL_COUNT,
+    // Merged pull requests whose decision by an account without write access was set aside.
+    outsideDecisions: OPTIONAL_COUNT,
+    // Pull requests whose dismissal events were not read completely, by reason.
+    dismissalsRefused: OPTIONAL_COUNT,
+    dismissalsPageBound: OPTIONAL_COUNT,
+    dismissalsUnreadable: OPTIONAL_COUNT,
+    complete: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],
   op: "github.review-audit",
@@ -226,7 +280,7 @@ const SEARCH_TERMINAL = {
   ...TERMINAL,
   fields: {
     ...TERMINAL_FIELDS,
-    scopeMismatchCount: { type: "integer", dataClass: "count", required: false },
+    scopeMismatchCount: OPTIONAL_COUNT,
   },
 } as const;
 const SEARCH_CODE = defineActivityLogOperation({
@@ -263,6 +317,7 @@ interface Facts {
   readonly reason?: Reason;
   readonly hiddenContentCount?: number;
   readonly trimmed?: boolean;
+  readonly otherGitHub?: true;
   readonly completeness?: "unknown";
 }
 const knownReasons: ReadonlySet<unknown> = new Set(REASONS);
@@ -284,8 +339,12 @@ const REPOSITORY_READ = {
 } as const satisfies Readonly<Record<string, Emit>>;
 const CHECK_AND_RELEASE_READ = {
   "github.check-failures": (e, f) => activityLogEvent(CHECK_FAILURES, e, f),
+  "github.pull-request-template": (e, f) => activityLogEvent(PULL_REQUEST_TEMPLATE, e, f),
   "github.releases": (e, f) => activityLogEvent(RELEASES, e, f),
   "github.release": (e, f) => activityLogEvent(RELEASE, e, f),
+  "github.release-by-tag": (e, f) => activityLogEvent(RELEASE_BY_TAG, e, f),
+  "github.release-assets": (e, f) => activityLogEvent(RELEASE_ASSETS, e, f),
+  "github.release-notes": (e, f) => activityLogEvent(RELEASE_NOTES, e, f),
 } as const satisfies Readonly<Record<string, Emit>>;
 const READ = { ...REPOSITORY_READ, ...CHECK_AND_RELEASE_READ } as const;
 const WRITE = {
@@ -304,6 +363,7 @@ const WRITE = {
   "github.merge-pull-request": (e, f) => activityLogEvent(MERGE_PULL_REQUEST, e, f),
   "github.create-release": (e, f) => activityLogEvent(CREATE_RELEASE, e, f),
   "github.publish-release": (e, f) => activityLogEvent(PUBLISH_RELEASE, e, f),
+  "github.rerun-failed-jobs": (e, f) => activityLogEvent(RERUN_FAILED_JOBS, e, f),
 } as const satisfies Readonly<Record<string, Emit>>;
 
 type TechnicalReason = (typeof TECHNICAL_REASONS)[number];
@@ -317,9 +377,12 @@ const ERROR_KIND: Readonly<
   "github-diff-unavailable": "read-failed",
   "github-response-unavailable": "unavailable",
   "invalid-arguments": "invalid-request",
+  "github-unavailable": "unavailable",
   "invalid-or-expired-token": "permission-denied",
+  "ip-allow-list-blocked": "permission-denied",
   "missing-permission": "permission-denied",
   "not-github-api": "unsafe-target",
+  "operation-not-supported": "invalid-request",
   "primary-rate-limit": "rate-limited",
   "redirect-refused": "unsafe-target",
   "repository-unavailable": "unavailable",
@@ -360,6 +423,8 @@ const ERROR_KIND: Readonly<
   "branch-protected": null,
   "branch-open-base": null,
   "branch-changed": null,
+  "run-in-progress": null,
+  "run-not-current": null,
   aborted: null,
 };
 
@@ -376,12 +441,14 @@ export function recordEverydayGitHubWrite(
   operation: GitHubEverydayWriteOperation,
   outcome: Outcome,
   reason?: string,
+  otherGitHub?: true,
 ): void {
   let failure: Reason | undefined;
   if (outcome !== "completed") failure = safeReason(reason) ? reason : "internal";
   const facts: Facts = {
     outcome,
     ...(failure === undefined ? {} : { reason: failure }),
+    ...(otherGitHub === true ? { otherGitHub } : {}),
     ...(outcome === "uncertain" ? { completeness: "unknown" } : {}),
   };
   log?.write(WRITE[operation](envelope(correlationId, failure), facts));

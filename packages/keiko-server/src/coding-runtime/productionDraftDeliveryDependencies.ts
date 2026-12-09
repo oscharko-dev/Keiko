@@ -65,7 +65,7 @@ import {
 } from "./productionVerifiedCommitDependencies.js";
 
 export type DraftDeliveryCompositionDeps = VerifiedCommitCompositionDeps &
-  Partial<Pick<UiHandlerDeps, "diagnostics">> &
+  Partial<Pick<UiHandlerDeps, "diagnostics" | "config" | "gatewayConfig" | "egress">> &
   Pick<
     UiHandlerDeps,
     | "workspaceLifecycle"

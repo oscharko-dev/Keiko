@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi, type Mock } from "vitest";
+import { createManagedMcpHost } from "@oscharko-dev/keiko-mcp";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
@@ -118,10 +119,25 @@ describe("GitHub managed provider", () => {
   it("starts outside the server and lists closed read declarations before binding a connection", () => {
     const f = fixture();
     expect(f.read.id).toBe("github");
-    expect(f.read.tools()).toHaveLength(24);
+    expect(f.read.tools()).toHaveLength(28);
     expect(f.read.tools().every((tool) => tool.risk === "read")).toBe(true);
     expect(f.binding).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();
+  });
+
+  it("is admitted whole by the managed host, every title within the host's bound", async () => {
+    const f = fixture();
+    // The host refuses the whole provider for one tool it does not admit, so Chat would lose every
+    // GitHub read for one over-long title.
+    const tools = f.read.tools();
+    for (const tool of tools) expect(tool.title?.length ?? 0).toBeLessThanOrEqual(128);
+    const host = createManagedMcpHost({ providers: [f.read], log: { write: () => undefined } });
+    try {
+      await host.admit("provider-admission-correlation");
+      expect(host.catalog().map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
+    } finally {
+      await host.close();
+    }
   });
 
   it("refuses an unbound repository before any request", async () => {
@@ -343,8 +359,29 @@ const OPERATION_CASES = [
   [
     "github.reviews",
     { number: 42 },
-    [{ ...COMMENT, state: "CHANGES_REQUESTED" }],
-    [{ text: COMMENT.body, state: "CHANGES_REQUESTED", untrusted: true }],
+    [
+      {
+        ...COMMENT,
+        state: "CHANGES_REQUESTED",
+        commit_id: "a".repeat(40),
+        submitted_at: "2026-12-01T10:20:30Z",
+      },
+    ],
+    [
+      {
+        text: COMMENT.body,
+        state: "CHANGES_REQUESTED",
+        reviewCommit: "a".repeat(40),
+        submittedAt: "2026-12-01T10:20:30Z",
+        untrusted: true,
+      },
+    ],
+  ],
+  [
+    "github.reviews",
+    { number: 42 },
+    [{ ...COMMENT, state: "APPROVED", commit_id: "not-a-sha", submitted_at: "yesterday" }],
+    [{ text: COMMENT.body, state: "APPROVED", untrusted: true }],
   ],
   [
     "github.pending-review",
@@ -1078,7 +1115,7 @@ describe("GitHub managed read refusals", () => {
       "secondary-rate-limit",
       { retryAfterSeconds: 5 },
     ],
-    ["github.pull-request", 503, {}, "unreachable", {}],
+    ["github.pull-request", 503, {}, "github-unavailable", {}],
   ] as const)(
     "projects %s HTTP %i with its closed reason and rule",
     async (name, status, headers, reason, facts) => {
@@ -1486,5 +1523,39 @@ describe("GitHub managed result byte budget", () => {
       expect(Math.max(...sizes)).toBeLessThanOrEqual(65_536);
       expect(sizes.some((size) => size > 65_400)).toBe(true);
     })();
+  });
+});
+
+describe("a linked pull request that belongs to another GitHub", () => {
+  it("refuses every read before any request and names only the Pod's host", async () => {
+    const f = fixture();
+    const request = vi.fn<TestOptions["request"]>();
+    const read = createGitHubReadProvider<ManagedMcpInvocationContext>({
+      binding: f.binding,
+      request,
+      activity: f.activity,
+      maxTextBytes: () => 2048,
+      foreignTarget: () => ({ podHost: "github.com", linkHost: "octo.ghe.com" }),
+    });
+    for (const tool of read.tools()) {
+      f.binding.mockClear();
+      const result = await tool.execute({ number: 42 }, context);
+      expect(result.isError, tool.name).toBe(true);
+      expect(result.data, tool.name).toMatchObject({
+        outcome: "refused",
+        reason: "repository-outside-scope",
+        podHost: "github.com",
+        linkHost: "octo.ghe.com",
+      });
+      expect(f.binding, tool.name).not.toHaveBeenCalled();
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("reads normally when no link is foreign", async () => {
+    const f = fixture();
+    await expect(f.detail.execute({ number: 42 }, context)).resolves.toMatchObject({
+      data: { outcome: "succeeded" },
+    });
   });
 });

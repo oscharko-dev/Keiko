@@ -25,12 +25,16 @@ import {
   type GitHubListSnapshot,
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
+import { rememberGeneratedReleaseNotes } from "./releaseNotesLedger.js";
 import { createGitHubSearchWindow } from "./searchWindow.js";
 import { readGitHubCheckFailures } from "./checkFailures.js";
 import { checkFailuresResult } from "./checkFailureResult.js";
+import { pullTemplateResult, readGitHubPullRequestTemplate } from "./pullTemplate.js";
+import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { searchGitHubPod } from "./podSearch.js";
 import { fitGitHubResult } from "./resultFit.js";
 import {
+  GITHUB_RELEASE_NOTES_PERMISSION_RULE,
   githubReadRefusal as refusal,
   isGitHubReadRefusal,
   type GitHubReadRefusal,
@@ -70,6 +74,7 @@ import {
 } from "./reviewSummaryTool.js";
 import {
   gitHubJsonObject,
+  gitHubRefusalTiming,
   type GitHubReviewRead,
   type GitHubReviewReadTool,
 } from "./reviewPull.js";
@@ -119,6 +124,13 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     context: Context,
     operation: GitHubReadTool | GitHubReviewReadTool,
   ) => CatalogJsonObject | null;
+  /**
+   * Set when the person linked a pull request that lives on another GitHub than the bound one:
+   * every read is then refused before any request, naming the host the Pod is bound to.
+   */
+  readonly foreignTarget?: (
+    context: Context,
+  ) => { readonly podHost: string; readonly linkHost: string } | undefined;
   /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
   readonly fileList?: GitHubFileListBinding<Context>;
   /** A composing Chat may project an add button only for a link the person supplied. */
@@ -175,6 +187,8 @@ export interface GitHubReadActivity {
     operation: GitHubEverydayWriteOperation,
     outcome: "completed" | "refused" | "uncertain",
     reason?: string,
+    /** The refusal was about a link to another GitHub; a closed marker, never a host. */
+    otherGitHub?: true,
   ) => void;
   readonly recordRead: (
     correlationId: string,
@@ -214,7 +228,16 @@ function observedRemoteFailure(
     const { status: _status, reason, ...hints } = failure;
     return refusal(reason, hints);
   }
-  return refusal(failure.reason);
+  return permissionRule(tool, refusal(failure.reason));
+}
+
+/** Generating notes is a POST: GitHub's 403 asks for contents:write, not a read permission. */
+function permissionRule(tool: GitHubReadTool, refused: ManagedMcpToolResult): ManagedMcpToolResult {
+  const { reason } = refused.data;
+  return tool === "github.release-notes" &&
+    (reason === "missing-permission" || reason === "access-forbidden")
+    ? { ...refused, data: { ...refused.data, rule: GITHUB_RELEASE_NOTES_PERMISSION_RULE } }
+    : refused;
 }
 
 function budget(value: number): number {
@@ -566,6 +589,16 @@ function verifiedList<Context extends ManagedMcpInvocationContext>(
 
 // Everything after the target is established: the identity and snapshot reads a route needs, the
 // read itself and what its answer is checked against.
+/** The notes the person and the model were shown, so a draft carrying them can say so. */
+function rememberShownNotes(repositoryId: number, result: ManagedMcpToolResult): void {
+  const first: unknown = Array.isArray(result.data.items) ? result.data.items[0] : undefined;
+  const text = (first as { readonly text?: unknown } | undefined)?.text;
+  // Notes cut to the text budget are not the notes GitHub generated: a draft carrying the cut text
+  // must not be called generated.
+  if (result.isError !== true && result.data.truncated !== true && typeof text === "string")
+    rememberGeneratedReleaseNotes(repositoryId, text);
+}
+
 async function dispatch<Context extends ManagedMcpInvocationContext>(
   read: GitHubSlugRead<Context>,
   operation: GitHubReadOperation,
@@ -593,6 +626,7 @@ async function dispatch<Context extends ManagedMcpInvocationContext>(
     maxTextBytes: budget(options.maxTextBytes(context)),
   };
   const result = operationResult(operation, response, projection, snapshot);
+  if (operation.tool === "github.release-notes") rememberShownNotes(repository.id, result);
   return verifiedList(read, { result, response }, snapshot, args.number);
 }
 
@@ -635,6 +669,50 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     : read(repository, args);
 }
 
+/**
+ * The repository a multi-read operation addresses and a read bound to this call's connection, or
+ * the refusal: every read checks the turn's signal and the connection before it is sent.
+ */
+function scopedRead<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  args: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+):
+  | { readonly read: GitHubReviewRead; readonly repository: GitHubRepository }
+  | { readonly result: ManagedMcpToolResult } {
+  const binding = options.binding(context);
+  if (binding === undefined) return { result: refusal("connector-scope-missing") };
+  const repository = resolveGitHubRepository(binding.scope, args.repository);
+  if (repository === undefined) return { result: outsideScope(options, args.repository, context) };
+  const read: GitHubReviewRead = (request) => {
+    context.signal.throwIfAborted();
+    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
+    return requestEffect(() => options.request(binding, request, context));
+  };
+  return { read, repository };
+}
+
+/** The repository's pull request template on one branch, found through the same connection. */
+async function executePullTemplate<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  input: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+): Promise<ManagedMcpToolResult> {
+  const args = selectedArguments(options, operation, input, context);
+  if (args === undefined || !isGitHubBranchName(args.branch)) return refusal("invalid-arguments");
+  const scoped = scopedRead(options, args, context, requestEffect);
+  if ("result" in scoped) return scoped.result;
+  const { read, repository } = scoped;
+  const template = await readGitHubPullRequestTemplate(read, repository, args.branch);
+  return pullTemplateResult(repository, args.branch, template, {
+    maxTextBytes: budget(options.maxTextBytes(context)),
+    maxResultBytes: operation.declaration.descriptor.bounds.maxResultBytes,
+  });
+}
+
 /** Several bounded reads of one pull request's checks, assembled by the shared failure-context rules. */
 async function executeCheckFailures<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
@@ -645,17 +723,11 @@ async function executeCheckFailures<Context extends ManagedMcpInvocationContext>
 ): Promise<ManagedMcpToolResult> {
   const args = selectedArguments(options, operation, input, context);
   if (args === undefined || typeof args.number !== "number") return refusal("invalid-arguments");
-  const binding = options.binding(context);
-  if (binding === undefined) return refusal("connector-scope-missing");
-  const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return outsideScope(options, args.repository, context);
-  const read: GitHubReviewRead = (request) => {
-    context.signal.throwIfAborted();
-    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
-    return requestEffect(() => options.request(binding, request, context));
-  };
+  const scoped = scopedRead(options, args, context, requestEffect);
+  if ("result" in scoped) return scoped.result;
+  const { read, repository } = scoped;
   const failures = await readGitHubCheckFailures(read, repository, args.number);
-  if ("reason" in failures) return refusal(failures.reason);
+  if ("reason" in failures) return refusal(failures.reason, gitHubRefusalTiming(failures));
   return checkFailuresResult(failures, {
     maxTextBytes: budget(options.maxTextBytes(context)),
     maxResultBytes: operation.declaration.descriptor.bounds.maxResultBytes,
@@ -712,6 +784,21 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
   }
 }
 
+function readExecutor<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  args: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+  quota: ReturnType<typeof createGitHubSearchWindow>,
+): Promise<ManagedMcpToolResult> {
+  if (operation.tool === "github.check-failures")
+    return executeCheckFailures(options, operation, args, context, requestEffect);
+  if (operation.tool === "github.pull-request-template")
+    return executePullTemplate(options, operation, args, context, requestEffect);
+  return execute(options, operation, args, context, requestEffect, quota);
+}
+
 /** Stable managed declarations without a server or a configured connection at startup. */
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
@@ -721,11 +808,12 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
     Object.freeze({
       ...operation.declaration,
       execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
-        return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-          operation.tool === "github.check-failures"
-            ? executeCheckFailures(options, operation, args, context, requestEffect)
-            : execute(options, operation, args, context, requestEffect, quota),
-        );
+        return observeRead(options.activity, operation.tool, context, (requestEffect) => {
+          const foreign = options.foreignTarget?.(context);
+          if (foreign !== undefined)
+            return Promise.resolve(refusal("repository-outside-scope", foreign));
+          return readExecutor(options, operation, args, context, requestEffect, quota);
+        });
       },
     }),
   );

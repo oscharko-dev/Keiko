@@ -6,6 +6,8 @@ import {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   parseGitHubPullLink,
+  foreignGitHubPullLink,
+  isBoundGitHubWebOrigin,
   githubRepositorySlug,
   type GitHubEverydayWriteInput,
 } from "@oscharko-dev/keiko-connectors/github-provider";
@@ -258,6 +260,71 @@ function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly st
 
 type PullLink = NonNullable<ReturnType<typeof parseGitHubPullLink>>;
 
+/**
+ * The first pull request link of a message that belongs to another GitHub than the Pod's. A
+ * message that also links a pull request of the Pod's own GitHub is answered from that one: the
+ * foreign link is never resolved, and it no longer blocks the turn.
+ */
+export function foreignPullLink(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  const { foreign, ownSeen } = scanPullLinkHosts(content, pod);
+  return ownSeen ? undefined : foreign;
+}
+
+/**
+ * The foreign link that blocks a turn. A comment command ("Comment on PR #7: ...") names its write
+ * target before the colon; what follows is the text to post, and a link to another GitHub inside
+ * it is only text, so only the target part is scanned.
+ */
+export function foreignLinkOfTurn(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  return foreignPullLink(githubWriteTargetText(content), pod);
+}
+
+/**
+ * A foreign link after a comment command's colon does not refuse the turn (only the write target
+ * decides), but it is still not covered by the Pod: the model is told so wherever it stands.
+ */
+function foreignLinkBeyondWriteTarget(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  return foreignLinkOfTurn(content, pod) === undefined
+    ? scanPullLinkHosts(content, pod).foreign
+    : undefined;
+}
+
+/**
+ * The first foreign pull request link of a message that also links one of the Pod's own GitHub.
+ * The turn is answered from the own link, so this link is never read; it is named to the model
+ * so Pod data is not presented as that other host's.
+ */
+export function foreignPullLinkBesideOwn(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  const { foreign, ownSeen } = scanPullLinkHosts(content, pod);
+  return ownSeen ? foreign : undefined;
+}
+
+function scanPullLinkHosts(
+  content: string,
+  pod: ResolvedGitHubPod,
+): { foreign: GitHubCatalogContext["foreignLink"]; ownSeen: boolean } {
+  let foreign: GitHubCatalogContext["foreignLink"];
+  let ownSeen = false;
+  for (const [link] of content.matchAll(URL_TEXT)) {
+    const text = withoutTrailingMarks(link);
+    if (parseGitHubPullLink(text, pod.binding.endpoints) !== undefined) ownSeen = true;
+    else foreign ??= foreignGitHubPullLink(text, pod.binding.endpoints);
+  }
+  return { foreign, ownSeen };
+}
+
 /** A message links at most this many distinct pull requests that are held as its targets. */
 const LINKED_PULLS_MAX = 16;
 
@@ -283,7 +350,8 @@ function writeRepositoryLinks(content: string, pod: ResolvedGitHubPod): Readonly
   const prefix = `${root.pathname.replace(/\/$/u, "")}/`;
   for (const [raw] of content.matchAll(URL_TEXT)) {
     const link = URL.parse(withoutTrailingMarks(raw));
-    if (link?.origin !== root.origin || !link.pathname.startsWith(prefix)) continue;
+    if (link === null || !isBoundGitHubWebOrigin(link, root) || !link.pathname.startsWith(prefix))
+      continue;
     const slug = githubRepositorySlug(link.pathname.slice(prefix.length).replace(/\/$/u, ""));
     if (slug !== undefined) targets.add(slug);
   }
@@ -722,6 +790,7 @@ function reviewContext(
     observeRead,
     personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
     explicitPull: targets.explicit,
+    foreignLink: foreignLinkOfTurn(targets.message.content, pod),
     writeTarget: writeTargetFor(targets.message.content, pod),
     continuation: targets.continuation,
     listSnapshots: new Map(),
@@ -806,6 +875,25 @@ function standaloneActivation(
   };
 }
 
+function foreignLinkGuidance(context: GitHubCatalogContext): string | undefined {
+  return context.foreignLink === undefined
+    ? undefined
+    : `The person linked a pull request that belongs to a different GitHub than the one this Pod is bound to (${context.foreignLink.podHost}); the link is on ${context.foreignLink.linkHost}. Every GitHub read and change is refused. Tell the person this in their language, name only the hosts ${context.foreignLink.linkHost} and ${context.foreignLink.podHost}, and do not read any pull request number in the Pod's repositories.`;
+}
+
+/** The message also links a pull request of another GitHub; that link is not covered by the Pod. */
+export function foreignLinkBesideOwnGuidance(
+  context: GitHubCatalogContext,
+  message: ChatMessage,
+): string | undefined {
+  const foreign =
+    foreignPullLinkBesideOwn(message.content, context.pod) ??
+    foreignLinkBeyondWriteTarget(message.content, context.pod);
+  return foreign === undefined
+    ? undefined
+    : `The person also linked a pull request on ${foreign.linkHost}, a different GitHub than the one this Pod is bound to (${foreign.podHost}). That link is not covered: it is never read, and nothing you read from this Pod describes it. Say so in the person's language and never present data of the Pod's repositories as belonging to ${foreign.linkHost}.`;
+}
+
 export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
   constructor(
     private readonly github: ActiveGitHubSource,
@@ -821,7 +909,12 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       context,
       correlationId: context.correlationId,
       budget: authority.envelope.budget,
-      guidance: [gitHubChatGuidance(context.reviewLanguage ?? "en"), context.reviews?.guidance()]
+      guidance: [
+        gitHubChatGuidance(context.reviewLanguage ?? "en"),
+        foreignLinkGuidance(context),
+        foreignLinkBesideOwnGuidance(context, message),
+        context.reviews?.guidance(),
+      ]
         .filter(Boolean)
         .join(" "),
       setGitHubReviewConsent: github.setReviewConsent,

@@ -15,6 +15,7 @@ import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
 import {
   splitGitHubReviewProvenance,
   type GitHubResultView,
+  type GitHubReviewMovedHead,
   type GitHubReviewResult,
 } from "./github-result-view";
 import styles from "./JiraChatTools.module.css";
@@ -114,6 +115,7 @@ function Draft({
   const { body, provenance } = splitGitHubReviewProvenance(review.body);
   return (
     <>
+      {review.replacesEarlierDraft ? <p>{t("githubReview.replacesEarlierDraft")}</p> : null}
       <SafeMarkdown source={body} />
       {provenance === undefined ? null : (
         <details className={styles.cmpResultMore}>
@@ -228,6 +230,39 @@ function PublishedReview({
   );
 }
 
+const MOVED_HEAD_FILES = {
+  exact: { one: "githubReview.movedHeadFileOne", many: "githubReview.movedHeadFiles" },
+  atLeast: {
+    one: "githubReview.movedHeadFilesAtLeastOne",
+    many: "githubReview.movedHeadFilesAtLeast",
+  },
+} as const satisfies Readonly<Record<string, Readonly<Record<"one" | "many", WidgetMessageKey>>>>;
+
+/** What changed since the staged revision, as Keiko found it, in the person's language. */
+function MovedHead({ movedHead }: { readonly movedHead: GitHubReviewMovedHead }): ReactNode {
+  const t = useTranslate();
+  if (movedHead.kind === "too-large") return <p>{t("githubReview.movedHeadTooLarge")}</p>;
+  if (movedHead.kind === "rewritten") {
+    const { behindBy } = movedHead;
+    return (
+      <p>
+        {t(
+          behindBy === 1 ? "githubReview.movedHeadRewrittenOne" : "githubReview.movedHeadRewritten",
+          { count: String(behindBy) },
+        )}
+      </p>
+    );
+  }
+  const { commits, files } = movedHead;
+  const commitsText = t(
+    commits === 1 ? "githubReview.movedHeadCommitOne" : "githubReview.movedHeadCommits",
+    { count: String(commits) },
+  );
+  const fileKeys = MOVED_HEAD_FILES[movedHead.filesAtLeast ? "atLeast" : "exact"];
+  const filesText = t(files === 1 ? fileKeys.one : fileKeys.many, { count: String(files) });
+  return <p>{t("githubReview.movedHeadSince", { commits: commitsText, files: filesText })}</p>;
+}
+
 function ReviewContent({ review }: { readonly review: GitHubReviewResult }): ReactNode {
   const t = useTranslate();
   switch (review.kind) {
@@ -248,6 +283,7 @@ function ReviewContent({ review }: { readonly review: GitHubReviewResult }): Rea
               { maximum: String(review.maximum ?? 0) },
             )}
           </output>
+          {review.movedHead === undefined ? null : <MovedHead movedHead={review.movedHead} />}
           {review.url === undefined ? null : (
             <p>
               <a href={review.url} className="sm-link" target="_blank" rel="noopener noreferrer">

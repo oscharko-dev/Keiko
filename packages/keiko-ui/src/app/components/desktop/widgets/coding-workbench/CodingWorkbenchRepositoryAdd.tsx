@@ -61,7 +61,12 @@ export function useRepositoryAddition(t: CodingWorkbenchTranslate): RepositoryAd
         return true;
       }
       if (value !== OPEN_FOLDER_ACTION) return false;
-      void chooseFolder(t("codingWorkbench.repository.openFolderAction")).then(setRequest);
+      // The chooser answers late: a cancelled or busy answer (null) changes nothing, and a folder
+      // is applied only while no dialog is open, so a late answer never replaces (and unmounts) a
+      // dialog whose clone is running.
+      void chooseFolder(t("codingWorkbench.repository.openFolderAction")).then((answer) => {
+        if (answer !== null) setRequest((current) => current ?? answer);
+      });
       return true;
     },
     [t],

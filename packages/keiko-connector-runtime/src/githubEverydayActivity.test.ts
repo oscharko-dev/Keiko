@@ -24,8 +24,16 @@ const PROOFS = {
     expectActivityLogProof("github.create-release.body-free", line),
   "github.publish-release": (line: string) =>
     expectActivityLogProof("github.publish-release.body-free", line),
+  "github.pull-request-template": (line: string) =>
+    expectActivityLogProof("github.pull-request-template.body-free", line),
   "github.release": (line: string) => expectActivityLogProof("github.release.body-free", line),
   "github.releases": (line: string) => expectActivityLogProof("github.releases.body-free", line),
+  "github.release-by-tag": (line: string) =>
+    expectActivityLogProof("github.release-by-tag.body-free", line),
+  "github.release-assets": (line: string) =>
+    expectActivityLogProof("github.release-assets.body-free", line),
+  "github.release-notes": (line: string) =>
+    expectActivityLogProof("github.release-notes.body-free", line),
   "github.comment-issue": (line: string) =>
     expectActivityLogProof("github.comment-issue.body-free", line),
   "github.commits": (line: string) => expectActivityLogProof("github.commits.body-free", line),
@@ -48,6 +56,8 @@ const PROOFS = {
     expectActivityLogProof("github.reopen-thread.body-free", line),
   "github.request-reviewers": (line: string) =>
     expectActivityLogProof("github.request-reviewers.body-free", line),
+  "github.rerun-failed-jobs": (line: string) =>
+    expectActivityLogProof("github.rerun-failed-jobs.body-free", line),
   "github.resolve-thread": (line: string) =>
     expectActivityLogProof("github.resolve-thread.body-free", line),
   "github.search-code": (line: string) =>
@@ -132,6 +142,29 @@ it.each(Object.entries(PROOFS))(
   },
 );
 
+it("marks a write refused for another GitHub with a closed marker and no host", () => {
+  const write = vi.fn<(event: object) => void>();
+  recordEverydayGitHubWrite(
+    { write },
+    context.correlationId,
+    "github.rerun-failed-jobs",
+    "refused",
+    "repository-outside-scope",
+    true,
+  );
+  const event = write.mock.calls[0]?.[0];
+  if (!event) throw new Error("Missing GitHub mutation event");
+  const line = formatActivityLogProofLine(event);
+  expect(JSON.parse(line)).toMatchObject({
+    op: "github.rerun-failed-jobs",
+    correlationId: context.correlationId,
+    outcome: "refused",
+    reason: "repository-outside-scope",
+    otherGitHub: true,
+  });
+  expect(line).not.toMatch(/ghe\.com|github\.com/u);
+});
+
 it("marks an uncertain mutation as unknown using closed evidence", () => {
   const write = vi.fn<(event: object) => void>();
   recordEverydayGitHubWrite(
@@ -175,6 +208,8 @@ it.each([
   "page-limit",
   "removal-preview-sensitive",
   "merge-blocked",
+  "run-in-progress",
+  "run-not-current",
   "approval-expired",
   "repository-outside-scope",
   "turn-capacity",
@@ -258,7 +293,26 @@ it("persists body-free counts of a review audit, completed and refused", () => {
     none: 0,
     templates: 0,
   });
-  const [done, refused] = emitted.map((event) =>
+  const window = {
+    windowed: true as const,
+    merged: 3,
+    approved: 1,
+    changesRequested: 1,
+    noApproval: 1,
+    unverified: 0,
+    reviewers: 2,
+    reviewsIncomplete: 1,
+    reviewerUnknown: 1,
+    outsideDecisions: 1,
+    complete: false,
+  };
+  recordGitHubReviewAudit(log, "audit-correlation", {
+    outcome: "completed",
+    truncated: true,
+    ...counts,
+    ...window,
+  });
+  const [done, refused, windowed] = emitted.map((event) =>
     expectActivityLogProof("github.review-audit.body-free", formatActivityLogProofLine(event)),
   );
   expect(done).toMatchObject({
@@ -273,4 +327,7 @@ it("persists body-free counts of a review audit, completed and refused", () => {
     reason: "repository-outside-scope",
     pulls: 0,
   });
+  // A windowed audit logs its counts so far and never a login or a pull request number.
+  expect(windowed).toMatchObject({ ...window, ...counts, truncated: true });
+  expect(JSON.stringify(windowed)).not.toMatch(/login|number/u);
 });

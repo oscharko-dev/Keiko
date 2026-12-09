@@ -416,6 +416,11 @@ function BranchCell({
   readonly onRetryBranches: () => void;
 }): ReactNode {
   const t = useTranslate();
+  // New branch and a switch both need Git to be free of an unfinished merge, rebase, cherry-pick or revert.
+  const operationReason =
+    status?.operationInProgress === undefined
+      ? undefined
+      : t(`gitClientWindow.ui.operation.${status.operationInProgress}`);
   return (
     <ToolbarCell label={t("gitClientWindow.ui.currentBranch")} minWidth={190}>
       <BranchSelector
@@ -427,6 +432,9 @@ function BranchCell({
         branchesError={branchesError}
         onSwitchBranch={onSwitchBranch}
         onCreateBranch={onCreateBranch}
+        createBlockedReason={operationReason}
+        switchBlockedReason={operationReason}
+        detachedWithCommit={status?.detached === true && status.headCommit !== undefined}
         onRetryBranches={onRetryBranches}
       />
     </ToolbarCell>

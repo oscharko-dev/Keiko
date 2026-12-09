@@ -1,4 +1,7 @@
-import { githubResponseFailure } from "../github-connection-verification.js";
+import {
+  githubResponseFailure,
+  type GitHubConnectionFailure,
+} from "../github-connection-verification.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
@@ -50,13 +53,51 @@ export function gitHubJsonObject(value: unknown): Readonly<Record<string, unknow
     : undefined;
 }
 
+/** A refused read and, for a rate limit, when GitHub allows the next one. */
+export interface GitHubReviewReadRefusal {
+  readonly reason: GitHubReadRefusal;
+  readonly resetAt?: number;
+  readonly retryAfterSeconds?: number;
+}
+
 type GitHubReviewReadReply =
-  Extract<GitHubHttpReadResult, { kind: "response" }> | { readonly reason: GitHubReadRefusal };
+  Extract<GitHubHttpReadResult, { kind: "response" }> | GitHubReviewReadRefusal;
+
+function refusedRead(failure: GitHubConnectionFailure): GitHubReviewReadRefusal {
+  const resetAt = "resetAt" in failure ? failure.resetAt : undefined;
+  const retryAfterSeconds = "retryAfterSeconds" in failure ? failure.retryAfterSeconds : undefined;
+  return {
+    reason: failure.reason,
+    ...(resetAt === undefined ? {} : { resetAt }),
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+  };
+}
+
+/** A refusal's timing facts for the model, so it does not retry before GitHub allows it. */
+export function gitHubRefusalTiming(refusal: GitHubReviewReadRefusal): CatalogJsonObject {
+  return {
+    ...(refusal.resetAt === undefined ? {} : { resetAt: refusal.resetAt }),
+    ...(refusal.retryAfterSeconds === undefined
+      ? {}
+      : { retryAfterSeconds: refusal.retryAfterSeconds }),
+  };
+}
+
+/** The `author_association` values of an account that may decide a pull request's review state. */
+const WRITE_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+/**
+ * The one writer rule of every review count: only an owner, member or collaborator decides. The
+ * review audit and the review summary both use it, so they never disagree on one pull request.
+ */
+export function isGitHubReviewWriter(associationValue: unknown): boolean {
+  return WRITE_ASSOCIATIONS.has(String(associationValue));
+}
 
 export function gitHubReviewReadReply(response: GitHubHttpReadResult): GitHubReviewReadReply {
   if (response.kind === "stale-connection") return { reason: "connection-changed" };
   const failure = githubResponseFailure(response);
-  if (failure !== undefined) return { reason: failure.reason };
+  if (failure !== undefined) return refusedRead(failure);
   return response.kind !== "response" || response.truncated === true
     ? { reason: "github-response-unavailable" }
     : response;
@@ -164,20 +205,26 @@ export interface GitHubReviewAccess {
   readonly args: CatalogJsonObject;
 }
 
+function positivePullNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
 export async function resolveGitHubReviewAccess<Context extends ManagedMcpInvocationContext>(
-  options: Pick<GitHubReadProviderOptions<Context>, "binding" | "selectArguments" | "request">,
+  options: Pick<
+    GitHubReadProviderOptions<Context>,
+    "binding" | "selectArguments" | "request" | "foreignTarget"
+  >,
   operation: GitHubReviewReadTool,
   requested: CatalogJsonObject,
   context: Context,
 ): Promise<GitHubReviewAccess | { readonly reason: GitHubReadRefusal }> {
+  if (options.foreignTarget?.(context) !== undefined) return { reason: "repository-outside-scope" };
   const binding = options.binding(context);
   if (binding === undefined) return { reason: "connector-scope-missing" };
   const selected = options.selectArguments?.(requested, context, operation);
-  if (selected === null) return { reason: "invalid-arguments" };
   const args = selected ?? requested;
   const { number } = args;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
-    return { reason: "invalid-arguments" };
+  if (selected === null || !positivePullNumber(number)) return { reason: "invalid-arguments" };
   const target = resolveGitHubRepository(binding.scope, args.repository);
   if (target === undefined) return { reason: "repository-outside-scope" };
   const read: GitHubReviewRead = (query) => {

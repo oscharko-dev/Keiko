@@ -318,7 +318,7 @@ export const DE_MESSAGES = {
   "window.tooSmall.title": "Zu klein für {label}",
   "window.tooSmall.body": "Vergrößere das Fenster oder zoome den Inhalt heraus",
   "window.connectPort.title": "Mit einem anderen Fenster verbinden",
-  "window.connectPort.aria": "{title} über die {edge}-Kante verbinden",
+  "window.connectPort.aria": "{title} über die {edge} Kante verbinden",
   "window.edge.top": "obere",
   "window.edge.right": "rechte",
   "window.edge.bottom": "untere",

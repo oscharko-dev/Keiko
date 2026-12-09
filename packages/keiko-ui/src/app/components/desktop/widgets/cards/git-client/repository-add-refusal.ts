@@ -1,4 +1,6 @@
 import { ApiError } from "@/lib/api";
+import type { MessageValues } from "@/lib/i18n";
+import { isGitCloneKept, type GitCloneKept } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import {
   GIT_CLIENT_CLONE_REFUSAL_BY_CODE,
   GIT_CLIENT_OPEN_REFUSAL_BY_CODE,
@@ -36,6 +38,14 @@ export function repositoryAddRefusalKey(
 type CodeMessageKey =
   | `gitClientWindow.addRepository.code.${
       | "authFailed"
+      | "needsPod"
+      | "connectionUnavailable"
+      | "registrationFailed"
+      | "publishFailed"
+      | "publishFailedOther"
+      | "publishFailedElsewhere"
+      | "certificateNotTrusted"
+      | "podAmbiguous"
       | "timeout"
       | "unsafeRepository"
       | "cancelled"
@@ -51,6 +61,12 @@ type CodeMessageKey =
 // recorded class stays the contract's; only the sentence is finer.
 const CODE_MESSAGE_KEYS: Readonly<Record<string, CodeMessageKey>> = {
   GIT_CLONE_AUTH_FAILED: "gitClientWindow.addRepository.code.authFailed",
+  GIT_CLONE_PRIVATE_NEEDS_POD: "gitClientWindow.addRepository.code.needsPod",
+  GIT_CLONE_CONNECTION_UNAVAILABLE: "gitClientWindow.addRepository.code.connectionUnavailable",
+  GIT_CLONE_REGISTRATION_FAILED: "gitClientWindow.addRepository.code.registrationFailed",
+  GIT_CLONE_PUBLISH_FAILED: "gitClientWindow.addRepository.code.publishFailed",
+  GIT_CLONE_CERTIFICATE_NOT_TRUSTED: "gitClientWindow.addRepository.code.certificateNotTrusted",
+  GIT_CLONE_POD_AMBIGUOUS: "gitClientWindow.addRepository.code.podAmbiguous",
   GIT_CLONE_TIMEOUT: "gitClientWindow.addRepository.code.timeout",
   GIT_CLONE_UNSAFE_REPOSITORY: "gitClientWindow.addRepository.code.unsafeRepository",
   GIT_CLONE_CANCELLED: "gitClientWindow.addRepository.code.cancelled",
@@ -70,10 +86,50 @@ const CODE_MESSAGE_KEYS: Readonly<Record<string, CodeMessageKey>> = {
 export function repositoryAddFailureKey(error: unknown, mode: RepositoryAddMode): CodeMessageKey {
   if (error instanceof ApiError && Object.hasOwn(CODE_MESSAGE_KEYS, error.code)) {
     const key = CODE_MESSAGE_KEYS[error.code];
+    if (key === "gitClientWindow.addRepository.code.publishFailed")
+      return publishFailureKey(keptCloneOf(error));
     if (key !== undefined) return key;
   }
   return (
     repositoryAddRefusalKey(repositoryAddRefusal(error, mode)) ??
     "gitClientWindow.addRepository.code.generic"
   );
+}
+
+// A kept clone's sentence says why it could not be moved only when the server said so: the folder
+// was in use, or the move failed otherwise. Without the folder, the sentence says where to look.
+function publishFailureKey(kept: GitCloneKept | undefined): CodeMessageKey {
+  if (kept === undefined) return "gitClientWindow.addRepository.code.publishFailedElsewhere";
+  return kept.reason === "busy"
+    ? "gitClientWindow.addRepository.code.publishFailed"
+    : "gitClientWindow.addRepository.code.publishFailedOther";
+}
+
+/**
+ * Where the server kept a finished clone it could not move, sent as a typed field of the failure,
+ * never read out of its English message (#4659). That folder is a fact about the person's own disk,
+ * so it is shown as it is.
+ */
+function keptCloneOf(error: unknown): GitCloneKept | undefined {
+  if (!(error instanceof ApiError) || error.code !== "GIT_CLONE_PUBLISH_FAILED") return undefined;
+  return isGitCloneKept(error.keptClone) ? error.keptClone : undefined;
+}
+
+/**
+ * Whether a failure leaves a finished clone on disk that the person adds with Open local
+ * repository: its sentence must stay in sight on that tab.
+ */
+export function keepsClone(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === "GIT_CLONE_PUBLISH_FAILED" ||
+      error.code === "GIT_CLONE_REGISTRATION_FAILED" ||
+      error.code === "DESTINATION_HOLDS_CLONE")
+  );
+}
+
+/** The values a failure's sentence names (the folder a kept clone sits in), if it has any. */
+export function repositoryAddFailureValues(error: unknown): MessageValues | undefined {
+  const kept = keptCloneOf(error);
+  return kept === undefined ? undefined : { location: kept.folder };
 }

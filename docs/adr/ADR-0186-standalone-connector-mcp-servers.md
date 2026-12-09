@@ -39,8 +39,11 @@ The fixed envelope has separate schema bounds for its routing fields. Connection
 discovery selection state.
 
 The provider instructions tell the client how to find the full workflow. Structured results use
-the operation contracts. Legacy clients also receive a bounded text copy. Prompts and the MCP
-skills extension expose templates using the same source admission as the providers.
+the operation contracts. Listed tools advertise a compact object envelope as their output schema,
+the direct read included; `connector_describe` returns an operation's full result contract, and
+the host validates every result against that contract before it returns it. Legacy clients also
+receive a bounded text copy. Prompts and the MCP skills extension expose templates using the same
+source admission as the providers.
 GitHub prompt catalogs cache results per repository for one minute. Template identities include
 the exact source revision. One bounded refresh queries repositories sequentially and retains
 available catalogs when another repository fails. Draft staging resolves the current template.

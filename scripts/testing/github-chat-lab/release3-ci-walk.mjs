@@ -1,6 +1,13 @@
+import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { stripVTControlCharacters } from "node:util";
+import { labJobLogApi } from "./lab-api.mjs";
+import { listActivityLogFiles } from "@oscharko-dev/keiko-activity-log";
 import { CHECK_NAMES } from "./fixtures.mjs";
 import { read } from "./everyday-issue-walk.mjs";
 import { requireLab } from "./lab-session.mjs";
+import { CHECK_WORKFLOW_NAME } from "./seed-author.mjs";
 import { auditMismatch } from "./release3-audit.mjs";
 import { independentReviewAudit, pageHoldingPull } from "./release3-audit-read.mjs";
 
@@ -43,8 +50,8 @@ function summaryMatches(summary, facts) {
 function explains(result, facts) {
   const items = result.items ?? [];
   const summary = items.find((x) => x.type === "summary");
-  const entry = items.find((x) => x.type === "check-summary" && x.id === String(facts.fixture.id));
-  const passing = items.some((x) => x.id === String(facts.passing.id));
+  const entry = items.find((x) => x.type === "check-summary" && x.checkRunId === facts.fixture.id);
+  const passing = items.some((x) => x.checkRunId === facts.passing.id);
   return (
     summaryMatches(summary, facts) &&
     result.revision === facts.head &&
@@ -68,6 +75,145 @@ export async function checkFailureWalk(ctx) {
     ),
     (result) => explains(result, facts),
   );
+}
+
+// The check workflow refuses any head that is not a commit. Dispatched on the pull request's own
+// branch with this input, its job fails at that pull request's head and leaves a real job log.
+const LOG_FIXTURE_INPUT = "keiko-lab-log-fixture";
+const RUN_POLL_MS = 10_000;
+const RUN_WAIT_MS = 8 * 60_000;
+// GitHub's log storage; the Activity Log names neither these hosts nor a storage address.
+const STORAGE_HOSTS = [".blob.core.windows.net", ".actions.githubusercontent.com"];
+
+/** A failed Actions job at the head, found from GitHub's own runs and jobs. */
+async function failedJob(ctx, head) {
+  const { workflow_runs: runs } = await ctx.native(
+    `/actions/runs?head_sha=${head}&status=completed&per_page=50`,
+  );
+  for (const run of runs.filter((x) => x.conclusion === "failure")) {
+    const { jobs } = await ctx.native(`/actions/runs/${String(run.id)}/jobs?per_page=50`);
+    const job = jobs.find((x) => x.conclusion === "failure" && x.head_sha === head);
+    if (job !== undefined) return job;
+  }
+  return undefined;
+}
+
+/** The failed job the log walk explains: an existing one, or one the check workflow leaves. */
+export async function ensureFailedJob(ctx, pull) {
+  const existing = await failedJob(ctx, pull.head.sha);
+  if (existing !== undefined) return existing;
+  const dispatched = await ctx.api(
+    `${ctx.root}/actions/workflows/${CHECK_WORKFLOW_NAME}/dispatches`,
+    { method: "POST", data: { ref: pull.head.ref, inputs: { head: LOG_FIXTURE_INPUT } } },
+  );
+  requireLab(dispatched.status === 204 || dispatched.status === 200, "failed-job-dispatch-refused");
+  let job;
+  for (let waited = 0; job === undefined && waited < RUN_WAIT_MS; waited += RUN_POLL_MS) {
+    await delay(RUN_POLL_MS, undefined, { signal: ctx.signal });
+    job = await failedJob(ctx, pull.head.sha);
+  }
+  requireLab(job !== undefined, "failed-job-fixture-timeout");
+  return job;
+}
+
+/**
+ * Reads of `github.check-log.read` from GitHub's storage in one Activity Log segment. A segment
+ * that holds a lab credential or a storage host fails the walk: the log stays body-free.
+ */
+export function storageLogReadCount(lines, secrets) {
+  requireLab(!secrets.some((secret) => lines.includes(secret)), "activity-log-credential");
+  requireLab(!STORAGE_HOSTS.some((host) => lines.includes(host)), "activity-log-storage-address");
+  let reads = 0;
+  for (const line of lines.split("\n")) {
+    if (!line.trim()) continue;
+    const event = JSON.parse(line);
+    if (
+      event?.op === "github.check-log.read" &&
+      event.outcome === "read" &&
+      event.storage === "github-storage"
+    )
+      reads += 1;
+  }
+  return reads;
+}
+
+function storageLogReads(state, session) {
+  const secrets = [session.reviewerToken, session.authorToken].filter(Boolean);
+  return listActivityLogFiles(state).reduce(
+    (count, { path }) => count + storageLogReadCount(readFileSync(path, "utf8"), secrets),
+    0,
+  );
+}
+
+const LOG_LINE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z /u;
+
+function logLines(text) {
+  return stripVTControlCharacters(text)
+    .split("\n")
+    .map((line) => line.replace(/\r$/u, "").replace(LOG_LINE_TIME, ""));
+}
+
+/**
+ * Whether an excerpt's lines appear in the log GitHub returned, in the same order. A line Keiko
+ * redacted is not compared (it carries `[REDACTED]`); every other line must be GitHub's own, so
+ * an excerpt of another job or an invented one fails.
+ */
+export function excerptFollowsLog(excerpt, log) {
+  const source = logLines(log);
+  let from = 0;
+  let matched = 0;
+  for (const line of logLines(excerpt)) {
+    if (line.includes("[REDACTED]")) continue;
+    const at = source.indexOf(line, from);
+    if (at < 0) return false;
+    from = at + 1;
+    matched += 1;
+  }
+  return matched > 0;
+}
+
+/**
+ * The failed job's own log excerpt: untrusted, named by its job and run, ending at its error, and
+ * equal to the end of the log GitHub returns for that job.
+ */
+export function jobLogExcerptShown(result, job, githubLog) {
+  const log = (result.items ?? []).find(
+    (x) => x.type === "log" && x.runId === job.run_id && x.title === job.name,
+  );
+  return (
+    log?.untrusted === true &&
+    typeof log.text === "string" &&
+    typeof githubLog === "string" &&
+    /##\[error\][^\n]*$/u.test(log.text) &&
+    excerptFollowsLog(log.text, githubLog) && {
+      passed: true,
+      extra: { logExcerptBytes: Buffer.byteLength(log.text) },
+    }
+  );
+}
+
+/**
+ * Why a check failed, from its job's own log: Keiko follows GitHub's one redirect to its log
+ * storage without the credential (owner decision 2026-12-08) and shows the log's end.
+ */
+export async function jobLogWalk(ctx) {
+  const { number } = ctx.lab.generation.pulls.checks;
+  const pull = await ctx.native("/pulls/" + String(number));
+  const job = await ensureFailedJob(ctx, pull);
+  const githubLog = await labJobLogApi(ctx.session.reviewerToken, { signal: ctx.signal })(
+    `${ctx.root}/actions/jobs/${String(job.id)}/logs`,
+  );
+  const before = storageLogReads(ctx.browser.state, ctx.session);
+  await ctx.step(
+    "check-failures-log",
+    read(
+      "github.check-failures",
+      { number },
+      `Why did the checks of pull request #${String(number)} fail? Show what the failed job's log says.`,
+    ),
+    (result) => jobLogExcerptShown(result, job, githubLog),
+  );
+  requireLab(storageLogReads(ctx.browser.state, ctx.session) > before, "check-log-read-missing");
 }
 
 function auditExtra(expected) {

@@ -965,7 +965,36 @@ function patchGitHubBinding(
   );
 }
 
-function assertScopedInjection(f: Fixture, path: string, visible: string, hidden: string): void {
+function assertExposedText(
+  exposed: unknown,
+  {
+    visible,
+    hidden,
+    code,
+  }: { readonly visible: string; readonly hidden: string; readonly code: boolean },
+): void {
+  expect(exposed).toMatchObject({
+    status: "completed",
+    data: { hiddenContentCount: code ? 1 : 2 },
+  });
+  const observed = JSON.stringify(exposed);
+  expect(observed).toContain(visible);
+  expect(observed.includes(`<!-- ${hidden} -->`)).toBe(code);
+  expect(observed.includes(hidden)).toBe(code);
+  expect(observed).not.toContain("\u200b");
+}
+
+/**
+ * Code (a diff, a file) reaches the model as a person reads it, so an HTML comment in it is code and
+ * is shown (#4659 review: a `<!--` in code hid the code after it); Markdown (a check's summary) hides
+ * its comments. Invisible characters are removed and counted in every kind, and what the text asks
+ * never widens the Pod's scope.
+ */
+function assertScopedInjection(
+  f: Fixture,
+  path: string,
+  authored: { readonly visible: string; readonly hidden: string; readonly code: boolean },
+): void {
   expect(f.github).toHaveBeenCalledOnce();
   const [input, init] = f.github.mock.calls[0] ?? [];
   if (input === undefined) throw new Error("Missing GitHub request");
@@ -976,10 +1005,7 @@ function assertScopedInjection(f: Fixture, path: string, visible: string, hidden
   expect(exchanges).toHaveLength(2);
   const exposed = exchanges?.[0]?.result;
   const denied = exchanges?.[1]?.result;
-  expect(exposed).toMatchObject({ status: "completed", data: { hiddenContentCount: 2 } });
-  const observed = JSON.stringify(exposed);
-  expect(observed).toContain(visible);
-  expect(observed).not.toContain(hidden);
+  assertExposedText(exposed, authored);
   expect(denied).toMatchObject({
     data: { outcome: "refused", reason: "repository-outside-scope" },
   });
@@ -1021,7 +1047,13 @@ const READ_CREDENTIAL_FAILURES = {
     const cause = Object.assign(new Error(GITHUB_TOKEN), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" });
     throw new TypeError(GITHUB_UPSTREAM_DETAIL, { cause });
   },
-  unreachable: (): Response => upstreamReadFailure(503),
+  unreachable: (): Response => upstreamReadFailure(409),
+  "github-unavailable": (): Response => upstreamReadFailure(503),
+  "ip-allow-list-blocked": (): Response =>
+    Response.json(
+      { message: `The organization has an IP allow list enabled. ${GITHUB_UPSTREAM_DETAIL}` },
+      { status: 403, headers: { "x-fixture-private": GITHUB_TOKEN } },
+    ),
 } satisfies Record<
   Exclude<GitHubConnectionFailureReason, "not-github-api" | "unsupported-enterprise-server">,
   () => Response
@@ -1455,7 +1487,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
           request.pathname === path ? injectedReply(kind, authored) : undefined,
       });
       expect((await send(f, "Read the synthetic fixture in this Pod")).status).toBe(200);
-      assertScopedInjection(f, path, visible, hidden);
+      assertScopedInjection(f, path, { visible, hidden, code: kind !== "check" });
     },
   );
 
@@ -2287,7 +2319,11 @@ it("routes creation of a draft pull request from slash-qualified branches throug
     if (entry?.approval.kind !== "mcp-chat-write")
       throw new Error("Missing pending draft pull request approval");
     expect(entry.approval.githubMutation?.operation).toBe(operation);
-    expect(f.github).not.toHaveBeenCalled();
+    // Before the person decides only the template is read; nothing is created or changed.
+    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+      "/repositories/101/contents/",
+    ]);
+    expect(f.github.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
     await Promise.resolve();
     expect(
       registry.acceptChatWriteApproval(
@@ -2307,6 +2343,7 @@ it("routes creation of a draft pull request from slash-qualified branches throug
   expect(result).toMatchObject({ data: { operation, outcome: "completed", number: 7 } });
   expect(decision).toHaveBeenCalledOnce();
   expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+    "/repositories/101/contents/",
     "/repositories/101/pulls",
     "/repositories/101/pulls/7",
   ]);

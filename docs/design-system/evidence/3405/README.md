@@ -1196,3 +1196,55 @@ card's audit and failed-checks texts name unjudged reviews and incomplete check 
 Chromium cases passed in the Linux gates image with Node 26.13.1, including real BFF outage
 recovery. Only the three records were renewed; they bind the revised sources and pass the freshness
 gate. The Editor B1, B2 and B3 budgets passed with the committed, byte-identical bundle record.
+
+## GitHub connector story completion — 2026-12-08 (#4612, #4615)
+
+The Git window keeps the changed files below an operation or detached-HEAD notice, its New branch
+dialog offers a detached HEAD's commit, the commit gate names a missing branch, and the result card
+views and the token guide changed with the story's gaps. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1, including real BFF outage recovery. The three records and the Editor
+bundle record were renewed from a clean export of `2fdd72a28`; the B1, B2 and B3 budgets passed and
+`check:package-surface:assembled` passed in the same container.
+
+## Failed job log excerpts — 2026-12-08 (#4617)
+
+The failed checks card shows the end of a failed job's log. The nine Chromium cases passed in the
+Linux gates image with Node 26.13.1, including real BFF outage recovery. Only the three records were
+renewed, from a clean export of `c5d7a9537`; the Editor B1, B2 and B3 budgets passed with the
+committed, byte-identical bundle record.
+
+## Review rounds 2 and 3 on the story — 2026-12-08 (#4659)
+
+The review cards show dismissed reviews and a rewritten or uncountable moved head, the pull card
+names the upstream branch, and the Git window disables branch switching and creation during an
+unfinished operation, with German strings in du-form. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1, including real BFF outage recovery. The three records and the Editor
+bundle record were renewed from a clean export of `10b0c63ae`; the B1, B2 and B3 budgets passed.
+After the German operation notices and the remaining formal Git window strings were corrected in
+`85c740bf7`, the three records were renewed again from a clean export of that commit; the nine cases
+and the three budgets passed again and the Editor bundle record did not change.
+
+## Review round 4 on the story — 2026-12-08 (#4659)
+
+The re-run hint table names a re-run of an older commit (`run-not-current`). The nine Chromium cases
+passed in the Linux gates image with Node 26.13.1. The three records were renewed from a clean export
+of `95a5d91cb`; the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
+
+After the German name of a window's connection ports changed in `3d15d1fef` ("über die obere
+Kante"), the three records were renewed again from a clean export of that commit; the nine cases and
+the B1, B2 and B3 budgets passed, and the Editor bundle record did not change.
+
+## Review round 6 on the story — 2026-12-09 (#4659)
+
+The UI client (`packages/keiko-ui/src/lib/api.ts`) and the i18n catalogs changed with the clone and
+review-audit fixes. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The
+three records were renewed from a clean export of `6fe1ee6aa`; the B1, B2 and B3 budgets passed and
+the Editor bundle record did not change.
+
+## Review round 8 on the story — 2026-12-09 (#4659)
+
+The i18n catalogs changed with the clone refusal for a destination that already holds the
+requested repository, the review decisions by non-writers and the translated branch control of the
+Git window. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three
+records were renewed from a clean export of `4428e1747`; the B1, B2 and B3 budgets passed and the
+Editor bundle record did not change.

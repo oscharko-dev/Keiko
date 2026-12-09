@@ -17,6 +17,7 @@ import {
 } from "@/lib/github-pods-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
+import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubConnections as Connections } from "../../useGitHubConnections";
 import { githubFailureMessage } from "../panels/githubFailureMessage";
@@ -416,10 +417,13 @@ function ScopeFields({
 function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
+  const locale = useLocale();
   if (problem === undefined) return null;
   return (
     <p className="acx-error" role="alert">
-      {problem === "request" ? t("githubPods.saveFailed") : githubFailureMessage(settings, problem)}
+      {problem === "request"
+        ? t("githubPods.saveFailed")
+        : githubFailureMessage(settings, problem, locale)}
     </p>
   );
 }

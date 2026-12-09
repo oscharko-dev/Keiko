@@ -18,13 +18,18 @@ export {
 } from "./workspace-remote-host.js";
 export {
   GIT_BASE_ARGS,
+  createGitConnectorCheckoutRunner,
+  createGitConnectorCloneRunner,
   createGitConnectorFetchRunner,
   createGitProcessRunner,
   defaultGitProcessRunner,
   defaultGitNetworkProcessRunner,
   gitFileOnlySyncRunner,
+  gitWorktreeWriteRunner,
+  gitConnectorTransportSettings,
   gitSubcommand,
 } from "./runner.js";
+export type { GitConnectorTransport, GitConnectorTransportSettings } from "./runner.js";
 export type {
   GitProcessOptions,
   GitProcessResult,

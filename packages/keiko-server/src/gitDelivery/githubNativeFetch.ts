@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,6 +9,8 @@ import {
   createGitProcessRunner,
   gitEnv,
   gitFileOnlySyncRunner,
+  gitWorktreeWriteRunner,
+  type GitConnectorTransport,
   type GitProcessOptions,
   type GitProcessResult,
   type GitProcessRunner,
@@ -31,11 +33,25 @@ import {
   type GitHubFetchNegotiationOutcome,
 } from "./githubFetchNegotiation.js";
 import {
+  explicitFetchRefspecs,
   privateFetchRefspecs,
   readGitHubFetchRefspecs,
   type FetchRefspecs,
 } from "./githubFetchRefspecs.js";
-import type { PinnedSyncDestination } from "./syncDestinationPin.js";
+import {
+  readPullUpstream,
+  recordDestinationChanged,
+  recordOtherRemoteRefusal,
+  type PinnedSyncDestination,
+} from "./syncDestinationPin.js";
+import {
+  ignoredFileCheckUnavailable,
+  headChangedBeforeJoin,
+  integrateTracking,
+  trackingRef,
+  IGNORED_FILE_IN_THE_WAY,
+} from "./syncIntegration.js";
+import { BRANCH_UPSTREAM, OTHER_REMOTE_REFUSAL } from "./syncUnreviewedPull.js";
 
 interface GitHubNativeFetchOptions {
   readonly remoteAlias: string;
@@ -43,13 +59,32 @@ interface GitHubNativeFetchOptions {
   readonly credential: GitHubPushCredentialChannel;
   readonly scratchRoot?: string | undefined;
   readonly fetchIsCurrent: () => boolean;
+  /**
+   * Whether the join of a pull may still start: the person's cancel and the connection's currency,
+   * never the transport deadline, which bounds the network phase only. With it the join is not bound
+   * by the transport's remaining time either; it keeps its own timeout. Defaults to `fetchIsCurrent`.
+   */
+  readonly joinIsCurrent?: (() => boolean) | undefined;
   readonly importIsCurrent: () => Promise<boolean>;
   /**
    * The card a Chat pull runs under: the import merges exactly the remote branch its upstream
    * names, given to Git by name, or stops when the branch tracks another one by then.
    */
-  readonly reviewed?: Pick<PinnedSyncDestination, "pullMerge" | "stop"> | undefined;
+  readonly reviewed?:
+    | (Pick<PinnedSyncDestination, "pullMerge" | "stop"> &
+        Partial<Pick<PinnedSyncDestination, "pullStrategy" | "joinWitness">>)
+    | undefined;
+  /**
+   * A pull request checkout's one refspec (`refs/pull/<n>/head`): fetched through the connection and
+   * imported into FETCH_HEAD alone, instead of the remote's configured refspecs.
+   */
+  readonly explicitRefspec?: string | undefined;
   readonly removeScratch?: typeof rm | undefined;
+  /**
+   * The governed proxy and CA the transfer goes through (ADR-0038, ADR-0128), the same egress the
+   * GitHub API calls use; undefined when none is configured.
+   */
+  readonly transport?: GitConnectorTransport | undefined;
   readonly reportNegotiation?: ((outcome: GitHubFetchNegotiationOutcome) => void) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
@@ -66,18 +101,23 @@ const QUIET_PRIVATE_CONFIG = [
 
 function nativeFetchRunner({
   credential,
+  transport,
   activityLog,
   correlationId,
 }: GitHubNativeFetchOptions): GitProcessRunner {
   const spawn = credential.wrapSpawn(nodeSpawnFn);
   return observedGitRunner(
-    createGitConnectorFetchRunner(credential.configArgs, (command, args, cwd, environment) => {
-      const env: Record<string, string> = {};
-      for (const [name, value] of Object.entries(environment)) {
-        if (value !== undefined) env[name] = value;
-      }
-      return spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: false });
-    }),
+    createGitConnectorFetchRunner(
+      credential.configArgs,
+      (command, args, cwd, environment) => {
+        const env: Record<string, string> = {};
+        for (const [name, value] of Object.entries(environment)) {
+          if (value !== undefined) env[name] = value;
+        }
+        return spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: false });
+      },
+      transport,
+    ),
     activityLog ?? processServerLogSink(),
     correlationId,
   );
@@ -110,6 +150,8 @@ const FETCH_STAGE_ERROR = {
   deadline: "timeout",
   "scratch-unavailable": "write-failed",
   "transport-unavailable": "unavailable",
+  "ignored-file-overwrite": "conflict",
+  "ignored-file-check-unavailable": "unavailable",
   cleanup: "write-failed",
 } as const satisfies Readonly<Record<string, ActivityLogErrorKind>>;
 type FetchFailureStage = keyof typeof FETCH_STAGE_ERROR;
@@ -133,6 +175,8 @@ const FETCH_STAGE_FAILURE = defineActivityLogOperation({
         "deadline",
         "scratch-unavailable",
         "transport-unavailable",
+        "ignored-file-overwrite",
+        "ignored-file-check-unavailable",
         "cleanup",
       ],
     },
@@ -217,31 +261,15 @@ async function removeFetchScratch(
   }
 }
 
-async function pullBranchConfig(
-  branch: string | undefined,
-  privateRemote: string,
-  directory: string,
-): Promise<readonly string[]> {
-  if (branch === undefined) return [];
-  // The admitted branch name can contain "=". Git's -c parser would split the key at that sign.
-  const path = join(directory, "keiko-import.config");
-  const quoted = branch.replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`);
-  await writeFile(path, `[branch "${quoted}"]\n\tremote = ${privateRemote}\n`, {
-    flag: "wx",
-    mode: 0o600,
-  });
-  return ["-c", `include.path=${path}`];
-}
+/** The local import: one Git run; a pull joins the fetched branch after it, never as part of it. */
+type ImportRuns = readonly [readonly string[]];
 
-/** The local import: one Git run, or a fetch and then a pull of the card's upstream by name. */
-type ImportRuns = readonly [readonly string[]] | readonly [readonly string[], readonly string[]];
-
-async function importRuns(
+function importRuns(
   privateRemote: string,
   directory: string,
   plan: FetchRefspecs,
-  merge: string | undefined,
-): Promise<ImportRuns> {
+  upstream: { readonly ref: string; readonly tracking: string } | undefined,
+): ImportRuns {
   // Git 2.39 keeps the first URL of a named remote even with a later command-line override.
   // A fresh name has just the isolated local URL, and the original tracking refspecs still apply.
   const privateUrl = pathToFileURL(directory).href.replaceAll("=", "%3D");
@@ -256,36 +284,21 @@ async function importRuns(
     ...plan.refspecs.flatMap((refspec) => ["-c", `${remoteKey}.fetch=${refspec}`]),
     ...plan.pruning.flatMap(([key, value]) => ["-c", `${remoteKey}.${key}=${value}`]),
   ];
-  const tail = [...plan.tags, "--", privateRemote];
-  const pull = ["pull", "--ff-only", "--no-edit"];
-  if (plan.branch === undefined) return [[...base, "fetch", ...tail]];
-  if (merge === undefined) {
-    const branchConfig = await pullBranchConfig(plan.branch, privateRemote, directory);
-    return [[...base, ...branchConfig, ...pull, ...tail]];
-  }
-  // A pull given its remote branch by name fetches only that branch, so every refspec is imported
-  // first, as a plain pull does; then the pull merges the card's upstream and no branch setting.
-  return [
-    [...base, "fetch", ...tail],
-    [...base, ...pull, ...tail, merge],
+  const tail = [
+    ...plan.tags,
+    "--",
+    privateRemote,
+    ...(plan.explicit === undefined ? [] : [plan.explicit]),
+    // The upstream branch is named too: a remote that deleted it fails the import instead of
+    // leaving a stale remote-tracking ref the join would read as "already up to date".
+    ...(upstream === undefined || plan.explicit !== undefined
+      ? []
+      : [...new Set([...plan.refspecs, `+${upstream.ref}:${upstream.tracking}`])]),
   ];
-}
-
-// The import configuration is written into the scratch directory; a failure there stops the fetch
-// as a classified failure that keeps its cause, like the scratch directory itself.
-async function preparedImportRuns(
-  scope: GitHubNativeFetchOptions,
-  privateRemote: string,
-  directory: string,
-  plan: FetchRefspecs,
-  merge: string | undefined,
-): Promise<ImportRuns | undefined> {
-  try {
-    return await importRuns(privateRemote, directory, plan, merge);
-  } catch (error) {
-    recordFetchFailure(scope, "scratch-unavailable", error);
-    return undefined;
-  }
+  // Every refspec is imported first, as a plain pull does; the branch is then joined from the
+  // remote-tracking branch the import updated, so no branch setting and no second transfer, and
+  // the join can refuse to replace a file Git ignores, which `git pull` itself cannot.
+  return [[...base, "fetch", ...tail]];
 }
 
 async function fetchPrivately(
@@ -363,7 +376,12 @@ function nativeTransfer(
 }
 
 /** The remote branch a pull merges: the card's, the branch tracking another one, unread, or none. */
-type ImportMerge = { readonly ref: string } | "changed" | "unread" | "none";
+type ImportMerge =
+  | { readonly ref: string; readonly tracking?: string | undefined }
+  | "changed"
+  | "unread"
+  | "none"
+  | "other-remote";
 
 /**
  * A Chat pull reads, right before the import, which remote branch its branch tracks and holds it to
@@ -371,12 +389,44 @@ type ImportMerge = { readonly ref: string } | "changed" | "unread" | "none";
  */
 async function importMerge(
   options: GitHubNativeFetchOptions,
+  read: GitProcessRunner,
   plan: FetchRefspecs,
   invocation: GitProcessOptions,
 ): Promise<ImportMerge> {
-  if (plan.branch === undefined || options.reviewed === undefined) return "none";
+  if (plan.branch === undefined) return "none";
+  if (options.reviewed === undefined)
+    return unreviewedMerge(options, read, plan.branch, invocation);
   const merge = await options.reviewed.pullMerge(plan.branch, invocation);
   return merge ?? "unread";
+}
+
+/** A pull no card reviewed joins its branch's own upstream, read now; none when it is not readable. */
+async function unreviewedMerge(
+  options: GitHubNativeFetchOptions,
+  read: GitProcessRunner,
+  branch: string,
+  invocation: GitProcessOptions,
+): Promise<ImportMerge> {
+  const upstream = await readPullUpstream(read, options.remoteAlias, branch, invocation);
+  const tracking = trackingRef(upstream?.name);
+  // The pull names a remote that is not its branch's upstream remote: the upstream is a ref this
+  // fetch never refreshed, so joining it would report a stale branch as current.
+  if (
+    upstream?.remote !== undefined &&
+    upstream.remote !== "." &&
+    upstream.remote !== options.remoteAlias
+  )
+    return "other-remote";
+  return upstream?.remote !== options.remoteAlias ||
+    upstream.ref === undefined ||
+    tracking === undefined
+    ? "none"
+    : { ref: upstream.ref, tracking };
+}
+
+/** The join of a pull no card reviewed: the branch's upstream; none for a fetch. */
+function undefinedUnlessPull(plan: FetchRefspecs): string | undefined {
+  return plan.branch === undefined ? undefined : BRANCH_UPSTREAM;
 }
 
 interface PrivateImport {
@@ -386,42 +436,116 @@ interface PrivateImport {
   readonly started: number;
 }
 
+type StoppedMerge = "changed" | "unread" | "other-remote";
+
+function isStoppedMerge(merge: ImportMerge): merge is StoppedMerge {
+  return merge === "changed" || merge === "unread" || merge === "other-remote";
+}
+
+/** The result of a pull whose merge cannot be joined: the card changed, unread, or another remote. */
+function stoppedImportMerge(
+  options: GitHubNativeFetchOptions,
+  merge: StoppedMerge,
+): GitProcessResult {
+  if (merge === "changed") return options.reviewed?.stop() ?? NOT_STARTED;
+  if (merge === "unread") return stoppedFetch(options, "plan-unavailable");
+  recordOtherRemoteRefusal(options.activityLog ?? processServerLogSink(), options.correlationId);
+  return OTHER_REMOTE_REFUSAL;
+}
+
 async function importPrivately(
   options: GitHubNativeFetchOptions,
+  read: GitProcessRunner,
   importFetched: GitProcessRunner,
   { privateRemote, directory, plan, started }: PrivateImport,
   invocation: GitProcessOptions,
 ): Promise<GitProcessResult> {
-  const merge = await importMerge(options, plan, invocation);
-  if (merge === "changed") return options.reviewed?.stop() ?? NOT_STARTED;
-  if (merge === "unread") return stoppedFetch(options, "plan-unavailable");
-  const ref = merge === "none" ? undefined : merge.ref;
-  const runs = await preparedImportRuns(options, privateRemote, directory, plan, ref);
-  // `preparedImportRuns` has recorded why it could not prepare the import.
-  if (runs === undefined) return NOT_STARTED;
-  return runImport(options, importFetched, runs, { invocation, started });
+  const merge = await importMerge(options, read, plan, invocation);
+  if (isStoppedMerge(merge)) return stoppedImportMerge(options, merge);
+  // A pull with a card joins the card's upstream; a pull without one joins the branch's own.
+  const tracking = merge === "none" ? undefinedUnlessPull(plan) : merge.tracking;
+  if (merge !== "none" && tracking === undefined) return stoppedFetch(options, "plan-unavailable");
+  const upstream =
+    merge === "none" || merge.tracking === undefined
+      ? undefined
+      : { ref: merge.ref, tracking: merge.tracking };
+  const runs = importRuns(privateRemote, directory, plan, upstream);
+  return runImport(options, importFetched, runs, {
+    invocation,
+    started,
+    join: tracking,
+    read,
+  });
 }
 
-/** Runs the import within the fetch's own time, a second run only after the first succeeded. */
+/** Runs the import within the fetch's own time, the join of a pull only after the import settled. */
 async function runImport(
   options: GitHubNativeFetchOptions,
   importFetched: GitProcessRunner,
-  [first, second]: ImportRuns,
-  { invocation, started }: { readonly invocation: GitProcessOptions; readonly started: number },
+  [first]: ImportRuns,
+  run: {
+    readonly invocation: GitProcessOptions;
+    readonly started: number;
+    /** The remote-tracking ref a pull joins into the checked-out branch once the import is done. */
+    readonly join: string | undefined;
+    /** The local read runner of the checkout, for the reads the join's own runner may not make. */
+    readonly read: GitProcessRunner;
+  },
 ): Promise<GitProcessResult> {
-  const within = (): GitProcessOptions | undefined => {
+  const { invocation, started, join: tracking, read } = run;
+  const within = (isCurrent: () => boolean): GitProcessOptions | undefined => {
     const timeoutMs = timeRemaining(invocation.timeoutMs, started);
     return timeoutMs === 0
       ? undefined
-      : { ...invocation, timeoutMs, beforeNetworkDispatch: options.fetchIsCurrent };
+      : { ...invocation, timeoutMs, beforeNetworkDispatch: isCurrent };
   };
-  const firstOptions = within();
+  const firstOptions = within(options.fetchIsCurrent);
   if (firstOptions === undefined) return stoppedFetch(options, "deadline");
   const imported = await importFetched(first, firstOptions);
-  if (second === undefined || imported.exitCode !== 0 || imported.truncated) return imported;
-  const secondOptions = within();
-  if (secondOptions === undefined) return stoppedFetch(options, "deadline");
-  return importFetched(second, secondOptions);
+  if (tracking === undefined || imported.exitCode !== 0 || imported.truncated) return imported;
+  const joinOptions =
+    options.joinIsCurrent === undefined
+      ? within(options.fetchIsCurrent)
+      : { ...invocation, beforeNetworkDispatch: options.joinIsCurrent };
+  if (joinOptions === undefined) return stoppedFetch(options, "deadline");
+  return joinImported(options, tracking, joinOptions, read);
+}
+
+/** The join of a pull into the checked-out branch, run with hooks off. */
+async function joinImported(
+  options: GitHubNativeFetchOptions,
+  tracking: string,
+  joinOptions: GitProcessOptions,
+  read: GitProcessRunner,
+): Promise<GitProcessResult> {
+  const log = options.activityLog ?? processServerLogSink();
+  const worktree = observedGitRunner(gitWorktreeWriteRunner, log, options.correlationId);
+  const joined = await integrateTracking(
+    worktree,
+    options.reviewed?.pullStrategy ?? "fast-forward",
+    tracking,
+    joinOptions,
+    { witness: options.reviewed?.joinWitness, read },
+  );
+  if (joined.stderr.includes(IGNORED_FILE_IN_THE_WAY))
+    recordFetchFailure(options, "ignored-file-overwrite");
+  if (ignoredFileCheckUnavailable(joined))
+    recordFetchFailure(options, "ignored-file-check-unavailable");
+  // HEAD left the reviewed branch after the fetch: nothing was joined, and the card is stale.
+  if (headChangedBeforeJoin(joined)) recordDestinationChanged(log, options.correlationId);
+  return joined;
+}
+
+/** A pull request checkout names its one refspec; every other sync follows the checkout's config. */
+function fetchPlan(
+  options: GitHubNativeFetchOptions,
+  read: GitProcessRunner,
+  args: readonly string[],
+  invocation: GitProcessOptions,
+): Promise<FetchRefspecs | undefined> {
+  return options.explicitRefspec === undefined
+    ? readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation)
+    : Promise.resolve(explicitFetchRefspecs(options.explicitRefspec));
 }
 
 /** Use the connector credential only in a fresh bare repository over the verified HTTPS URL. */
@@ -431,7 +555,7 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
   const importFetched = observedGitRunner(gitFileOnlySyncRunner, log, options.correlationId);
   return async (args, invocation) => {
     const started = performance.now();
-    const plan = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
+    const plan = await fetchPlan(options, read, args, invocation);
     if (plan === undefined) return stoppedFetch(options, "plan-unavailable");
     const fetchTimeout = timeRemaining(invocation.timeoutMs, started);
     if (fetchTimeout === 0) return stoppedFetch(options, "deadline");
@@ -449,12 +573,13 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
         privateRemote,
       );
       if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
-      const current = await readGitHubFetchRefspecs(read, options.remoteAlias, args, invocation);
+      const current = await fetchPlan(options, read, args, invocation);
       if (JSON.stringify(current) !== JSON.stringify(plan))
         return stoppedFetch(options, "plan-drift");
       if (!(await options.importIsCurrent())) return stoppedFetch(options, "authority-changed");
       return await importPrivately(
         options,
+        read,
         importFetched,
         { privateRemote, directory, plan, started },
         invocation,

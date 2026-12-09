@@ -56,22 +56,32 @@ adds or removes a REST route, or alters a write's shape, first stops that comman
 `--write` and update the pinned manifest digest as described above, then run `--write-ledger`.
 
 Routes a registered tool reads beyond its primary one (the head's check runs and combined commit
-status, the check-run annotations and the Actions job that `github.check-failures` reads) are listed
+status, the pull request's changed files, the check-run annotations and the Actions job that
+`github.check-failures` reads) are listed
 as secondary reads in
 `openapi-inventory.mjs` and graded `executable` with that tool's name; they are accounting input,
 not manifest request records. `checkFailures.test.ts` pins that list to the routes a full analysis
 reads.
 
+The ledger is also embedded in `packages/keiko-connectors/src/github-provider/accountingLedger.generated.ts`
+(written by `--write-ledger`, compared byte for byte by the check). `github_describe`, `github_read` and
+`github_write` use it to answer an operation they do not run with the closed refusal
+`operation-not-supported`, carrying the route, its grade and the ledger's reason, instead of
+`unknown-operation`. A failed job's log is executable: the failed-check analysis follows GitHub's one
+redirect to its log storage without the credential and keeps only the log's end (owner decision
+2026-12-08). A run's log archive is graded `not-planned` by the `workflow-log-archives` path rule: it
+is a ZIP of every job's logs, and Keiko does not unpack untrusted archives.
+
 <!-- accounting:begin -->
 
 | Deployment     | executable | deferred | unavailable | not-planned | total |
 | -------------- | ---------: | -------: | ----------: | ----------: | ----: |
-| api.github.com |         42 |      939 |         440 |         288 |  1709 |
-| ghec           |         42 |     1049 |         143 |         475 |  1709 |
-| ghes-3.20      |         42 |      600 |         647 |         420 |  1709 |
-| ghes-3.21      |         42 |      605 |         638 |         424 |  1709 |
-| ghes-3.22      |         42 |      605 |         634 |         428 |  1709 |
-| ghes-3.23      |         42 |      619 |         604 |         444 |  1709 |
+| api.github.com |         53 |      926 |         440 |         290 |  1709 |
+| ghec           |         53 |     1036 |         143 |         477 |  1709 |
+| ghes-3.20      |         53 |      587 |         647 |         422 |  1709 |
+| ghes-3.21      |         53 |      592 |         638 |         426 |  1709 |
+| ghes-3.22      |         53 |      592 |         634 |         430 |  1709 |
+| ghes-3.23      |         53 |      606 |         604 |         446 |  1709 |
 
 <!-- accounting:end -->
 
@@ -101,7 +111,10 @@ identity check returned (`node(id: $repository) { ... on Repository { databaseId
 and the projection refuses a page whose `databaseId` is not the approved repository ID. It passed
 GraphQL.js 16.12.0 validation against GitHub's published SDL for every supported deployment; the
 new document was re-validated against all six snapshots below on 2026-12-03 with empty error
-arrays and matching digests. The hermetic managed-provider test pins the
+arrays and matching digests. On 2026-12-08 each comment gained `author { login }`, so a thread
+resolution approval can name who opened the thread (#4659); the changed document was re-validated
+against the same six digest-verified snapshots with six empty error arrays, and a negative control
+(`author { loginX }`) was rejected by every snapshot. The hermetic managed-provider test pins the
 SHA-256 of that exact production document. GitHub publishes the SDL through its public schema
 documentation. [GitHub GraphQL public schema](https://docs.github.com/en/graphql/overview/public-schema)
 

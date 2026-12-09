@@ -87,6 +87,130 @@ describe("CodingWorkbenchNativeActionReview", () => {
     });
   });
 
+  // #4612: the Workbench card for a GitHub review read "Native action" while Chat asks "Publish
+  // this review?". A review, a reply and a thread resolution of the run's GitHub Pod are named as
+  // Chat names them, in both languages; any other action keeps its permission's title.
+  describe("a GitHub write of the run's Pod", () => {
+    const githubReview = {
+      repository: "fixture/project",
+      repositoryId: 7,
+      number: 33,
+      head: "a".repeat(40),
+      digest: "b".repeat(64),
+      event: "COMMENT",
+      body: "Synthetic review",
+      comments: [],
+    } as const;
+    const replyTo = { id: 9, author: "reviewer", path: "src/a.ts", line: 3, excerpt: "Why?" };
+    const permission = "keiko-github_github_submit_review";
+    const githubThread = { repository: "fixture/project", number: 33, threadId: "PRRT_fixture" };
+    const threadResources = ["github.resolve-thread", "fixture/project#33", "PRRT_fixture"];
+
+    it.each([
+      [
+        "a review",
+        { permission, resources: ["*"], githubReview },
+        "Publish this review?",
+        "Review veröffentlichen?",
+      ],
+      [
+        "a reply",
+        { permission, resources: ["*"], githubReview: { ...githubReview, replyTo } },
+        "Publish this reply?",
+        "Antwort veröffentlichen?",
+      ],
+      [
+        "a thread resolution",
+        { permission, resources: threadResources, githubThread },
+        "Resolve review thread",
+        "Review-Diskussion erledigen",
+      ],
+    ] as const)("names %s as Chat does", (_label, action, english, german) => {
+      expect(nativeActionTitle(action, en)).toBe(english);
+      expect(nativeActionTitle(action, de)).toBe(german);
+      expect(nativeActionTitle(action, en)).not.toBe(nativePermissionLabel(permission, en));
+    });
+
+    it("keeps the permission's title for a GitHub tool Keiko did not preview", () => {
+      expect(nativeActionTitle({ permission, resources: ["*"] }, en)).toBe("Native action");
+    });
+
+    it("shows the file, line and opening comment of a thread so it can be recognised", () => {
+      const { container } = render(
+        review({
+          permission,
+          resources: threadResources,
+          githubThread: {
+            ...githubThread,
+            path: "src/a.ts",
+            line: 12,
+            author: "fixture-reviewer",
+            excerpt: "Please rename this.",
+            excerptTruncated: true,
+          },
+        }),
+      );
+      const text = container.textContent;
+      expect(text).toContain("src/a.ts");
+      expect(text).toContain("12");
+      expect(text).toContain("Author");
+      expect(text).toContain("fixture-reviewer");
+      expect(text).toContain("Please rename this.");
+      expect(text).toContain("The comment is shortened here.");
+    });
+
+    it.each([
+      ["en", en, "Start of the first comment"],
+      ["de", de, "Anfang des ersten Kommentars"],
+    ] as const)(
+      "gives the focusable excerpt of a thread a role and a name (%s)",
+      async (_locale, t, name) => {
+        const { container } = render(
+          review(
+            {
+              permission,
+              resources: threadResources,
+              githubThread: { ...githubThread, excerpt: "Please rename this." },
+            },
+            t,
+          ),
+        );
+        const excerpt = screen.getByRole("region", { name });
+        expect(excerpt).toHaveTextContent("Please rename this.");
+        expect(excerpt).toHaveAttribute("tabindex", "0");
+        expect(await axe(container)).toHaveNoViolations();
+      },
+    );
+
+    // The thread card listed "github.resolve-thread", "fixture/project#33" and the raw permission:
+    // it now names the repository, the pull request and the thread as facts, in both languages.
+    it.each([
+      [en, ["Repository", "Pull request", "Review thread"], "Marks exactly this review thread"],
+      [
+        de,
+        ["Repository", "Pull Request", "Review-Diskussion"],
+        "Markiert genau diese Review-Diskussion",
+      ],
+    ] as const)("shows a thread resolution as named facts", async (t, labels, help) => {
+      const { container } = render(
+        review({ permission, resources: threadResources, githubThread }, t),
+      );
+      const facts = [...container.querySelectorAll("dl > div")].map((fact) => [
+        fact.querySelector("dt")?.textContent,
+        fact.querySelector("dd")?.textContent,
+      ]);
+      expect(facts).toEqual([
+        [labels[0], "fixture/project"],
+        [labels[1], "#33"],
+        [labels[2], "PRRT_fixture"],
+      ]);
+      expect(container.textContent).toContain(help);
+      expect(container.textContent).not.toContain("github.resolve-thread");
+      expect(container.textContent).not.toContain(permission);
+      expect(await axe(container)).toHaveNoViolations();
+    });
+  });
+
   // #3897 review: the command rendered collapsed into one line (no pre-wrap), and a long list of
   // resources pushed Approve off screen. Model-selected text keeps its line breaks and scrolls in
   // one bounded, keyboard-focusable block that reuses the commit-message block pattern.

@@ -145,10 +145,11 @@ export function containsAbsolutePath(value: string): boolean {
 
 /**
  * A local absolute path on either supported host: POSIX-rooted or a Windows drive path. UNC shares,
- * POSIX `//` roots and Windows device namespaces (`\\?\`, `\\.\`) remain refused.
+ * POSIX `//` roots and Windows device namespaces (`\\?\`, `\\.\`) remain refused, including
+ * any mix of two leading separators (`/\host\share`), which Windows normalizes to a share.
  */
 export function isLocalAbsolutePath(value: string): boolean {
-  return (value.startsWith("/") && !value.startsWith("//")) || /^[A-Za-z]:[\\/]/u.test(value);
+  return (value.startsWith("/") && !/^[\\/]{2}/u.test(value)) || /^[A-Za-z]:[\\/]/u.test(value);
 }
 
 export function containsPseudoRoleMarker(value: string): boolean {

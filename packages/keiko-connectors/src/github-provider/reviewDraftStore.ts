@@ -8,13 +8,35 @@ function extract(draft: ReturnType<ConnectorDraftStore["peek"]>): GitHubReviewDr
   return { ...review, id: draft.id };
 }
 
+/** A stored draft; `replacedDraftId` names the earlier open draft this one replaced, when any. */
+export type StagedGitHubReview = GitHubReviewDraft & { readonly replacedDraftId?: string };
+
+type Held = NonNullable<ReturnType<ConnectorDraftStore["peek"]>>;
+
+/** Open drafts of the same person for the same pull request: a new stage replaces them. */
+function supersededBy(
+  held: readonly Held[],
+  review: Omit<GitHubReviewDraft, "id">,
+  fingerprint: string,
+): readonly Held[] {
+  return held.filter((draft) => {
+    const earlier = draft.fingerprint === fingerprint ? extract(draft) : undefined;
+    return (
+      earlier?.repository.id === review.repository.id &&
+      earlier.number === review.number &&
+      earlier.accountId === review.accountId
+    );
+  });
+}
+
 export function createGitHubReviewDrafts(
   drafts: ConnectorDraftStore,
   owner: string,
   fingerprint: string,
 ): {
   readonly latest: () => GitHubReviewDraft | undefined;
-  readonly stage: (review: Omit<GitHubReviewDraft, "id">) => GitHubReviewDraft | undefined;
+  /** Stores the draft and explicitly replaces the person's earlier open draft of this pull request. */
+  readonly stage: (review: Omit<GitHubReviewDraft, "id">) => StagedGitHubReview | undefined;
   readonly read: (id: string, digest: string) => GitHubReviewDraft | undefined;
   readonly complete: (id: string) => void;
 } {
@@ -23,9 +45,20 @@ export function createGitHubReviewDrafts(
       const current = drafts.latest(owner);
       return current?.fingerprint === fingerprint ? extract(current) : undefined;
     },
-    stage: (review): GitHubReviewDraft | undefined => {
+    stage: (review): StagedGitHubReview | undefined => {
+      const earlier = supersededBy(drafts.open(owner), review, fingerprint);
+      // The replaced drafts go first: the store holds a bounded number per person and drops the
+      // oldest when a new one would exceed it, which must never be an unrelated draft.
+      let replaced: (typeof earlier)[number] | undefined;
+      for (const draft of earlier) if (drafts.discard(draft.id, owner)) replaced = draft;
       const staged = drafts.append(owner, undefined, fingerprint, [{ review, ref: "review" }]);
-      return staged.ok ? extract(staged.draft) : undefined;
+      const stored = staged.ok ? extract(staged.draft) : undefined;
+      if (stored === undefined) {
+        // Nothing replaced it: the person's earlier draft of this pull request stays theirs.
+        for (const draft of earlier) drafts.append(owner, undefined, fingerprint, draft.items);
+        return undefined;
+      }
+      return replaced === undefined ? stored : { ...stored, replacedDraftId: replaced.id };
     },
     read: (id, digest): GitHubReviewDraft | undefined => {
       const current = drafts.get(id, owner);

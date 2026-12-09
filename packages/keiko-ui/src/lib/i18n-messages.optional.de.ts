@@ -1017,6 +1017,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.write.git.branch-switch": "Branch wechseln",
   "chat.git.write.git.fetch": "Vom Remote abrufen",
   "chat.git.write.git.pull": "Vom Remote übernehmen",
+  "chat.git.write.git.pr-checkout": "Pull Request auschecken",
   "chat.git.write.git.push": "Zum Remote pushen",
   "chat.git.write.git.init": "Git-Repository anlegen",
   "chat.git.write.files": "Dateien ({count})",
@@ -1028,8 +1029,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.write.previewLimit": "Nur die ersten {shown} von {total} Dateien werden angezeigt.",
   "chat.git.write.branch": "Branch",
   "chat.git.write.remote": "Remote",
+  "chat.git.write.upstream": "Upstream-Branch",
   "chat.git.write.destination": "Ziel",
   "chat.git.write.revision": "Commit",
+  "chat.git.write.startPoint": "Beginnt bei",
+  "chat.git.write.strategy": "Zusammenführung",
+  "chat.git.write.strategy.rebase": "Rebase auf den Remote-Branch",
+  "chat.git.write.strategy.merge": "Remote-Branch mergen",
+  "chat.git.write.pullRequest": "Pull Request",
   "chat.git.write.message": "Commit-Nachricht",
   "chat.git.approval.expiredHint":
     "Die Freigabe ist abgelaufen, bevor jemand entschieden hat. Im Repository wurde nichts geändert. Erneut fragen und freigeben, solange die Karte offen ist.",
@@ -1078,6 +1085,26 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Branch hat sich geändert, während Keiko gearbeitet hat. Erneut fragen.",
   "chat.git.reason.gitRefused":
     "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
+  "chat.git.reason.mergeInProgress":
+    "Ein Merge wartet in diesem Repository auf seinen Abschluss. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet erst danach. Es wurde nichts geändert.",
+  "chat.git.reason.rebaseInProgress":
+    "Ein Rebase wartet in diesem Repository auf seinen Abschluss. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet erst danach. Es wurde nichts geändert.",
+  "chat.git.reason.cherryPickInProgress":
+    "Ein Cherry-Pick wartet in diesem Repository auf seinen Abschluss. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet erst danach. Es wurde nichts geändert.",
+  "chat.git.reason.revertInProgress":
+    "Ein Revert wartet in diesem Repository auf seinen Abschluss. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Keiko committet erst danach. Es wurde nichts geändert.",
+  "chat.git.reason.startPointNotFound":
+    "Der Startpunkt ist kein Branch und kein Commit dieses Repositorys. Es wurde nichts geändert.",
+  "chat.git.reason.pullConflicts":
+    "Das Übernehmen würde mit deinen lokalen Commits kollidieren, daher hat Keiko es rückgängig gemacht. Es wurde nichts geändert. Die Antwort nennt die Konfliktdateien.",
+  "chat.git.reason.pullAbortFailed":
+    "Das Übernehmen ist an einem Konflikt gestoppt, und Keiko konnte es nicht vollständig rückgängig machen. Den Git-Status prüfen, bevor es weitergeht.",
+  "chat.git.reason.ignoredFileOverwrite":
+    "Eine von Git ignorierte Datei, etwa eine lokale Einstellungsdatei, würde überschrieben. Verschiebe oder entferne sie zuerst. Es wurde nichts geändert.",
+  "chat.git.reason.upstreamBranchMissing":
+    "Das Remote hat den Branch nicht mehr, dem dieser folgt, oft weil er gemergt und gelöscht wurde. Wechsle zu einem anderen Branch oder setze einen neuen Upstream. Es wurde nichts geändert.",
+  "chat.git.reason.pullRequestNotFound":
+    "Auf dem Remote gibt es keinen Pull Request mit dieser Nummer. Es wurde nichts geändert.",
   "chat.git.reason.operationInProgress":
     "In diesem Repository läuft noch ein Merge, Cherry-Pick oder Revert.",
   "chat.git.reason.repositoryNotFound":
@@ -1086,8 +1113,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.githubConnection":
     "Dieses Remote braucht eine GitHub-Verbindung. GitHub in den Knowledge Pods verbinden.",
   "chat.git.reason.hostKey": "Keiko vertraut dem Host-Schlüssel dieses Remotes nicht.",
+  "chat.git.reason.certificate":
+    "Dieser Computer vertraut dem Zertifikat des Remote-Servers nicht. Prüft die Firma den Netzwerkverkehr, muss dieser Computer ihrem Zertifikat vertrauen (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git).",
   "chat.git.reason.remoteUnreachable": "Das Remote war nicht erreichbar.",
   "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
+  "chat.git.reason.checkoutTimedOut":
+    "Der Checkout hat zu lange gebraucht, deshalb hat Keiko ihn abgebrochen. Einige Dateien des Pull Requests können schon geschrieben sein. Prüfe den Git-Status, bevor du es erneut versuchst.",
   "chat.git.reason.changedSinceReview":
     "Das Repository hat sich geändert, nachdem die Karte angezeigt wurde. Erneut fragen, um den aktuellen Stand zu sehen.",
   "chat.git.reason.alreadyInitialized": "Dieser Ordner ist bereits ein Git-Repository.",
@@ -2721,7 +2752,31 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.namePlaceholder": "z. B. Team-Repositorys",
   "githubPods.baseUrlPlaceholder": "https://github.com",
   "githubPods.tokenHint":
-    "Erstelle ein persönliches Zugriffstoken in deinen GitHub-Einstellungen. Es wird nie wieder angezeigt.",
+    "Erstelle in deinen GitHub-Einstellungen ein feingranulares persönliches Zugriffstoken (fine-grained). Es wird nie wieder angezeigt.",
+  "githubPods.tokenGuide.summary": "Welches Token muss ich erstellen?",
+  "githubPods.tokenGuide.type":
+    "Empfohlen: ein feingranulares persönliches Zugriffstoken, das nur die Repositorys umfasst, die dieser Pod braucht. Ein klassisches Token mit dem Scope repo funktioniert auch, erreicht aber jedes Repository, das du sehen kannst.",
+  "githubPods.tokenGuide.readHeading": "Zum Lesen (erforderlich):",
+  "githubPods.tokenGuide.read.pullRequests": "Pull requests: Read-only",
+  "githubPods.tokenGuide.read.contents":
+    "Contents: Read-only (Dateien, Commits, Branches, Releases)",
+  "githubPods.tokenGuide.read.issues": "Issues: Read-only",
+  "githubPods.tokenGuide.read.checks":
+    "Commit statuses und Actions: Read-only (Commit-Status, Workflow-Läufe und Gründe für fehlgeschlagene Prüfungen). Metadata: Read-only ergänzt GitHub selbst.",
+  "githubPods.tokenGuide.checksNote":
+    "Prüfergebnisse (Checks): GitHub verweigert sie einem feingranularen Token unter Umständen. Dann nimm ein klassisches Token mit dem Scope repo.",
+  "githubPods.tokenGuide.writeHeading": "Nur wenn Keiko auf GitHub etwas ändern soll:",
+  "githubPods.tokenGuide.write.pullRequests":
+    "Pull requests: Read and write (Reviews und Kommentare veröffentlichen, Pull Requests anlegen und ändern, Reviewer anfragen, Threads auflösen)",
+  "githubPods.tokenGuide.write.issues":
+    "Issues: Read and write (Issues anlegen, ändern und Issues und Pull Requests kommentieren)",
+  "githubPods.tokenGuide.write.contents":
+    "Contents: Read and write (Branches anlegen und löschen, Pull Requests mergen, Releases anlegen und veröffentlichen, Release Notes erzeugen)",
+  "githubPods.tokenGuide.write.actions":
+    "Actions: Read and write (fehlgeschlagene Jobs erneut ausführen)",
+  "githubPods.tokenGuide.access":
+    "Wähle als Resource owner das Konto oder die Organisation, der die Repositorys gehören. Muss die Organisation Tokens freigeben, liest das Token bis zur Freigabe durch einen Administrator nur öffentliche Daten. Ein klassisches Token für eine Organisation mit Single Sign-on braucht nach dem Erstellen Configure SSO.",
+  "githubPods.tokenGuide.create": "Token auf GitHub erstellen",
   "githubPods.newConnection": "Neue Verbindung hinzufügen",
   "githubPods.verifyConnection": "Verbindung prüfen",
   "githubPods.verifying": "Wird geprüft…",
@@ -2785,6 +2840,19 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Ein Inline-Kommentar liegt außerhalb des aktuellen Diffs. Passe Datei oder Zeile an und bereite das Review erneut vor.",
   "githubReview.movedHead":
     "Der Pull Request hat sich geändert. Du kannst ihn so lassen oder die neue Revision lesen und einen neuen Entwurf vorbereiten.",
+  "githubReview.movedHeadSince": "Seit der vorbereiteten Revision geändert: {commits} und {files}.",
+  "githubReview.movedHeadCommits": "{count} Commits",
+  "githubReview.movedHeadCommitOne": "1 Commit",
+  "githubReview.movedHeadFiles": "{count} Dateien",
+  "githubReview.movedHeadFileOne": "1 Datei",
+  "githubReview.movedHeadFilesAtLeast": "mindestens {count} Dateien",
+  "githubReview.movedHeadFilesAtLeastOne": "mindestens 1 Datei",
+  "githubReview.movedHeadRewritten":
+    "Der Verlauf des Branches wurde umgeschrieben: {count} Commits der geprüften Linie sind nicht mehr im Branch, deshalb gibt es keine Zählung der Änderungen.",
+  "githubReview.movedHeadRewrittenOne":
+    "Der Verlauf des Branches wurde umgeschrieben: 1 Commit der geprüften Linie ist nicht mehr im Branch, deshalb gibt es keine Zählung der Änderungen.",
+  "githubReview.movedHeadTooLarge":
+    "Die Änderung seit der vorbereiteten Revision ist zu groß, um sie zu zählen.",
   "githubReview.alreadyPublished":
     "Dieser Text steht bereits im Pull Request. Öffne GitHub, um ihn zu prüfen.",
   "githubReview.turnBlocked":
@@ -2878,8 +2946,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubReview.replyExcerptShortened": "Der ursprüngliche Kommentar wird hier gekürzt angezeigt.",
   "githubReview.hiddenCharacters":
     "Der Text enthält {count} unsichtbare Zeichen. Sie sind unten als ‹U+…› markiert.",
+  "githubReview.hiddenCharactersOne":
+    "Der Text enthält 1 unsichtbares Zeichen. Es ist unten als ‹U+…› markiert.",
   "githubReview.digest": "Prüfsumme des Inhalts",
   "githubReview.inline": "Kommentar zu Zeile {line} in {path} ({side})",
+  "githubReview.inlineRange": "Kommentar zu den Zeilen {start} bis {line} in {path} ({side})",
+  "githubReview.inlineRangeSides":
+    "Kommentar zu den Zeilen {start} ({startSide}) bis {line} ({side}) in {path}",
+  "githubReview.replacesEarlierDraft":
+    "Dieser Entwurf ersetzt deinen früheren Entwurf für diesen Pull Request. Der frühere kann nicht mehr veröffentlicht werden.",
+  "githubReview.inlineFileWithoutDiff":
+    "GitHub zeigt für eine der kommentierten Dateien keine Änderungen an (sie ist binär oder zu groß, nur umbenannt oder im Modus geändert, oder leer), deshalb lässt sich kein Kommentar an eine Zeile setzen. Schreibe die Anmerkung stattdessen in den Review-Text und bereite das Review erneut vor.",
   "githubReview.left": "alte Fassung",
   "githubReview.right": "neue Fassung",
   "githubReview.findings": "Checkliste der Vorlage",
@@ -3016,14 +3093,46 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubChange.value.yes": "Ja",
   "githubChange.value.no": "Nein",
   "githubChange.field.assets": "Angehängte Dateien",
+  "githubChange.field.pullTemplate": "Pull-Request-Vorlage",
+  "githubChange.field.runId": "Workflow-Lauf-ID",
+  "githubChange.field.workflow": "Workflow",
+  "githubChange.field.event": "Gestartet durch Ereignis",
+  "githubChange.field.attempt": "Aktueller Versuch",
+  "githubChange.value.pullTemplate.kept":
+    "Die Beschreibung enthält jede Abschnittsüberschrift der Vorlage des Repositorys.",
+  "githubChange.value.pullTemplate.missing":
+    "Der Beschreibung fehlen Abschnittsüberschriften der Vorlage des Repositorys (fehlend: {count}). Du kannst den Pull Request trotzdem erstellen.",
+  "githubChange.value.pullTemplate.none": "Das Repository hat keine Pull-Request-Vorlage.",
+  "githubChange.value.pullTemplate.no-sections":
+    "Die Pull-Request-Vorlage des Repositorys hat keine Abschnittsüberschriften zum Vergleichen, deshalb kann Keiko die Beschreibung nicht damit abgleichen.",
+  "githubChange.value.pullTemplate.unavailable":
+    "Keiko konnte die Pull-Request-Vorlage des Repositorys nicht lesen.",
   "githubChange.field.becomesLatest": "Wird das neueste Release",
+  "githubChange.field.notesGenerated": "Von GitHub erzeugte Notizen, unverändert",
   "githubChange.value.noAssets": "Keine",
   "githubChange.value.assetsMore": "{names} und {count} weitere",
   "githubChange.field.releaseId": "Release-ID",
   "githubChange.create-release": "Release-Entwurf erstellen",
   "githubChange.publish-release": "Release veröffentlichen (öffentlich)",
+  "githubChange.rerun-failed-jobs": "Fehlgeschlagene Jobs erneut ausführen",
+  "githubChange.rerunPermission":
+    "GitHub hat das erneute Ausführen abgelehnt. Das Token der Verbindung braucht die Berechtigung „Actions“ mit Lesen und Schreiben.",
+  "githubChange.rerunChanged":
+    "Keiko hat keine Jobs erneut ausgeführt, weil sich der Pull Request oder der Lauf nach der Vorschau geändert hat. Frage noch einmal, um den aktuellen Stand zu sehen.",
+  "githubChange.rerunNotCurrent":
+    "Keiko hat keine Jobs erneut ausgeführt. Dieser Lauf gehört zu einem älteren Commit des Pull Requests, und Keiko führt nur Läufe des aktuellen Commits des Pull Requests erneut aus. Frage stattdessen nach dem aktuellen Lauf.",
+  "githubChange.rerunNotFailed":
+    "Keiko hat keine Jobs erneut ausgeführt. Der Lauf muss mit Fehler, Zeitüberschreitung oder Abbruch beendet sein und zu diesem Pull Request gehören.",
+  "githubChange.rerunUnknown":
+    "GitHub hat das erneute Ausführen nicht bestätigt. Öffne den Lauf auf GitHub: Zeigt er einen neuen Versuch, wurde es gestartet. Falls nicht, starte es dort mit „Re-run failed jobs“, denn Keiko wiederholt diesen Versuch nicht von selbst.",
   "githubResults.releases": "GitHub-Releases",
   "githubResults.release": "GitHub-Release",
+  "githubResults.releaseByTag": "GitHub-Release zum Tag",
+  "githubResults.releaseAssets": "Dateien eines GitHub-Releases",
+  "githubResults.releaseNotes": "Erzeugte Release-Notizen",
+  "githubResults.releaseNotesPreview":
+    "Das ist eine Vorschau. Auf GitHub wurde nichts angelegt. Übernimm den Text in einen Release-Entwurf, wenn du ihn möchtest.",
+  "githubResults.digest": "Prüfsumme {value}",
   "githubResults.checkFailures": "Fehlgeschlagene Checks",
   "githubReview.audit": "Review-Auswertung",
   "githubChange.issue": "GitHub-Issue",
@@ -3067,6 +3176,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Pull Request hat sich nach der Vorschau geändert. Keiko hat den Merge nicht gesendet. Prüfe die aktuellen Revisionen und fordere ihn erneut an.",
   "githubChange.unknown":
     "Das Ergebnis ist ungewiss. Prüfe das Ziel auf GitHub vor einem erneuten Versuch.",
+  "githubChange.runInProgress":
+    "Dieser Workflow-Lauf ist noch nicht beendet und hat deshalb keine fehlgeschlagenen Jobs zum Wiederholen. Warte, bis er endet, und frage erneut.",
   "githubChange.mergeBlocked": "Die aktuellen Prüfungen oder Branch-Regeln verhindern den Merge.",
   "githubChange.declined": "Die Änderung wurde abgelehnt.",
   "githubChange.requireConfirmation":
@@ -3097,6 +3208,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.additions": "Hinzugefügt: {count}",
   "githubResults.deletions": "Entfernt: {count}",
   "githubResults.byteCount": "{count} Byte",
+  "githubResults.byteCountOne": "1 Byte",
   "githubResults.line": "Zeile {count}",
   "githubResults.open": "Offen",
   "githubResults.closed": "Geschlossen",
@@ -3110,6 +3222,26 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.noFailedChecks": "Keine fehlgeschlagenen Checks",
   "githubResults.checksIncomplete": "Unvollständig: Weitere Checks könnten fehlgeschlagen sein",
   "githubResults.checkDetailsIncomplete": "Details sind unvollständig",
+  "githubResults.checkGapLeftOut":
+    "Einige Fehlerzeilen oder Texte wurden wegen der Größenbegrenzung weggelassen, daher können weitere Prüfungen fehlgeschlagen sein.",
+  "githubResults.checkGapStatus":
+    "Commit-Status konnten nicht vollständig gelesen werden, daher können weitere Prüfungen fehlgeschlagen sein.",
+  "githubResults.checkGapJobDetail":
+    "Die Schritte des Workflow-Jobs konnten mit den Berechtigungen dieser Verbindung nicht gelesen werden.",
+  "githubResults.checkGapLog":
+    "Nicht von jedem fehlgeschlagenen Job konnte das Log ausgezogen werden, daher fehlen einige letzte Logzeilen.",
+  "githubResults.notSupported": "Nicht unterstützt",
+  "githubResults.notSupportedDeferred":
+    "Keiko unterstützt diese GitHub-Funktion noch nicht. Sie ist für eine spätere Version vorgesehen.",
+  "githubResults.notSupportedNotPlanned":
+    "Keiko plant keine Unterstützung für diese GitHub-Funktion.",
+  "githubResults.notSupportedUnavailable":
+    "Diese GitHub-Funktion ist in dieser GitHub-Umgebung nicht verfügbar.",
+  "githubResults.changeInside": "In den Änderungen dieses Pull Requests",
+  "githubResults.changeOutside": "Nicht in den Änderungen dieses Pull Requests",
+  "githubResults.changeUnknown":
+    "Unbekannt, ob diese Datei zu den Änderungen des Pull Requests gehört",
+  "githubResults.statusDetails": "Details unter {value}",
   "githubResults.commitShort": "Commit {value}",
   "githubResults.releaseId": "Release-ID {value}",
   "githubResults.auditFollows": "Folgt {template}",
@@ -3122,6 +3254,59 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.auditNoReviews": "Keine Reviews",
   "githubResults.auditIncomplete": "Nicht jedes Review konnte beurteilt werden",
   "githubResults.auditReviews": "Ausgewertete Reviews: {count}",
+  "githubResults.auditSummaryPulls":
+    "{pulls} Pull Requests im Zeitraum: {merged} zusammengeführt, {notMerged} nicht zusammengeführt",
+  "githubResults.auditSummaryPullsOne":
+    "1 Pull Request im Zeitraum: {merged} zusammengeführt, {notMerged} nicht zusammengeführt",
+  "githubResults.auditSummaryFilters": "Zeitraum: {filters}",
+  "githubResults.auditFilterSince": "ab {value}",
+  "githubResults.auditFilterUntil": "bis {value}",
+  "githubResults.auditFilterMergedOnly": "nur zusammengeführte",
+  "githubResults.auditFilterAuthor": "Autor {value}",
+  "githubResults.auditFilterReviewer": "geprüft von {value}",
+  "githubResults.auditDecisionApproved": "Mit Freigabe auf dem zusammengeführten Stand: {count}",
+  "githubResults.auditDecisionChanges": "Mit Änderungsanforderung zusammengeführt: {count}",
+  "githubResults.auditDecisionNone": "Keine Freigabe auf dem zusammengeführten Commit: {count}",
+  "githubResults.auditDecisionUnverified":
+    "Nicht prüfbar (Reviews nicht vollständig gelesen oder unklare Entscheidung): {count}",
+  "githubResults.auditTemplates": "Review-Vorlage: {parts}",
+  "githubResults.auditTemplatesFollows": "{count} halten sie ein",
+  "githubResults.auditTemplatesFollowsOne": "1 hält sie ein",
+  "githubResults.auditTemplatesLacks": "{count} lassen Abschnitte aus",
+  "githubResults.auditTemplatesLacksOne": "1 lässt Abschnitte aus",
+  "githubResults.auditTemplatesNone": "{count} folgen keiner",
+  "githubResults.auditTemplatesNoneOne": "1 folgt keiner",
+  "githubResults.auditReviewer":
+    "{login}: {pulls} Pull Requests (freigegeben {approved}, Änderungen gefordert {changes}, verworfen {dismissed}, nur kommentiert {comments})",
+  "githubResults.auditReviewerOne":
+    "{login}: 1 Pull Request (freigegeben {approved}, Änderungen gefordert {changes}, verworfen {dismissed}, nur kommentiert {comments})",
+  "githubResults.auditReviewersMore": "{count} weitere Reviewer werden nicht aufgelistet",
+  "githubResults.auditReviewersMoreOne": "1 weiterer Reviewer wird nicht aufgelistet",
+  "githubResults.auditPartial":
+    "Noch nicht vollständig: bisher {scanned} Pull Requests gelesen. Diese Zahlen betreffen nur sie.",
+  "githubResults.auditPlacedByMerged":
+    "Ein Pull Request liegt im Zeitraum, wenn sein Merge-Datum darin liegt. Ein Datum ohne Uhrzeit gilt als UTC-Tag. Reviews jedes Datums sind eingerechnet.",
+  "githubResults.auditPlacedByUpdated":
+    "Ein Pull Request liegt im Zeitraum, wenn seine letzte Änderung darin liegt. Ein Datum ohne Uhrzeit gilt als UTC-Tag. Reviews jedes Datums sind eingerechnet.",
+  "githubResults.auditReviewsIncomplete":
+    "Pull Requests, deren Reviews nur teilweise gelesen wurden: {count}. Die Zahlen dazu können zu niedrig sein.",
+  "githubResults.auditReviewsIncompleteOne":
+    "Bei 1 Pull Request wurden die Reviews nur teilweise gelesen. Seine Zahlen können zu niedrig sein.",
+  "githubResults.auditReviewerUnknown":
+    "{count} Pull Requests konnten für diesen Reviewer nicht geprüft werden und sind nicht mitgezählt.",
+  "githubResults.auditReviewerUnknownOne":
+    "1 Pull Request konnte für diesen Reviewer nicht geprüft werden und ist nicht mitgezählt.",
+  "githubResults.auditOutsideDecisions":
+    "Zusammengeführte Pull Requests mit einer Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt: {count}. Diese Entscheidungen wurden bei den Merge-Entscheidungen nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
+  "githubResults.auditOutsideDecisionsOne":
+    "1 zusammengeführter Pull Request hat eine Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt. Diese Entscheidung wurde bei den Merge-Entscheidungen nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
+  "githubResults.auditPartialOne":
+    "Noch nicht vollständig: bisher 1 Pull Request gelesen. Diese Zahlen betreffen nur ihn.",
+  "githubResults.auditRowApproved": "Mit Freigabe zusammengeführt",
+  "githubResults.auditRowChanges": "Mit Änderungsanforderung zusammengeführt",
+  "githubResults.auditRowNone": "Keine Freigabe auf dem zusammengeführten Commit",
+  "githubResults.auditRowUnverified": "Zusammengeführt, Freigabe nicht prüfbar",
+  "githubResults.auditRowNotMerged": "Nicht zusammengeführt",
   "githubResults.passed": "Bestanden",
   "githubResults.failed": "Fehlgeschlagen",
   "githubResults.cancelled": "Abgebrochen",
@@ -3140,8 +3325,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.newTab": "(öffnet in einem neuen Tab)",
   "githubResults.showDiff": "Diff anzeigen",
   "githubResults.showFullText": "Vollständigen Text anzeigen",
+  "githubResults.logExcerpt": "Log-Auszug",
+  "githubResults.showWholeLogExcerpt": "Ganzen Auszug anzeigen",
   "githubResults.patchOmitted": "GitHub hat für diese Datei keinen Patch geliefert.",
   "githubResults.fileOmitted": "GitHub hat für diese Datei keinen lesbaren Text geliefert.",
+  "githubResults.otherGitHub":
+    "Dieser Pull-Request-Link gehört zu einem anderen GitHub als dem, an das dieser Pod gebunden ist ({host}). Keiko hat ihn nicht gelesen. Öffne ihn in einem Pod, der an dieses GitHub gebunden ist.",
+  "githubResults.otherGitHubNamed":
+    "Dieser Pull-Request-Link liegt auf {linkHost}, einem anderen GitHub als dem, an das dieser Pod gebunden ist ({host}). Keiko hat nichts gelesen oder geändert. Öffne ihn in einem Pod, der an {linkHost} gebunden ist.",
   "githubResults.outsideScope": "Dieses Repository liegt außerhalb des Bereichs des GitHub-Pods.",
   "githubResults.scopeMissing": "Verbinde einen aktiven GitHub-Pod und versuche es erneut.",
   "githubResults.patchTrimmed":
@@ -3180,9 +3371,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.repositoryUnavailable":
     "Der GitHub-Token hat keinen Zugriff auf dieses Repository.",
   "githubResults.ssoRequired":
-    "Autorisiere den GitHub-Token für die einmalige Anmeldung dieser Organisation.",
+    "Die Organisation verlangt Single Sign-on. Ein klassisches Token autorisierst du dafür so: Öffne in GitHub Settings, Developer settings, Personal access tokens, wähle dieses Token, wähle Configure SSO und autorisiere die Organisation. Ein feingranulares Token wird beim Erstellen autorisiert: Erstelle ein neues mit der Organisation als Resource owner.",
+  "githubResults.githubUnavailable":
+    "GitHub meldet ein Problem auf der eigenen Seite. An deinem Token liegt es nicht. Versuche es in einigen Minuten erneut.",
+  "githubResults.ipAllowList":
+    "Die Organisation erlaubt nur freigegebene IP-Adressen, und die Adresse dieses Rechners steht nicht auf der Liste. Bitte den GitHub-Administrator der Organisation, sie freizugeben.",
+  "githubResults.rateLimitReset": "Das Limit wird am {time} zurückgesetzt.",
+  "githubResults.rateLimitRetry": "Versuche es in {seconds} Sekunden erneut.",
+  "githubResults.rateLimitRetryOne": "Versuche es in 1 Sekunde erneut.",
   "githubResults.refused": "Dieser GitHub-Lesezugriff konnte nicht abgeschlossen werden.",
   "githubResults.morePages": "Nur diese Seite wird angezeigt. Weitere Ergebnisse sind verfügbar.",
+  "githubResults.morePagesAsk":
+    "Nur diese Seite wird angezeigt. Weitere Ergebnisse sind verfügbar; sag Keiko, dass es fortfahren soll.",
   "githubResults.showMore": "Weitere GitHub-Ergebnisse anzeigen",
   "githubResults.followUpPrompt":
     "Lies die nächsten GitHub-Ergebnisse mit {operation} und diesen Argumenten: {parameters}.",
@@ -3194,7 +3394,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.hidden": "Verborgene Inhalte entfernt: {count}",
   "githubResults.empty": "Keine Ergebnisse.",
   "githubResults.searchCoverage": "{searched} von {total} Repositorys durchsucht.",
+  "githubResults.searchCoverageOne": "{searched} von 1 Repository durchsucht.",
   "githubResults.searchWait": "Warte {seconds} Sekunden, bevor du diese Suche fortsetzt.",
+  "githubResults.searchWaitOne": "Warte 1 Sekunde, bevor du diese Suche fortsetzt.",
   "githubResults.searchWindow":
     "Das lokale Suchfenster ist ausgeschöpft. Warte, bevor du die Suche fortsetzt.",
   "githubResults.searchIncomplete":
@@ -3905,7 +4107,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.confirm.pull.action": "Änderungen übernehmen",
   "gitClientWindow.confirm.cancel": "Abbrechen",
   "gitClientWindow.branch.createdPendingSwitch":
-    "Der Branch {branch} wurde erstellt, aber der Wechsel dorthin ist fehlgeschlagen. Beheben Sie das Problem und wechseln Sie anschließend über die Branch-Liste dorthin.",
+    "Der Branch {branch} wurde erstellt, aber der Wechsel dorthin ist fehlgeschlagen. Behebe das Problem und wechsle anschließend über die Branch-Liste dorthin.",
   "gitClientWindow.addRepository.title": "Repository hinzufügen",
   "gitClientWindow.addRepository.close": "Schließen",
   "gitClientWindow.addRepository.mode": "Hinzufügemodus",
@@ -3937,6 +4139,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Server des Repositorys war nicht erreichbar. Später noch einmal versuchen.",
   "gitClientWindow.addRepository.refusal.destination-exists":
     "Dort gibt es schon einen Ordner mit diesem Namen. Ein anderes Ziel wählen.",
+  "gitClientWindow.addRepository.refusal.destination-holds-clone":
+    "Dieser Ordner enthält dieses Repository bereits. Füge ihn über „Lokales Repository öffnen“ hinzu, statt es erneut zu klonen.",
   "gitClientWindow.addRepository.refusal.destination-invalid":
     "Einen vollständigen Pfad in einem vorhandenen Ordner angeben.",
   "gitClientWindow.addRepository.refusal.destination-denied":
@@ -3951,7 +4155,38 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.code.authFailed":
     "Der Server hat die Anmeldung für dieses Repository nicht angenommen. Die GitHub-Verbindung in den Knowledge Pods oder die Anmeldung bei diesem Server prüfen.",
   "gitClientWindow.addRepository.code.timeout":
-    "Das Klonen hat zu lange gedauert, deshalb hat Keiko es abgebrochen. Noch einmal versuchen.",
+    "Git hat 10 Minuten lang keinen Fortschritt gemeldet, deshalb hat Keiko das Klonen beendet. Die Netzwerkverbindung prüfen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.code.needsPod":
+    "Keiko konnte dieses Repository nicht öffnen. Ist es privat, bitte GitHub verbinden und das Repository zu einem GitHub-Pod in den Knowledge Pods hinzufügen: Keiko nutzt die Git-Anmeldung dieses Computers nicht für GitHub.",
+  "gitClientWindow.addRepository.code.connectionUnavailable":
+    "Keiko konnte die GitHub-Verbindung für dieses Repository nicht nutzen. Die Verbindung in den Knowledge Pods prüfen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.code.registrationFailed":
+    "Das Repository wurde geklont und bleibt in seinem Ordner, aber Keiko konnte es nicht hinzufügen. Füge den Ordner über „Lokales Repository öffnen“ hinzu.",
+  "gitClientWindow.addRepository.code.publishFailed":
+    "Das Repository wurde geklont, aber Keiko konnte es nicht in den gewählten Ordner verschieben, weil der Ordner in Benutzung ist. Der fertige Klon wurde hier behalten: {location}. Beende, was ihn benutzt, oder verschiebe den Ordner selbst und füge ihn dann über „Lokales Repository öffnen“ hinzu.",
+  "gitClientWindow.addRepository.code.publishFailedOther":
+    "Das Repository wurde geklont, aber Keiko konnte es nicht in den gewählten Ordner verschieben. Der fertige Klon wurde hier behalten: {location}. Verschiebe den Ordner selbst und füge ihn dann über „Lokales Repository öffnen“ hinzu.",
+  "gitClientWindow.addRepository.code.publishFailedElsewhere":
+    "Das Repository wurde geklont, aber Keiko konnte es nicht in den gewählten Ordner verschieben. Der fertige Klon wurde neben dem gewählten Ordner behalten, in einem Ordner, dessen Name mit .keiko-clone- beginnt. Verschiebe ihn selbst und füge ihn dann über „Lokales Repository öffnen“ hinzu.",
+  "gitClientWindow.addRepository.code.certificateNotTrusted":
+    "Dieser Computer vertraut dem Sicherheitszertifikat des Servers nicht. Prüft die Firma den Netzwerkverkehr, muss ihrem Zertifikat vertraut werden: bei einem Repository über einen GitHub-Pod in den vertrauten Zertifikaten von Keiko (CA-Bundle), bei jedem anderen auf diesem Computer (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git). Bei der Administration nachfragen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.code.podAmbiguous":
+    "Zwei GitHub-Pods enthalten dieses Repository, deshalb kann Keiko nicht wählen, welche Verbindung gilt. Das Repository in den Knowledge Pods nur einem Pod zuordnen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.notice.filtersSkipped":
+    "Das Repository wurde geklont. Deine Git-Filter (zum Beispiel Git LFS) wurden bei diesem Klonen nicht ausgeführt, große Dateien können daher noch Platzhalterdateien sein. Hole sie im Ordner mit git lfs pull.",
+  "gitClientWindow.addRepository.done": "Fertig",
+  "gitClientWindow.addRepository.progress.starting": "Verbindung zum Repository wird aufgebaut…",
+  "gitClientWindow.addRepository.progress.preparing":
+    "Der Server bereitet die Dateien vor… {percent} %",
+  "gitClientWindow.addRepository.progress.receiving": "Die Dateien werden geladen… {percent} %",
+  "gitClientWindow.addRepository.progress.resolving":
+    "Der Verlauf wird zusammengesetzt… {percent} %",
+  "gitClientWindow.addRepository.progress.checkout":
+    "Die Dateien werden im Ordner angelegt… {percent} %",
+  "gitClientWindow.addRepository.progress.phase.preparing": "Der Server bereitet die Dateien vor…",
+  "gitClientWindow.addRepository.progress.phase.receiving": "Die Dateien werden geladen…",
+  "gitClientWindow.addRepository.progress.phase.resolving": "Der Verlauf wird zusammengesetzt…",
+  "gitClientWindow.addRepository.progress.phase.checkout": "Die Dateien werden im Ordner angelegt…",
   "gitClientWindow.addRepository.code.unsafeRepository":
     "Git hat sich geweigert, im Zielordner zu arbeiten, weil er einem anderen Benutzer gehört. Ein anderes Ziel wählen.",
   "gitClientWindow.addRepository.code.cancelled":
@@ -3970,9 +4205,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.repository.reconnectFailed":
     "Die Repository-Verbindung ist fehlgeschlagen: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
-    "Dieses Repository ist derzeit mit keinem Workspace verbunden. Verbinden Sie es erneut, um fortzufahren.",
+    "Dieses Repository ist derzeit mit keinem Workspace verbunden. Verbinde es erneut, um fortzufahren.",
   "gitClientWindow.repository.unavailable":
-    "Dieses lokale Repository ist nicht verfügbar. Wählen Sie ein anderes Repository aus.",
+    "Dieses lokale Repository ist nicht verfügbar. Wähle ein anderes Repository aus.",
   "gitClientWindow.history.commitUnavailable":
     "Der angeforderte Commit ist im begrenzten Verlauf nicht verfügbar.",
   "gitClientWindow.history.loadFailed": "Der Commit-Verlauf konnte nicht geladen werden.",
@@ -3994,7 +4229,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.panel.mergeOpened": "Merge-Panel geöffnet.",
   "gitClientWindow.panel.diffOpened": "Änderungsansicht geöffnet.",
   "gitClientWindow.sync.editorReconciliationFailed":
-    "Der Pull wurde abgeschlossen, aber Editor-Puffer müssen wiederhergestellt werden. Prüfen Sie offene Dateien, bevor Sie fortfahren.",
+    "Der Pull wurde abgeschlossen, aber Editor-Puffer müssen wiederhergestellt werden. Prüfe offene Dateien, bevor du fortfährst.",
   "chat.turn.failed": "Beitrag fehlgeschlagen",
   "chat.turn.cancelled": "Beitrag abgebrochen",
   "chat.claimNotice.label": "Hinweis von Keiko",
@@ -4203,21 +4438,22 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "terminalWidget.action.cancel": "Abbrechen",
   "terminalWidget.limits": "Grenzen: {output} Ausgabe · {timeout} Zeitlimit",
   "terminalWidget.log.ariaLabel": "Letzte Terminalereignisse",
-  "commitComposer.hint.selectRepository": "Wählen Sie ein Repository zum Committen.",
+  "commitComposer.hint.selectRepository": "Wähle ein Repository zum Committen.",
   "commitComposer.hint.stageChanges":
     "Änderungen bereitstellen, um einen Commit-Entwurf vorzubereiten.",
-  "commitComposer.hint.enterSummary": "Geben Sie eine Commit-Zusammenfassung ein.",
-  "commitComposer.hint.waitPreview": "Warten Sie auf die Commit-Richtlinienvorschau.",
-  "commitComposer.hint.waitStaging": "Warten Sie, bis das Staging abgeschlossen ist.",
+  "commitComposer.hint.enterSummary": "Gib eine Commit-Zusammenfassung ein.",
+  "commitComposer.hint.waitPreview": "Warte auf die Commit-Richtlinienvorschau.",
+  "commitComposer.hint.waitStaging": "Warte, bis das Staging abgeschlossen ist.",
   "commitComposer.hint.createBranchForProtected":
-    "Erstellen Sie vor dem Committen einen Arbeitsbranch für diesen geschützten Branch.",
+    "Erstelle vor dem Committen einen Arbeitsbranch für diesen geschützten Branch.",
   "commitComposer.hint.resolvePolicy":
-    "Beheben Sie die nachfolgenden Commit-Richtlinienprobleme, um zu committen.",
+    "Behebe die nachfolgenden Commit-Richtlinienprobleme, um zu committen.",
   "commitComposer.hint.commitsStaged":
     "Committet die bereitgestellten Änderungen in den aktuellen Branch.",
   "commitComposer.action.createPullRequest": "Pull Request erstellen",
   "commitComposer.action.merge": "Mergen…",
   "commitComposer.action.commit": "Commit",
+  "commitComposer.preview.operationTitle": "Unfertige Git-Operation",
   "commitComposer.action.commitTo": "In {branch} committen",
   "commitComposer.action.createBranchFirst": "Zuerst Branch erstellen",
   "commitComposer.action.useDraft": "Commit-Entwurf übernehmen",
@@ -4234,8 +4470,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.preview.meetsPolicy": "Erfüllt die Commit-Richtlinie",
   "commitComposer.preview.protectedBranchTitle": "Aktueller Branch ist geschützt",
   "commitComposer.preview.protectedBranchDetail":
-    "Erstellen Sie einen Branch von {branch}, committen Sie dort und öffnen Sie danach einen Pull Request.",
-  "commitComposer.preview.currentBranch": "dem aktuellen Branch",
+    "Erstelle einen Branch von {branch}, committe dort und öffne danach einen Pull Request.",
+  "commitComposer.preview.noBranchTitle": "Kein Branch ausgecheckt",
+  "commitComposer.preview.noBranchDetail":
+    "Erstelle hier einen Branch, committe dort und öffne danach einen Pull Request.",
   "commitComposer.preview.policyBlocked":
     "Dieser Commit wird durch die Repository-Richtlinie blockiert.",
   "commitComposer.preview.summary":
@@ -4247,40 +4485,40 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.preview.touchesTestsSuffix": " · betrifft Tests",
   "commitComposer.preview.suggestedPrefix": "Empfohlenes Präfix:",
   "commitComposer.draft.title": "Commit-Entwurf",
-  "commitComposer.draft.detail": "Prüfen oder bearbeiten Sie diese Nachricht vor dem Commit.",
+  "commitComposer.draft.detail": "Prüfe oder bearbeite diese Nachricht vor dem Commit.",
   "commitComposer.draft.subject": "Betreff",
   "commitComposer.draft.body": "Textkörper",
   "commitComposer.draft.stagedChanged":
-    "Die vorgemerkten Änderungen haben sich geändert. Erzeugen Sie einen Entwurf für die aktuelle Auswahl.",
+    "Die vorgemerkten Änderungen haben sich geändert. Erzeuge einen Entwurf für die aktuelle Auswahl.",
   "commitComposer.draft.editsKept":
-    "Ihre Eingaben wurden beibehalten. Der erzeugte Entwurf wurde verworfen.",
+    "Deine Eingaben wurden beibehalten. Der erzeugte Entwurf wurde verworfen.",
   "commitComposer.draft.applied":
     "Der Commit-Entwurf wurde in Zusammenfassung und Beschreibung eingefügt.",
   "commitComposer.error.draftRepositoryRoot":
-    "Öffnen Sie das Hauptverzeichnis des Repositorys in Git, um einen Entwurf für alle vorgemerkten Änderungen zu erzeugen.",
+    "Öffne das Hauptverzeichnis des Repositorys in Git, um einen Entwurf für alle vorgemerkten Änderungen zu erzeugen.",
   "commitComposer.error.draftWorktreeUnavailable":
-    "Keiko konnte nicht alle vorgemerkten Änderungen für den Entwurf lesen. Sie können die Commit-Nachricht manuell eingeben.",
+    "Keiko konnte nicht alle vorgemerkten Änderungen für den Entwurf lesen. Du kannst die Commit-Nachricht manuell eingeben.",
   "commitComposer.draft.generateHint":
-    "Keiko liest den ausgewählten staged Diff erst, wenn Sie diesen Button klicken.",
+    "Keiko liest den ausgewählten staged Diff erst, wenn du diesen Button klickst.",
   "commitComposer.draft.unavailable":
     "Diese Repository-Richtlinie benötigt Angaben, die Keiko nicht sicher entwerfen kann.",
   "commitComposer.error.draftFailed": "Keiko konnte keinen Commit-Entwurf erzeugen.",
   "commitComposer.error.draftPathDenied":
-    "Eine vorgemerkte Datei ist geschützt, deshalb sendet Keiko keine der vorgemerkten Änderungen an ein Modell. Entfernen Sie die geschützte Datei aus den vorgemerkten Änderungen oder schreiben Sie die Nachricht selbst.",
+    "Eine vorgemerkte Datei ist geschützt, deshalb sendet Keiko keine der vorgemerkten Änderungen an ein Modell. Entferne die geschützte Datei aus den vorgemerkten Änderungen oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftNoChanges":
-    "Merken Sie mindestens eine Änderung vor, bevor Keiko eine Commit-Nachricht entwerfen soll.",
+    "Merke mindestens eine Änderung vor, bevor Keiko eine Commit-Nachricht entwerfen soll.",
   "commitComposer.error.draftModelUnavailable":
-    "Für einen Commit-Entwurf ist kein passendes Modell verfügbar. Aktivieren Sie ein Modell unter Einstellungen > Modelle oder schreiben Sie die Nachricht selbst.",
+    "Für einen Commit-Entwurf ist kein passendes Modell verfügbar. Aktiviere ein Modell unter Einstellungen > Modelle oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftContextTooLarge":
-    "Die ausgewählten Änderungen sind zu groß für das Kontextfenster dieses Modells. Wählen Sie ein Modell mit größerem Kontextfenster oder merken Sie weniger Änderungen vor.",
+    "Die ausgewählten Änderungen sind zu groß für das Kontextfenster dieses Modells. Wähle ein Modell mit größerem Kontextfenster oder merke weniger Änderungen vor.",
   "commitComposer.error.draftInvalidOutput":
-    "Der Entwurf von Keiko hat die Prüfung nicht bestanden. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+    "Der Entwurf von Keiko hat die Prüfung nicht bestanden. Versuche es erneut oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftAuthorityRevoked":
     "Keiko hat keinen Zugriff mehr auf diesen Arbeitsbereich, deshalb wurde kein Entwurf erzeugt.",
   "commitComposer.error.draftTimedOut":
-    "Das Gateway hat nicht rechtzeitig geantwortet; der Entwurf wurde nicht erstellt. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+    "Das Gateway hat nicht rechtzeitig geantwortet; der Entwurf wurde nicht erstellt. Versuche es erneut oder schreibe die Nachricht selbst.",
   "commitComposer.error.draftOutputExhausted":
-    "Das Modell von Keiko hat sein gesamtes Ausgabebudget mit dem Nachdenken über die Änderung verbraucht und keinen Entwurf erzeugt. Versuchen Sie es erneut oder schreiben Sie die Nachricht selbst.",
+    "Das Modell von Keiko hat sein gesamtes Ausgabebudget mit dem Nachdenken über die Änderung verbraucht und keinen Entwurf erzeugt. Versuche es erneut oder schreibe die Nachricht selbst.",
   "commitComposer.copy.copied": "Kopiert",
   "commitComposer.copy.failed": "Kopieren fehlgeschlagen",
   "commitComposer.preview.messageViolations": "Verstöße gegen Nachrichtenrichtlinie",
@@ -4304,7 +4542,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.violation.missing-signoff": "Der Signed-off-by-Trailer fehlt",
   "commitComposer.violation.message-too-large":
     "Die Commit-Nachricht ist zu groß (mehr als 64 KiB)",
-  "gitClientWindow.error.noRepository": "Wählen Sie zuerst ein Repository aus.",
+  "gitClientWindow.error.noRepository": "Wähle zuerst ein Repository aus.",
   "promptEnhancer.error.cancelled": "Anfrage abgebrochen.",
   "promptEnhancer.error.failed":
     "Die Prompt-Verbesserung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
@@ -6775,9 +7013,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.result.noUpstream": "kein Upstream-Branch konfiguriert",
   "gitClientWindow.sync.result.detachedHead": "HEAD ist abgekoppelt",
   "gitClientWindow.sync.result.dirtyWorktree": "lokale Änderungen würden überschrieben",
+  "gitClientWindow.sync.result.ignoredFileOverwrite": "eine ignorierte Datei würde überschrieben",
+  "gitClientWindow.sync.result.upstreamBranchMissing":
+    "das Remote hat den Upstream-Branch nicht mehr (er wurde vielleicht gemergt und gelöscht)",
   "gitClientWindow.sync.result.notFastForward": "die Branches sind auseinandergelaufen",
   "gitClientWindow.sync.result.authFailed": "die Anmeldedaten wurden abgelehnt",
   "gitClientWindow.sync.result.untrustedHostKey": "der Host-Schlüssel ist nicht vertrauenswürdig",
+  "gitClientWindow.sync.result.certificateNotTrusted":
+    "dem Zertifikat des Servers wird nicht vertraut",
   "gitClientWindow.sync.result.remoteUnavailable": "das Remote war nicht erreichbar",
   "gitClientWindow.sync.result.timeout": "es wurde nicht rechtzeitig fertig",
   "gitClientWindow.sync.result.outputTruncated": "es wurde an der Ausgabegrenze gestoppt",
@@ -6799,22 +7042,23 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "eine GitHub-Verbindung in den Knowledge Pods ist erforderlich",
   "gitClientWindow.sync.rejection.permissionDenied": "der Zugriff auf das Remote wurde verweigert",
   "gitClientWindow.sync.rejection.protectedRef": "der Ziel-Branch ist geschützt",
+  "gitClientWindow.sync.rejection.certificateNotTrusted":
+    "dem Zertifikat des Servers wird nicht vertraut",
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
-  "gitClientWindow.sync.hint.retry": "Versuchen Sie es erneut.",
-  "gitClientWindow.sync.hint.stageChanges": "Merken Sie die Änderungen zuerst vor.",
-  "gitClientWindow.sync.hint.configureUpstream": "Konfigurieren Sie zuerst einen Upstream-Branch.",
-  "gitClientWindow.sync.hint.configureSigning": "Konfigurieren Sie zuerst die Commit-Signierung.",
-  "gitClientWindow.sync.hint.resolveConflicts":
-    "Pullen Sie zuerst und lösen Sie den Unterschied auf.",
+  "gitClientWindow.sync.hint.retry": "Versuche es erneut.",
+  "gitClientWindow.sync.hint.stageChanges": "Merke die Änderungen zuerst vor.",
+  "gitClientWindow.sync.hint.configureUpstream": "Konfiguriere zuerst einen Upstream-Branch.",
+  "gitClientWindow.sync.hint.configureSigning": "Konfiguriere zuerst die Commit-Signierung.",
+  "gitClientWindow.sync.hint.resolveConflicts": "Pulle zuerst und löse den Unterschied auf.",
   "gitClientWindow.sync.hint.abortInProgress":
-    "Beenden oder brechen Sie den laufenden Vorgang zuerst ab.",
-  "gitClientWindow.sync.hint.requestApproval": "Fordern Sie zuerst eine Freigabe an.",
+    "Beende den laufenden Vorgang zuerst oder brich ihn ab.",
+  "gitClientWindow.sync.hint.requestApproval": "Fordere zuerst eine Freigabe an.",
   "gitClientWindow.sync.hint.adjustPolicyTarget":
-    "Wählen Sie einen Ziel-Branch, den die Richtlinie erlaubt.",
+    "Wähle einen Ziel-Branch, den die Richtlinie erlaubt.",
   "gitClientWindow.sync.hint.recoverViaStrategy":
-    "Stellen Sie zuerst das Arbeitsverzeichnis wieder her.",
-  "gitClientWindow.sync.hint.waitForProvider": "Warten Sie, bis der Anbieter verfügbar ist.",
+    "Stelle zuerst das Arbeitsverzeichnis wieder her.",
+  "gitClientWindow.sync.hint.waitForProvider": "Warte, bis der Anbieter verfügbar ist.",
   "gitClientWindow.panel.pullRequest": "Pull Request",
   "gitClientWindow.panel.merge": "Merge",
   "gitClientWindow.action.backToDiff": "Zurück zu Änderungen",
@@ -6847,35 +7091,46 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das Repository oder die Pull-Request-Nummer hat sich seit der letzten Vorschau geändert. Vorschau erneut abrufen, bevor Sie genehmigen oder übernehmen.",
   "gitClientWindow.ui.changesAndHistory": "Änderungen und Verlauf",
   "gitClientWindow.ui.resolveConflicts":
-    "Lösen Sie die Konflikte oder brechen Sie den Vorgang in Git ab. Vormerken, Zurücknehmen, Commit-Vorschau, Entwurfserstellung, Commit und Sync sind bis dahin nicht verfügbar.",
+    "Löse die Konflikte oder brich den Vorgang in Git ab. Vormerken, Zurücknehmen, Commit-Vorschau, Entwurfserstellung, Commit und Sync sind bis dahin nicht verfügbar.",
   "gitClientWindow.ui.stageAll": "Alle vormerken",
   "gitClientWindow.ui.unstageAll": "Alle zurücknehmen",
   "gitClientWindow.ui.noChanges": "Keine Änderungen",
   "gitClientWindow.ui.changedFiles": "Geänderte Dateien",
   "gitClientWindow.ui.loadingChanges": "Änderungen werden geladen…",
-  "gitClientWindow.ui.selectRepoForChanges":
-    "Wählen Sie ein Repository, um seine Änderungen zu sehen.",
+  "gitClientWindow.ui.selectRepoForChanges": "Wähle ein Repository, um seine Änderungen zu sehen.",
   "gitClientWindow.ui.notGitRepo": "Dieser Ordner ist kein Git-Repository.",
   "gitClientWindow.ui.detachedHead":
-    "Detached HEAD. Wechseln Sie zu einem vorhandenen Branch oder erstellen Sie einen Branch, bevor Sie committen oder synchronisieren.",
+    "Detached HEAD. Wechsle zu einem vorhandenen Branch oder erstelle einen Branch, bevor du committest oder synchronisierst.",
+  "gitClientWindow.ui.detachedHeadAt":
+    "Detached HEAD bei {commit}. Erstelle hier einen Branch, um deine Arbeit zu sichern, oder wechsle zu einem vorhandenen Branch, bevor du committest oder synchronisierst.",
+  "gitClientWindow.ui.operation.merge":
+    "Ein Merge läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
+  "gitClientWindow.ui.operation.rebase":
+    "Ein Rebase läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
+  "gitClientWindow.ui.operation.cherry-pick":
+    "Ein Cherry-Pick läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
+  "gitClientWindow.ui.operation.revert":
+    "Ein Revert läuft noch. Schließe ihn in einem Terminal ab oder brich ihn dort ab. Bis er beendet ist, committet Keiko nicht, wechselt keine Branches und legt keine an.",
+  "gitClientWindow.sync.detachedAt": "Detached HEAD bei {commit}",
+  "gitClientWindow.sync.operationInProgress": "Unfertige Git-Operation",
   "gitClientWindow.ui.loadingRepos": "Repositories werden geladen…",
   "gitClientWindow.ui.noReposYet":
-    "Noch keine Repositories. Verbinden oder klonen Sie eines, um zu beginnen.",
+    "Noch keine Repositories. Verbinde oder klone eines, um zu beginnen.",
   "gitClientWindow.ui.noRepoConnected": "Kein Repository verbunden",
   "gitClientWindow.ui.connectHint":
-    "Verbinden Sie einen Ordner oder ein Repository, um Änderungen zu prüfen, Commits vorzubereiten und Pull Requests zu öffnen — alles in einem Fenster.",
+    "Verbinde einen Ordner oder ein Repository, um Änderungen zu prüfen, Commits vorzubereiten und Pull Requests zu öffnen — alles in einem Fenster.",
   "gitClientWindow.ui.connectRepo": "Repository verbinden",
   "gitClientWindow.ui.cloneFromUrl": "Aus URL klonen",
   "gitClientWindow.ui.diff": "Diff",
   "gitClientWindow.ui.loadingDiff": "Diff wird geladen…",
   "gitClientWindow.ui.noDiff": "Kein Diff-Inhalt für diese Änderung.",
-  "gitClientWindow.ui.selectChange": "Wählen Sie eine Änderung, um ihren Diff zu sehen.",
+  "gitClientWindow.ui.selectChange": "Wähle eine Änderung, um ihren Diff zu sehen.",
   "gitClientWindow.ui.loadingHistory": "Verlauf wird geladen…",
   "gitClientWindow.ui.historyAfterSelect":
     "Der Commit-Verlauf erscheint, sobald ein Repository ausgewählt ist.",
   "gitClientWindow.ui.historyUnavailable": "Für dieses Repository ist kein Verlauf verfügbar.",
   "gitClientWindow.ui.noCommits":
-    "Noch keine Commits. Erstellen Sie einen Commit, um den Verlauf zu beginnen.",
+    "Noch keine Commits. Erstelle einen Commit, um den Verlauf zu beginnen.",
   "gitClientWindow.ui.commitHistory": "Commit-Verlauf",
   "gitClientWindow.ui.commit": "Commit",
   "gitClientWindow.ui.shortSha": "Kurz-SHA",
@@ -6889,6 +7144,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.current": "aktuell",
   "gitClientWindow.ui.branchHint":
     "Der Branch beginnt beim ausgewählten Basis-Branch. Commit-Hashes bleiben intern.",
+  "gitClientWindow.ui.currentCommit": "Aktueller Commit {commit}",
+  "gitClientWindow.ui.branchHintCommit":
+    "Der Branch beginnt bei diesem Commit und behält die Arbeit darauf.",
   "gitClientWindow.ui.createBranch": "Branch erstellen",
   "gitClientWindow.ui.searchBranches": "Branches suchen",
   "gitClientWindow.ui.branches": "Branches",
@@ -6897,38 +7155,40 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.openFiles": "Dateien öffnen",
   "gitClientWindow.ui.selectRepository": "Repository auswählen",
   "gitClientWindow.ui.noBranch": "Kein Branch",
+  "gitClientWindow.ui.loadingBranches": "Branches werden geladen",
+  "gitClientWindow.ui.branchTrigger": "Branch: {branch}",
   "gitClientWindow.ui.repository": "Repository",
   "gitClientWindow.ui.currentBranch": "Aktueller Branch",
   "gitClientWindow.ui.boundWorkspace": "Aktiver Arbeitsbereich (gebunden)",
   "gitClientWindow.ui.repoToolbar": "Repository-Werkzeugleiste",
   "gitClientWindow.sync.sync": "Sync",
   "gitClientWindow.sync.checking": "Synchronisierungsstatus wird geprüft.",
-  "gitClientWindow.sync.selectRepo": "Wählen Sie ein Repository zum Synchronisieren.",
-  "gitClientWindow.sync.openRepo": "Öffnen Sie ein Git-Repository, bevor Sie synchronisieren.",
+  "gitClientWindow.sync.selectRepo": "Wähle ein Repository zum Synchronisieren.",
+  "gitClientWindow.sync.openRepo": "Öffne ein Git-Repository, bevor du synchronisierst.",
   "gitClientWindow.sync.detached": "Detached HEAD",
   "gitClientWindow.sync.switchBranch":
-    "Wechseln Sie zu einem Branch oder erstellen Sie einen, bevor Sie synchronisieren.",
+    "Wechsle zu einem Branch oder erstelle einen, bevor du synchronisierst.",
   "gitClientWindow.sync.conflicts": "Konflikte lösen",
   "gitClientWindow.sync.resolveConflicts":
-    "Lösen Sie Konfliktdateien unter Änderungen, bevor Sie synchronisieren.",
+    "Löse Konfliktdateien unter Änderungen, bevor du synchronisierst.",
   "gitClientWindow.sync.noBranch": "Kein Branch",
   "gitClientWindow.sync.createBranch":
-    "Erstellen Sie einen Branch oder wechseln Sie zu einem, bevor Sie synchronisieren.",
+    "Erstelle einen Branch oder wechsle zu einem, bevor du synchronisierst.",
   "gitClientWindow.sync.noRemote": "Kein Remote",
   "gitClientWindow.sync.addRemote":
-    "Fügen Sie ein Git-Remote hinzu, bevor Sie fetchen, pullen oder pushen.",
+    "Füge ein Git-Remote hinzu, bevor du fetchst, pullst oder pushst.",
   "gitClientWindow.sync.publish": "Upstream veröffentlichen",
   "gitClientWindow.sync.publishDesc":
-    "Veröffentlichen Sie {branch} auf {remote} und richten Sie das Upstream-Tracking ein.",
+    "Veröffentliche {branch} auf {remote} und richte das Upstream-Tracking ein.",
   "gitClientWindow.sync.divergedDesc":
-    "Abgewichen: {ahead} voraus, {behind} zurück. Fetchen Sie den neuesten Stand und gleichen Sie ihn dann mit Merge ab.",
+    "Abgewichen: {ahead} voraus, {behind} zurück. Fetche den neuesten Stand und gleiche ihn dann mit Merge ab.",
   "gitClientWindow.sync.behindDesc":
-    "{behind} hinter {ref}. Holen Sie die Fast-Forward-Änderungen per Pull.",
-  "gitClientWindow.sync.aheadDesc": "{ahead} vor {ref}. Pushen Sie die lokalen Commits.",
+    "{behind} hinter {ref}. Hole die Fast-Forward-Änderungen per Pull.",
+  "gitClientWindow.sync.aheadDesc": "{ahead} vor {ref}. Pushe die lokalen Commits.",
   "gitClientWindow.sync.upToDateDesc":
     "Auf dem Stand von {ref}. Fetch prüft auf Remote-Aktualisierungen.",
   "gitClientWindow.sync.mergeHint":
-    "Nutzen Sie nach dem Fetch den Merge-Einstieg, um abgewichene Branches abzugleichen.",
+    "Nutze nach dem Fetch den Merge-Einstieg, um abgewichene Branches abzugleichen.",
   "governedDelivery.ui.prNumber": "Pull-Request-Nummer",
   "governedDelivery.ui.prNumberHint":
     "Geben Sie die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
@@ -7111,9 +7371,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
   "gitClientWindow.ui.error": "Fehler",
   "gitClientWindow.ui.commitLateError":
-    "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfen Sie den Repository-Zustand, bevor Sie erneut committen.",
+    "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
   "gitClientWindow.ui.commitSigningRecovery":
-    "Git konnte diesen Commit nicht signieren. Prüfen Sie den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stellen Sie sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicken Sie danach erneut auf Commit.",
+    "Git konnte diesen Commit nicht signieren. Prüfe den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stelle sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicke danach erneut auf Commit.",
   "figmaJson.ui.qiSource": "QI-Quelle",
   "figmaJson.ui.retry": "Erneut versuchen",
   "chatHistoryPanel.ui.conversations": "Konversationen",

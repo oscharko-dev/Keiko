@@ -55,7 +55,7 @@ import {
 import { findCapability, findConfiguredCapability } from "@oscharko-dev/keiko-model-gateway";
 import {
   UiStoreError,
-  assertUiDbOutsideProject,
+  uiDbOverlapsProject,
   canonicalProjectPathKey,
   validateProjectPath,
   type Chat,
@@ -501,6 +501,23 @@ function withAvailability(
   return projectWithWorkspaceAvailability(deps.store, project, ctx);
 }
 
+// A folder Keiko may not read, or one in or around Keiko's own data, is a folder the person
+// replaces ("Keiko may not use this folder"), never a malformed request.
+async function refusedProjectFolder(
+  deps: UiHandlerDeps,
+  normalizedPath: string,
+  correlationId: string | undefined,
+): Promise<RouteResult | undefined> {
+  if (await pathDeniedAsyncRecorded(normalizedPath, correlationId))
+    return forbiddenResult(
+      "DENIED",
+      "The project path is excluded from Keiko's safe read surface.",
+    );
+  if (uiDbOverlapsProject(deps.uiDbPath, normalizedPath))
+    return forbiddenResult("DENIED", "The project path overlaps Keiko's own data.");
+  return undefined;
+}
+
 export async function handleCreateProject(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -511,13 +528,8 @@ export async function handleCreateProject(
     const name = optionalString(body, "name");
     const explicitSelection = isExplicitProjectSelection(body);
     const normalizedPath = validateProjectPath(path, { mustExist: true });
-    if (await pathDeniedAsyncRecorded(normalizedPath, ctx.correlationId)) {
-      return forbiddenResult(
-        "DENIED",
-        "The project path is excluded from Keiko's safe read surface.",
-      );
-    }
-    assertUiDbOutsideProject(deps.uiDbPath, normalizedPath);
+    const refused = await refusedProjectFolder(deps, normalizedPath, ctx.correlationId);
+    if (refused !== undefined) return refused;
     // The store owner writes the project row and its single-root workspace manifest in one
     // transaction (`createProjectRecord`). A successful response therefore exposes a current
     // membership projection; consumers never synthesize or assume membership client-side.

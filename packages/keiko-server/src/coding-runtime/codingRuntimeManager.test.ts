@@ -6895,12 +6895,19 @@ it.each(REVIEW_MODES)(
     if (!event.nativeAction) throw new Error("Missing native action");
     const digest = "f".repeat(64);
     const resources = ["github.resolve-thread", "synthetic/sample#7", "PRRT_fixture"];
-    const nativeAction = { ...event.nativeAction, resources, githubThreadDigest: digest };
+    const githubThread = { repository: "synthetic/sample", number: 7, threadId: "PRRT_fixture" };
+    const nativeAction = {
+      ...event.nativeAction,
+      resources,
+      githubThreadDigest: digest,
+      githubThread,
+    };
     ask({ ...event, nativeAction, approvalDigest: "a".repeat(64) });
     expect(manager.pendingApprovalReview("run-1991", event.requestId)).toBeUndefined();
     ask({ ...event, nativeAction, approvalDigest: digest });
+    // The card names the thread by its facts, as Chat does, instead of raw resources (#4612).
     expect(manager.pendingApprovalReview("run-1991", event.requestId)).toMatchObject({
-      nativeAction: { resources },
+      nativeAction: { resources, githubThread },
     });
     const stopping = manager.stop("run-1991");
     harness.children[0]?.exit(0);
@@ -6944,6 +6951,9 @@ it.each(REVIEW_MODES)("holds GitHub review publication for exact approval in %s"
   expect(manager.pendingApprovalReview("run-1991", exact.requestId)).toMatchObject({
     nativeAction: { githubReview: REVIEW_PREVIEW },
   });
+  expect(
+    manager.pendingApprovalReview("run-1991", exact.requestId)?.nativeAction,
+  ).not.toHaveProperty("githubThread");
   expect(JSON.stringify(events)).not.toContain(REVIEW_PREVIEW.body);
   const stopping = manager.stop("run-1991");
   ask({ ...exact, requestId: "late-ask-after-stop" });

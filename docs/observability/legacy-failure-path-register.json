@@ -4403,12 +4403,6 @@
       "path": "packages/keiko-server/src/gitRepositoryRoutes.ts",
       "owner": "assertDestination",
       "kind": "unregistered-catch",
-      "count": 2
-    },
-    {
-      "path": "packages/keiko-server/src/gitRepositoryRoutes.ts",
-      "owner": "createCloneRepositoryHandler",
-      "kind": "unregistered-catch",
       "count": 1
     },
     {

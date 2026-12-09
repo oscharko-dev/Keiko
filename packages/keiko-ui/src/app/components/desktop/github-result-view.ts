@@ -38,6 +38,8 @@ const READ_REFUSALS = hintTable({
   "githubResults.repositoryUnavailable": "repository-unavailable",
   "githubReview.pageExpired": "review-page-expired",
   "githubResults.ssoRequired": "sso-authorization-required",
+  "githubResults.githubUnavailable": "github-unavailable",
+  "githubResults.ipAllowList": "ip-allow-list-blocked",
 });
 
 const WRITE_REFUSALS = hintTable({
@@ -66,6 +68,9 @@ const WRITE_REFUSALS = hintTable({
   "githubChange.connectionChanged": "connection-changed authorization-changed",
   "githubChange.accessDenied": "access-forbidden missing-permission",
   "githubChange.targetChanged": "pull-request-changed",
+  "githubChange.runInProgress": "run-in-progress",
+  // Like run-in-progress, only a re-run meets it; its sentence names the run, never the change.
+  "githubChange.rerunNotCurrent": "run-not-current",
 });
 
 function resultRefusalHint(
@@ -98,6 +103,7 @@ export const GITHUB_WRITE_LABELS = {
   "github.merge-pull-request": "githubChange.merge-pull-request",
   "github.create-release": "githubChange.create-release",
   "github.publish-release": "githubChange.publish-release",
+  "github.rerun-failed-jobs": "githubChange.rerun-failed-jobs",
 } as const satisfies Record<GitHubEverydayWriteOperation, WidgetMessageKey>;
 const WRITE_LABELS: ReadonlyMap<string, WidgetMessageKey> = new Map(
   Object.entries(GITHUB_WRITE_LABELS),
@@ -129,6 +135,9 @@ const RESULT_READS: Readonly<Record<string, WidgetMessageKey>> = {
   "github.review-threads": "githubResults.reviewThreads",
   "github.releases": "githubResults.releases",
   "github.release": "githubResults.release",
+  "github.release-by-tag": "githubResults.releaseByTag",
+  "github.release-assets": "githubResults.releaseAssets",
+  "github.release-notes": "githubResults.releaseNotes",
   "github.check-failures": "githubResults.checkFailures",
   "github.review-audit": "githubReview.audit",
   "github.review-templates": "githubReview.templates",
@@ -210,6 +219,47 @@ function incompleteReason(value: unknown): GitHubIncompleteReason | undefined {
   return value === "compare-file-cap" || value === "search-incomplete" ? value : undefined;
 }
 
+/** Keiko's own counts over an audit window: read from the result, never typed by the model. */
+export interface GitHubAuditSummary {
+  readonly pulls: number;
+  readonly merged: number;
+  readonly notMerged: number;
+  readonly scanned: number;
+  readonly complete: boolean;
+  readonly decisions: {
+    readonly approved: number;
+    readonly changesRequested: number;
+    readonly noApproval: number;
+    readonly unverified: number;
+  };
+  readonly reviewers: readonly {
+    readonly login: string;
+    readonly pulls: number;
+    readonly approved: number;
+    readonly changesRequested: number;
+    /** Pull requests whose reviewer's last decisive review was dismissed. */
+    readonly dismissed: number;
+    readonly commentedOnly: number;
+  }[];
+  readonly reviewersOmitted: number;
+  /** Which date places a pull request in the window; bare days are read as UTC days. */
+  readonly placedBy?: "merged_at" | "updated_at";
+  /**
+   * Pull requests whose reviews were read only in part, and of those, the ones a reviewer filter
+   * could not place.
+   */
+  readonly reviewsIncomplete: number;
+  readonly reviewerUnknown: number;
+  /** Merged pull requests with a decision by an account GitHub does not show as a writer. */
+  readonly outsideDecisions: number;
+  readonly since?: string;
+  readonly until?: string;
+  readonly mergedOnly: boolean;
+  readonly author?: string;
+  readonly reviewer?: string;
+  readonly templates?: { readonly follows: number; readonly lacks: number; readonly none: number };
+}
+
 export interface GitHubResultView {
   readonly title: WidgetMessageKey;
   readonly items: readonly GitHubResultRecord[];
@@ -217,7 +267,14 @@ export interface GitHubResultView {
   readonly reason: string | undefined;
   readonly searchCoverage?: { readonly searched: number; readonly total: number };
   readonly searchRetrySeconds?: number;
+  /** When GitHub's request limit resets, in epoch seconds, as the connector observed it. */
+  readonly rateLimitResetAt?: number;
+  readonly rateLimitRetrySeconds?: number;
   readonly refusalHint?: WidgetMessageKey | undefined;
+  /** The host of the GitHub the Pod is bound to, for a link that belongs to another GitHub. */
+  readonly otherGitHubHost?: string;
+  /** The host the linked pull request is on, when the Pod is bound to another GitHub. */
+  readonly otherGitHubLinkHost?: string;
   readonly issue?: boolean;
   readonly blockers?: readonly GitMergeReadinessBlockerCode[];
   readonly writeReceipt?: { readonly number?: number; readonly mergeCommit?: string };
@@ -230,6 +287,10 @@ export interface GitHubResultView {
   readonly continuation: GitHubReadContinuation | undefined;
   readonly scopeAdd: GitHubScopeAdd | undefined;
   readonly review?: GitHubReviewResult | undefined;
+  /** The text is generated notes Keiko shows as a preview: nothing was created on GitHub. */
+  readonly notesPreview?: true;
+  /** A review audit over a time window. */
+  readonly audit?: GitHubAuditSummary;
 }
 
 interface GitHubReviewRiskView {
@@ -259,6 +320,7 @@ export type GitHubReviewResult =
       readonly kind: "draft";
       readonly body: string;
       readonly binding?: Omit<GitHubReviewPublicationChoice, "event">;
+      readonly replacesEarlierDraft: boolean;
       readonly findings: readonly string[];
       readonly omissions: readonly { label: WidgetMessageKey; count: number }[];
     }
@@ -274,8 +336,24 @@ export type GitHubReviewResult =
       readonly message: WidgetMessageKey;
       readonly maximum?: number;
       readonly matchingEffectObserved?: true;
+      readonly movedHead?: GitHubReviewMovedHead;
       readonly url?: string;
     };
+
+/**
+ * What Keiko found since the staged revision when a review was refused for a moved head: the
+ * counted change, a rewritten branch that dropped part of the reviewed line, or a change too large
+ * to count. The server gives counts only in the first case.
+ */
+export type GitHubReviewMovedHead =
+  | {
+      readonly kind: "counted";
+      readonly commits: number;
+      readonly files: number;
+      readonly filesAtLeast: boolean;
+    }
+  | { readonly kind: "rewritten"; readonly behindBy: number }
+  | { readonly kind: "too-large" };
 
 interface GitHubReviewEvidenceView {
   readonly id: string;
@@ -448,6 +526,7 @@ const REVIEW_REFUSAL_GROUPS = [
   ["githubReview.ownReview", ["own-pull-request"]],
   ["githubReview.closedPull", ["closed-pull-request"]],
   ["githubReview.adjustInlineAnchor", ["inline-anchor-invalid"]],
+  ["githubReview.inlineFileWithoutDiff", ["inline-file-without-diff"]],
   ["githubReview.movedHead", ["pull-request-changed"]],
   ["githubReview.publicationOutcomeUnknown", ["outcome-unknown"]],
   ["githubReview.alreadyPublished", ["review-already-published", "reply-already-published"]],
@@ -468,6 +547,19 @@ const REVIEW_REFUSALS = new Map<unknown, WidgetMessageKey>(
   ),
 );
 
+function movedHeadOf(data: GitHubResultRecord): GitHubReviewMovedHead | undefined {
+  if (data.reason !== "pull-request-changed") return undefined;
+  if (data.changedHistoryRewritten === true) {
+    const behindBy = gitHubResultCount(data.changedBehindBy);
+    return behindBy === undefined ? undefined : { kind: "rewritten", behindBy };
+  }
+  if (data.changedTooLarge === true) return { kind: "too-large" };
+  const commits = gitHubResultCount(data.changedCommits);
+  const files = gitHubResultCount(data.changedFiles);
+  if (commits === undefined || files === undefined) return undefined;
+  return { kind: "counted", commits, files, filesAtLeast: data.changedFilesAtLeast === true };
+}
+
 function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
   if (data.reason === "keiko-limit")
     return {
@@ -478,9 +570,11 @@ function workflowRefusal(data: GitHubResultRecord): GitHubReviewResult {
   const message =
     REVIEW_REFUSALS.get(data.reason) ?? gitHubReadRefusalHint(gitHubResultText(data.reason));
   const url = uncertainPullHref(data.url);
+  const movedHead = movedHeadOf(data);
   return {
     kind: "refused",
     message: message ?? "githubReview.refusedNextStep",
+    ...(movedHead === undefined ? {} : { movedHead }),
     ...(url === undefined ? {} : { url }),
     ...(data.reason === "outcome-unknown" && data.matchingEffectObserved === true
       ? { matchingEffectObserved: true as const }
@@ -516,6 +610,7 @@ function workflowResult(data: GitHubResultRecord): GitHubReviewResult | undefine
     ...(isGitHubReviewPublicationChoice(binding)
       ? { binding: { draftId: binding.draftId, digest: binding.digest } }
       : {}),
+    replacesEarlierDraft: typeof data.replacedDraftId === "string",
     findings,
     omissions: draftOmissions(data.omitted),
   };
@@ -600,17 +695,22 @@ const PAGED_READS = new Set([
   "github.review-comments",
   "github.issue-comments",
   "github.releases",
+  "github.release-assets",
+  "github.review-audit",
 ]);
+
+/** A read that continues by a cursor: review threads always, searches and audit windows when offered. */
+function continuesByCursor(operation: string, data: GitHubResultRecord): boolean {
+  if (operation === "github.review-threads") return true;
+  const cursorRead = operation === "github.review-audit" || operation.startsWith("github.search-");
+  return cursorRead && data.nextCursor !== undefined;
+}
 
 function continuationPointer(
   operation: string,
   data: GitHubResultRecord,
 ): Readonly<Record<string, string | number>> | undefined {
-  if (
-    operation === "github.review-threads" ||
-    (operation.startsWith("github.search-") && data.nextCursor !== undefined)
-  )
-    return threadContinuationPointer(data);
+  if (continuesByCursor(operation, data)) return threadContinuationPointer(data);
   if (isReviewPage(operation)) return reviewContinuationPointer(data);
   const page = gitHubResultCount(data.nextPage);
   // GitHub lists up to 3,000 changed files, 150 pages; every other paged read ends at page 100.
@@ -651,6 +751,11 @@ function usesAuthoredFilter(args: GitHubResultRecord): boolean {
   return (path !== undefined && path !== "") || checkName !== undefined || query !== undefined;
 }
 
+/** These reads are continued only through the stored read: their filters are never retyped. */
+function needsReference(operation: string, args: GitHubResultRecord): boolean {
+  return isReviewPage(operation) || operation === "github.review-audit" || usesAuthoredFilter(args);
+}
+
 function continuationReference(
   exchange: ChatToolExchange,
   pointer: Readonly<Record<string, string | number>>,
@@ -689,10 +794,7 @@ function readContinuation(
   const pointer = continuationPointer(operation, data);
   if (pointer === undefined) return undefined;
   const reference = continuationReference(exchange, pointer);
-  if (
-    reference === undefined &&
-    (isReviewPage(operation) || usesAuthoredFilter(exchange.call.arguments))
-  )
+  if (reference === undefined && needsReference(operation, exchange.call.arguments))
     return undefined;
   return {
     operation,
@@ -728,10 +830,47 @@ function matchesReadOperation(
   return fromDispatcher || direct;
 }
 
+/** What a not-supported answer says, by the ledger's grade: when, if ever, Keiko could run it. */
+const NOT_SUPPORTED_HINTS: Readonly<Record<string, WidgetMessageKey>> = {
+  deferred: "githubResults.notSupportedDeferred",
+  "not-planned": "githubResults.notSupportedNotPlanned",
+  unavailable: "githubResults.notSupportedUnavailable",
+};
+
+function notSupportedHint(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+): WidgetMessageKey | undefined {
+  if (data.reason !== "operation-not-supported" || !isGitHubToolExchange(exchange))
+    return undefined;
+  const grade = gitHubResultText(data.grade);
+  return (
+    (grade === undefined ? undefined : NOT_SUPPORTED_HINTS[grade]) ??
+    "githubResults.notSupportedDeferred"
+  );
+}
+
+/** What a refused re-run says: access needs the Actions permission, the others are about the run. */
+const RERUN_REFUSALS = hintTable({
+  "githubChange.rerunPermission": "access-forbidden missing-permission",
+  "githubChange.rerunChanged": "pull-request-changed",
+  "githubChange.rerunNotCurrent": "run-not-current",
+  "githubChange.rerunNotFailed": "invalid-arguments",
+  "githubChange.rerunUnknown": "outcome-unknown",
+});
+
+/** A re-run asked for no merge: its refusals name the run, never the merge sentence. */
+function rerunRefusalHint(data: GitHubResultRecord): WidgetMessageKey | undefined {
+  return data.operation === "github.rerun-failed-jobs" && typeof data.reason === "string"
+    ? RERUN_REFUSALS.get(data.reason)
+    : undefined;
+}
+
 function operationTitle(
   exchange: ChatToolExchange,
   data: GitHubResultRecord,
 ): WidgetMessageKey | undefined {
+  if (notSupportedHint(exchange, data) !== undefined) return "githubResults.notSupported";
   const operation = data.operation;
   if (typeof operation !== "string") return undefined;
   const canonicalId = exchange.result?.toolRef?.canonicalId;
@@ -812,7 +951,97 @@ function searchStatus(
 }
 
 const ISSUE_READS: ReadonlySet<unknown> = new Set(["github.issue", "github.search-issues"]);
-const RELEASE_READS: ReadonlySet<unknown> = new Set(["github.release", "github.releases"]);
+const RELEASE_READS: ReadonlySet<unknown> = new Set([
+  "github.release",
+  "github.releases",
+  "github.release-by-tag",
+]);
+
+function counts<Key extends string>(
+  source: GitHubResultRecord | undefined,
+  keys: readonly Key[],
+): Record<Key, number> | undefined {
+  const found: Partial<Record<Key, number>> = {};
+  for (const key of keys) {
+    const value = gitHubResultCount(source?.[key]);
+    if (value === undefined) return undefined;
+    found[key] = value;
+  }
+  return found as Record<Key, number>;
+}
+
+function reviewerRows(value: unknown): GitHubAuditSummary["reviewers"] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const row = record(entry);
+    const login = gitHubResultText(row?.login);
+    const numbers = counts(row, ["pulls", "approved", "changesRequested", "commentedOnly"]);
+    const dismissed = gitHubResultCount(row?.dismissed) ?? 0;
+    return login === undefined || numbers === undefined ? [] : [{ login, ...numbers, dismissed }];
+  });
+}
+
+function auditTemplates(totals: unknown): GitHubAuditSummary["templates"] {
+  return counts(record(totals), ["follows", "lacks", "none"]);
+}
+
+/** The window's filters as the audit echoed them. */
+function auditFilters(window: GitHubResultRecord): Partial<GitHubAuditSummary> {
+  const text = (key: string): { readonly [name: string]: string } => {
+    const value = gitHubResultText(window[key]);
+    return value === undefined ? {} : { [key]: value };
+  };
+  return {
+    mergedOnly: window.mergedOnly === true,
+    ...text("since"),
+    ...text("until"),
+    ...text("author"),
+    ...text("reviewer"),
+  };
+}
+
+/** The window's counts as the audit computed them, or nothing when the result carries no window. */
+function placedByOf(window: GitHubResultRecord): Pick<GitHubAuditSummary, "placedBy"> {
+  const placedBy = record(window.dateBasis)?.placedBy;
+  return placedBy === "merged_at" || placedBy === "updated_at" ? { placedBy } : {};
+}
+
+/** What the counts could not cover: pull requests read in part, not placed, or set aside. */
+function auditCaveatCounts(
+  window: GitHubResultRecord,
+): Pick<GitHubAuditSummary, "reviewsIncomplete" | "reviewerUnknown" | "outsideDecisions"> {
+  return {
+    reviewsIncomplete: gitHubResultCount(window.reviewsIncomplete) ?? 0,
+    reviewerUnknown: gitHubResultCount(window.reviewerUnknown) ?? 0,
+    outsideDecisions: gitHubResultCount(window.outsideDecisions) ?? 0,
+  };
+}
+
+function auditSummary(data: GitHubResultRecord): GitHubAuditSummary | undefined {
+  if (data.operation !== "github.review-audit") return undefined;
+  const window = record(data.window);
+  const base = counts(window, ["pulls", "merged", "notMerged", "scanned"]);
+  const decisions = counts(record(window?.decisions), [
+    "approved",
+    "changesRequested",
+    "noApproval",
+    "unverified",
+  ]);
+  if (window === undefined || base === undefined || decisions === undefined) return undefined;
+  const templates = auditTemplates(data.totals);
+  return {
+    ...base,
+    complete: window.complete === true,
+    decisions,
+    reviewers: reviewerRows(window.reviewers),
+    reviewersOmitted: gitHubResultCount(window.reviewersOmitted) ?? 0,
+    ...placedByOf(window),
+    ...auditCaveatCounts(window),
+    mergedOnly: false,
+    ...auditFilters(window),
+    ...(templates === undefined ? {} : { templates }),
+  };
+}
 
 /** One audited pull request as a card row: its verdict, the template and the sections it lacks. */
 function auditItem(pull: GitHubResultRecord): GitHubResultRecord {
@@ -826,6 +1055,9 @@ function auditItem(pull: GitHubResultRecord): GitHubResultRecord {
     number: pull.number,
     auditStatus: pull.status,
     auditLacking: lacking,
+    // A windowed audit also says whether the pull request was merged and how it stood then.
+    ...(pull.merged === false ? { auditNotMerged: true } : {}),
+    ...(typeof pull.decision === "string" ? { auditDecision: pull.decision } : {}),
     // Why a pull request has no verdict, and whether its section names or reviews were cut: the
     // card must not say "follows no template" about a review it could not judge.
     ...(typeof pull.reason === "string" ? { auditReason: pull.reason } : {}),
@@ -870,6 +1102,17 @@ function checkLocation(path: unknown, line: unknown): string | undefined {
   return row === undefined ? file : `${file}:${String(row)}`;
 }
 
+/** A row's key parts joined, with the line appended only when the row has one. */
+function checkRowId(parts: readonly unknown[], line: unknown): string {
+  return (line === undefined ? parts : [...parts, line]).join(":");
+}
+
+const CHECK_GAPS = ["left-out", "status", "job-detail", "log"] as const;
+
+function closedGaps(value: unknown): readonly (typeof CHECK_GAPS)[number][] {
+  return Array.isArray(value) ? CHECK_GAPS.filter((gap) => value.includes(gap)) : [];
+}
+
 /**
  * The failed-check read's own rows: the summary row states the outcome (a count only when the
  * connector knows it exactly), whether detail is missing, and the short commit; an annotation names its file as `path:line`.
@@ -878,18 +1121,25 @@ function checkFailureItem(item: GitHubResultRecord): GitHubResultRecord {
   if (item.type === "summary") {
     const { outcome, count, detailIncomplete } = checkOutcome(item);
     const sha = gitHubResultText(item.commit);
-    const note = gitHubResultText(item.text);
+    // The model's English instruction in `text` is not shown; the closed `gaps` flags are localised.
     return {
       id: "summary",
+      checkGaps: closedGaps(item.gaps),
       checkOutcome: outcome,
       ...(count === undefined ? {} : { checkCount: count }),
       ...(detailIncomplete === undefined ? {} : { checkDetailIncomplete: true }),
       ...(sha === undefined ? {} : { shortCommit: sha.slice(0, 7) }),
-      ...(note === undefined ? {} : { text: note }),
     };
   }
-  const { path, line, ...rest } = item;
+  const { path, line, ...fields } = item;
   const location = checkLocation(path, line);
+  // The row's key: what it is, which run or check run it belongs to, its title, its file and its
+  // line: two annotations with one title in one file are told apart by where they point.
+  const source = gitHubResultCount(fields.runId) ?? gitHubResultCount(fields.checkRunId);
+  const rest =
+    fields.id === undefined && source !== undefined
+      ? { ...fields, id: checkRowId([fields.type, source, fields.title, path], line) }
+      : fields;
   return location === undefined ? rest : { ...rest, location };
 }
 
@@ -900,12 +1150,82 @@ function resultItems(data: GitHubResultRecord): GitHubResultRecord[] {
   const items = Array.isArray(rows) ? rows.map(record).filter((item) => item !== undefined) : [];
   if (audit) return items.map(auditItem);
   if (data.operation === "github.check-failures") return items.map(checkFailureItem);
+  if (data.operation === "github.release-assets") return items.map(assetItem);
   return RELEASE_READS.has(data.operation) ? items.map(releaseItem) : items;
 }
 
+const RATE_LIMITS: ReadonlySet<unknown> = new Set(["primary-rate-limit", "secondary-rate-limit"]);
+
+function rateLimitStatus(
+  data: GitHubResultRecord,
+): Pick<GitHubResultView, "rateLimitResetAt" | "rateLimitRetrySeconds"> {
+  if (!RATE_LIMITS.has(data.reason)) return {};
+  const resetAt = gitHubResultCount(data.resetAt);
+  const wait = gitHubResultCount(data.retryAfterSeconds);
+  return {
+    ...(resetAt === undefined ? {} : { rateLimitResetAt: resetAt }),
+    ...(wait === undefined ? {} : { rateLimitRetrySeconds: wait }),
+  };
+}
+
+const HOST_TEXT = /^[\w.:-]{1,255}$/u;
+
+function otherGitHub(
+  data: GitHubResultRecord,
+  reason: string | undefined,
+): Pick<GitHubResultView, "otherGitHubHost" | "otherGitHubLinkHost"> | undefined {
+  const host = gitHubResultText(data.podHost);
+  if (reason !== "repository-outside-scope" || host === undefined || !HOST_TEXT.test(host))
+    return undefined;
+  const linkHost = gitHubResultText(data.linkHost);
+  return linkHost !== undefined && HOST_TEXT.test(linkHost)
+    ? { otherGitHubHost: host, otherGitHubLinkHost: linkHost }
+    : { otherGitHubHost: host };
+}
+
+/** A release file shows the start of its checksum: enough to compare, short enough to read. */
+function assetItem(item: GitHubResultRecord): GitHubResultRecord {
+  const digest = gitHubResultText(item.digest);
+  if (digest === undefined) return item;
+  const shown = digest.length > 19 ? `${digest.slice(0, 19)}…` : digest;
+  return { ...item, assetDigest: shown };
+}
+
+/** The further pages, the scope a failed read could add, and the release and audit extras. */
+function resultExtras(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+): Pick<GitHubResultView, "more" | "scopeAdd" | "notesPreview" | "audit"> {
+  const audit = auditSummary(data);
+  return {
+    more:
+      gitHubResultCount(data.nextPage) !== undefined ||
+      gitHubResultText(data.nextCursor) !== undefined,
+    scopeAdd: exchange.result?.status === "failed" ? scopeAddOf(data) : undefined,
+    // Only notes that were generated are a preview; a refused read has nothing to preview.
+    ...(data.operation === "github.release-notes" &&
+    data.outcome === "succeeded" &&
+    exchange.result?.status !== "failed"
+      ? { notesPreview: true }
+      : {}),
+    ...(audit === undefined ? {} : { audit }),
+  };
+}
+
+function refusalHintOf(
+  exchange: ChatToolExchange,
+  data: GitHubResultRecord,
+  reason: string | undefined,
+): WidgetMessageKey | undefined {
+  return (
+    notSupportedHint(exchange, data) ??
+    rerunRefusalHint(data) ??
+    resultRefusalHint(exchange, reason)
+  );
+}
+
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
-  const result = exchange.result;
-  const data = record(result?.data);
+  const data = record(exchange.result?.data);
   if (data === undefined) return undefined;
   const title = operationTitle(exchange, data);
   if (title === undefined) return undefined;
@@ -917,21 +1237,20 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     items,
     repository,
     reason,
-    refusalHint: resultRefusalHint(exchange, reason),
+    refusalHint: refusalHintOf(exchange, data, reason),
+    ...otherGitHub(data, reason),
     issue: ISSUE_READS.has(data.operation),
     ...searchStatus(data),
+    ...rateLimitStatus(data),
     ...mergeBlockers(data),
     ...writeReceipt(exchange, data),
     trimmed: data.truncated === true,
     incompleteReason: incompleteReason(data.incompleteReason),
     nativeRefused: data.nativeRefused === true,
     hiddenContentCount: gitHubResultCount(data.hiddenContentCount) ?? 0,
-    more:
-      gitHubResultCount(data.nextPage) !== undefined ||
-      gitHubResultText(data.nextCursor) !== undefined,
     continuation: readContinuation(exchange, data, repository),
-    scopeAdd: result?.status === "failed" ? scopeAddOf(data) : undefined,
     review: reviewResult(data, repository),
+    ...resultExtras(exchange, data),
   };
 }
 

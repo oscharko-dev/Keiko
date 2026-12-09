@@ -158,6 +158,38 @@ describe("RepositoryToolbar — Connect to Chat", () => {
 // the sync status crowded the repository block. Each cell is bounded by the toolbar, its text
 // columns may shrink, and the sync status wraps inside its own cell. jsdom has no layout, so the
 // pin is the inline style that produces it.
+describe("RepositoryToolbar — an unfinished Git operation", () => {
+  it.each(["merge", "rebase", "cherry-pick", "revert"] as const)(
+    "disables New branch and branch switching while a %s is in progress",
+    (operationInProgress) => {
+      render(
+        <RepositoryToolbar
+          {...baseProps()}
+          branches={[...BRANCHES, { name: "dev", headRefHash: "bbb", current: false }]}
+          status={{ ...STATUS, operationInProgress }}
+        />,
+      );
+      const newBranch = screen.getByRole("button", { name: "New branch" });
+      const switcher = screen.getByRole("button", { name: "Branch: main" });
+      expect(newBranch).toBeDisabled();
+      expect(switcher).toBeDisabled();
+      expect(newBranch).toHaveAttribute("title", expect.stringContaining("Finish it or abort it"));
+      expect(switcher).toHaveAttribute("title", expect.stringContaining("Finish it or abort it"));
+    },
+  );
+
+  it("keeps both enabled when no operation is in progress", () => {
+    render(
+      <RepositoryToolbar
+        {...baseProps()}
+        branches={[...BRANCHES, { name: "dev", headRefHash: "bbb", current: false }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "New branch" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Branch: main" })).toBeEnabled();
+  });
+});
+
 describe("RepositoryToolbar — narrow window layout (U-35)", () => {
   it("bounds every toolbar cell by the toolbar and lets its text shrink", () => {
     render(<RepositoryToolbar {...baseProps()} />);

@@ -1795,9 +1795,13 @@
     "en": "Retry in {seconds} seconds.",
     "de": "Versuche es in {seconds} Sekunden erneut."
   },
+  "settings.github.retrySecondsOne": {
+    "en": "Retry in 1 second.",
+    "de": "Versuche es in 1 Sekunde erneut."
+  },
   "settings.github.resetAt": {
     "en": "The limit resets at {time}.",
-    "de": "Das Limit wird um {time} zurückgesetzt."
+    "de": "Das Limit wird am {time} zurückgesetzt."
   },
   "settings.github.failure.storage": {
     "en": "GitHub connection settings could not be loaded or saved. Reopen Settings and try again.",
@@ -1852,8 +1856,8 @@
     "de": "GitHub drosselt die Anfragerate vorübergehend. Warte vor dem nächsten Versuch."
   },
   "settings.github.failure.sso-authorization-required": {
-    "en": "Authorize the token for the organization’s single sign-on in GitHub and try again.",
-    "de": "Autorisiere das Token in GitHub für die Einzelanmeldung der Organisation und versuche es erneut."
+    "en": "The organization requires single sign-on. Authorize a classic token for it: in GitHub open Settings, Developer settings, Personal access tokens, select this token, choose Configure SSO and authorize the organization. A fine-grained token is authorized when it is created: create a new one with the organization as resource owner. Then verify again.",
+    "de": "Die Organisation verlangt Single Sign-on. Ein klassisches Token autorisierst du dafür so: Öffne in GitHub Settings, Developer settings, Personal access tokens, wähle dieses Token, wähle Configure SSO und autorisiere die Organisation. Ein feingranulares Token wird beim Erstellen autorisiert: Erstelle ein neues mit der Organisation als Resource owner. Prüfe die Verbindung danach erneut."
   },
   "settings.github.failure.target-refused": {
     "en": "Keiko cannot connect to this address. Enter the HTTPS address of GitHub or of your GitHub Enterprise Server, for example https://github.example.com, and check that its name resolves in this network.",
@@ -1870,5 +1874,13 @@
   "settings.github.failure.unsupported-enterprise-server": {
     "en": "This GitHub Enterprise Server release is too old. Keiko needs GitHub Enterprise Server 3.20 or newer.",
     "de": "Diese Version von GitHub Enterprise Server ist zu alt. Keiko braucht GitHub Enterprise Server 3.20 oder neuer."
+  },
+  "settings.github.failure.github-unavailable": {
+    "en": "GitHub reports a problem on its side, so the request could not be completed. Nothing is wrong with your token or address. Try again in a few minutes.",
+    "de": "GitHub meldet ein Problem auf der eigenen Seite, deshalb konnte die Anfrage nicht abgeschlossen werden. An Token und Adresse liegt es nicht. Versuche es in einigen Minuten erneut."
+  },
+  "settings.github.failure.ip-allow-list-blocked": {
+    "en": "The organization only allows access from approved IP addresses, and this computer's address is not on its list. Ask the organization's GitHub administrator to allow this computer's address, then verify again.",
+    "de": "Die Organisation erlaubt den Zugriff nur von freigegebenen IP-Adressen, und die Adresse dieses Rechners steht nicht auf der Liste. Bitte den GitHub-Administrator der Organisation, die Adresse dieses Rechners freizugeben, und prüfe die Verbindung erneut."
   }
 }

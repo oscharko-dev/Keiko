@@ -1,6 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  createGitHubRepositoryScope,
+  gitHubReviewRefusalMessage,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatToolAuthorityEnvelope } from "@oscharko-dev/keiko-contracts";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -106,12 +109,38 @@ function response(
   return { kind: "response", status, headers: new Headers(), body };
 }
 
+interface TransportState {
+  callback?: () => void;
+  baseRef?: string;
+  head?: string;
+  /** What GitHub's comparison answers, when a test needs another answer than two moved commits. */
+  compare?: Record<string, unknown>;
+  /** A review thread GitHub returns for the repository's pull request #7. */
+  thread?: Record<string, unknown>;
+}
+
+function threadReply(
+  state: TransportState,
+  query: { readonly kind: string; readonly path?: string },
+): Awaited<ReturnType<GitHubConnectionRuntime["request"]>> | undefined {
+  if (state.thread === undefined) return undefined;
+  if (query.kind === "rest" && query.path === `/repositories/${String(REPOSITORY.id)}`)
+    return response({ id: REPOSITORY.id, node_id: "R_source", full_name: "synthetic/source" });
+  if (query.kind !== "review-threads") return undefined;
+  const reviewThreads = { pageInfo: { hasNextPage: false }, nodes: [state.thread] };
+  return response({
+    data: { node: { databaseId: REPOSITORY.id, pullRequest: { reviewThreads } } },
+  });
+}
+
 function transportFixture(): {
   readonly transport: GitHubConnectionRuntime;
   readonly write: ReturnType<typeof vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>>;
-  readonly beforeReviews: { callback?: () => void; baseRef?: string };
+  readonly beforeReviews: TransportState;
+  readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
 } {
-  const beforeReviews: { callback?: () => void; baseRef?: string } = {};
+  const beforeReviews: TransportState = {};
+  const activityLog = createBufferedServerLogSink();
   const write = vi.fn<NonNullable<GitHubConnectionRuntime["write"]>>(() =>
     Promise.resolve(
       response({ message: "Forbidden", documentation_url: "https://docs.github.com/rest" }, 403),
@@ -119,7 +148,7 @@ function transportFixture(): {
   );
   const transport: GitHubConnectionRuntime = {
     reserveSearch: () => undefined,
-    activityLog: createBufferedServerLogSink(),
+    activityLog,
     custody: {
       list: () => [],
       save: vi.fn(),
@@ -133,15 +162,27 @@ function transportFixture(): {
     read: () => undefined,
     write,
     request: (_identity, query) => {
+      const thread = threadReply(beforeReviews, query);
+      if (thread !== undefined) return Promise.resolve(thread);
       if (query.kind === "rest" && query.path.endsWith("/reviews")) {
         beforeReviews.callback?.();
         return Promise.resolve(response([]));
       }
+      if (query.kind === "rest" && query.path.includes("/compare/"))
+        return Promise.resolve(
+          response(
+            beforeReviews.compare ?? {
+              total_commits: 2,
+              behind_by: 0,
+              files: [{ filename: "src/moved.ts" }],
+            },
+          ),
+        );
       return Promise.resolve(
         response({
           number: 7,
           state: "open",
-          head: { sha: HEAD },
+          head: { sha: beforeReviews.head ?? HEAD },
           base: { sha: "d".repeat(40), ref: beforeReviews.baseRef ?? "main" },
           user: { id: 5 },
           changed_files: 0,
@@ -151,7 +192,7 @@ function transportFixture(): {
       );
     },
   };
-  return { transport, write, beforeReviews };
+  return { transport, write, beforeReviews, activityLog };
 }
 
 type Owner = ReturnType<typeof createCodingGitHubReviews>;
@@ -164,12 +205,13 @@ function fixture(
   readonly context: ManagedMcpInvocationContext;
   readonly write: ReturnType<typeof transportFixture>["write"];
   readonly beforeReviews: ReturnType<typeof transportFixture>["beforeReviews"];
+  readonly activityLog: ReturnType<typeof transportFixture>["activityLog"];
   readonly revoke: () => void;
   readonly abort: () => void;
   readonly replaceTurn: () => void;
 } {
   const { store, snapshots, replaceTurn } = nativeStore(registerCleanup, mode);
-  const { transport, write, beforeReviews } = transportFixture();
+  const { transport, write, beforeReviews, activityLog } = transportFixture();
   const controller = new AbortController();
   let mayWrite = true;
   const owner = createCodingGitHubReviews({
@@ -202,6 +244,7 @@ function fixture(
     context,
     write,
     beforeReviews,
+    activityLog,
     replaceTurn,
     abort: (): void => {
       controller.abort();
@@ -327,6 +370,42 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
   },
 );
 
+it("keeps the commits and files that arrived when the head moved before the card", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  f.beforeReviews.head = "f".repeat(40);
+  const headDelta = { commits: 2, files: 1, filesAtLeast: false, rewritten: false } as const;
+  await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
+    reason: "pull-request-changed",
+    headDelta,
+  });
+  expect(gitHubReviewRefusalMessage("pull-request-changed", headDelta)).toMatch(
+    /Since the staged revision: 2 commits and 1 file changed\.$/u,
+  );
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("keeps rewritten history, with no count, when the head moved before the card", async ({
+  onTestFinished,
+}) => {
+  const f = fixture(onTestFinished);
+  const request = await preview(f);
+  f.beforeReviews.head = "f".repeat(40);
+  // GitHub's comparison from the reviewed commit to an ancestor: 0 commits, 0 files, behind by 5.
+  f.beforeReviews.compare = { total_commits: 0, behind_by: 5, files: [] };
+  const headDelta = { rewritten: true, behindBy: 5 } as const;
+  await expect(f.owner.preview(SUBMIT, request.args)).resolves.toEqual({
+    reason: "pull-request-changed",
+    headDelta,
+  });
+  expect(gitHubReviewRefusalMessage("pull-request-changed", headDelta)).toMatch(
+    /history was rewritten.*5 commits.*no count of changes is given\.$/iu,
+  );
+  expect(f.write).not.toHaveBeenCalled();
+});
+
 it("expires an unclaimed approval before the longer task authority ends", async ({
   onTestFinished,
 }) => {
@@ -378,6 +457,53 @@ it.each(["replaceTurn", "revoke", "abort"] as const)(
   },
 );
 
+// #4659: the approval names the thread as GitHub shows it, so the person can recognise it.
+it("reads the thread's file, line, author and opening comment for the approval", async () => {
+  const f = fixture(onTestFinished);
+  const args = { number: 7, threadId: "PRRT_fixture", repository: "synthetic/source" };
+  const signal = new AbortController().signal;
+  // A thread GitHub does not return is named as such, not as an opaque failure.
+  await expect(f.owner.describeThread(args, signal)).resolves.toEqual({
+    reason: "github-response-unavailable",
+  });
+  f.beforeReviews.thread = {
+    id: "PRRT_fixture",
+    isResolved: false,
+    path: "src/moved.ts",
+    line: 4,
+    comments: {
+      totalCount: 2,
+      nodes: [{ body: "Rename this.", author: { login: "fixture-reviewer" } }],
+    },
+  };
+  await expect(f.owner.describeThread(args, signal)).resolves.toEqual({
+    path: "src/moved.ts",
+    line: 4,
+    author: "fixture-reviewer",
+    excerpt: "Rename this.",
+  });
+  await expect(
+    f.owner.describeThread({ ...args, repository: "other/outside" }, signal),
+  ).resolves.toBeUndefined();
+  await expect(
+    f.owner.describeThread({ ...args, threadId: "PRRT_other" }, signal),
+  ).resolves.toEqual({ reason: "invalid-arguments" });
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+it("carries the closed reason of a failed thread read to the model and the Activity Log", async () => {
+  const f = fixture(onTestFinished);
+  const args = { number: 7, threadId: "PRRT_fixture", repository: "synthetic/source" };
+  f.beforeReviews.thread = { id: "PRRT_other", isResolved: false, path: "a.ts", comments: {} };
+  const described = await f.owner.describeThread(args, new AbortController().signal);
+  expect(described).toEqual({ reason: "invalid-arguments" });
+  const refused = f.activityLog.events.filter((event) => event.op === "github.review.workflow");
+  expect(refused.at(-1)).toMatchObject({
+    op: "github.review.workflow",
+    extra: { phase: "confirm", outcome: "refused", reason: "invalid-arguments" },
+  });
+});
+
 it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
   "requires the exact reviewed repository and thread before resolving feedback in %s",
   (mode) => {
@@ -390,6 +516,12 @@ it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const
       "synthetic/source#7",
       "PRRT_fixture",
     ]);
+    // The Workbench card names the same target as facts, never by parsing the resources (#4612).
+    expect(target?.thread).toEqual({
+      repository: "synthetic/source",
+      number: 7,
+      threadId: "PRRT_fixture",
+    });
     expect(owner.previewThread({ ...args, repository: "other/outside" })).toBeUndefined();
     const call = {
       sessionId: "session_one",

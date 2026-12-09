@@ -1261,6 +1261,16 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.help.worktree":
     "Creates a new task workspace on its own branch; this run keeps working here.",
   "codingWorkbench.approval.native.help.jira": "Makes exactly this change in Jira, once.",
+  "codingWorkbench.approval.native.help.githubThread":
+    "Marks exactly this review thread as resolved on GitHub, once. Nothing else changes, and the thread can be reopened on GitHub.",
+  "codingWorkbench.approval.native.githubThread.repository": "Repository",
+  "codingWorkbench.approval.native.githubThread.pullRequest": "Pull request",
+  "codingWorkbench.approval.native.githubThread.thread": "Review thread",
+  "codingWorkbench.approval.native.githubThread.file": "File",
+  "codingWorkbench.approval.native.githubThread.line": "Line",
+  "codingWorkbench.approval.native.githubThread.author": "Author",
+  "codingWorkbench.approval.native.githubThread.excerpt": "Start of the first comment",
+  "codingWorkbench.approval.native.githubThread.excerptShortened": "The comment is shortened here.",
   "codingWorkbench.approval.native.help.schedule":
     "Changes when Keiko continues this task on its own, in the mode you chose for it.",
   "codingWorkbench.approval.native.resources": "Requested command, paths, or addresses",
@@ -1280,6 +1290,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.execute": "Code Mode script",
   "codingWorkbench.approval.native.permission.worktree": "New task workspace",
   "codingWorkbench.approval.native.permission.jira": "Jira change",
+  "codingWorkbench.approval.native.permission.githubReview": "Publish this review?",
+  "codingWorkbench.approval.native.permission.githubReply": "Publish this reply?",
+  "codingWorkbench.approval.native.permission.githubThread": "Resolve review thread",
   "codingWorkbench.approval.native.permission.schedule": "Scheduled continuation",
   "codingWorkbench.approval.native.permission.other": "Native action",
   "codingWorkbench.approval.native.label.native-shell": "Native shell command",

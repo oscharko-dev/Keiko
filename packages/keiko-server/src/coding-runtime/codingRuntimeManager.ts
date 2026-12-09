@@ -3605,6 +3605,9 @@ function nativeActionReviewFacts(
       resources: action.resources,
       ...(action.jira === undefined ? {} : { jira: action.jira }),
       ...(action.githubReview === undefined ? {} : { githubReview: action.githubReview }),
+      ...(action.githubThreadDigest === undefined || action.githubThread === undefined
+        ? {}
+        : { githubThread: action.githubThread }),
     },
     paths,
     pathsTruncated: false,

@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
+import { PULL_CONFLICT_FILES_MAX } from "./gitDelivery/syncPullRecovery.js";
 import { CHAT_GIT_DESTINATION_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
 import * as gitDeliveryExecution from "./gitDelivery/execution.js";
@@ -71,6 +73,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { isolateGitConfiguration } from "./gitDelivery/gitFixtureConfiguration.test-support.js";
 
 const MODEL = "folder-chat-model";
 const SELECTED = "folder.files.turn-selected";
@@ -1266,6 +1269,18 @@ function git(root: string, args: readonly string[]): string {
 }
 
 /**
+ * The Git configuration the product's own Git reads in this test: an empty home and no system file,
+ * never the developer's `~/.gitconfig` (a commit signer, a hooks path, a rewrite rule), so a pull
+ * that creates a commit never reaches a real signing key.
+ */
+function isolatedGitConfiguration(): void {
+  isolateGitConfiguration(tempDir("keiko-folder-turn-home-"));
+  cleanup.push(() => {
+    vi.unstubAllEnvs();
+  });
+}
+
+/**
  * The test's own network Git: the isolated configuration, with HTTP allowed. Asynchronous, because
  * the HTTP remote is served by this same process and a synchronous child would block it.
  */
@@ -1317,10 +1332,62 @@ async function writeTurn(
   return pending;
 }
 
+/** A model that asks for one Git write per step, in order, and then answers. */
+function gitWriteSequenceModel(steps: readonly Record<string, unknown>[]): ModelPort {
+  let calls = 0;
+  return {
+    call: (request): Promise<NormalizedResponse> => {
+      const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+      const answer = response(++calls);
+      admission?.settle(answer.usage, true, "observed");
+      const args = steps[calls - 1];
+      if (args === undefined) return Promise.resolve(answer);
+      if (request.toolCatalog?.kind !== "bound") throw new Error("Expected a bound tool catalog");
+      const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
+      const id = `repository-write-${String(calls)}`;
+      return Promise.resolve({
+        ...answer,
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: [bridge.bind({ id, name: "git_write", arguments: args })],
+      });
+    },
+  };
+}
+
+/** One turn of several Git writes; approves every card it shows and returns how many it showed. */
+async function sequenceTurn(
+  f: Fixture,
+  steps: readonly Record<string, unknown>[],
+): Promise<number> {
+  writeTurns += 1;
+  const turn = await f.createTurn(`repository-write-proof-${String(writeTurns)}`);
+  if (turn === undefined) throw new Error("Expected a repository turn");
+  const cards = new Set<string>();
+  const decisions: Promise<void>[] = [];
+  turn.onTranscript((message) => {
+    for (const { approval } of message.toolTranscript?.exchanges ?? []) {
+      if (approval?.kind !== "mcp-chat-write" || approval.state !== "pending") continue;
+      if (cards.has(approval.approvalId)) continue;
+      cards.add(approval.approvalId);
+      decisions.push(approveIndex(f, approval));
+    }
+  });
+  await turn.call(
+    turn.meter(gitWriteSequenceModel(steps)),
+    { modelId: MODEL, messages: [{ role: "user", content: "Please take care of it." }] },
+    new AbortController().signal,
+  );
+  await Promise.all(decisions);
+  return cards.size;
+}
+
 /** The closed reason the last Chat Git write recorded, from either owner's vocabulary. */
+// The order the result's own reason is composed in (`chatGitWrite.ts`): a closed reason, then a
+// sync outcome, then the kernel's category.
 function lastReason(): unknown {
   const extra = lastWrite();
-  return extra?.reason ?? extra?.kernelReason;
+  return extra?.reason ?? extra?.syncOutcome ?? extra?.kernelReason;
 }
 
 const CONFLICTED = "<<<<<<< ours\nApril\n=======\nMay\n>>>>>>> theirs\n";
@@ -1822,18 +1889,8 @@ describe("Chat Git write refusals and drift", () => {
   it.each([
     ["commit on a detached HEAD", commitPlan, "detached", { reason: "detached-head" }],
     ["stage on a detached HEAD", stageAll, "detached", { reason: "detached-head" }],
-    [
-      "commit during a conflicted merge",
-      commitPlan,
-      "merge",
-      { kernelReason: "operation-in-progress" },
-    ],
-    [
-      "stage during a conflicted merge",
-      stageAll,
-      "merge",
-      { kernelReason: "operation-in-progress" },
-    ],
+    ["commit during a conflicted merge", commitPlan, "merge", { reason: "merge-in-progress" }],
+    ["stage during a conflicted merge", stageAll, "merge", { reason: "merge-in-progress" }],
     [
       "commit beside conflicts a stash left",
       commitPlan,
@@ -1906,14 +1963,12 @@ describe("Chat Git write refusals and drift", () => {
     }
   });
 
-  it("refuses to create a branch that exists, or from a detached or unborn HEAD", async () => {
+  it("refuses to create a branch that exists, or from an unborn HEAD, and refuses a push from a detached one", async () => {
     const f = repositoryFixture("autonomous-delivery");
     await writeTurn(f, { operation: "git.branch-create", branch: "main" });
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "branch-exists" });
     expect(lastErrorKind()).toBe("target-exists");
     git(f.root, ["switch", "--quiet", "--detach", "HEAD"]);
-    await writeTurn(f, { operation: "git.branch-create", branch: "feature/a" });
-    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "detached-head" });
     await writeTurn(f, { operation: "git.push" });
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "detached-head" });
     const unborn = fixture({ message: "Please take care of the repository." });
@@ -1925,6 +1980,96 @@ describe("Chat Git write refusals and drift", () => {
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "unborn-head" });
     expect(() => git(f.root, ["rev-parse", "--verify", "feature/a"])).toThrow();
   });
+
+  it("saves work from a detached HEAD on a new branch", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    git(f.root, ["switch", "--quiet", "--detach", "HEAD"]);
+    git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Work on a detached HEAD"]);
+    const work = git(f.root, ["rev-parse", "HEAD"]);
+    await writeTurn(f, { operation: "git.branch-create", branch: "feature/saved" });
+    expect(lastWrite()).toMatchObject({ operation: "git.branch-create", outcome: "completed" });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("feature/saved");
+    expect(git(f.root, ["rev-parse", "feature/saved"])).toBe(work);
+  });
+
+  it("starts a new branch at a local branch, a remote-tracking branch or a commit", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const main = git(f.root, ["rev-parse", "main"]);
+    const remote = await remoteCommit(bare);
+    await writeTurn(f, { operation: "git.fetch" });
+    const starts = [
+      ["from-main", "main", main],
+      ["from-remote", "origin/topic/plan", remote],
+      ["from-commit", main, main],
+    ] as const;
+    for (const [branch, startPoint, expected] of starts) {
+      git(f.root, ["switch", "--quiet", "topic/plan"]);
+      const pending = await writeTurn(f, { operation: "git.branch-create", branch, startPoint });
+      expect(pending).toBeUndefined();
+      expect(lastWrite()).toMatchObject({ operation: "git.branch-create", outcome: "completed" });
+      expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe(branch);
+      expect(git(f.root, ["rev-parse", branch])).toBe(expected);
+    }
+  });
+
+  it("refuses a start point that names no commit, or reads as an option or a revision expression", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await writeTurn(f, {
+      operation: "git.branch-create",
+      branch: "feature/a",
+      startPoint: "ghost",
+    });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "start-point-not-found" });
+    for (const startPoint of [
+      "--upload-pack=x",
+      "-x",
+      "HEAD~1",
+      "main^",
+      "a..b",
+      "refs/heads/main",
+      "HEAD",
+    ]) {
+      await writeTurn(f, { operation: "git.branch-create", branch: "feature/a", startPoint });
+      expect(lastWrite()).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+    }
+    expect(() => git(f.root, ["rev-parse", "--verify", "feature/a"])).toThrow();
+  });
+
+  it.each([
+    [
+      "rebase-merge",
+      "rebase-in-progress",
+      (root: string): void => {
+        mkdirSync(join(root, ".git", "rebase-merge"));
+      },
+    ],
+    [
+      "CHERRY_PICK_HEAD",
+      "cherry-pick-in-progress",
+      (root: string): void => {
+        writeFileSync(join(root, ".git", "CHERRY_PICK_HEAD"), "x\n");
+      },
+    ],
+    [
+      "REVERT_HEAD",
+      "revert-in-progress",
+      (root: string): void => {
+        writeFileSync(join(root, ".git", "REVERT_HEAD"), "x\n");
+      },
+    ],
+  ] as const)(
+    "names the %s in progress when it refuses a branch",
+    async (_state, reason, begin) => {
+      const f = repositoryFixture("autonomous-delivery");
+      begin(f.root);
+      expect(
+        await writeTurn(f, { operation: "git.branch-create", branch: "feature/a" }, "approve"),
+      ).toBeUndefined();
+      expect(lastWrite()).toMatchObject({ outcome: "blocked", reason });
+    },
+  );
 
   it("refuses a push to a remote name the repository does not have", async () => {
     const f = repositoryFixture("autonomous-delivery");
@@ -2091,7 +2236,7 @@ describe("Chat Git write refusals and drift", () => {
     expect(await writeTurn(f, { operation: "git.push" }, "approve")).toBeUndefined();
     expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "unresolved-conflicts" });
     await writeTurn(f, { operation: "git.branch-create", branch: "feature/a" }, "approve");
-    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "unresolved-conflicts" });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
   });
 
   it("names every destination a push goes to", async () => {
@@ -2140,6 +2285,412 @@ describe("Chat Git write refusals and drift", () => {
     expect(git(f.root, ["rev-parse", "HEAD~1"])).toBe(local);
     expect(lastWrite()?.outcome).toBe("failed");
     expect(lastReason()).toBe("not-fast-forward");
+  });
+
+  it("answers a repeated fetch or plain pull after a diverged pull without another card", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    await remoteCommit(bare, "# Plan\n\nRemote\n");
+    git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
+    const diverged = git(f.root, ["rev-parse", "HEAD"]);
+    const steps = [
+      { operation: "git.pull" },
+      { operation: "git.fetch" },
+      { operation: "git.pull" },
+    ];
+    expect(await sequenceTurn(f, steps)).toBe(1);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(diverged);
+    const writes = sink.events.filter((entry) => entry.op === "chat.git.write").slice(-3);
+    expect(
+      writes.map(({ extra }) => [extra?.operation, extra?.outcome, extra?.syncOutcome]),
+    ).toEqual([
+      ["git.pull", "failed", "not-fast-forward"],
+      ["git.fetch", "blocked", "not-fast-forward"],
+      ["git.pull", "blocked", "not-fast-forward"],
+    ]);
+  });
+
+  it("still asks for a fetch from another remote after a diverged pull", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    git(f.root, ["remote", "add", "mirror", git(f.root, ["remote", "get-url", "origin"])]);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare, "# Plan\n\nRemote\n");
+    git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
+    const steps = [
+      { operation: "git.pull" },
+      { operation: "git.fetch", remote: "mirror" },
+      { operation: "git.pull" },
+    ];
+    expect(await sequenceTurn(f, steps)).toBe(2);
+    expect(git(f.root, ["rev-parse", "refs/remotes/mirror/topic/plan"])).toBe(remoteHead);
+    const writes = sink.events.filter((entry) => entry.op === "chat.git.write").slice(-3);
+    expect(writes.map(({ extra }) => [extra?.operation, extra?.outcome])).toEqual([
+      ["git.pull", "failed"],
+      ["git.fetch", "completed"],
+      ["git.pull", "blocked"],
+    ]);
+  });
+
+  it("still asks for a pull with a strategy after a diverged pull, and joins the branches", async () => {
+    const f = repositoryFixture("supervised-coding");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare, "# Plan\n\nRemote\n");
+    git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
+    const diverged = git(f.root, ["rev-parse", "HEAD"]);
+    const steps = [{ operation: "git.pull" }, { operation: "git.pull", strategy: "merge" }];
+    expect(await sequenceTurn(f, steps)).toBe(2);
+    expect(git(f.root, ["rev-parse", "HEAD^1"])).toBe(diverged);
+    expect(git(f.root, ["rev-parse", "HEAD^2"])).toBe(remoteHead);
+    expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+  });
+
+  /**
+   * The arguments are refused before anyone is asked and before Git runs: either the tool's own
+   * schema stops them (no write line), or the planner records a refusal.
+   */
+  async function expectRefusedBeforeAnyone(
+    f: Fixture,
+    args: Record<string, unknown>,
+  ): Promise<void> {
+    const lines = (): number => sink.events.filter((entry) => entry.op === "chat.git.write").length;
+    const before = lines();
+    expect(await writeTurn(f, args)).toBeUndefined();
+    if (lines() > before)
+      expect(lastWrite()).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+  }
+
+  /** What the model learned from the last tool result of this chat. */
+  function lastToolData(f: Fixture): Record<string, unknown> | undefined {
+    const exchange = f.deps.store
+      .listMessages(f.chatId)
+      .flatMap((entry) => [...(entry.toolTranscript?.exchanges ?? [])])
+      .at(-1);
+    return (exchange?.result?.data ?? undefined) as Record<string, unknown> | undefined;
+  }
+
+  /** A diverged branch: the remote and the local branch each gained a commit. */
+  async function divergedBranch(
+    f: Fixture,
+    remotePlan: string | undefined,
+    localPlan: string | undefined,
+  ): Promise<{ readonly local: string; readonly remote: string }> {
+    isolatedGitConfiguration();
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remote = await remoteCommit(bare, remotePlan);
+    if (localPlan !== undefined) {
+      writeFileSync(join(f.root, "docs/plan.md"), localPlan);
+      git(f.root, ["commit", "--quiet", "-am", "Local change"]);
+    } else git(f.root, ["commit", "--quiet", "--allow-empty", "-m", "Local change"]);
+    return { local: git(f.root, ["rev-parse", "HEAD"]), remote };
+  }
+
+  it.each(["rebase", "merge"] as const)(
+    "pulls a diverged branch by %s after the person approves, and shows the strategy on the card",
+    async (strategy) => {
+      const f = repositoryFixture("supervised-coding");
+      const { local, remote } = await divergedBranch(f, undefined, undefined);
+      const pending = await writeTurn(f, { operation: "git.pull", strategy });
+      // The card names the branch that comes in, not only the local branch and the strategy.
+      expect(pending?.gitWrite).toMatchObject({
+        operation: "git.pull",
+        strategy,
+        branch: "topic/plan",
+        upstream: "origin/topic/plan",
+      });
+      expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+      const head = git(f.root, ["rev-parse", "HEAD"]);
+      expect(head).not.toBe(local);
+      // The remote's commit is part of the joined branch (the command throws when it is not).
+      git(f.root, ["merge-base", "--is-ancestor", remote, head]);
+      expect(git(f.root, ["status", "--porcelain"])).toBe("");
+      // The history shape tells the strategies apart: a merge commit has both parents, a rebase
+      // replays the local commit on the remote's, so the head has the one.
+      const parents = git(f.root, ["rev-list", "--parents", "--max-count=1", "HEAD"])
+        .split(" ")
+        .slice(1);
+      expect(parents).toHaveLength(strategy === "merge" ? 2 : 1);
+      if (strategy === "rebase") expect(parents).toEqual([remote]);
+    },
+  );
+
+  it.each(["rebase", "merge"] as const)(
+    "asks for a %s pull in Full access, which creates or rewrites commits",
+    async (strategy) => {
+      const f = repositoryFixture("autonomous-delivery");
+      const { local } = await divergedBranch(f, undefined, undefined);
+      const pending = await writeTurn(f, { operation: "git.pull", strategy });
+      expect(pending?.gitWrite).toMatchObject({ operation: "git.pull", strategy });
+      expect(git(f.root, ["rev-parse", "HEAD"])).not.toBe(local);
+      expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+    },
+  );
+
+  it("does not ask for a plain fast-forward pull in Full access", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const remoteHead = await remoteCommit(bare, undefined);
+    expect(await writeTurn(f, { operation: "git.pull" })).toBeUndefined();
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(remoteHead);
+    expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+  });
+
+  it.each(MODES.flatMap((mode) => ["topic/prüfung", "fix/#12"].map((name) => [mode, name])))(
+    "pulls a branch whose name is not plain ASCII in %s (%s)",
+    async (mode, name) => {
+      const f = repositoryFixture(mode as CodingWorkbenchMode);
+      git(f.root, ["switch", "--quiet", "-c", name]);
+      await withHttpRemote(f);
+      await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", name]);
+      const pending = await writeTurn(f, { operation: "git.pull" });
+      expect(pending !== undefined).toBe(mode !== "autonomous-delivery");
+      expect(lastWrite()).toMatchObject({ operation: "git.pull", outcome: "completed" });
+    },
+  );
+
+  it.each(["rebase", "merge"] as const)(
+    "undoes a %s pull that conflicts, changes nothing and names the conflicted files",
+    async (strategy) => {
+      const f = repositoryFixture("autonomous-delivery");
+      const { local } = await divergedBranch(f, "# Plan\n\nRemote\n", "# Plan\n\nLocal\n");
+      const tree = git(f.root, ["rev-parse", "HEAD^{tree}"]);
+      await writeTurn(f, { operation: "git.pull", strategy });
+      expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "pull-conflicts" });
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+      expect(git(f.root, ["rev-parse", "HEAD^{tree}"])).toBe(tree);
+      expect(git(f.root, ["status", "--porcelain"])).toBe("");
+      expect(readFileSync(join(f.root, "docs/plan.md"), "utf8")).toBe("# Plan\n\nLocal\n");
+      for (const state of ["MERGE_HEAD", "rebase-merge", "rebase-apply"])
+        expect(existsSync(join(f.root, ".git", state))).toBe(false);
+      expect(lastToolData(f)).toMatchObject({ reason: "pull-conflicts", paths: ["docs/plan.md"] });
+    },
+  );
+
+  it("counts every conflicted file when the list of names is cut", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    isolatedGitConfiguration();
+    const bare = await withHttpRemote(f);
+    const total = PULL_CONFLICT_FILES_MAX + 10;
+    const names = Array.from({ length: total }, (_unused, at) => `docs/c${String(at)}.md`);
+    for (const name of names) writeFileSync(join(f.root, name), "base\n");
+    git(f.root, ["add", "--", "docs"]);
+    git(f.root, ["commit", "--quiet", "-m", "Many files"]);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const other = tempDir("keiko-chat-git-other-");
+    await gitNetwork(other, ["clone", "--quiet", "--branch", "topic/plan", bare, "."]);
+    for (const name of names) writeFileSync(join(other, name), "remote\n");
+    git(other, [
+      "-c",
+      "user.name=Other",
+      "-c",
+      "user.email=o@example.invalid",
+      "commit",
+      "--quiet",
+      "-am",
+      "Remote",
+    ]);
+    await gitNetwork(other, ["push", "--quiet", "origin", "topic/plan"]);
+    for (const name of names) writeFileSync(join(f.root, name), "local\n");
+    git(f.root, ["commit", "--quiet", "-am", "Local"]);
+    await writeTurn(f, { operation: "git.pull", strategy: "merge" });
+    expect(lastWrite()).toMatchObject({
+      outcome: "blocked",
+      reason: "pull-conflicts",
+      pathCount: total,
+    });
+    const data = lastToolData(f);
+    expect(data).toMatchObject({ reason: "pull-conflicts", pathCount: total });
+    expect((data?.paths as string[]).length).toBeLessThan(total);
+  });
+
+  it("refuses a strategy pull with a dirty tree, and an unknown strategy, before anyone is asked", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const { local } = await divergedBranch(f, undefined, undefined);
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nUnsaved\n");
+    expect(await writeTurn(f, { operation: "git.pull", strategy: "merge" })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", syncOutcome: "dirty-worktree" });
+    expect(readFileSync(join(f.root, "docs/plan.md"), "utf8")).toBe("# Plan\n\nUnsaved\n");
+    for (const args of [
+      { operation: "git.pull", strategy: "squash" },
+      { operation: "git.pull", strategy: "--rebase" },
+      { operation: "git.pull", strategy: 1 },
+      { operation: "git.pull", strategy: "" },
+      { operation: "git.fetch", strategy: "merge" },
+    ])
+      await expectRefusedBeforeAnyone(f, args);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("refuses a strategy pull during the person's own merge and leaves that merge untouched", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    // Git's own marker of a merge in progress, as the person's terminal left it.
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    expect(await writeTurn(f, { operation: "git.pull", strategy: "rebase" })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("refuses a plain pull during the person's own merge before anyone is asked", async () => {
+    const f = repositoryFixture("governed-assist");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    expect(await writeTurn(f, { operation: "git.pull" })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("names the person's merge, not the changes it left, when a strategy pull meets it", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    // A merge that stopped on a conflict leaves both the marker and changed files behind.
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    writeFileSync(
+      join(f.root, "docs/plan.md"),
+      "<<<<<<< ours\nlocal\n=======\nremote\n>>>>>>> theirs\n",
+    );
+    expect(await writeTurn(f, { operation: "git.pull", strategy: "merge" })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("refuses an approved plain pull when the person started a merge while the card was open", async () => {
+    const f = repositoryFixture("governed-assist");
+    const { local, remote } = await divergedBranch(f, undefined, undefined);
+    const pending = await writeTurn(f, { operation: "git.pull" }, "approve", () => {
+      writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    });
+    expect(pending?.gitWrite).toMatchObject({ operation: "git.pull" });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "merge-in-progress" });
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+  });
+
+  it("still fetches during the person's own merge, which leaves the working tree alone", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const { remote } = await divergedBranch(f, undefined, undefined);
+    writeFileSync(join(f.root, ".git", "MERGE_HEAD"), `${remote}\n`);
+    await writeTurn(f, { operation: "git.fetch" });
+    expect(lastWrite()).toMatchObject({ operation: "git.fetch", outcome: "completed" });
+    expect(git(f.root, ["rev-parse", "refs/remotes/origin/topic/plan"])).toBe(remote);
+    expect(readFileSync(join(f.root, ".git", "MERGE_HEAD"), "utf8")).toBe(`${remote}\n`);
+  });
+
+  it("does not call a plain pull's missing upstream branch a missing pull request", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    git(bare, ["update-ref", "-d", "refs/heads/topic/plan"]);
+    await writeTurn(f, { operation: "git.pull" });
+    expect(lastWrite()).toMatchObject({ operation: "git.pull" });
+    expect(lastWrite()).not.toMatchObject({ reason: "pull-request-not-found" });
+  });
+
+  /** Gives the remote a pull request head, as GitHub does, and returns its commit. */
+  async function withPullRequest(f: Fixture, number: number): Promise<string> {
+    const bare = await withHttpRemote(f);
+    await gitNetwork(f.root, ["push", "--quiet", "--set-upstream", "origin", "topic/plan"]);
+    const head = await remoteCommit(bare);
+    git(bare, ["update-ref", `refs/pull/${String(number)}/head`, head]);
+    return head;
+  }
+
+  it.each([
+    ["governed-assist", true],
+    ["supervised-coding", true],
+    ["autonomous-delivery", false],
+  ] as const)(
+    "checks out a pull request into a new branch in %s (asks: %s)",
+    async (mode, asks) => {
+      const f = repositoryFixture(mode);
+      const head = await withPullRequest(f, 7);
+      const pending = await writeTurn(f, { operation: "git.pr-checkout", number: 7 });
+      expect(pending !== undefined).toBe(asks);
+      if (asks)
+        expect(pending?.gitWrite).toMatchObject({
+          operation: "git.pr-checkout",
+          pullRequest: 7,
+          branch: "pull/7",
+          remote: "origin",
+        });
+      expect(lastWrite()).toMatchObject({ operation: "git.pr-checkout", outcome: "completed" });
+      expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("pull/7");
+      expect(git(f.root, ["rev-parse", "HEAD"])).toBe(head);
+    },
+  );
+
+  it("checks out a pull request into a branch the person named", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    const head = await withPullRequest(f, 12);
+    await writeTurn(f, {
+      operation: "git.pr-checkout",
+      number: 12,
+      branch: "review/fix",
+      remote: "origin",
+    });
+    expect(lastWrite()).toMatchObject({ outcome: "completed" });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("review/fix");
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(head);
+  });
+
+  it("refuses a pull request checkout on a dirty tree, a detached HEAD or an existing branch", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withPullRequest(f, 7);
+    const local = git(f.root, ["rev-parse", "HEAD"]);
+    writeFileSync(join(f.root, "docs/plan.md"), "# Plan\n\nUnsaved\n");
+    expect(await writeTurn(f, { operation: "git.pr-checkout", number: 7 })).toBeUndefined();
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", syncOutcome: "dirty-worktree" });
+    git(f.root, ["checkout", "--quiet", "--", "docs/plan.md"]);
+    await writeTurn(f, { operation: "git.pr-checkout", number: 7, branch: "main" });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "branch-exists" });
+    git(f.root, ["switch", "--quiet", "--detach", "HEAD"]);
+    await writeTurn(f, { operation: "git.pr-checkout", number: 7 });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "detached-head" });
+    expect(git(f.root, ["rev-parse", "HEAD"])).toBe(local);
+    expect(() => git(f.root, ["rev-parse", "--verify", "pull/7"])).toThrow();
+  });
+
+  it("leaves the repository on its branch when the pull request does not exist", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withPullRequest(f, 7);
+    await writeTurn(f, { operation: "git.pr-checkout", number: 99 });
+    expect(lastWrite()).toMatchObject({ outcome: "blocked", reason: "pull-request-not-found" });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("topic/plan");
+    expect(() => git(f.root, ["rev-parse", "--verify", "pull/99"])).toThrow();
+  });
+
+  it("refuses hostile pull request arguments before anyone is asked", async () => {
+    const f = repositoryFixture("autonomous-delivery");
+    await withPullRequest(f, 7);
+    const hostile = [
+      { number: 0 },
+      { number: -3 },
+      { number: 1.5 },
+      { number: "7" },
+      { number: 2_147_483_648 },
+      { number: 7, remote: "--upload-pack=x" },
+      { number: 7, branch: "-x" },
+      { number: 7, branch: "refs/heads/x" },
+      { number: 7, remote: "origin/../x" },
+    ];
+    for (const extra of hostile)
+      await expectRefusedBeforeAnyone(f, { operation: "git.pr-checkout", ...extra });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("topic/plan");
+  });
+
+  it("leaves the repository alone when the person rejects a pull request checkout", async () => {
+    const f = repositoryFixture("governed-assist");
+    await withPullRequest(f, 7);
+    const pending = await writeTurn(f, { operation: "git.pr-checkout", number: 7 }, "reject");
+    expect(pending?.gitWrite).toMatchObject({ pullRequest: 7 });
+    expect(lastWrite()).toMatchObject({ outcome: "approval-refused" });
+    expect(git(f.root, ["symbolic-ref", "--short", "HEAD"])).toBe("topic/plan");
   });
 
   it("refuses an approved pull when the branch changed while the card was open", async () => {

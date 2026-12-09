@@ -67,6 +67,10 @@ export interface ConnectorDraftStore {
    * appended later makes a new revision that is open again.
    */
   readonly complete: (id: string, owner: string, digest: string) => void;
+  /** Every draft of the owner that is still open (not completed), oldest first, without renewing it. */
+  readonly open: (owner: string) => readonly StagedJiraDraft[];
+  /** Removes one draft of this owner for good, so its digest can never be read again. */
+  readonly discard: (id: string, owner: string) => boolean;
   readonly size: () => number;
   /**
    * The fingerprint of the connection this owner is on now, or undefined when it has none. A draft
@@ -249,6 +253,13 @@ function newestOpen(
     : undefined;
 }
 
+/** The owner's drafts that are not completed, oldest first. */
+function openDrafts(drafts: Drafts, owner: string): readonly StagedJiraDraft[] {
+  return oldestFirst(drafts, owner)
+    .filter(({ id, digest }) => drafts.completedDigest(id) !== digest)
+    .flatMap(({ id }) => drafts.get(id, owner) ?? []);
+}
+
 /** The drafts still held: idle ones expired and the shared byte bound kept. */
 function sweeper(
   drafts: Drafts,
@@ -349,6 +360,8 @@ export function createConnectorDraftStore(
     complete: (id, owner, digest): void => {
       if (peek(id, owner)?.digest === digest) drafts.settle(id, digest);
     },
+    open: (owner): readonly StagedJiraDraft[] => openDrafts(swept(), owner),
+    discard: (id, owner): boolean => peek(id, owner) !== undefined && drafts.delete(id),
     size: () => drafts.size,
     ...connectionBinding(),
   };

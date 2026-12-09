@@ -67,13 +67,13 @@ export interface GitHubCodeContextPortOptions {
 
 function assertReadOnlyGhApiArgv(argv: readonly string[]): void {
   const subcommand = argv[0];
-  if (subcommand !== "api") throw new GitHubCodeContextPortError("gh-denied");
+  if (subcommand !== "api") throw new GitHubCodeContextPortError("connector-denied");
   for (const arg of argv) {
-    if (GH_API_DENY_FLAGS.includes(arg)) throw new GitHubCodeContextPortError("gh-denied");
+    if (GH_API_DENY_FLAGS.includes(arg)) throw new GitHubCodeContextPortError("connector-denied");
   }
   const endpoint = argv[1];
   if (endpoint === undefined || !/^\/?repos\//u.test(endpoint)) {
-    throw new GitHubCodeContextPortError("gh-denied");
+    throw new GitHubCodeContextPortError("connector-denied");
   }
 }
 
@@ -105,7 +105,7 @@ function githubHttpStatusClassOf(stderr: string): "rate-limited" | "server-error
 
 // A non-zero exit is transient — worth retrying, not a verdict about the object — when GitHub's own
 // response signals a rate limit or a server error. Anything else (a plain 404-shaped denial, a
-// missing scope) keeps its existing "gh-failed" classification.
+// missing scope) keeps its existing "connector-unavailable" classification.
 function isTransientGhExit(result: CommandResult): boolean {
   return githubHttpStatusClassOf(result.stderr) !== undefined;
 }
@@ -114,12 +114,12 @@ function isTransientGhExit(result: CommandResult): boolean {
 // GH_API_MAX_STDOUT_BYTES. Over-cap bytes here still mean the read was cut short, not malformed.
 function parseBoundedJson(stdout: string): unknown {
   if (Buffer.byteLength(stdout, "utf8") > GH_API_MAX_STDOUT_BYTES) {
-    throw new GitHubCodeContextPortError("gh-output-truncated");
+    throw new GitHubCodeContextPortError("connector-output-truncated");
   }
   try {
     return JSON.parse(stdout);
   } catch (error) {
-    throw new GitHubCodeContextPortError("gh-invalid-json", error);
+    throw new GitHubCodeContextPortError("connector-invalid-json", error);
   }
 }
 
@@ -154,11 +154,11 @@ async function runGhApi(
     // is what lets the truncation check below mean the byte cap and nothing else. A wall-time
     // timeout is transient (#3384 B5-13): the boundary rejects with `CommandTimeoutError` rather
     // than resolving a `CommandResult` with `timedOut: true`, so it must be classified HERE, before
-    // that distinction is lost to the generic `gh-failed` code.
+    // that distinction is lost to the generic `connector-unavailable` code.
     if (error instanceof CommandTimeoutError) {
-      throw new GitHubCodeContextPortError("gh-transient-failure", error);
+      throw new GitHubCodeContextPortError("connector-transient-failure", error);
     }
-    throw new GitHubCodeContextPortError("gh-failed", error);
+    throw new GitHubCodeContextPortError("connector-unavailable", error);
   }
 }
 
@@ -178,10 +178,10 @@ export function createGitHubCodeContextApiPort(
         // also presents as a non-zero exit (the kill) or as unparsable output (the marker). Reading
         // either of those first turns "the response did not fit" into "gh failed" or "GitHub sent
         // invalid JSON" — two defects that are not there.
-        if (result.truncated) throw new GitHubCodeContextPortError("gh-output-truncated");
+        if (result.truncated) throw new GitHubCodeContextPortError("connector-output-truncated");
         if (result.exitCode !== 0) {
           throw new GitHubCodeContextPortError(
-            isTransientGhExit(result) ? "gh-transient-failure" : "gh-failed",
+            isTransientGhExit(result) ? "connector-transient-failure" : "connector-unavailable",
           );
         }
         const parsed = parseBoundedJson(result.stdout);

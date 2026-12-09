@@ -137,10 +137,20 @@ function scriptedRunner(script: RunnerScript): ScriptedRunner {
     if (cmd === "status") return Promise.resolve(script.status ?? ok(porcelain()));
     if (cmd === "remote") return Promise.resolve(script.remote ?? ok("origin\n"));
     if (cmd === "fetch") return Promise.resolve(script.fetch ?? ok(""));
-    if (cmd === "pull") return Promise.resolve(script.pull ?? ok("Already up to date.\n"));
+    // A pull without a card runs as its fetch and then the fast-forward `merge` of the upstream, so
+    // a file Git ignores is never replaced; the scripted pull answer is the answer of that join.
+    if (cmd === "pull" || cmd === "merge")
+      return Promise.resolve(script.pull ?? ok("Already up to date.\n"));
     return Promise.resolve(ok(""));
   };
   return { runner, calls: () => calls, args: () => argsSeen };
+}
+
+/** A fetch ran as `fetch`; a pull ran as its fetch and then the fast-forward join, `merge`. */
+function expectOperationRan(calls: readonly string[], operation: "fetch" | "pull"): void {
+  expect(calls).toContain("fetch");
+  if (operation === "pull") expect(calls).toContain("merge");
+  expect(calls).not.toContain("pull");
 }
 
 function seams(script: RunnerScript): GitDeliverySyncSeams {
@@ -863,7 +873,7 @@ describe("sync approval mint", () => {
         modeDeps,
       );
       expect(executeResult.status).toBe(200);
-      expect(scripted.calls()).toContain(operation);
+      expectOperationRan(scripted.calls(), operation);
 
       const mintEvents = activity.events.filter(
         (event) => event.op === "git.delivery.sync.approval.minted",
@@ -881,7 +891,10 @@ describe("sync approval mint", () => {
         modeDeps,
       );
       expect(replay.status).toBe(403);
-      expect(scripted.calls().filter((call) => call === operation)).toHaveLength(1);
+      // The replay runs nothing: the one run is a fetch, and for a pull also its one join (`merge`).
+      const joined = operation === "pull" ? "merge" : "fetch";
+      expect(scripted.calls().filter((call) => call === "fetch")).toHaveLength(1);
+      expect(scripted.calls().filter((call) => call === joined)).toHaveLength(1);
     },
   );
 
@@ -966,7 +979,7 @@ describe("sync execute — admission redemption below autonomous-delivery", () =
     );
     expect(res.status).toBe(200);
     expect((res.body as GitSyncExecuteResponse).operation).toBe(operation);
-    expect(scripted.calls()).toContain(operation);
+    expectOperationRan(scripted.calls(), operation);
   });
 
   // Reviewer thread (PR #3506): pin that the userInitiated bypass in syncRoutes.ts's

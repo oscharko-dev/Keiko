@@ -13,6 +13,7 @@
 // type are enforced centrally by server.ts.
 
 import type { IncomingMessage } from "node:http";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import type { GitMutationCommand } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
@@ -115,12 +116,21 @@ function localMutationAuthorityTarget(command: GitMutationCommand): GitDeliveryA
 const BRANCH_CREATE_SPEC: LocalMutationSpec = {
   pattern: "/api/git-delivery/local-branch/create",
   operation: "branch-create",
-  allowedKeys: new Set([...sharedKeys, "branchName", "baseBranchName", "startPointRefHash"]),
+  allowedKeys: new Set([
+    ...sharedKeys,
+    "branchName",
+    "baseBranchName",
+    "startPointRefHash",
+    "startPointKind",
+  ]),
   parse: (obj) => {
     if (
       isNonEmptyString(obj.branchName) &&
       isNonEmptyString(obj.baseBranchName) &&
-      isNonEmptyString(obj.startPointRefHash)
+      isNonEmptyString(obj.startPointRefHash) &&
+      (obj.startPointKind === undefined || obj.startPointKind === "revision") &&
+      // A revision start names its commit by object id, never by an expression Git would resolve.
+      (obj.startPointKind !== "revision" || isGitObjectId(obj.startPointRefHash))
     ) {
       return {
         ok: true,
@@ -129,6 +139,8 @@ const BRANCH_CREATE_SPEC: LocalMutationSpec = {
           branchName: obj.branchName,
           baseBranchName: obj.baseBranchName,
           startPointRefHash: obj.startPointRefHash,
+          // A detached HEAD's commit names no local base branch; `baseBranchName` only labels it.
+          ...(obj.startPointKind === "revision" ? { startPointKind: "revision" as const } : {}),
         },
       };
     }

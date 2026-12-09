@@ -12,7 +12,7 @@ import {
   gitHubReviewReplyTargetKey,
   publishGitHubReview,
   publishGitHubReviewReply,
-  validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
   validateGitHubReviewReplyPublication,
   type GitHubReadProviderOptions,
   type GitHubReviewSubmitFailure,
@@ -52,7 +52,16 @@ const LABELS = {
   REQUEST_CHANGES: "Request changes",
 } as const;
 
-function confirmationText(review: GitHubReviewConfirmation): string {
+/** Where an inline comment sits; a range that crosses versions names the side of both ends. */
+function inlineSpan(comment: GitHubReviewConfirmation["comments"][number]): string {
+  const { side, line, startLine, startSide } = comment;
+  if (startLine === undefined) return `${side} line ${String(line)}`;
+  if (startSide !== undefined && startSide !== side)
+    return `${startSide} line ${String(startLine)} to ${side} line ${String(line)}`;
+  return `${side} lines ${String(startLine)} to ${String(line)}`;
+}
+
+export function confirmationText(review: GitHubReviewConfirmation): string {
   const action =
     review.replyTo === undefined
       ? LABELS[review.event]
@@ -67,7 +76,7 @@ function confirmationText(review: GitHubReviewConfirmation): string {
     review.body,
   ];
   for (const comment of review.comments)
-    body.push("", `${comment.path} · ${comment.side} line ${String(comment.line)}`, comment.body);
+    body.push("", `${comment.path} · ${inlineSpan(comment)}`, comment.body);
   return body.join("\n");
 }
 
@@ -120,10 +129,10 @@ function submit(
     });
     const key = gitHubReviewEffectKey(draft, event);
     if (ports.journal.state(key) !== "fresh") return publishGitHubReview(ports, draft, event);
-    const invalid =
-      checkGitHubReviewJournal(ports, key) ??
-      (await validateGitHubReviewPublication(ports.read, draft, event));
-    if (invalid !== undefined) return refused(invalid);
+    const journal = checkGitHubReviewJournal(ports, key);
+    if (journal !== undefined) return refused(journal);
+    const invalid = await validateGitHubReviewPublicationResult(ports.read, draft, event);
+    if (invalid !== undefined) return invalid;
     const guard = await reviewGuard(
       context,
       GITHUB_SUBMIT_REVIEW,

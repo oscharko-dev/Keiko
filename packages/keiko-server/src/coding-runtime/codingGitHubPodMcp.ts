@@ -322,6 +322,8 @@ class CodingGitHubPodService implements CodingGitHubPods {
     };
     return {
       previewThread: (args) => reviews()?.previewThread(args),
+      describeThread: (args, signal) =>
+        reviews()?.describeThread(args, signal) ?? Promise.resolve(undefined),
       preview: (tool, args, signal) =>
         reviews()?.preview(tool, args, signal) ??
         Promise.resolve({ reason: "confirmation-required" }),
@@ -441,8 +443,8 @@ class CodingGitHubPodService implements CodingGitHubPods {
               },
             ),
           activity: {
-            recordWrite: (id, tool, outcome, reason): void => {
-              recordEverydayGitHubWrite(log, id, tool, outcome, reason);
+            recordWrite: (id, tool, outcome, reason, otherGitHub): void => {
+              recordEverydayGitHubWrite(log, id, tool, outcome, reason, otherGitHub);
             },
             recordRead: (correlationId, operation, observation): void => {
               recordGitHubRead(log, correlationId, operation, observation);

@@ -1,12 +1,14 @@
-import type {
-  ChatGitChangeKind,
-  ChatGitWriteApprovalPreview,
-  ChatGitWriteOperation,
-} from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import {
+  type ChatGitChangeKind,
+  type ChatGitWriteApprovalPreview,
+  type ChatGitWriteOperation,
   CHAT_GIT_DESTINATION_MAX_CHARS,
   isChatGitBranchName,
+  isChatGitPullRequestNumber,
+  isChatGitPullStrategy,
   isChatGitRemoteName,
+  isChatGitStartPoint,
+  type ChatGitPullStrategy,
   markedCharacter,
   messageWithHiddenCharactersMarked,
   withHiddenCharactersMarked,
@@ -25,12 +27,15 @@ import type {
   GitSyncOutcome,
   GitSyncPreview,
 } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { dirname, join } from "node:path";
 import { domainToASCII } from "node:url";
 import {
   ambiguousRemoteAuthority,
+  GIT_BASE_ARGS,
   createGitProcessRunner,
   defaultGitProcessRunner,
+  gitWorktreeWriteRunner,
   isAdmittedPushDestination,
   networkGitEnv,
 } from "@oscharko-dev/keiko-git";
@@ -50,10 +55,15 @@ import type {
   GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
 import { isDenied, isWithinWorkspace } from "@oscharko-dev/keiko-workspace";
-import { gitSequencerOperationInProgress } from "@oscharko-dev/keiko-workspace/internal/git-index";
+import {
+  gitOperationInProgressKind,
+  type GitOperationInProgressKind,
+} from "@oscharko-dev/keiko-workspace/internal/git-index";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { UiHandlerDeps } from "../deps.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
+import type { GitProcessRunner } from "../gitRoutes.js";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalBinding } from "./approvalStore.js";
 import {
@@ -77,12 +87,22 @@ import {
   type InitializationOutcome,
 } from "./repositoryInitializationRoutes.js";
 import { plannedUpstream, readPullUpstream, type ReviewedUpstream } from "./syncDestinationPin.js";
+import {
+  fetchedPullRequestHead,
+  ownedPullRequestRef,
+  pullRequestRefspec,
+  removeOwnedPullRequestRef,
+} from "./pullRequestFetchHead.js";
+import { PULL_REQUEST_SWITCH_TIMEOUT_MS, switchToPullRequestBranch } from "./pullRequestSwitch.js";
+import { stoppedPullReport } from "./syncPullRecovery.js";
+import { ignoredFileWouldBeWritten } from "./syncIntegration.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
   buildSyncPreview,
   connectedSyncAddress,
   runSyncExecute,
   syncRemote,
+  type SyncExecuteResult,
   type GitDeliverySyncSeams,
 } from "./syncExecution.js";
 
@@ -96,12 +116,16 @@ export const CHAT_GIT_PLAN_REASONS = [
   "authority-denied",
   "branch-created-switch-failed",
   "branch-exists",
+  "cherry-pick-in-progress",
   "changed-since-review",
+  "checkout-timed-out",
   "destination-ambiguous",
   "destination-not-allowed",
   "destination-too-long",
   "detached-head",
+  "ignored-file-overwrite",
   "intent-to-add-staged",
+  "merge-in-progress",
   "message-policy",
   "no-changes-to-stage",
   "no-remote",
@@ -111,6 +135,12 @@ export const CHAT_GIT_PLAN_REASONS = [
   "output-truncated",
   "path-not-found",
   "protected-paths-staged",
+  "pull-abort-failed",
+  "pull-conflicts",
+  "pull-request-not-found",
+  "rebase-in-progress",
+  "revert-in-progress",
+  "start-point-not-found",
   "some-paths-not-staged",
   "some-paths-unchanged",
   "unavailable",
@@ -136,6 +166,10 @@ export type ChatGitWriteReason =
 export interface ChatGitWriteResult {
   readonly outcome: "completed" | "blocked" | "failed";
   readonly reason?: ChatGitWriteReason;
+  /** Files the result names instead of the plan's own, such as the files of a pull conflict. */
+  readonly paths?: readonly string[];
+  /** The number of files the result concerns when it is not the plan's own, such as a conflict's. */
+  readonly pathCount?: number;
 }
 
 /** A write ready for the person's decision: the governed steps it runs and what it shows. */
@@ -196,10 +230,27 @@ function snapshot(context: ChatGitWriteContext): Promise<GitWorktreeSnapshot> {
 async function indexStateRefusal(
   context: ChatGitWriteContext,
 ): Promise<ChatGitWriteReason | undefined> {
-  if (await gitSequencerOperationInProgress(context.workspace.root)) return "operation-in-progress";
+  const inProgress = await operationRefusal(context);
+  if (inProgress !== undefined) return inProgress;
   const state = await planningSnapshot(context);
   if (isRefusal(state)) return state.reason;
   return state.headDetached ? "detached-head" : undefined;
+}
+
+// The reason names the operation, so the person reads which one is waiting and how to go on.
+const OPERATION_REASONS = {
+  merge: "merge-in-progress",
+  rebase: "rebase-in-progress",
+  "cherry-pick": "cherry-pick-in-progress",
+  revert: "revert-in-progress",
+} as const satisfies Readonly<Record<GitOperationInProgressKind, ChatGitPlanReason>>;
+
+/** The merge, rebase, cherry-pick or revert in progress, as the reason a write is refused for it. */
+async function operationRefusal(
+  context: ChatGitWriteContext,
+): Promise<ChatGitPlanReason | undefined> {
+  const kind = await gitOperationInProgressKind(context.workspace.root);
+  return kind === undefined ? undefined : OPERATION_REASONS[kind];
 }
 
 const UNRESOLVED_CONFLICTS: ChatGitWriteRefusal = {
@@ -441,32 +492,135 @@ async function planBranch(
 ): Promise<Planned> {
   const branchName = args.branch;
   if (!isChatGitBranchName(branchName)) return INVALID;
+  if (args.startPoint !== undefined && !isChatGitStartPoint(args.startPoint)) return INVALID;
+  const inProgress = await operationRefusal(context);
+  if (inProgress !== undefined) return { refused: "blocked", reason: inProgress };
   if (operation === "git.branch-switch")
     return mutationPlan(context, {
       operation,
       commands: [{ kind: "branch-switch", branchName }],
       preview: { ...NO_PATHS, branch: branchName },
     });
+  return planBranchCreate(context, branchName, args.startPoint);
+}
+
+/**
+ * The commit a revision names, or undefined when it names none. Git reads it after
+ * `--end-of-options`, so it can never be taken as an option, and only a commit is accepted.
+ */
+async function resolveCommit(
+  context: ChatGitWriteContext,
+  revision: string,
+): Promise<string | undefined> {
+  const root = context.workspace.root;
+  const log = context.deps.activityLog ?? processServerLogSink();
+  const runner = observedGitRunner(defaultGitProcessRunner, log, context.correlationId);
+  const result = await runner(
+    [
+      ...GIT_BASE_ARGS,
+      "-C",
+      root,
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "--end-of-options",
+      `${revision}^{commit}`,
+    ],
+    {
+      cwd: root,
+      maxBytes: 1_024,
+      timeoutMs: 5_000,
+      abortSignal: context.signal,
+      // A name that is no commit exits 1: the answer, not a failed run.
+      expectedExitCodes: [1],
+    },
+  );
+  const sha = result.exitCode === 0 ? result.stdout.trim() : "";
+  return isGitObjectId(sha) ? sha : undefined;
+}
+
+const ABBREVIATED_OBJECT_ID = /^[0-9a-f]{4,64}$/iu;
+
+/**
+ * The commit a start point names, or undefined when it names none. The name was admitted as a safe
+ * branch, remote-tracking branch or commit name and is read as the branch it says first, then as a
+ * remote-tracking branch, then as a tag, then as a commit id (full or abbreviated), so a tag of the
+ * same name never stands in for the branch the person named.
+ */
+async function resolveStartPoint(
+  context: ChatGitWriteContext,
+  startPoint: string,
+): Promise<string | undefined> {
+  const candidates = [
+    `refs/heads/${startPoint}`,
+    `refs/remotes/${startPoint}`,
+    `refs/tags/${startPoint}`,
+    // A full or abbreviated commit id; Git refuses an abbreviation that names several objects.
+    ...(ABBREVIATED_OBJECT_ID.test(startPoint) ? [startPoint] : []),
+  ];
+  return await firstResolved(context, candidates);
+}
+
+/** The commit of the first candidate that resolves, tried in order. */
+async function firstResolved(
+  context: ChatGitWriteContext,
+  candidates: readonly string[],
+): Promise<string | undefined> {
+  const [candidate, ...rest] = candidates;
+  if (candidate === undefined) return undefined;
+  return (await resolveCommit(context, candidate)) ?? (await firstResolved(context, rest));
+}
+
+/**
+ * The branch creation: from the current branch's own commit it names that branch as its base; from
+ * a start point or a detached HEAD it starts at a revision, and the base only labels it.
+ */
+function branchCreateCommand(
+  branchName: string,
+  start: string,
+  startPoint: string | undefined,
+  currentBranch: string | undefined,
+): GitMutationCommand {
+  const base = startPoint === undefined ? currentBranch : undefined;
+  return {
+    kind: "branch-create",
+    branchName,
+    baseBranchName: base ?? startPoint ?? "HEAD",
+    startPointRefHash: start,
+    ...(base === undefined ? { startPointKind: "revision" as const } : {}),
+  };
+}
+
+/**
+ * Creates a branch and switches to it. It starts at the current commit, also on a detached HEAD
+ * (the way to save work done there), or at a named start point: a branch, remote-tracking branch
+ * or commit.
+ */
+async function planBranchCreate(
+  context: ChatGitWriteContext,
+  branchName: string,
+  startPoint: string | undefined,
+): Promise<Planned> {
   const current = await planningSnapshot(context);
   if (isRefusal(current)) return current;
   const head = current.headSha;
-  const base = current.currentBranchName;
-  if (head === undefined || base === undefined)
-    return { refused: "blocked", reason: head === undefined ? "unborn-head" : "detached-head" };
+  if (head === undefined) return { refused: "blocked", reason: "unborn-head" };
   if (current.existingLocalBranchNames.includes(branchName))
     return { refused: "blocked", reason: "branch-exists" };
-  const create = {
-    kind: "branch-create" as const,
-    branchName,
-    baseBranchName: base,
-    startPointRefHash: head,
-  };
+  const start = startPoint === undefined ? head : await resolveStartPoint(context, startPoint);
+  if (start === undefined) return { refused: "blocked", reason: "start-point-not-found" };
+  const create = branchCreateCommand(branchName, start, startPoint, current.currentBranchName);
   return mutationPlan(
     context,
     {
-      operation,
+      operation: "git.branch-create",
       commands: [create, { kind: "branch-switch", branchName }],
-      preview: { ...NO_PATHS, branch: branchName, revision: head },
+      preview: {
+        ...NO_PATHS,
+        branch: branchName,
+        revision: start,
+        ...(startPoint === undefined ? {} : { startPoint }),
+      },
       laterStepReason: "branch-created-switch-failed",
     },
     current,
@@ -575,6 +729,8 @@ function syncPreview(
   operation: "git.fetch" | "git.pull",
   before: GitSyncPreview,
   remoteAlias: string,
+  strategy: ChatGitPullStrategy | undefined,
+  upstream: ReviewedUpstream | undefined,
 ): Omit<ChatGitWriteApprovalPreview, "effectDigest"> {
   const branch = operation === "git.pull" ? before.branch : undefined;
   return {
@@ -582,6 +738,9 @@ function syncPreview(
     ...NO_PATHS,
     ...(branch === undefined ? {} : { branch }),
     remote: remoteAlias,
+    // The branch that comes in: what the pull merges, as the branch tracks it now.
+    ...(operation === "git.pull" && upstream !== undefined ? { upstream: upstream.name } : {}),
+    ...(strategy === undefined ? {} : { strategy }),
   };
 }
 
@@ -594,6 +753,12 @@ interface SyncRun {
   readonly destination: { readonly remoteAlias: string; readonly urls: readonly string[] };
   /** The upstream a pull's card showed and the remote branch it names; none for a fetch. */
   readonly upstream: ReviewedUpstream | undefined;
+  /** How a pull joins a diverged branch; a plain pull only fast-forwards. */
+  readonly pullStrategy?: ChatGitPullStrategy;
+  /** The one refspec a fetch is limited to: a pull request's head. */
+  readonly fetchRefspec?: string;
+  /** What follows a fetch that settled, such as switching to the branch it brought in. */
+  readonly afterFetch?: (approval: GitWriteApproval) => Promise<ChatGitWriteResult>;
 }
 
 /**
@@ -625,6 +790,22 @@ function sameSyncTarget(reviewed: GitSyncPreview, now: GitSyncPreview): boolean 
   );
 }
 
+/** Why a pull may not start now: the person's own operation first, then a dirty tree. */
+async function pullStartRefusal(
+  context: ChatGitWriteContext,
+  sync: SyncRun,
+  dirty: boolean,
+): Promise<ChatGitWriteResult | undefined> {
+  if (sync.kind !== "pull") return undefined;
+  // Only a merge or rebase this pull starts is undone; one the person started stays theirs.
+  const inProgress = await operationRefusal(context);
+  if (inProgress !== undefined) return { outcome: "blocked", reason: inProgress };
+  // A pull that joins a diverged branch starts from a clean tree, so an abort restores it exactly.
+  return sync.pullStrategy !== undefined && dirty
+    ? { outcome: "blocked", reason: "dirty-worktree" }
+    : undefined;
+}
+
 async function runSync(
   context: ChatGitWriteContext,
   sync: SyncRun,
@@ -636,6 +817,8 @@ async function runSync(
   const before = await buildSyncPreview(kind, root, remote, seams);
   if (!before.executable)
     return { outcome: "blocked", reason: before.blockReason ?? "unavailable" };
+  const startRefusal = await pullStartRefusal(context, sync, before.dirty);
+  if (startRefusal !== undefined) return startRefusal;
   // A remote re-pointed while the card was open is refused before the network, never fetched from.
   if (!sameSyncTarget(reviewed, before) || !(await sameFetchDestination(context, sync, before)))
     return CHANGED_SINCE_REVIEW;
@@ -648,6 +831,8 @@ async function runSync(
     remoteAlias: sync.destination.remoteAlias,
     url,
     upstream: sync.upstream,
+    pullStrategy: sync.pullStrategy,
+    fetchRefspec: sync.fetchRefspec,
     onChanged: (): void => {
       changed.destination = true;
     },
@@ -668,9 +853,22 @@ async function runSync(
     result,
     recordedAtMs: Date.now(),
   });
-  return SYNC_COMPLETED.has(result.outcome)
+  return settledSync(sync, result, approval);
+}
+
+function settledSync(
+  sync: SyncRun,
+  result: SyncExecuteResult,
+  approval: GitWriteApproval,
+): Promise<ChatGitWriteResult> | ChatGitWriteResult {
+  if (result.conflict !== undefined) return stoppedPullReport(result.conflict, result.outcome);
+  // Only a fetch of one pull request's head can miss it; any other missing ref keeps its outcome.
+  if (sync.fetchRefspec !== undefined && result.remoteRefMissing === true)
+    return { outcome: "blocked", reason: "pull-request-not-found" };
+  if (!SYNC_COMPLETED.has(result.outcome)) return { outcome: "failed", reason: result.outcome };
+  return sync.afterFetch === undefined
     ? { outcome: "completed", reason: result.outcome }
-    : { outcome: "failed", reason: result.outcome };
+    : sync.afterFetch(approval);
 }
 
 interface SyncTarget {
@@ -712,39 +910,109 @@ function previewBlock(preview: GitSyncPreview): ChatGitWriteRefusal | undefined 
   return { refused: "blocked", reason: preview.blockReason ?? "unavailable" };
 }
 
+/** The address a fetch or pull reaches, in full, for the card and for the run to be held to. */
+async function reviewedFetchDestination(
+  context: ChatGitWriteContext,
+  reviewed: GitSyncPreview,
+  remoteAlias: string,
+  seams: GitDeliverySyncSeams,
+): Promise<
+  { readonly destination: SyncRun["destination"]; readonly preview: string } | ChatGitWriteRefusal
+> {
+  // The person approves a fetch from the address the remote has now, as its transport reaches it.
+  const review = reviewDestinations(
+    context,
+    await fetchDestinations(context, remoteAlias, reviewed, seams),
+    "fetch",
+  );
+  if ("reason" in review) return { refused: "blocked", reason: review.reason };
+  return { destination: { remoteAlias, urls: review.urls }, preview: review.preview };
+}
+
+interface SyncReview {
+  readonly destination: SyncRun["destination"];
+  readonly preview: string;
+  readonly upstream: ReviewedUpstream | undefined;
+}
+
+/** What a fetch or pull's card shows and the run is held to, or the refusal before anyone is asked. */
+async function syncReview(
+  context: ChatGitWriteContext,
+  sync: {
+    readonly kind: GitSyncOperation;
+    readonly strategy: ChatGitPullStrategy | undefined;
+    readonly reviewed: GitSyncPreview;
+    readonly remoteAlias: string;
+    readonly seams: GitDeliverySyncSeams;
+  },
+): Promise<SyncReview | ChatGitWriteRefusal> {
+  const { kind, strategy, reviewed, remoteAlias, seams } = sync;
+  // A pull during the person's own merge, rebase, cherry-pick or revert names that operation, even
+  // when it left changed files behind; a fetch leaves the working tree alone and stays possible.
+  const inProgress = kind === "pull" ? await operationRefusal(context) : undefined;
+  if (inProgress !== undefined) return { refused: "blocked", reason: inProgress };
+  // Joining a diverged branch starts from a clean tree: a conflict is then undone exactly.
+  if (strategy !== undefined && reviewed.dirty)
+    return { refused: "blocked", reason: "dirty-worktree" };
+  const upstream =
+    kind === "pull" ? await reviewedPullUpstream(context, reviewed, remoteAlias) : undefined;
+  if (kind === "pull" && upstream === undefined)
+    return { refused: "blocked", reason: "unavailable" };
+  const review = await reviewedFetchDestination(context, reviewed, remoteAlias, seams);
+  return "refused" in review ? review : { ...review, upstream };
+}
+
+/** A strategy only a pull takes, and only one of the offered ones; `"invalid"` otherwise. */
+function pullStrategyArg(
+  operation: "git.fetch" | "git.pull",
+  strategy: unknown,
+): ChatGitPullStrategy | undefined | "invalid" {
+  if (strategy === undefined) return undefined;
+  return operation === "git.pull" && isChatGitPullStrategy(strategy) ? strategy : "invalid";
+}
+
 async function planSync(
   context: ChatGitWriteContext,
   operation: "git.fetch" | "git.pull",
   args: Args,
 ): Promise<Planned> {
   if (args.remote !== undefined && !isChatGitRemoteName(args.remote)) return INVALID;
+  const strategy = pullStrategyArg(operation, args.strategy);
+  if (strategy === "invalid") return INVALID;
   const kind: GitSyncOperation = operation === "git.fetch" ? "fetch" : "pull";
   const seams = syncSeams(context);
   const target = await syncTarget(context, kind, args.remote, seams);
   if ("refused" in target) return target;
   const { reviewed, remoteAlias, runRemote: remote } = target;
-  const upstream =
-    kind === "pull" ? await reviewedPullUpstream(context, reviewed, remoteAlias) : undefined;
-  if (kind === "pull" && upstream === undefined)
-    return { refused: "blocked", reason: "unavailable" };
-  // The person approves a fetch from the address the remote has now, as its transport reaches it.
-  const reviewedDestination = reviewDestinations(
-    context,
-    await fetchDestinations(context, remoteAlias, reviewed, seams),
-    "fetch",
-  );
-  if ("reason" in reviewedDestination)
-    return { refused: "blocked", reason: reviewedDestination.reason };
-  const destination = { remoteAlias, urls: reviewedDestination.urls };
-  const projectId = context.workspace.root;
+  const checked = await syncReview(context, { kind, strategy, reviewed, remoteAlias, seams });
+  if ("refused" in checked) return checked;
+  const { destination, upstream } = checked;
+  const run: SyncRun = {
+    kind,
+    remote,
+    reviewed,
+    seams,
+    destination,
+    upstream,
+    ...(strategy === undefined ? {} : { pullStrategy: strategy }),
+  };
   return {
-    bindings: [{ projectId, operation: kind, command: { kind, remote } }],
+    bindings: [syncBinding(context, run)],
     preview: {
-      ...syncPreview(operation, reviewed, remoteAlias),
-      destination: reviewedDestination.preview,
+      ...syncPreview(operation, reviewed, remoteAlias, strategy, upstream),
+      destination: checked.preview,
     },
-    run: (approval) =>
-      runSync(context, { kind, remote, reviewed, seams, destination, upstream }, approval),
+    run: (approval) => runSync(context, run, approval),
+  };
+}
+
+/** The approval binds the kind, the remote and the strategy; a plain pull and a fetch bind none. */
+function syncBinding(context: ChatGitWriteContext, run: SyncRun): GitDeliveryApprovalBinding {
+  const { kind, remote, pullStrategy } = run;
+  return {
+    projectId: context.workspace.root,
+    operation: kind,
+    command: { kind, remote, ...(pullStrategy === undefined ? {} : { strategy: pullStrategy }) },
   };
 }
 
@@ -1076,6 +1344,199 @@ function runPush(
   };
 }
 
+/** Whether the working tree holds any change a checkout could carry along or overwrite. */
+function hasLocalChanges(state: GitWorktreeSnapshot): boolean {
+  return state.stagedFileCount + state.unstagedFileCount + state.untrackedFileCount > 0;
+}
+
+const PULL_REQUEST_CHECKOUT_TIMEOUT_MS = 30_000;
+
+type CheckoutGit = (
+  run: GitProcessRunner,
+  args: readonly string[],
+  expectedExitCodes: readonly number[],
+  timeoutMs?: number,
+) => ReturnType<GitProcessRunner>;
+
+/** A runner whose every run the Activity Log records under the checkout's correlation id. */
+type ObserveGit = (base: GitProcessRunner) => GitProcessRunner;
+
+/** Git on the connected repository for a checkout; the caller hands it an observed runner. */
+function checkoutGit(context: ChatGitWriteContext): CheckoutGit {
+  const root = context.workspace.root;
+  return (run, args, expectedExitCodes, timeoutMs = PULL_REQUEST_CHECKOUT_TIMEOUT_MS) =>
+    run([...GIT_BASE_ARGS, "-C", root, ...args], {
+      cwd: root,
+      maxBytes: 16_384,
+      timeoutMs,
+      abortSignal: context.signal,
+      expectedExitCodes,
+    });
+}
+
+/**
+ * Switches to a new local branch at the commit the fetch brought in. Run after the fetch settled:
+ * the tree is read once more, a change made while the card was open refuses the switch, and the
+ * switch itself refuses to overwrite anything. The commit is read from the ref only this checkout
+ * owns, which is removed again however the switch ends.
+ */
+function switchToFetchedBranch(
+  context: ChatGitWriteContext,
+  branch: string,
+  ownedRef: string,
+): (approval: GitWriteApproval) => Promise<ChatGitWriteResult> {
+  return async (approval) => {
+    const log = context.deps.activityLog ?? processServerLogSink();
+    const observe = (base: GitProcessRunner): GitProcessRunner =>
+      observedGitRunner(base, log, context.correlationId);
+    const runWith = checkoutGit(context);
+    try {
+      return await switchFetched(
+        { context, log, runWith, observe },
+        { branch, ownedRef },
+        approval,
+      );
+    } finally {
+      await removeOwnedPullRequestRef(
+        (args) => runWith(observe(gitWorktreeWriteRunner), args, [0, 1]),
+        ownedRef,
+      );
+    }
+  };
+}
+
+async function switchFetched(
+  {
+    context,
+    log,
+    runWith,
+    observe,
+  }: {
+    context: ChatGitWriteContext;
+    log: ServerLogSink;
+    runWith: CheckoutGit;
+    observe: ObserveGit;
+  },
+  { branch, ownedRef }: { branch: string; ownedRef: string },
+  approval: GitWriteApproval,
+): Promise<ChatGitWriteResult> {
+  // The fetch's own ref, so a fetch run by anything else meanwhile cannot supply the commit.
+  const sha = await fetchedPullRequestHead(
+    (args) => runWith(observe(defaultGitProcessRunner), args, [0, 1]),
+    ownedRef,
+  );
+  if (sha === undefined) return CHANGED_SINCE_REVIEW;
+  const state = await planningSnapshot(context);
+  if (isRefusal(state)) return { outcome: "blocked", reason: state.reason ?? "unavailable" };
+  // HEAD must still be on a branch, as the plan required, and the tree as clean as it was.
+  if (
+    state.currentBranchName === undefined ||
+    hasLocalChanges(state) ||
+    state.existingLocalBranchNames.includes(branch)
+  )
+    return CHANGED_SINCE_REVIEW;
+  if (!approval.current()) return { outcome: "blocked", reason: "authority-denied" };
+  // The switch runs as the person's own pull does, their configuration applying and hooks off, and
+  // is not held to the fetch's short time: a checkout of a large tree takes as long as it takes.
+  return switchToPullRequestBranch({
+    root: context.workspace.root,
+    branch,
+    sha,
+    activityLog: log,
+    correlationId: context.correlationId,
+    run: (args) =>
+      runWith(observe(gitWorktreeWriteRunner), args, [], PULL_REQUEST_SWITCH_TIMEOUT_MS),
+    ignoredInTheWay: () =>
+      ignoredFileWouldBeWritten(observe(defaultGitProcessRunner), sha, {
+        cwd: context.workspace.root,
+        maxBytes: 1_048_576,
+        timeoutMs: SWITCH_CHECK_TIMEOUT_MS,
+      }),
+  });
+}
+
+/** The reads that tell an ignored file in the switch's way from an untracked one. */
+const SWITCH_CHECK_TIMEOUT_MS = 60_000;
+
+interface PullRequestRequest {
+  readonly number: number;
+  readonly branch: string;
+  readonly remote: string | undefined;
+}
+
+/** The pull request, new branch and remote the model named, or undefined when any is not valid. */
+function pullRequestRequest(args: Args): PullRequestRequest | undefined {
+  const { number, remote } = args;
+  if (!isChatGitPullRequestNumber(number)) return undefined;
+  if (remote !== undefined && !isChatGitRemoteName(remote)) return undefined;
+  const branch = args.branch ?? `pull/${String(number)}`;
+  return isChatGitBranchName(branch) ? { number, branch, remote } : undefined;
+}
+
+/** Why the checkout cannot start from the repository as it is, before anyone is asked. */
+function pullRequestStartRefusal(
+  current: GitWorktreeSnapshot,
+  branch: string,
+): ChatGitWriteReason | undefined {
+  if (current.headSha === undefined) return "unborn-head";
+  if (current.currentBranchName === undefined) return "detached-head";
+  if (current.existingLocalBranchNames.includes(branch)) return "branch-exists";
+  return hasLocalChanges(current) ? "dirty-worktree" : undefined;
+}
+
+/**
+ * Checks out a pull request: fetches its head from a named remote and switches to a new local
+ * branch at it. Refused before anyone is asked when the tree is not clean or HEAD is not on a
+ * branch, so nothing is carried along and no commit is left behind.
+ */
+async function planPullRequestCheckout(context: ChatGitWriteContext, args: Args): Promise<Planned> {
+  const request = pullRequestRequest(args);
+  if (request === undefined) return INVALID;
+  const { number, branch } = request;
+  const inProgress = await operationRefusal(context);
+  if (inProgress !== undefined) return { refused: "blocked", reason: inProgress };
+  const current = await planningSnapshot(context);
+  if (isRefusal(current)) return current;
+  const refusal = pullRequestStartRefusal(current, branch);
+  if (refusal !== undefined) return { refused: "blocked", reason: refusal };
+  const alias = pushRemote(current, request.remote);
+  if (alias === undefined) return { refused: "blocked", reason: "no-remote" };
+  const seams = syncSeams(context);
+  const target = await syncTarget(context, "fetch", alias, seams);
+  if ("refused" in target) return target;
+  const review = await reviewedFetchDestination(context, target.reviewed, alias, seams);
+  if ("refused" in review) return review;
+  const ownedRef = ownedPullRequestRef();
+  const run: SyncRun = {
+    kind: "fetch",
+    remote: alias,
+    reviewed: target.reviewed,
+    seams,
+    destination: review.destination,
+    upstream: undefined,
+    fetchRefspec: pullRequestRefspec(number, ownedRef),
+    afterFetch: switchToFetchedBranch(context, branch, ownedRef),
+  };
+  return {
+    bindings: [
+      {
+        projectId: context.workspace.root,
+        operation: "fetch",
+        command: { kind: "pr-checkout", remote: alias, number, branch },
+      },
+    ],
+    preview: {
+      operation: "git.pr-checkout",
+      ...NO_PATHS,
+      branch,
+      remote: alias,
+      destination: review.preview,
+      pullRequest: number,
+    },
+    run: (approval) => runSync(context, run, approval),
+  };
+}
+
 async function planInit(context: ChatGitWriteContext): Promise<Planned> {
   const log = context.deps.activityLog ?? processServerLogSink();
   const runner = observedGitRunner(defaultGitProcessRunner, log, context.correlationId);
@@ -1095,29 +1556,29 @@ async function planInit(context: ChatGitWriteContext): Promise<Planned> {
   };
 }
 
+type Planner = (context: ChatGitWriteContext, args: Args) => Promise<Planned>;
+
+// One planner per operation; the table is total, so a new operation cannot go unplanned.
+const PLANNERS: Readonly<Record<ChatGitWriteOperation, Planner>> = {
+  "git.stage": (context, args) => planIndex(context, "git.stage", args),
+  "git.unstage": (context, args) => planIndex(context, "git.unstage", args),
+  "git.branch-create": (context, args) => planBranch(context, "git.branch-create", args),
+  "git.branch-switch": (context, args) => planBranch(context, "git.branch-switch", args),
+  "git.commit": planCommit,
+  "git.fetch": (context, args) => planSync(context, "git.fetch", args),
+  "git.pull": (context, args) => planSync(context, "git.pull", args),
+  "git.pr-checkout": planPullRequestCheckout,
+  "git.push": planPush,
+  "git.init": (context) => planInit(context),
+};
+
 /** Plans one Chat Git write from the model's arguments against the repository as it is now. */
 export function planChatGitWrite(
   context: ChatGitWriteContext,
   operation: ChatGitWriteOperation,
   args: Args,
 ): Promise<Planned> {
-  switch (operation) {
-    case "git.stage":
-    case "git.unstage":
-      return planIndex(context, operation, args);
-    case "git.branch-create":
-    case "git.branch-switch":
-      return planBranch(context, operation, args);
-    case "git.commit":
-      return planCommit(context, args);
-    case "git.fetch":
-    case "git.pull":
-      return planSync(context, operation, args);
-    case "git.push":
-      return planPush(context, args);
-    case "git.init":
-      return planInit(context);
-  }
+  return PLANNERS[operation](context, args);
 }
 
 export function isChatGitWriteRefusal(value: Planned): value is ChatGitWriteRefusal {

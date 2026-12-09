@@ -29,11 +29,14 @@ export type GitSyncOutcome =
   | "no-upstream"
   | "detached-head"
   | "dirty-worktree" // pull blocked: local changes would be overwritten
+  | "ignored-file-overwrite" // pull blocked: a file Git ignores would be overwritten
   | "not-fast-forward" // pull --ff-only refused
+  | "upstream-branch-missing" // pull: the remote no longer has the upstream branch (merged and deleted)
   | "authority-denied" // admitted authority changed or narrowed before remote dispatch
   | "auth-failed"
   | "github-connection-required"
   | "untrusted-host-key"
+  | "certificate-not-trusted" // the HTTPS server's certificate is not trusted (proxy or CA)
   | "remote-unavailable" // the host could not be reached at all (DNS / refused / network down)
   | "timeout" // Keiko's own wall-clock budget fired
   | "output-truncated" // Keiko's own output byte cap cut the run — distinct from a timeout
@@ -48,11 +51,14 @@ export const GIT_SYNC_OUTCOMES: readonly GitSyncOutcome[] = Object.freeze([
   "no-upstream",
   "detached-head",
   "dirty-worktree",
+  "ignored-file-overwrite",
   "not-fast-forward",
+  "upstream-branch-missing",
   "authority-denied",
   "auth-failed",
   "github-connection-required",
   "untrusted-host-key",
+  "certificate-not-trusted",
   "remote-unavailable",
   "timeout",
   "output-truncated",

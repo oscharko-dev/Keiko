@@ -63,6 +63,11 @@ export interface ConnectorStdioTool<
   readonly argumentPayload?: "arguments";
   /** The longest delegated operation deadline when the executor has no real effect of its own. */
   readonly delegatedDurationMs?: number;
+  /**
+   * A compact object schema to advertise in the tool list instead of the full result contract.
+   * Every result is still validated against `descriptor.resultSchema` before it is returned.
+   */
+  readonly listedResultSchema?: CatalogJsonObject;
 }
 
 const SHUTDOWN_GRACE_MS = 5_000;
@@ -412,7 +417,10 @@ function snapshot(provider: ConnectorStdioOptions["provider"]): readonly Connect
   return deepFreeze(
     toolsOf([provider]).map(({ execute, ...tool }) => {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(tool.name)) throw new ManagedMcpError("invalid-arguments");
-      return { ...structuredClone(tool), execute };
+      const copy: ConnectorStdioTool = { ...structuredClone(tool), execute };
+      if (copy.listedResultSchema !== undefined && copy.listedResultSchema.type !== "object")
+        throw new ManagedMcpError("invalid-arguments");
+      return copy;
     }),
   );
 }
@@ -432,7 +440,7 @@ function registerTools(
         title: definition.title ?? tool.name,
         description: tool.descriptor.description,
         inputSchema: describedInput(tool),
-        outputSchema: validatorFor(tool.descriptor.resultSchema),
+        outputSchema: validatorFor(tool.listedResultSchema ?? tool.descriptor.resultSchema),
         annotations: { ...definition.annotations },
       },
       (args, sdk) =>

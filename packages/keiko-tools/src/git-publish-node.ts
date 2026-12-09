@@ -661,7 +661,7 @@ async function runVerifiedPush(
       if (ctx.signal.aborted || !view.isCurrent() || beforeRemoteDispatch?.() === false)
         return executionResult("aborted", 0);
       const dispatch = guardRemoteDispatch(
-        privateRunContext(ctx, view, credential.wrapSpawn),
+        privateRunContext(ctx, view, credential.wrapSpawn, credential.pinnedEnv),
         () => view.isCurrent() && beforeRemoteDispatch?.() !== false,
       );
       return runPushExec(dispatch, [
@@ -696,10 +696,14 @@ function privateRunContext(
   ctx: RunContext,
   view: GitPublishView,
   wrapSpawn?: (spawn: SpawnFn) => SpawnFn,
+  transportEnv: Readonly<Record<string, string>> = {},
 ): RunContext {
   const policy = ctx.runDeps.policy;
+  // The connection's transport (its proxy bypass list) comes before the private metadata pins, so
+  // it can never move the push to another repository or object store.
   const pinnedEnv = {
     ...policy.pinnedEnv,
+    ...transportEnv,
     ...Object.fromEntries(
       Object.entries(gitEnv({})).filter(([key]) => key.startsWith("GIT_CONFIG_")),
     ),

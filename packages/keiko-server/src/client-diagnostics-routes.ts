@@ -578,6 +578,7 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
         "repository-unreachable",
         "repository-clone-failed",
         "destination-exists",
+        "destination-holds-clone",
         "destination-invalid",
         "destination-denied",
         "folder-not-found",

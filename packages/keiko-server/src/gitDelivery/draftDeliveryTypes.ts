@@ -175,13 +175,19 @@ export interface DraftDeliveryService {
   invalidate(): void;
 }
 
+/** Which local fact a candidate failed on; the failure line carries it as its `code`. */
+export type DraftLocalCandidateDrift =
+  "local-worktree-not-clean" | "local-head-moved" | "local-tree-changed";
+
 export class DraftDeliveryFailure extends Error {
+  public readonly code: DraftLocalCandidateDrift | undefined;
   public constructor(
     public readonly reason: DraftDeliveryReason,
     public readonly pullRequest?: GitPullRequestIdentity,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { readonly code?: DraftLocalCandidateDrift },
   ) {
     super(reason, options);
     this.name = "DraftDeliveryFailure";
+    this.code = options?.code;
   }
 }

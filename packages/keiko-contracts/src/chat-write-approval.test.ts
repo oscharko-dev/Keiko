@@ -343,6 +343,27 @@ describe("repository-bound Chat Git write approval", () => {
       message: "Move the start\n\nWhy.",
     },
     { operation: "git.branch-create", branch: "feature/april", revision: "b".repeat(40) },
+    {
+      operation: "git.branch-create",
+      branch: "feature/saved",
+      revision: "b".repeat(40),
+      startPoint: "origin/main",
+    },
+    {
+      operation: "git.pull",
+      branch: "topic/plan",
+      remote: "origin",
+      destination: "git.example.invalid/project.git",
+      upstream: "origin/topic/plan",
+      strategy: "rebase",
+    },
+    {
+      operation: "git.pr-checkout",
+      branch: "pull/7",
+      remote: "origin",
+      destination: "git.example.invalid/project.git",
+      pullRequest: 7,
+    },
     { operation: "git.branch-switch", branch: "main" },
     { operation: "git.fetch", remote: "origin", destination: "git.example.invalid/project.git" },
     {
@@ -379,6 +400,35 @@ describe("repository-bound Chat Git write approval", () => {
     const value = gitWriteApproval(gitWrite);
     expect(validateChatToolWriteApprovalView(value)).toEqual({ ok: true, value });
   });
+
+  it.each([
+    "origin/feature/prüfung",
+    "origin/fix/übersicht",
+    "origin/fix/#12",
+    "upstream/feature/日本語",
+  ])("accepts the pull card of a branch tracking %s", (upstream) => {
+    const value = gitWriteApproval({
+      operation: "git.pull",
+      branch: upstream.slice(upstream.indexOf("/") + 1),
+      remote: "origin",
+      upstream,
+      destination: "a.invalid/r",
+    });
+    expect(validateChatToolWriteApprovalView(value)).toEqual({ ok: true, value });
+  });
+
+  it.each(["origin/a\u202Eb", "origin/a\u200Bb", "origin/a\nb", "origin/a\tb", ""])(
+    "refuses a pull card whose upstream is %j",
+    (upstream) => {
+      const value = gitWriteApproval({
+        operation: "git.pull",
+        remote: "origin",
+        upstream,
+        destination: "a.invalid/r",
+      });
+      expect(validateChatToolWriteApprovalView(value).ok).toBe(false);
+    },
+  );
 
   it.each([
     ["a commit without its message", { operation: "git.commit" }],
@@ -527,6 +577,57 @@ describe("repository-bound Chat Git write approval", () => {
     // A fetch or pull card names where it goes, as a push card does.
     ["a fetch without its destination", { operation: "git.fetch", remote: "origin" }],
     ["a pull without its destination", { operation: "git.pull", branch: "main", remote: "origin" }],
+    ["a start point that is an option", { operation: "git.branch-create", startPoint: "-x" }],
+    [
+      "a start point that is a revision expression",
+      { operation: "git.branch-create", startPoint: "HEAD~1" },
+    ],
+    ["a start point that is HEAD", { operation: "git.branch-create", startPoint: "HEAD" }],
+    [
+      "a start point that is a pseudo-ref",
+      { operation: "git.branch-create", startPoint: "FETCH_HEAD" },
+    ],
+    [
+      "a start point that is ORIG_HEAD",
+      { operation: "git.branch-create", startPoint: "ORIG_HEAD" },
+    ],
+    [
+      "an upstream that is an option",
+      { operation: "git.pull", destination: "a.invalid/r", upstream: "-x" },
+    ],
+    [
+      "an upstream that is a full ref",
+      { operation: "git.pull", destination: "a.invalid/r", upstream: "refs/remotes/origin/main" },
+    ],
+    [
+      "an upstream on a fetch",
+      { operation: "git.fetch", destination: "a.invalid/r", upstream: "origin/main" },
+    ],
+    [
+      "a strategy that is not offered",
+      { operation: "git.pull", destination: "a.invalid/r", strategy: "squash" },
+    ],
+    [
+      "a strategy on a fetch",
+      { operation: "git.fetch", destination: "a.invalid/r", strategy: "merge" },
+    ],
+    [
+      "a pull request checkout without its number",
+      { operation: "git.pr-checkout", branch: "pull/7", destination: "a.invalid/r" },
+    ],
+    [
+      "a pull request number that is not positive",
+      {
+        operation: "git.pr-checkout",
+        branch: "pull/0",
+        destination: "a.invalid/r",
+        pullRequest: 0,
+      },
+    ],
+    [
+      "a pull request number on a pull",
+      { operation: "git.pull", destination: "a.invalid/r", pullRequest: 7 },
+    ],
     ["an empty destination", { operation: "git.push", destination: "" }],
     ["a destination with a line break", { operation: "git.push", destination: "a\nb" }],
     [

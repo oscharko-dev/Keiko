@@ -64,6 +64,7 @@ function fixture(
   templates?: ConnectorTemplates,
   assertNoCredential?: (content: string) => void,
   onTemplateFailure?: TemplateReporter,
+  listedResultSchema?: ToolDescriptor["resultSchema"],
 ): Fixture {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -89,7 +90,13 @@ function fixture(
     provider: {
       id: "fixture",
       tools: () => [
-        { name: "fixture_read", risk: "read", descriptor, execute },
+        {
+          name: "fixture_read",
+          risk: "read",
+          descriptor,
+          execute,
+          ...(listedResultSchema === undefined ? {} : { listedResultSchema }),
+        },
         {
           name: "fixture_write",
           risk: "write",
@@ -301,6 +308,50 @@ it("records an invalid argument refusal before the provider runs", async () => {
   } finally {
     await f.close();
   }
+});
+
+it("advertises a compact result schema while every result still meets the operation contract", async () => {
+  const listed = { type: "object", properties: {}, required: [], additionalProperties: true };
+  const f = fixture(
+    false,
+    undefined,
+    (args): ReturnType<ToolHandler> =>
+      Promise.resolve({ data: args.key === "SYN-BAD" ? { key: 7 } : { key: args.key ?? "" } }),
+    undefined,
+    undefined,
+    undefined,
+    listed,
+  );
+  try {
+    await negotiate(f, modern);
+    expect(await f.request("tools/list", {}, modern)).toMatchObject({
+      result: {
+        tools: [{ name: "fixture_read", outputSchema: listed }, { name: "fixture_write" }],
+      },
+    });
+    expect(
+      await f.request("tools/call", { name: "fixture_read", arguments: { key: "SYN-1" } }, modern),
+    ).toMatchObject({ result: { structuredContent: { key: "SYN-1" } } });
+    const refused = await f.request(
+      "tools/call",
+      { name: "fixture_read", arguments: { key: "SYN-BAD" } },
+      modern,
+    );
+    expect(refused).toMatchObject({ result: { isError: true } });
+    expect(JSON.stringify(refused)).not.toContain('"key":7');
+    expect(f.log.write.mock.calls.at(-1)?.[0]).toMatchObject({
+      op: "mcp.managed.lifecycle",
+      extra: { phase: "failed", reason: "protocol-error" },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("refuses a listed result schema that is not an object schema", () => {
+  expect(() =>
+    fixture(false, undefined, undefined, undefined, undefined, undefined, { type: "string" }),
+  ).toThrow();
 });
 
 it("returns a deadline refusal while an uncooperative provider is still pending", async () => {

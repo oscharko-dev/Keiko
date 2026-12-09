@@ -32,6 +32,7 @@ import {
   type GitHubReviewContent,
   type GitHubReviewDraftBody,
 } from "./reviewBody.js";
+import { countedDelta, type GitHubReviewDelta } from "./reviewSince.js";
 import { readGitHubReviewFacts, type GitHubReviewFacts } from "./reviewFacts.js";
 import {
   gitHubJsonObject,
@@ -45,6 +46,7 @@ import type {
   GitHubReviewSubmitFailure,
   GitHubReviewSubmitResult,
 } from "./reviewPublication.js";
+import type { StagedGitHubReview } from "./reviewDraftStore.js";
 import { effectiveReviewLanguage, GITHUB_REVIEW_LANGUAGE_INPUT } from "./reviewSummaryTool.js";
 import {
   GITHUB_TEMPLATE_NAME_INPUT,
@@ -70,7 +72,7 @@ type DraftBodyRefusal = Extract<ReturnType<typeof reviewDraftBody>, { readonly r
 type GitHubReviewStageRefusal =
   GitHubReviewSubmitFailure | "template-not-selected" | DraftBodyRefusal["reason"];
 export interface GitHubReviewToolSession {
-  readonly stage: (review: Stage, body: GitHubReviewDraftBody) => GitHubReviewDraft | undefined;
+  readonly stage: (review: Stage, body: GitHubReviewDraftBody) => StagedGitHubReview | undefined;
   /** Reports a refused stage request; `count` is the inline comment count it carried. */
   readonly stageRefused?: (reason: GitHubReviewStageRefusal, count: number) => void;
   readonly submit: (
@@ -103,6 +105,8 @@ const COMMENT = object(
     line: { ...COUNT, minimum: 1 },
     side: { type: "string", enum: ["LEFT", "RIGHT"] },
     body: TEXT,
+    startLine: { ...COUNT, minimum: 1 },
+    startSide: { type: "string", enum: ["LEFT", "RIGHT"] },
   },
   ["path", "line", "side", "body"],
 );
@@ -155,7 +159,14 @@ const RESULT = object(
     revisionState: { type: "string", enum: ["current", "superseded", "unverified"] },
     journalStatus: { type: "string", enum: ["unavailable"] },
     matchingEffectObserved: { type: "boolean" },
+    changedCommits: COUNT,
+    changedFiles: COUNT,
+    changedFilesAtLeast: { type: "boolean" },
+    changedHistoryRewritten: { type: "boolean" },
+    changedBehindBy: COUNT,
+    changedTooLarge: { type: "boolean" },
     draftId: ID,
+    replacedDraftId: ID,
     digest: ID,
     repository: GITHUB_READ_REPOSITORY,
     number: COUNT,
@@ -259,10 +270,12 @@ const READ_MESSAGES: Readonly<Record<string, string>> = {
     "GitHub closed this pull request. Open it again before submitting a review.",
   "inline-anchor-invalid":
     "An inline comment cannot be placed on this revision. Update its file or line and stage the review again.",
+  "inline-file-without-diff":
+    "GitHub has no diff for this file (it is binary or too large, only renamed or changed in mode, or empty), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
   "pull-request-changed":
     "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft for your confirmation.",
   "outcome-unknown":
-    "Keiko could not verify the outcome. This draft stays locked. Check on GitHub. If nothing arrived, you can prepare a new draft.",
+    "Keiko could not verify the outcome. This draft stays locked, and staging the same text again stays locked too. Check on GitHub. If nothing arrived, prepare a new draft whose text differs from this one (change at least one sentence).",
   "review-rejected":
     "GitHub rejected the review. Check its current state, your permissions, and any inline comments before preparing a new review.",
   "reply-target-unavailable":
@@ -315,18 +328,36 @@ function rows(value: CatalogJsonValue | undefined): readonly Readonly<Record<str
     : [];
 }
 
+/**
+ * A range runs from `startLine` to `line`. Without a start side it starts on the comment's own
+ * side, as a person reads "lines 4 to 9" of one diff side; a start side without a start line is
+ * dropped, so a lone half never silently turns a range into a single-line comment. A start line equal
+ * to the line is a single-line comment.
+ */
+function inlineRange(
+  startLine: unknown,
+  startSide: unknown,
+  line: number,
+  side: "LEFT" | "RIGHT",
+): Pick<GitHubReviewInlineComment, "startLine" | "startSide"> {
+  if (typeof startLine !== "number") return {};
+  // A range that starts where it ends, on the comment's own side, is one line, not a range.
+  if (startLine === line && (startSide === undefined || startSide === side)) return {};
+  return { startLine, startSide: startSide === "LEFT" || startSide === "RIGHT" ? startSide : side };
+}
+
 function content(args: CatalogJsonObject): GitHubReviewContent {
   const sections = rows(args.sections).flatMap(({ heading, text }) =>
     typeof heading === "string" && typeof text === "string" ? [{ heading, text }] : [],
   );
   const risks = readGitHubReviewRisks(args.risks);
   const comments: GitHubReviewInlineComment[] = rows(args.comments).flatMap(
-    ({ path, line, side, body }) =>
+    ({ path, line, side, body, startLine, startSide }) =>
       typeof path === "string" &&
       typeof line === "number" &&
       (side === "LEFT" || side === "RIGHT") &&
       typeof body === "string"
-        ? [{ path, line, side, body }]
+        ? [{ path, line, side, body, ...inlineRange(startLine, startSide, line, side) }]
         : [],
   );
   return {
@@ -480,6 +511,7 @@ function persistDraft(
       operation: GITHUB_STAGE_REVIEW,
       outcome: "staged",
       draftId: stored.id,
+      ...(stored.replacedDraftId === undefined ? {} : { replacedDraftId: stored.replacedDraftId }),
       digest: stored.digest,
       body: stored.body,
       number: stored.number,
@@ -491,6 +523,52 @@ function persistDraft(
       omitted: { ...draft.omitted },
     },
   };
+}
+
+function counted(count: number, noun: string): string {
+  return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function headMovedMessage(delta: GitHubReviewDelta): string {
+  const base = READ_MESSAGES["pull-request-changed"] ?? "";
+  const counts = countedDelta(delta);
+  if (counts !== undefined) {
+    const files = `${counts.filesAtLeast ? "at least " : ""}${counted(counts.files, "file")}`;
+    return `${base} Since the staged revision: ${counted(counts.commits, "commit")} and ${files} changed.`;
+  }
+  // No count is given for either: a rewritten branch lists nothing of what was removed, and a
+  // change over GitHub's response size is not read.
+  return delta.rewritten
+    ? `${base} The branch history was rewritten since the staged revision: ${counted(delta.behindBy, "commit")} of the reviewed line are no longer on the branch, so no count of changes is given.`
+    : `${base} The change since the staged revision is too large to count.`;
+}
+
+/** Keiko-computed counts since the staged head; the message names them so the person knows what
+ * to look at before preparing a fresh draft. */
+function headMovedFacts(delta: GitHubReviewDelta): CatalogJsonObject {
+  const counts = countedDelta(delta);
+  return {
+    ...(counts === undefined
+      ? {}
+      : {
+          changedCommits: counts.commits,
+          changedFiles: counts.files,
+          ...(counts.filesAtLeast ? { changedFilesAtLeast: true } : {}),
+        }),
+    ...(delta.rewritten ? { changedHistoryRewritten: true, changedBehindBy: delta.behindBy } : {}),
+    ...("tooLarge" in delta && delta.tooLarge ? { changedTooLarge: true } : {}),
+    message: headMovedMessage(delta),
+  };
+}
+
+/** A refused review as a person reads it: with the head-moved counts when Keiko computed them. */
+export function gitHubReviewRefusalMessage(
+  reason: GitHubReviewSubmitFailure,
+  headDelta?: GitHubReviewDelta,
+): string {
+  return headDelta === undefined
+    ? gitHubReviewWorkflowMessage(reason)
+    : headMovedMessage(headDelta);
 }
 
 function submissionResult(
@@ -505,6 +583,7 @@ function submissionResult(
       ...failure.data,
       ...(result.url === undefined ? {} : { url: result.url }),
       ...(result.matchingEffectObserved === true ? { matchingEffectObserved: true } : {}),
+      ...(result.headDelta === undefined ? {} : headMovedFacts(result.headDelta)),
     },
   };
 }

@@ -113,7 +113,7 @@ it("keeps the GraphQL document fixed and follows no advertised pagination URL", 
 it("keeps the review-thread query validated against the six official GitHub schemas", () => {
   // Source snapshots and revalidation steps are in docs/local-knowledge/github-api-coverage/README.md.
   expect(sha256Hex(GITHUB_REVIEW_THREADS_QUERY)).toBe(
-    "8175f56f101dc1232ce14132394b76fbc7a10b9f15fa7e77e6bfd6272fc4d1f3",
+    "5630699787d46e93496adb609537d2dac8cf07fb4f44ae8aacb65b8f8cf061a4",
   );
 });
 

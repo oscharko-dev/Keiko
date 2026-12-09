@@ -24,7 +24,9 @@ import {
   isHostedGitHubHostname,
   type WorkspaceRemoteHost,
 } from "../github/workspaceRemote.js";
+import { gitConnectorTransport } from "../gitCloneCredential.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
+import { personsCancel } from "./syncIntegration.js";
 import {
   GITHUB_FETCH_NEGOTIATION_OUTCOMES,
   type GitHubFetchNegotiationOutcome,
@@ -32,14 +34,15 @@ import {
 import { processServerLogSink } from "../process-log-sink.js";
 import type { PinnedSyncDestination } from "./syncDestinationPin.js";
 
-export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] & {
-  readonly githubConnections?:
-    | Pick<
-        NonNullable<UiHandlerDeps["githubConnections"]>,
-        "prepareFetchCredential" | "nativeFetchScratch"
-      >
-    | undefined;
-};
+export type GitHubNativeSyncDeps = Parameters<typeof inspectGitHubWorkspaceRemote>[0] &
+  Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env" | "diagnostics">> & {
+    readonly githubConnections?:
+      | Pick<
+          NonNullable<UiHandlerDeps["githubConnections"]>,
+          "prepareFetchCredential" | "nativeFetchScratch"
+        >
+      | undefined;
+  };
 
 export type GitHubSyncTransportResult = GitProcessResult | "github-connection-required";
 
@@ -134,7 +137,8 @@ interface SyncInvocation {
   readonly read: GitProcessRunner;
   readonly fallback: GitProcessRunner;
   /** The destination the person approved; a connected fetch from any other repository stops. */
-  readonly reviewed?: Pick<PinnedSyncDestination, "admits" | "stop" | "pullMerge"> | undefined;
+  readonly reviewed?:
+    Pick<PinnedSyncDestination, "admits" | "stop" | "pullMerge" | "explicitRefspec"> | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
 }
@@ -166,6 +170,17 @@ async function localRead(
 }
 
 /**
+ * Whether a branch name Git itself reported may be put into a config key. It is not a name a person
+ * typed, so a non-ASCII branch (`Prüfung`) is read like any other; only a control character, which
+ * no config key holds, is turned away. The key always starts with `branch.`, so it is never an
+ * option, and it is one argv element, never passed through a shell.
+ */
+function isReadableBranchName(branch: string): boolean {
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what is rejected
+  return branch.length > 0 && !/[\u0000-\u001f\u007f]/u.test(branch);
+}
+
+/**
  * The remote a fetch or pull given none reads from, as Git chooses it: the branch's configured
  * `branch.<name>.remote`, else the only remote, else `origin`. The remote-tracking ref Git reports
  * names no remote: a fetch refspec may map `origin`'s branches under any other prefix.
@@ -174,7 +189,7 @@ export async function configuredSyncRemote(
   branch: string | undefined,
   read: Pick<SyncInvocation, "options" | "read">,
 ): Promise<string | undefined> {
-  if (branch !== undefined && isSafeGitRefName(branch)) {
+  if (branch !== undefined && isReadableBranchName(branch)) {
     const config = await localRead(["config", "--get", `branch.${branch}.remote`], read);
     if (config !== undefined) return config.trim();
   }
@@ -218,11 +233,16 @@ function directHttps(url: string): boolean {
 async function samePullBranch(invocation: SyncInvocation): Promise<boolean> {
   const { preview } = invocation;
   if (preview.operation !== "pull") return true;
-  const [branch, upstream] = await Promise.all([
-    localRead(["symbolic-ref", "--quiet", "--short", "HEAD"], invocation),
+  const [head, upstream] = await Promise.all([
+    localRead(["symbolic-ref", "--quiet", "HEAD"], invocation),
     localRead(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], invocation),
   ]);
-  return branch?.trim() === preview.branch && upstream?.trim() === preview.upstream?.ref;
+  // The full ref: `--short` prints `heads/<name>` when a tag carries the branch's name.
+  return (
+    preview.branch !== undefined &&
+    head?.trim() === `refs/heads/${preview.branch}` &&
+    upstream?.trim() === preview.upstream?.ref
+  );
 }
 
 function unavailableSync(timedOut: boolean): GitProcessResult {
@@ -235,6 +255,18 @@ function unavailableSync(timedOut: boolean): GitProcessResult {
     aborted: !timedOut,
     timedOut,
   };
+}
+
+/**
+ * Whether the join of a pull may still start: it writes the checkout, so only the person's cancel
+ * and the connection's currency stop it, never the transport deadline that bounded the fetch.
+ */
+function joinMayStart(options: GitProcessOptions, binding: GitHubWorkspaceBinding): boolean {
+  return (
+    personsCancel(options)?.aborted !== true &&
+    binding.current() &&
+    options.beforeNetworkDispatch?.() !== false
+  );
 }
 
 async function scopedFetch(
@@ -264,8 +296,11 @@ async function scopedFetch(
       remoteUrl: connectedFetchUrl(binding),
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
+      transport: gitConnectorTransport(deps, correlationId, binding.endpoints.webUrl),
       fetchIsCurrent: current,
+      joinIsCurrent: () => joinMayStart(options, binding),
       reviewed: invocation.reviewed,
+      explicitRefspec: invocation.reviewed?.explicitRefspec,
       activityLog: invocation.activityLog,
       correlationId,
       reportNegotiation,
@@ -351,6 +386,20 @@ export async function connectedSyncDestination(
   return route.kind === "connected" ? connectedFetchUrl(route.binding) : undefined;
 }
 
+async function connectedSync(
+  deps: GitHubNativeSyncDeps,
+  invocation: SyncInvocation,
+  route: Extract<SyncRoute, { readonly kind: "connected" }>,
+): Promise<GitHubSyncTransportResult> {
+  const { reviewed } = invocation;
+  // A pull request checkout's one refspec travels the same way: through the connection, from the
+  // address its Pod binds, so a private repository needs no credential of the person's own.
+  return reviewed === undefined ||
+    reviewed.admits(route.target.alias, connectedFetchUrl(route.binding))
+    ? await scopedFetch(deps, invocation, route.target, route.binding)
+    : reviewed.stop();
+}
+
 async function dispatchSync(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
@@ -360,13 +409,8 @@ async function dispatchSync(
   const route = await syncRoute(deps, invocation);
   if (options.abortSignal?.aborted === true) return unavailableSync(false);
   switch (route.kind) {
-    case "connected": {
-      const { reviewed } = invocation;
-      return reviewed === undefined ||
-        reviewed.admits(route.target.alias, connectedFetchUrl(route.binding))
-        ? scopedFetch(deps, invocation, route.target, route.binding)
-        : reviewed.stop();
-    }
+    case "connected":
+      return connectedSync(deps, invocation, route);
     case "without-connection":
       return fetchWithoutConnection(invocation, route.reason);
     case "git":
@@ -383,10 +427,10 @@ export async function runGitHubNativeSync(
   const deadline = AbortSignal.timeout(Math.ceil(options.timeoutMs));
   const signal =
     options.abortSignal === undefined ? deadline : AbortSignal.any([options.abortSignal, deadline]);
-  const result = await dispatchSync(deps, {
-    ...invocation,
-    options: { ...options, abortSignal: signal },
-  });
+  // The deadline bounds the network phase; the join that follows (it writes the checkout) stays
+  // cancellable by the person alone, so a slow checkout is not cut off half-way (#4659 review).
+  const bounded = { ...options, abortSignal: signal, joinAbortSignal: options.abortSignal };
+  const result = await dispatchSync(deps, { ...invocation, options: bounded });
   return typeof result !== "string" &&
     result.aborted === true &&
     deadline.aborted &&

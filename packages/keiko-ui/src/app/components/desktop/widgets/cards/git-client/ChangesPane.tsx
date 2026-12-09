@@ -320,24 +320,13 @@ function ChangesList({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
-      {hasConflicts ? (
-        <div
-          role="alert"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "8px 14px",
-            borderBottom: "1px solid var(--line-soft)",
-            color: "var(--danger)",
-            background: "color-mix(in oklch, var(--danger) 10%, transparent)",
-            font: "400 13px var(--font-ui)",
-          }}
-        >
-          <InfoIcon size={14} />
-          {t("gitClientWindow.ui.resolveConflicts")}
-        </div>
-      ) : null}
+      <ChangesBanner
+        message={
+          headStateMessage(status, optionalT) ??
+          (hasConflicts ? t("gitClientWindow.ui.resolveConflicts") : undefined)
+        }
+        danger={hasConflicts}
+      />
 
       {hasChanges ? (
         <div style={SUMMARY_STRIP_STYLE}>
@@ -460,6 +449,58 @@ function StatusErrorState({
   );
 }
 
+// The icon sits on the first line of a message that wraps in the narrow Changes column.
+const BANNER_ICON_STYLE: CSSProperties = { display: "inline-flex", flexShrink: 0, marginTop: 2 };
+
+function bannerStyle(danger: boolean): CSSProperties {
+  const tone = danger ? "var(--danger)" : "var(--warn)";
+  return {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 8,
+    padding: "8px 14px",
+    borderBottom: "1px solid var(--line-soft)",
+    color: tone,
+    background: `color-mix(in oklch, ${tone} 10%, transparent)`,
+    font: "400 13px var(--font-ui)",
+  };
+}
+
+/**
+ * The one thing the Changes list waits for, shown above the files rather than in their place: the
+ * person resolves a merge's conflicts and keeps a detached HEAD's work from this very list.
+ */
+function ChangesBanner({
+  message,
+  danger,
+}: {
+  readonly message: string | undefined;
+  readonly danger: boolean;
+}): ReactNode {
+  if (message === undefined) return null;
+  return (
+    <div role="alert" style={bannerStyle(danger)}>
+      <span aria-hidden="true" style={BANNER_ICON_STYLE}>
+        {danger ? <InfoIcon size={14} /> : <BranchIcon size={14} />}
+      </span>
+      <span>{message}</span>
+    </div>
+  );
+}
+
+/** What the repository waits for: an operation to finish, or a branch to be created on a detached HEAD. */
+function headStateMessage(
+  status: GitRepositoryStatusResponse,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): string | undefined {
+  if (status.operationInProgress !== undefined)
+    return t(`gitClientWindow.ui.operation.${status.operationInProgress}`);
+  if (!status.detached) return undefined;
+  return status.headCommit === undefined
+    ? t("gitClientWindow.ui.detachedHead")
+    : t("gitClientWindow.ui.detachedHeadAt", { commit: status.headCommit.slice(0, 7) });
+}
+
 function changesListUnavailableState(
   status: GitRepositoryStatusResponse | null,
   statusLoading: boolean,
@@ -490,14 +531,6 @@ function changesListUnavailableState(
       <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
         <GitIcon size={20} />
         <p style={SUBTLE_TEXT_STYLE}>{status.message ?? t("gitClientWindow.ui.notGitRepo")}</p>
-      </div>
-    );
-  }
-  if (status.detached) {
-    return (
-      <div style={EMPTY_STATE_STYLE} role="alert" aria-live="assertive">
-        <BranchIcon size={20} />
-        <p style={SUBTLE_TEXT_STYLE}>{t("gitClientWindow.ui.detachedHead")}</p>
       </div>
     );
   }

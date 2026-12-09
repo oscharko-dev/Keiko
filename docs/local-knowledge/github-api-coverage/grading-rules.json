@@ -55,6 +55,16 @@
         "POST /repos/{owner}/{repo}/transfer"
       ],
       "reason": "Repository administration (permissions, protection, rulesets, webhooks, secrets, deploy keys, Actions configuration) is not planned (#4617)."
+    },
+    {
+      "id": "workflow-log-archives",
+      "grade": "not-planned",
+      "families": ["actions"],
+      "identities": [
+        "GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs",
+        "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/logs"
+      ],
+      "reason": "A failed check is explained from its job's own log, which Keiko reads through GitHub's one redirect to its log storage. A run's log archive is a ZIP of every job's logs; Keiko does not unpack untrusted archives, and the job logs answer the same question."
     }
   ],
   "families": {

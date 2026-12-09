@@ -46,6 +46,28 @@ function validRemotes(): Record<string, unknown> {
   };
 }
 
+describe("validateGitRepositorySummary head state", () => {
+  it("accepts a head commit and an operation in progress", () => {
+    const summary = {
+      ...validSummary(),
+      headCommit: "0123456789abcdef0123456789abcdef01234567",
+      operationInProgress: "rebase",
+    };
+    expect(validateGitRepositorySummary(summary)).toEqual({ ok: true });
+  });
+
+  it.each([
+    ["headCommit", "abc123"],
+    ["headCommit", "--upload-pack=x"],
+    ["headCommit", 7],
+    ["operationInProgress", "bisect"],
+    ["operationInProgress", 1],
+  ])("rejects %s = %s", (key, value) => {
+    const result = validateGitRepositorySummary({ ...validSummary(), [key]: value });
+    expect(result.ok).toBe(false);
+  });
+});
+
 describe("validateGitRepositorySummary", () => {
   it("accepts a fully populated summary", () => {
     expect(validateGitRepositorySummary(validSummary())).toEqual({ ok: true });

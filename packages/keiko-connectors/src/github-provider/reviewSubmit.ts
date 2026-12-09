@@ -5,6 +5,7 @@ import {
   type GitHubReviewPull,
   type GitHubReviewRead,
 } from "./reviewPull.js";
+import { readGitHubReviewDelta } from "./reviewSince.js";
 import { validateGitHubReviewAnchors } from "./reviewAnchors.js";
 import {
   matchingReviewExists,
@@ -92,16 +93,45 @@ async function preflightReview(
   return latest.state === "closed" ? { reason: "closed-pull-request" } : history;
 }
 
+type RefusedReview = Extract<GitHubReviewSubmitResult, { readonly outcome: "refused" }>;
+
+/** A moved head is refused with the commits and files that arrived since the staged head, so the
+ * person knows what to look at. A failed or unneeded comparison leaves the plain refusal. */
+async function refusalWithHeadDelta(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  reason: GitHubReviewSubmitFailure,
+): Promise<RefusedReview> {
+  const plain: RefusedReview = { outcome: "refused", reason };
+  if (reason !== "pull-request-changed") return plain;
+  const current = await readGitHubReviewPull(read, draft.repository, draft.number);
+  if ("reason" in current || current.snapshot.head === draft.head) return plain;
+  const headDelta = await readGitHubReviewDelta(read, draft.repository, {
+    base: draft.head,
+    head: current.snapshot.head,
+  });
+  return "reason" in headDelta ? plain : { ...plain, headDelta };
+}
+
+/** Read-only check before asking the person to approve. Dispatch runs the check again. */
+export async function validateGitHubReviewPublicationResult(
+  read: GitHubReviewRead,
+  draft: GitHubReviewDraft,
+  event: GitHubReviewEvent,
+): Promise<RefusedReview | undefined> {
+  const pull = await readGitHubReviewPull(read, draft.repository, draft.number);
+  if ("reason" in pull) return refused(pull.reason) as RefusedReview;
+  const preflight = await preflightReview(read, draft, event, pull);
+  return "reason" in preflight ? refusalWithHeadDelta(read, draft, preflight.reason) : undefined;
+}
+
 /** Read-only check before asking the person to approve. Dispatch runs the check again. */
 export async function validateGitHubReviewPublication(
   read: GitHubReviewRead,
   draft: GitHubReviewDraft,
   event: GitHubReviewEvent,
 ): Promise<GitHubReviewSubmitFailure | undefined> {
-  const pull = await readGitHubReviewPull(read, draft.repository, draft.number);
-  if ("reason" in pull) return pull.reason;
-  const preflight = await preflightReview(read, draft, event, pull);
-  return "reason" in preflight ? preflight.reason : undefined;
+  return (await validateGitHubReviewPublicationResult(read, draft, event))?.reason;
 }
 
 /** Commits the effect identity before dispatch. A previously attempted signature can only be read back. */
@@ -128,7 +158,7 @@ export async function publishGitHubReview(
   };
   if (state === "attempted") return readOnlyReviewOutcome(ports, draft, effect);
   const history = await preflightReview(ports.read, draft, event, pull);
-  if ("reason" in history) return refused(history.reason);
+  if ("reason" in history) return refusalWithHeadDelta(ports.read, draft, history.reason);
   const reservation = reserveReviewEffect(ports, key);
   if (reservation !== undefined) {
     return ports.journal.state(key) === "attempted"

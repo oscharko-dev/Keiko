@@ -13,6 +13,7 @@ import {
 import {
   GITHUB_MERGE_READINESS_QUERY,
   GITHUB_BRANCH_DELETION_QUERY,
+  GITHUB_JOB_LOG_TIMEOUT_MS,
   GITHUB_REVIEW_THREADS_QUERY,
   githubReviewThreadAnchorOperation,
   gitHubReviewWriteWire,
@@ -47,6 +48,12 @@ import {
   type ConnectorAddressClass,
 } from "./connectorEgress.js";
 import { readBodyBounded } from "./boundedResponseBody.js";
+import {
+  followGitHubJobLogRedirect,
+  GITHUB_JOB_LOG_PATH,
+  recordJobLogRouteRefused,
+  recordJobLogWithoutRedirect,
+} from "./githubJobLog.js";
 
 const VERIFY_MAX_BYTES = 65_536;
 const RESPONSE_HEADERS = [
@@ -135,7 +142,7 @@ export type { GitHubTargetAdmission } from "@oscharko-dev/keiko-connectors";
 interface GitHubWireRequest {
   readonly url: string;
   readonly method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
-  readonly accept: "json" | "diff";
+  readonly accept: "json" | "diff" | "log";
   readonly sendCredential: boolean;
   readonly maxResponseBytes: number;
   readonly body?: string;
@@ -300,17 +307,32 @@ function graphWire(
   };
 }
 
+/** The log route answers with a redirect or a refusal, never with the log itself. */
+function responseBound(accept: GitHubWireRequest["accept"]): number {
+  return accept === "log" ? VERIFY_MAX_BYTES : READ_MAX_BYTES;
+}
+
+/** A job's log route takes no query and no body; anything else is not the log route. */
+function jobLogRouteValid(request: Extract<GitHubOperationRequest, { kind: "rest" }>): boolean {
+  return (
+    GITHUB_JOB_LOG_PATH.test(request.path) && request.body === undefined && request.query.size === 0
+  );
+}
+
+/** An absolute API path without a second slash, query, fragment or backslash; a log route as above. */
+function restPathAdmitted(request: Extract<GitHubOperationRequest, { kind: "rest" }>): boolean {
+  if (request.accept === "log" && !jobLogRouteValid(request)) return false;
+  return (
+    request.path.startsWith("/") && !request.path.startsWith("//") && !/[?#\\]/u.test(request.path)
+  );
+}
+
 function operationWire(
   request: GitHubOperationRequest,
   target: GitHubTargetAdmission,
 ): GitHubWireRequest | undefined {
   if (request.kind !== "rest") return graphWire(request, target);
-  if (
-    !request.path.startsWith("/") ||
-    request.path.startsWith("//") ||
-    /[?#\\]/u.test(request.path)
-  )
-    return undefined;
+  if (!restPathAdmitted(request)) return undefined;
   const root = new URL(target.endpoints.restUrl);
   const url = new URL(`${target.endpoints.restUrl}${request.path}`);
   if (
@@ -321,10 +343,11 @@ function operationWire(
   url.search = request.query.toString();
   return {
     url: url.toString(),
-    method: "GET",
+    method: request.body === undefined ? "GET" : "POST",
     accept: request.accept,
     sendCredential: true,
-    maxResponseBytes: READ_MAX_BYTES,
+    maxResponseBytes: responseBound(request.accept),
+    ...(request.body === undefined ? {} : { body: request.body }),
   };
 }
 
@@ -410,6 +433,69 @@ export async function requestGatewayGitHubRead(
   return requestGitHubOperation(options, target, request, "read");
 }
 
+/**
+ * Two hops and a log of up to 16 MiB: the log read gets twice an ordinary read's time. The
+ * failed-check explanation declares its own deadline from this bound, so its log reads end inside it.
+ */
+const JOB_LOG_TIMEOUT_MS = GITHUB_JOB_LOG_TIMEOUT_MS;
+
+interface JobLogFirstHop {
+  readonly response: Response;
+  readonly token: string | undefined;
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Answers a failed job's log read: GitHub's log route redirects once to the log storage, which is
+ * read without the credential (owner decision 2026-12-08). A refusal is read like any other.
+ */
+async function jobLogAnswer(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  { response, token, signal }: JobLogFirstHop,
+): Promise<GitHubHttpReadResult> {
+  const redirected = response.status >= 300 && response.status < 400;
+  if (!redirected && !response.ok) {
+    recordJobLogRouteRefused(options, response.status);
+    return readOperationResponse(response, token, request);
+  }
+  const location = response.headers.get("location");
+  await response.body?.cancel().catch(() => undefined);
+  if (!redirected) {
+    recordJobLogWithoutRedirect(options);
+    return { kind: "response", status: response.status, headers: new Headers(), body: undefined };
+  }
+  return followGitHubJobLogRedirect({
+    location,
+    apiHost: new URL(target.endpoints.restUrl).hostname,
+    deployment: target.endpoints.deployment,
+    addressClass: target.addressClass,
+    egress: options.egress,
+    gatewayLog: options.gatewayLog,
+    fetchImpl: options.fetchImpl,
+    correlationId: options.correlationId,
+    signal,
+    callerSignal: options.signal,
+    reflects: (text) => reflectedCredential(text, new Headers(), token),
+  });
+}
+
+function operationTimeoutMs(request: GitHubWireRequest): number {
+  return request.accept === "log" ? JOB_LOG_TIMEOUT_MS : 30_000;
+}
+
+function operationAnswer(
+  options: GitHubGatewayHttpOptions,
+  target: GitHubTargetAdmission,
+  request: GitHubWireRequest,
+  first: JobLogFirstHop,
+): Promise<GitHubHttpReadResult> {
+  return request.accept === "log"
+    ? jobLogAnswer(options, target, request, first)
+    : readOperationResponse(first.response, first.token, request);
+}
+
 /** Sends only a typed review operation prepared by the provider after confirmation. */
 export function requestGatewayGitHubWrite(
   options: GitHubGatewayHttpOptions,
@@ -460,7 +546,7 @@ async function requestGitHubOperation(
   request: GitHubWireRequest,
   phase: "read" | "write",
 ): Promise<GitHubReviewWriteResult> {
-  const timeout = AbortSignal.timeout(30_000);
+  const timeout = AbortSignal.timeout(operationTimeoutMs(request));
   const signal =
     options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
   const dispatchState = { mayHaveDispatched: false };
@@ -468,7 +554,7 @@ async function requestGitHubOperation(
     const { response, token } = await dispatch(options, target, request, signal, () => {
       dispatchState.mayHaveDispatched = true;
     });
-    const result = await readOperationResponse(response, token, request);
+    const result = await operationAnswer(options, target, request, { response, token, signal });
     signal.throwIfAborted();
     return result;
   } catch (error) {

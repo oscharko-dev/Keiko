@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
@@ -13,6 +13,8 @@ import { ApiError } from "@/lib/api-shared-primitives";
 import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import { GitHubReviewConfirmation } from "./GitHubReviewConfirmation";
 import { JiraChatTools } from "./JiraChatTools";
 
@@ -194,6 +196,30 @@ const RESULT_FIXTURES: readonly ResultFixture[] = [
     facts: [["Fixture conversation comment", "Fixture conversation comment"]],
   },
   {
+    operation: "github.release-by-tag",
+    title: ["GitHub release by tag", "GitHub-Release zum Tag"],
+    item: { id: "501", name: "v1.2.0", title: "Release 1.2.0", draft: false },
+    facts: [
+      ["Tag v1.2.0", "Tag v1.2.0"],
+      ["Release ID 501", "Release-ID 501"],
+    ],
+  },
+  {
+    operation: "github.release-assets",
+    title: ["Files of a GitHub release", "Dateien eines GitHub-Releases"],
+    item: { id: "7001", name: "keiko.tgz", byteCount: 14, digest: `sha256:${"d".repeat(64)}` },
+    facts: [
+      ["14 bytes", "14 Byte"],
+      ["Checksum sha256:dddddddddddd…", "Prüfsumme sha256:dddddddddddd…"],
+    ],
+  },
+  {
+    operation: "github.release-notes",
+    title: ["Generated release notes", "Erzeugte Release-Notizen"],
+    item: { title: "Release 1.3.0", text: "What changed in 1.3.0" },
+    facts: [["What changed in 1.3.0", "What changed in 1.3.0"]],
+  },
+  {
     operation: "github.review-threads",
     title: ["GitHub review threads", "GitHub-Review-Threads"],
     item: { id: "PRRT_fixture", resolved: false, line: 9, commentCount: 3 },
@@ -280,6 +306,59 @@ it("shows a verified change only for the write dispatcher's completed readback",
   rendered.unmount();
   renderTranscript(read);
   expect(screen.queryByText("Change verified on GitHub for #3.")).toBeNull();
+});
+
+it("tells the person when GitHub's request limit resets, in their locale", () => {
+  const resetAt = 1_900_000_000;
+  renderTranscript(
+    refusalExchange({
+      operation: "github.pull-requests",
+      outcome: "refused",
+      reason: "primary-rate-limit",
+      resetAt,
+    }),
+  );
+  const time = new Date(resetAt * 1000).toLocaleString("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  expect(screen.getByText(`The limit resets at ${time}.`)).toBeVisible();
+});
+
+it("tells the person how long to wait when GitHub only reported a delay", () => {
+  renderTranscript(
+    refusalExchange({
+      operation: "github.pull-requests",
+      outcome: "refused",
+      reason: "secondary-rate-limit",
+      retryAfterSeconds: 90,
+    }),
+  );
+  expect(screen.getByText("Try again in 90 seconds.")).toBeVisible();
+});
+
+it("shows no wait for a refusal that is not a rate limit, even with timing fields", () => {
+  renderTranscript(
+    refusalExchange({
+      operation: "github.pull-requests",
+      outcome: "refused",
+      reason: "github-unavailable",
+      retryAfterSeconds: 90,
+      resetAt: 1_900_000_000,
+    }),
+  );
+  expect(screen.getByText(/problem on its side/u)).toBeVisible();
+  expect(screen.queryByText(/resets at|Try again in 90/u)).toBeNull();
+});
+
+it.each([
+  ["ip-allow-list-blocked", /allow it/u],
+  ["sso-authorization-required", /Configure SSO/u],
+])("explains the %s refusal with its next step", (reason, text) => {
+  renderTranscript(
+    refusalExchange({ operation: "github.pull-requests", outcome: "refused", reason }),
+  );
+  expect(screen.getByText(text)).toBeVisible();
 });
 
 it("presents only the verified merge blockers in plain language", () => {
@@ -606,6 +685,115 @@ it("shows the same literal folder name in the confirmation preview", () => {
     </I18nProvider>,
   );
   expect(screen.getByText(FOLDER_WITH_BACKTICK, { selector: "code" })).toBeVisible();
+});
+
+it("shows a multi-line inline comment as a range of lines in the confirmation preview", () => {
+  render(
+    <I18nProvider>
+      <GitHubReviewConfirmation
+        review={{
+          repository: "fixture/project",
+          repositoryId: 1,
+          number: 33,
+          head: "a".repeat(40),
+          digest: "b".repeat(64),
+          event: "COMMENT",
+          body: "Two remarks.",
+          comments: [
+            { path: "src/a.ts", line: 9, side: "RIGHT", body: "One line." },
+            {
+              path: "src/b.ts",
+              line: 12,
+              side: "RIGHT",
+              startLine: 8,
+              startSide: "RIGHT",
+              body: "A whole block.",
+            },
+          ],
+        }}
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getAllByText("Comment on line 9 in src/a.ts (new version)")[0]).toBeVisible();
+  expect(
+    screen.getAllByText("Comment on lines 8 to 12 in src/b.ts (new version)")[0],
+  ).toBeVisible();
+});
+
+it("says that a restaged draft replaces the earlier one", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "staged",
+      body: "Review draft.",
+      replacedDraftId: "earlier-draft",
+      ...DRAFT_BINDING,
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText(/replaces your earlier draft for this pull request/u)).toBeVisible();
+});
+
+it("does not claim a replacement for a first draft", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "staged",
+      body: "Review draft.",
+      ...DRAFT_BINDING,
+    }),
+    POD_ID,
+  );
+  expect(screen.queryByText(/replaces your earlier draft/u)).toBeNull();
+});
+
+it("explains that a file without a diff cannot take an inline comment", () => {
+  renderTranscript(
+    readExchange({
+      operation: "github.stage-review",
+      outcome: "refused",
+      reason: "inline-file-without-diff",
+    }),
+    POD_ID,
+  );
+  expect(screen.getByText(/binary or too large/u)).toBeVisible();
+  expect(screen.getByText(/Put the remark in the review text/u)).toBeVisible();
+});
+
+it("names the other GitHub when a linked pull request belongs to it, and offers no add action", () => {
+  renderTranscript(
+    refusalExchange({
+      operation: OUTSIDE_SCOPE.operation,
+      reason: OUTSIDE_SCOPE.reason,
+      podHost: "github.com",
+    }),
+    POD_ID,
+  );
+  const card = within(screen.getByRole("region", { name: "GitHub pull request" }));
+  expect(
+    card.getByText(
+      /belongs to a different GitHub than the one this Pod is bound to \(github\.com\)/u,
+    ),
+  ).toBeVisible();
+  expect(card.queryByText("This repository is outside the GitHub Pod's scope.")).toBeNull();
+  expect(card.queryByRole("button")).toBeNull();
+});
+
+it("names both hosts when the refusal carries the host of the linked pull request", () => {
+  const row = refusalExchange(
+    {
+      operation: "github.rerun-failed-jobs",
+      outcome: "refused",
+      reason: "repository-outside-scope",
+      podHost: "github.com",
+      linkHost: "octo.ghe.com",
+    },
+    "keiko.github.write" as CanonicalToolId,
+  );
+  renderTranscript({ ...row, call: { ...call, name: "github_write" } }, POD_ID);
+  expect(
+    screen.getByText(/link is on octo\.ghe\.com, a different GitHub .* \(github\.com\)/u),
+  ).toBeVisible();
 });
 
 it("keeps unavailable template sources visible and offers a retry", () => {
@@ -1106,6 +1294,164 @@ describe("GitHub tool receipts in Chat history", () => {
     ).toBeVisible();
     expect(card.getByText("Follows no review template · Reviews audited: 1")).toBeVisible();
     expect(card.getByText("#12")).toBeVisible();
+  });
+
+  it.each([
+    ["en", "This is a preview. Nothing was created on GitHub."],
+    ["de", "Das ist eine Vorschau. Auf GitHub wurde nichts angelegt."],
+  ] as const)("says generated release notes are only a preview in %s", async (locale, line) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    await loadLocaleMessages(locale);
+    await loadOptionalWidgetMessages(locale);
+    renderTranscript(
+      readExchange({
+        operation: "github.release-notes",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        items: [{ title: "Release 1.3.0", text: "What changed" }],
+        truncated: false,
+      }),
+    );
+    expect(screen.getByText(line, { exact: false })).toBeVisible();
+  });
+
+  it.each([
+    ["en", "This is a preview. Nothing was created on GitHub."],
+    ["de", "Das ist eine Vorschau. Auf GitHub wurde nichts angelegt."],
+  ] as const)(
+    "shows no preview line for a refused release-notes read in %s",
+    async (locale, line) => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      await loadLocaleMessages(locale);
+      await loadOptionalWidgetMessages(locale);
+      renderTranscript(
+        refusalExchange({
+          operation: "github.release-notes",
+          outcome: "refused",
+          reason: "missing-permission",
+          repository: "synthetic/review",
+        }),
+      );
+      expect(screen.queryByText(line, { exact: false })).toBeNull();
+    },
+  );
+
+  it('does not say "no results" under the counts of a finished audit\'s last page', async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    await loadLocaleMessages("en");
+    await loadOptionalWidgetMessages("en");
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        totals: {
+          pulls: 0,
+          follows: 0,
+          lacks: 0,
+          none: 0,
+          reviewsConsidered: 0,
+          reviewsOmitted: 0,
+        },
+        pullsOmitted: 0,
+        truncated: false,
+        templateCount: 0,
+        untrusted: true,
+        detailOmitted: false,
+        window: {
+          scanned: 0,
+          pulls: 30,
+          merged: 30,
+          notMerged: 0,
+          decisions: { approved: 30, changesRequested: 0, noApproval: 0, unverified: 0 },
+          reviewers: [],
+          complete: true,
+        },
+        pulls: [],
+      }),
+    );
+    expect(screen.getByText(/30 pull requests in the window/u)).toBeVisible();
+    expect(screen.queryByText("No results.")).toBeNull();
+  });
+
+  it.each([
+    [
+      "en",
+      [
+        "Window: since 2026-11-01, until 2026-11-30, merged only",
+        "4 pull requests in the window: 4 merged, 0 not merged",
+        "Merged with an approval on the merged version: 1",
+        "No approval on the merged commit: 2",
+        "bob: 3 pull requests (approved 2, changes requested 0, dismissed 0, comments only 1)",
+        "Not complete yet: 120 pull requests read so far. These counts cover only those.",
+        "No approval on the merged commit",
+      ],
+    ],
+    [
+      "de",
+      [
+        "Zeitraum: ab 2026-11-01, bis 2026-11-30, nur zusammengeführte",
+        "4 Pull Requests im Zeitraum: 4 zusammengeführt, 0 nicht zusammengeführt",
+        "Mit Freigabe auf dem zusammengeführten Stand: 1",
+        "Keine Freigabe auf dem zusammengeführten Commit: 2",
+        "bob: 3 Pull Requests (freigegeben 2, Änderungen gefordert 0, verworfen 0, nur kommentiert 1)",
+        "Noch nicht vollständig: bisher 120 Pull Requests gelesen. Diese Zahlen betreffen nur sie.",
+        "Keine Freigabe auf dem zusammengeführten Commit",
+      ],
+    ],
+  ] as const)("shows Keiko's window counts of a review audit in %s", async (locale, lines) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    await loadLocaleMessages(locale);
+    await loadOptionalWidgetMessages(locale);
+    renderTranscript(
+      readExchange({
+        operation: "github.review-audit",
+        outcome: "succeeded",
+        repository: "synthetic/review",
+        totals: {
+          pulls: 4,
+          follows: 0,
+          lacks: 0,
+          none: 4,
+          reviewsConsidered: 5,
+          reviewsOmitted: 0,
+        },
+        pullsOmitted: 0,
+        truncated: true,
+        templateCount: 0,
+        untrusted: true,
+        detailOmitted: false,
+        window: {
+          since: "2026-11-01",
+          until: "2026-11-30",
+          mergedOnly: true,
+          scanned: 120,
+          pulls: 4,
+          merged: 4,
+          notMerged: 0,
+          decisions: { approved: 1, changesRequested: 1, noApproval: 2, unverified: 0 },
+          reviewers: [
+            { login: "bob", pulls: 3, approved: 2, changesRequested: 0, commentedOnly: 1 },
+          ],
+          complete: false,
+        },
+        pulls: [
+          {
+            number: 14,
+            reviewsConsidered: 0,
+            reviewsOmitted: 0,
+            truncated: false,
+            reviews: [],
+            status: "none",
+            reason: "no-reviews",
+            merged: true,
+            decision: "no-approval",
+          },
+        ],
+      }),
+    );
+    for (const line of lines)
+      expect(screen.getAllByText(line, { exact: false }).length).toBeGreaterThan(0);
   });
 
   it("never says a review follows no template when the audit could not judge it", () => {
@@ -2006,7 +2352,7 @@ describe("the failed checks card", () => {
   });
   const annotation = {
     type: "annotation",
-    id: "9",
+    checkRunId: 9,
     title: "TS2322",
     text: "Type error",
     path: "src/a.ts",
@@ -2018,10 +2364,15 @@ describe("the failed checks card", () => {
     renderTranscript(
       readExchange(
         failures([
-          { ...summary, checkCount: 3, text: "Workflow job steps could not be read." },
+          {
+            ...summary,
+            checkCount: 3,
+            text: "Workflow job steps could not be read with this connection's permissions. Name the missing detail.",
+            gaps: ["job-detail"],
+          },
           {
             type: "check-summary",
-            id: "1",
+            checkRunId: 1,
             title: "Build failed",
             text: "2 errors",
             untrusted: true,
@@ -2035,10 +2386,94 @@ describe("the failed checks card", () => {
     expect(card.getByText("3 checks failed")).toBeVisible();
     expect(card.getByText("Commit 366710e")).toBeVisible();
     expect(card.queryByText(HEAD)).toBeNull();
-    expect(card.getByText("Workflow job steps could not be read.")).toBeVisible();
+    // The closed flag is shown in words; the instruction written for the model is not.
+    expect(
+      card.getByText("Workflow job steps could not be read with this connection's permissions."),
+    ).toBeVisible();
+    expect(card.queryByText(/Name the missing detail/u)).toBeNull();
     expect(card.getByText("src/a.ts:3")).toBeVisible();
     expect(card.queryByText("Line 3")).toBeNull();
     expect(card.getByText("ci/lint")).toBeVisible();
+  });
+
+  it("shows what a failed-check read could not cover in German, never the model's English", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    await loadLocaleMessages("de");
+    await loadOptionalWidgetMessages("de");
+    renderTranscript(
+      readExchange(
+        failures([
+          {
+            ...summary,
+            status: "incomplete",
+            text: "Commit statuses could not be read completely, so more checks may have failed. Name the missing detail.",
+            gaps: ["status", "log"],
+          },
+        ]),
+      ),
+    );
+    expect(
+      screen.getByText(/Commit-Status konnten nicht vollständig gelesen werden/u),
+    ).toBeVisible();
+    expect(screen.getByText(/konnte das Log ausgezogen werden/u)).toBeVisible();
+    expect(screen.queryByText(/Name the missing detail/u)).toBeNull();
+  });
+
+  // A job, step or log row carries runId and an annotation or check summary checkRunId; the card
+  // keys each row by what it is and which run it belongs to, so rows of one run stay distinct (#4659).
+  it("keys rows by their run id or check run id and keeps rows of one run apart", () => {
+    const view = gitHubResultView(
+      readExchange(
+        failures([
+          summary,
+          { type: "job", runId: 900, title: "build", text: "failed", untrusted: true },
+          { type: "log", runId: 900, title: "build", text: "tail", untrusted: true },
+          { type: "check-summary", checkRunId: 900, title: "build", text: "x", untrusted: true },
+          { ...annotation, path: "src/a.ts" },
+        ]),
+      ),
+    );
+    const keys = (view?.items ?? []).flatMap((item) =>
+      typeof item.id === "string" ? [item.id] : [],
+    );
+    expect(keys).toEqual([
+      "summary",
+      "job:900:build:",
+      "log:900:build:",
+      "check-summary:900:build:",
+      "annotation:9:TS2322:src/a.ts:3",
+    ]);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("shows a failed job's log excerpt from its end in the code font, the whole excerpt on request", async () => {
+    const lines = Array.from({ length: 12 }, (_, index) => `output line ${String(index + 1)}`);
+    const text = [...lines, "##[error]Process completed with exit code 1."].join("\n");
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 1 },
+          { type: "log", runId: 900, title: "build", text, untrusted: true },
+          { type: "log", runId: 901, title: "lint", text: "##[error]2 problems", untrusted: true },
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getAllByText("Log excerpt")).toHaveLength(2);
+    const preview = card.getByText(
+      (_, element) => element?.tagName === "PRE" && element.textContent.startsWith("…\n") === true,
+    );
+    // The last eight lines: seven of the output and the error line.
+    const lastEight = [...lines.slice(-7), "##[error]Process completed with exit code 1."];
+    expect(preview.textContent).toBe(`…\n${lastEight.join("\n")}`);
+    expect(preview.textContent).not.toContain("output line 5");
+    const whole = card.getByText("Show the whole excerpt");
+    expect(whole.closest("details")?.querySelector("pre")?.textContent).toBe(text);
+    // A short excerpt is shown whole, without a disclosure.
+    expect(card.getByText("##[error]2 problems").tagName).toBe("PRE");
+    expect(card.getAllByText("Show the whole excerpt")).toHaveLength(1);
+    expect(card.queryByRole("link", { name: /output line/u })).toBeNull();
+    expect(await axe(screen.getByRole("region", { name: "Failed checks" }))).toHaveNoViolations();
   });
 
   it("names one failure, and a complete read without failures", () => {
@@ -2113,4 +2548,616 @@ describe("the failed checks card", () => {
     expect(card.getAllByText("v1.2.0").length).toBeGreaterThan(0);
     expect(card.queryByText("main")).toBeNull();
   });
+});
+
+describe("failed check facts Keiko computed", () => {
+  const HEAD = "366710e54c20e5f34af4f05368910ccb20bb1f57";
+  const summary = { type: "summary", commit: HEAD, base: "a".repeat(40), status: "complete" };
+  const failures = (items: readonly CatalogJsonObject[]): CatalogJsonObject => ({
+    outcome: "succeeded",
+    operation: "github.check-failures",
+    repository: "fixture/project",
+    hiddenContentCount: 0,
+    nativeRefused: false,
+    truncated: false,
+    revision: HEAD,
+    items: [...items],
+  });
+  const annotation = (inChange: string, path: string): CatalogJsonObject => ({
+    type: "annotation",
+    checkRunId: 11,
+    title: "TS2322",
+    text: "Type error",
+    path,
+    line: 3,
+    inChange,
+    untrusted: true,
+  });
+
+  it("renders two annotations with one title in one file without a duplicate React key", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      renderTranscript(
+        readExchange(
+          failures([
+            { ...summary, checkCount: 2 },
+            { ...annotation("inside", "src/a.ts"), line: 3 },
+            { ...annotation("inside", "src/a.ts"), line: 9 },
+          ]),
+        ),
+      );
+      const card = within(screen.getByRole("region", { name: "Failed checks" }));
+      expect(card.getByText(/src\/a\.ts:3/u)).toBeVisible();
+      expect(card.getByText(/src\/a\.ts:9/u)).toBeVisible();
+      const duplicate = error.mock.calls.filter((call) =>
+        call.some((part) => typeof part === "string" && part.includes("same key")),
+      );
+      expect(duplicate).toEqual([]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("says whether an annotation's file is in the pull request's changes", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 1 },
+          annotation("inside", "src/a.ts"),
+          annotation("outside", "docs/b.md"),
+          annotation("unknown", "src/c.ts"),
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText(/src\/a\.ts:3 · In this pull request's changes/u)).toBeVisible();
+    expect(card.getByText(/docs\/b\.md:3 · Not in this pull request's changes/u)).toBeVisible();
+    expect(card.getByText(/src\/c\.ts:3 · Not known whether/u)).toBeVisible();
+  });
+
+  it("shows where a status's details are as plain text, never a link", () => {
+    renderTranscript(
+      readExchange(
+        failures([
+          { ...summary, checkCount: 1 },
+          {
+            type: "status",
+            id: "ci/legacy",
+            title: "ci/legacy",
+            text: "red",
+            details: "ci.example.test/build/42",
+            untrusted: true,
+          },
+        ]),
+      ),
+    );
+    const card = within(screen.getByRole("region", { name: "Failed checks" }));
+    expect(card.getByText("Details at ci.example.test/build/42")).toBeVisible();
+    expect(card.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("operations Keiko does not support yet", () => {
+  it.each([
+    ["deferred", "planned for a later release"],
+    ["not-planned", "does not plan to support"],
+    ["unavailable", "not available on this GitHub deployment"],
+  ])("explains a %s operation by its grade", (grade, text) => {
+    renderTranscript(
+      refusalExchange({
+        outcome: "refused",
+        reason: "operation-not-supported",
+        route: "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
+        grade,
+        why: "internal ledger text",
+      }),
+    );
+    const card = within(screen.getByRole("region", { name: "Not supported" }));
+    expect(card.getByText(new RegExp(text, "u"))).toBeVisible();
+    expect(screen.queryByText("internal ledger text")).toBeNull();
+  });
+
+  it("names the Actions permission when a re-run is refused for access", () => {
+    const row = refusalExchange(
+      { operation: "github.rerun-failed-jobs", outcome: "refused", reason: "missing-permission" },
+      "keiko.github.write" as CanonicalToolId,
+    );
+    expect(gitHubResultView({ ...row, call: { ...call, name: "github_write" } })?.refusalHint).toBe(
+      "githubChange.rerunPermission",
+    );
+  });
+
+  it.each([
+    ["pull-request-changed", "githubChange.rerunChanged"],
+    ["run-not-current", "githubChange.rerunNotCurrent"],
+    ["run-in-progress", "githubChange.runInProgress"],
+    ["invalid-arguments", "githubChange.rerunNotFailed"],
+    ["outcome-unknown", "githubChange.rerunUnknown"],
+    ["approval-stale", "githubChange.approvalInvalid"],
+  ])("explains a re-run refused as %s in its own words, never as a merge", (reason, hint) => {
+    const row = refusalExchange(
+      { operation: "github.rerun-failed-jobs", outcome: "refused", reason },
+      "keiko.github.write" as CanonicalToolId,
+    );
+    expect(gitHubResultView({ ...row, call: { ...call, name: "github_write" } })?.refusalHint).toBe(
+      hint,
+    );
+  });
+});
+
+describe("review finding fixes (#4659)", () => {
+  const refusal = (extra: CatalogJsonObject): ChatToolExchange =>
+    refusalExchange({
+      operation: "github.submit-review",
+      outcome: "refused",
+      reason: "pull-request-changed",
+      ...extra,
+    });
+
+  it("renders the counts of a moved head, with at least", () => {
+    renderTranscript(
+      refusal({
+        changedCommits: 1,
+        changedFiles: 3,
+        changedFilesAtLeast: true,
+        message: "ignored model-facing text",
+      }),
+    );
+    expect(
+      screen.getByText("Since the staged revision: 1 commit and at least 3 files changed."),
+    ).toBeVisible();
+  });
+
+  it("says how much of the reviewed line a rewritten branch dropped, without counts", () => {
+    renderTranscript(refusal({ changedHistoryRewritten: true, changedBehindBy: 2 }));
+    expect(
+      screen.getByText(
+        "The branch history was rewritten: 2 commits of the reviewed line are no longer on the branch, so no count of changes is given.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Since the staged revision:/u)).toBeNull();
+  });
+
+  it("says a change too large to count is too large, without counts", () => {
+    renderTranscript(refusal({ changedTooLarge: true }));
+    expect(
+      screen.getByText("The change since the staged revision is too large to count."),
+    ).toBeVisible();
+  });
+
+  it("says one file and several commits in the singular and plural", () => {
+    renderTranscript(refusal({ changedCommits: 2, changedFiles: 1 }));
+    expect(
+      screen.getByText("Since the staged revision: 2 commits and 1 file changed."),
+    ).toBeVisible();
+  });
+
+  it("shows no Not supported card for a tool that is not a GitHub tool", () => {
+    const row = refusalExchange(
+      { outcome: "refused", reason: "operation-not-supported", grade: "deferred" },
+      "mcp.acme.lookup" as CanonicalToolId,
+    );
+    expect(
+      gitHubResultView({ ...row, call: { ...call, name: "mcp.acme.lookup" } }),
+    ).toBeUndefined();
+  });
+
+  it("uses the singular for exactly one byte and shortens a checksum with an ellipsis", () => {
+    const row = readExchange({
+      operation: "github.content",
+      items: [{ path: "a.txt", type: "file", byteCount: 1 }],
+    });
+    renderTranscript(row);
+    expect(screen.getByText(/1 byte(?!s)/u)).toBeVisible();
+  });
+
+  it("names both sides of a range that crosses versions", () => {
+    render(
+      <I18nProvider>
+        <GitHubReviewConfirmation
+          review={{
+            repository: "fixture/project",
+            repositoryId: 1,
+            number: 33,
+            head: "a".repeat(40),
+            digest: "b".repeat(64),
+            event: "COMMENT",
+            body: "Cross.",
+            comments: [
+              {
+                path: "src/a.ts",
+                line: 12,
+                side: "RIGHT",
+                startLine: 40,
+                startSide: "LEFT",
+                body: "x",
+              },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    );
+    expect(
+      screen.getAllByText(
+        "Comment on lines 40 (previous version) to 12 (new version) in src/a.ts",
+      )[0],
+    ).toBeVisible();
+  });
+});
+
+describe("review audit caveats (#4659)", () => {
+  const audit = (window: Record<string, unknown>): ChatToolExchange =>
+    readExchange({
+      operation: "github.review-audit",
+      outcome: "succeeded",
+      repository: "synthetic/review",
+      totals: { pulls: 1, follows: 0, lacks: 0, none: 1, reviewsConsidered: 1, reviewsOmitted: 0 },
+      pullsOmitted: 0,
+      truncated: true,
+      templateCount: 0,
+      untrusted: true,
+      detailOmitted: false,
+      window: {
+        scanned: 1,
+        pulls: 1,
+        merged: 1,
+        notMerged: 0,
+        decisions: { approved: 0, changesRequested: 0, noApproval: 1, unverified: 0 },
+        reviewers: [],
+        complete: true,
+        ...window,
+      },
+      pulls: [],
+    });
+
+  it("says which date places a pull request and what the counts could not cover", () => {
+    renderTranscript(
+      audit({
+        dateBasis: { placedBy: "merged_at", bareDays: "utc", reviews: "all-dates" },
+        reviewsIncomplete: 2,
+        reviewerUnknown: 1,
+      }),
+    );
+    expect(screen.getByText(/placed in the window by the date it was merged/u)).toBeVisible();
+    expect(screen.getByText(/counts as a UTC day/u)).toBeVisible();
+    expect(
+      screen.getByText(/Pull requests whose reviews were read only in part: 2/u),
+    ).toBeVisible();
+    expect(
+      screen.getByText("1 pull request could not be checked for this reviewer and is not counted."),
+    ).toBeVisible();
+    expect(screen.queryByText(/review has no known reviewer/u)).toBeNull();
+  });
+
+  it("says that decisions of accounts GitHub does not show as writers were not counted", () => {
+    renderTranscript(
+      audit({
+        dateBasis: { placedBy: "merged_at", bareDays: "utc", reviews: "all-dates" },
+        outsideDecisions: 2,
+      }),
+    );
+    expect(
+      screen.getByText(/Merged pull requests with a decision by an account GitHub does not show/u),
+    ).toBeVisible();
+    expect(screen.getByText(/private organization membership/u)).toBeVisible();
+    expect(screen.getByText(/not counted in the merge decisions/u)).toBeVisible();
+  });
+
+  it("shows no caveat for a complete audit", () => {
+    renderTranscript(audit({ reviewsIncomplete: 0, reviewerUnknown: 0 }));
+    expect(screen.queryByText(/read only in part/u)).toBeNull();
+    expect(screen.queryByText(/could not be checked for this reviewer/u)).toBeNull();
+    expect(screen.queryByText(/does not show as owner/u)).toBeNull();
+  });
+});
+
+describe.each([
+  ["en", OPTIONAL_WIDGET_EN_MESSAGES],
+  ["de", OPTIONAL_WIDGET_DE_MESSAGES],
+] as const)("review finding fixes, round two, in %s (#4659)", (locale, catalog) => {
+  beforeEach(async () => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+  });
+
+  const audit = (
+    window: Record<string, unknown>,
+    extra: CatalogJsonObject = {},
+  ): ChatToolExchange =>
+    readExchange({
+      operation: "github.review-audit",
+      outcome: "succeeded",
+      repository: "synthetic/review",
+      totals: { pulls: 1, follows: 1, lacks: 1, none: 1, reviewsConsidered: 1, reviewsOmitted: 0 },
+      pullsOmitted: 0,
+      truncated: false,
+      templateCount: 1,
+      untrusted: true,
+      detailOmitted: false,
+      window: {
+        scanned: 1,
+        pulls: 1,
+        merged: 1,
+        notMerged: 0,
+        decisions: { approved: 0, changesRequested: 0, noApproval: 1, unverified: 0 },
+        reviewers: [
+          {
+            login: "fixture-reviewer",
+            pulls: 1,
+            approved: 1,
+            changesRequested: 0,
+            commentedOnly: 0,
+          },
+        ],
+        reviewersOmitted: 1,
+        reviewsIncomplete: 1,
+        reviewerUnknown: 1,
+        complete: false,
+        ...window,
+      },
+      pulls: [],
+      ...extra,
+    });
+
+  const fill = (text: string, values: Readonly<Record<string, string | number>>): string =>
+    Object.entries(values).reduce(
+      (filled, [name, value]) => filled.replace(`{${name}}`, String(value)),
+      text,
+    );
+
+  it("counts a reviewer's dismissed reviews, so a reviewer's numbers add up", () => {
+    renderTranscript(
+      audit({
+        reviewers: [
+          {
+            login: "fixture-reviewer",
+            pulls: 4,
+            approved: 1,
+            changesRequested: 1,
+            dismissed: 2,
+            commentedOnly: 0,
+          },
+        ],
+      }),
+    );
+    const row = fill(catalog["githubResults.auditReviewer"], {
+      login: "fixture-reviewer",
+      pulls: 4,
+      approved: 1,
+      changes: 1,
+      dismissed: 2,
+      comments: 0,
+    });
+    expect(row).not.toContain("{");
+    expect(screen.getByText(row)).toBeVisible();
+  });
+
+  it("says exactly one in the singular for every count of an audit", () => {
+    renderTranscript(audit({}));
+    const singular = [
+      fill(catalog["githubResults.auditSummaryPullsOne"], { merged: 1, notMerged: 0 }),
+      fill(catalog["githubResults.auditReviewerOne"], {
+        login: "fixture-reviewer",
+        approved: 1,
+        changes: 0,
+        dismissed: 0,
+        comments: 0,
+      }),
+      catalog["githubResults.auditReviewersMoreOne"],
+      catalog["githubResults.auditPartialOne"],
+      catalog["githubResults.auditReviewsIncompleteOne"],
+      catalog["githubResults.auditReviewerUnknownOne"],
+    ];
+    for (const text of singular) expect(screen.getByText(text)).toBeVisible();
+  });
+
+  it("joins the template counts into one sentence with a singular verb for each one", () => {
+    renderTranscript(audit({}));
+    const parts = [
+      catalog["githubResults.auditTemplatesFollowsOne"],
+      catalog["githubResults.auditTemplatesLacksOne"],
+      catalog["githubResults.auditTemplatesNoneOne"],
+    ].join(", ");
+    expect(
+      screen.getByText(catalog["githubResults.auditTemplates"].replace("{parts}", parts)),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["githubResults.rateLimitRetryOne", { reason: "secondary-rate-limit", retryAfterSeconds: 1 }],
+    [
+      "githubResults.searchWaitOne",
+      { reason: "search-window-limit", retryAfterSeconds: 1, operation: "github.search-code" },
+    ],
+  ] as const)("says one second in the singular for %s", (key, data) => {
+    renderTranscript(
+      refusalExchange({ operation: "github.pull-requests", outcome: "refused", ...data }),
+    );
+    expect(screen.getByText(catalog[key])).toBeVisible();
+  });
+
+  it("says one repository in the singular for the search coverage", () => {
+    renderTranscript(
+      readExchange({
+        operation: "github.search-code",
+        items: [],
+        searchedRepositories: 1,
+        totalRepositories: 1,
+      }),
+    );
+    expect(
+      screen.getByText(catalog["githubResults.searchCoverageOne"].replace("{searched}", "1")),
+    ).toBeVisible();
+  });
+
+  it("names GitHub's reset time for the limit with a date, not a time of day", () => {
+    const resetAt = 1_900_000_000;
+    renderTranscript(
+      refusalExchange({
+        operation: "github.pull-requests",
+        outcome: "refused",
+        reason: "primary-rate-limit",
+        resetAt,
+      }),
+    );
+    const time = new Date(resetAt * 1000).toLocaleString(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    expect(
+      screen.getByText(catalog["githubResults.rateLimitReset"].replace("{time}", time)),
+    ).toBeVisible();
+    // "um" belongs to a time of day; this value names a date as well.
+    expect(screen.queryByText(/\bum\b/u)).toBeNull();
+  });
+
+  it("offers a button for the next window of an audit and sends its stored read", async () => {
+    const user = userEvent.setup();
+    const cursor = `aw-${"0".repeat(32)}-1-3`;
+    sendMessage.mockResolvedValue({ status: "completed" });
+    renderTranscript(audit({}, { truncated: true, nextCursor: cursor }), POD_ID);
+    expect(screen.getByText(catalog["githubResults.morePages"])).toBeVisible();
+    await user.click(screen.getByRole("button", { name: catalog["githubResults.showMore"] }));
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(sendMessage.mock.calls)).toContain(
+      `[github-continue:synthetic-result:cursor=${cursor}]`,
+    );
+  });
+
+  it("never says more is available without a way on when the audit cannot be continued", () => {
+    const cursor = `aw-${"0".repeat(32)}-1-3`;
+    const exchange = audit({}, { truncated: true, nextCursor: cursor });
+    if (exchange.result === undefined) throw new Error("Missing synthetic result");
+    // Without a server-minted invocation id no stored read can be named.
+    renderTranscript(
+      { ...exchange, result: { ...exchange.result, invocationId: "not a valid id" } },
+      POD_ID,
+    );
+    expect(screen.queryByRole("button", { name: catalog["githubResults.showMore"] })).toBeNull();
+    expect(screen.getByText(catalog["githubResults.morePagesAsk"])).toBeVisible();
+    expect(screen.queryByText(catalog["githubResults.morePages"])).toBeNull();
+  });
+
+  it("renders the counts of a moved head in both languages", () => {
+    renderTranscript(
+      refusalExchange({
+        operation: "github.submit-review",
+        outcome: "refused",
+        reason: "pull-request-changed",
+        changedCommits: 1,
+        changedFiles: 3,
+        changedFilesAtLeast: true,
+      }),
+    );
+    const since = fill(catalog["githubReview.movedHeadSince"], {
+      commits: catalog["githubReview.movedHeadCommitOne"],
+      files: fill(catalog["githubReview.movedHeadFilesAtLeast"], { count: 3 }),
+    });
+    expect(screen.getByText(since)).toBeVisible();
+  });
+
+  it.each([
+    [1, "githubReview.movedHeadRewrittenOne"],
+    [3, "githubReview.movedHeadRewritten"],
+  ] as const)(
+    "names a rewritten branch with %i dropped commits in both languages",
+    (behindBy, key) => {
+      renderTranscript(
+        refusalExchange({
+          operation: "github.submit-review",
+          outcome: "refused",
+          reason: "pull-request-changed",
+          changedHistoryRewritten: true,
+          changedBehindBy: behindBy,
+        }),
+      );
+      expect(screen.getByText(fill(catalog[key], { count: behindBy }))).toBeVisible();
+    },
+  );
+
+  it("names both sides of a range that crosses versions in both languages", () => {
+    render(
+      <I18nProvider>
+        <GitHubReviewConfirmation
+          review={{
+            repository: "fixture/project",
+            repositoryId: 1,
+            number: 33,
+            head: "a".repeat(40),
+            digest: "b".repeat(64),
+            event: "COMMENT",
+            body: "Cross.",
+            comments: [
+              {
+                path: "src/a.ts",
+                line: 12,
+                side: "RIGHT",
+                startLine: 40,
+                startSide: "LEFT",
+                body: "x",
+              },
+            ],
+          }}
+        />
+      </I18nProvider>,
+    );
+    const range = fill(catalog["githubReview.inlineRangeSides"], {
+      start: 40,
+      startSide: catalog["githubReview.left"],
+      line: 12,
+      side: catalog["githubReview.right"],
+      path: "src/a.ts",
+    });
+    expect(screen.getAllByText(range)[0]).toBeVisible();
+  });
+
+  it("shows a long log from its end and starts the whole excerpt there too", () => {
+    const scrolled: [string, number][] = [];
+    const heights = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(480);
+    const top = vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation(function (
+      this: HTMLElement,
+      value: number,
+    ) {
+      scrolled.push([this.tagName, value]);
+    });
+    try {
+      const text = Array.from({ length: 30 }, (_, index) => `line ${String(index + 1)}`).join("\n");
+      renderTranscript(
+        readExchange({
+          operation: "github.check-failures",
+          outcome: "succeeded",
+          repository: "synthetic/review",
+          items: [{ type: "log", runId: 900, title: "build", text, untrusted: true }],
+        }),
+      );
+      expect(scrolled.filter(([tag]) => tag === "PRE")).toEqual([["PRE", 480]]);
+      const details = document.querySelector("details");
+      if (details === null) throw new Error("Missing whole-log disclosure");
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+      expect(scrolled.filter(([tag]) => tag === "PRE")).toEqual([
+        ["PRE", 480],
+        ["PRE", 480],
+      ]);
+    } finally {
+      heights.mockRestore();
+      top.mockRestore();
+    }
+  });
+});
+
+it("speaks to the person as du in the strings the review added", () => {
+  const keys = [
+    "chat.git.reason.pullConflicts",
+    "chat.git.reason.ignoredFileOverwrite",
+    "githubResults.auditReviewsIncomplete",
+    "githubResults.auditReviewerUnknown",
+    "githubResults.searchWaitOne",
+  ] as const;
+  // The German catalog addresses a person with du; the formal Sie and Ihr never appear.
+  const formal = /\b\p{L}+en Sie\b|\bIhr(?:e|en|em|er|es)?\b|\bIhnen\b|(?:^|\. )Sie (?!sind|ist)/u;
+  for (const key of keys) expect(OPTIONAL_WIDGET_DE_MESSAGES[key], key).not.toMatch(formal);
+  expect(OPTIONAL_WIDGET_DE_MESSAGES["chat.git.reason.ignoredFileOverwrite"]).toContain(
+    "Verschiebe oder entferne sie zuerst",
+  );
 });

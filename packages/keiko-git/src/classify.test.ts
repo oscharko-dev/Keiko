@@ -167,6 +167,17 @@ describe("classifyGitRemoteFailure", () => {
     }
   });
 
+  it("names an untrusted certificate ahead of the generic unreachable epilogue", () => {
+    for (const stderr of [
+      "fatal: unable to access 'https://h/r.git/': SSL certificate problem: unable to get local issuer certificate",
+      "fatal: unable to access 'https://h/r.git/': SSL certificate problem: self-signed certificate",
+      // Git built on GnuTLS (Debian, Ubuntu) words it differently.
+      "fatal: unable to access 'https://h/r.git/': SSL certificate verification failed: certificate signer not trusted. (CAfile: /etc/ssl/certs/ca-certificates.crt CRLfile: none)",
+      "fatal: unable to access 'https://h/r.git/': server verification failed: certificate signer not trusted. (CAfile: none CRLfile: none)",
+    ])
+      expect(classifyGitRemoteFailure(result({ stderr }))).toBe("certificate-not-trusted");
+  });
+
   it("keeps host-trust and ownership refusals ahead of the credential phrases", () => {
     expect(
       classifyGitRemoteFailure(

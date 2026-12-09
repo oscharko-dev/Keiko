@@ -6,6 +6,7 @@ import type { GitHubRestReadRequest } from "./requests.js";
 import { gitHubReviewContentDigest, normalizeGitHubReviewText } from "./reviewBody.js";
 import {
   fetchGitHubReviewAnchors,
+  isSingleLineAnchor,
   gitHubPublicationPages,
   type FactRow,
   type GitHubInlineAnchor,
@@ -51,12 +52,13 @@ interface NativeInlineComment {
 }
 
 function restInlineAnchor(comment: FactRow): GitHubInlineAnchor | undefined {
-  const { side, original_start_line: start } = comment;
+  const { side, original_start_line: start, start_side: startSide } = comment;
   const line = nativeId(comment.original_line);
-  return line !== undefined &&
-    (side === "LEFT" || side === "RIGHT") &&
-    (start === undefined || start === null || start === line)
-    ? { line, side }
+  if (line === undefined || (side !== "LEFT" && side !== "RIGHT")) return undefined;
+  if (isSingleLineAnchor(start, line, startSide, side)) return { line, side };
+  const startLine = nativeId(start);
+  return startLine !== undefined && (startSide === "LEFT" || startSide === "RIGHT")
+    ? { line, side, startLine, startSide }
     : undefined;
 }
 

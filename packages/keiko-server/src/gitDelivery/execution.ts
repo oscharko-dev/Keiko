@@ -10,6 +10,7 @@
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   CommandTerminationEvidence,
+  GitDeliveryActionEnvelope,
   GitDeliveryActionKind,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
@@ -222,6 +223,13 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
     preflightFindingCount: { type: "integer", dataClass: "count", required: true },
     preflightBlockingCount: { type: "integer", dataClass: "count", required: true },
     requiredApproverCount: { type: "integer", dataClass: "count", required: true },
+    // A branch that starts at a commit or detached HEAD rather than at a local branch (#4615).
+    startPointKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["revision"],
+    },
     blockReason: {
       type: "string",
       dataClass: "closed-enum",
@@ -274,6 +282,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "destination-changed",
         "protected-ref",
         "untrusted-host-key",
+        "certificate-not-trusted",
         "repository-not-found",
         "remote-unavailable",
         "not-mergeable",
@@ -1682,6 +1691,15 @@ function policyBlockReasonOf(
     : undefined;
 }
 
+function branchStartPointOf(envelope: GitDeliveryActionEnvelope): {
+  readonly startPointKind?: "revision";
+} {
+  const inputs = envelope.resolvedInputs;
+  return inputs.kind === "branch-create" && inputs.startPointKind === "revision"
+    ? { startPointKind: "revision" }
+    : {};
+}
+
 export function logGitDeliveryMutation(
   log: ServerLogSink,
   result: GitMutationLifecycleResult,
@@ -1718,6 +1736,7 @@ export function logGitDeliveryMutation(
         preflightBlockingCount: preflight.blocking.length,
         requiredApproverCount:
           outcome.status === "approval-required" ? outcome.requiredApprovers.length : 0,
+        ...branchStartPointOf(envelope),
         ...(blockReason === undefined ? {} : { blockReason }),
         ...(executionErrorCode === undefined ? {} : { executionErrorCode }),
         ...(signing === undefined ? {} : { signing }),

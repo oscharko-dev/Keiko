@@ -1,25 +1,54 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../tests/support/property-testing.js";
 import { createStreamingRedactor, redact } from "./redaction.js";
 
 describe("YAML alias resolution and private key ownership", () => {
-  it("bounds a shallow alias sequence under the unchanged two-second child deadline", () => {
+  it("bounds a shallow alias sequence under the unchanged two-second work bound", () => {
     const moduleUrl = new URL("../dist/redaction.js", import.meta.url).href;
     const input = "base: &shared public\nrefs:\n" + "  - *shared\n".repeat(16_384);
+    // The child measures only the redaction itself, so process start-up and the module import on a
+    // loaded host never count against the bound.
     const script = `import {readFileSync} from 'node:fs';
       const {redact}=await import(${JSON.stringify(moduleUrl)});
       const text=readFileSync(0,'utf8');
-      process.stdout.write(JSON.stringify({unchanged:redact(text)===text}));`;
-    const result: unknown = JSON.parse(
+      const started=process.hrtime.bigint();
+      const unchanged=redact(text)===text;
+      const redactMs=Number(process.hrtime.bigint()-started)/1e6;
+      process.stdout.write(JSON.stringify({unchanged,redactMs}));`;
+    const result = JSON.parse(
+      // Unconditional in every lane: a catastrophic alias-expansion regression fails here, far
+      // below the old 60 s allowance. The tight bound is the scaling test below.
       execFileSync(process.execPath, ["--input-type=module", "--eval", script], {
         input,
         encoding: "utf8",
-        timeout: 2_000,
+        timeout: 10_000,
         killSignal: "SIGKILL",
       }),
-    );
-    expect(result).toEqual({ unchanged: true });
-  });
+    ) as { readonly unchanged: boolean; readonly redactMs: number };
+    expect(result.unchanged).toBe(true);
+    // The two-second work bound is a measured comparison, so it applies only where wall-clock
+    // budgets are enforced (AGENTS.md section 10).
+    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1")
+      expect(result.redactMs).toBeLessThan(2_000);
+  }, 20_000);
+
+  it("resolves a shallow alias sequence in linear work", () => {
+    const scaling = measureScaling({
+      build: (size) => "base: &shared public\nrefs:\n" + "  - *shared\n".repeat(size),
+      run: (text) => {
+        expect(redact(text)).toBe(text);
+      },
+      size: 256,
+      maximumSize: 16_384,
+    });
+    expect(scaling.measurable).toBe(true);
+    expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+  }, 20_000);
 
   it.each(["password", "token", '"pass\\u0077ord"'])(
     "protects values owned by the scalar alias key %s across source and stream projections",

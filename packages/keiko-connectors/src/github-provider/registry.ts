@@ -7,13 +7,15 @@ import {
 import type { ManagedMcpToolDeclaration } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
-import { GITHUB_READ_REFUSAL_SCHEMA } from "./refusals.js";
+import { GITHUB_NOT_SUPPORTED_FIELDS, GITHUB_READ_REFUSAL_SCHEMA } from "./refusals.js";
 
 const REPO = "/repos/{owner}/{repo}";
 const PULL = `${REPO}/pulls/{pull_number}`;
 const SHA = { type: "string", pattern: "^[0-9a-fA-F]{40}$" } as const;
 /** The last page of an ordinary paged read: 2,000 rows at twenty a page. */
 const GITHUB_READ_MAX_PAGE = 100;
+/** The rows one read result may hold: the result schema's bound and the descriptor's result count. */
+export const GITHUB_READ_MAX_ITEMS = 60;
 /** GitHub lists at most 3,000 changed files of a pull request: 150 pages at twenty a page. */
 const GITHUB_CHANGED_FILES_MAX_PAGE = 150;
 const PAGE = { type: "integer", minimum: 1, maximum: GITHUB_READ_MAX_PAGE } as const;
@@ -57,6 +59,11 @@ export const GITHUB_READ_INPUT_FIELDS = {
   checkName: { type: "string", minLength: 1, maxLength: 128 },
   releaseId: RELEASE_ID,
   cursor: { type: "string", pattern: "^[A-Za-z0-9_+/=-]{1,512}$" },
+  branch: { type: "string", minLength: 1, maxLength: 255 },
+  // Release reads by tag name and release-notes generation (#4617).
+  tag: { type: "string", minLength: 1, maxLength: 255 },
+  previousTag: { type: "string", minLength: 1, maxLength: 255 },
+  target: { type: "string", minLength: 1, maxLength: 255 },
 } as const satisfies Readonly<Record<string, CatalogJsonObject>>;
 type InputField = keyof typeof GITHUB_READ_INPUT_FIELDS;
 
@@ -65,6 +72,7 @@ type Permission =
   | "issues:read"
   | "pull_requests:read"
   | "contents:read"
+  | "contents:write"
   | "checks:read"
   | "statuses:read";
 type ReadDefinition = readonly [
@@ -88,7 +96,7 @@ export const GITHUB_REVIEW_THREADS_QUERY = `query KeikoPullRequestReviewThreads(
             id isResolved isOutdated path line
             comments(first: 8) {
               totalCount
-              nodes { id body authorAssociation url }
+              nodes { id body authorAssociation url author { login } }
             }
           }
         }
@@ -108,7 +116,7 @@ const REVIEW_THREAD_ANCHORS_QUERY = `query KeikoPullRequestReviewThreadAnchors(
         reviewThreads(last: $last, before: $cursor) {
           pageInfo { startCursor hasPreviousPage }
           nodes {
-            path diffSide originalLine originalStartLine
+            path diffSide startDiffSide originalLine originalStartLine
             comments(first: 1) { nodes { databaseId } }
           }
         }
@@ -290,8 +298,37 @@ const READS = {
     "contents:read",
     ["releaseId"],
   ],
+  "github.pull-request-template": [
+    "Read the repository's pull request template on a base branch. Read it before opening a pull request and keep its headings.",
+    `${REPO}/contents/{path}`,
+    "contents:read",
+    ["branch"],
+  ],
+  "github.release-by-tag": [
+    "Read one release, a draft excluded, by its tag name",
+    `${REPO}/releases/tags/{tag}`,
+    "contents:read",
+    ["tag"],
+  ],
+  "github.release-assets": [
+    "List the files attached to one release: name, size and content digest",
+    `${REPO}/releases/{release_id}/assets`,
+    "contents:read",
+    ["releaseId"],
+    ["page"],
+  ],
+  // GitHub renders release notes from merged pull requests and stores nothing: the POST has no side
+  // effect, so it is a read. The text is a preview for a person or the model to put into a draft.
+  "github.release-notes": [
+    "Generate release notes for a tag as a preview. Nothing is created; use the text in a draft release.",
+    `${REPO}/releases/generate-notes`,
+    // GitHub requires write access to contents for this preview, although it stores nothing.
+    "contents:write",
+    ["tag"],
+    ["target", "previousTag"],
+  ],
   "github.check-failures": [
-    "Explain why a pull request's checks failed: failed check summaries, annotations and failed job steps at its current head",
+    "Explain failed checks: summaries, annotations, steps, logs. github.rerun-failed-jobs takes a row's runId, never checkRunId",
     PULL,
     "checks:read",
     ["number"],
@@ -327,6 +364,8 @@ const TEXT_FIELDS = [
   "author",
   "authorAssociation",
   "commit",
+  "reviewCommit",
+  "submittedAt",
   "blobSha",
   "base",
   "head",
@@ -339,6 +378,10 @@ const TEXT_FIELDS = [
   "patchState",
   "threadId",
   "milestone",
+  "digest",
+  // A failed check annotation's relation to the pull request's changes, and a commit status's place.
+  "inChange",
+  "details",
 ] as const;
 const COUNT_FIELDS = [
   "number",
@@ -363,6 +406,24 @@ const ITEM = {
     ...Object.fromEntries(TEXT_FIELDS.map((name) => [name, { type: "string" }])),
     ...Object.fromEntries(COUNT_FIELDS.map((name) => [name, { type: "integer", minimum: 0 }])),
     ...Object.fromEntries(FLAG_FIELDS.map((name) => [name, { type: "boolean" }])),
+    runId: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "Workflow run id of a job, step or log row: the run github.rerun-failed-jobs takes.",
+    },
+    checkRunId: {
+      type: "integer",
+      minimum: 0,
+      description:
+        "Check run id of a check summary or annotation row. It is not a workflow run id.",
+    },
+    // What a failed-check summary could not cover, as closed flags the card localises.
+    gaps: {
+      type: "array",
+      maxItems: 4,
+      items: { type: "string", enum: ["left-out", "status", "job-detail", "log"] },
+    },
     labels: { type: "array", maxItems: 100, items: { type: "string" } },
     assignees: { type: "array", maxItems: 100, items: { type: "string" } },
     untrusted: { type: "boolean", enum: [true] },
@@ -389,8 +450,12 @@ export const GITHUB_READ_RESULT = {
       additionalProperties: false,
     },
     ...GITHUB_READ_REFUSAL_SCHEMA,
+    /** Host of the GitHub the Pod is bound to, when a linked pull request belongs to another one. */
+    podHost: { type: "string", maxLength: 255 },
+    /** Host of the linked pull request that belongs to another GitHub. */
+    linkHost: { type: "string", maxLength: 255 },
     repository: { type: "string", maxLength: 164 },
-    items: { type: "array", maxItems: 60, items: ITEM },
+    items: { type: "array", maxItems: GITHUB_READ_MAX_ITEMS, items: ITEM },
     nextPage: CHANGED_FILES_PAGE,
     nextCursor: GITHUB_READ_INPUT_FIELDS.cursor,
     revision: SHA,
@@ -459,6 +524,18 @@ function repositoryIdRoute(nativePath: string): string {
     : nativePath;
 }
 
+/** A failed job's log read (two hops, up to 16 MiB) may take this long on the transport. */
+export const GITHUB_JOB_LOG_TIMEOUT_MS = 60_000;
+/** One check-failures read excerpts the logs of at most this many failed jobs. */
+export const GITHUB_CHECK_FAILURE_LOG_READS = 2;
+/**
+ * The failed-check explanation reads its logs inside its own deadline: every log it may excerpt at
+ * the full log timeout, plus the time of the ordinary reads around them, so a slow log storage
+ * ends as an unavailable log and never as a deadline that takes the whole explanation with it.
+ */
+const GITHUB_CHECK_FAILURES_DEADLINE_MS =
+  GITHUB_CHECK_FAILURE_LOG_READS * GITHUB_JOB_LOG_TIMEOUT_MS + 60_000;
+
 function readDescriptor(
   tool: GitHubReadTool,
   title: string,
@@ -486,8 +563,8 @@ function readDescriptor(
     bounds: {
       maxArgumentBytes: 4096,
       maxResultBytes: 65536,
-      maxResultCount: 60,
-      maxDurationMs: 30000,
+      maxResultCount: GITHUB_READ_MAX_ITEMS,
+      maxDurationMs: tool === "github.check-failures" ? GITHUB_CHECK_FAILURES_DEADLINE_MS : 30000,
     },
     idempotency: "server-key-required",
     cancellation: "before-effect",
@@ -497,11 +574,12 @@ function readDescriptor(
 function operation(tool: GitHubReadTool, definition: ReadDefinition): GitHubReadOperation {
   const [title, nativePath, permission, required, optional = []] = definition;
   const graph = tool === "github.review-threads";
+  const notes = tool === "github.release-notes";
   const audience = tool === "github.repositories" ? "settings" : "pod";
-  const method = graph ? "POST" : "GET";
+  const method = graph || notes ? "POST" : "GET";
   const identity = graph
     ? `${nativePath} ${sha256Hex(GITHUB_REVIEW_THREADS_QUERY)}`
-    : `GET ${nativePath}`;
+    : `${method} ${nativePath}`;
   const descriptor = readDescriptor(tool, title, audience, required, optional);
   const wirePath = repositoryIdRoute(nativePath);
   const contractDigest = sha256Hex(
@@ -578,6 +656,7 @@ export const GITHUB_WRITE_FIELDS = {
   target: BRANCH,
   prerelease: { type: "boolean" },
   releaseId: RELEASE_ID,
+  runId: RELEASE_ID,
 } as const;
 
 type Field = keyof typeof GITHUB_WRITE_FIELDS;
@@ -600,7 +679,7 @@ const DEFINITIONS = {
     ["number", "body"],
   ],
   "github.create-pull-request": [
-    "Open a pull request between branches in the repository, optionally as a draft",
+    "Open a pull request between branches in the repository, optionally as a draft. Read the repository's pull request template for the base branch first and keep its headings in the body.",
     ["head", "base", "title"],
     ["body", "draft"],
   ],
@@ -643,6 +722,10 @@ const DEFINITIONS = {
     "Publish an existing draft release by its release id. This makes it public, so it always asks the person.",
     ["releaseId"],
   ],
+  "github.rerun-failed-jobs": [
+    "Run the failed jobs of a workflow run again. Name the pull request and the workflow run id (the runId of a github.check-failures job, step or log row, never a checkRunId); the run must belong to the pull request's current head.",
+    ["number", "runId"],
+  ],
 } as const satisfies Record<GitHubEverydayWriteOperation, Definition>;
 
 const GITHUB_WRITE_RESULT = {
@@ -660,6 +743,9 @@ const GITHUB_WRITE_RESULT = {
     sha: { type: "string" },
     url: { type: "string" },
     rule: { type: "string" },
+    podHost: { type: "string", maxLength: 255 },
+    linkHost: { type: "string", maxLength: 255 },
+    ...GITHUB_NOT_SUPPORTED_FIELDS,
   },
   required: ["outcome"],
   additionalProperties: false,

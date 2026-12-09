@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import {
@@ -234,6 +236,73 @@ describe("an issue-free run on a verified github.com origin opens a draft pull r
           level: "warn",
         }),
       ]);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  // Lab walk, 2026-12-09: the Local run's push went to its base branch, then the model created a new
+  // branch and proposed the pull request from it. The recorded push cannot become a pull request
+  // from another branch; it was failed as remote-drift and the delivered push turned into "needs
+  // reconciliation". It is refused before the record is touched, like the base branch itself.
+  it(
+    "refuses a pull request after a push to the base branch as task-branch-required and keeps the push",
+    async () => {
+      const subject = await githubFixture();
+      // A Local run stands on its base branch: its push goes to that branch itself.
+      const onBase = (headRef: string): DraftDeliveryController =>
+        new DraftDeliveryController({
+          ...subject.options,
+          context: (): DraftDeliveryRunContext => ({
+            ...subject.context,
+            baseRef: subject.context.headRef,
+            headRef,
+          }),
+        });
+      const local = onBase(subject.context.headRef);
+      const proposal = await local.proposePush();
+      const proposalId = recordedId(subject, proposal);
+      expect(local.issueApproval(proposalId)).toBeDefined();
+      const lease = local.consumeApproval(proposalId);
+      if (lease === undefined) throw new Error("missing lease");
+      expect(await local.executeApproved(proposalId, lease, { check: () => true })).toMatchObject({
+        record: { phase: "pushed" },
+      });
+      const recordedBefore = subject.changes.length;
+      subject.events.length = 0;
+      expect(await onBase("delivery/new").proposePullRequest(TITLE)).toEqual({
+        status: "unavailable",
+        reason: "task-branch-required",
+      });
+      expect(subject.createCount).toBe(0);
+      expect(subject.changes).toHaveLength(recordedBefore);
+      expect(subject.options.snapshots.get(subject.context.runId)?.draftDelivery).toMatchObject({
+        phase: "pushed",
+        reason: "completed",
+      });
+      expect(refusalLines(subject)).toEqual([
+        expect.objectContaining({ reason: "task-branch-required", errorKind: "unavailable" }),
+      ]);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  // Lab walk, 2026-12-09: "remote-drift" from the local candidate did not say which local fact
+  // failed, so the cause could only be read from the kept repository. The failure line names it.
+  it(
+    "names the local fact a pull request's candidate failed on, on the failure line",
+    async () => {
+      const subject = await githubFixture();
+      await pushed(subject);
+      writeFileSync(join(subject.root, "stray.txt"), "left behind\n");
+      subject.events.length = 0;
+      expect(await subject.service.proposePullRequest(TITLE)).toMatchObject({
+        record: { phase: "recovery-required", reason: "remote-drift" },
+      });
+      const failed = subject.events.filter(
+        (event) => event.op === "git.draft-delivery" && event.extra?.phase === "failed",
+      );
+      expect(failed.map((event) => event.extra?.code)).toEqual(["local-worktree-not-clean"]);
+      expect(subject.createCount).toBe(0);
     },
     GIT_FIXTURE_TIMEOUT_MS,
   );

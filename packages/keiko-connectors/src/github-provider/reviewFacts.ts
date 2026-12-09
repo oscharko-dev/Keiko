@@ -1,9 +1,11 @@
 import type { GitHubReviewLanguage } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { compareGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import type { GitHubReadBinding } from "./provider.js";
 import { gitHubReviewCodeSpan } from "./reviewProse.js";
+import { countedDelta, readGitHubReviewDelta, type GitHubReviewDelta } from "./reviewSince.js";
 import {
   fetchFactPages,
   fetchThreadFacts,
@@ -13,6 +15,7 @@ import {
 } from "./reviewFactsReads.js";
 import {
   gitHubJsonObject,
+  isGitHubReviewWriter,
   readGitHubReviewPull,
   sameGitHubReviewBase,
   type GitHubReviewPull,
@@ -37,10 +40,30 @@ export interface GitHubReviewFacts {
   readonly areas: readonly { readonly name: string; readonly files: number }[] | null;
   readonly checkCounts: CheckCounts | null;
   readonly threads: { readonly open: number; readonly resolved: number } | null;
-  readonly decisions: { readonly approved: number; readonly changesRequested: number } | null;
+  readonly decisions: GitHubReviewDecisions | null;
+  /** Present only when the viewing person has an earlier review on another revision. */
+  readonly sinceReview?: GitHubReviewSince;
   readonly evidence: readonly GitHubReviewEvidenceLink[];
   readonly gaps: GitHubReviewFactGaps;
   readonly partial?: readonly ReviewPartialCount[];
+}
+
+interface GitHubReviewDecisions {
+  readonly approved: number;
+  readonly changesRequested: number;
+  /** People whose latest decision is on an earlier revision and who did not decide on this one. */
+  readonly approvedEarlier: number;
+  readonly changesRequestedEarlier: number;
+  /** Decisions on this revision by accounts GitHub does not show as a writer: not in the counts above. */
+  readonly outsideApproved: number;
+  readonly outsideChangesRequested: number;
+}
+
+interface GitHubReviewSince {
+  /** The revision the viewing person last reviewed. */
+  readonly commit: string;
+  /** Absent when the comparison could not be read. */
+  readonly delta?: GitHubReviewDelta;
 }
 
 type ReviewSource = "files" | "runs" | "statuses" | "reviews" | "threads";
@@ -185,23 +208,165 @@ function checkEvidence(
   };
 }
 
+type Decision = "APPROVED" | "CHANGES_REQUESTED";
+
+/** An approval or request for changes by an owner, member or collaborator: the audit's rule. */
+function decisionOf(row: Readonly<Record<string, unknown>>): Decision | undefined {
+  return row.state === "APPROVED" || row.state === "CHANGES_REQUESTED" ? row.state : undefined;
+}
+
+function placeDecision(
+  row: Readonly<Record<string, unknown>>,
+  head: string,
+): { user: number; decision: Decision; onHead: boolean; writer: boolean } | undefined {
+  const user = gitHubJsonObject(row.user)?.id;
+  const decision = decisionOf(row);
+  if (typeof row.commit_id !== "string" || typeof user !== "number" || decision === undefined)
+    return undefined;
+  return {
+    user,
+    decision,
+    onHead: row.commit_id === head,
+    writer: isGitHubReviewWriter(row.author_association),
+  };
+}
+
 function decisions(reviews: NativeRows | undefined, head: string): GitHubReviewFacts["decisions"] {
   if (reviews === undefined) return null;
-  const byPerson = new Map<number, "APPROVED" | "CHANGES_REQUESTED">();
+  const current = new Map<number, Decision>();
+  const earlier = new Map<number, Decision>();
+  const outside = new Map<number, Decision>();
   for (const row of reviews.all) {
-    const user = gitHubJsonObject(row.user)?.id;
-    if (row.commit_id !== head || typeof user !== "number") continue;
-    if (row.state === "APPROVED" || row.state === "CHANGES_REQUESTED")
-      byPerson.set(user, row.state);
+    const placed = placeDecision(row, head);
+    if (placed === undefined) continue;
+    if (placed.writer) (placed.onHead ? current : earlier).set(placed.user, placed.decision);
+    // A non-writer decides nothing, but a review on this revision is never dropped unmentioned.
+    else if (placed.onHead) outside.set(placed.user, placed.decision);
   }
-  const approved = [...byPerson.values()].filter((state) => state === "APPROVED").length;
-  return { approved, changesRequested: byPerson.size - approved };
+  for (const user of current.keys()) {
+    earlier.delete(user);
+    outside.delete(user);
+  }
+  const approved = countOf(current, "APPROVED");
+  const approvedEarlier = countOf(earlier, "APPROVED");
+  const outsideApproved = countOf(outside, "APPROVED");
+  return {
+    approved,
+    changesRequested: current.size - approved,
+    approvedEarlier,
+    changesRequestedEarlier: earlier.size - approvedEarlier,
+    outsideApproved,
+    outsideChangesRequested: outside.size - outsideApproved,
+  };
+}
+
+function countOf(decided: ReadonlyMap<number, Decision>, state: Decision): number {
+  return [...decided.values()].filter((value) => value === state).length;
+}
+
+/**
+ * A review row with the state `COMMENTED` and no text holds only line comments: those of a
+ * "Comment" review, a one-off "Add single comment", or a reply in an existing thread. Its text says
+ * nothing about the pull request as a whole, so the row alone does not make it the point the person
+ * last reviewed; what it holds decides (`reviewedCommit`).
+ */
+function isLineCommentOnly(row: Readonly<Record<string, unknown>>): boolean {
+  return row.state === "COMMENTED" && (typeof row.body !== "string" || row.body.trim() === "");
+}
+
+/** The commit a review row of this person names, when it is a review of the pull request as a whole. */
+function reviewedCommit(
+  row: Readonly<Record<string, unknown>>,
+  accountId: number,
+  authored: ReadonlySet<number>,
+): string | undefined {
+  if (gitHubJsonObject(row.user)?.id !== accountId || row.state === "PENDING") return undefined;
+  // A comment-only row counts when a top-level line comment was written under it: a "Comment"
+  // review made of line comments, and a one-off "Add single comment" too, which GitHub records as
+  // the same kind of review and no read can tell apart; both comment on the code of that revision.
+  // A row holding only replies in existing threads comments on a conversation, not the revision.
+  if (isLineCommentOnly(row) && !(typeof row.id === "number" && authored.has(row.id)))
+    return undefined;
+  return typeof row.commit_id === "string" && isGitObjectId(row.commit_id)
+    ? row.commit_id
+    : undefined;
+}
+
+function earlierReviewCommit(
+  reviews: NativeRows | undefined,
+  accountId: number,
+  head: string,
+  authored: ReadonlySet<number>,
+): string | undefined {
+  let latest: string | undefined;
+  for (const row of reviews?.all ?? []) latest = reviewedCommit(row, accountId, authored) ?? latest;
+  return latest === head ? undefined : latest;
+}
+
+/** The ids of the person's line-comment-only reviews, which only their line comments can classify. */
+function bareCommentReviewIds(reviews: NativeRows | undefined, accountId: number): number[] {
+  return (reviews?.all ?? []).flatMap((row) =>
+    gitHubJsonObject(row.user)?.id === accountId &&
+    isLineCommentOnly(row) &&
+    typeof row.id === "number"
+      ? [row.id]
+      : [],
+  );
+}
+
+/** Review ids under which a top-level line comment (not a thread reply) was written. */
+async function reviewsWithOwnLineComments(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  reviews: NativeRows | undefined,
+  accountId: number,
+): Promise<ReadonlySet<number>> {
+  const candidates = bareCommentReviewIds(reviews, accountId);
+  if (candidates.length === 0) return new Set();
+  const comments = await fetchFactPages(read, pull, "github.review-comments");
+  if ("reason" in comments) return new Set();
+  return new Set(
+    comments.all.flatMap((row) =>
+      typeof row.pull_request_review_id === "number" &&
+      candidates.includes(row.pull_request_review_id) &&
+      (row.in_reply_to_id === undefined || row.in_reply_to_id === null)
+        ? [row.pull_request_review_id]
+        : [],
+    ),
+  );
+}
+
+async function readSinceReview(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  commit: string | undefined,
+): Promise<GitHubReviewSince | undefined> {
+  if (commit === undefined) return undefined;
+  const delta = await readGitHubReviewDelta(read, pull.repository, {
+    base: commit,
+    head: pull.snapshot.head,
+  });
+  return "reason" in delta ? { commit } : { commit, delta };
 }
 
 function threadCounts(states: readonly boolean[] | undefined): GitHubReviewFacts["threads"] {
   if (states === undefined) return null;
   const resolved = states.filter(Boolean).length;
   return { open: states.length - resolved, resolved };
+}
+
+async function sinceReview(
+  read: GitHubReviewRead,
+  pull: GitHubReviewPull,
+  accountId: number,
+  reviews: NativeRows | undefined,
+): Promise<GitHubReviewSince | undefined> {
+  const authored = await reviewsWithOwnLineComments(read, pull, reviews, accountId);
+  return readSinceReview(
+    read,
+    pull,
+    earlierReviewCommit(reviews, accountId, pull.snapshot.head, authored),
+  );
 }
 
 export async function readGitHubReviewFacts(
@@ -218,6 +383,7 @@ export async function readGitHubReviewFacts(
   if ("reason" in after) return after;
   if (pull.snapshot.head !== after.snapshot.head || !sameGitHubReviewBase(pull, after))
     return { reason: "pull-request-changed" };
+  const since = await sinceReview(read, pull, binding.accountId, available(reviews));
   const url = `${binding.endpoints.webUrl}/${pull.repository.owner}/${pull.repository.name}/pull/${String(pull.number)}`;
   const changes = fileEvidence(available(files), pull.files, url);
   const checks = checkEvidence(available(runs), available(statuses), url);
@@ -239,6 +405,7 @@ export async function readGitHubReviewFacts(
     checkCounts: checks.checkCounts,
     threads: threadCounts(available(threads)?.all),
     decisions: decisions(available(reviews), pull.snapshot.head),
+    ...(since === undefined ? {} : { sinceReview: since }),
     evidence: [...changes.evidence, ...checks.evidence].sort((a, b) =>
       compareGitHubText(a.id, b.id),
     ),
@@ -290,6 +457,21 @@ const COPY = {
     approvals: "Approvals on this revision",
     changeRequests: "Requests for changes on this revision",
     decisions: "Review decisions",
+    earlierDecisions: "On an earlier revision, not counted above",
+    earlierApprovals: "approvals",
+    earlierChangeRequests: "requests for changes",
+    readiness: "At a glance",
+    failingChecks: "failing checks",
+    approvalsNow: "approvals on this revision",
+    openThreads: "open review conversations",
+    since: "Changed since the same reviewer's previous review at commit",
+    sinceRewritten: "History was rewritten since the same reviewer's previous review at commit",
+    sinceUnavailable:
+      "Changes since the same reviewer's previous review could not be read, previously reviewed commit",
+    sinceCommits: "commits",
+    sinceGone: "no count of changes is given, reviewed commits no longer on the branch",
+    sinceTooLarge: "the change is too large to count",
+    sinceFiles: "files",
     unavailable: "unavailable",
     read: "Keiko read",
     atLeast: "At least",
@@ -326,6 +508,22 @@ const COPY = {
     approvals: "Freigaben für diesen Stand",
     changeRequests: "Änderungswünsche für diesen Stand",
     decisions: "Review-Entscheidungen",
+    earlierDecisions: "Für einen früheren Stand, oben nicht mitgezählt",
+    earlierApprovals: "Freigaben",
+    earlierChangeRequests: "Änderungswünsche",
+    readiness: "Auf einen Blick",
+    failingChecks: "fehlgeschlagene Prüfungen",
+    approvalsNow: "Freigaben für diesen Stand",
+    openThreads: "offene Review-Diskussionen",
+    since: "Geändert seit dem vorigen Review derselben Person bei Commit",
+    sinceRewritten:
+      "Der Verlauf wurde seit dem vorigen Review derselben Person neu geschrieben, Commit",
+    sinceUnavailable:
+      "Änderungen seit dem vorigen Review derselben Person konnten nicht gelesen werden, zuvor geprüfter Commit",
+    sinceCommits: "Commits",
+    sinceGone: "keine Änderungszahl, nicht mehr auf dem Branch vorhandene geprüfte Commits",
+    sinceTooLarge: "die Änderung ist zu groß, um sie zu zählen",
+    sinceFiles: "Dateien",
     unavailable: "nicht verfügbar",
     read: "Keiko hat",
     atLeast: "Mindestens",
@@ -341,6 +539,12 @@ const COPY = {
 } as const;
 
 type Copy = (typeof COPY)[GitHubReviewLanguage];
+
+/** The label of decisions on this revision by accounts GitHub does not show as a writer. */
+const OUTSIDE_DECISIONS: Readonly<Record<GitHubReviewLanguage, string>> = {
+  en: "Not counted above, by accounts GitHub does not show as a writer",
+  de: "Oben nicht mitgezählt, von Konten, die GitHub nicht als Schreibberechtigte zeigt",
+};
 const CHECK_STATE_PRIORITY = ["failed", "pending", "unknown", "passed", "skipped"] as const;
 const DEFAULT_AREA_PAGE = Object.freeze({ offset: 0, size: 50 });
 
@@ -373,13 +577,13 @@ export function renderGitHubReviewFacts(
   const partsOfChecks = partial.filter(({ source }) => source === "runs" || source === "statuses");
   const partsOfThreads = partial.filter(({ source }) => source === "threads");
   return [
+    readinessText(facts, copy),
     `${copy.files}: ${String(facts.fileCount)}. ${copy.additions}: ${String(facts.additions)}. ${copy.deletions}: ${String(facts.deletions)}.`,
     `${copy.areas}: ${areasText(facts.areas, areaPage, copy)}.`,
     factLine(checksText(facts.checkCounts, copy), partsOfChecks, copy),
     factLine(`${copy.threads}: ${threadText}`, partsOfThreads, copy),
-    choices === null
-      ? `${copy.decisions}: ${copy.unavailable}.`
-      : `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`,
+    decisionsText(choices, copy, OUTSIDE_DECISIONS[language]),
+    ...(facts.sinceReview === undefined ? [] : [sinceText(facts.sinceReview, copy)]),
     ...partial
       .filter(({ source }) => source === "files" || source === "reviews")
       .map(
@@ -387,6 +591,45 @@ export function renderGitHubReviewFacts(
           `${copy.read} ${String(readCount)} ${copy.sources[source]}. ${copy.moreRows}.`,
       ),
   ].join("\n");
+}
+
+function decisionsText(
+  choices: GitHubReviewFacts["decisions"],
+  copy: Copy,
+  outsideLabel: string,
+): string {
+  if (choices === null) return `${copy.decisions}: ${copy.unavailable}.`;
+  const now = `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`;
+  const earlier =
+    choices.approvedEarlier === 0 && choices.changesRequestedEarlier === 0
+      ? ""
+      : ` ${copy.earlierDecisions}: ${copy.earlierApprovals} ${String(choices.approvedEarlier)}, ${copy.earlierChangeRequests} ${String(choices.changesRequestedEarlier)}.`;
+  const outside =
+    choices.outsideApproved === 0 && choices.outsideChangesRequested === 0
+      ? ""
+      : ` ${outsideLabel}: ${copy.earlierApprovals} ${String(choices.outsideApproved)}, ${copy.earlierChangeRequests} ${String(choices.outsideChangesRequested)}.`;
+  return `${now}${earlier}${outside}`;
+}
+
+function sinceText(since: GitHubReviewSince, copy: Copy): string {
+  const commit = since.commit.slice(0, 7);
+  const { delta } = since;
+  if (delta === undefined) return `${copy.sinceUnavailable} ${commit}.`;
+  const counts = countedDelta(delta);
+  if (counts === undefined)
+    return delta.rewritten
+      ? `${copy.sinceRewritten} ${commit}: ${copy.sinceGone} ${String(delta.behindBy)}.`
+      : `${copy.since} ${commit}: ${copy.sinceTooLarge}.`;
+  const prefix = counts.filesAtLeast ? `${copy.atLeast.toLowerCase()} ` : "";
+  const files = `${prefix}${String(counts.files)}`;
+  return `${copy.since} ${commit}: ${copy.sinceCommits} ${String(counts.commits)}, ${copy.sinceFiles} ${files}.`;
+}
+
+function readinessText(facts: GitHubReviewFacts, copy: Copy): string {
+  const failed = facts.checkCounts === null ? copy.unavailable : String(facts.checkCounts.failed);
+  const approved = facts.decisions === null ? copy.unavailable : String(facts.decisions.approved);
+  const open = facts.threads === null ? copy.unavailable : String(facts.threads.open);
+  return `${copy.readiness}: ${copy.failingChecks} ${failed}, ${copy.approvalsNow} ${approved}, ${copy.openThreads} ${open}.`;
 }
 
 function factLine(text: string, partial: readonly ReviewPartialCount[], copy: Copy): string {

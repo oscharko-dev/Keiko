@@ -8,16 +8,19 @@ import {
   notifyGitHubConnectorsChanged,
 } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
+import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import {
   gitHubPullRequestHref,
   gitHubResultCount,
   gitHubResultText,
+  type GitHubAuditSummary,
   type GitHubResultRecord,
   type GitHubResultView,
   type GitHubReadContinuation,
   type GitHubScopeAdd,
 } from "./github-result-view";
+import { formatGitHubResetTime } from "./widgets/panels/githubFailureMessage";
 import styles from "./JiraChatTools.module.css";
 import githubStyles from "./GitHubResults.module.css";
 import { useOptionalChatSessionActions } from "./context/ChatSessionContext";
@@ -58,6 +61,34 @@ const STATES = new Map<string, WidgetMessageKey>([
 
 type Translate = ReturnType<typeof useOptionalWidgetTranslate>;
 
+/** Counts whose phrase changes for exactly one: the singular wording, by the plural key. */
+const SINGULAR_PHRASES = {
+  "githubResults.byteCount": "githubResults.byteCountOne",
+  "githubResults.auditSummaryPulls": "githubResults.auditSummaryPullsOne",
+  "githubResults.auditReviewer": "githubResults.auditReviewerOne",
+  "githubResults.auditReviewersMore": "githubResults.auditReviewersMoreOne",
+  "githubResults.auditPartial": "githubResults.auditPartialOne",
+  "githubResults.auditReviewsIncomplete": "githubResults.auditReviewsIncompleteOne",
+  "githubResults.auditReviewerUnknown": "githubResults.auditReviewerUnknownOne",
+  "githubResults.auditOutsideDecisions": "githubResults.auditOutsideDecisionsOne",
+  "githubResults.rateLimitRetry": "githubResults.rateLimitRetryOne",
+  "githubResults.searchWait": "githubResults.searchWaitOne",
+  "githubResults.searchCoverage": "githubResults.searchCoverageOne",
+  "githubResults.auditTemplatesFollows": "githubResults.auditTemplatesFollowsOne",
+  "githubResults.auditTemplatesLacks": "githubResults.auditTemplatesLacksOne",
+  "githubResults.auditTemplatesNone": "githubResults.auditTemplatesNoneOne",
+} as const satisfies Readonly<Record<string, WidgetMessageKey>>;
+
+/** The phrase for `count`: its singular wording for one, the plural wording otherwise. */
+function countPhrase(
+  t: Translate,
+  key: keyof typeof SINGULAR_PHRASES,
+  count: number,
+  values: Readonly<Record<string, string | number>>,
+): string {
+  return t(count === 1 ? SINGULAR_PHRASES[key] : key, values);
+}
+
 /** A release names its tag and ID, and a draft says when it is to be a pre-release. */
 function releaseFacts(item: GitHubResultRecord, t: Translate): string[] {
   const tag = gitHubResultText(item.releaseTag);
@@ -95,6 +126,20 @@ function lacksVerdict(item: GitHubResultRecord, template: string, t: Translate):
   return t("githubResults.auditLacks", { template, sections });
 }
 
+const AUDIT_ROWS: Readonly<Record<string, WidgetMessageKey>> = {
+  approved: "githubResults.auditRowApproved",
+  "changes-requested": "githubResults.auditRowChanges",
+  "no-approval": "githubResults.auditRowNone",
+  unverified: "githubResults.auditRowUnverified",
+};
+
+/** How a pull request of an audit window stood when it was merged, or that it was not merged. */
+function auditDecision(item: GitHubResultRecord, t: Translate): string | undefined {
+  if (item.auditNotMerged === true) return t("githubResults.auditRowNotMerged");
+  const key = typeof item.auditDecision === "string" ? AUDIT_ROWS[item.auditDecision] : undefined;
+  return key === undefined ? undefined : t(key);
+}
+
 function auditVerdict(item: GitHubResultRecord, t: Translate): string {
   const template = gitHubResultText(item.auditTemplate) ?? "";
   if (item.auditStatus === "follows") return t("githubResults.auditFollows", { template });
@@ -108,11 +153,155 @@ function AuditVerdict({ item }: { readonly item: GitHubResultRecord }): ReactNod
   if (typeof item.auditStatus !== "string") return null;
   const reviews = gitHubResultCount(item.reviewsConsidered);
   const parts = [
+    auditDecision(item, t),
     auditVerdict(item, t),
     ...(reviews === undefined ? [] : [t("githubResults.auditReviews", { count: reviews })]),
     ...(item.auditTruncated === true ? [t("githubResults.auditIncomplete")] : []),
   ];
-  return <p>{parts.join(" · ")}</p>;
+  return <p>{parts.filter((part) => part !== undefined).join(" · ")}</p>;
+}
+
+function auditFilters(audit: GitHubAuditSummary, t: Translate): string {
+  return [
+    audit.since === undefined
+      ? undefined
+      : t("githubResults.auditFilterSince", { value: audit.since }),
+    audit.until === undefined
+      ? undefined
+      : t("githubResults.auditFilterUntil", { value: audit.until }),
+    audit.mergedOnly ? t("githubResults.auditFilterMergedOnly") : undefined,
+    audit.author === undefined
+      ? undefined
+      : t("githubResults.auditFilterAuthor", { value: audit.author }),
+    audit.reviewer === undefined
+      ? undefined
+      : t("githubResults.auditFilterReviewer", { value: audit.reviewer }),
+  ]
+    .filter((part) => part !== undefined)
+    .join(", ");
+}
+
+/** The template counts as one sentence; each count carries its own singular or plural verb. */
+function auditTemplates(
+  templates: NonNullable<GitHubAuditSummary["templates"]>,
+  t: Translate,
+): string {
+  const parts = [
+    countPhrase(t, "githubResults.auditTemplatesFollows", templates.follows, {
+      count: templates.follows,
+    }),
+    countPhrase(t, "githubResults.auditTemplatesLacks", templates.lacks, {
+      count: templates.lacks,
+    }),
+    countPhrase(t, "githubResults.auditTemplatesNone", templates.none, { count: templates.none }),
+  ];
+  return t("githubResults.auditTemplates", { parts: parts.join(", ") });
+}
+
+/** The reviewers of an audit window, each with their own pull request count, and how many more. */
+function AuditReviewers({ audit }: { readonly audit: GitHubAuditSummary }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <>
+      {audit.reviewers.length === 0 ? null : (
+        <ul>
+          {audit.reviewers.map((reviewer) => (
+            <li key={reviewer.login}>
+              {countPhrase(t, "githubResults.auditReviewer", reviewer.pulls, {
+                login: reviewer.login,
+                pulls: reviewer.pulls,
+                approved: reviewer.approved,
+                changes: reviewer.changesRequested,
+                dismissed: reviewer.dismissed,
+                comments: reviewer.commentedOnly,
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+      {audit.reviewersOmitted === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditReviewersMore", audit.reviewersOmitted, {
+            count: audit.reviewersOmitted,
+          })}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Which date places a pull request in the window, and what the counts could not cover. */
+function AuditCaveats({ audit }: { readonly audit: GitHubAuditSummary }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <>
+      {audit.placedBy === undefined ? null : (
+        <p>
+          {t(
+            audit.placedBy === "merged_at"
+              ? "githubResults.auditPlacedByMerged"
+              : "githubResults.auditPlacedByUpdated",
+          )}
+        </p>
+      )}
+      {audit.reviewsIncomplete === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditReviewsIncomplete", audit.reviewsIncomplete, {
+            count: audit.reviewsIncomplete,
+          })}
+        </p>
+      )}
+      {audit.reviewerUnknown === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditReviewerUnknown", audit.reviewerUnknown, {
+            count: audit.reviewerUnknown,
+          })}
+        </p>
+      )}
+      {audit.outsideDecisions === 0 ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditOutsideDecisions", audit.outsideDecisions, {
+            count: audit.outsideDecisions,
+          })}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Keiko's counts over the whole window read so far: what the model says is checked against these. */
+function AuditSummary({ audit }: { readonly audit: GitHubAuditSummary }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const filters = auditFilters(audit, t);
+  const { decisions, templates } = audit;
+  return (
+    <div>
+      {filters === "" ? null : <p>{t("githubResults.auditSummaryFilters", { filters })}</p>}
+      <p>
+        {countPhrase(t, "githubResults.auditSummaryPulls", audit.pulls, {
+          pulls: audit.pulls,
+          merged: audit.merged,
+          notMerged: audit.notMerged,
+        })}
+      </p>
+      <ul>
+        <li>{t("githubResults.auditDecisionApproved", { count: decisions.approved })}</li>
+        <li>{t("githubResults.auditDecisionChanges", { count: decisions.changesRequested })}</li>
+        <li>{t("githubResults.auditDecisionNone", { count: decisions.noApproval })}</li>
+        {decisions.unverified === 0 ? null : (
+          <li>{t("githubResults.auditDecisionUnverified", { count: decisions.unverified })}</li>
+        )}
+      </ul>
+      {templates === undefined ? null : <p>{auditTemplates(templates, t)}</p>}
+      <AuditReviewers audit={audit} />
+      <AuditCaveats audit={audit} />
+      {audit.complete ? null : (
+        <p>
+          {countPhrase(t, "githubResults.auditPartial", audit.scanned, { scanned: audit.scanned })}
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** The first line of the failed-check summary: a count only when the connector knows it. */
@@ -173,25 +362,66 @@ function ItemHeading({
   );
 }
 
+const CHANGE_RELATION: Readonly<Record<string, WidgetMessageKey>> = {
+  inside: "githubResults.changeInside",
+  outside: "githubResults.changeOutside",
+  unknown: "githubResults.changeUnknown",
+};
+
+function checkRelationLabel(item: GitHubResultRecord, t: Translate): string | undefined {
+  const key = typeof item.inChange === "string" ? CHANGE_RELATION[item.inChange] : undefined;
+  return key === undefined ? undefined : t(key);
+}
+
+/** Where a status's details are: plain text, never a link. */
+function statusDetailsLabel(item: GitHubResultRecord, t: Translate): string | undefined {
+  const place = gitHubResultText(item.details);
+  return place === undefined ? undefined : t("githubResults.statusDetails", { value: place });
+}
+
 function ItemFacts({ item }: { readonly item: GitHubResultRecord }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const state = stateLabel(item);
   const author = gitHubResultText(item.author);
   const metadata = ITEM_COUNTS.flatMap(([field, key]) => {
     const count = gitHubResultCount(item[field]);
-    return count === undefined ? [] : [t(key, { count })];
+    if (count === undefined) return [];
+    return [
+      key === "githubResults.byteCount" ? countPhrase(t, key, count, { count }) : t(key, { count }),
+    ];
   });
   const commit = gitHubResultText(item.shortCommit);
+  const digest = gitHubResultText(item.assetDigest);
   const facts = [
     state === undefined ? undefined : t(state),
     author,
     commit === undefined ? undefined : t("githubResults.commitShort", { value: commit }),
     item.checkDetailIncomplete === true ? t("githubResults.checkDetailsIncomplete") : undefined,
+    item.type === "log" ? t("githubResults.logExcerpt") : undefined,
     gitHubResultText(item.location),
+    checkRelationLabel(item, t),
+    statusDetailsLabel(item, t),
     ...releaseFacts(item, t),
+    ...(digest === undefined ? [] : [t("githubResults.digest", { value: digest })]),
     ...metadata,
   ].filter((part) => part !== undefined);
   return facts.length === 0 ? null : <p>{facts.join(" · ")}</p>;
+}
+
+const CHECK_GAP_KEYS = {
+  "left-out": "githubResults.checkGapLeftOut",
+  status: "githubResults.checkGapStatus",
+  "job-detail": "githubResults.checkGapJobDetail",
+  log: "githubResults.checkGapLog",
+} as const;
+
+/** What a failed-check read could not cover, in the person's language. */
+function CheckGaps({ item }: { readonly item: GitHubResultRecord }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const gaps = Array.isArray(item.checkGaps)
+    ? item.checkGaps.filter((gap): gap is keyof typeof CHECK_GAP_KEYS => gap in CHECK_GAP_KEYS)
+    : [];
+  return gaps.length === 0 ? null : <p>{gaps.map((gap) => t(CHECK_GAP_KEYS[gap])).join(" ")}</p>;
 }
 
 function IssueFields({ item }: { readonly item: GitHubResultRecord }): ReactNode {
@@ -227,6 +457,55 @@ function AuthoredBody({ body }: { readonly body: string }): ReactNode {
       </details>
     </>
   );
+}
+
+/** The lines of a log excerpt shown before it is opened: the end, where a failed step says why. */
+const LOG_PREVIEW_LINES = 8;
+
+/** A log's failure is at its end: a scrollable block starts there, not at the top. */
+function showEnd(block: HTMLElement | null): void {
+  if (block !== null) block.scrollTop = block.scrollHeight;
+}
+
+// A log excerpt shows its last lines, where the failure is reported, in the code font; the whole
+// excerpt opens below, scrolled to its end. It is untrusted text and never a link.
+function LogExcerpt({ text }: { readonly text: string }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const lines = text.split("\n");
+  if (lines.length <= LOG_PREVIEW_LINES)
+    return (
+      <pre ref={showEnd} className={githubStyles.cmpLog}>
+        {text}
+      </pre>
+    );
+  return (
+    <>
+      <pre
+        ref={showEnd}
+        className={githubStyles.cmpLog}
+      >{`…\n${lines.slice(-LOG_PREVIEW_LINES).join("\n")}`}</pre>
+      <details
+        className={styles.cmpResultMore}
+        // A closed disclosure has no layout, so its block is scrolled when it opens.
+        onToggle={(event) => {
+          if (event.currentTarget.open) showEnd(event.currentTarget.querySelector("pre"));
+        }}
+      >
+        <summary>{t("githubResults.showWholeLogExcerpt")}</summary>
+        <pre className={githubStyles.cmpLog}>{text}</pre>
+      </details>
+    </>
+  );
+}
+
+function ItemBody({
+  item,
+  body,
+}: {
+  readonly item: GitHubResultRecord;
+  readonly body: string;
+}): ReactNode {
+  return item.type === "log" ? <LogExcerpt text={body} /> : <AuthoredBody body={body} />;
 }
 
 // The diff opens in a centred window and the Chat stays where it was; closing it returns the
@@ -295,9 +574,10 @@ function ResultItem({
     <li className={githubStyles.cmpEntry}>
       <ItemHeading item={item} repository={repository} issue={issue} />
       <ItemFacts item={item} />
+      <CheckGaps item={item} />
       <AuditVerdict item={item} />
       <IssueFields item={item} />
-      {body === undefined ? null : <AuthoredBody body={body} />}
+      {body === undefined ? null : <ItemBody item={item} body={body} />}
       {patch === undefined ? null : (
         <DiffAction
           subject={{
@@ -326,7 +606,9 @@ function ResultItem({
 function trimmedNotice(view: GitHubResultView): WidgetMessageKey {
   if (view.incompleteReason === "search-incomplete") return "githubResults.searchIncomplete";
   if (view.incompleteReason === "compare-file-cap") return "githubResults.compareFileCap";
-  return view.more ? "githubResults.morePages" : "githubResults.trimmed";
+  if (!view.more) return "githubResults.trimmed";
+  // Without a button, the person is told how to get on instead of that there is more.
+  return view.continuation === undefined ? "githubResults.morePagesAsk" : "githubResults.morePages";
 }
 
 /** A trimmed empty page already carries its notice; only a complete one has no results. */
@@ -335,19 +617,63 @@ function EmptyResult({ trimmed }: { readonly trimmed: boolean }): ReactNode {
   return trimmed ? null : <p>{t("githubResults.empty")}</p>;
 }
 
+/** When the limit ends: GitHub's reset instant in the person's locale, else its retry delay. */
+function RateLimitTime({ view }: { readonly view: GitHubResultView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
+  if (view.rateLimitResetAt !== undefined)
+    return (
+      <p>
+        {t("githubResults.rateLimitReset", {
+          time: formatGitHubResetTime(view.rateLimitResetAt, locale),
+        })}
+      </p>
+    );
+  if (view.rateLimitRetrySeconds === undefined) return null;
+  const seconds = view.rateLimitRetrySeconds;
+  return <p>{countPhrase(t, "githubResults.rateLimitRetry", seconds, { seconds })}</p>;
+}
+
+function RefusalHint({ view }: { readonly view: GitHubResultView }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (view.otherGitHubHost !== undefined)
+    return (
+      <p>
+        {view.otherGitHubLinkHost === undefined
+          ? t("githubResults.otherGitHub", { host: view.otherGitHubHost })
+          : t("githubResults.otherGitHubNamed", {
+              host: view.otherGitHubHost,
+              linkHost: view.otherGitHubLinkHost,
+            })}
+      </p>
+    );
+  if (view.refusalHint === undefined || view.searchRetrySeconds !== undefined) return null;
+  return <p>{t(view.refusalHint)}</p>;
+}
+
 function ResultNotices({ view }: { readonly view: GitHubResultView }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <>
       {view.searchCoverage === undefined ? null : (
-        <p>{t("githubResults.searchCoverage", view.searchCoverage)}</p>
+        <p>
+          {countPhrase(
+            t,
+            "githubResults.searchCoverage",
+            view.searchCoverage.total,
+            view.searchCoverage,
+          )}
+        </p>
       )}
       {view.searchRetrySeconds === undefined ? null : (
-        <p>{t("githubResults.searchWait", { seconds: view.searchRetrySeconds })}</p>
+        <p>
+          {countPhrase(t, "githubResults.searchWait", view.searchRetrySeconds, {
+            seconds: view.searchRetrySeconds,
+          })}
+        </p>
       )}
-      {view.refusalHint === undefined || view.searchRetrySeconds !== undefined ? null : (
-        <p>{t(view.refusalHint)}</p>
-      )}
+      <RefusalHint view={view} />
+      <RateLimitTime view={view} />
       {view.blockers === undefined ? null : (
         <ul>
           {view.blockers.map((code) => (
@@ -502,7 +828,8 @@ function WriteOrEmptyResult({ view }: { readonly view: GitHubResultView }): Reac
   const t = useOptionalWidgetTranslate();
   const receipt = view.writeReceipt;
   if (receipt === undefined)
-    return view.items.length === 0 && view.reason === undefined ? (
+    // An audit states its own counts, so a last page without rows is not "no results".
+    return view.items.length === 0 && view.reason === undefined && view.audit === undefined ? (
       <EmptyResult trimmed={view.trimmed} />
     ) : null;
   return (
@@ -531,6 +858,8 @@ export function GitHubResultCard({
       </h4>
       {view.repository === undefined ? null : <p>{view.repository}</p>}
       <ResultNotices view={view} />
+      {view.audit === undefined ? null : <AuditSummary audit={view.audit} />}
+      {view.notesPreview === true ? <p>{t("githubResults.releaseNotesPreview")}</p> : null}
       <WriteOrEmptyResult view={view} />
       {view.items.length === 0 ? null : (
         <ul className={styles.cmpResultItems} aria-label={t("githubResults.items")}>

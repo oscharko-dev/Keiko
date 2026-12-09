@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   isEverydayGitHubRead,
   recordEverydayGitHubRead,
@@ -7,13 +8,29 @@ import {
 import {
   createGitHubReadProvider,
   type GitHubReadProviderOptions,
+  type GitHubRepository,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
 import type { ApplicationPorts, ConnectorApplication } from "./application.js";
-import type { GitHubConfig } from "./config.js";
+import {
+  InputError,
+  settleGitHubSetup,
+  type GitHubConfig,
+  type GitHubSetup,
+  type RepositoryRef,
+} from "./config.js";
 import { recordStandalone } from "./activity.js";
 import { standaloneCatalog } from "./catalog.js";
-import { gitHubHttp } from "./github-http.js";
+import {
+  connectGitHub,
+  gitHubHttp,
+  lookupGitHubRepository,
+  scopedGitHubHttp,
+  type GitHubHttp,
+  type GitHubLink,
+  type GitHubLookup,
+} from "./github-http.js";
+import { gitHubRefusalAdvice, type GitHubRefusal } from "./github-failure.js";
 import { gitHubPublications } from "./github-reviews.js";
 import { gitHubTemplateCatalog, gitHubTemplateOptions } from "./github-templates.js";
 
@@ -30,8 +47,8 @@ function scopedActivity(
   log: ApplicationPorts["state"]["log"],
 ): GitHubReadProviderOptions<ConnectorMcpInvocation>["activity"] {
   return {
-    recordWrite: (id, operation, outcome, reason): void => {
-      recordEverydayGitHubWrite(log, id, operation, outcome, reason);
+    recordWrite: (id, operation, outcome, reason, otherGitHub): void => {
+      recordEverydayGitHubWrite(log, id, operation, outcome, reason, otherGitHub);
     },
     recordRead: (id, operation, result): void => {
       if (isEverydayGitHubRead(operation)) {
@@ -49,12 +66,124 @@ function scopedActivity(
   };
 }
 
+const LOOKUP_DEADLINE_MS = 30_000;
+const LOOKUP_CONCURRENCY = 5;
+
+type Settled = GitHubLookup | undefined;
+
+/** Looks each repository up a few at a time, and starts no further lookup after a refusal. */
+async function lookupAll(
+  refs: readonly RepositoryRef[],
+  wanted: (ref: RepositoryRef) => boolean,
+  lookup: (ref: RepositoryRef) => Promise<GitHubLookup>,
+): Promise<readonly Settled[]> {
+  const settled: Settled[] = refs.map(() => undefined);
+  let next = 0;
+  let refused = false;
+  // Each worker takes the next index until none is left or one lookup failed; it continues by a
+  // tail call, so every lookup still runs after the one before it in the same worker.
+  const work = async (): Promise<void> => {
+    const index = next++;
+    if (index >= refs.length || refused) return;
+    const ref = refs[index];
+    if (ref !== undefined && wanted(ref)) {
+      const outcome = await lookup(ref);
+      settled[index] = outcome;
+      refused ||= outcome.status === "failed";
+    }
+    await work();
+  };
+  await Promise.all(Array.from({ length: Math.min(LOOKUP_CONCURRENCY, refs.length) }, work));
+  return settled;
+}
+
+function sameRepository(ref: RepositoryRef, found: GitHubRepository): boolean {
+  return (
+    found.owner.toLowerCase() === ref.owner.toLowerCase() &&
+    found.name.toLowerCase() === ref.name.toLowerCase() &&
+    (ref.id === undefined || ref.id === found.id)
+  );
+}
+
+function refuseRepository(
+  app: ApplicationPorts,
+  correlationId: string,
+  ref: RepositoryRef,
+  failure: GitHubRefusal,
+): never {
+  recordStandalone(app.state.log, "github", correlationId, "target-admission", "refused", {
+    targetFailure: failure.reason,
+  });
+  throw new InputError(
+    `Could not look up the repository ${ref.owner}/${ref.name}. ${gitHubRefusalAdvice(failure)}`,
+  );
+}
+
+/**
+ * Resolves each configured `owner/name` through the verified connection, or fails closed. A
+ * repository that already carries its ID is read only when `verifyAll` asks for it (`--check`),
+ * and then its ID must be the one GitHub reports.
+ */
+async function resolveRepositories(
+  setup: GitHubSetup,
+  link: GitHubLink,
+  app: ApplicationPorts,
+): Promise<readonly GitHubRepository[]> {
+  const correlationId = randomUUID();
+  const verifyAll = app.check === true;
+  const found = await lookupAll(
+    setup.repositories,
+    (ref) => verifyAll || ref.id === undefined,
+    (ref) =>
+      lookupGitHubRepository(
+        link,
+        ref.owner,
+        ref.name,
+        AbortSignal.timeout(LOOKUP_DEADLINE_MS),
+        correlationId,
+      ),
+  );
+  return setup.repositories.map((ref, position) => {
+    const outcome = found[position];
+    if (outcome === undefined) {
+      if (ref.id !== undefined) return { id: ref.id, owner: ref.owner, name: ref.name };
+      return refuseRepository(app, correlationId, ref, { status: "failed", reason: "unreachable" });
+    }
+    if (outcome.status === "failed")
+      return refuseRepository(app, correlationId, ref, outcome.failure);
+    if (!sameRepository(ref, outcome.repository))
+      return refuseRepository(app, correlationId, ref, {
+        status: "failed",
+        reason: "invalid-identity",
+      });
+    return outcome.repository;
+  });
+}
+
+/** Starts from the parsed configuration: verifies the connection, then resolves repository slugs. */
+export async function composeGitHubSetup(
+  setup: GitHubSetup,
+  app: ApplicationPorts,
+  fetchImpl?: typeof fetch,
+): Promise<ConnectorApplication> {
+  const link = await connectGitHub(setup, app, fetchImpl);
+  const config = settleGitHubSetup(setup, await resolveRepositories(setup, link, app));
+  return composeWith(config, app, scopedGitHubHttp(config, link));
+}
+
 export async function composeGitHub(
   config: GitHubConfig,
   app: ApplicationPorts,
   fetchImpl?: typeof fetch,
 ): Promise<ConnectorApplication> {
-  const http = await gitHubHttp(config, app, fetchImpl);
+  return composeWith(config, app, await gitHubHttp(config, app, fetchImpl));
+}
+
+function composeWith(
+  config: GitHubConfig,
+  app: ApplicationPorts,
+  http: GitHubHttp,
+): ConnectorApplication {
   const { log } = app.state;
   const publications = gitHubPublications(config, app, http);
   const provider = createGitHubReadProvider<ConnectorMcpInvocation>({

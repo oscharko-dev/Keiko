@@ -5,7 +5,9 @@ import { URL, pathToFileURL, fileURLToPath } from "node:url";
 import { format, resolveConfig } from "prettier";
 
 import { githubReadOperations } from "@oscharko-dev/keiko-connectors/github-provider";
-import { productionRestWrites } from "./openapi-write-samples.mjs";
+import { READ_POST_NAMES, productionRestWrites } from "./openapi-write-samples.mjs";
+import { ledgerModuleText } from "./openapi-ledger-module.mjs";
+import { providerSources, uncoveredSentRoutes } from "./openapi-sent-routes.mjs";
 import {
   accountingSection,
   buildLedger,
@@ -16,7 +18,7 @@ import {
 const TREE = "2ffaf02fb335954c9f580adf4b92df39505123e3";
 const VERSION = "2022-11-28";
 // Review and update this pin after regenerating from the verified upstream descriptions.
-const MANIFEST_SHA256 = "f9739866b87120cd4c9af1af0715bd0e5d55d55d6c7464b1824d7e881a945405";
+const MANIFEST_SHA256 = "2f65fef808ec8e7274f515297abc0b62c8bdfb2e5ec9e723afab8987c98d0f97";
 const DESCRIPTION_ROOT = `https://raw.githubusercontent.com/github/rest-api-description/${TREE}/descriptions`;
 const DESTINATION = new URL(
   "../../../docs/local-knowledge/github-api-coverage/manifest.json",
@@ -26,6 +28,10 @@ const COVERAGE = new URL("../../../docs/local-knowledge/github-api-coverage/", i
 const LEDGER = new URL("accounting-ledger.json", COVERAGE);
 const RULES = new URL("grading-rules.json", COVERAGE);
 const README = new URL("README.md", COVERAGE);
+const LEDGER_MODULE = new URL(
+  "../../../packages/keiko-connectors/src/github-provider/accountingLedger.generated.ts",
+  import.meta.url,
+);
 const METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options", "trace"]);
 
 const SOURCES = [
@@ -57,6 +63,9 @@ export const SECONDARY_READS = new Map([
   ["GET /repos/{owner}/{repo}/commits/{ref}/status", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", ["github.check-failures"]],
   ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}", ["github.check-failures"]],
+  // A failed job's log: GitHub redirects once to its log storage; only the log's end is kept.
+  ["GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs", ["github.check-failures"]],
+  ["GET /repos/{owner}/{repo}/pulls/{pull_number}/files", ["github.check-failures"]],
   // Publication pins the tag's commit (a branch target's head when the tag is new) and peels an
   // annotated tag; branch deletion and the merge preflight read the branch and its protection.
   ["GET /repos/{owner}/{repo}/git/ref/{ref}", ["github.publish-release"]],
@@ -66,6 +75,19 @@ export const SECONDARY_READS = new Map([
     ["github.delete-branch", "github.merge-pull-request"],
   ],
   ["GET /repos/{owner}/{repo}/rules/branches/{branch}", ["github.merge-pull-request"]],
+  // A re-run reads the run before it asks and again to prove the new attempt; a comment write is
+  // read back by its comment id; a review submission is read back with its review and comments.
+  ["GET /repos/{owner}/{repo}/actions/runs/{run_id}", ["github.rerun-failed-jobs"]],
+  ["GET /repos/{owner}/{repo}/issues/comments/{comment_id}", ["github.comment-issue"]],
+  ["GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", ["governed-write"]],
+  ["GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", ["governed-write"]],
+  // The windowed review audit reads when a dismissed review was dismissed: the review row keeps
+  // its submission time, the issue's review_dismissed event carries the dismissal time.
+  ["GET /repos/{owner}/{repo}/issues/{issue_number}/events", ["github.review-audit"]],
+  [
+    "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments",
+    ["governed-write"],
+  ],
 ]);
 
 function digest(value) {
@@ -324,14 +346,15 @@ export function validateGitHubOpenApiManifest(manifest) {
 }
 
 // The registered Keiko routes by native identity, with the names of the operations behind them.
-function registeredRoutes() {
+export function registeredRoutes() {
   const routes = new Map();
   const add = (identity, name) => routes.set(identity, [...(routes.get(identity) ?? []), name]);
   for (const { method, identity, tool } of githubReadOperations())
     if (method === "GET") add(identity, tool);
   for (const [identity, tools] of SECONDARY_READS) for (const tool of tools) add(identity, tool);
   for (const identity of CONNECTION_READS) add(identity, "connection-verification");
-  for (const identity of REST_WRITES.keys()) add(identity, "governed-write");
+  for (const identity of REST_WRITES.keys())
+    add(identity, READ_POST_NAMES.get(identity) ?? "governed-write");
   for (const [identity, names] of routes) routes.set(identity, sortedKeys(new Set(names)));
   return routes;
 }
@@ -346,12 +369,26 @@ async function accountingInputs(manifest) {
   return { manifest, rules, routes: registeredRoutes() };
 }
 
+async function ledgerModule(manifest, ledger) {
+  const ids = manifest.sources.map(({ id }) => id);
+  return formatted(LEDGER_MODULE, ledgerModuleText(ledger, ids));
+}
+
 async function writeLedger(manifest) {
   const ledger = buildLedger(await accountingInputs(manifest));
   await writeFile(LEDGER, await formatted(LEDGER, JSON.stringify(ledger)));
+  await writeFile(LEDGER_MODULE, await ledgerModule(manifest, ledger));
   const readme = await readFile(README, "utf8");
   await writeFile(README, await formatted(README, replaceAccounting(readme, ledger)));
   return ledger;
+}
+
+// Every route the provider code can send must be a registered route, so it is graded executable.
+// A route sent from a hand-missed place (a readback, a preflight) would otherwise be graded
+// deferred and Chat would call a working operation not supported.
+export function checkSentRoutes(manifest, routes, sources) {
+  const uncovered = uncoveredSentRoutes(sources, Object.keys(manifest.operations), routes);
+  requireValue(uncovered.length === 0, "sent-route-not-executable");
 }
 
 export async function readTrackedAccounting() {
@@ -360,15 +397,20 @@ export async function readTrackedAccounting() {
 
 // Recomputes the ledger from the production registry and compares the recorded bytes: the ledger
 // file and the README totals, as strings, so a stale artifact is rejected without touching disk.
-export async function checkAccounting(manifest, recorded) {
+export async function checkAccounting(manifest, recorded, sources) {
   const { ledgerText, readme } = recorded ?? (await readTrackedAccounting());
   const inputs = await accountingInputs(manifest);
+  checkSentRoutes(manifest, inputs.routes, sources ?? (await providerSources()));
   checkLedger({ ledger: JSON.parse(ledgerText), ...inputs });
   const ledger = buildLedger(inputs);
   requireValue(ledgerText === (await formatted(LEDGER, JSON.stringify(ledger))), "ledger-bytes");
   requireValue(
     readme === (await formatted(README, replaceAccounting(readme, ledger))),
     "readme-accounting",
+  );
+  requireValue(
+    (await readFile(LEDGER_MODULE, "utf8")) === (await ledgerModule(manifest, ledger)),
+    "ledger-module",
   );
   return ledger;
 }

@@ -422,11 +422,12 @@ function CardProblem({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
+  const locale = useLocale();
   const { problem } = ctrl;
   if (problem === undefined) return null;
   const text = (shown: NonNullable<typeof problem>): string => {
     if (shown === "request") return t("githubPods.operationFailed");
-    if (!("kind" in shown)) return githubFailureMessage(settings, shown);
+    if (!("kind" in shown)) return githubFailureMessage(settings, shown, locale);
     // Both outcomes are said: why no Pod took the new token, and that it is still stored.
     if (shown.kind === "candidate-kept")
       return `${text(shown.cause)} ${t("githubPods.candidateTokenKept")}`;

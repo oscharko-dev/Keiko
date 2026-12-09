@@ -190,8 +190,10 @@ The Chat's access mode decides who approves, through the product-wide matrix (AD
 - commit and push are `delivery`.
 
 So Ask for approval asks for every write. Supervised workspace asks for fetch, pull, commit and
-push. Full access asks only for commit and push: outside an accepted Code task, delivery stays
-approval-gated in every mode. An approval binds the digest of every governed step the write runs.
+push. Full access asks only for commit and push, and for a pull that names a `strategy`:
+outside an accepted Code task, delivery stays approval-gated in every mode, and a merge or rebase
+pull creates or rewrites commits, so it asks with a card in every mode, Full access included. A plain
+fast-forward pull (no `strategy`) follows the mode as listed above. An approval binds the digest of every governed step the write runs.
 For a branch creation that is the creation and the switch to it. The approval card shows the
 paths, branch, remote, commit (in Git's 12-character short form) and commit message that digest
 covers; a commit card lists the staged paths it takes, and the change's result does not repeat
@@ -258,10 +260,37 @@ branch creation whose switch then fails reports
 `branch-created-switch-failed`, so the model and the person know the branch exists. A write that
 cannot run is refused before anyone is asked; examples are nothing staged, a protected branch, a
 stage or unstage whose paths have nothing to change or do not exist (a selection only partly
-stageable is refused whole, with its own reason), a detached or unborn HEAD, an existing branch
-name or an already initialized folder. A commit, stage or unstage is also refused during a merge,
-cherry-pick or revert (`operation-in-progress`) and beside unresolved conflicts
-(`unresolved-conflicts`), because such an index has no single tree a card could bind. A commit
+stageable is refused whole, with its own reason), an unborn HEAD, a commit or push from a detached
+HEAD, an existing branch name or an already initialized folder. A branch may be created from a
+detached HEAD (the way to save work done there) and, with an optional `startPoint`, at a local
+branch, a remote-tracking branch or a commit: the start point is validated against option and
+revision-expression forms and resolved with `rev-parse --verify --end-of-options <name>^{commit}`,
+and the kernel's `base-branch-missing` preflight does not apply to such a start
+(`startPointKind: "revision"`). A commit, stage, unstage, branch, pull or pull request checkout is
+also refused before anyone is asked during a merge, rebase, cherry-pick or revert, each with a
+reason naming the operation even when that operation left changed files behind
+(`merge-in-progress`, `rebase-in-progress`, `cherry-pick-in-progress`, `revert-in-progress`), and
+beside unresolved conflicts (`unresolved-conflicts`), because such an index has no single tree a
+card could bind; a pull checks this again when it runs, and a fetch leaves the working tree alone
+and stays possible. The Git window and the Chat's status and summary reads carry the same facts: the
+`headCommit` a detached HEAD names and the `operationInProgress` the repository waits in. The Git
+window shows that notice above the changed files, never in their place, so the conflicted files stay
+listed during an operation and the work on a detached HEAD stays visible. Its New branch dialog
+offers the detached HEAD's own commit as the start, sent as `startPointKind: "revision"` on the
+local branch-create route (which accepts no other start kind), and its commit gate names a detached
+HEAD as having no branch checked out rather than calling it a protected branch.
+`git.pr-checkout` fetches `refs/pull/<n>/head` from a named remote (default `origin`) through the
+same reviewed, pinned destination as a fetch and switches to a new local branch (default
+`pull/<n>`) at the fetched commit; it is refused before anyone is asked on a dirty tree, a detached
+or unborn HEAD or an existing branch name. A remote bound to a connected GitHub Pod fetches this
+one refspec through the connection like any other fetch: from the address the Pod binds, into a
+private scratch repository, and imported into FETCH_HEAD alone, so a private repository needs no
+credential of the person's own. The connected plan admits exactly `refs/pull/<n>/head` and stops
+anything else before it reaches GitHub; a remote that no Pod binds is fetched by Git. `git.pull` with a `strategy` (`rebase` or `merge`) joins a diverged branch behind a
+card in every mode, Full access included, refused on a dirty tree; when the pull stops in the middle of a merge or rebase, the
+run reads the conflicted files, aborts the operation, proves HEAD and the absence of any operation
+are as before and reports `pull-conflicts` with the files (`pull-abort-failed` when it could not
+prove that). Without a strategy a pull still only fast-forwards. A commit
 whose index holds a staged path Keiko may not show, such as `.env` added with `git add -f`
 outside Keiko, is refused as `protected-paths-staged` instead of being reviewed with a partial
 list, and one beside a path only marked with `git add -N`, which `write-tree` leaves out, as
@@ -535,7 +564,9 @@ the extension grants no new authority and requires no schema-version bump.
   taxonomies structurally separate (D5), mirroring the domain-separation reasoning of ADR-0083.
 - A `pull --ff-only` refuses any non-fast-forward, so a divergent branch reports `not-fast-forward`
   and the user must resolve it through the governed merge gateway. This is intentional: the sync
-  executor never creates a merge commit.
+  executor never creates a merge commit on its own. The Chat's `git.pull` may name a `strategy`
+  (`rebase` or `merge`) behind an approval card in every mode, Full access included; that path undoes
+  a conflicting run exactly.
 
 ### Neutral
 

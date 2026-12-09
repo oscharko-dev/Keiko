@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { URL } from "node:url";
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -16,6 +17,11 @@ import {
   reviewSections,
   withRecordedTemplates,
 } from "../testing/github-chat-lab/release3-audit.mjs";
+import {
+  excerptFollowsLog,
+  jobLogExcerptShown,
+  storageLogReadCount,
+} from "../testing/github-chat-lab/release3-ci-walk.mjs";
 import {
   countTypedTerminals,
   receiptDigest,
@@ -345,6 +351,125 @@ describe("Release 3 receipts", () => {
       model: "keiko-gemma4-31b-8bit",
       modelDigest: "a".repeat(64),
       fixture: "all",
+      state: "per-case-mode",
+      fixtureDigest: receiptDigest(cases),
+      preflightComplete: true,
+      cases,
+      passed: true,
+    };
+    expect(checkedLabEvidence(receipt)).toBe(receipt);
+  });
+});
+
+describe("the failed job's log walk", () => {
+  const job = { run_id: 77, name: "checks" };
+  const GITHUB_LOG = `2026-12-08T10:00:00.0000000Z earlier\n${[
+    "Run node fixture.mjs",
+    "Error: Synthetic fixture identity required",
+    "##[error]Process completed with exit code 1.",
+    "Cleaning up orphan processes",
+  ].join("\n")}`;
+  const LOG =
+    "Run node fixture.mjs\nError: Synthetic fixture identity required\n##[error]Process completed with exit code 1.";
+  const item = (overrides) => ({
+    type: "log",
+    runId: 77,
+    title: "checks",
+    text: LOG,
+    untrusted: true,
+    ...overrides,
+  });
+
+  it("accepts the job's own untrusted excerpt that ends at its error, and counts its bytes", () => {
+    expect(jobLogExcerptShown({ items: [item({})] }, job, GITHUB_LOG)).toEqual({
+      passed: true,
+      extra: { logExcerptBytes: Buffer.byteLength(LOG) },
+    });
+  });
+
+  it("refuses a trusted, foreign, renamed or cut excerpt, and a result without one", () => {
+    for (const overrides of [
+      { untrusted: false },
+      { runId: 78 },
+      { title: "build" },
+      { type: "job" },
+      { text: `${LOG}\nCleaning up orphan processes` },
+      { text: 42 },
+    ])
+      expect(jobLogExcerptShown({ items: [item(overrides)] }, job, GITHUB_LOG)).toBe(false);
+    expect(jobLogExcerptShown({}, job, GITHUB_LOG)).toBe(false);
+  });
+
+  // #4659 review: the walk only checked that the excerpt ended in some error line.
+  it("refuses an excerpt that is not the end of the log GitHub returned for the job", () => {
+    const shown = { items: [item({})] };
+    expect(jobLogExcerptShown(shown, job, undefined)).toBe(false);
+    expect(
+      jobLogExcerptShown(shown, job, "another job\n##[error]Process completed with exit code 1."),
+    ).toBe(false);
+    const reordered =
+      "##[error]Process completed with exit code 1.\nError: Synthetic fixture identity required";
+    expect(jobLogExcerptShown(shown, job, reordered)).toBe(false);
+  });
+
+  it("follows GitHub's log through line times, carriage returns and redacted lines", () => {
+    const github = [
+      "2026-12-08T10:00:00.0000000Z Run node fixture.mjs\r",
+      "2026-12-08T10:00:01.0000000Z GH_TOKEN: ***",
+      "2026-12-08T10:00:02.0000000Z Error: Synthetic fixture identity required",
+      "2026-12-08T10:00:03.0000000Z ##[error]Process completed with exit code 1.",
+      "2026-12-08T10:00:04.0000000Z Cleaning up",
+    ].join("\n");
+    expect(
+      excerptFollowsLog("GH_TOKEN: [REDACTED]\nError: Synthetic fixture identity required", github),
+    ).toBe(true);
+    expect(excerptFollowsLog("[REDACTED]", github)).toBe(false);
+    expect(excerptFollowsLog("Error: invented", github)).toBe(false);
+  });
+
+  it("counts only storage reads of the log operation", () => {
+    const line = (event) => JSON.stringify({ completeness: "complete", loss: "none", ...event });
+    const lines = [
+      line({ op: "github.check-log.read", outcome: "read", storage: "github-storage" }),
+      line({ op: "github.check-log.read", outcome: "read", storage: "other" }),
+      line({ op: "github.check-log.read", outcome: "no-redirect" }),
+      line({ op: "github.check-failures", outcome: "read", storage: "github-storage" }),
+      "",
+    ].join("\n");
+    expect(storageLogReadCount(lines, ["lab-secret"])).toBe(1);
+  });
+
+  it("fails on a segment that holds a lab credential or a storage host", () => {
+    const line = JSON.stringify({ op: "github.check-log.read", outcome: "read" });
+    expect(() => storageLogReadCount(`${line} lab-secret`, ["lab-secret"])).toThrow(
+      "activity-log-credential",
+    );
+    for (const host of [
+      "x.blob.core.windows.net",
+      "results-receiver.actions.githubusercontent.com",
+    ])
+      expect(() => storageLogReadCount(`${line} ${host}`, [])).toThrow(
+        "activity-log-storage-address",
+      );
+  });
+
+  it("is accepted as body-free evidence", () => {
+    const cases = [
+      {
+        fixture: "check-failures-log",
+        tool: "github.check-failures",
+        state: "governed-assist",
+        decisionCount: 0,
+        passed: true,
+        persisted: true,
+        logExcerptBytes: 96,
+      },
+    ];
+    const receipt = {
+      operation: "github-release3-browser",
+      model: "keiko-gemma4-31b-8bit",
+      modelDigest: "a".repeat(64),
+      fixture: "joblog",
       state: "per-case-mode",
       fixtureDigest: receiptDigest(cases),
       preflightComplete: true,

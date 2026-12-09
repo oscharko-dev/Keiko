@@ -15,14 +15,19 @@ import {
   executeGitHubMerge,
   previewGitHubMerge,
   previewGitHubIssueRemovals,
+  previewGitHubPullTemplate,
   previewGitHubRelease,
+  previewGitHubRerun,
+  wereReleaseNotesGenerated,
   type GitHubEverydayWriteInput,
   type GitHubReleasePin,
+  type GitHubRerunPin,
   type GitHubMergePin,
   type GitHubReviewJournal,
   type GitHubReviewSubmitPorts,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatToolMutationStore } from "./chatToolMutationTypes.js";
+import { confirmedGitHubWriteMessage } from "./confirmedGitHubWriteMessages.js";
 
 type Guard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
 type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current" | "failureLog"> & {
@@ -33,6 +38,7 @@ interface Prepared {
   readonly branch?: GitHubBranchDeletionPin;
   readonly pin?: GitHubMergePin;
   readonly release?: GitHubReleasePin;
+  readonly rerun?: GitHubRerunPin;
 }
 export interface ConfirmedGitHubWriteSession {
   readonly requireThreadReply?: boolean;
@@ -63,6 +69,7 @@ function refusal(
       outcome: "refused",
       reason,
       ...(blockers === undefined ? {} : { blockers }),
+      message: confirmedGitHubWriteMessage(input.operation, reason),
     },
   };
 }
@@ -111,6 +118,45 @@ async function prepareRelease(
   return { release, confirmation: { ...confirmation, release: shown } };
 }
 
+/**
+ * The card names the workflow, event, attempt and head of the run it will run again, read from
+ * GitHub now. The same attempt and head must still hold at dispatch, and the attempt is part of the
+ * journal key: an earlier unknown outcome of an older attempt never blocks a later one.
+ */
+async function prepareRerun(
+  input: GitHubEverydayWriteInput,
+  session: ConfirmedGitHubWriteSession,
+  confirmation: GitHubMutationConfirmation,
+): Promise<Prepared | ManagedMcpToolResult> {
+  const preview = await previewGitHubRerun(session.read, input.repository.id, input.arguments);
+  if ("reason" in preview) return refusal(input, preview.reason);
+  return { rerun: preview.pin, confirmation: { ...confirmation, rerun: preview.rerun } };
+}
+
+/** Advisory only: a read that fails says "unavailable" on the card and never stops the creation. */
+async function pullTemplateAdvisory(
+  input: GitHubEverydayWriteInput,
+  session: ConfirmedGitHubWriteSession,
+): ReturnType<typeof previewGitHubPullTemplate> {
+  try {
+    return await previewGitHubPullTemplate(input, session.read);
+  } catch (error) {
+    session.failureLog.record(error);
+    return { pullTemplate: { state: "unavailable" } };
+  }
+}
+
+/** A draft whose notes are generated notes Keiko showed says so; the fact is computed, never claimed. */
+function draftConfirmation(
+  input: GitHubEverydayWriteInput,
+  confirmation: GitHubMutationConfirmation,
+): GitHubMutationConfirmation {
+  const { body } = input.arguments;
+  return typeof body === "string" && wereReleaseNotesGenerated(input.repository.id, body)
+    ? { ...confirmation, notesGenerated: true }
+    : confirmation;
+}
+
 async function prepare(
   input: GitHubEverydayWriteInput,
   session: ConfirmedGitHubWriteSession,
@@ -127,10 +173,24 @@ async function prepare(
       ? refusal(input, changes.reason)
       : { confirmation: { ...confirmation, ...changes } };
   }
+  // Advisory only: the card says whether the body keeps the repository template's headings.
+  if (operation === "github.create-pull-request")
+    return { confirmation: { ...confirmation, ...(await pullTemplateAdvisory(input, session)) } };
   if (operation === "github.delete-branch")
     return prepareBranchDeletion(input, session, confirmation);
   if (operation === "github.publish-release") return prepareRelease(input, session, confirmation);
+  if (operation === "github.rerun-failed-jobs") return prepareRerun(input, session, confirmation);
+  if (operation === "github.create-release")
+    return { confirmation: draftConfirmation(input, confirmation) };
   if (operation !== "github.merge-pull-request") return { confirmation };
+  return prepareMerge(input, session, confirmation);
+}
+
+async function prepareMerge(
+  input: GitHubEverydayWriteInput,
+  session: ConfirmedGitHubWriteSession,
+  confirmation: GitHubMutationConfirmation,
+): Promise<Prepared | ManagedMcpToolResult> {
   if (session.requestedMerge !== true) return refusal(input, "confirmation-required");
   const ready = await previewGitHubMerge(input.binding, input.arguments, session.read);
   if ("reason" in ready) return refusal(input, ready.reason);
@@ -233,6 +293,8 @@ async function execute(
     ...ports,
     approvedBranch: prepared.branch,
     approvedRelease: prepared.release,
+    approvedRerun: prepared.rerun,
+    signal: input.signal,
   });
   return result.outcome === "refused"
     ? refusal(input, result.reason)
@@ -350,6 +412,7 @@ export async function executeConfirmedGitHubWrite(
       fields,
       ...(prepared.pin ? { merge: prepared.confirmation.merge } : {}),
       ...(prepared.release ? { release: prepared.release.digest } : {}),
+      ...(prepared.rerun ? { rerun: prepared.rerun } : {}),
     }),
   );
   const conflict = previousEffect(session, key);

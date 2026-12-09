@@ -6,6 +6,8 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 const POLITE = /^(?:(?:please|bitte|can you|could you|kannst du) ){0,3}/iu;
 const EXACT_FIELDS = /^apply github operation (github\.[a-z-]+) with (\{.*\})$/isu;
 const CREATE_ISSUE = /^(?:create (?:an? )?issue titled |erstelle (?:ein )?issue mit titel )/iu;
+const GERMAN_COMMENT_TARGET =
+  /^(kommentiere (?:issue|pr|pull request) #[1-9]\d{0,14}(?: in [\w.-]{1,39}\/[\w.-]{1,100})?): /iu;
 const COMMENT_COMMAND =
   /^(comment on (?:issue|pr|pull request) #([1-9]\d{0,14})(?: in ([\w.-]{1,39}\/[\w.-]{1,100}))?): /iu;
 const QUOTES = [
@@ -129,7 +131,8 @@ function numberTargets(number: number): readonly [string, string, string] {
 }
 
 export function githubWriteTargetText(text: string): string {
-  return COMMENT_COMMAND.exec(text.trim().replace(POLITE, ""))?.[1] ?? text;
+  const command = text.trim().replace(POLITE, "");
+  return (COMMENT_COMMAND.exec(command) ?? GERMAN_COMMENT_TARGET.exec(command))?.[1] ?? text;
 }
 
 function commentEffect(text: string, input: GitHubEverydayWriteInput): boolean {
@@ -289,7 +292,28 @@ function exactReleaseDraft(command: string, fields: CatalogJsonObject): boolean 
   return RELEASE_WORDS.some((w) => follows(command, w.prefix, releaseForms(w, tag, title, body)));
 }
 
+/** A re-run names the workflow run and the pull request in the person's own sentence. */
+function exactRerun(command: string, fields: CatalogJsonObject): boolean {
+  const { number, runId } = fields;
+  if (typeof number !== "number" || typeof runId !== "number") return false;
+  if (!isDeepStrictEqual(fields, { number, runId })) return false;
+  const run = String(runId);
+  const text = command.toLowerCase();
+  return numberTargets(number)
+    .slice(1)
+    .some((target) => {
+      const pull = target.toLowerCase();
+      return [
+        `run the failed jobs of workflow run ${run} of ${pull} again`,
+        `rerun the failed jobs of workflow run ${run} of ${pull}`,
+        `re-run the failed jobs of workflow run ${run} of ${pull}`,
+        `starte die fehlgeschlagenen jobs von workflow-lauf ${run} von ${pull} neu`,
+      ].includes(text);
+    });
+}
+
 function proseEffect(command: string, operation: Operation, fields: CatalogJsonObject): boolean {
+  if (operation === "github.rerun-failed-jobs") return exactRerun(command, fields);
   if (operation === "github.create-release") return exactReleaseDraft(command, fields);
   if (operation === "github.create-issue") return exactIssueCreation(command, fields);
   if (operation === "github.create-pull-request") return exactPullCreation(command, fields);
@@ -316,9 +340,29 @@ function exactIssueEdit(
   return pulls.some((target) => replaceList(command, target.toLowerCase(), field, fields[field]));
 }
 
+/**
+ * One sentence lifts the card for one re-run of one workflow run in one turn: a run that fails again
+ * and is re-run again in the same turn asks. Returns whether `input` may still go without a card.
+ */
+export function createCardlessRerunLimit(): (input: GitHubEverydayWriteInput) => boolean {
+  const used = new Set<string>();
+  return (input) => {
+    if (input.operation !== "github.rerun-failed-jobs") return true;
+    const key = JSON.stringify([input.repository.id, input.arguments.runId]);
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  };
+}
+
 /** An unconfirmed write must match the person's full request, including every proposed field. */
 export function exactGitHubWriteEffect(text: string, input: GitHubEverydayWriteInput): boolean {
-  const raw = text.trim().replace(POLITE, "");
+  const trimmed = text.trim();
+  const raw = trimmed.replace(POLITE, "");
+  // A question nobody addressed to Keiko ("Close issue #7?") asks; it never lifts a card. A comment's
+  // own text may end in a question mark, so only the other operations are judged here.
+  if (input.operation !== "github.comment-issue" && trimmed.endsWith("?") && raw === trimmed)
+    return false;
   const command = raw.replace(/[.!?]$/u, "");
   if (exactFields(command, input)) return true;
   const { operation, repository } = input;

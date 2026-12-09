@@ -1,11 +1,31 @@
 import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import { isSafeGitRefName } from "./git-repository.js";
 import { isRecord } from "./contract-validation-primitives.js";
+import { stripUnsafeFormatChars } from "./text-safety.js";
 export { MARKDOWN_TEMPLATE_PARSE_ERROR_CODES } from "./markdown-template-format.js";
+export {
+  githubConnectionEndpoints,
+  githubConnectionInputUrl,
+  type GitHubConnectionEndpoints,
+} from "./github-connection-url.js";
 export {
   GIT_DELIVERY_JOURNEY_QUERY,
   type GitDeliveryObservationRead,
 } from "./github-delivery-observation.js";
+
+export {
+  GITHUB_PULL_REQUEST_TEMPLATE_DEFAULT_NAME,
+  GITHUB_PULL_REQUEST_TEMPLATE_DIRECTORIES,
+  GITHUB_PULL_REQUEST_TEMPLATE_MAX_BYTES,
+  GITHUB_PULL_REQUEST_TEMPLATE_SUPPORTED_NAME,
+  assessPullRequestBodyAgainstTemplate,
+  isGitHubPullTemplateAdvisory,
+  type GitHubPullTemplateAdvisory,
+} from "./github-pull-request-template.js";
+import {
+  isGitHubPullTemplateAdvisory,
+  type GitHubPullTemplateAdvisory,
+} from "./github-pull-request-template.js";
 
 export {
   GITHUB_REVIEW_LANGUAGES,
@@ -60,14 +80,24 @@ export function isGitHubReviewPublicationChoice(
 }
 
 export const GITHUB_REVIEW_BODY_MAX = 65_536;
-/** Bounds per-anchor diff verification and the exact confirmation document. */
-export const GITHUB_REVIEW_INLINE_MAX = 512;
+/**
+ * A runaway-loop backstop, not a GitHub limit: GitHub's "Create a review for a pull request"
+ * documents no maximum for the `comments` array. The count stays bounded only because every
+ * comment is verified against the diff, listed in the exact confirmation document and read back
+ * in pages of at most 100 (one sequential request each, under GitHub's secondary rate limit), so
+ * a loop that keeps adding anchors must end. It is far above any review a person can read; memory
+ * is bounded separately by the per-comment body bound. The former 512 ended healthy reviews.
+ */
+export const GITHUB_REVIEW_INLINE_MAX = 4096;
 
 export interface GitHubReviewInlineComment {
   readonly path: string;
   readonly line: number;
   readonly side: "LEFT" | "RIGHT";
   readonly body: string;
+  /** First line of a multi-line comment; `line` is its last. Present only together with `startSide`. */
+  readonly startLine?: number;
+  readonly startSide?: "LEFT" | "RIGHT";
 }
 
 export interface GitHubReviewReplyTarget {
@@ -114,6 +144,7 @@ export const GITHUB_EVERYDAY_WRITE_OPERATIONS = [
   "github.merge-pull-request",
   "github.create-release",
   "github.publish-release",
+  "github.rerun-failed-jobs",
 ] as const;
 export type GitHubEverydayWriteOperation = (typeof GITHUB_EVERYDAY_WRITE_OPERATIONS)[number];
 
@@ -126,6 +157,18 @@ export interface GitHubMergeConfirmation {
   readonly baseRef: string;
   readonly strategy: "merge-commit" | "squash" | "rebase";
 }
+/**
+ * What a re-run starts, as GitHub reports the run just before the card: the workflow's name, the
+ * event that started it, the attempt it is on and the commit it ran at. The run id itself is an
+ * argument of the action, so the card can say which workflow it names.
+ */
+export interface GitHubRerunConfirmation {
+  readonly workflow: string;
+  readonly event: string;
+  readonly attempt: number;
+  readonly head: string;
+}
+export const GITHUB_RERUN_WORKFLOW_MAX = 200;
 const POD_SEARCH_OPERATIONS: ReadonlySet<unknown> = new Set([
   "github.search-issues",
   "github.search-pulls",
@@ -255,7 +298,13 @@ export interface GitHubMutationConfirmation {
   readonly merge?: GitHubMergeConfirmation;
   readonly branchDeletion?: { readonly headSha: string; readonly openPullCount: number };
   readonly release?: GitHubReleaseConfirmation;
+  /** A draft release whose notes are the notes Keiko generated and showed (a computed fact). */
+  readonly notesGenerated?: true;
   readonly issueRemovals?: GitHubIssueRemovals;
+  /** Only a re-run of failed jobs: the run it starts, read from GitHub for the card. */
+  readonly rerun?: GitHubRerunConfirmation;
+  /** Only a pull request creation: whether its body keeps the repository template's headings. */
+  readonly pullTemplate?: GitHubPullTemplateAdvisory;
 }
 
 const WRITE_OPERATIONS: ReadonlySet<unknown> = new Set(GITHUB_EVERYDAY_WRITE_OPERATIONS);
@@ -296,6 +345,31 @@ function isMergeConfirmation(value: unknown): boolean {
     /^[a-f0-9]{40}$/u.test(value.baseSha) &&
     isGitHubBranchName(value.baseRef) &&
     MERGE_STRATEGIES.has(value.strategy)
+  );
+}
+
+function isRerunWorkflowName(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= GITHUB_RERUN_WORKFLOW_MAX &&
+    // Any pull request author names a workflow: no control or format character (bidi, zero-width)
+    // may reach the approval card.
+    !/[\p{Cc}\p{Cf}]/u.test(value) &&
+    stripUnsafeFormatChars(value) === value
+  );
+}
+
+function isRerunConfirmation(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    isRerunWorkflowName(value.workflow) &&
+    typeof value.event === "string" &&
+    /^[a-z_]{1,64}$/u.test(value.event) &&
+    positiveReviewCount(value.attempt) &&
+    typeof value.head === "string" &&
+    /^[a-f0-9]{40}$/u.test(value.head)
   );
 }
 
@@ -376,6 +450,14 @@ function validIssueRemovalPreview(value: Record<string, unknown>): boolean {
   );
 }
 
+function validPullTemplatePreview(value: Record<string, unknown>): boolean {
+  return (
+    value.pullTemplate === undefined ||
+    (value.operation === "github.create-pull-request" &&
+      isGitHubPullTemplateAdvisory(value.pullTemplate))
+  );
+}
+
 export function isGitHubMutationConfirmation(value: unknown): value is GitHubMutationConfirmation {
   if (!isRecord(value) || !isGitHubEverydayWriteOperation(value.operation)) return false;
   if (
@@ -383,20 +465,40 @@ export function isGitHubMutationConfirmation(value: unknown): value is GitHubMut
     !positiveReviewCount(value.repositoryId)
   )
     return false;
-  if (!validIssueRemovalPreview(value)) return false;
+  if (!validIssueRemovalPreview(value) || !validPullTemplatePreview(value)) return false;
   return hasExactPreview(value);
 }
+
+const KEYED_PREVIEWS: Readonly<
+  Record<string, { readonly key: string; readonly valid: (value: unknown) => boolean }>
+> = {
+  "github.merge-pull-request": { key: "merge", valid: isMergeConfirmation },
+  "github.delete-branch": { key: "branchDeletion", valid: isBranchDeletionConfirmation },
+  "github.publish-release": { key: "release", valid: isReleaseConfirmation },
+  "github.rerun-failed-jobs": { key: "rerun", valid: isRerunConfirmation },
+};
 
 /** Each operation with a server-resolved target carries exactly that preview and no other. */
 function hasExactPreview(value: Record<string, unknown>): boolean {
   const count = Object.keys(value).length;
-  if (value.operation === "github.merge-pull-request")
-    return count === 4 && isMergeConfirmation(value.merge);
-  if (value.operation === "github.delete-branch")
-    return count === 4 && isBranchDeletionConfirmation(value.branchDeletion);
-  if (value.operation === "github.publish-release")
-    return count === 4 && isReleaseConfirmation(value.release);
-  return count === 3 + Number(value.issueRemovals !== undefined);
+  const operation = String(value.operation);
+  if (Object.hasOwn(KEYED_PREVIEWS, operation)) {
+    const keyed = KEYED_PREVIEWS[operation];
+    return count === 4 && keyed?.valid(value[keyed.key]) === true;
+  }
+  if (value.operation === "github.create-release")
+    return (
+      count === 3 + Number(value.notesGenerated !== undefined) &&
+      (value.notesGenerated === undefined || value.notesGenerated === true)
+    );
+  return hasOptionalPreviewCount(value, count);
+}
+
+function hasOptionalPreviewCount(value: Record<string, unknown>, count: number): boolean {
+  return (
+    count ===
+    3 + Number(value.issueRemovals !== undefined) + Number(value.pullTemplate !== undefined)
+  );
 }
 
 const REVIEW_EVENTS: ReadonlySet<unknown> = new Set(GITHUB_REVIEW_EVENTS);
@@ -439,14 +541,26 @@ function validReplyExcerptShape(value: Record<string, unknown>): boolean {
   );
 }
 
+function validInlineRange(value: Record<string, unknown>): boolean {
+  const { startLine, startSide } = value;
+  if (startLine === undefined || startSide === undefined)
+    return startLine === undefined && startSide === undefined;
+  return (
+    positiveReviewCount(startLine) &&
+    (startSide === "LEFT" || startSide === "RIGHT") &&
+    (startSide !== value.side || Number(startLine) < Number(value.line))
+  );
+}
+
 function validInlineComment(value: unknown): boolean {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 4 &&
+    Object.keys(value).length === 4 + (value.startLine === undefined ? 0 : 2) &&
     reviewTextFits(value.path, 1024) &&
     positiveReviewCount(value.line) &&
     (value.side === "LEFT" || value.side === "RIGHT") &&
-    isGitHubReviewBody(value.body)
+    isGitHubReviewBody(value.body) &&
+    validInlineRange(value)
   );
 }
 
@@ -493,7 +607,9 @@ export function isGitHubReviewConfirmation(value: unknown): value is GitHubRevie
 export const GITHUB_CONNECTION_FAILURE_REASONS = [
   "access-forbidden",
   "credential-reflected",
+  "github-unavailable",
   "invalid-or-expired-token",
+  "ip-allow-list-blocked",
   "missing-permission",
   "not-github-api",
   "primary-rate-limit",
@@ -508,6 +624,7 @@ export const GITHUB_CONNECTION_FAILURE_REASONS = [
 ] as const;
 export type GitHubConnectionFailureReason = (typeof GITHUB_CONNECTION_FAILURE_REASONS)[number];
 export const GITHUB_REPOSITORY_PERMISSIONS = [
+  "actions",
   "checks",
   "contents",
   "issues",

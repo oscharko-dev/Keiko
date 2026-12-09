@@ -56,10 +56,15 @@ export function boundedGitHubText(
   return { text: bytes.toString("utf8", 0, end), trimmed: true };
 }
 
+/**
+ * `markdown: false` is for plain text such as a job log, where `<!--` is ordinary text and an
+ * unterminated one must not cut off everything after it. Invisible formatting is hidden either way.
+ */
 export function projectGitHubAuthoredText(
   value: unknown,
   authorAssociation: unknown,
   maxBytes: number,
+  { markdown = true }: { readonly markdown?: boolean } = {},
 ): GitHubAuthoredText {
   const raw = typeof value === "string" ? value : "";
   let hiddenContentCount = 0;
@@ -67,11 +72,11 @@ export function projectGitHubAuthoredText(
     hiddenContentCount += 1;
     return "";
   };
-  const cleaned = raw
-    .replace(HTML_COMMENTS, removeHidden)
-    .replace(INVISIBLE_FORMATTING, (character: string, offset: number, source: string) =>
+  const cleaned = (markdown ? raw.replace(HTML_COMMENTS, removeHidden) : raw).replace(
+    INVISIBLE_FORMATTING,
+    (character: string, offset: number, source: string) =>
       isEmojiPresentation(character, offset, source) ? character : removeHidden(),
-    );
+  );
   const visible = redactCredentialShapes(cleaned, [], true);
   return {
     ...boundedGitHubText(visible, maxBytes),

@@ -27,13 +27,6 @@ const GITHUB_READ_OPERATION_OWNERSHIP = {
 } as const satisfies GitHubReadOperationOwnership;
 
 const GITHUB_READ_SUCCESS_OUTCOMES = ["succeeded", "cancelled"] as const;
-const GITHUB_READ_GH_OUTCOMES = [
-  "gh-denied",
-  "gh-failed",
-  "gh-transient-failure",
-  "gh-output-truncated",
-  "gh-invalid-json",
-] as const;
 const GITHUB_READ_CONNECTOR_OUTCOMES = [
   "connector-denied",
   "connector-unavailable",
@@ -43,7 +36,6 @@ const GITHUB_READ_CONNECTOR_OUTCOMES = [
 ] as const;
 const GITHUB_READ_OUTCOME_VALUES = [
   ...GITHUB_READ_SUCCESS_OUTCOMES,
-  ...GITHUB_READ_GH_OUTCOMES,
   ...GITHUB_READ_CONNECTOR_OUTCOMES,
   "failed",
 ] as const;
@@ -88,8 +80,7 @@ const GITHUB_CONTEXT_READ_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-export type GitHubCodeContextPortErrorCode =
-  (typeof GITHUB_READ_GH_OUTCOMES)[number] | (typeof GITHUB_READ_CONNECTOR_OUTCOMES)[number];
+export type GitHubCodeContextPortErrorCode = (typeof GITHUB_READ_CONNECTOR_OUTCOMES)[number];
 
 export class GitHubCodeContextPortError extends Error {
   readonly code: GitHubCodeContextPortErrorCode;
@@ -140,11 +131,6 @@ const GITHUB_READ_ERROR_KINDS = {
   "connector-transient-failure": "unavailable",
   "connector-output-truncated": "read-failed",
   "connector-invalid-json": "validation-failed",
-  "gh-denied": "authority-denied",
-  "gh-failed": "read-failed",
-  "gh-transient-failure": "unavailable",
-  "gh-output-truncated": "read-failed",
-  "gh-invalid-json": "validation-failed",
 } as const satisfies Record<GitHubCodeContextPortErrorCode, ActivityLogErrorKind>;
 
 function closedReadErrorKind(

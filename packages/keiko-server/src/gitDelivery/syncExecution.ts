@@ -27,6 +27,7 @@ import {
   classifyGitRemoteFailure,
   createGitProcessRunner,
   GIT_BASE_ARGS,
+  gitWorktreeWriteRunner,
   networkGitEnv,
   type GitProcessOptions,
   type GitRemoteFailureReason,
@@ -55,8 +56,27 @@ import {
   type GitHubNativeSyncDeps,
   type GitHubSyncTransportResult,
 } from "./githubNativeSync.js";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import {
+  gitOperationInProgressKind,
+  type GitOperationInProgressKind,
+} from "@oscharko-dev/keiko-workspace/internal/git-index";
+import { isDenied } from "@oscharko-dev/keiko-workspace";
+import {
+  readHeadCommit,
+  recoverStoppedPull,
+  createPullJoinWitness,
+  type PullJoinWitness,
+  type PullConflictRecovery,
+  type PullRecoveryPorts,
+} from "./syncPullRecovery.js";
+import { IGNORED_FILE_IN_THE_WAY, JOIN_TIMEOUT_MS, trackingRef } from "./syncIntegration.js";
+import { pullInTwoSteps } from "./syncUnreviewedPull.js";
 import {
   pinSyncDestination,
+  recordPullUndone,
   type PinnedSyncDestination,
   type SyncDestinationPin,
 } from "./syncDestinationPin.js";
@@ -105,6 +125,8 @@ type SyncRunner<Result> = (
 interface NormalizedSyncSeams {
   // Local config-isolated reads (status / remote / post-op re-read): never authenticate.
   readonly readRunner: GitProcessRunner;
+  // The undo of a stopped pull: the person's own configuration, as the pull ran with, hooks off.
+  readonly worktreeRunner: GitProcessRunner;
   // The actual `git fetch` / `git pull` network command: credential-capable, still fail-closed.
   readonly networkRunner: SyncRunner<GitHubSyncTransportResult>;
   readonly maxBytes: number;
@@ -129,6 +151,7 @@ function syncPin(
   readRunner: GitProcessRunner,
   observe: (runner: GitProcessRunner) => GitProcessRunner,
   sink: ServerLogSink,
+  joinWitness: PullJoinWitness | undefined,
 ): PinnedSyncDestination | undefined {
   if (seams.destinationPin === undefined) return undefined;
   return pinSyncDestination(seams.destinationPin, {
@@ -136,6 +159,7 @@ function syncPin(
       seams.runner === undefined ? observe(createGitProcessRunner(networkGitEnv)) : readRunner,
     activityLog: sink,
     correlationId: seams.correlationId,
+    joinWitness,
   });
 }
 
@@ -146,6 +170,7 @@ function normalizeSeams(
   seams: GitDeliverySyncSeams,
   beforeNetworkDispatch?: () => boolean,
   preview?: GitSyncPreview,
+  joinWitness?: PullJoinWitness,
 ): NormalizedSyncSeams {
   // Both runners are observed here, at the one place they are resolved, so every git run this
   // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
@@ -155,8 +180,13 @@ function normalizeSeams(
   const observe = (runner: GitProcessRunner): GitProcessRunner =>
     observedGitRunner(runner, sink, seams.correlationId);
   const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
-  const pin = syncPin(seams, readRunner, observe, sink);
-  const pinned = (runner: GitProcessRunner): GitProcessRunner => pin?.wrap(runner) ?? runner;
+  const pin = syncPin(seams, readRunner, observe, sink, joinWitness);
+  // A pull with a card runs through the pin; any other pull fetches and then fast-forwards, so a
+  // file Git ignores is never replaced (`git pull` itself has no flag that keeps it).
+  const joinRunner = seams.runner === undefined ? observe(gitWorktreeWriteRunner) : readRunner;
+  const diagnostics = { activityLog: sink, correlationId: seams.correlationId };
+  const pinned = (runner: GitProcessRunner): GitProcessRunner =>
+    pin?.wrap(runner) ?? pullInTwoSteps(runner, joinRunner, readRunner, diagnostics);
   const fallback = pinned(observe(defaultGitNetworkProcessRunner));
   const networkRunner: NormalizedSyncSeams["networkRunner"] = (args, options) => {
     const networkOptions = {
@@ -180,6 +210,7 @@ function normalizeSeams(
   };
   return {
     readRunner,
+    worktreeRunner: seams.runner === undefined ? joinRunner : readRunner,
     networkRunner: seams.runner === undefined ? networkRunner : pinned(observe(seams.runner)),
     maxBytes: seams.maxBytes ?? DEFAULT_SYNC_MAX_BYTES,
     timeoutMs: seams.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS,
@@ -393,6 +424,10 @@ export interface SyncExecuteResult {
   readonly ahead?: number | undefined;
   readonly behind?: number | undefined;
   readonly truncated: boolean;
+  /** A strategy pull that stopped on a conflict: the files, and whether Keiko undid it. */
+  readonly conflict?: PullConflictRecovery | undefined;
+  /** A fetch of an explicit refspec found no such ref on the remote. */
+  readonly remoteRefMissing?: true | undefined;
 }
 
 function syncArgs(operation: GitSyncOperation, remote: string | undefined): readonly string[] {
@@ -425,6 +460,7 @@ const SYNC_OUTCOME_FOR_REMOTE_FAILURE: Readonly<
   timeout: "timeout",
   "unsafe-repository": "unsafe-repository",
   "untrusted-host-key": "untrusted-host-key",
+  "certificate-not-trusted": "certificate-not-trusted",
   "auth-failed": "auth-failed",
   // Sync has no separate authorization member; an authorization denial is still a credential problem
   // the user must fix, and this preserves the pre-existing mapping for "permission denied".
@@ -455,6 +491,12 @@ function classifyPullStderr(stderr: string): GitSyncOutcome | undefined {
     return "no-upstream";
   }
   if (text.includes("not possible to fast-forward")) return "not-fast-forward";
+  // The pull names its upstream branch, and the remote no longer has it (merged, then deleted).
+  if (text.includes("couldn't find remote ref")) return "upstream-branch-missing";
+  // Only Keiko's own read of the ignored files says an ignored one is in the way; a file Git does
+  // not track at all (what a pull killed half-way leaves behind) is Git's own stop and falls to
+  // the general case below.
+  if (text.includes(IGNORED_FILE_IN_THE_WAY)) return "ignored-file-overwrite";
   if (text.includes("local changes") || text.includes("would be overwritten")) {
     return "dirty-worktree";
   }
@@ -462,10 +504,25 @@ function classifyPullStderr(stderr: string): GitSyncOutcome | undefined {
 }
 
 function isAlreadyUpToDate(stdout: string): boolean {
-  return stdout.toLowerCase().includes("already up to date");
+  const text = stdout.toLowerCase();
+  // A rebase says "Current branch main is up to date."
+  return text.includes("already up to date") || text.includes("is up to date");
+}
+
+/** A run that ended by itself with exit 0: what it printed names no failure, whatever words it holds. */
+function endedCleanly(result: GitProcessResult): boolean {
+  return (
+    result.exitCode === 0 &&
+    !result.truncated &&
+    result.timedOut !== true &&
+    result.aborted !== true
+  );
 }
 
 function classifyOutcome(operation: GitSyncOperation, result: GitProcessResult): GitSyncOutcome {
+  // A diffstat that names `publickey.ts` or `permission denied.md` is output, not a failure.
+  if (endedCleanly(result))
+    return operation === "pull" && isAlreadyUpToDate(result.stdout) ? "up-to-date" : "succeeded";
   const remote = classifyGitRemoteFailure(result);
   const remoteOutcome = SYNC_OUTCOME_FOR_REMOTE_FAILURE[remote];
   if (remoteOutcome !== undefined) return remoteOutcome;
@@ -545,9 +602,16 @@ async function readPostState(
   }
 }
 
+/** A network run, and the undo of a pull it stopped in the middle of a merge or rebase. */
+interface NetworkRun {
+  readonly result: GitHubSyncTransportResult | "authority-denied";
+  readonly conflict?: PullConflictRecovery | undefined;
+}
+
 /**
  * A pull rewrites the worktree: it waits for a runtime revert write in flight and never runs beside
- * one (`busy` when that write does not end in time). A fetch touches no worktree file.
+ * one (`busy` when that write does not end in time), and the undo of a pull it stopped runs inside
+ * the same hold. A fetch touches no worktree file.
  */
 async function runSyncNetworkGit(
   operation: GitSyncOperation,
@@ -555,10 +619,13 @@ async function runSyncNetworkGit(
   seams: ReturnType<typeof normalizeSeams>,
   remote: string | undefined,
   report: Pick<GitDeliverySyncSeams, "activityLog" | "correlationId" | "beforeRemoteDispatch">,
-): Promise<GitHubSyncTransportResult | "busy" | "authority-denied"> {
-  const run = async (): Promise<GitHubSyncTransportResult | "authority-denied"> => {
-    if (report.beforeRemoteDispatch?.() === false) return "authority-denied";
-    return await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+  recovery?: () => Promise<PullConflictRecovery | undefined>,
+): Promise<NetworkRun | "busy"> {
+  const run = async (): Promise<NetworkRun> => {
+    if (report.beforeRemoteDispatch?.() === false) return { result: "authority-denied" };
+    const result = await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
+    const stopped = typeof result === "object" && !isSettledOk(classifyOutcome(operation, result));
+    return { result, conflict: stopped ? await recovery?.() : undefined };
   };
   if (operation !== "pull") return run();
   try {
@@ -571,6 +638,191 @@ async function runSyncNetworkGit(
     if (error instanceof HumanWriteGateTimeoutError) return "busy";
     throw error;
   }
+}
+
+const OPERATION_TARGET_FILES: Readonly<Record<GitOperationInProgressKind, readonly string[]>> = {
+  merge: ["MERGE_HEAD"],
+  rebase: ["rebase-merge/onto", "rebase-apply/onto"],
+  "cherry-pick": [],
+  revert: [],
+};
+
+/**
+ * The commit the merge or rebase in progress names as its other side, from Git's own state file;
+ * undefined when none can be read, which keeps the operation from being taken as the pull's own.
+ */
+async function readOperationTarget(
+  repoRoot: string,
+  seams: NormalizedSyncSeams,
+  kind: GitOperationInProgressKind,
+): Promise<string | undefined> {
+  return await readFirstTarget(repoRoot, seams, OPERATION_TARGET_FILES[kind]);
+}
+
+/** The commit the first of these state files names, tried in order; undefined when none does. */
+async function readFirstTarget(
+  repoRoot: string,
+  seams: NormalizedSyncSeams,
+  names: readonly string[],
+): Promise<string | undefined> {
+  const [name, ...rest] = names;
+  if (name === undefined) return undefined;
+  const sha = await readTargetFile(repoRoot, seams, name);
+  return sha ?? (await readFirstTarget(repoRoot, seams, rest));
+}
+
+async function readTargetFile(
+  repoRoot: string,
+  seams: NormalizedSyncSeams,
+  name: string,
+): Promise<string | undefined> {
+  const located = await runGit(repoRoot, seams, ["rev-parse", "--git-path", name]);
+  const path = located.exitCode === 0 ? located.stdout.trim() : "";
+  if (path === "") return undefined;
+  try {
+    const sha = (await readFile(resolve(repoRoot, path), "utf8")).split("\n")[0]?.trim() ?? "";
+    return isGitObjectId(sha) ? sha : undefined;
+  } catch (error) {
+    // No such state file for this backend: the next one is tried, and none means "not provable".
+    // Any other read failure is not an absent file and is not passed over.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
+function recoveryPorts(repoRoot: string, seams: NormalizedSyncSeams): PullRecoveryPorts {
+  return {
+    run: (args) => runGit(repoRoot, seams, args),
+    // The undo of a join gets the join's own time: a bound that ends it first leaves the merge or
+    // rebase in progress, with the join's half-written files behind it.
+    abort: (args) =>
+      runWith(
+        seams.worktreeRunner,
+        repoRoot,
+        { ...seams, timeoutMs: Math.max(seams.timeoutMs, JOIN_TIMEOUT_MS) },
+        args,
+      ),
+    operationInProgress: () => gitOperationInProgressKind(repoRoot),
+    operationTarget: (kind) => readOperationTarget(repoRoot, seams, kind),
+    nameable: (path) => !isDenied(path),
+    undone: (kind, restored): void => {
+      recordPullUndone(
+        { activityLog: seams.statusLog.sink, correlationId: seams.statusLog.correlationId },
+        restored ? `${kind}-aborted` : "abort-not-proven",
+      );
+    },
+  };
+}
+
+const REMOTE_REF_MISSING = /couldn't find remote ref/iu;
+
+/** What a strategy pull is checked against once it ends: the undo of what it left, and whether it joined. */
+interface PullWatch {
+  /** The undo of a merge or rebase the pull stopped in the middle of. */
+  readonly recover: () => Promise<PullConflictRecovery | undefined>;
+  /** Whether the branch moved to a finished join: HEAD is not what it was and nothing is half done. */
+  readonly joined: () => Promise<boolean>;
+}
+
+/**
+ * For a pull with a strategy: the head before it runs, and the undo of a merge or rebase it stops
+ * in the middle of. Undefined for every other run.
+ */
+async function pullRecovery(
+  operation: GitSyncOperation,
+  repoRoot: string,
+  seams: NormalizedSyncSeams,
+  requested: GitDeliverySyncSeams,
+  witness: PullJoinWitness,
+): Promise<PullWatch | undefined> {
+  const pin = requested.destinationPin;
+  if (operation !== "pull" || pin?.pullStrategy === undefined) return undefined;
+  const ports = recoveryPorts(repoRoot, seams);
+  // An operation already in progress is the person's: the recovery never aborts it.
+  if ((await ports.operationInProgress()) !== undefined) return undefined;
+  const headBefore = await readHeadCommit(ports.run);
+  const tracking = trackingRef(pin.upstream?.name);
+  const strategy = pin.pullStrategy;
+  return {
+    // Only a join that started in this run, with nothing in progress before it, is ever undone.
+    recover: () =>
+      recoverStoppedPull(ports, headBefore, {
+        strategy,
+        tracking,
+        joinStarted: witness.started(),
+      }),
+    joined: () => pullJoined(ports, headBefore, tracking),
+  };
+}
+
+async function isAncestor(
+  run: PullRecoveryPorts["run"],
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  return (await run(["merge-base", "--is-ancestor", ancestor, descendant])).exitCode === 0;
+}
+
+/**
+ * Whether the pull itself joined: HEAD moved, nothing is half done, and HEAD now holds the fetched
+ * upstream tip that it did not hold before. A commit the person made meanwhile moves HEAD too, and
+ * is never taken for the pull's join.
+ */
+async function pullJoined(
+  ports: PullRecoveryPorts,
+  headBefore: string | undefined,
+  tracking: string | undefined,
+): Promise<boolean> {
+  if (headBefore === undefined || tracking === undefined) return false;
+  if ((await ports.operationInProgress()) !== undefined) return false;
+  const head = await readHeadCommit(ports.run);
+  if (head === undefined || head === headBefore) return false;
+  return (
+    (await isAncestor(ports.run, tracking, head)) &&
+    !(await isAncestor(ports.run, tracking, headBefore))
+  );
+}
+
+function stoppedResult(
+  outcome: GitSyncOutcome,
+  result: GitProcessResult,
+  conflict: PullConflictRecovery | undefined,
+): SyncExecuteResult {
+  return {
+    outcome,
+    truncated: result.truncated,
+    // A strategy pull stopped in the middle of a merge or rebase was undone before this report.
+    ...(conflict === undefined ? {} : { conflict }),
+    ...(REMOTE_REF_MISSING.test(result.stderr) ? { remoteRefMissing: true as const } : {}),
+  };
+}
+
+/**
+ * What a run came to. A merge or rebase pull that moved the branch to a finished join succeeded,
+ * whatever its output says: the timeout or the output cap can end `git pull` while its own merge or
+ * rebase finishes, and the person must not be told to repeat what is done.
+ */
+async function settledOutcome(
+  operation: GitSyncOperation,
+  result: GitProcessResult,
+  conflict: PullConflictRecovery | undefined,
+  watch: PullWatch | undefined,
+): Promise<GitSyncOutcome> {
+  const outcome = classifyOutcome(operation, result);
+  if (isSettledOk(outcome) || conflict !== undefined || watch === undefined) return outcome;
+  return (await watch.joined()) ? "succeeded" : outcome;
+}
+
+/** What a pull's join reports about itself: the branch it was reviewed for, and who learns it left. */
+function joinWitnessFor(
+  operation: GitSyncOperation,
+  preview: GitSyncPreview,
+  seams: GitDeliverySyncSeams,
+): PullJoinWitness {
+  return createPullJoinWitness({
+    reviewedBranch: operation === "pull" ? preview.branch : undefined,
+    onHeadChanged: seams.destinationPin?.onChanged,
+  });
 }
 
 /**
@@ -592,21 +844,26 @@ export async function runSyncExecute(
     authority.denied ||= seams.beforeRemoteDispatch?.() === false;
     return !authority.denied;
   };
-  const normalized = normalizeSeams(seams, checkAuthority, preview);
+  const witness = joinWitnessFor(operation, preview, seams);
+  const normalized = normalizeSeams(seams, checkAuthority, preview, witness);
+  const watch = await pullRecovery(operation, repoRoot, normalized, seams, witness);
   // ONLY the network fetch/pull uses the credential-capable runner; the post-state re-read below
   // stays on the hardened local read runner.
-  const result = await runSyncNetworkGit(operation, repoRoot, normalized, remote, {
-    ...seams,
-    beforeRemoteDispatch: checkAuthority,
-  });
-  if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
+  const ran = await runSyncNetworkGit(
+    operation,
+    repoRoot,
+    normalized,
+    remote,
+    { ...seams, beforeRemoteDispatch: checkAuthority },
+    watch?.recover,
+  );
   // A Coding run is still writing the files: nothing was started, the person retries.
-  if (result === "busy") return { outcome: "git-error", truncated: false };
+  if (ran === "busy") return { outcome: "git-error", truncated: false };
+  const { result } = ran;
+  if (result === "authority-denied" || authority.denied) return authorityStoppedResultFor(preview);
   if (result === "github-connection-required") return { outcome: result, truncated: false };
-  const outcome = classifyOutcome(operation, result);
-  if (!isSettledOk(outcome)) {
-    return { outcome, truncated: result.truncated };
-  }
+  const outcome = await settledOutcome(operation, result, ran.conflict, watch);
+  if (!isSettledOk(outcome)) return stoppedResult(outcome, result, ran.conflict);
   const post = await readPostState(repoRoot, normalized);
   return { outcome, ...post, truncated: result.truncated };
 }

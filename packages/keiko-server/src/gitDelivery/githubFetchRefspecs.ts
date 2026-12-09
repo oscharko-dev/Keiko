@@ -16,6 +16,31 @@ export interface FetchRefspecs {
   readonly pruning: readonly (readonly [string, string])[];
   readonly pruneTags: boolean;
   readonly branch: string | undefined;
+  /** The one refspec a pull request checkout fetches into FETCH_HEAD alone, never configured ones. */
+  readonly explicit?: string | undefined;
+}
+
+// A pull request's head and nothing else: no force mark, no leading zero, and no destination but a
+// ref the checkout owns (`refs/keiko/pr-checkout/<random>`), so no other fetch can replace it.
+const PULL_REQUEST_HEAD =
+  /^(refs\/pull\/[1-9]\d{0,9}\/head)(?::refs\/keiko\/pr-checkout\/[0-9a-f]{24})?$/u;
+
+/**
+ * The plan for a pull request checkout's fetch: exactly one `refs/pull/<n>/head`, recorded in the
+ * ref the checkout owns (or in FETCH_HEAD alone). Anything else is no plan, so the fetch stops before anything reaches GitHub.
+ */
+export function explicitFetchRefspecs(refspec: string): FetchRefspecs | undefined {
+  const source = PULL_REQUEST_HEAD.exec(refspec)?.[1];
+  if (source === undefined) return undefined;
+  return {
+    sources: [source],
+    refspecs: [],
+    tags: ["--no-tags"],
+    pruning: [],
+    pruneTags: false,
+    branch: undefined,
+    explicit: refspec,
+  };
 }
 
 const PRUNING_KEYS = ["prune", "prunetags"] as const;

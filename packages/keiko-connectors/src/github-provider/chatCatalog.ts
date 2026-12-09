@@ -5,13 +5,20 @@ import type {
   ManagedMcpToolDeclaration,
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { GitHubDeployment } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { createToolDescriptor, createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { operationNameKey, resolveNamedOperation } from "../catalogOperationNames.js";
-import { GITHUB_READ_REFUSAL_SCHEMA, githubReadRefusal } from "./refusals.js";
+import {
+  GITHUB_NOT_SUPPORTED_FIELDS,
+  GITHUB_READ_REFUSAL_SCHEMA,
+  githubReadRefusal,
+} from "./refusals.js";
+import { unsupportedGitHubOperation } from "./accountingAnswer.js";
 import {
   GITHUB_READ_ANY_PAGE,
   GITHUB_READ_INPUT_FIELDS,
+  GITHUB_READ_MAX_ITEMS,
   GITHUB_READ_REPOSITORY,
   GITHUB_READ_RESULT,
   githubPodReadOperations,
@@ -32,7 +39,11 @@ import {
   GITHUB_REVIEW_SUMMARY_FIELDS,
   GITHUB_REVIEW_PAGE_REFUSAL,
 } from "./reviewSummaryTool.js";
-import { GITHUB_REVIEW_AUDIT, GITHUB_REVIEW_AUDIT_DECLARATION } from "./reviewAuditTool.js";
+import {
+  GITHUB_AUDIT_WINDOW_FILTERS,
+  GITHUB_REVIEW_AUDIT,
+  GITHUB_REVIEW_AUDIT_DECLARATION,
+} from "./reviewAuditTool.js";
 import { GITHUB_REVIEW_RISKS_INPUT } from "./reviewBody.js";
 import { GITHUB_WRITE } from "./writeDispatcher.js";
 import { GITHUB_REVIEW_WORKFLOW } from "./reviewTools.js";
@@ -79,17 +90,21 @@ function object(
   return { type: "object", properties, required, additionalProperties: false };
 }
 
+/** The longest operation description github_discover lists; every operation's must fit. */
+export const GITHUB_DISCOVERY_DESCRIPTION_MAX = 256;
+
 const DISCOVERY_RESULT = object(
   {
     outcome: { type: "string", enum: ["succeeded", "refused"] },
     ...GITHUB_READ_REFUSAL_SCHEMA,
+    ...GITHUB_NOT_SUPPORTED_FIELDS,
     operations: {
       type: "array",
       maxItems: 60,
       items: object(
         {
           name: OPERATION,
-          description: { type: "string", maxLength: 256 },
+          description: { type: "string", maxLength: GITHUB_DISCOVERY_DESCRIPTION_MAX },
         },
         ["name", "description"],
       ),
@@ -126,7 +141,7 @@ function declaration(
       bounds: {
         maxArgumentBytes: 4096,
         maxResultBytes: 65536,
-        maxResultCount: 60,
+        maxResultCount: GITHUB_READ_MAX_ITEMS,
         maxDurationMs,
       },
       idempotency: "server-key-required",
@@ -156,6 +171,8 @@ const READ = declaration(
       repository: GITHUB_READ_REPOSITORY,
       ...GITHUB_READ_INPUT_FIELDS,
       page: GITHUB_READ_ANY_PAGE,
+      // The windowed review audit's filters; `cursor` above already carries its continuation.
+      ...GITHUB_AUDIT_WINDOW_FILTERS,
       template: GITHUB_TEMPLATE_NAME_INPUT,
       language: GITHUB_REVIEW_LANGUAGE_INPUT,
       risks: GITHUB_REVIEW_RISKS_INPUT,
@@ -166,6 +183,7 @@ const READ = declaration(
     {
       ...AUDIT_RESULT_FIELDS,
       ...GITHUB_READ_RESULT.properties,
+      ...GITHUB_NOT_SUPPORTED_FIELDS,
       ...GITHUB_TEMPLATE_RESULT_FIELDS,
       ...GITHUB_REVIEW_SUMMARY_FIELDS,
       operation: {
@@ -218,9 +236,27 @@ function discover(): ManagedMcpToolResult {
   };
 }
 
-function describe(name: unknown): ManagedMcpToolResult {
+/** The refusal for a name Keiko does not run: the ledger's "not supported yet" when it knows the route. */
+function unlistedOperationRefusal(
+  name: unknown,
+  deployment: GitHubDeployment | undefined,
+): ManagedMcpToolResult {
+  const known =
+    typeof name === "string"
+      ? unsupportedGitHubOperation(name, deployment ?? "github-com")
+      : undefined;
+  return known === undefined
+    ? githubReadRefusal("unknown-operation")
+    : githubReadRefusal("operation-not-supported", {
+        route: known.route,
+        grade: known.grade,
+        why: known.why,
+      });
+}
+
+function describe(name: unknown, deployment: GitHubDeployment | undefined): ManagedMcpToolResult {
   const operation = typeof name === "string" ? resolveNamedOperation(OPERATIONS, name) : undefined;
-  if (operation === undefined) return githubReadRefusal("unknown-operation");
+  if (operation === undefined) return unlistedOperationRefusal(name, deployment);
   const { required, properties } = operation.declaration.descriptor.inputSchema;
   const requiredNames = Array.isArray(required) ? required : [];
   return {
@@ -245,12 +281,13 @@ function read<Context extends ManagedMcpInvocationContext>(
   tools: ReadonlyMap<string, ManagedMcpTool<Context>>,
   args: CatalogJsonObject,
   context: Context,
+  deployment: GitHubDeployment | undefined,
 ): Promise<ManagedMcpToolResult> {
   const { operation: name, ...parameters } = args;
   const operation =
     typeof name === "string" ? resolveNamedOperation(READ_OPERATIONS, name) : undefined;
   const tool = operation === undefined ? undefined : tools.get(operation.tool);
-  if (tool === undefined) return Promise.resolve(githubReadRefusal("unknown-operation"));
+  if (tool === undefined) return Promise.resolve(unlistedOperationRefusal(name, deployment));
   return tool.execute(parameters, context);
 }
 
@@ -267,6 +304,10 @@ function projectCatalog(
 /** Discover/describe are local reads. The compact dispatcher always uses the exact registry schema. */
 export function createGitHubChatProvider<Context extends ManagedMcpInvocationContext>(
   provider: ManagedMcpProvider<Context>,
+  options: {
+    /** The deployment the invocation's connection runs on; github.com when the host omits it. */
+    readonly deployment?: (context: Context) => GitHubDeployment | undefined;
+  } = {},
 ): ManagedMcpProvider<Context> {
   const tools = locateTools(provider);
   const base = BASE_OPERATIONS.flatMap(({ tool }) => {
@@ -278,9 +319,13 @@ export function createGitHubChatProvider<Context extends ManagedMcpInvocationCon
     { ...DISCOVER, execute: (_args, context) => projectCatalog(context, discover) },
     {
       ...DESCRIBE,
-      execute: (args, context) => projectCatalog(context, () => describe(args.operation)),
+      execute: (args, context) =>
+        projectCatalog(context, () => describe(args.operation, options.deployment?.(context))),
     },
-    { ...READ, execute: (args, context) => read(tools, args, context) },
+    {
+      ...READ,
+      execute: (args, context) => read(tools, args, context, options.deployment?.(context)),
+    },
     ...[...GITHUB_REVIEW_WORKFLOW, GITHUB_WRITE].flatMap(({ name }) => {
       const tool = tools.get(name);
       return tool === undefined ? [] : [tool];

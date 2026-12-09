@@ -82,6 +82,18 @@ const CODES: readonly (readonly [string, number, string])[] = [
   ["INVALID_PATH", 400, "gitClientWindow.addRepository.refusal.folder-invalid"],
   ["PATH_NOT_FOUND", 400, "gitClientWindow.addRepository.refusal.folder-not-found"],
   ["GIT_CLONE_AUTH_FAILED", 409, "gitClientWindow.addRepository.code.authFailed"],
+  ["GIT_CLONE_PRIVATE_NEEDS_POD", 409, "gitClientWindow.addRepository.code.needsPod"],
+  [
+    "GIT_CLONE_CONNECTION_UNAVAILABLE",
+    409,
+    "gitClientWindow.addRepository.code.connectionUnavailable",
+  ],
+  [
+    "GIT_CLONE_CERTIFICATE_NOT_TRUSTED",
+    409,
+    "gitClientWindow.addRepository.code.certificateNotTrusted",
+  ],
+  ["GIT_CLONE_POD_AMBIGUOUS", 409, "gitClientWindow.addRepository.code.podAmbiguous"],
   ["GIT_CLONE_TIMEOUT", 504, "gitClientWindow.addRepository.code.timeout"],
   ["GIT_CLONE_UNSAFE_REPOSITORY", 409, "gitClientWindow.addRepository.code.unsafeRepository"],
   ["SOMETHING_NEW", 500, "gitClientWindow.addRepository.code.generic"],
@@ -105,6 +117,43 @@ describe.each([
     expect(alert).toHaveTextContent(catalog[key as keyof typeof catalog]);
     expect(alert).not.toHaveTextContent("English server text");
     expect(alert).not.toHaveTextContent(code);
+  });
+});
+
+describe.each([
+  ["en", en, { url: "Repository URL", folder: "Clone to folder" }],
+  ["de", de, { url: "Repository-URL", folder: "In Ordner klonen" }],
+] as const)("a clone kept after a failed move in %s", (locale, catalog, labels) => {
+  beforeEach(async () => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+  });
+
+  it("says that the clone was kept and where, as a fact and not as raw text", async () => {
+    const kept = "/work/.keiko-clone-abc123";
+    const failure = new ApiError(
+      "GIT_CLONE_PUBLISH_FAILED",
+      `English server text. The finished clone is kept at ${kept}.`,
+      409,
+    );
+    failure.keptClone = { folder: kept, reason: "busy" };
+    await cloneWith(
+      vi.fn(() => Promise.reject(failure)),
+      labels,
+    );
+    const sentence = catalog["gitClientWindow.addRepository.code.publishFailed"].replace(
+      "{location}",
+      kept,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(sentence);
+    expect(alert).not.toHaveTextContent("English server text");
+    expect(alert).not.toHaveTextContent("GIT_CLONE_PUBLISH_FAILED");
+    // The tab the sentence sends the person to still shows where the clone is.
+    await userEvent.click(
+      screen.getByRole("button", { name: catalog["gitClientWindow.addRepository.openLocal"] }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(sentence);
   });
 });
 

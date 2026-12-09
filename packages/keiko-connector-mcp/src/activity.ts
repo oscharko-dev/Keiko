@@ -31,6 +31,9 @@ const PHASES = [
   "template",
 ] as const;
 type Phase = (typeof PHASES)[number];
+/** A `--check` is not a serving start: the startup lines say which of the two they belong to. */
+const MODES = ["check", "serve"] as const;
+export type StandaloneMode = (typeof MODES)[number];
 const TARGET_FAILURES = [
   "timeout",
   "network",
@@ -96,7 +99,12 @@ const STARTUP_ERROR_KINDS = {
   "target-verification": "unavailable",
   internal: "internal",
 } as const;
+interface StartupEvidence {
+  readonly mode: StandaloneMode;
+  readonly unconfirmedWrites?: boolean;
+}
 interface FailureEvidence {
+  readonly mode?: StandaloneMode;
   readonly causeChain: readonly string[];
   readonly startupReason?: StartupReason;
   readonly templateFailure?: ConnectorTemplateFailure;
@@ -116,7 +124,7 @@ type ReconciliationStep = (typeof RECONCILIATION_STEPS)[number];
 type StandaloneEvidence =
   | JournalEvidence
   | FailureEvidence
-  | { readonly unconfirmedWrites: boolean }
+  | StartupEvidence
   | {
       readonly actionDigest?: string;
       readonly attemptDigest: string;
@@ -138,6 +146,7 @@ const STANDALONE = defineActivityLogOperation({
       values: CONNECTOR_TYPES,
     },
     phase: { type: "string", dataClass: "closed-enum", required: true, values: PHASES },
+    mode: { type: "string", dataClass: "closed-enum", required: false, values: MODES },
     unconfirmedWrites: { type: "boolean", dataClass: "closed-enum", required: false },
     startupReason: {
       type: "string",
@@ -280,7 +289,8 @@ export function journalEvidence(log: ServerLogSink): RecordConnectorMutation {
   };
 }
 
-function durableLog(directory: string): ServerLogSink {
+/** Appends each event as its own durable batch, so a process that does not own the writer can log. */
+export function durableLog(directory: string): ServerLogSink {
   const level = resolveServerLogThreshold(process.env);
   return {
     write: (event): void => {

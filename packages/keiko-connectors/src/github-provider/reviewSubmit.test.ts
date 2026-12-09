@@ -2,10 +2,14 @@ import { expect, it, vi, type Mock } from "vitest";
 import { GITHUB_REVIEW_INLINE_MAX } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { GitHubConnectionStorageError } from "../github-connection-custody.js";
 import { gitHubReviewContentDigest } from "./reviewBody.js";
-import { publishGitHubReview, validateGitHubReviewPublication } from "./reviewSubmit.js";
+import {
+  publishGitHubReview,
+  validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
+} from "./reviewSubmit.js";
 import type { GitHubReviewDraft, GitHubReviewSubmitPorts } from "./reviewPublication.js";
 import type { GitHubHttpReadResult } from "./provider.js";
-import { gitHubReviewWorkflowMessage } from "./reviewTools.js";
+import { gitHubReviewRefusalMessage, gitHubReviewWorkflowMessage } from "./reviewTools.js";
 
 const head = "a".repeat(40);
 const body = "A review with independently collected facts.";
@@ -661,6 +665,7 @@ function inlineReadback(
     readonly side: Side;
     readonly original_line: number;
     readonly original_start_line?: number;
+    readonly start_side?: Side;
   },
 ): {
   readonly anchored: GitHubReviewDraft;
@@ -725,6 +730,174 @@ it.each(["RIGHT", "LEFT"] as const)(
     expect(write).toHaveBeenCalledTimes(1);
   },
 );
+
+it("sends a multi-line comment to GitHub and verifies its start and end on readback", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 1,
+    start_side: "RIGHT",
+  });
+  const comments = [
+    {
+      path: "README.md",
+      side: "RIGHT",
+      line: 2,
+      body: "Please clarify.",
+      startLine: 1,
+      startSide: "RIGHT",
+    },
+  ] as const;
+  const ranged = { ...anchored, comments, digest: gitHubReviewContentDigest(draft.body, comments) };
+  await expect(
+    publishGitHubReview({ ...ports, read, write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+  const sent = write.mock.calls[0]?.[0];
+  expect(sent?.kind).toBe("create-review");
+  expect(sent?.kind === "create-review" ? sent.comments : undefined).toEqual(comments);
+});
+
+const replacedLine = [
+  {
+    path: "README.md",
+    side: "RIGHT",
+    line: 2,
+    body: "Please clarify.",
+    startLine: 2,
+    startSide: "LEFT",
+  },
+] as const;
+
+it("verifies a range from old line N to new line N on the REST readback", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 2,
+    start_side: "LEFT",
+  });
+  const ranged = {
+    ...anchored,
+    comments: replacedLine,
+    digest: gitHubReviewContentDigest(draft.body, replacedLine),
+  };
+  await expect(
+    publishGitHubReview({ ...ports, read, write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it("verifies a range from old line N to new line N on the GraphQL readback", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 1,
+  });
+  const graph: GitHubReviewSubmitPorts["read"] = async (operation) => {
+    const result = await read(operation);
+    if (operation.kind !== "review-thread-anchors" || result.kind !== "response") return result;
+    const text = JSON.stringify(result.body).replaceAll(
+      '"originalStartLine":null',
+      '"originalStartLine":2,"startDiffSide":"LEFT"',
+    );
+    return { ...result, body: JSON.parse(text) as unknown };
+  };
+  const ranged = {
+    ...anchored,
+    comments: replacedLine,
+    digest: gitHubReviewContentDigest(draft.body, replacedLine),
+  };
+  await expect(
+    publishGitHubReview({ ...ports, read: graph, write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+});
+
+const ordinaryRange = [
+  {
+    path: "README.md",
+    side: "RIGHT",
+    line: 2,
+    body: "Please clarify.",
+    startLine: 1,
+    startSide: "RIGHT",
+  },
+] as const;
+
+/** The REST readback has no start side, so the range is read from the GraphQL anchor of the thread. */
+function graphRange(
+  start: { readonly line: number | null; readonly side?: Side },
+  run: ReturnType<typeof inlineReadback>,
+): GitHubReviewSubmitPorts["read"] {
+  return async (operation) => {
+    const result = await run.read(operation);
+    if (operation.kind !== "review-thread-anchors" || result.kind !== "response") return result;
+    const text = JSON.stringify(result.body).replaceAll(
+      '"originalStartLine":null',
+      `"originalStartLine":${String(start.line)},"startDiffSide":"${start.side ?? "RIGHT"}"`,
+    );
+    return { ...result, body: JSON.parse(text) as unknown };
+  };
+}
+
+it("verifies an ordinary multi-line range on the GraphQL readback", async () => {
+  const run = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 1,
+  });
+  const ranged = {
+    ...run.anchored,
+    comments: ordinaryRange,
+    digest: gitHubReviewContentDigest(draft.body, ordinaryRange),
+  };
+  const read = graphRange({ line: 1, side: "RIGHT" }, run);
+  await expect(
+    publishGitHubReview({ ...run.ports, read, write: run.write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "published", reviewId: 42 });
+  expect(
+    run.read.mock.calls.filter(([operation]) => operation.kind === "review-thread-anchors"),
+  ).toHaveLength(1);
+});
+
+it.each([
+  ["another start line", { line: 3, side: "RIGHT" as const }],
+  ["another start side", { line: 1, side: "LEFT" as const }],
+  ["no start at all", { line: null }],
+])("does not verify an ordinary range when GraphQL reports %s", async (_name, start) => {
+  const run = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+    original_start_line: 1,
+  });
+  const ranged = {
+    ...run.anchored,
+    comments: ordinaryRange,
+    digest: gitHubReviewContentDigest(draft.body, ordinaryRange),
+  };
+  const read = start.line === null ? run.read : graphRange(start, run);
+  await expect(
+    publishGitHubReview({ ...run.ports, read, write: run.write }, ranged, "APPROVE"),
+  ).resolves.toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+});
+
+it("does not verify a ranged draft against a native single-line comment", async () => {
+  const { ports, write, read, anchored } = inlineReadback("RIGHT", "RIGHT", {
+    side: "RIGHT",
+    original_line: 2,
+  });
+  const comments = [
+    {
+      path: "README.md",
+      side: "RIGHT",
+      line: 2,
+      body: "Please clarify.",
+      startLine: 1,
+      startSide: "RIGHT",
+    },
+  ] as const;
+  const ranged = { ...anchored, comments, digest: gitHubReviewContentDigest(draft.body, comments) };
+  const result = await publishGitHubReview({ ...ports, read, write }, ranged, "APPROVE");
+  expect(result).toMatchObject({ outcome: "refused", reason: "outcome-unknown" });
+});
 
 interface InlineReadbackCase {
   readonly count: number;
@@ -809,7 +982,7 @@ function nativePageFixture(options: InlineReadbackCase): {
   return { anchored, pages, ports: { ...ports, read, write }, write };
 }
 
-it.each([201, GITHUB_REVIEW_INLINE_MAX])(
+it.each([201, 513, 1000, GITHUB_REVIEW_INLINE_MAX])(
   "reads all %i confirmed inline comments on publication and replay",
   async (count) => {
     const { anchored, pages, ports, write } = nativePageFixture({ count });
@@ -927,3 +1100,98 @@ it.each([
     expect(write).toHaveBeenCalledOnce();
   },
 );
+
+it("refuses a moved head with the commits and files that arrived since the staged head", async () => {
+  const { ports, write } = fixture();
+  const moved = "d".repeat(40);
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/pulls/2"))
+      return reply({ ...upstreamPull, head: { ...upstreamPull.head, sha: moved } });
+    if (operation.path.includes("/compare/"))
+      return reply({ total_commits: 2, behind_by: 0, files: [{ filename: "a.ts" }] });
+    return ports.read(operation);
+  };
+  const expected = {
+    outcome: "refused",
+    reason: "pull-request-changed",
+    headDelta: { commits: 2, files: 1, filesAtLeast: false, rewritten: false },
+  };
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual(
+    expected,
+  );
+  await expect(validateGitHubReviewPublicationResult(read, draft, "APPROVE")).resolves.toEqual(
+    expected,
+  );
+  await expect(validateGitHubReviewPublication(read, draft, "APPROVE")).resolves.toBe(
+    "pull-request-changed",
+  );
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    "history was rewritten",
+    { total_commits: 0, behind_by: 5, files: [] },
+    { rewritten: true, behindBy: 5 },
+    /history was rewritten.*5 commits.*no count of changes/iu,
+  ],
+  [
+    "the change is too large to count",
+    undefined,
+    { rewritten: false, tooLarge: true },
+    /too large to count/iu,
+  ],
+])("refuses a moved head and says when %s, with no count", async (_name, body, headDelta, text) => {
+  const { ports } = fixture();
+  const moved = "d".repeat(40);
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/pulls/2"))
+      return reply({ ...upstreamPull, head: { ...upstreamPull.head, sha: moved } });
+    if (operation.path.includes("/compare/"))
+      return body === undefined
+        ? Promise.resolve({
+            kind: "response",
+            status: 200,
+            headers: new Headers(),
+            body: undefined,
+            truncated: true,
+          })
+        : reply(body);
+    return ports.read(operation);
+  };
+  const result = await publishGitHubReview({ ...ports, read }, draft, "APPROVE");
+  expect(result).toEqual({ outcome: "refused", reason: "pull-request-changed", headDelta });
+  if (result.outcome !== "refused" || result.headDelta === undefined)
+    throw new Error("Expected a refusal with a delta");
+  expect(gitHubReviewRefusalMessage(result.reason, result.headDelta)).toMatch(text);
+  expect(gitHubReviewRefusalMessage(result.reason, result.headDelta)).not.toMatch(/0 commits/u);
+});
+
+it("keeps the plain refusal when the comparison cannot be read", async () => {
+  const { ports } = fixture();
+  const read: GitHubReviewSubmitPorts["read"] = (operation) => {
+    if (operation.kind !== "rest") return ports.read(operation);
+    if (operation.path.endsWith("/pulls/2"))
+      return reply({ ...upstreamPull, head: { ...upstreamPull.head, sha: "d".repeat(40) } });
+    if (operation.path.includes("/compare/"))
+      return Promise.resolve({
+        kind: "response",
+        status: 404,
+        headers: new Headers(),
+        body: { message: "Not Found" },
+      });
+    return ports.read(operation);
+  };
+  await expect(publishGitHubReview({ ...ports, read }, draft, "APPROVE")).resolves.toEqual({
+    outcome: "refused",
+    reason: "pull-request-changed",
+  });
+});
+
+it("tells the model that a draft after an unknown outcome must carry different text", () => {
+  // No-replay keeps the same text locked, so the remedy has to say the text must change.
+  expect(gitHubReviewWorkflowMessage("outcome-unknown")).toContain("text differs");
+  expect(gitHubReviewWorkflowMessage("outcome-unknown")).toContain("stays locked too");
+});

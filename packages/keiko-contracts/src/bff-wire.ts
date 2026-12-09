@@ -974,6 +974,11 @@ export interface ProjectResponseWarning {
 export interface ProjectResponse {
   readonly project: ProjectWithAvailability;
   readonly warning?: ProjectResponseWarning | undefined;
+  /**
+   * A clone through a Pod connection skipped configured checkout filters (Git LFS), so large files
+   * may be pointer files until the person fetches them.
+   */
+  readonly notice?: "filters-skipped" | undefined;
 }
 
 export interface ChatsResponse {
@@ -2511,6 +2516,41 @@ export type BffErrorCode =
 // (forwarded from underlying packages). Consumers narrow against BffErrorCode when needed.
 export interface BffError {
   readonly error: { readonly code: string; readonly message: string };
+}
+
+/**
+ * Why Keiko could not move a finished clone into the chosen folder: something held the folder
+ * (`busy`, a transient lock that outlasted the retries), or the move failed for another reason
+ * (a disk error, a name the system refuses).
+ */
+export type GitCloneKeptReason = "busy" | "other";
+
+/**
+ * Where Keiko kept a finished clone it could not move, sent as a field of the
+ * `GIT_CLONE_PUBLISH_FAILED` error so the browser never reads it out of the English message (#4659).
+ */
+export interface GitCloneKept {
+  readonly folder: string;
+  readonly reason: GitCloneKeptReason;
+}
+
+/** The longest kept-clone folder the browser shows; a longer value is not trusted as one. */
+export const GIT_CLONE_KEPT_FOLDER_MAX_CHARS = 4096;
+
+// eslint-disable-next-line no-control-regex -- the class IS the control range a folder never holds
+const CONTROL_CHARACTER_IN_FOLDER = /[\u0000-\u001F\u007F]/u;
+
+/** Whether a wire value is a kept clone: a bounded folder without control characters, and a reason. */
+export function isGitCloneKept(value: unknown): value is GitCloneKept {
+  if (typeof value !== "object" || value === null) return false;
+  const { folder, reason } = value as { folder?: unknown; reason?: unknown };
+  return (
+    typeof folder === "string" &&
+    folder.length > 0 &&
+    folder.length <= GIT_CLONE_KEPT_FOLDER_MAX_CHARS &&
+    !CONTROL_CHARACTER_IN_FOLDER.test(folder) &&
+    (reason === "busy" || reason === "other")
+  );
 }
 
 /**

@@ -14,7 +14,7 @@ function tagOf(ctx, label) {
 }
 
 /** The release Chat read names GitHub's own: its ID, tag, draft state and the base it starts from. */
-function sameRelease(item, row) {
+export function sameRelease(item, row) {
   return (
     item?.id === String(row.id) &&
     item.name === row.tag_name &&
@@ -24,7 +24,7 @@ function sameRelease(item, row) {
 }
 
 /** A draft the walk owns, made natively where the walk itself does not exercise creation. */
-async function seedDraft(ctx, label) {
+export async function seedDraft(ctx, label) {
   const tag = tagOf(ctx, label);
   const row = await ctx.native(
     "/releases",

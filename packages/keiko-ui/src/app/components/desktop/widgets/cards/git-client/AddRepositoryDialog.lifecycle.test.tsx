@@ -96,7 +96,12 @@ describe.each<AddMode>(["open", "clone"])("AddRepositoryDialog lifecycle: %s", (
     );
     const correlationId = operations[0]?.[1]?.correlationId;
     expect(correlationId).toEqual(expect.any(String));
-    expect(request).toHaveBeenCalledWith(expect.any(Object), correlationId);
+    expect(request).toHaveBeenCalledWith(
+      expect.any(Object),
+      correlationId,
+      // Only a clone streams progress and can be stopped; opening a folder is one plain request.
+      ...(mode === "clone" ? [expect.objectContaining({ signal: expect.any(AbortSignal) })] : []),
+    );
     expect(operations.map((call) => call[1]?.gitClientOperation?.outcome)).toEqual([
       "started",
       "succeeded",
@@ -174,5 +179,55 @@ describe.each<AddMode>(["open", "clone"])("AddRepositoryDialog lifecycle: %s", (
         },
       }),
     );
+  });
+});
+
+describe("AddRepositoryDialog while a clone runs (#4659 finding 29)", () => {
+  function startClone(): ReturnType<typeof renderDialog> & { abort: () => boolean } {
+    const pending = pendingProject();
+    let signal: AbortSignal | undefined;
+    const cloneRepository = vi.fn((_input, _id, options?: { signal?: AbortSignal }) => {
+      signal = options?.signal;
+      return pending.promise;
+    });
+    const view = renderDialog("clone", {
+      ...DEFAULT_GIT_CLIENT,
+      cloneRepository: cloneRepository as unknown as GitClientSeam["cloneRepository"],
+    });
+    submitRepository("clone");
+    return { ...view, abort: () => signal?.aborted === true };
+  }
+
+  it("ignores Escape and a backdrop click, so a long clone is not aborted silently", () => {
+    const view = startClone();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    const overlay = screen.getByRole("dialog").parentElement;
+    if (overlay === null) throw new Error("the dialog has no overlay");
+    fireEvent.pointerDown(overlay);
+    expect(view.onClose).not.toHaveBeenCalled();
+    expect(view.abort()).toBe(false);
+  });
+
+  it("still lets the person cancel it explicitly", () => {
+    const view = startClone();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(view.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("stays open with the notice when filters were skipped, and closes on Done", async () => {
+    const cloneRepository = vi.fn(() =>
+      Promise.resolve({ project: PROJECT, notice: "filters-skipped" as const }),
+    );
+    const view = renderDialog("clone", {
+      ...DEFAULT_GIT_CLIENT,
+      cloneRepository: cloneRepository as unknown as GitClientSeam["cloneRepository"],
+    });
+    submitRepository("clone");
+    await screen.findByText(/pointer files/u);
+    expect(view.onAdded).not.toHaveBeenCalled();
+    expect(view.onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(view.onAdded).toHaveBeenCalledExactlyOnceWith(PROJECT);
+    expect(view.onClose).toHaveBeenCalledOnce();
   });
 });

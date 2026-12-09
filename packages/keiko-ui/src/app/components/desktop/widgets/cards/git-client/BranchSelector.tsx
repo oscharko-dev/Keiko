@@ -34,7 +34,16 @@ interface BranchSelectorProps {
   readonly branchesError: string | null;
   readonly onSwitchBranch: (branchName: string, trigger: HTMLButtonElement) => void;
   readonly onCreateBranch: (trigger: HTMLButtonElement) => void;
+  /** Why New branch cannot be used right now (an unfinished Git operation); the button says so. */
+  readonly createBlockedReason?: string | undefined;
+  /** Why switching branches cannot be used right now (an unfinished Git operation); the trigger says so. */
+  readonly switchBlockedReason?: string | undefined;
   readonly onRetryBranches: () => void;
+  /**
+   * HEAD is detached and has a commit (a `clone --branch <tag>` checkout), so a branch can start
+   * there even when the repository lists no local branch.
+   */
+  readonly detachedWithCommit?: boolean | undefined;
 }
 
 function branchMatches(branch: GitBranchListEntry, query: string): boolean {
@@ -43,16 +52,13 @@ function branchMatches(branch: GitBranchListEntry, query: string): boolean {
   return branch.name.toLowerCase().includes(needle);
 }
 
-function branchTriggerLabel(currentBranch: string, loading: boolean): string {
-  let label: string;
-  if (currentBranch.length > 0) {
-    label = currentBranch;
-  } else if (loading) {
-    label = "Loading branches";
-  } else {
-    label = "No branch";
-  }
-  return label;
+function branchTriggerLabel(
+  currentBranch: string,
+  loading: boolean,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): string {
+  if (currentBranch.length > 0) return currentBranch;
+  return loading ? t("gitClientWindow.ui.loadingBranches") : t("gitClientWindow.ui.noBranch");
 }
 
 export function BranchSelector({
@@ -64,8 +70,13 @@ export function BranchSelector({
   branchesError,
   onSwitchBranch,
   onCreateBranch,
+  createBlockedReason,
+  switchBlockedReason,
   onRetryBranches,
+  detachedWithCommit = false,
 }: BranchSelectorProps): ReactNode {
+  const switchBlocked = switchBlockedReason !== undefined;
+  const nothingToStartFrom = branches.length === 0 && !detachedWithCommit;
   const tUi = useOptionalWidgetTranslate();
   const t = useOptionalWidgetTranslate();
   const [open, setOpen] = useState(false);
@@ -82,7 +93,7 @@ export function BranchSelector({
   );
 
   const toggleOpen = (): void => {
-    if (disabled || loading || branches.length === 0) return;
+    if (disabled || loading || branches.length === 0 || switchBlocked) return;
     setOpen((value) => !value);
   };
 
@@ -124,7 +135,7 @@ export function BranchSelector({
     }
   };
 
-  const triggerLabel = branchTriggerLabel(currentBranch, loading);
+  const triggerLabel = branchTriggerLabel(currentBranch, loading, t);
 
   useEffect(() => {
     if (open) searchRef.current?.focus();
@@ -184,12 +195,17 @@ export function BranchSelector({
       <button
         ref={triggerRef}
         type="button"
-        aria-label={`Branch: ${triggerLabel}`}
+        aria-label={t("gitClientWindow.ui.branchTrigger", { branch: triggerLabel })}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
-        disabled={disabled || loading || branches.length === 0}
-        style={{ ...SECONDARY_BTN, minWidth: 168, ...disabledStyle(disabled || loading) }}
+        disabled={disabled || loading || branches.length === 0 || switchBlocked}
+        title={switchBlockedReason}
+        style={{
+          ...SECONDARY_BTN,
+          minWidth: 168,
+          ...disabledStyle(disabled || loading || switchBlocked),
+        }}
         onClick={toggleOpen}
       >
         <BranchIcon size={12} style={HEADER_ACCENT_ICON_STYLE} />
@@ -200,8 +216,14 @@ export function BranchSelector({
       <button
         type="button"
         aria-label={t("gitClientWindow.ui.newBranch")}
-        disabled={disabled || loading || branches.length === 0 || busy}
-        style={{ ...COMPACT_BTN, ...disabledStyle(disabled || loading || busy) }}
+        disabled={
+          disabled || loading || nothingToStartFrom || busy || createBlockedReason !== undefined
+        }
+        title={createBlockedReason}
+        style={{
+          ...COMPACT_BTN,
+          ...disabledStyle(disabled || loading || busy || createBlockedReason !== undefined),
+        }}
         onClick={(event) => onCreateBranch(event.currentTarget)}
       >
         <PlusIcon size={11} style={HEADER_ACCENT_ICON_STYLE} /> {tUi("gitClientWindow.ui.new")}
@@ -261,11 +283,11 @@ export function BranchSelector({
                     type="button"
                     role="menuitemradio"
                     aria-checked={selected}
-                    disabled={busy}
+                    disabled={busy || switchBlocked}
                     style={{
                       ...REPO_OPTION_STYLE,
                       ...(selected ? REPO_OPTION_SELECTED_STYLE : {}),
-                      ...disabledStyle(busy),
+                      ...disabledStyle(busy || switchBlocked),
                     }}
                     onClick={() => {
                       const trigger = triggerRef.current;

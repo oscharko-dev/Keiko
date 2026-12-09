@@ -61,6 +61,27 @@ describe("confirmed GitHub mutations", () => {
       expect.objectContaining({ path: "/repositories/17/issues/7" }),
     );
   });
+
+  // #4659 review: a native 422/409 document was reported as `unreachable`, which reads as an
+  // unverifiable API; GitHub rejected the write.
+  it.each([422, 409])(
+    "reports GitHub's native %i rejection of a write as review-rejected",
+    async (status) => {
+      const ports = fixture();
+      ports.write.mockResolvedValue(
+        response(
+          {
+            message: "Reference already exists",
+            documentation_url: "https://docs.github.com/rest",
+          },
+          status,
+        ),
+      );
+      await expect(
+        executeGitHubMutation("github.create-issue", { title: "Original" }, binding, ports),
+      ).resolves.toMatchObject({ outcome: "refused", reason: "review-rejected" });
+    },
+  );
 });
 
 describe("private receipts for a confirmed GitHub creation", () => {

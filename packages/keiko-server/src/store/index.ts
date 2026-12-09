@@ -49,6 +49,7 @@ export {
 } from "./validation.js";
 export {
   assertUiDbOutsideProject,
+  uiDbOverlapsProject,
   resolveUiDbPath,
   UI_DB_FILENAME,
   UI_DB_DIRNAME,

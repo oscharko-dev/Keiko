@@ -265,6 +265,17 @@ describe("ConnectorGraph — with capsules", () => {
     expect(createKnowledge.className).toBe(createJira.className);
   });
 
+  // #4612 W21: a clean installation without the standalone package offers both connections.
+  it("offers Jira Live Pods and GitHub Pods, each with its create button, on a clean hub", async () => {
+    render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+    const jira = await screen.findByRole("heading", { name: "Jira Live Pods" });
+    const github = await screen.findByRole("heading", { name: "GitHub Pods" });
+    expect(jira).toBeVisible();
+    expect(github).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Create Jira Pod" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Create GitHub Pod" })).toBeVisible();
+  });
+
   it("renders one row per capsule with the correct display name", async () => {
     const capsules = [
       makeCapsule({ id: makeCapsuleId("1"), displayName: "Alpha Docs" }),

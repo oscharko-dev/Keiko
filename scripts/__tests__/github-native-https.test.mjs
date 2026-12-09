@@ -6,14 +6,17 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { pathToFileURL, URL } from "node:url";
 import { expect, it, vi } from "vitest";
 import { gitEnv } from "@oscharko-dev/keiko-git";
@@ -53,7 +56,7 @@ function createTls(cwd) {
       "-subj",
       "/CN=127.0.0.1",
       "-addext",
-      "subjectAltName=IP:127.0.0.1",
+      "subjectAltName=IP:127.0.0.1,DNS:localhost",
       "-keyout",
       "key.pem",
       "-out",
@@ -102,6 +105,7 @@ function runHttpBackend(root, request, response, network) {
     return;
   }
   network.authenticated += 1;
+  network.onAuthenticated?.();
   const url = new URL(request.url, "https://127.0.0.1");
   const cgi = spawn("git", ["http-backend"], {
     env: {
@@ -460,3 +464,150 @@ it("keeps the effective line endings of a checkout updated through the connector
     }
   });
 }, 35_000);
+
+// #4614 AC2: the push channel pushes through real Git over HTTPS with the GitHub CLI absent.
+const GH_CLI_NAMES = process.platform === "win32" ? ["gh.exe", "gh.cmd", "gh"] : ["gh"];
+const GIT_NAMES = process.platform === "win32" ? ["git.exe", "git.cmd", "git"] : ["git"];
+
+function executableIn(directory, names) {
+  return names.map((name) => join(directory, name)).find((candidate) => existsSync(candidate));
+}
+
+/**
+ * PATH without every directory that holds the GitHub CLI. Where Git shares such a directory
+ * (Ubuntu installs both in /usr/bin), only Git is linked into `gitOnly`, so Git stays reachable
+ * while `gh` does not.
+ */
+function pathWithoutGhCli(gitOnly) {
+  const directories = (process.env.PATH ?? "").split(delimiter).filter((entry) => entry !== "");
+  const kept = directories.filter(
+    (directory) => executableIn(directory, GH_CLI_NAMES) === undefined,
+  );
+  if (kept.some((directory) => executableIn(directory, GIT_NAMES) !== undefined)) {
+    return kept.join(delimiter);
+  }
+  const git = directories
+    .map((directory) => executableIn(directory, GIT_NAMES))
+    .find((candidate) => candidate !== undefined);
+  if (git === undefined) throw new Error("Git is not on PATH");
+  mkdirSync(gitOnly, { recursive: true });
+  symlinkSync(realpathSync(git), join(gitOnly, basename(git)));
+  return [gitOnly, ...kept].join(delimiter);
+}
+
+function ghCliResolves(searchPath) {
+  return searchPath
+    .split(delimiter)
+    .some((directory) => directory !== "" && executableIn(directory, GH_CLI_NAMES) !== undefined);
+}
+
+function filesBelow(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const location = join(directory, entry.name);
+    return entry.isDirectory() ? filesBelow(location) : [location];
+  });
+}
+
+function filesContaining(directory, secret) {
+  return filesBelow(directory).filter(
+    (file) => statSync(file).size < 1_048_576 && readFileSync(file).includes(secret),
+  );
+}
+
+function processListContains(secret) {
+  if (process.platform === "win32") return false;
+  const listing = execFileSync("ps", ["-axww", "-o", "args="], { encoding: "utf8" });
+  return listing.includes(secret);
+}
+
+async function pushWithoutGhCli(searchPath, source, url, grant, onSpawn) {
+  const env = { ...gitEnv(), GIT_ALLOW_PROTOCOL: "https", PATH: searchPath };
+  const dispatch = grant.wrapSpawn((command, args, options) => {
+    onSpawn({ args, env: options.env });
+    return spawn(command, args, options);
+  });
+  const git = dispatch(
+    "git",
+    [...grant.configArgs, "-c", "http.followRedirects=false", "push", url, "HEAD:refs/heads/main"],
+    { cwd: source, env, signal: globalThis.AbortSignal.timeout(8000), shell: false },
+  );
+  git.stdout.resume();
+  const stderr = [];
+  git.stderr.on("data", (chunk) => stderr.push(chunk));
+  const [exitCode] = await once(git, "close");
+  return { exitCode, stderr: Buffer.concat(stderr).toString("utf8") };
+}
+
+it("pushes through the connector credential channel without gh and refuses reuse and other targets", async () => {
+  await withNativeHttps(async ({ root, repository, destination, events, network }) => {
+    const { source, bare } = repository;
+    const searchPath = pathWithoutGhCli(join(root, "git-only-bin"));
+    expect(ghCliResolves(searchPath)).toBe(false);
+    execFileSync("git", ["--version"], { env: { PATH: searchPath }, stdio: "ignore" });
+    // Positive controls: the scans below can see a present value.
+    writeFileSync(join(root, "control.txt"), "positive-control-value");
+    expect(filesContaining(root, "positive-control-value")).toEqual([join(root, "control.txt")]);
+    if (process.platform !== "win32") expect(processListContains(process.execPath)).toBe(true);
+    const spawned = [];
+    let processListLeak = false;
+    network.onAuthenticated = () => {
+      processListLeak ||= processListContains(TEST_CREDENTIAL);
+    };
+    const grant = mint(destination, root, events);
+    const first = await pushWithoutGhCli(searchPath, source, destination.href, grant, (call) =>
+      spawned.push(call),
+    );
+    expect(first.exitCode, first.stderr).toBe(0);
+    const pushedHead = nativeGit(source, "rev-parse", "HEAD");
+    expect(nativeGit(bare, "rev-parse", "refs/heads/main")).toBe(pushedHead);
+    expect(events).toEqual(["redeemed"]);
+    expect(network.authenticated).toBeGreaterThan(0);
+
+    // The credential is in no process list, argument vector, environment or configuration file.
+    expect(processListLeak).toBe(false);
+    expect(spawned).toHaveLength(1);
+    expect(JSON.stringify(spawned)).not.toContain(TEST_CREDENTIAL);
+    expect(filesContaining(join(source, ".git"), TEST_CREDENTIAL)).toEqual([]);
+    expect(filesContaining(bare, TEST_CREDENTIAL)).toEqual([]);
+
+    // The same grant cannot start a second push, and nothing reaches the server for it.
+    commit(source);
+    const authenticated = network.authenticated;
+    await expect(
+      pushWithoutGhCli(searchPath, source, destination.href, grant, (call) => spawned.push(call)),
+    ).rejects.toThrow("GitHub push credential channel unavailable");
+    expect(nativeGit(bare, "rev-parse", "refs/heads/main")).toBe(pushedHead);
+    expect(network.authenticated).toBe(authenticated);
+    expect(events).toEqual(["redeemed", "channel-unavailable"]);
+
+    // A fresh grant for the same destination cannot be used for another repository on the host.
+    const other = join(root, "team", "other.git");
+    nativeGit(join(root, "team"), "init", "--bare", "-qb", "main", "--template=", other);
+    const otherUrl = new URL("/team/other.git", destination);
+    const otherPush = await pushWithoutGhCli(
+      searchPath,
+      source,
+      otherUrl.href,
+      mint(destination, root, events),
+      (call) => spawned.push(call),
+    );
+    expect(otherPush.exitCode).not.toBe(0);
+    expect(() => nativeGit(other, "rev-parse", "--verify", "refs/heads/main")).toThrow();
+
+    // Nor for another host: the certificate also names localhost, so only the grant refuses.
+    const otherHost = new URL(destination);
+    otherHost.hostname = "localhost";
+    const hostPush = await pushWithoutGhCli(
+      searchPath,
+      source,
+      otherHost.href,
+      mint(destination, root, events),
+      (call) => spawned.push(call),
+    );
+    expect(hostPush.exitCode).not.toBe(0);
+    expect(nativeGit(bare, "rev-parse", "refs/heads/main")).toBe(pushedHead);
+    expect(events).toEqual(["redeemed", "channel-unavailable", "target-refused", "target-refused"]);
+    expect(network.authenticated).toBe(authenticated);
+    expect(processListLeak).toBe(false);
+  });
+}, 45_000);

@@ -5,6 +5,12 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  GITHUB_PULL_REQUEST_TEMPLATE_DEFAULT_NAME,
+  GITHUB_PULL_REQUEST_TEMPLATE_DIRECTORIES,
+  GITHUB_PULL_REQUEST_TEMPLATE_MAX_BYTES,
+  GITHUB_PULL_REQUEST_TEMPLATE_SUPPORTED_NAME,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { hasIssueClosingDirective } from "@oscharko-dev/keiko-contracts/runtime/issue-closing-directive";
 import {
   containsPrDescriptionMarker,
@@ -108,10 +114,11 @@ const DRAFT_TEMPLATE_OPERATION = defineActivityLogOperation({
 // Three fixed GitHub default locations, no recursive enumeration or model-selected template.
 // One sentinel entry makes discovery overflow explicit instead of selecting an arbitrary prefix.
 export const DRAFT_DELIVERY_TEMPLATE_DIRECTORY_MAX_ENTRIES = 1024;
-export const DRAFT_DELIVERY_TEMPLATE_MAX_BYTES = 32_768;
-const DEFAULT_NAME = /^pull_request_template(?:\..+)?$/iu;
-const SUPPORTED_NAME = /^pull_request_template(?:\.(?:md|txt))?$/iu;
-const DEFAULT_DIRECTORIES = [".github", "docs"] as const;
+// The same locations, names and size bound Chat reads through the connector (one definition).
+export const DRAFT_DELIVERY_TEMPLATE_MAX_BYTES = GITHUB_PULL_REQUEST_TEMPLATE_MAX_BYTES;
+const DEFAULT_NAME = GITHUB_PULL_REQUEST_TEMPLATE_DEFAULT_NAME;
+const SUPPORTED_NAME = GITHUB_PULL_REQUEST_TEMPLATE_SUPPORTED_NAME;
+const DEFAULT_DIRECTORIES = GITHUB_PULL_REQUEST_TEMPLATE_DIRECTORIES;
 
 export type DraftDeliveryTemplateFailure =
   | "invalid-issue-binding"

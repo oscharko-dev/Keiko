@@ -11,9 +11,21 @@
 // affordances from the redesign render only when a genuine suggestion exists — never fabricated.
 // See ADR-0098 for the git-client window conventions.
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties, ReactNode } from "react";
-import type { GitCommitMessageViolationCode } from "@oscharko-dev/keiko-contracts";
+import type {
+  GitCommitMessageViolationCode,
+  GitOperationInProgress,
+} from "@oscharko-dev/keiko-contracts";
 import { ApiError, type GitDeliveryCommitPreviewResponse } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -94,6 +106,8 @@ interface CommitComposerProps {
   readonly draftController: CommitDraftController;
   readonly onCommit: (message: string) => void;
   readonly onCreateBranch?: ((trigger: HTMLButtonElement) => void) | undefined;
+  /** An unfinished merge, rebase, cherry-pick or revert: Keiko commits only after it ends. */
+  readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly onCreatePullRequest?: (() => void) | undefined;
   readonly onMerge?: (() => void) | undefined;
 }
@@ -142,6 +156,8 @@ function commitHint(
   preview: CommitComposerPreviewState,
 ): string {
   const { t } = input;
+  if (input.operationInProgress !== undefined)
+    return t(`gitClientWindow.ui.operation.${input.operationInProgress}`);
   if (input.hasConflicts) return t("gitClientWindow.ui.resolveConflicts");
   if (input.stagingBusy) return t("commitComposer.hint.waitStaging");
   if (!hasRepository) return t("commitComposer.hint.selectRepository");
@@ -399,6 +415,8 @@ function CommitDraftReview({ summary, body, t }: CommitDraftReviewProps): ReactN
   );
 }
 
+const OperationInProgressContext = createContext<GitOperationInProgress | undefined>(undefined);
+
 interface PrimaryCommitActionProps {
   readonly protectedBranchBlocked: boolean;
   readonly canOpenBranchDialog: boolean;
@@ -422,7 +440,8 @@ function PrimaryCommitAction({
   onCreateBranch,
   t,
 }: PrimaryCommitActionProps): ReactNode {
-  if (protectedBranchBlocked) {
+  const operation = useContext(OperationInProgressContext);
+  if (protectedBranchBlocked && operation === undefined) {
     return (
       <button
         type="button"
@@ -438,8 +457,12 @@ function PrimaryCommitAction({
   return (
     <button
       type="button"
-      style={{ ...PRIMARY_BTN, width: "100%", ...disabledStyle(commitDisabled) }}
-      disabled={commitDisabled}
+      style={{
+        ...PRIMARY_BTN,
+        width: "100%",
+        ...disabledStyle(commitDisabled || operation !== undefined),
+      }}
+      disabled={commitDisabled || operation !== undefined}
       aria-describedby={hintId}
       onClick={() => onCommit(message)}
     >
@@ -548,6 +571,34 @@ function GenerateCommitDraftAction({
   );
 }
 
+/**
+ * The commit policy fails closed on a target it cannot name, so a detached HEAD meets the same
+ * protected-branch block as a protected branch. The person reads what is actually true: no branch is
+ * checked out here, and a new branch keeps the commit.
+ */
+function branchBlockCopy(
+  branchName: string | undefined,
+  t: OptionalWidgetTranslate,
+  operation: GitOperationInProgress | undefined,
+): { readonly title: string; readonly detail: string } {
+  if (operation !== undefined) {
+    return {
+      title: t("commitComposer.preview.operationTitle"),
+      detail: t(`gitClientWindow.ui.operation.${operation}`),
+    };
+  }
+  if (branchName === undefined || branchName === "") {
+    return {
+      title: t("commitComposer.preview.noBranchTitle"),
+      detail: t("commitComposer.preview.noBranchDetail"),
+    };
+  }
+  return {
+    title: t("commitComposer.preview.protectedBranchTitle"),
+    detail: t("commitComposer.preview.protectedBranchDetail", { branch: branchName }),
+  };
+}
+
 function PolicyBlockNotice({
   preview,
   branchName,
@@ -557,18 +608,16 @@ function PolicyBlockNotice({
   readonly branchName: string | undefined;
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
+  const operation = useContext(OperationInProgressContext);
   if (!isPolicyBlock(preview)) return null;
   if (preview.policyBlockReason === "protected-branch") {
+    const copy = branchBlockCopy(branchName, t, operation);
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <StatusPill tone="warning">
-          <BranchIcon size={11} /> {t("commitComposer.preview.protectedBranchTitle")}
+          <BranchIcon size={11} /> {copy.title}
         </StatusPill>
-        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>
-          {t("commitComposer.preview.protectedBranchDetail", {
-            branch: branchName ?? t("commitComposer.preview.currentBranch"),
-          })}
-        </p>
+        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>{copy.detail}</p>
       </div>
     );
   }
@@ -590,7 +639,9 @@ function CommitGateNotice({
   readonly branchName: string | undefined;
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
+  const operation = useContext(OperationInProgressContext);
   if (!isProtectedBranchBlock(preview)) return null;
+  const copy = branchBlockCopy(branchName, t, operation);
   return (
     <div
       id={id}
@@ -608,10 +659,7 @@ function CommitGateNotice({
         <BranchIcon size={14} />
       </span>
       <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)", margin: 0 }}>
-        <strong>{t("commitComposer.preview.protectedBranchTitle")}.</strong>{" "}
-        {t("commitComposer.preview.protectedBranchDetail", {
-          branch: branchName ?? t("commitComposer.preview.currentBranch"),
-        })}
+        <strong>{copy.title}.</strong> {copy.detail}
       </p>
     </div>
   );
@@ -622,6 +670,7 @@ interface CommitComposerStateInput {
   readonly branchName: string | undefined;
   readonly stagedFileCount: number;
   readonly hasConflicts?: boolean;
+  readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly busy: boolean;
   readonly stagingBusy: boolean;
   readonly preview: GitDeliveryCommitPreviewResponse | null;
@@ -1418,6 +1467,7 @@ function useCommitComposerController(
     branchName: props.branchName,
     stagedFileCount: props.stagedFileCount,
     hasConflicts: props.hasConflicts ?? false,
+    operationInProgress: props.operationInProgress,
     busy: props.busy,
     stagingBusy: props.stagingBusy === true,
     preview: props.preview,
@@ -1496,15 +1546,17 @@ export function CommitComposer(props: CommitComposerProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const controller = useCommitComposerController(props, props.draftController, t);
   return (
-    <section
-      style={props.layout === "workspace" ? COMMIT_WORKSPACE_PANEL_STYLE : COMMIT_PANEL_STYLE}
-      aria-label={t("commitComposer.action.commit")}
-    >
-      <header style={COMMIT_HEADER_STYLE}>
-        <h3 style={{ margin: 0, font: "inherit" }}>{t("commitComposer.action.commit")}</h3>
-      </header>
-      <CommitComposerContents props={props} controller={controller} t={t} />
-    </section>
+    <OperationInProgressContext.Provider value={props.operationInProgress}>
+      <section
+        style={props.layout === "workspace" ? COMMIT_WORKSPACE_PANEL_STYLE : COMMIT_PANEL_STYLE}
+        aria-label={t("commitComposer.action.commit")}
+      >
+        <header style={COMMIT_HEADER_STYLE}>
+          <h3 style={{ margin: 0, font: "inherit" }}>{t("commitComposer.action.commit")}</h3>
+        </header>
+        <CommitComposerContents props={props} controller={controller} t={t} />
+      </section>
+    </OperationInProgressContext.Provider>
   );
 }
 

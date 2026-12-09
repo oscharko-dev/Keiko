@@ -1,6 +1,8 @@
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
 import {
   CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS,
+  CHAT_GIT_PULL_REQUEST_MAX,
+  CHAT_GIT_PULL_STRATEGIES,
   CHAT_GIT_WRITE_OPERATIONS,
   isChatGitWriteOperation,
   type ChatGitWriteOperation,
@@ -54,6 +56,13 @@ export interface ChatGitWriteSession {
   readonly chatId: string;
   readonly authority: EditorAgentGovernedAuthorityReference;
   readonly wait: WaitForChatGitApproval;
+  /**
+   * The folder and remote pairs whose plain pull Git refused as not-fast-forward in this turn.
+   * Fetching or pulling that remote again does not change a diverged branch, so a repeat gets that
+   * answer without another card (#4615); another remote is asked about as usual, and a pull with a
+   * strategy, or any other completed write in that folder, ends it.
+   */
+  readonly divergedSyncs?: Map<string, Set<string>> | undefined;
 }
 
 const LOG = defineActivityLogOperation({
@@ -76,6 +85,7 @@ const LOG = defineActivityLogOperation({
         "git.branch-switch",
         "git.fetch",
         "git.pull",
+        "git.pr-checkout",
         "git.push",
         "git.init",
         "invalid",
@@ -113,14 +123,21 @@ const LOG = defineActivityLogOperation({
         "detached-head",
         "branch-exists",
         "branch-created-switch-failed",
+        "start-point-not-found",
+        "merge-in-progress",
+        "rebase-in-progress",
+        "cherry-pick-in-progress",
+        "revert-in-progress",
+        "pull-conflicts",
+        "pull-abort-failed",
+        "pull-request-not-found",
+        "ignored-file-overwrite",
         "no-remote",
         "already-initialized",
         "changed-since-review",
+        "checkout-timed-out",
         "succeeded",
-        "up-to-date",
         "no-upstream",
-        "dirty-worktree",
-        "not-fast-forward",
         "authority-denied",
         "auth-failed",
         "github-connection-required",
@@ -128,6 +145,7 @@ const LOG = defineActivityLogOperation({
         "permission-denied",
         "protected-ref",
         "untrusted-host-key",
+        "certificate-not-trusted",
         "remote-unavailable",
         "repository-not-found",
         "timeout",
@@ -152,6 +170,14 @@ const LOG = defineActivityLogOperation({
         "execution-failed",
         "other",
       ],
+    },
+    // How a pull settled, where only the sync owner names it (`GitSyncOutcome`); every other sync
+    // outcome is a reason above because another owner settles with it too.
+    syncOutcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["up-to-date", "dirty-worktree", "not-fast-forward", "upstream-branch-missing"],
     },
     // The Git Delivery kernel's closed reason: policy block, preflight finding, execution error or
     // lifecycle category.
@@ -256,29 +282,48 @@ const REASON_ERROR_KIND: Partial<Readonly<Record<Reason, ActivityLogErrorKind>>>
   "git-missing": "unavailable",
   timeout: "timeout",
   "timed-out": "timeout",
+  "checkout-timed-out": "timeout",
   "changed-since-review": "target-mutated",
   "branch-exists": "target-exists",
+  "start-point-not-found": "invalid-request",
+  "pull-request-not-found": "unavailable",
+  "merge-in-progress": "conflict",
+  "rebase-in-progress": "conflict",
+  "cherry-pick-in-progress": "conflict",
+  "revert-in-progress": "conflict",
+  "pull-conflicts": "conflict",
+  "ignored-file-overwrite": "conflict",
   "destination-ambiguous": "unsafe-target",
   "destination-not-allowed": "unsafe-target",
   "unsafe-repository": "unsafe-target",
   "untrusted-host-key": "unsafe-target",
+  "certificate-not-trusted": "unsafe-target",
 };
 
 type KernelReason = (typeof LOG.fields.kernelReason.values)[number];
+type SyncOutcome = (typeof LOG.fields.syncOutcome.values)[number];
 const REASONS: ReadonlySet<string> = new Set(LOG.fields.reason.values);
+const SYNC_OUTCOMES: ReadonlySet<string> = new Set(LOG.fields.syncOutcome.values);
 const KERNEL_REASONS: ReadonlySet<string> = new Set(LOG.fields.kernelReason.values);
 
 interface ClosedReason {
   readonly reason?: Reason;
+  readonly syncOutcome?: SyncOutcome;
   readonly kernelReason?: KernelReason;
 }
 
 function closedReason(value: string | undefined): ClosedReason {
   if (value === undefined) return {};
   if (REASONS.has(value)) return { reason: value as Reason };
+  if (SYNC_OUTCOMES.has(value)) return { syncOutcome: value as SyncOutcome };
   if (KERNEL_REASONS.has(value)) return { kernelReason: value as KernelReason };
   return { reason: "other" };
 }
+
+// The sync outcomes that name their own error class.
+const SYNC_OUTCOME_ERROR_KIND: Partial<Readonly<Record<SyncOutcome, ActivityLogErrorKind>>> = {
+  "upstream-branch-missing": "unavailable",
+};
 
 // The Git Delivery kernel's reasons that name their own error class, read the same way.
 const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLogErrorKind>>> = {
@@ -290,8 +335,13 @@ const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLo
   "branch-already-exists": "target-exists",
 };
 
-function ownErrorKind({ reason, kernelReason }: ClosedReason): ActivityLogErrorKind | undefined {
+function ownErrorKind({
+  reason,
+  syncOutcome,
+  kernelReason,
+}: ClosedReason): ActivityLogErrorKind | undefined {
   if (reason !== undefined) return REASON_ERROR_KIND[reason];
+  if (syncOutcome !== undefined) return SYNC_OUTCOME_ERROR_KIND[syncOutcome];
   return kernelReason === undefined ? undefined : KERNEL_REASON_ERROR_KIND[kernelReason];
 }
 
@@ -311,6 +361,21 @@ interface WriteAttempt {
 
 const MAX_REASON_CHARS = 64;
 
+/**
+ * What the model reads back. A refusal that names files (the files of a pull conflict) lets the
+ * answer say which; a completed change names the files it took, so the model's next step rests on
+ * what Git did, not on a count. The Activity Log line stays path-free.
+ */
+function resultData(
+  data: Readonly<Record<string, string | number>>,
+  detail: { readonly paths?: readonly string[]; readonly reportedPaths?: readonly string[] },
+  completed: boolean,
+): ManagedMcpToolResult {
+  const listed = resultPathsWithin(data, (completed ? detail.paths : detail.reportedPaths) ?? []);
+  const body = listed.length === 0 ? data : { ...data, paths: listed };
+  return completed ? { data: body } : { data: body, isError: true };
+}
+
 function result(
   { deps, context, operation, startedAt }: WriteAttempt,
   outcome: Outcome,
@@ -318,11 +383,12 @@ function result(
     readonly pathCount?: number;
     readonly reason?: string | undefined;
     readonly paths?: readonly string[];
+    readonly reportedPaths?: readonly string[];
   } = {},
 ): ManagedMcpToolResult {
   const pathCount = detail.pathCount ?? 0;
   const closed = closedReason(detail.reason);
-  const reason = closed.reason ?? closed.kernelReason;
+  const reason = closed.reason ?? closed.syncOutcome ?? closed.kernelReason;
   const durationMs = Math.round(performance.now() - startedAt);
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
@@ -337,11 +403,7 @@ function result(
     ),
   );
   const data = { operation, outcome, pathCount, ...(reason === undefined ? {} : { reason }) };
-  if (outcome !== "completed") return { data, isError: true };
-  // Which files a change took, so the model's next step rests on what Git did, not on a count; the
-  // Activity Log line above stays path-free.
-  const paths = resultPathsWithin(data, detail.paths ?? []);
-  return { data: paths.length === 0 ? data : { ...data, paths } };
+  return resultData(data, detail, outcome === "completed");
 }
 
 /** Every write but initialization needs the connected folder to be its repository's own root. */
@@ -415,8 +477,49 @@ function finished(
   outcome: ChatGitWriteResult,
   preview: { readonly pathCount: number; readonly paths: readonly string[] },
 ): ManagedMcpToolResult {
-  const { pathCount, paths } = preview;
-  return result(attempt, outcome.outcome, { pathCount, reason: outcome.reason, paths });
+  const { paths } = preview;
+  return result(attempt, outcome.outcome, {
+    pathCount: outcome.pathCount ?? preview.pathCount,
+    reason: outcome.reason,
+    paths,
+    ...(outcome.paths === undefined ? {} : { reportedPaths: outcome.paths }),
+  });
+}
+
+function plainSync(operation: ChatGitWriteOperation, args: CatalogJsonObject): boolean {
+  return operation === "git.fetch" || (operation === "git.pull" && args.strategy === undefined);
+}
+
+/** The remote a sync names; "" when it names none and so reads the branch's own remote. */
+function syncRemoteName(args: CatalogJsonObject): string {
+  return typeof args.remote === "string" ? args.remote : "";
+}
+
+function repeatsDivergedPull(
+  session: ChatGitWriteSession,
+  root: string,
+  operation: ChatGitWriteOperation,
+  args: CatalogJsonObject,
+): boolean {
+  const remotes = session.divergedSyncs?.get(root);
+  return plainSync(operation, args) && remotes?.has(syncRemoteName(args)) === true;
+}
+
+function noteDivergence(
+  session: ChatGitWriteSession,
+  root: string,
+  write: { readonly operation: ChatGitWriteOperation; readonly args: CatalogJsonObject },
+  outcome: ChatGitWriteResult,
+): void {
+  const diverged = session.divergedSyncs;
+  if (diverged === undefined) return;
+  if (write.operation === "git.pull" && plainSync(write.operation, write.args)) {
+    if (outcome.reason !== "not-fast-forward") return;
+    const remotes = diverged.get(root) ?? new Set<string>();
+    diverged.set(root, remotes.add(syncRemoteName(write.args)));
+  } else if (outcome.outcome === "completed" && write.operation !== "git.fetch") {
+    diverged.delete(root);
+  }
 }
 
 /** Whether the approved change has started: from then on, Git may have changed the repository. */
@@ -435,6 +538,9 @@ async function applyWrite(
     return result(attempt, "refused", { reason: "session-unavailable" });
   const bound = await writeContext(attempt, session);
   if (typeof bound === "string") return result(attempt, "refused", { reason: bound });
+  const root = context.connectedFolder?.scope.workspace.selectedRoot ?? "";
+  if (repeatsDivergedPull(session, root, operation, args))
+    return result(attempt, "blocked", { reason: "not-fast-forward" });
   const planned = await planChatGitWrite(bound.plan, operation, args);
   if (isChatGitWriteRefusal(planned))
     return planned.refused === "invalid"
@@ -459,7 +565,9 @@ async function applyWrite(
   if (!decision.current())
     return result(attempt, "approval-refused", { pathCount, reason: "authority-denied" });
   progress.started = true;
-  return finished(attempt, await planned.run(decision), planned.preview);
+  const outcome = await planned.run(decision);
+  noteDivergence(session, root, { operation, args }, outcome);
+  return finished(attempt, outcome, planned.preview);
 }
 
 async function execute(
@@ -501,9 +609,10 @@ const DESCRIPTION = [
   "Change the registered repository connected to this Chat, on any Git remote.",
   "git.stage and git.unstage take exact relative file `paths`, or `all: true` for every change; unstaging keeps worktree changes.",
   "git.commit commits the staged changes with `message`.",
-  "git.branch-create creates `branch` at the current commit and switches to it; git.branch-switch switches to `branch`.",
-  "git.fetch and git.pull take an optional `remote`; pull only fast-forwards the current branch.",
-  "A pull refused as not-fast-forward means the branches have diverged: fetching or pulling again does not change that, and this tool does not merge or rebase, so tell the person instead of retrying.",
+  "git.branch-create creates `branch` and switches to it; it starts at the current commit, also on a detached HEAD, or at an optional `startPoint` (a local branch, a remote-tracking branch such as origin/main, or a commit); git.branch-switch switches to `branch`.",
+  "git.fetch and git.pull take an optional `remote`; a pull fast-forwards the current branch unless it names a `strategy`; a pull with a `strategy` creates or rewrites commits, so the person is asked first in every mode.",
+  "A pull refused as not-fast-forward means the branches have diverged: fetching or pulling again does not change that. Ask the person whether to pull with `strategy` rebase or merge; on a conflict Keiko undoes the pull, changes nothing and returns the conflicted files in `paths`.",
+  "git.pr-checkout takes a pull request `number`, an optional `remote` (default origin) and an optional new local `branch` (default pull/<number>); it fetches the pull request and switches to that new branch, and needs a clean working tree.",
   "git.push pushes the current commit of the current branch to an optional `remote` without force and tracks it when it had no upstream.",
   "git.init initializes the connected folder with branch main.",
   "A commit or push on a protected branch such as main is refused before anyone is asked; create a branch first.",
@@ -522,6 +631,9 @@ const WRITE_INPUT = object(
     all: { type: "boolean" },
     message: text(CHAT_GIT_COMMIT_MESSAGE_MAX_CHARS),
     branch: text(255),
+    startPoint: text(255),
+    strategy: { type: "string", enum: [...CHAT_GIT_PULL_STRATEGIES] },
+    number: { type: "integer", minimum: 1, maximum: CHAT_GIT_PULL_REQUEST_MAX },
     remote: text(100),
   },
   ["operation"],

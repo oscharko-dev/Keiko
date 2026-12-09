@@ -370,6 +370,10 @@ describe("classifyGitPublishRejection", () => {
     ["fatal: The current branch feat has no upstream branch", "no-upstream"],
     ["fatal: Could not read from remote repository", "remote-unavailable"],
     ["Host key verification failed.", "untrusted-host-key"],
+    [
+      "fatal: unable to access 'https://h/r.git/': SSL certificate problem: unable to get local issuer certificate",
+      "certificate-not-trusted",
+    ],
     ["remote: Repository not found.", "repository-not-found"],
     ["something entirely unexpected happened", "unknown"],
   ];

@@ -801,3 +801,71 @@ async function jiraCreateArguments(
     },
   };
 }
+
+function checkSetup(): {
+  readonly config: ReturnType<typeof jiraConfig>;
+  readonly state: ConnectorState;
+  readonly close: () => void;
+} {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-standalone-jira-check-"));
+  const stateDir = join(directory, "state");
+  const state = openConnectorState(stateDir, "jira");
+  const config = jiraConfig(
+    {
+      url: "https://127.0.0.1",
+      stateDirectory: stateDir,
+      credential: { kind: "environment", name: "SYN_JIRA_TOKEN" },
+    },
+    directory,
+  );
+  return {
+    config,
+    state,
+    close: (): void => {
+      state.close();
+      rmSync(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+it("reads the Jira identity in check mode and never when only composing", async () => {
+  const setup = checkSetup();
+  const credential = {
+    resolve: (): string => "synthetic-standalone-pat",
+    assertNoCredential: vi.fn(),
+  };
+  try {
+    const composed = fakeJira();
+    await composeJira(setup.config, { state: setup.state, credential }, composed.fetchImpl);
+    expect(composed.fetchImpl).not.toHaveBeenCalled();
+    const checked = fakeJira();
+    await composeJira(
+      setup.config,
+      { state: setup.state, credential, check: true },
+      checked.fetchImpl,
+    );
+    expect(jiraRequests(checked)).toEqual(["GET /rest/api/2/myself"]);
+  } finally {
+    setup.close();
+  }
+});
+
+it("fails the check when Jira cannot be reached or does not know the person", async () => {
+  const setup = checkSetup();
+  const credential = {
+    resolve: (): string => "synthetic-standalone-pat",
+    assertNoCredential: vi.fn(),
+  };
+  try {
+    const unreachable = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("offline")));
+    await expect(
+      composeJira(setup.config, { state: setup.state, credential, check: true }, unreachable),
+    ).rejects.toThrow(/Jira identity verification failed/u);
+    const refused = fakeJira(() => Response.json({}, { status: 401 }));
+    await expect(
+      composeJira(setup.config, { state: setup.state, credential, check: true }, refused.fetchImpl),
+    ).rejects.toThrow(/Jira identity verification failed/u);
+  } finally {
+    setup.close();
+  }
+});

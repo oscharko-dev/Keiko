@@ -9,7 +9,9 @@ import {
   type ConnectorTemplates,
   type ManagedMcpProvider,
 } from "@oscharko-dev/keiko-mcp";
+import { parseInvocation, usageText, type Invocation } from "./cli.js";
 import { InputError, loadConfiguration, type CredentialReference } from "./config.js";
+import { checkLocalFiles } from "./check.js";
 import { connectorCredential } from "./credential.js";
 import {
   connectorCauseChain,
@@ -30,11 +32,15 @@ interface Configuration {
   readonly credential: CredentialReference;
   readonly writesEnabled: boolean;
   readonly unconfirmedWrites?: boolean;
+  readonly caBundle?: string;
+  readonly templateDirectory?: string;
 }
 
 export interface ApplicationPorts {
   readonly state: ConnectorState;
   readonly credential: ReturnType<typeof connectorCredential>;
+  /** Set by `--check`: the composition verifies the whole connection instead of only building it. */
+  readonly check?: true;
 }
 
 function diagnostics(message: string): void {
@@ -174,8 +180,63 @@ function startStdio(
   });
 }
 
+function recordStartupFailure(
+  connector: "jira" | "github",
+  mode: "check" | "serve",
+  failure: {
+    readonly error: unknown;
+    readonly phase: StartupPhase;
+    readonly state: ConnectorState | undefined;
+    readonly startup: string;
+  },
+): void {
+  const { error, phase, state, startup } = failure;
+  // A failed check is one line: the verdict and its reason together.
+  const startupReason = reportStartupFailure(
+    error,
+    mode === "check"
+      ? (message): void => {
+          diagnostics(`Check failed. The connector is not ready. ${message}`);
+        }
+      : diagnostics,
+    phase,
+  );
+  if (state === undefined) return;
+  recordStandalone(state.log, connector, startup, "startup", "failed", {
+    mode,
+    startupReason,
+    causeChain: connectorCauseChain(error),
+  });
+  state.close();
+}
+
+function stdout(message: string): void {
+  process.stdout.write(message);
+}
+
 export async function runConnector<Config extends Configuration>(
   connector: "jira" | "github",
+  parse: (value: unknown, base: string) => Config,
+  compose: (
+    config: Config,
+    ports: ApplicationPorts,
+  ) => ConnectorApplication | Promise<ConnectorApplication>,
+): Promise<void> {
+  const invocation = parseInvocation(process.argv.slice(2));
+  if (invocation.kind === "help") stdout(usageText(`keiko-${connector}-mcp`));
+  else if (invocation.kind === "version") stdout(`${KEIKO_PRODUCT_VERSION}\n`);
+  else await startConnector(connector, invocation, parse, compose);
+}
+
+function finishCheck(connector: "jira" | "github", state: ConnectorState, startup: string): void {
+  recordStandalone(state.log, connector, startup, "startup", "ready", { mode: "check" });
+  state.close();
+  stdout(`Keiko ${connector} connector check passed. The connection is ready.\n`);
+}
+
+async function startConnector<Config extends Configuration>(
+  connector: "jira" | "github",
+  invocation: Extract<Invocation, { kind: "check" | "serve" }>,
   parse: (value: unknown, base: string) => Config,
   compose: (
     config: Config,
@@ -186,37 +247,38 @@ export async function runConnector<Config extends Configuration>(
   const startup = randomUUID();
   let phase: StartupPhase = "config";
   try {
-    const config = loadConfiguration(process.argv.slice(2), parse);
+    const config = loadConfiguration(invocation.args, parse);
     phase = "state";
-    state = openConnectorState(config.stateDirectory, connector);
-    const log = state.log;
+    state =
+      invocation.kind === "check"
+        ? openConnectorState(config.stateDirectory, connector, "check")
+        : openConnectorState(config.stateDirectory, connector);
+    const { log } = state;
     phase = "credential";
     const credential = connectorCredential(config.credential, log);
     credential.assertNoCredential(JSON.stringify(config));
-    const ports = { state, credential };
+    const checking = invocation.kind === "check";
+    const ports: ApplicationPorts = { state, credential, ...(checking ? { check: true } : {}) };
+    if (checking) {
+      phase = "config";
+      checkLocalFiles(config, credential.assertNoCredential);
+    }
     phase = "compose";
     const app = await compose(config, ports);
+    if (checking) {
+      finishCheck(connector, state, startup);
+      return;
+    }
     phase = "stdio";
     const server = startStdio(connector, config, ports, app);
     const { unconfirmedWrites } = config;
-    recordStandalone(
-      log,
-      connector,
-      startup,
-      "startup",
-      "ready",
-      unconfirmedWrites === undefined ? undefined : { unconfirmedWrites },
-    );
+    recordStandalone(log, connector, startup, "startup", "ready", {
+      mode: "serve",
+      ...(unconfirmedWrites === undefined ? {} : { unconfirmedWrites }),
+    });
     closeWhenDone(server, state, connector);
   } catch (error) {
-    const startupReason = reportStartupFailure(error, diagnostics, phase);
-    if (state !== undefined) {
-      recordStandalone(state.log, connector, startup, "startup", "failed", {
-        startupReason,
-        causeChain: connectorCauseChain(error),
-      });
-      state.close();
-    }
+    recordStartupFailure(connector, invocation.kind, { error, phase, state, startup });
     process.exitCode = 1;
   }
 }

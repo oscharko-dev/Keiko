@@ -14,6 +14,7 @@ export {
   githubPodReadOperations,
   MAX_GITHUB_REPOSITORY_PAGE,
   GITHUB_REVIEW_THREADS_QUERY,
+  GITHUB_JOB_LOG_TIMEOUT_MS,
   githubReviewThreadAnchorOperation,
   type GitHubReadOperation,
   type GitHubReadTool,
@@ -43,6 +44,7 @@ export {
   GITHUB_REVIEW_AUDIT,
   type GitHubReviewAuditObservation,
 } from "./github-provider/reviewAuditTool.js";
+export { wereReleaseNotesGenerated } from "./github-provider/releaseNotesLedger.js";
 export { previewGitHubRelease, type GitHubReleasePin } from "./github-provider/release.js";
 export {
   GITHUB_REVIEW_SUMMARY,
@@ -55,6 +57,7 @@ export {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   gitHubReviewReplyFromAccess,
   gitHubReviewWorkflowMessage,
+  gitHubReviewRefusalMessage,
   gitHubReviewEvent,
   type GitHubReviewToolSession,
 } from "./github-provider/reviewTools.js";
@@ -62,6 +65,7 @@ export {
   gitHubReviewEffectKey,
   publishGitHubReview,
   validateGitHubReviewPublication,
+  validateGitHubReviewPublicationResult,
 } from "./github-provider/reviewSubmit.js";
 export {
   gitHubReplyConfirmation,
@@ -75,6 +79,7 @@ export {
   checkGitHubReviewJournal,
   nativeRefusalStatus,
   gitHubReviewConfirmation,
+  type GitHubReviewDelta,
   type GitHubReviewDraft,
   type GitHubReviewSubmitFailure,
   type GitHubReviewJournal,
@@ -96,6 +101,8 @@ export {
   githubRepositorySlug,
   parseGitHubRepositoryIdentity,
   parseGitHubPullLink,
+  foreignGitHubPullLink,
+  isBoundGitHubWebOrigin,
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./github-provider/repositoryScope.js";
@@ -115,6 +122,21 @@ export {
 } from "./github-provider/writeDispatcher.js";
 export { previewGitHubIssueRemovals } from "./github-provider/issueRemovals.js";
 export {
+  previewGitHubRerun,
+  type GitHubRerunPin,
+  type GitHubRerunPreview,
+} from "./github-provider/rerunFailedJobs.js";
+export {
+  previewGitHubPullTemplate,
+  readGitHubPullRequestTemplate,
+  type GitHubPullTemplateRead,
+} from "./github-provider/pullTemplate.js";
+export {
+  describeGitHubThread,
+  readGitHubThreadTarget,
+  type GitHubThreadTarget,
+} from "./github-provider/everydayThread.js";
+export {
   executeGitHubMutation,
   gitHubCreationReceipt,
   verifyGitHubCreationReceipt,
@@ -132,7 +154,10 @@ export {
   type GitHubBranchDeletionPin,
 } from "./github-provider/branchDeletion.js";
 
-export { createGitHubReviewDrafts } from "./github-provider/reviewDraftStore.js";
+export {
+  createGitHubReviewDrafts,
+  type StagedGitHubReview,
+} from "./github-provider/reviewDraftStore.js";
 export {
   gitHubNativeReviewDigest,
   gitHubMutationApprovalDigest,

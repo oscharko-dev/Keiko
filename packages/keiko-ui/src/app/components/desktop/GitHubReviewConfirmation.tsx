@@ -36,7 +36,14 @@ function visibleApprovalText(
 
 function HiddenCharacters({ count }: { readonly count: number }): ReactNode {
   const t = useTranslate();
-  return count === 0 ? null : <p>{t("githubReview.hiddenCharacters", { count: String(count) })}</p>;
+  if (count === 0) return null;
+  return (
+    <p>
+      {t(count === 1 ? "githubReview.hiddenCharactersOne" : "githubReview.hiddenCharacters", {
+        count: String(count),
+      })}
+    </p>
+  );
 }
 
 function ApprovalText({
@@ -87,6 +94,30 @@ function ReplyTarget({ reply }: { readonly reply: NonNullable<Review["replyTo"]>
   );
 }
 
+/** Where an inline comment sits; a range that crosses versions names the side of both ends. */
+function inlineLabel(
+  comment: Review["comments"][number],
+  path: string,
+  t: ReturnType<typeof useTranslate>,
+): string {
+  const sideOf = (side: "LEFT" | "RIGHT"): string =>
+    t(side === "LEFT" ? "githubReview.left" : "githubReview.right");
+  const side = sideOf(comment.side);
+  if (comment.startLine === undefined)
+    return t("githubReview.inline", { path, side, line: String(comment.line) });
+  const start = String(comment.startLine);
+  const line = String(comment.line);
+  if (comment.startSide !== undefined && comment.startSide !== comment.side)
+    return t("githubReview.inlineRangeSides", {
+      path,
+      start,
+      startSide: sideOf(comment.startSide),
+      line,
+      side,
+    });
+  return t("githubReview.inlineRange", { path, side, start, line });
+}
+
 function InlineReviewComment({
   comment,
   initiallyOpen,
@@ -96,11 +127,7 @@ function InlineReviewComment({
 }): ReactNode {
   const t = useTranslate();
   const path = visibleApprovalText(comment.path);
-  const label = t("githubReview.inline", {
-    path: path.text,
-    side: t(comment.side === "LEFT" ? "githubReview.left" : "githubReview.right"),
-    line: String(comment.line),
-  });
+  const label = inlineLabel(comment, path.text, t);
   const body = visibleApprovalText(comment.body, true);
   return (
     <details className={disclosure.cmpResultMore} open={initiallyOpen}>
@@ -235,7 +262,7 @@ function InlineReviewComments({ comments }: { readonly comments: Review["comment
       <p>{t("githubReview.fileComments", { count: String(comments.length) })}</p>
       {comments.map((comment, index) => (
         <InlineReviewComment
-          key={`${comment.path}:${comment.side}:${String(comment.line)}:${String(index)}`}
+          key={`${comment.path}:${comment.side}:${String(comment.startLine ?? comment.line)}:${String(comment.line)}:${String(index)}`}
           comment={comment}
           initiallyOpen={index < 3}
         />

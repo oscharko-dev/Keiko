@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "inventorySha256": "c848825c2846d573f193246144dfe554f7c23eb7c291c0a52ec6be3275e40499",
-  "rulesSha256": "95d8bf6364333521caf1e476f4e6f7bad13adf35980f0ddf67679d57a8fbe25a",
+  "rulesSha256": "453e185698c9d1993306abab79be98ec5c54a0e073da2c970bf527cf40462239",
   "grades": ["executable", "deferred", "unavailable", "not-planned"],
   "counts": {
-    "api.github.com": { "executable": 42, "deferred": 939, "unavailable": 440, "not-planned": 288 },
-    "ghec": { "executable": 42, "deferred": 1049, "unavailable": 143, "not-planned": 475 },
-    "ghes-3.20": { "executable": 42, "deferred": 600, "unavailable": 647, "not-planned": 420 },
-    "ghes-3.21": { "executable": 42, "deferred": 605, "unavailable": 638, "not-planned": 424 },
-    "ghes-3.22": { "executable": 42, "deferred": 605, "unavailable": 634, "not-planned": 428 },
-    "ghes-3.23": { "executable": 42, "deferred": 619, "unavailable": 604, "not-planned": 444 }
+    "api.github.com": { "executable": 53, "deferred": 926, "unavailable": 440, "not-planned": 290 },
+    "ghec": { "executable": 53, "deferred": 1036, "unavailable": 143, "not-planned": 477 },
+    "ghes-3.20": { "executable": 53, "deferred": 587, "unavailable": 647, "not-planned": 422 },
+    "ghes-3.21": { "executable": 53, "deferred": 592, "unavailable": 638, "not-planned": 426 },
+    "ghes-3.22": { "executable": 53, "deferred": 592, "unavailable": 634, "not-planned": 430 },
+    "ghes-3.23": { "executable": 53, "deferred": 606, "unavailable": 604, "not-planned": 446 }
   },
   "reasons": {
     "absent-from-description": "The deployment's official description does not contain this operation.",
@@ -72,9 +72,11 @@
     "keiko:github.check-failures+github.check-runs": "Registered Keiko operation github.check-failures, github.check-runs.",
     "keiko:github.check-failures+github.commit-status": "Registered Keiko operation github.check-failures, github.commit-status.",
     "keiko:github.check-failures+github.pull-request+github.pull-request-diff": "Registered Keiko operation github.check-failures, github.pull-request, github.pull-request-diff.",
+    "keiko:github.check-failures+github.pull-request-files": "Registered Keiko operation github.check-failures, github.pull-request-files.",
+    "keiko:github.comment-issue": "Registered Keiko operation github.comment-issue.",
     "keiko:github.commits": "Registered Keiko operation github.commits.",
     "keiko:github.compare": "Registered Keiko operation github.compare.",
-    "keiko:github.content": "Registered Keiko operation github.content.",
+    "keiko:github.content+github.pull-request-template": "Registered Keiko operation github.content, github.pull-request-template.",
     "keiko:github.delete-branch+github.merge-pull-request": "Registered Keiko operation github.delete-branch, github.merge-pull-request.",
     "keiko:github.issue": "Registered Keiko operation github.issue.",
     "keiko:github.issue-comments": "Registered Keiko operation github.issue-comments.",
@@ -82,17 +84,22 @@
     "keiko:github.pending-review+github.reviews": "Registered Keiko operation github.pending-review, github.reviews.",
     "keiko:github.publish-release": "Registered Keiko operation github.publish-release.",
     "keiko:github.pull-request-commits": "Registered Keiko operation github.pull-request-commits.",
-    "keiko:github.pull-request-files": "Registered Keiko operation github.pull-request-files.",
     "keiko:github.pull-requests": "Registered Keiko operation github.pull-requests.",
     "keiko:github.release": "Registered Keiko operation github.release.",
+    "keiko:github.release-assets": "Registered Keiko operation github.release-assets.",
+    "keiko:github.release-by-tag": "Registered Keiko operation github.release-by-tag.",
+    "keiko:github.release-notes": "Registered Keiko operation github.release-notes.",
     "keiko:github.releases": "Registered Keiko operation github.releases.",
     "keiko:github.repositories": "Registered Keiko operation github.repositories.",
+    "keiko:github.rerun-failed-jobs": "Registered Keiko operation github.rerun-failed-jobs.",
+    "keiko:github.review-audit": "Registered Keiko operation github.review-audit.",
     "keiko:github.review-comments": "Registered Keiko operation github.review-comments.",
     "keiko:github.review-queue+github.search-issues+github.search-pulls": "Registered Keiko operation github.review-queue, github.search-issues, github.search-pulls.",
     "keiko:github.search-code": "Registered Keiko operation github.search-code.",
     "keiko:governed-write": "Registered Keiko operation governed-write.",
     "path:app-credentials": "Needs a GitHub App JWT or OAuth app client credentials, which the connection model cannot hold.",
-    "path:repository-administration": "Repository administration (permissions, protection, rulesets, webhooks, secrets, deploy keys, Actions configuration) is not planned (#4617)."
+    "path:repository-administration": "Repository administration (permissions, protection, rulesets, webhooks, secrets, deploy keys, Actions configuration) is not planned (#4617).",
+    "path:workflow-log-archives": "A failed check is explained from its job's own log, which Keiko reads through GitHub's one redirect to its log storage. A run's log archive is a ZIP of every job's logs; Keiko does not unpack untrusted archives, and the job logs answer the same question."
   },
   "operations": {
     "DELETE /admin/hooks/{hook_id}": {
@@ -5888,12 +5895,12 @@
       "ghes-3.23": "executable|keiko:github.check-failures"
     },
     "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
-      "ghes-3.20": "deferred|family:actions",
-      "ghes-3.21": "deferred|family:actions",
-      "ghes-3.22": "deferred|family:actions",
-      "ghes-3.23": "deferred|family:actions"
+      "api.github.com": "executable|keiko:github.check-failures",
+      "ghec": "executable|keiko:github.check-failures",
+      "ghes-3.20": "executable|keiko:github.check-failures",
+      "ghes-3.21": "executable|keiko:github.check-failures",
+      "ghes-3.22": "executable|keiko:github.check-failures",
+      "ghes-3.23": "executable|keiko:github.check-failures"
     },
     "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs": {
       "api.github.com": "deferred|family:actions",
@@ -6048,12 +6055,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
-      "ghes-3.20": "deferred|family:actions",
-      "ghes-3.21": "deferred|family:actions",
-      "ghes-3.22": "deferred|family:actions",
-      "ghes-3.23": "deferred|family:actions"
+      "api.github.com": "executable|keiko:github.rerun-failed-jobs",
+      "ghec": "executable|keiko:github.rerun-failed-jobs",
+      "ghes-3.20": "executable|keiko:github.rerun-failed-jobs",
+      "ghes-3.21": "executable|keiko:github.rerun-failed-jobs",
+      "ghes-3.22": "executable|keiko:github.rerun-failed-jobs",
+      "ghes-3.23": "executable|keiko:github.rerun-failed-jobs"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals": {
       "api.github.com": "deferred|family:actions",
@@ -6088,12 +6095,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/logs": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
-      "ghes-3.20": "deferred|family:actions",
-      "ghes-3.21": "deferred|family:actions",
-      "ghes-3.22": "deferred|family:actions",
-      "ghes-3.23": "deferred|family:actions"
+      "api.github.com": "not-planned|path:workflow-log-archives",
+      "ghec": "not-planned|path:workflow-log-archives",
+      "ghes-3.20": "not-planned|path:workflow-log-archives",
+      "ghes-3.21": "not-planned|path:workflow-log-archives",
+      "ghes-3.22": "not-planned|path:workflow-log-archives",
+      "ghes-3.23": "not-planned|path:workflow-log-archives"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/concurrency_groups": {
       "api.github.com": "deferred|family:actions",
@@ -6112,12 +6119,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/logs": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
-      "ghes-3.20": "deferred|family:actions",
-      "ghes-3.21": "deferred|family:actions",
-      "ghes-3.22": "deferred|family:actions",
-      "ghes-3.23": "deferred|family:actions"
+      "api.github.com": "not-planned|path:workflow-log-archives",
+      "ghec": "not-planned|path:workflow-log-archives",
+      "ghes-3.20": "not-planned|path:workflow-log-archives",
+      "ghes-3.21": "not-planned|path:workflow-log-archives",
+      "ghes-3.22": "not-planned|path:workflow-log-archives",
+      "ghes-3.23": "not-planned|path:workflow-log-archives"
     },
     "GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments": {
       "api.github.com": "deferred|family:actions",
@@ -6824,12 +6831,12 @@
       "ghes-3.23": "executable|keiko:github.compare"
     },
     "GET /repos/{owner}/{repo}/contents/{path}": {
-      "api.github.com": "executable|keiko:github.content",
-      "ghec": "executable|keiko:github.content",
-      "ghes-3.20": "executable|keiko:github.content",
-      "ghes-3.21": "executable|keiko:github.content",
-      "ghes-3.22": "executable|keiko:github.content",
-      "ghes-3.23": "executable|keiko:github.content"
+      "api.github.com": "executable|keiko:github.content+github.pull-request-template",
+      "ghec": "executable|keiko:github.content+github.pull-request-template",
+      "ghes-3.20": "executable|keiko:github.content+github.pull-request-template",
+      "ghes-3.21": "executable|keiko:github.content+github.pull-request-template",
+      "ghes-3.22": "executable|keiko:github.content+github.pull-request-template",
+      "ghes-3.23": "executable|keiko:github.content+github.pull-request-template"
     },
     "GET /repos/{owner}/{repo}/contributors": {
       "api.github.com": "deferred|family:repos",
@@ -7320,12 +7327,12 @@
       "ghes-3.23": "deferred|family:issues"
     },
     "GET /repos/{owner}/{repo}/issues/comments/{comment_id}": {
-      "api.github.com": "deferred|family:issues",
-      "ghec": "deferred|family:issues",
-      "ghes-3.20": "deferred|family:issues",
-      "ghes-3.21": "deferred|family:issues",
-      "ghes-3.22": "deferred|family:issues",
-      "ghes-3.23": "deferred|family:issues"
+      "api.github.com": "executable|keiko:github.comment-issue",
+      "ghec": "executable|keiko:github.comment-issue",
+      "ghes-3.20": "executable|keiko:github.comment-issue",
+      "ghes-3.21": "executable|keiko:github.comment-issue",
+      "ghes-3.22": "executable|keiko:github.comment-issue",
+      "ghes-3.23": "executable|keiko:github.comment-issue"
     },
     "GET /repos/{owner}/{repo}/issues/comments/{comment_id}/reactions": {
       "api.github.com": "deferred|family:reactions",
@@ -7408,12 +7415,12 @@
       "ghes-3.23": "deferred|family:issues"
     },
     "GET /repos/{owner}/{repo}/issues/{issue_number}/events": {
-      "api.github.com": "deferred|family:issues",
-      "ghec": "deferred|family:issues",
-      "ghes-3.20": "deferred|family:issues",
-      "ghes-3.21": "deferred|family:issues",
-      "ghes-3.22": "deferred|family:issues",
-      "ghes-3.23": "deferred|family:issues"
+      "api.github.com": "executable|keiko:github.review-audit",
+      "ghec": "executable|keiko:github.review-audit",
+      "ghes-3.20": "executable|keiko:github.review-audit",
+      "ghes-3.21": "executable|keiko:github.review-audit",
+      "ghes-3.22": "executable|keiko:github.review-audit",
+      "ghes-3.23": "executable|keiko:github.review-audit"
     },
     "GET /repos/{owner}/{repo}/issues/{issue_number}/issue-field-values": {
       "api.github.com": "deferred|family:issues",
@@ -7664,12 +7671,12 @@
       "ghes-3.23": "deferred|family:pulls"
     },
     "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}": {
-      "api.github.com": "deferred|family:pulls",
-      "ghec": "deferred|family:pulls",
-      "ghes-3.20": "deferred|family:pulls",
-      "ghes-3.21": "deferred|family:pulls",
-      "ghes-3.22": "deferred|family:pulls",
-      "ghes-3.23": "deferred|family:pulls"
+      "api.github.com": "executable|keiko:governed-write",
+      "ghec": "executable|keiko:governed-write",
+      "ghes-3.20": "executable|keiko:governed-write",
+      "ghes-3.21": "executable|keiko:governed-write",
+      "ghes-3.22": "executable|keiko:governed-write",
+      "ghes-3.23": "executable|keiko:governed-write"
     },
     "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}/reactions": {
       "api.github.com": "deferred|family:reactions",
@@ -7704,12 +7711,12 @@
       "ghes-3.23": "executable|keiko:github.pull-request-commits"
     },
     "GET /repos/{owner}/{repo}/pulls/{pull_number}/files": {
-      "api.github.com": "executable|keiko:github.pull-request-files",
-      "ghec": "executable|keiko:github.pull-request-files",
-      "ghes-3.20": "executable|keiko:github.pull-request-files",
-      "ghes-3.21": "executable|keiko:github.pull-request-files",
-      "ghes-3.22": "executable|keiko:github.pull-request-files",
-      "ghes-3.23": "executable|keiko:github.pull-request-files"
+      "api.github.com": "executable|keiko:github.check-failures+github.pull-request-files",
+      "ghec": "executable|keiko:github.check-failures+github.pull-request-files",
+      "ghes-3.20": "executable|keiko:github.check-failures+github.pull-request-files",
+      "ghes-3.21": "executable|keiko:github.check-failures+github.pull-request-files",
+      "ghes-3.22": "executable|keiko:github.check-failures+github.pull-request-files",
+      "ghes-3.23": "executable|keiko:github.check-failures+github.pull-request-files"
     },
     "GET /repos/{owner}/{repo}/pulls/{pull_number}/merge": {
       "api.github.com": "deferred|family:pulls",
@@ -7744,20 +7751,20 @@
       "ghes-3.23": "executable|keiko:github.pending-review+github.reviews"
     },
     "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}": {
-      "api.github.com": "deferred|family:pulls",
-      "ghec": "deferred|family:pulls",
-      "ghes-3.20": "deferred|family:pulls",
-      "ghes-3.21": "deferred|family:pulls",
-      "ghes-3.22": "deferred|family:pulls",
-      "ghes-3.23": "deferred|family:pulls"
+      "api.github.com": "executable|keiko:governed-write",
+      "ghec": "executable|keiko:governed-write",
+      "ghes-3.20": "executable|keiko:governed-write",
+      "ghes-3.21": "executable|keiko:governed-write",
+      "ghes-3.22": "executable|keiko:governed-write",
+      "ghes-3.23": "executable|keiko:governed-write"
     },
     "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments": {
-      "api.github.com": "deferred|family:pulls",
-      "ghec": "deferred|family:pulls",
-      "ghes-3.20": "deferred|family:pulls",
-      "ghes-3.21": "deferred|family:pulls",
-      "ghes-3.22": "deferred|family:pulls",
-      "ghes-3.23": "deferred|family:pulls"
+      "api.github.com": "executable|keiko:governed-write",
+      "ghec": "executable|keiko:governed-write",
+      "ghes-3.20": "executable|keiko:governed-write",
+      "ghes-3.21": "executable|keiko:governed-write",
+      "ghes-3.22": "executable|keiko:governed-write",
+      "ghes-3.23": "executable|keiko:governed-write"
     },
     "GET /repos/{owner}/{repo}/readme": {
       "api.github.com": "deferred|family:repos",
@@ -7800,12 +7807,12 @@
       "ghes-3.23": "deferred|family:repos"
     },
     "GET /repos/{owner}/{repo}/releases/tags/{tag}": {
-      "api.github.com": "deferred|family:repos",
-      "ghec": "deferred|family:repos",
-      "ghes-3.20": "deferred|family:repos",
-      "ghes-3.21": "deferred|family:repos",
-      "ghes-3.22": "deferred|family:repos",
-      "ghes-3.23": "deferred|family:repos"
+      "api.github.com": "executable|keiko:github.release-by-tag",
+      "ghec": "executable|keiko:github.release-by-tag",
+      "ghes-3.20": "executable|keiko:github.release-by-tag",
+      "ghes-3.21": "executable|keiko:github.release-by-tag",
+      "ghes-3.22": "executable|keiko:github.release-by-tag",
+      "ghes-3.23": "executable|keiko:github.release-by-tag"
     },
     "GET /repos/{owner}/{repo}/releases/{release_id}": {
       "api.github.com": "executable|keiko:github.release",
@@ -7816,12 +7823,12 @@
       "ghes-3.23": "executable|keiko:github.release"
     },
     "GET /repos/{owner}/{repo}/releases/{release_id}/assets": {
-      "api.github.com": "deferred|family:repos",
-      "ghec": "deferred|family:repos",
-      "ghes-3.20": "deferred|family:repos",
-      "ghes-3.21": "deferred|family:repos",
-      "ghes-3.22": "deferred|family:repos",
-      "ghes-3.23": "deferred|family:repos"
+      "api.github.com": "executable|keiko:github.release-assets",
+      "ghec": "executable|keiko:github.release-assets",
+      "ghes-3.20": "executable|keiko:github.release-assets",
+      "ghes-3.21": "executable|keiko:github.release-assets",
+      "ghes-3.22": "executable|keiko:github.release-assets",
+      "ghes-3.23": "executable|keiko:github.release-assets"
     },
     "GET /repos/{owner}/{repo}/releases/{release_id}/reactions": {
       "api.github.com": "deferred|family:reactions",
@@ -11328,12 +11335,12 @@
       "ghes-3.23": "deferred|family:actions"
     },
     "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs": {
-      "api.github.com": "deferred|family:actions",
-      "ghec": "deferred|family:actions",
-      "ghes-3.20": "deferred|family:actions",
-      "ghes-3.21": "deferred|family:actions",
-      "ghes-3.22": "deferred|family:actions",
-      "ghes-3.23": "deferred|family:actions"
+      "api.github.com": "executable|keiko:governed-write",
+      "ghec": "executable|keiko:governed-write",
+      "ghes-3.20": "executable|keiko:governed-write",
+      "ghes-3.21": "executable|keiko:governed-write",
+      "ghes-3.22": "executable|keiko:governed-write",
+      "ghes-3.23": "executable|keiko:governed-write"
     },
     "POST /repos/{owner}/{repo}/actions/variables": {
       "api.github.com": "not-planned|path:repository-administration",
@@ -11936,12 +11943,12 @@
       "ghes-3.23": "executable|keiko:governed-write"
     },
     "POST /repos/{owner}/{repo}/releases/generate-notes": {
-      "api.github.com": "deferred|family:repos",
-      "ghec": "deferred|family:repos",
-      "ghes-3.20": "deferred|family:repos",
-      "ghes-3.21": "deferred|family:repos",
-      "ghes-3.22": "deferred|family:repos",
-      "ghes-3.23": "deferred|family:repos"
+      "api.github.com": "executable|keiko:github.release-notes",
+      "ghec": "executable|keiko:github.release-notes",
+      "ghes-3.20": "executable|keiko:github.release-notes",
+      "ghes-3.21": "executable|keiko:github.release-notes",
+      "ghes-3.22": "executable|keiko:github.release-notes",
+      "ghes-3.23": "executable|keiko:github.release-notes"
     },
     "POST /repos/{owner}/{repo}/releases/{release_id}/assets": {
       "api.github.com": "deferred|family:repos",

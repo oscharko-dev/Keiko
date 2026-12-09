@@ -13,12 +13,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RetrievalQuery } from "@oscharko-dev/keiko-contracts/connected-context";
 import { memFs } from "./_memfs.js";
 import { PathDeniedError } from "./errors.js";
 import { nodeWorkspaceFs, type WorkspaceFs } from "./fs.js";
-import { gitHistoryAdapter } from "./gitHistory.js";
+import { gitHistoryAdapter, resolveGitStateDirectory } from "./gitHistory.js";
 import { resolveExistingAllowedWorkspaceRealRoot } from "./realpath.js";
 import { DEFAULT_SEARCH_LIMITS, type SearchScope } from "./repoSearch.js";
 import type { WorkspaceInfo } from "./types.js";
@@ -352,6 +352,18 @@ describe("gitHistoryAdapter — worktree pointer support (Finding 7)", () => {
     expect(atoms).toHaveLength(1);
     expect(atoms[0]?.provenance.tool).toBe("git-reflog");
   });
+
+  // Windows normalizes a path with two leading separators in any mix to a network share, so a
+  // received folder's `.git` file must never make Keiko resolve, and thereby contact, that host.
+  it.each(["/\\host\\share\\x", "/\\?\\UNC\\host\\share\\x"])(
+    "never resolves a .git pointer that names a network share (%j)",
+    (target) => {
+      const { fs } = makeScope({ ".git": `gitdir: ${target}` });
+      const realPath = vi.spyOn(fs, "realPath");
+      expect(resolveGitStateDirectory(fs, MEM_ROOT)).toBeUndefined();
+      expect(realPath.mock.calls.flat()).not.toContain(target);
+    },
+  );
 
   it("returns isAvailable=false when worktree pointer target is outside workspace", async () => {
     // memFs realPath is identity, so a path like /outside is truly outside /ws

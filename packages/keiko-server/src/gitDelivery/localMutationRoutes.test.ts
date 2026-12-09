@@ -767,6 +767,92 @@ describe("local mutation routes — real specs through the route group (direct h
     expect(adapter.calls()).toEqual(["createBranch"]);
   });
 
+  it("creates a branch at a detached HEAD's commit when the person starts it from the Git window", async () => {
+    const adapter = recordingAdapter();
+    const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+      ctxFor(CREATE, {
+        schemaVersion: "1",
+        projectId,
+        branchName: "keep-work",
+        baseBranchName: "HEAD",
+        startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
+        startPointKind: "revision",
+        userInitiated: true,
+      }),
+      deps(),
+    );
+    expect((res.body as { status: string }).status).toBe("succeeded");
+    expect(adapter.calls()).toEqual(["createBranch"]);
+  });
+
+  // What closes a run's envelope is the base branch it named, not the kind of the start: a request
+  // whose base the envelope does not name is refused with or without `startPointKind`, and the same
+  // revision start against the envelope's own base is accepted.
+  it("refuses a run's branch from a base its envelope does not name, whatever the kind of the start", async () => {
+    const request = {
+      schemaVersion: "1",
+      projectId,
+      branchName: "feature/new",
+      startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
+    } as const;
+    const authority = { ...LOCAL_BRANCH_AUTHORITY, headRef: "feature/new" };
+    for (const kind of [{}, { startPointKind: "revision" }] as const) {
+      const adapter = recordingAdapter();
+      const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+        ctxFor(CREATE, { ...request, baseBranchName: "HEAD", ...kind }),
+        deps({}, authority),
+      );
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ error: { code: "GIT_DELIVERY_AUTHORITY_DENIED" } });
+      expect(adapter.calls()).toEqual([]);
+    }
+    const matching = recordingAdapter();
+    const started = await handlerFor(CREATE, seams({ adapterFactory: () => matching.adapter }))(
+      ctxFor(CREATE, { ...request, baseBranchName: "main", startPointKind: "revision" }),
+      deps({}, authority),
+    );
+    expect((started.body as { status: string }).status).toBe("succeeded");
+    expect(matching.calls()).toEqual(["createBranch"]);
+  });
+
+  it("refuses a start kind other than a revision before Git runs", async () => {
+    const adapter = recordingAdapter();
+    const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+      ctxFor(CREATE, {
+        schemaVersion: "1",
+        projectId,
+        branchName: "feature/new",
+        baseBranchName: "HEAD",
+        startPointRefHash: "0123456789abcdef0123456789abcdef01234567",
+        startPointKind: "branch",
+      }),
+      deps({}, { ...LOCAL_BRANCH_AUTHORITY, headRef: "feature/new" }),
+    );
+    expect(res.status).toBe(400);
+    expect(adapter.calls()).toEqual([]);
+  });
+
+  it.each(["HEAD~1", "main", "HEAD", "0123456", "0123456789abcdef0123456789abcdef0123456g"])(
+    "refuses a revision start that is not an object id (%s) before Git runs",
+    async (startPointRefHash) => {
+      const adapter = recordingAdapter();
+      const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(
+        ctxFor(CREATE, {
+          schemaVersion: "1",
+          projectId,
+          branchName: "keep-work",
+          baseBranchName: "HEAD",
+          startPointRefHash,
+          startPointKind: "revision",
+          userInitiated: true,
+        }),
+        deps(),
+      );
+      expect(res.status).toBe(400);
+      expect(adapter.calls()).toEqual([]);
+    },
+  );
+
   it("denies branch creation outside the accepted run head and allowed prefix", async () => {
     const adapter = recordingAdapter();
     const res = await handlerFor(CREATE, seams({ adapterFactory: () => adapter.adapter }))(

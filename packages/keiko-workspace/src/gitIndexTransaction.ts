@@ -24,7 +24,7 @@ import {
   type WorkspaceFileReader,
   type WorkspaceFs,
 } from "./fs.js";
-import { resolveGitdir } from "./gitHistory.js";
+import { resolveGitdir, resolveGitStateDirectory } from "./gitHistory.js";
 import { assertContainedRealPath, resolveExistingAllowedWorkspaceRealRoot } from "./realpath.js";
 import { isDenied } from "./ignore.js";
 import { resolveWithinWorkspace } from "./paths.js";
@@ -440,17 +440,64 @@ const SEQUENCER_HEAD_FILES = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] a
  * head files exists in its own gitdir. Any entry counts, whatever it holds, and a gitdir or entry
  * that cannot be examined throws, so an unreadable state is never reported as "none".
  */
-export async function gitSequencerOperationInProgress(
+export function gitSequencerOperationInProgress(
   workspaceRoot: string,
   fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<boolean> {
+  // Read after the current task, so an unreadable state rejects the promise instead of throwing.
+  return Promise.resolve().then(() =>
+    readGitState(fs, workspaceRoot, (base) =>
+      SEQUENCER_HEAD_FILES.some((name) => entryPresent(fs, join(base, name))),
+    ),
+  );
+}
+
+/**
+ * Reads this worktree's own gitdir synchronously. Any gitdir or entry that cannot be examined
+ * throws `GIT_SEQUENCER_STATE_UNAVAILABLE` with its cause, so the promises built on it reject
+ * instead of answering "none".
+ */
+function readGitState<T>(fs: WorkspaceFs, workspaceRoot: string, read: (base: string) => T): T {
   try {
-    const base = await resolveGitdir(fs, workspaceRoot);
+    const base = resolveGitStateDirectory(fs, workspaceRoot);
     if (base === undefined) throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE);
-    return SEQUENCER_HEAD_FILES.some((name) => entryPresent(fs, join(base.path, name)));
+    return read(base.path);
   } catch (error) {
     throw new Error(GIT_SEQUENCER_STATE_UNAVAILABLE, { cause: error });
   }
+}
+
+/** The operation that leaves a repository half-finished until the person ends it. */
+export type GitOperationInProgressKind = "merge" | "rebase" | "cherry-pick" | "revert";
+
+// Git's own marker for each: a head file of the sequencer, or the rebase state folder of either
+// backend (`rebase-merge` for the merge backend and interactive rebases, `rebase-apply` for `am`).
+// The rebase folders come first: a rebase that stops on a merge or pick step (`rebase.rebaseMerges`)
+// leaves `MERGE_HEAD` or `CHERRY_PICK_HEAD` beside its folder, and the rebase is what to abort.
+const OPERATION_MARKERS: readonly (readonly [GitOperationInProgressKind, string])[] = [
+  ["rebase", "rebase-merge"],
+  ["rebase", "rebase-apply"],
+  ["merge", "MERGE_HEAD"],
+  ["cherry-pick", "CHERRY_PICK_HEAD"],
+  ["revert", "REVERT_HEAD"],
+];
+
+/**
+ * Which operation is in progress in this worktree, read from Git's own state files in its gitdir:
+ * a merge, rebase, cherry-pick or revert, or undefined when none is. A gitdir or entry that cannot
+ * be examined throws, so an unreadable state is never reported as "none".
+ */
+export function gitOperationInProgressKind(
+  workspaceRoot: string,
+  fs: WorkspaceFs = nodeWorkspaceFs,
+): Promise<GitOperationInProgressKind | undefined> {
+  return Promise.resolve().then(() =>
+    readGitState(
+      fs,
+      workspaceRoot,
+      (base) => OPERATION_MARKERS.find(([, name]) => entryPresent(fs, join(base, name)))?.[0],
+    ),
+  );
 }
 
 const COMMIT_MESSAGE_STATE_FILES = ["MERGE_MSG", "MERGE_MODE", "SQUASH_MSG"] as const;

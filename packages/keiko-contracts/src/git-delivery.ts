@@ -103,6 +103,11 @@ export interface GitDeliveryBranchCreateInputs {
   readonly branchName: string;
   readonly baseBranchName: string;
   readonly startPointRefHash: string; // opaque commit SHA
+  /**
+   * `revision` when the new branch starts at a commit, a remote-tracking branch or a detached HEAD
+   * rather than at a local branch: `baseBranchName` then only labels the start point for display.
+   */
+  readonly startPointKind?: "revision" | undefined;
 }
 
 // A local checkout of an EXISTING branch (no new ref is created — that is branch-create). Carries the
@@ -822,7 +827,8 @@ function isBranchCreateInputs(value: Record<string, unknown>): boolean {
   return (
     isNonEmptyString(value.branchName) &&
     isNonEmptyString(value.baseBranchName) &&
-    isNonEmptyString(value.startPointRefHash)
+    isNonEmptyString(value.startPointRefHash) &&
+    (value.startPointKind === undefined || value.startPointKind === "revision")
   );
 }
 

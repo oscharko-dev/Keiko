@@ -18,6 +18,17 @@
   border-block-start: 1px solid var(--border-subtle);
 }
 
+/* A failed job's log keeps its lines and the code font; long lines wrap rather than scroll sideways. */
+.cmpLog {
+  max-block-size: 20rem;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-body-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .cmpPatch {
   max-block-size: 20rem;
   margin: 0;

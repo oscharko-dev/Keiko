@@ -29,6 +29,12 @@ import { previewGitHubRelease, type GitHubReleasePin } from "./release.js";
 import { readScopedThread } from "./everydayThread.js";
 import { verifiedMutation } from "./everydayReadback.js";
 import { repositoryRead } from "./requests.js";
+import {
+  readGitHubRerunPin,
+  type GitHubRerunPause,
+  type GitHubRerunPin,
+  type GitHubRerunRefusal,
+} from "./rerunFailedJobs.js";
 
 export type { GitHubMutationTool } from "./everydayWire.js";
 
@@ -36,10 +42,16 @@ type Ports = Pick<GitHubReviewSubmitPorts, "current" | "write" | "read"> & {
   readonly requireThreadReply?: boolean;
   readonly approvedBranch?: GitHubBranchDeletionPin | undefined;
   readonly approvedRelease?: GitHubReleasePin | undefined;
+  /** The run the person saw on the card; a run that moved on since is not re-run. */
+  readonly approvedRerun?: GitHubRerunPin | undefined;
+  readonly pause?: GitHubRerunPause | undefined;
+  /** The person's abort of the turn; it ends the re-run readback. */
+  readonly signal?: AbortSignal | undefined;
 };
 interface Refusal {
   readonly outcome: "refused";
-  readonly reason: GitHubReviewSubmitFailure | GitHubBranchDeletionRefusal | "page-limit";
+  readonly reason:
+    GitHubReviewSubmitFailure | GitHubBranchDeletionRefusal | GitHubRerunRefusal | "page-limit";
 }
 type Result =
   Refusal | { readonly outcome: "completed"; readonly number?: number; readonly id?: number };
@@ -54,8 +66,20 @@ async function mutationRequest(
   repository: GitHubRepository,
   read: Ports["read"],
   requireThreadReply: boolean,
+  approvedRerun?: GitHubRerunPin,
 ): Promise<GitHubEverydayWrite | Refusal> {
   const request = { kind: "everyday" as const, tool, args, repositoryId: repository.id };
+  if (tool === "github.rerun-failed-jobs") return rerunRequest(request, read, approvedRerun);
+  return graphRequest(request, repository, read, requireThreadReply);
+}
+
+async function graphRequest(
+  request: GitHubEverydayWrite,
+  repository: GitHubRepository,
+  read: Ports["read"],
+  requireThreadReply: boolean,
+): Promise<GitHubEverydayWrite | Refusal> {
+  const { tool, args } = request;
   if (!gitHubGraphMutation(tool)) return request;
   if (!nativeNumber(args.number)) return refused("invalid-arguments");
   if (tool === "github.mark-ready") return readyRequest(request, args.number, read);
@@ -66,6 +90,18 @@ async function mutationRequest(
   if (thread.resolved === resolving || (resolving && requireThreadReply && !thread.hasReply))
     return refused("invalid-arguments");
   return { ...request, nodeId: thread.id };
+}
+
+async function rerunRequest(
+  request: GitHubEverydayWrite,
+  read: Ports["read"],
+  approved: GitHubRerunPin | undefined,
+): Promise<GitHubEverydayWrite | Refusal> {
+  const pin = await readGitHubRerunPin(read, request.repositoryId, request.args);
+  if ("reason" in pin) return refused(pin.reason);
+  if (approved !== undefined && (approved.head !== pin.head || approved.attempt !== pin.attempt))
+    return refused("approval-stale");
+  return { ...request, rerun: pin };
 }
 
 async function readyRequest(
@@ -96,8 +132,13 @@ function writeFailure(result: GitHubReviewWriteResult): Refusal | undefined {
 function responseFailure(
   result: Extract<GitHubReviewWriteResult, { kind: "response" }>,
 ): Refusal | undefined {
-  if (nativeRefusalStatus(result) !== undefined)
-    return refused(githubResponseFailure(result)?.reason ?? "review-rejected");
+  const status = nativeRefusalStatus(result);
+  if (status !== undefined)
+    return refused(
+      status === 409 || status === 422
+        ? "review-rejected"
+        : (githubResponseFailure(result)?.reason ?? "review-rejected"),
+    );
   if (
     result.truncated === true ||
     githubResponseFailure(result) !== undefined ||
@@ -126,6 +167,7 @@ export async function executeGitHubMutation(
     repository,
     read,
     ports.requireThreadReply === true,
+    ports.approvedRerun,
   );
   if ("outcome" in request) return request;
   const pinned = pinnedRelease(request, ports.approvedRelease);
@@ -133,7 +175,7 @@ export async function executeGitHubMutation(
   const stale = await approvedTargetRefusal(tool, args, binding, ports, read);
   if (stale !== undefined) return stale;
   if (!ports.current()) return refused("approval-stale");
-  return dispatch(pinned, binding, repository, ports.write, read);
+  return dispatch(pinned, binding, repository, ports.write, read, ports.pause, ports.signal);
 }
 
 /** A publication is encoded only with its approval: without one it was never confirmed. */
@@ -186,6 +228,7 @@ async function approvedTargetRefusal(
 function expectedStatus(tool: GitHubMutationTool): number {
   if (tool === "github.delete-branch") return 204;
   if (
+    tool === "github.rerun-failed-jobs" ||
     tool.startsWith("github.create-") ||
     tool === "github.comment-issue" ||
     tool === "github.request-reviewers"
@@ -269,13 +312,15 @@ async function dispatch(
   repository: GitHubRepository,
   write: Ports["write"],
   read: Ports["read"],
+  pause: GitHubRerunPause | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<Result> {
   const result = await write(request);
   const failure = writeFailure(result);
   if (failure) return failure;
   if (!acceptedReceipt(request, result)) return refused("outcome-unknown");
   const receipt = result.kind === "response" ? gitHubJsonObject(result.body) : undefined;
-  if (!(await verifiedMutation({ request, repository, binding, read, receipt })))
+  if (!(await verifiedMutation({ request, repository, binding, read, receipt, pause, signal })))
     return refused("outcome-unknown");
   const number = request.args.number ?? receipt?.number;
   return {

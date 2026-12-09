@@ -10,6 +10,7 @@ import type {
   GitHistoryEntry,
   GitHistoryResponse,
   GitLastSyncMetadata,
+  GitOperationInProgress,
   GitRemoteSummary,
   GitRepositorySummary,
   GitRemotesResponse,
@@ -22,6 +23,8 @@ import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contr
 import {
   classifyFailure,
   optionsWithDefaults,
+  operationStateReporter,
+  readOperationInProgress,
   gitHttpReadHandler,
   gitHttpReadRequest,
   type GitReadRequest,
@@ -360,6 +363,7 @@ function buildSummary(
   status: GitProcessResult,
   remotes: readonly GitRemoteSummary[],
   lastSync: GitLastSyncMetadata | undefined,
+  operationInProgress: GitOperationInProgress | undefined,
 ): GitRepositorySummary {
   const parsed = parsePorcelainV2Branch(status.stdout);
   const remoteAliases = remotes.map((remote) => ({ name: remote.name }));
@@ -371,6 +375,8 @@ function buildSummary(
     available: true,
     branch: parsed.branch,
     detached: parsed.detached,
+    ...(parsed.headCommit === undefined ? {} : { headCommit: parsed.headCommit }),
+    ...(operationInProgress === undefined ? {} : { operationInProgress }),
     upstream: parsed.upstream,
     ahead: parsed.ahead,
     behind: parsed.behind,
@@ -431,7 +437,7 @@ async function computeGitSummary(
     const body = unavailableSummary(repo.root, repo.repositoryRoot, repo.reason);
     return { status: 200, body: redacted(deps, body) };
   }
-  const [statusRun, remotesResult, lastSync] = await Promise.all([
+  const [statusRun, remotesResult, lastSync, operationInProgress] = await Promise.all([
     runGit(
       repo,
       options,
@@ -440,6 +446,10 @@ async function computeGitSummary(
     ),
     runGit(repo, options, ["remote", "-v"]),
     readLastSync(repo, options),
+    readOperationInProgress(
+      repo.repositoryRoot,
+      operationStateReporter(ctx, deps, "/api/git/summary"),
+    ),
   ]);
   // A cap-terminated status is a bounded, truncated summary, not an unavailable repository (#4113).
   const status = settleCapCutStatus(statusRun, {
@@ -458,7 +468,7 @@ async function computeGitSummary(
   const remotes = remotesResult.exitCode === 0 ? parseRemotes(remotesResult.stdout) : [];
   return {
     status: 200,
-    body: redacted(deps, buildSummary(repo, status, remotes, lastSync)),
+    body: redacted(deps, buildSummary(repo, status, remotes, lastSync, operationInProgress)),
   };
 }
 

@@ -103,6 +103,12 @@ describe("AddRepositoryDialog refusals (#4616)", () => {
   it.each([
     ["REPOSITORY_URL_INVALID", 400, "repository-url-invalid", /HTTPS or SSH address/u],
     ["DESTINATION_EXISTS", 409, "destination-exists", /already exists there/u],
+    [
+      "DESTINATION_HOLDS_CLONE",
+      409,
+      "destination-holds-clone",
+      /already holds this repository.*Open local repository/u,
+    ],
     ["DESTINATION_DENIED", 403, "destination-denied", /may not create a folder there/u],
     ["GIT_CLONE_NOT_FOUND", 409, "repository-access-refused", /not found, or you have no access/u],
   ] as const)("shows %s as its own plain sentence", async (code, status, refusal, text) => {

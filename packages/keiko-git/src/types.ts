@@ -68,12 +68,30 @@ export interface GitProcessResult {
    * exact test for "Keiko itself refused this", never a stderr match.
    */
   readonly refusal?: GitRefusalClass | undefined;
+  /** A connected checkout neutralized this many configured filter drivers (body-free count). */
+  readonly skippedFilterDrivers?: number | undefined;
 }
 
 export interface GitProcessOptions {
   readonly cwd: string;
   readonly maxBytes: number;
+  /**
+   * Wall-clock bound of the whole run. Ignored when `stallTimeoutMs` is set: that run is bounded
+   * only by its silence, so healthy long work (a large clone) is never ended by a total timer.
+   */
   readonly timeoutMs: number;
+  /**
+   * Ends the run when git writes nothing on stdout or stderr for this long. Every chunk re-arms the
+   * bound. A caller that streams progress (`git clone --progress`) uses it in place of a total
+   * timeout; the run settles as `timedOut`, exactly like the wall-clock bound.
+   */
+  readonly stallTimeoutMs?: number | undefined;
+  /**
+   * Receives every decoded chunk git writes, as it arrives (a progress line is a carriage-return
+   * terminated update, not a line). The runner still captures the output under `maxBytes`. The text
+   * is git's own output, so a consumer must project it to body-free facts before logging it.
+   */
+  readonly onOutput?: ((text: string) => void) | undefined;
   /** Cancels an admitted process when the originating bounded request disconnects. */
   readonly abortSignal?: AbortSignal | undefined;
   /**

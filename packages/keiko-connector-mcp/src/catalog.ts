@@ -131,6 +131,25 @@ function describe(operations: Operations, args: CatalogJsonObject): ManagedMcpTo
   };
 }
 
+const REVIEW_PUBLICATION = "keiko.github.submit.review";
+const REVIEW_GUIDANCE =
+  "This MCP client cannot ask the person to confirm the change, so nothing was published. Copy the staged review text and publish it directly in GitHub.";
+const CHANGE_GUIDANCE =
+  "This MCP client cannot ask the person to confirm the change, so nothing was changed. Use a client that can display and relay the confirmation, or make the change directly in the connected service.";
+
+/** Names the cause and the fallback that fits the refused operation, not only a staged review. */
+function explainMissingConfirmation(
+  entry: Tool,
+  result: ManagedMcpToolResult,
+): ManagedMcpToolResult {
+  const { data } = result;
+  if (typeof data !== "object" || Array.isArray(data)) return result;
+  if (data.reason !== "confirmation-unavailable" || data.guidance !== undefined) return result;
+  const guidance =
+    entry.descriptor.toolRef.canonicalId === REVIEW_PUBLICATION ? REVIEW_GUIDANCE : CHANGE_GUIDANCE;
+  return { ...result, data: { ...data, guidance } };
+}
+
 function dispatch(
   operations: Operations,
   effect: Effect,
@@ -147,15 +166,15 @@ function dispatch(
     return Promise.resolve(refused("The operation is no longer authorized."));
   const writeKey = args.writeKey;
   const scoped = typeof writeKey === "string" ? { ...context, writeKey } : context;
-  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped).catch(
-    (error: unknown) => {
+  return executeConnectorMcpOperation(entry, value as CatalogJsonObject, scoped)
+    .then((result) => explainMissingConfirmation(entry, result))
+    .catch((error: unknown) => {
       if (!(error instanceof StandaloneWriteRefusal)) throw error;
       return {
         isError: true,
         data: { outcome: "not-dispatched", ...error.refusal },
       };
-    },
-  );
+    });
 }
 
 function execTool(
@@ -213,9 +232,15 @@ export function standaloneCatalog(
   requiresWriteKey = false,
 ): Provider {
   const operations = registered(provider, writesEnabled);
-  const tools = [...operations.values()]
+  // A direct operation lists the compact envelope the executors list; its full result contract
+  // stays with `connector_describe` and still validates every result before it is returned.
+  const tools: ConnectorStdioTool<StandaloneInvocation>[] = [...operations.values()]
     .filter(({ name }) => direct.includes(name))
-    .map((entry) => ({ ...entry, name: operationNameKey(entry.name) }));
+    .map((entry) => ({
+      ...entry,
+      name: operationNameKey(entry.name),
+      listedResultSchema: STRUCTURED,
+    }));
   tools.push(
     tool(
       "connector_discover",

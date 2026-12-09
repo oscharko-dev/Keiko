@@ -1937,6 +1937,7 @@ export const CLIENT_GIT_CLIENT_ADDITION_REFUSALS = [
   "repository-unreachable",
   "repository-clone-failed",
   "destination-exists",
+  "destination-holds-clone",
   "destination-invalid",
   "destination-denied",
   "folder-not-found",
@@ -1958,15 +1959,27 @@ export const GIT_CLIENT_CLONE_REFUSAL_BY_CODE: Readonly<
   REPOSITORY_URL_INVALID: "repository-url-invalid",
   REPOSITORY_HOST_UNVERIFIED: "repository-host-unverified",
   GIT_CLONE_HOST_KEY_UNTRUSTED: "repository-host-key-untrusted",
+  // The class stays the contract's closed one; the dialog words the certificate case precisely.
+  GIT_CLONE_CERTIFICATE_NOT_TRUSTED: "repository-clone-failed",
+  // The finished clone is kept in its staging folder, and the person is told where.
+  GIT_CLONE_PUBLISH_FAILED: "repository-clone-failed",
+  // Two Pods hold the repository, so no connection was chosen.
+  GIT_CLONE_POD_AMBIGUOUS: "repository-access-refused",
   GIT_CLONE_AUTH_FAILED: "repository-access-refused",
   GIT_CLONE_PERMISSION_DENIED: "repository-access-refused",
   GIT_CLONE_NOT_FOUND: "repository-access-refused",
+  GIT_CLONE_PRIVATE_NEEDS_POD: "repository-access-refused",
+  GIT_CLONE_CONNECTION_UNAVAILABLE: "repository-access-refused",
+  // The folder is cloned and kept; only adding it to Keiko failed.
+  GIT_CLONE_REGISTRATION_FAILED: "repository-clone-failed",
   GIT_CLONE_REMOTE_UNAVAILABLE: "repository-unreachable",
   GIT_CLONE_TIMEOUT: "repository-unreachable",
   GIT_CLONE_FAILED: "repository-clone-failed",
   GIT_CLONE_OUTPUT_TRUNCATED: "repository-clone-failed",
   GIT_CLONE_UNSAFE_REPOSITORY: "repository-clone-failed",
   DESTINATION_EXISTS: "destination-exists",
+  // A Cancel during publishing left the finished clone in place, unregistered.
+  DESTINATION_HOLDS_CLONE: "destination-holds-clone",
   DESTINATION_INVALID: "destination-invalid",
   DESTINATION_DENIED: "destination-denied",
   GIT_UNAVAILABLE: "git-unavailable",

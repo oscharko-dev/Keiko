@@ -178,6 +178,8 @@ once. The token exists in custody and in the private exchange with Git. Git's en
 arguments, configuration files and logs carry no token. The channel closes at its first
 connection or at process exit. The Coding run's own shell has no access to the channel.
 
+*Named limitation (qualification):* the Windows named-pipe form of this channel has never been run on a Windows host and is unqualified; if the pipe cannot be created or listened on, the channel records `channel-unavailable`, Git is ended at once and the push fails without any credential being released.
+
 **Git Delivery HTTPS fetch custody (#4614).** Connected native Fetch and Pull use a separate
 one-use fetch channel. The channel resolves the connection's existing token, which can have write
 permission. A configuration-isolated temporary Git repository receives the token for the exact
@@ -185,6 +187,37 @@ verified destination. The runner admits only HTTPS fetch. The owning sync operat
 result over the file transport after rechecking the authority and the checkout binding. The import
 runs with the person's own Git configuration and no credential helper, so line endings and
 checkout filters convert files exactly as their ordinary pull does.
+
+**Governed proxy and CA for connected transfers.** A connected clone, fetch and push run with no
+global Git configuration, so the person's own `http.proxy` and `http.sslCAInfo` never reach them.
+Keiko hands them the same egress configuration its GitHub API calls use (ADR-0038) as explicit
+`-c http.proxy` and `-c http.sslCAInfo` values and a pinned `NO_PROXY`. Git's `http.sslCAInfo`
+replaces Git's own roots, while the gateway adds a configured bundle to Node's roots, so Keiko writes
+one combined bundle to `<stateDir>/git-trust/ca-<sha256>.pem` (mode 0600, written atomically and
+reused). A value Git cannot be given safely (a CA bundle that cannot be written, a control character)
+stops the transfer before any credential is released: a clone or fetch is refused, and a push records
+`transport-unavailable` on `github.push.preflight`; a bundle that cannot be written is also recorded as
+the body-free server diagnostic `git.transport.ca-bundle` under the transfer's correlation id. A certificate Git does not trust is named
+`certificate-not-trusted` instead of an unknown failure.
+
+**Relocation of the retired `gh` regression pins (#4614, AC3 "never relaxed").** No Git Delivery
+regression test was deleted or weakened when the `gh` transport retired. The `gh` executors and argv
+builders moved to fixtures under `packages/keiko-tools/src/git-push-cli-regression/`,
+`packages/keiko-server/src/coding-context/github-cli-regression/` and
+`tests/support/github-cli-regression/`, excluded from production builds; the original tests keep
+asserting against those fixtures, and the connector layer now holds the same invariant in its own
+tests. `scripts/__tests__/github-cli-retired.test.mjs` and
+`scripts/__tests__/git-delivery-connector-runtime.test.mjs` prove that no product source starts `gh`
+or imports a fixture. Mapping from the retired pin to the test that now holds it:
+
+| Retired `gh` pin (still run against its fixture) | Connector-layer test that holds the assertion |
+| --- | --- |
+| `git-pr-node.test.ts`, `git-pr-gateway.test.ts`: PR create, update and reconciliation reads, exact head SHA, typed rejection, credential-reflecting output refused | `gitDelivery/githubPullProvider.test.ts` (live-head checks without spawning `gh`, remote change between preflight and dispatch, body-only PATCH, truncated or credential-bearing create unconfirmed, refused update message redacted); `keiko-connectors` `deliveryObservationWire.test.ts` |
+| `git-merge-node.test.ts`, `git-merge-gateway.test.ts`: readiness, branch protection read, unreadable merge settings, review and check pagination, head-pinned merge, guarded branch deletion | `gitDelivery/githubMergeProvider.test.ts` (immutable repository readiness, opaque protection 404, base changed after readiness, settings without merge methods read as unknown, exact-head write with readback, lost acknowledgement, retained head branch, review and check pagination) |
+| `git-ci-node.test.ts`, `git-ci-read-argv.test.ts`, `git-ci-failure-argv.test.ts`, `git-ci-failure-context*.test.ts`, `git-journey-node.test.ts`, `git-provider-observation.test.ts`: exact-head CI, journey and failure facts | `gitDelivery/githubObservationProvider.test.ts` (rate limits, sanitized failure text, credential refusal, workflow repository inside the Pod only, installation and immutable repository binding); `git-ci-node.test.ts` connector cases (typed observation without a process, fail closed without a connector) |
+| `git-push-authentication.test.ts`: `gh` as Git's credential helper, repository-local `gh` refused, helper quoting | `github/pushCredentialChannel.test.ts` (one redemption, other host, repository or port refused, oversized request, nonce), `gitDelivery/githubPushPreparation.test.ts` (destination, SSH mapping, Pod scope), `keiko-git` `runner.connector-isolation.test.ts` (the run's own shell gets no credential), `scripts/__tests__/github-native-https.test.mjs` (real Git push over loopback HTTPS without `gh`: one redemption, second push, other repository and other host refused, no token in processes, arguments or configuration) |
+| `coding-context/codeContextConnector.test.ts`: read-only `gh api` argv for GitHub context (`GH_CODE_CONTEXT_COMMAND_RULES`) | `coding-context/githubConnectorCodeContextPort.test.ts` (typed reads by immutable repository ID, bounded conversations, rate limit versus plain 403, other repository refused, Pod rechecked before the response) |
+| `tests/e2e/support/git-change-chat-3400-gh.mjs` (deleted, replaced) | `tests/e2e/servers/git-change-chat-3400-connector.mts`; the `gh` journey variant survives as `tests/e2e/servers/coding-issue-delivery-cli-regression.mts` |
 
 A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
 Knowledge Pods hub creates it, and the Pod's card checks it and replaces its token. Whether a
@@ -354,7 +387,7 @@ Enterprise Server uses `/api/v3` and `/api/graphql` under the saved HTTPS origin
 Hosted targets are pinned to public addresses. Enterprise Server may use a public or private
 target class bound by verification. Each request applies the same governed connector HTTP, DNS
 and proxy pinning, and custom CA trust as Jira. GitHub rejects loopback, metadata addresses and
-redirects. The Enterprise Server metadata probe carries no token, unless the server answers it
+redirects, with the one exception below. The Enterprise Server metadata probe carries no token, unless the server answers it
 with 401 as one in private mode does; it is then asked again with the token, at the address the
 person entered for it. Otherwise only the authenticated identity probe and scoped API reads
 receive the token, subject to current connection authority. Enterprise Server 3.20, the lowest
@@ -364,6 +397,22 @@ address a person types is kept with `https://` added when no scheme was typed, t
 case and its default port dropped; another scheme, user information, a query, a fragment and an
 ambiguous path are still refused. An on-premises network's NO_PROXY may name address ranges
 (`10.0.0.0/8`); a range bypasses the proxy for a target written as an address in it.
+
+**A failed job's log follows one redirect (owner decision 2026-12-08).** GitHub answers
+`GET /repositories/{id}/actions/jobs/{job_id}/logs` with a redirect to its log storage. Only that
+route, without a query or a body, may follow it, and only once. The storage address must be absolute
+HTTPS without user information and at most 8,192 characters long, and it must not spell the
+connection's credential. For GitHub.com and Enterprise Cloud it must be one of GitHub's own storage
+hosts (`*.blob.core.windows.net`, `*.actions.githubusercontent.com`); an Enterprise Server may name
+the storage its operator chose. The second request goes through the same governed connector egress
+for the connection's own address class, carries no `Authorization` header and no GitHub header,
+and a further redirect is refused. Reading stops past 16 MiB; only the last 64 KiB are kept,
+decoded from a whole character and a line start, and tested for the credential. The provider keeps
+the lines up to GitHub's last `##[error]` mark, at most 40 and 2 KiB, for at most two failed jobs
+per read, as untrusted, redacted text. A log that cannot be read leaves the rest of the analysis
+intact and is named in its summary. `github.check-log.read` records the outcome, the storage class
+(`github-storage` or `other`) and byte counts, never the address or the log. A run's log archive is
+a ZIP of every job's logs and is not read.
 
 **A GitHub read is bound to the approved repository ID.** A Pod stores the ID GitHub reported at
 admission. REST reads address the repository by that ID (`/repositories/{id}/…`), so a slug that

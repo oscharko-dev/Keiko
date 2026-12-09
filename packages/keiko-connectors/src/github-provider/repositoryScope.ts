@@ -83,6 +83,21 @@ export function resolveGitHubRepository(
   return scope.repositories.find(({ owner, name }) => `${owner}/${name}`.toLowerCase() === slug);
 }
 
+/** github.com also answers on these hosts, which are the same GitHub, not another one. */
+const GITHUB_COM_ALIASES: ReadonlySet<string> = new Set([
+  "https://www.github.com",
+  "https://redirect.github.com",
+]);
+
+/**
+ * Whether a link is on the bound GitHub's web origin. github.com also answers on www.github.com
+ * and on redirect.github.com (the host Dependabot writes), which are the same GitHub.
+ */
+export function isBoundGitHubWebOrigin(link: URL, root: URL): boolean {
+  if (link.origin === root.origin) return true;
+  return root.origin === "https://github.com" && GITHUB_COM_ALIASES.has(link.origin);
+}
+
 /** User navigation input yields a repository selector and number. The provider never receives a URL. */
 export function parseGitHubPullLink(
   value: string,
@@ -92,8 +107,27 @@ export function parseGitHubPullLink(
   const link = new URL(value);
   const root = new URL(endpoints.webUrl);
   const prefix = root.pathname.replace(/\/$/u, "");
-  if (link.origin !== root.origin || !link.pathname.startsWith(`${prefix}/`)) return undefined;
+  if (!isBoundGitHubWebOrigin(link, root) || !link.pathname.startsWith(`${prefix}/`))
+    return undefined;
   return parsePullPath(link.pathname.slice(prefix.length));
+}
+
+/**
+ * A GitHub-shaped pull request link (`/{owner}/{repo}/pull/{n}`) on another origin than the bound
+ * GitHub. Only hosts are returned: the person is told which GitHub the Pod is bound to, and no
+ * number of the link is ever resolved against the Pod's repositories.
+ */
+export function foreignGitHubPullLink(
+  value: string,
+  endpoints: GitHubConnectionEndpoints,
+): { readonly linkHost: string; readonly podHost: string } | undefined {
+  if (value.length > 2048 || !URL.canParse(value) || /\s|\\|@/u.test(value)) return undefined;
+  const link = new URL(value);
+  const root = new URL(endpoints.webUrl);
+  if (isBoundGitHubWebOrigin(link, root) || link.protocol !== "https:") return undefined;
+  return parsePullPath(link.pathname) === undefined
+    ? undefined
+    : { linkHost: link.host, podHost: root.host };
 }
 
 function parsePullPath(path: string): GitHubPullReference | undefined {

@@ -5,7 +5,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
 import { createGitHubReadProvider, type GitHubReadProviderOptions } from "./provider.js";
-import { createGitHubChatProvider } from "./chatCatalog.js";
+import { createGitHubChatProvider, GITHUB_DISCOVERY_DESCRIPTION_MAX } from "./chatCatalog.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
 
 const repository = { id: 17, owner: "fixture", name: "selected" };
@@ -53,6 +53,25 @@ function fixture(): {
   return { tool, everydayWrite, request, recordWrite };
 }
 describe("GitHub Release 2 catalog dispatch", () => {
+  it("lists every operation within github_discover's own result contract", async () => {
+    const discover = fixture().tool("github.discover");
+    const result = await discover.execute({}, context);
+    const { operations } = result.data as {
+      readonly operations: readonly { readonly description: string }[];
+    };
+    const { properties } = discover.descriptor.resultSchema as {
+      readonly properties: { readonly operations: { readonly maxItems: number } };
+    };
+    const listing = properties.operations;
+    expect(result.isError).not.toBe(true);
+    expect(operations.length).toBeGreaterThan(40);
+    expect(operations.length).toBeLessThanOrEqual(listing.maxItems);
+    const tooLong = operations.filter(
+      ({ description }) => description.length > GITHUB_DISCOVERY_DESCRIPTION_MAX,
+    );
+    expect(tooLong).toEqual([]);
+  });
+
   it("binds a confirmed write to its registry operation, immutable repository and original Chat arguments", async () => {
     const f = fixture();
     const args = { operation: "github_create_issue", title: "Synthetic title" };
@@ -60,8 +79,9 @@ describe("GitHub Release 2 catalog dispatch", () => {
     expect(f.everydayWrite).toHaveBeenCalledOnce();
     const received = f.everydayWrite.mock.calls[0];
     if (!received) throw new Error("Missing GitHub change request");
-    const [{ onDispatch, ...input }, invocation] = received;
+    const [{ onDispatch, signal, ...input }, invocation] = received;
     expect(onDispatch).toBeTypeOf("function");
+    expect(signal).toBe(context.signal);
     expect(invocation).toBe(context);
     expect(input).toEqual({
       operation: "github.create-issue",
@@ -135,6 +155,25 @@ describe("GitHub Release 2 catalog dispatch", () => {
       ]);
     },
   );
+
+  it("records a write refused for another GitHub with a closed marker and no host", async () => {
+    const f = fixture();
+    f.everydayWrite.mockResolvedValue({
+      isError: true,
+      data: {
+        outcome: "refused",
+        reason: "repository-outside-scope",
+        podHost: "github.com",
+        linkHost: "octo.ghe.com",
+      },
+    });
+    const args = { operation: "github.rerun-failed-jobs", number: 7, runId: 900 };
+    await f.tool("github.write").execute(args, context);
+    expect(f.recordWrite.mock.calls).toEqual([
+      [context.correlationId, args.operation, "refused", "repository-outside-scope", true],
+    ]);
+    expect(JSON.stringify(f.recordWrite.mock.calls)).not.toContain("octo.ghe.com");
+  });
 
   it("records a pre-aborted invocation without calling the host", async () => {
     const f = fixture();

@@ -1,5 +1,6 @@
 import { isGitObjectId } from "./git-repository.js";
-import { isGitHubOwnerAndRepo, GITHUB_ISSUE_NUMBER_MAX } from "./github-issue-reference.js";
+import { GITHUB_ISSUE_NUMBER_MAX } from "./github-issue-reference.js";
+import { isGitHubConnectorRepositorySlug } from "./github-connectors.js";
 import {
   gitDeliveryObservationFailure,
   isGitDeliveryObservationFailure,
@@ -16,7 +17,8 @@ export const GIT_CI_FAILURE_MAX_SOURCES = 4;
 export const GIT_CI_FAILURE_MAX_PAGES = 20;
 
 export interface GitCiFailureContextEntry {
-  readonly kind: "check-summary" | "annotation" | "job" | "step";
+  /** `log` is an excerpt of a failed workflow job's own log, read from GitHub's log storage. */
+  readonly kind: "check-summary" | "annotation" | "job" | "step" | "log";
   readonly sourceKind: "check-run" | "workflow-run";
   readonly sourceId: number;
   readonly jobId?: number;
@@ -99,6 +101,7 @@ function entryShape(value: Record<string, unknown>): boolean {
       return annotationShape(value);
     case "job":
     case "step":
+    case "log":
       return jobShape(value);
     default:
       return false;
@@ -136,7 +139,7 @@ function contextIdentity(value: Record<string, unknown>): boolean {
     value.trust === "untrusted-provider-content" &&
     value.usage === "diagnostic-data-only" &&
     typeof value.repository === "string" &&
-    isGitHubOwnerAndRepo(value.repository) &&
+    isGitHubConnectorRepositorySlug(value.repository) &&
     count(value.prNumber, GITHUB_ISSUE_NUMBER_MAX, 1) &&
     isGitObjectId(value.headSha) &&
     isGitObjectId(value.baseSha)
@@ -256,9 +259,47 @@ function cleanText(
   // Strip controls and redact the complete value BEFORE truncation can split a credential.
   return boundedText(policy.redact(clean), cap, collection);
 }
+/**
+ * Which entries give way first when the context is full: an annotation repeats what a log or a
+ * check says, so it goes before a check's summary, a step, a job's log and the failed job itself,
+ * which names the run. Whatever order the entries arrive in, a full context keeps the job, step
+ * and log rows (#4659 review).
+ */
+const GIVES_WAY_FIRST: Readonly<Record<GitCiFailureContextEntry["kind"], number>> = {
+  annotation: 4,
+  "check-summary": 3,
+  step: 2,
+  log: 1,
+  job: 0,
+};
+
+/** The last entry that gives way before an entry of `kind`, if any does. */
+function yieldingEntry(
+  entries: readonly GitCiFailureContextEntry[],
+  kind?: GitCiFailureContextEntry["kind"],
+): number | undefined {
+  let found: number | undefined;
+  let rank = kind === undefined ? -1 : GIVES_WAY_FIRST[kind];
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entryRank = GIVES_WAY_FIRST[entries[index]?.kind ?? "job"];
+    if (entryRank > rank) {
+      found = index;
+      rank = entryRank;
+    }
+  }
+  return found;
+}
+
 function append(collection: GitCiFailureCollection, item: GitCiFailureContextEntry): void {
-  if (collection.entries.length >= GIT_CI_FAILURE_MAX_ENTRIES) collection.truncated = true;
-  else collection.entries.push(item);
+  if (collection.entries.length < GIT_CI_FAILURE_MAX_ENTRIES) {
+    collection.entries.push(item);
+    return;
+  }
+  collection.truncated = true;
+  const yielding = yieldingEntry(collection.entries, item.kind);
+  if (yielding === undefined) return;
+  collection.entries.splice(yielding, 1);
+  collection.entries.push(item);
 }
 export function appendGitCiCheckSummary(
   value: Record<string, unknown>,
@@ -405,6 +446,53 @@ export function appendGitCiJob(
       });
   }
 }
+/** The most an excerpt of one job's log may hold, after cleaning and redaction. */
+export const GIT_CI_FAILURE_LOG_EXCERPT_BYTES = 2_048;
+
+/**
+ * An excerpt of a failed job's log: untrusted provider text, cleaned and redacted over the complete
+ * excerpt like every other entry, then bounded. The caller chooses the lines; this keeps their end,
+ * where a failure is reported, when the cleaned text still exceeds the bound.
+ */
+export function appendGitCiLog(
+  excerpt: string,
+  job: { readonly id: number; readonly name: unknown },
+  source: GitCiFailureSourceRef,
+  policy: GitCiFailureTextPolicy,
+  collection: GitCiFailureCollection,
+): void {
+  if (source.kind !== "workflow-run" || !isGitCiPositive(job.id))
+    throw new TypeError("Malformed CI log identity");
+  const title = cleanText(job.name, policy, collection, 256);
+  const text = cleanText(excerpt, policy, collection, Number.MAX_SAFE_INTEGER);
+  append(collection, {
+    kind: "log",
+    sourceKind: source.kind,
+    sourceId: source.id,
+    jobId: job.id,
+    title,
+    // Keeping the excerpt's end is its design, so a cut excerpt does not make the context partial.
+    text: gitCiTailText(text, GIT_CI_FAILURE_LOG_EXCERPT_BYTES),
+  });
+}
+/**
+ * The end of `text` within `bytes` of UTF-8, after a leading "…" when its start was cut: the part
+ * of a log where a failure is reported. A bound below the mark's own size leaves nothing.
+ */
+export function gitCiTailText(text: string, bytes: number): string {
+  if (utf8Length(text) <= bytes) return text;
+  if (bytes < utf8Length("…")) return "";
+  const characters = Array.from(text);
+  let size = utf8Length("…");
+  let start = characters.length;
+  while (start > 0) {
+    const next = utf8Length(characters[start - 1] ?? "");
+    if (size + next > bytes) break;
+    size += next;
+    start -= 1;
+  }
+  return `…${characters.slice(start).join("")}`;
+}
 export interface GitCiFailureContextFacts {
   readonly repository: string;
   readonly prNumber: number;
@@ -414,7 +502,10 @@ export interface GitCiFailureContextFacts {
   readonly pages: number;
   readonly bytes: number;
 }
-/** Builds the context and drops trailing entries until it fits the serialized byte bound. */
+/**
+ * Builds the context and drops entries, those that give way first and the latest of them first,
+ * until it fits the serialized byte bound.
+ */
 export function boundGitCiFailureContext(
   facts: GitCiFailureContextFacts,
   collection: GitCiFailureCollection,
@@ -440,7 +531,9 @@ export function boundGitCiFailureContext(
   });
   let result = make();
   while (utf8Length(JSON.stringify(result)) > GIT_CI_FAILURE_MAX_BYTES) {
-    collection.entries.pop();
+    const yielding = yieldingEntry(collection.entries);
+    if (yielding === undefined) break;
+    collection.entries.splice(yielding, 1);
     collection.truncated = true;
     result = make();
   }

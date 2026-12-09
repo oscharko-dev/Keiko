@@ -9,7 +9,8 @@ import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
 import {
   GITHUB_REPLY_TO_REVIEW_COMMENT,
   GITHUB_SUBMIT_REVIEW,
-  gitHubReviewWorkflowMessage,
+  gitHubReviewRefusalMessage,
+  type GitHubReviewDelta,
   type GitHubReviewSubmitFailure,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
@@ -5026,9 +5027,9 @@ export function withJiraWriteReview(
 type Ask = Extract<OpenCodeNativePolicyDecision, { readonly effect: "ask" }>;
 type ReviewedAsk =
   | { readonly decision: Ask; readonly proof?: CodingGitHubReviewProof }
-  | { readonly reason: GitHubReviewSubmitFailure };
+  | { readonly reason: GitHubReviewSubmitFailure; readonly headDelta?: GitHubReviewDelta };
 
-function githubWriteAsk(
+export function githubWriteAsk(
   decision: Ask,
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
@@ -5037,7 +5038,7 @@ function githubWriteAsk(
 ): Promise<ReviewedAsk> {
   const tool = run.mcp?.actions.get(request.permission)?.mutation;
   if (tool?.serverName === CODING_GITHUB_SERVER_NAME && tool.toolName === "github.resolve-thread")
-    return Promise.resolve(threadResolutionAsk(decision, request, deps.githubWriteReview, signal));
+    return threadResolutionAsk(decision, request, deps.githubWriteReview, signal);
   if (
     tool?.serverName !== CODING_GITHUB_SERVER_NAME ||
     (tool.toolName !== GITHUB_SUBMIT_REVIEW && tool.toolName !== GITHUB_REPLY_TO_REVIEW_COMMENT)
@@ -5046,16 +5047,52 @@ function githubWriteAsk(
   return exactGitHubWriteAsk(decision, tool.toolName, request, deps.githubWriteReview, signal);
 }
 
-function threadResolutionAsk(
+/**
+ * The person must be able to recognise the thread: its file, line and opening comment come from
+ * GitHub. Without them the approval names only opaque ids, so a failed read refuses the ask.
+ */
+async function describedThread(
+  owner: CodingGitHubReviewAdmission | undefined,
+  args: Parameters<NonNullable<CodingGitHubReviewAdmission["describeThread"]>>[0],
+  signal: AbortSignal | undefined,
+): Promise<
+  Awaited<ReturnType<NonNullable<CodingGitHubReviewAdmission["describeThread"]>>> | "refused"
+> {
+  if (owner?.describeThread === undefined) return undefined;
+  const target = await owner.describeThread(args, signal ?? new AbortController().signal);
+  return target === undefined || signal?.aborted === true ? "refused" : target;
+}
+
+function isThreadReadRefusal(
+  target: Awaited<ReturnType<typeof describedThread>>,
+): target is { readonly reason: GitHubReviewSubmitFailure } {
+  return typeof target === "object" && "reason" in target;
+}
+
+function threadPreviewOf(
+  request: OpenCodeNativePolicyRequest,
+  owner: CodingGitHubReviewAdmission | undefined,
+): {
+  readonly args?: ReturnType<typeof jsonArguments>;
+  readonly preview?: ReturnType<NonNullable<CodingGitHubReviewAdmission["previewThread"]>>;
+} {
+  const args = request.mcpInput === undefined ? undefined : jsonArguments(request.mcpInput);
+  return args === undefined ? {} : { args, preview: owner?.previewThread?.(args) };
+}
+
+async function threadResolutionAsk(
   decision: Ask,
   request: OpenCodeNativePolicyRequest,
   owner: CodingGitHubReviewAdmission | undefined,
   signal: AbortSignal | undefined,
-): ReviewedAsk {
-  const args = request.mcpInput === undefined ? undefined : jsonArguments(request.mcpInput);
-  const preview = args === undefined ? undefined : owner?.previewThread?.(args);
+): Promise<ReviewedAsk> {
+  const { args, preview } = threadPreviewOf(request, owner);
   const action = decision.event.nativeAction;
-  if (!preview || !action || signal?.aborted) return { reason: "confirmation-required" };
+  if (!args || !preview || !action || signal?.aborted) return { reason: "confirmation-required" };
+  const target = await describedThread(owner, args, signal);
+  if (target === "refused") return { reason: "confirmation-required" };
+  // The read failed for a named reason (rate limit, network, unknown thread): the model is told it.
+  if (isThreadReadRefusal(target)) return { reason: target.reason };
   return {
     proof: preview.proof,
     decision: {
@@ -5067,6 +5104,7 @@ function threadResolutionAsk(
           ...action,
           resources: preview.resources,
           githubThreadDigest: preview.proof.digest,
+          githubThread: { ...preview.thread, ...target },
         },
       },
     },
@@ -5115,7 +5153,7 @@ function jsonArguments(value: Readonly<Record<string, unknown>>): CatalogJsonObj
  * An allowed action as it is, an asked one after the human's decision and the re-check of its
  * paths: a refusal found by the re-check, or the decision itself.
  */
-async function humanDecidedOutcome(
+export async function humanDecidedOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
   request: OpenCodeNativePolicyRequest,
@@ -5139,7 +5177,7 @@ async function humanDecidedOutcome(
     if ("reason" in ask)
       return {
         outcome: "authority-refused",
-        refusal: gitHubReviewWorkflowMessage(ask.reason),
+        refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
       };
     githubReviewProof = ask.proof;
     outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);

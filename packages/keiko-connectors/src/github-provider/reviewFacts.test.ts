@@ -94,11 +94,14 @@ function upstream(readback: Readonly<Record<string, unknown>> = upstreamPull): G
       return reply({ statuses: [{ id: 10, context: "build", state: "success" }] });
     if (operation.path.endsWith("/reviews"))
       return reply([
-        { commit_id: head, user: { id: 15 }, state: "CHANGES_REQUESTED" },
-        { commit_id: head, user: { id: 15 }, state: "APPROVED" },
+        { commit_id: head, user: { id: 15 }, state: "CHANGES_REQUESTED", ...WRITER },
+        { commit_id: head, user: { id: 15 }, state: "APPROVED", ...WRITER },
         { commit_id: head, user: { id: 15 }, state: "COMMENTED" },
         { commit_id: head, user: { id: 17 }, state: "DISMISSED" },
-        { commit_id: base, user: { id: 16 }, state: "CHANGES_REQUESTED" },
+        { commit_id: base, user: { id: 16 }, state: "CHANGES_REQUESTED", ...WRITER },
+        // Accounts GitHub does not show as a writer decide nothing, as in the review audit.
+        { commit_id: head, user: { id: 18 }, state: "APPROVED", author_association: "NONE" },
+        { commit_id: head, user: { id: 19, login: "ci[bot]" }, state: "APPROVED" },
       ]);
     if (operation.path.endsWith("/pulls/2")) return reply(readback);
     return reply({ id: 8, full_name: "team/product", node_id: "NODE_team_product" });
@@ -218,6 +221,95 @@ function reviewInvocation(): ManagedMcpInvocationContext {
     beforeEffect: () => true,
   };
 }
+
+function stagingWithPatch(): {
+  readonly staged: { comments: readonly unknown[] }[];
+  readonly stage: ManagedMcpTool<ManagedMcpInvocationContext>;
+} {
+  const staged: { comments: readonly unknown[] }[] = [];
+  const facts = upstream();
+  const tools = createGitHubReadProvider({
+    binding: () => binding,
+    request: (_binding, operation) =>
+      operation.kind === "rest" && operation.path.endsWith("/files")
+        ? reply([{ filename: "README.md", patch: "@@ -1,2 +1,2 @@\n existing\n-removed\n+added" }])
+        : facts(operation),
+    maxTextBytes: () => 2048,
+    activity: { recordRead: vi.fn() },
+    reviewSnapshotOwner: (context: ManagedMcpInvocationContext) => context,
+    reviewTemplates: () => ({}),
+    reviewSession: () => ({
+      stage: (draft): ReturnType<GitHubReviewToolSession["stage"]> => {
+        staged.push(draft);
+        return { ...draft, id: "synthetic-draft" };
+      },
+      submit: vi.fn(),
+      reply: vi.fn(),
+    }),
+  }).tools();
+  const stage = tools.find(({ name }) => name === "github.stage-review");
+  if (stage === undefined) throw new TypeError("GitHub tool unavailable");
+  return { staged, stage };
+}
+
+it.each([
+  ["RIGHT", undefined, "RIGHT"],
+  ["LEFT", undefined, "LEFT"],
+  ["RIGHT", "LEFT", "LEFT"],
+] as const)(
+  "never turns a range on the %s side with start side %s into a single-line comment",
+  async (side, startSide, expected) => {
+    const { staged, stage } = stagingWithPatch();
+    const comment = {
+      path: "README.md",
+      line: 2,
+      side,
+      body: "Please clarify.",
+      startLine: 1,
+      ...(startSide === undefined ? {} : { startSide }),
+    };
+    await expect(
+      stage.execute(
+        { number: 2, summary: "Change summary", comments: [comment] },
+        reviewInvocation(),
+      ),
+    ).resolves.toMatchObject({ data: { outcome: "staged" } });
+    expect(staged[0]?.comments).toEqual([
+      {
+        path: "README.md",
+        line: 2,
+        side,
+        body: "Please clarify.",
+        startLine: 1,
+        startSide: expected,
+      },
+    ]);
+  },
+);
+
+it.each([undefined, "RIGHT"] as const)(
+  "stages a start line equal to the line (start side %s) as a single-line comment",
+  async (startSide) => {
+    const { staged, stage } = stagingWithPatch();
+    const comment = {
+      path: "README.md",
+      line: 2,
+      side: "RIGHT",
+      body: "Please clarify.",
+      startLine: 2,
+      ...(startSide === undefined ? {} : { startSide }),
+    };
+    await expect(
+      stage.execute(
+        { number: 2, summary: "Change summary", comments: [comment] },
+        reviewInvocation(),
+      ),
+    ).resolves.toMatchObject({ data: { outcome: "staged" } });
+    expect(staged[0]?.comments).toEqual([
+      { path: "README.md", line: 2, side: "RIGHT", body: "Please clarify." },
+    ]);
+  },
+);
 
 it("stages only a named template offered for that turn", async () => {
   const { request, reads } = templateRequests();
@@ -476,6 +568,8 @@ describe("GitHub review summary title", () => {
   });
 });
 
+const WRITER = { author_association: "MEMBER" } as const;
+
 describe("GitHub review facts", () => {
   it("joins every GitHub fact source and renders the same result from the same head", async () => {
     const request = vi.fn(upstream());
@@ -496,6 +590,268 @@ describe("GitHub review facts", () => {
     if ("reason" in facts) throw new Error("Fact block unavailable");
     expect(renderGitHubReviewFacts(facts, "en")).toContain("Checks are failing");
     expect(renderGitHubReviewFacts(facts, "de")).toContain("Prüfungen sind fehlgeschlagen");
+  });
+
+  it("names decisions on earlier revisions instead of dropping them", async () => {
+    const facts = await readGitHubReviewFacts(upstream(), binding, pull);
+    expect(facts).toMatchObject({
+      decisions: {
+        approved: 1,
+        changesRequested: 0,
+        approvedEarlier: 0,
+        changesRequestedEarlier: 1,
+      },
+    });
+    if ("reason" in facts) throw new Error("Fact block unavailable");
+    expect(renderGitHubReviewFacts(facts, "en")).toContain(
+      "On an earlier revision, not counted above: approvals 0, requests for changes 1.",
+    );
+    expect(renderGitHubReviewFacts(facts, "de")).toContain("Für einen früheren Stand");
+    expect(renderGitHubReviewFacts(facts, "en")).toContain(
+      "At a glance: failing checks 1, approvals on this revision 1, open review conversations 1.",
+    );
+    expect(renderGitHubReviewFacts(facts, "en")).not.toContain("Changed since the same reviewer");
+  });
+
+  describe("decisions by accounts GitHub does not show as a writer", () => {
+    function withReviews(reviews: readonly unknown[]): GitHubReviewRead {
+      return (operation) =>
+        operation.kind === "rest" && operation.path.endsWith("/reviews")
+          ? reply(reviews)
+          : upstream()(operation);
+    }
+
+    it("counts a non-writer change request on this revision apart and says so", async () => {
+      const facts = await readGitHubReviewFacts(
+        withReviews([
+          { commit_id: head, user: { id: 15 }, state: "APPROVED", ...WRITER },
+          {
+            commit_id: head,
+            user: { id: 20 },
+            state: "CHANGES_REQUESTED",
+            author_association: "CONTRIBUTOR",
+          },
+          { commit_id: head, user: { id: 21 }, state: "APPROVED", author_association: "NONE" },
+        ]),
+        binding,
+        pull,
+      );
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.decisions).toMatchObject({
+        approved: 1,
+        changesRequested: 0,
+        outsideApproved: 1,
+        outsideChangesRequested: 1,
+      });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain(
+        "Not counted above, by accounts GitHub does not show as a writer: approvals 1, requests for changes 1.",
+      );
+      expect(renderGitHubReviewFacts(facts, "de")).toContain("Oben nicht mitgezählt");
+    });
+
+    it("leaves the writers' counts and text unchanged and adds no line without such accounts", async () => {
+      const facts = await readGitHubReviewFacts(
+        withReviews([
+          { commit_id: head, user: { id: 15 }, state: "CHANGES_REQUESTED", ...WRITER },
+          {
+            commit_id: base,
+            user: { id: 20 },
+            state: "CHANGES_REQUESTED",
+            author_association: "CONTRIBUTOR",
+          },
+        ]),
+        binding,
+        pull,
+      );
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.decisions).toMatchObject({
+        approved: 0,
+        changesRequested: 1,
+        outsideApproved: 0,
+        outsideChangesRequested: 0,
+      });
+      expect(renderGitHubReviewFacts(facts, "en")).not.toContain("does not show as a writer");
+      expect(renderGitHubReviewFacts(facts, "de")).not.toContain("Oben nicht mitgezählt");
+    });
+  });
+
+  describe("changes since the viewing person's last review", () => {
+    const earlier = "c".repeat(40);
+    function withReview(
+      reviews: readonly unknown[],
+      compare: (page: number) => Promise<GitHubHttpReadResult>,
+    ): GitHubReviewRead {
+      return (operation) => {
+        if (operation.kind === "rest" && operation.path.endsWith("/reviews")) return reply(reviews);
+        if (operation.kind === "rest" && operation.path.includes("/compare/"))
+          return compare(Number(operation.query.get("page")));
+        return upstream()(operation);
+      };
+    }
+    const mine = { commit_id: earlier, user: { id: 15 }, state: "APPROVED" };
+    const names = (from: number, count: number): { filename: string }[] =>
+      Array.from({ length: count }, (_, index) => ({ filename: `f${String(from + index)}.ts` }));
+
+    it("counts commits and files since that review in both languages", async () => {
+      const read = vi.fn(
+        withReview([mine], () => reply({ total_commits: 3, behind_by: 0, files: names(0, 4) })),
+      );
+      const facts = await readGitHubReviewFacts(read, binding, pull);
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.sinceReview).toEqual({
+        commit: earlier,
+        delta: { commits: 3, files: 4, filesAtLeast: false, rewritten: false },
+      });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain(
+        "Changed since the same reviewer's previous review at commit ccccccc: commits 3, files 4.",
+      );
+      expect(renderGitHubReviewFacts(facts, "de")).toContain("Commits 3, Dateien 4.");
+      const compare = read.mock.calls
+        .map(([operation]) => operation)
+        .filter((operation) => operation.kind === "rest" && operation.path.includes("/compare/"));
+      expect(compare).toHaveLength(1);
+    });
+
+    it("does not move the baseline for a comment-only row with no line comment of its own", async () => {
+      const middle = "e".repeat(40);
+      const lineComment = { commit_id: middle, user: { id: 15 }, state: "COMMENTED", body: "" };
+      const read = vi.fn(
+        withReview([mine, lineComment], () =>
+          reply({ total_commits: 3, behind_by: 0, files: names(0, 4) }),
+        ),
+      );
+      const facts = await readGitHubReviewFacts(read, binding, pull);
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.sinceReview?.commit).toBe(earlier);
+      // A review with a text of its own is a review of the whole and does move it.
+      const written = { ...lineComment, body: "Overall this looks fine." };
+      const moved = await readGitHubReviewFacts(
+        withReview([mine, written], () =>
+          reply({ total_commits: 1, behind_by: 0, files: names(0, 1) }),
+        ),
+        binding,
+        pull,
+      );
+      if ("reason" in moved) throw new Error("Fact block unavailable");
+      expect(moved.sinceReview?.commit).toBe(middle);
+    });
+
+    it("moves the baseline for line comments of a Comment review or a single comment, not for replies", async () => {
+      const middle = "e".repeat(40);
+      const bare = { id: 77, commit_id: middle, user: { id: 15 }, state: "COMMENTED", body: "" };
+      const since = async (comments: readonly unknown[]): Promise<string | undefined> => {
+        const read: GitHubReviewRead = (operation) =>
+          operation.kind === "rest" && operation.path.endsWith("/comments")
+            ? reply(comments)
+            : withReview([mine, bare], () =>
+                reply({ total_commits: 3, behind_by: 0, files: names(0, 4) }),
+              )(operation);
+        const facts = await readGitHubReviewFacts(read, binding, pull);
+        if ("reason" in facts) throw new Error("Fact block unavailable");
+        return facts.sinceReview?.commit;
+      };
+      // A "Comment" review of several line comments, and a one-off "Add single comment": GitHub
+      // records both as a comment-only review holding top-level line comments.
+      await expect(
+        since([
+          { id: 1, pull_request_review_id: 77 },
+          { id: 3, pull_request_review_id: 77 },
+        ]),
+      ).resolves.toBe(middle);
+      await expect(since([{ id: 1, pull_request_review_id: 77 }])).resolves.toBe(middle);
+      await expect(since([{ id: 2, pull_request_review_id: 77, in_reply_to_id: 1 }])).resolves.toBe(
+        earlier,
+      );
+      // A line comment under another review does not classify this one.
+      await expect(since([{ id: 4, pull_request_review_id: 78 }])).resolves.toBe(earlier);
+      await expect(since([])).resolves.toBe(earlier);
+    });
+
+    it("shows nothing without an earlier review, for a pending one, or one on the head", async () => {
+      for (const reviews of [
+        [],
+        [{ ...mine, state: "PENDING" }],
+        [mine, { commit_id: head, user: { id: 15 }, state: "COMMENTED", body: "Looks fine." }],
+        [{ ...mine, user: { id: 99 } }],
+      ]) {
+        const read = vi.fn(withReview(reviews, () => reply({ total_commits: 1, files: [] })));
+        const facts = await readGitHubReviewFacts(read, binding, pull);
+        if ("reason" in facts) throw new Error("Fact block unavailable");
+        expect(facts).not.toHaveProperty("sinceReview");
+        expect(
+          read.mock.calls.some(
+            ([operation]) => operation.kind === "rest" && operation.path.includes("/compare/"),
+          ),
+        ).toBe(false);
+      }
+    });
+
+    it("reports a lower bound at GitHub's file cap from one read of one commit", async () => {
+      const read = vi.fn(
+        withReview([mine], () => reply({ total_commits: 9, behind_by: 0, files: names(0, 300) })),
+      );
+      const facts = await readGitHubReviewFacts(read, binding, pull);
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.sinceReview?.delta).toMatchObject({ files: 300, filesAtLeast: true });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain("files at least 300.");
+      const compare = read.mock.calls
+        .map(([operation]) => operation)
+        .filter((operation) => operation.kind === "rest" && operation.path.includes("/compare/"));
+      expect(compare).toHaveLength(1);
+      expect(compare[0]).toMatchObject({ kind: "rest" });
+      expect(compare[0]?.kind === "rest" && compare[0].query.get("per_page")).toBe("1");
+    });
+
+    it("says a change over the response cap is too large to count, never a smaller change", async () => {
+      const cut = (): Promise<GitHubHttpReadResult> =>
+        Promise.resolve({
+          kind: "response",
+          status: 200,
+          headers: new Headers(),
+          body: undefined,
+          truncated: true,
+        });
+      const facts = await readGitHubReviewFacts(withReview([mine], cut), binding, pull);
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.sinceReview).toEqual({
+        commit: earlier,
+        delta: { rewritten: false, tooLarge: true },
+      });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain("the change is too large to count");
+      expect(renderGitHubReviewFacts(facts, "de")).toContain("zu groß");
+      expect(renderGitHubReviewFacts(facts, "en")).not.toContain("could not be read");
+    });
+
+    it("names a rewritten history and an unreadable comparison", async () => {
+      const rewritten = await readGitHubReviewFacts(
+        withReview([mine], () => reply({ total_commits: 2, behind_by: 1, files: names(0, 1) })),
+        binding,
+        pull,
+      );
+      if ("reason" in rewritten) throw new Error("Fact block unavailable");
+      // GitHub lists nothing of what was removed: no count is given, the gone commits are named.
+      expect(rewritten.sinceReview?.delta).toEqual({ rewritten: true, behindBy: 1 });
+      expect(renderGitHubReviewFacts(rewritten, "en")).toContain(
+        "History was rewritten since the same reviewer's previous review at commit ccccccc: no count of changes is given, reviewed commits no longer on the branch 1.",
+      );
+      expect(renderGitHubReviewFacts(rewritten, "en")).not.toContain("commits 2");
+      expect(renderGitHubReviewFacts(rewritten, "de")).toContain("Der Verlauf wurde");
+      const dropped = await readGitHubReviewFacts(
+        withReview([mine], () => reply({ total_commits: 0, behind_by: 5, files: [] })),
+        binding,
+        pull,
+      );
+      if ("reason" in dropped) throw new Error("Fact block unavailable");
+      expect(renderGitHubReviewFacts(dropped, "en")).not.toContain("commits 0");
+      const hostile = await readGitHubReviewFacts(
+        withReview([mine], () => reply({ total_commits: "many", files: "none" })),
+        binding,
+        pull,
+      );
+      if ("reason" in hostile) throw new Error("Fact block unavailable");
+      expect(hostile.sinceReview).toEqual({ commit: earlier });
+      expect(renderGitHubReviewFacts(hostile, "en")).toContain("could not be read");
+    });
   });
 
   it("refuses facts if the pull request head moved while reading", async () => {

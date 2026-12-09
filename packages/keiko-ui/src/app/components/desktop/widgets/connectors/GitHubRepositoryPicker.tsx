@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
+  isGitHubConnectorRepositorySlug,
   MAX_GITHUB_POD_REPOSITORIES,
   type GitHubRepositoryPageFailure,
   type GitHubConnectionIdentity,
@@ -9,7 +10,9 @@ import {
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { findGitHubRepository, listGitHubRepositories } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
+import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
 import styles from "./connectors.module.css";
 
@@ -90,10 +93,11 @@ function GitHubRepositoryFailure({
   readonly problem: RepositoryCatalog["error"];
 }): ReactNode {
   const t = useSettingsTranslate();
+  const locale = useLocale();
   const ui = useOptionalWidgetTranslate();
   if (problem === undefined) return null;
   if (problem === "request") return <p role="alert">{ui("githubPods.repositoriesFailed")}</p>;
-  return <p role="alert">{t(`settings.github.failure.${problem.reason}`)}</p>;
+  return <p role="alert">{githubFailureMessage(t, problem, locale)}</p>;
 }
 
 function RepositoryList({
@@ -136,9 +140,6 @@ function EmptyRepositories({
   return <p className="acx-meta">{t("githubPods.noRepositories")}</p>;
 }
 
-// GitHub's own shape of an owner and a repository name; the server decides again.
-const REPOSITORY_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/u;
-
 type LookupProblem = GitHubRepositoryPageFailure | "request" | "invalid";
 
 interface RepositoryLookup {
@@ -153,7 +154,8 @@ function useRepositoryLookup(connection: GitHubConnectionIdentity): RepositoryLo
   const request = useRef<AbortController>(undefined);
   useEffect(() => (): void => request.current?.abort(), []);
   const find = async (name: string): Promise<GitHubRepositoryIdentity | undefined> => {
-    if (!REPOSITORY_NAME.test(name)) {
+    // The product contract's own slug rule (owners may contain an underscore); the server decides again.
+    if (!isGitHubConnectorRepositorySlug(name)) {
       setProblem("invalid");
       return undefined;
     }
@@ -184,11 +186,12 @@ function useRepositoryLookup(connection: GitHubConnectionIdentity): RepositoryLo
 
 function LookupFailure({ problem }: { readonly problem: LookupProblem | undefined }): ReactNode {
   const t = useSettingsTranslate();
+  const locale = useLocale();
   const ui = useOptionalWidgetTranslate();
   if (problem === undefined) return null;
   if (problem === "invalid") return <p role="alert">{ui("githubPods.repositoryByNameInvalid")}</p>;
   if (problem === "request") return <p role="alert">{ui("githubPods.repositoryByNameFailed")}</p>;
-  return <p role="alert">{t(`settings.github.failure.${problem.reason}`)}</p>;
+  return <p role="alert">{githubFailureMessage(t, problem, locale)}</p>;
 }
 
 function NameField({

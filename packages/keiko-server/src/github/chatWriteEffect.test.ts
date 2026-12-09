@@ -6,7 +6,7 @@ import {
   type GitHubEverydayWriteInput,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import { validateToolArguments } from "@oscharko-dev/keiko-tool-catalog";
-import { exactGitHubWriteEffect } from "./chatWriteEffect.js";
+import { createCardlessRerunLimit, exactGitHubWriteEffect } from "./chatWriteEffect.js";
 import { requestsGitHubChange } from "./reviewIntent.js";
 
 type Operation = GitHubEverydayWriteInput["operation"];
@@ -117,6 +117,12 @@ it.each<[Operation, string, Fields, Fields]>([
     { branch: "team/work" },
     { branch: "team/other" },
   ],
+  [
+    "github.rerun-failed-jobs",
+    "Run the failed jobs of workflow run 55 of pull request #7 again.",
+    { number: 7, runId: 55 },
+    { runId: 56 },
+  ],
   ["github.mark-ready", "Mark pull request #7 ready for review", { number: 7 }, { number: 8 }],
   [
     "github.resolve-thread",
@@ -164,6 +170,36 @@ it.each<[Operation, string, Fields, Fields]>([
   expect(requestsGitHubChange(text)).toBe(true);
   expect(exactGitHubWriteEffect(text, write(operation, fields))).toBe(true);
   expect(exactGitHubWriteEffect(text, write(operation, { ...fields, ...altered }))).toBe(false);
+});
+
+it("keeps a vague, prohibited or questioned re-run subject to a decision", () => {
+  const rerun = write("github.rerun-failed-jobs", { number: 7, runId: 55 });
+  for (const text of [
+    "Rerun the failed jobs",
+    "Rerun the failed jobs of pull request #7",
+    "Run the failed jobs of workflow run 55 again",
+  ])
+    expect(exactGitHubWriteEffect(text, rerun)).toBe(false);
+  for (const text of [
+    "Do not run the failed jobs of workflow run 55 of pull request #7 again.",
+    "Run the failed jobs of workflow run 55 of pull request #7 again?",
+  ])
+    expect(requestsGitHubChange(text)).toBe(false);
+});
+
+// #4659 review: one exact sentence re-ran the same run again and again without a card when the run
+// kept failing inside the turn.
+it("lets one sentence lift the card for one re-run of each run in a turn", () => {
+  const limit = createCardlessRerunLimit();
+  const first = write("github.rerun-failed-jobs", { number: 7, runId: 55 });
+  const other = write("github.rerun-failed-jobs", { number: 7, runId: 56 });
+  expect(limit(first)).toBe(true);
+  expect(limit(first)).toBe(false);
+  expect(limit(first)).toBe(false);
+  expect(limit(other)).toBe(true);
+  expect(limit(write("github.update-issue", { number: 7, state: "closed" }))).toBe(true);
+  expect(limit(write("github.update-issue", { number: 7, state: "closed" }))).toBe(true);
+  expect(createCardlessRerunLimit()(first)).toBe(true);
 });
 
 it("keeps descriptive and underspecified effects subject to a decision", () => {
@@ -260,4 +296,17 @@ it("leaves a release creation with undeclared fields, and every publication, to 
     ).toBe(false);
   expect(requestsGitHubChange("Publish the release v1.2.0 in team/first")).toBe(true);
   expect(requestsGitHubChange("Show the release v1.2.0 in team/first")).toBe(false);
+});
+
+// #4659 review round 8: the trailing "?" is not stripped into a card-less write.
+it("keeps a question about a delete or close subject to a decision", () => {
+  const remove = write("github.delete-branch", { branch: "feature/x" });
+  const close = write("github.update-issue", { number: 7, state: "closed" });
+  expect(exactGitHubWriteEffect("Delete branch feature/x", remove)).toBe(true);
+  expect(exactGitHubWriteEffect("Delete branch feature/x?", remove)).toBe(false);
+  expect(exactGitHubWriteEffect("Close issue #7", close)).toBe(true);
+  expect(exactGitHubWriteEffect("Close issue #7?", close)).toBe(false);
+  expect(exactGitHubWriteEffect("Schließe issue #7?", close)).toBe(false);
+  expect(exactGitHubWriteEffect("Can you close issue #7?", close)).toBe(true);
+  expect(exactGitHubWriteEffect("Kannst du close issue #7?", close)).toBe(true);
 });

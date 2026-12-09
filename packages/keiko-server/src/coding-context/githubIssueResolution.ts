@@ -404,7 +404,7 @@ async function readIssue(
     // from a genuine read failure — see `GitHubIssueResolutionReason`'s doc comment.
     if (
       error instanceof GitHubCodeContextPortError &&
-      (error.code === "connector-transient-failure" || error.code === "gh-transient-failure")
+      error.code === "connector-transient-failure"
     ) {
       return refuse("issue-unavailable", "read-transient-failure", error);
     }
