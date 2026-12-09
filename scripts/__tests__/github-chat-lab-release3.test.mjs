@@ -394,22 +394,20 @@ function auditLab({ pages, reviews, storePosts = true }) {
     if (storePosts) rows.push({ id: rows.length + 100, state: "COMMENTED", ...options.data });
     return {};
   };
-  const fixedReads = new Map([
-    ["/commits", () => [{ sha: COMMIT }]],
-    [
-      "/pulls",
-      (url) =>
-        (pages[Number(url.searchParams.get("page")) - 1] ?? []).map((number) => ({ number })),
-    ],
-    [`/contents/${AUDIT_TEMPLATE_PATH}`, () => encoded],
-  ]);
+  const pullsPage = (url) =>
+    (pages[Number(url.searchParams.get("page")) - 1] ?? []).map((number) => ({ number }));
+  const contentsPath = `/contents/${AUDIT_TEMPLATE_PATH}`;
+  const fixedRead = (url) => {
+    if (url.pathname === "/commits") return [{ sha: COMMIT }];
+    if (url.pathname === "/pulls") return pullsPage(url);
+    if (url.pathname === contentsPath) return encoded;
+    throw new Error(`unexpected native read ${url.pathname}`);
+  };
   const nativeRead = (suffix, options) => {
     const url = new URL(suffix, "https://lab.invalid");
     const pull = /^\/pulls\/(\d+)\/reviews$/u.exec(url.pathname);
     if (pull !== null) return reviewCall(pull[1], url, options);
-    const answer = fixedReads.get(url.pathname);
-    if (answer === undefined) throw new Error(`unexpected native read ${url.pathname}`);
-    return answer(url);
+    return fixedRead(url);
   };
   // A rejected promise, never a synchronous throw, as the real transport would give.
   const native = (suffix, options = {}) =>
