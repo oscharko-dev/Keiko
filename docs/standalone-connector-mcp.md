@@ -205,11 +205,13 @@ Keiko can use the servers too, in place of a Jira or GitHub Pod. In **Settings �
 **Add MCP server**. Give it a name such as `keiko-github` and choose **Program on this computer**.
 Enter the full path of the installed command as **Start program**. Put `--config` on the first line
 of **Arguments** and the configuration file's full path on the second. Keiko starts a local
-program with a short search path: the program's own folder, `/usr/bin` and `/bin`. The command
-finds `node` only if `node` is in the same folder, as it is after a global npm install with
-Homebrew, nvm or the Node.js installer. Otherwise, enter the full path of `node` as **Start
-program**, and put the installed `keiko-github-mcp.mjs` (or `keiko-jira-mcp.mjs`) on the first line
-of **Arguments**, before `--config`. Select **Save and connect**.
+program with a short search path: the program's own folder and the system folders (`/usr/bin` and
+`/bin` on macOS and Linux, `System32` and the Windows folder on Windows). The command finds `node`
+only if `node` is in the same folder. On macOS and Linux it is after a global npm install with
+Homebrew, nvm or the Node.js installer. On Windows, npm puts the command in `%AppData%\npm`, away
+from `node.exe`. Where `node` is not beside the command, enter the full path of `node` (or `node.exe`) as **Start program**,
+and put the installed `keiko-github-mcp.mjs` (or `keiko-jira-mcp.mjs`) on the first line of
+**Arguments**, before `--config`. Select **Save and connect**.
 The card shows `Connected · Tools: 4`. The default profile's tools only read, so under **Edit →
 Tool permissions** set each of them to **Read only**. Keiko treats a new tool as able to change
 data, so without that, Ask for approval and Supervised workspace ask before every call. A Chat can
