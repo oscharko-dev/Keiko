@@ -174,6 +174,24 @@ function connectorState(directory: string, db: DatabaseSync, writer: DatabaseSyn
 }
 
 const UNOPENABLE_STATE = "The standalone state database cannot be opened. Restore or remove it.";
+const BUSY_STATE =
+  "The standalone state database is busy with a write of the running server. Run the check again.";
+const UNFINISHED_STATE =
+  "The standalone state database holds an unfinished write that the next server start completes. Start the server once, then run the check again. Keep the file and its journal.";
+// SQLite's primary result codes for a held lock, and the extended read-only code for a hot journal
+// (SQLITE_READONLY_ROLLBACK, 8 | 3 << 8) or a WAL that needs recovery (SQLITE_READONLY_RECOVERY).
+const SQLITE_BUSY_CODES: ReadonlySet<number> = new Set([5, 6]);
+const SQLITE_UNFINISHED_CODES: ReadonlySet<number> = new Set([264, 776]);
+const CHECK_BUSY_TIMEOUT_MS = 2500;
+
+/** What a read-only check says for an SQLite failure: only a damaged file is told to be replaced. */
+function stateOpenGuidance(error: unknown): string {
+  const code =
+    typeof error === "object" && error !== null && "errcode" in error ? error.errcode : undefined;
+  if (typeof code !== "number") return UNOPENABLE_STATE;
+  if (SQLITE_BUSY_CODES.has(code & 0xff)) return BUSY_STATE;
+  return SQLITE_UNFINISHED_CODES.has(code) ? UNFINISHED_STATE : UNOPENABLE_STATE;
+}
 
 function assertReadableState(db: DatabaseSync): void {
   const version = db.prepare("PRAGMA user_version").get()?.user_version;
@@ -191,11 +209,12 @@ function assertReadableState(db: DatabaseSync): void {
 function verifyExistingState(path: string): void {
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(path, { readOnly: true });
+    // The same wait a server's own handle has, so a check beside a running write is not refused.
+    db = new DatabaseSync(path, { readOnly: true, timeout: CHECK_BUSY_TIMEOUT_MS });
     assertReadableState(db);
   } catch (error) {
     if (error instanceof InputError) throw error;
-    throw new InputError(UNOPENABLE_STATE);
+    throw new InputError(stateOpenGuidance(error));
   } finally {
     if (db?.isOpen === true) db.close();
   }

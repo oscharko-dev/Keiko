@@ -413,6 +413,45 @@ describe("what stops the join of a pull once the transport deadline has passed",
   }, 30_000);
 });
 
+describe("a connected pull of a branch that shares its name with a tag", () => {
+  // #4659 review: `symbolic-ref --short` prints `heads/main` when a tag is also named `main`, so the
+  // pull stopped before its import as though the checkout had moved.
+  it("imports and joins instead of stopping as a changed checkout", async () => {
+    const root = repository();
+    nativeGit(
+      root,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--allow-empty",
+      "--quiet",
+      "-m",
+      "Base",
+    );
+    nativeGit(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    nativeGit(root, "branch", "--set-upstream-to=origin/main");
+    nativeGit(root, "tag", "main");
+    const importAdmitted: boolean[] = [];
+    vi.mocked(createGitHubNativeFetch).mockImplementation(
+      (scope) => async (): Promise<GitProcessResult> => {
+        importAdmitted.push(await scope.importIsCurrent());
+        return success();
+      },
+    );
+    const result = await runSyncExecute("pull", root, "origin", {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: connector(() => true),
+      activityLog: captureActivityLog().sink,
+    });
+    expect(importAdmitted).toEqual([true]);
+    expect(result.outcome).toBe("succeeded");
+  });
+});
+
 describe("the remote a branch with a non-ASCII name is configured for", () => {
   it("is read from the branch's own configuration, not replaced by origin", async () => {
     const root = repository();

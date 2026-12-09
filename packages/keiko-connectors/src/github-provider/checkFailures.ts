@@ -424,9 +424,22 @@ function isKeyLine(line: string): boolean {
   const colon = rest.indexOf(":");
   if (colon === -1) return false;
   const tail = rest.slice(colon + 1).trim();
-  if (tail === "") return true;
+  if (tail.startsWith("#")) return true;
   const comment = tail.search(COMMENT_START);
-  return BLOCK_SCALAR_HEADER.test(comment === -1 ? tail : tail.slice(0, comment).trimEnd());
+  const value = withoutNodeProperties(comment === -1 ? tail : tail.slice(0, comment).trimEnd());
+  return value === "" || BLOCK_SCALAR_HEADER.test(value);
+}
+
+/**
+ * The value without the anchor (`&name`) and tag (`!tag`, `!!str`) words before it, so
+ * `key: &pw` reads as a bare key and `key: !!str |` as a block marker. A multi-line quoted scalar
+ * (`key: "first`) has no marker and stays a documented limit.
+ */
+function withoutNodeProperties(value: string): string {
+  const words = value.split(/\s+/u);
+  let index = 0;
+  while (index < words.length && /^[&!]/u.test(words[index] ?? "")) index += 1;
+  return words.slice(index).join(" ");
 }
 
 function indentOf(line: string): number {
@@ -437,7 +450,8 @@ function indentOf(line: string): number {
  * The lines above a window that can own its first line: the chain of less indented `key:` or
  * `key: |` lines up to the top level, and the key of a list at the window's own indent when the
  * window starts with `- ` items. A less indented line that is no key (the first line of a block
- * scalar) is walked past: the value lines below it still belong to the key above it.
+ * scalar) is walked past and lowers the indent the next key must stay below, so a key above
+ * unrelated top-level lines never owns the window.
  */
 function owningKeys(lines: readonly string[], start: number): readonly string[] {
   const first = lines.slice(start).find((line) => line.trim() !== "");
@@ -447,7 +461,12 @@ function owningKeys(lines: readonly string[], start: number): readonly string[] 
   const chain: string[] = [];
   for (let index = start - 1; index >= 0 && (indent > 0 || listItems); index -= 1) {
     const line = lines[index] ?? "";
-    if (!ownsLine(line, indent, listItems)) continue;
+    if (!ownsLine(line, indent, listItems)) {
+      // Any indented line between key and window ends the key's reach: only a less indented
+      // line (a block value's first line) may be walked past, and only down to its own indent.
+      if (line.trim() !== "") indent = Math.min(indent, indentOf(line));
+      continue;
+    }
     chain.unshift(line);
     indent = indentOf(line);
     listItems = false;

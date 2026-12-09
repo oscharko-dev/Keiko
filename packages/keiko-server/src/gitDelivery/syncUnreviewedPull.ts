@@ -34,11 +34,13 @@ async function currentBranch(
   read: GitProcessRunner,
   options: GitProcessOptions,
 ): Promise<string | undefined> {
+  // The full ref: `--short` prints `heads/<name>` when a tag carries the branch's name.
   const head = await read(
-    [...GIT_BASE_ARGS, "-C", options.cwd, "symbolic-ref", "--quiet", "--short", "HEAD"],
+    [...GIT_BASE_ARGS, "-C", options.cwd, "symbolic-ref", "--quiet", "HEAD"],
     readOptions(options),
   );
-  const branch = head.stdout.trim();
+  const ref = head.stdout.trim();
+  const branch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "";
   return head.exitCode === 0 && !head.truncated && branch !== "" ? branch : undefined;
 }
 

@@ -1,5 +1,8 @@
+import { spawn } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
+  mkdirSync,
   statSync,
   existsSync,
   readdirSync,
@@ -14,6 +17,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { recordStandalone } from "./activity.js";
 import { DatabaseSync } from "node:sqlite";
+import { InputError } from "./config.js";
 import { openConnectorState } from "./state.js";
 
 /** Every byte under the log folder, so a test sees what a check appended. */
@@ -31,6 +35,26 @@ function inDirectory(test: (directory: string) => void): void {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-connector-state-"));
   try {
     test(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** The guidance a check of the directory refuses with; empty when the check passes. */
+function checkGuidance(directory: string, connector: "jira" | "github"): string {
+  try {
+    openConnectorState(directory, connector, "check").close();
+    return "";
+  } catch (error) {
+    if (error instanceof InputError) return error.guidance;
+    throw error;
+  }
+}
+
+async function inDirectoryAsync(test: (directory: string) => Promise<void>): Promise<void> {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-connector-state-"));
+  try {
+    await test(directory);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -255,6 +279,91 @@ describe.each(["jira", "github"] as const)(
         openConnectorState(directory, connector, "check").close();
         expect(readFileSync(path)).toEqual(bytes);
         expect(statSync(path).mtimeMs).toBe(mtime);
+      });
+    });
+
+    // #4659 review: the read-only check had no busy timeout, so a check beside a server's write
+    // failed, and it advised removing a database whose journal guards against replayed writes.
+    it("waits for a running write instead of refusing the database", async () => {
+      await inDirectoryAsync(async (directory) => {
+        openConnectorState(directory, connector).close();
+        const path = join(directory, `${connector}.sqlite`);
+        const writer = spawn(
+          process.execPath,
+          [
+            "-e",
+            `const { DatabaseSync } = require("node:sqlite");
+             const db = new DatabaseSync(process.argv[1]);
+             db.exec("BEGIN EXCLUSIVE");
+             process.stdout.write("held\\n");
+             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+             db.exec("COMMIT");
+             db.close();`,
+            path,
+          ],
+          { stdio: ["ignore", "pipe", "inherit"] },
+        );
+        const exited = new Promise<number | null>((resolve) => writer.once("exit", resolve));
+        try {
+          await new Promise<void>((resolve, reject) => {
+            writer.stdout.once("data", () => {
+              resolve();
+            });
+            writer.once("exit", () => {
+              reject(new Error("the writer ended before it held the lock"));
+            });
+          });
+          expect(() => {
+            openConnectorState(directory, connector, "check").close();
+          }).not.toThrow();
+        } finally {
+          writer.kill();
+          await exited;
+        }
+      });
+    });
+
+    it("says the database is busy, never to remove it, while a write stays held", () => {
+      inDirectory((directory) => {
+        openConnectorState(directory, connector).close();
+        const writer = new DatabaseSync(join(directory, `${connector}.sqlite`));
+        writer.exec("BEGIN EXCLUSIVE");
+        try {
+          const guidance = checkGuidance(directory, connector);
+          expect(guidance).toMatch(/busy with a write/u);
+          expect(guidance).not.toMatch(/remove/u);
+        } finally {
+          writer.exec("ROLLBACK");
+          writer.close();
+        }
+      });
+    });
+
+    it("names an unfinished write that the next start completes, and keeps the file", () => {
+      inDirectory((directory) => {
+        const source = join(directory, "source");
+        const target = join(directory, "target");
+        mkdirSync(source, { mode: 0o700 });
+        mkdirSync(target, { mode: 0o700 });
+        openConnectorState(source, connector).close();
+        const sourcePath = join(source, `${connector}.sqlite`);
+        const writer = new DatabaseSync(sourcePath);
+        writer.exec("PRAGMA cache_size=1; BEGIN; CREATE TABLE spill (a BLOB);");
+        writer.exec("INSERT INTO spill VALUES (randomblob(400000)), (randomblob(400000))");
+        // A copy taken mid-write is what a crash leaves: the database and its hot journal.
+        const targetPath = join(target, `${connector}.sqlite`);
+        copyFileSync(sourcePath, targetPath);
+        copyFileSync(`${sourcePath}-journal`, `${targetPath}-journal`);
+        writer.exec("ROLLBACK");
+        writer.close();
+        const guidance = checkGuidance(target, connector);
+        expect(guidance).toMatch(/unfinished write/u);
+        expect(guidance).not.toMatch(/remove/u);
+        expect(existsSync(`${targetPath}-journal`)).toBe(true);
+        openConnectorState(target, connector).close();
+        expect(() => {
+          openConnectorState(target, connector, "check").close();
+        }).not.toThrow();
       });
     });
 

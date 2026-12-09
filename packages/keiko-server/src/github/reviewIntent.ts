@@ -178,6 +178,10 @@ const REPORT_NOUNS = new Set(
   ),
 );
 const RELATIVE_WORDS = new Set("what which was welche welcher welches welchen welchem".split(" "));
+// What sits between the re-run verb and its object: the target ("for PR #7", "von PR #7").
+const TARGET_WORDS = new Set(
+  "for für on auf in im of von at an pr prs pull request requests issue issues branch".split(" "),
+);
 const ARTICLES = new Set(
   "the a an this that these those die der das den dem des diese dieser dieses diesen diesem eine einen einer".split(
     " ",
@@ -207,7 +211,8 @@ const OBJECT_FILLERS = new Set(
 function rerunObjectNamed(request: string): boolean {
   const words = withoutNameTokens(request).match(/\p{L}[\p{L}-]*/gu) ?? [];
   for (const word of words.slice(1)) {
-    if (ARTICLES.has(word) || OBJECT_FILLERS.has(word) || /^kein\p{L}*$/u.test(word)) continue;
+    if (ARTICLES.has(word) || OBJECT_FILLERS.has(word) || TARGET_WORDS.has(word)) continue;
+    if (/^kein\p{L}*$/u.test(word)) continue;
     return word.split("-").some((part) => RERUN_OBJECTS.has(part));
   }
   return false;
@@ -291,12 +296,15 @@ export function hasGitHubProhibition(command: string): boolean {
   return PROHIBITION.test(command) || NEGATIVE_PREFIX.test(command);
 }
 
+// "Tell me whether issue #7 is closed": the person asks to be told, whatever the verb that follows.
+const TELL_ME = /^(?:(?:tell|show|let) (?:me|us)|(?:sage?|zeige?|erkläre?) (?:mir|uns))\b/u;
 function affirmativeGitHubClause(request: string): boolean {
   return (
     !hasGitHubProhibition(request) &&
     !HYPOTHETICAL.test(request) &&
     !NOUN_PHRASE.test(request) &&
     !READ_REQUEST.test(request) &&
+    !TELL_ME.test(request) &&
     namesGitHubTarget(request)
   );
 }
@@ -313,6 +321,9 @@ function leadingChange(request: string): boolean {
   const [first] = request.split(" ", 1);
   return CHANGE_VERBS.has(first ?? "") || /^(?:squash|rebase)[ -]merge\b/u.test(request);
 }
+
+// "Close issue #7, please?" and "Issue #7 bitte schließen?" ask politely for the change.
+const POLITE = /(?:^|[\s,])(?:please|pls|bitte|ok|okay)(?=[\s,]|$)/u;
 
 function changeClause(clause: string, question: boolean): boolean {
   const request = removeRequestPrefixes(clause);
@@ -348,8 +359,12 @@ function finalChangeRequested(request: string, addressed: boolean): boolean {
   );
 }
 
-function changeSentence(text: string, question: boolean): boolean {
-  const sentence = text.split(/:(?= |$)/u, 1)[0]?.trim() ?? "";
+function changeSentence(text: string, asked: boolean): boolean {
+  const [head = "", ...body] = text.split(/:(?= |$)/u);
+  const sentence = head.trim();
+  // The text after a command's first colon is its body ("Comment on issue #7: Is it fixed?"): a
+  // question mark there belongs to the quoted text. A polite form still requests the change.
+  const question = asked && body.length === 0 && !POLITE.test(sentence);
   const command = removeRequestPrefixes(sentence);
   if (
     HYPOTHETICAL.test(command) ||

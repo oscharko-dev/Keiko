@@ -205,6 +205,30 @@ describe("repository-bound Chat Git reads", () => {
     });
   });
 
+  // #4659 lab: on a branch without a commit the history was a bare empty list, and a model asked
+  // whether the branch had any commit answered from it without the files the status view lists.
+  it("states that a branch without a commit has none and points to the status view", async () => {
+    const { call, root } = fixture();
+    await expect(call({ view: "history" })).resolves.toMatchObject({
+      data: {
+        outcome: "observed",
+        content: {
+          entries: [],
+          noCommitYet: true,
+          note: "The branch has no commit yet. The status view lists its files.",
+        },
+      },
+    });
+    git(root, "add", "--", "fixture.txt");
+    git(root, "commit", "-m", "Fixture");
+    for (const args of [{ view: "history" }, { view: "history", skip: 1 }]) {
+      const result = await call(args);
+      expect(result.data).toMatchObject({ outcome: "observed" });
+      expect(result.data.content).not.toHaveProperty("noCommitYet");
+      expect(result.data.content).not.toHaveProperty("note");
+    }
+  });
+
   it("shortens a branch list too long for one answer instead of refusing it", async () => {
     const { call, root } = fixture();
     git(root, "add", "--", "fixture.txt");

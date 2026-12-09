@@ -233,11 +233,16 @@ function directHttps(url: string): boolean {
 async function samePullBranch(invocation: SyncInvocation): Promise<boolean> {
   const { preview } = invocation;
   if (preview.operation !== "pull") return true;
-  const [branch, upstream] = await Promise.all([
-    localRead(["symbolic-ref", "--quiet", "--short", "HEAD"], invocation),
+  const [head, upstream] = await Promise.all([
+    localRead(["symbolic-ref", "--quiet", "HEAD"], invocation),
     localRead(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], invocation),
   ]);
-  return branch?.trim() === preview.branch && upstream?.trim() === preview.upstream?.ref;
+  // The full ref: `--short` prints `heads/<name>` when a tag carries the branch's name.
+  return (
+    preview.branch !== undefined &&
+    head?.trim() === `refs/heads/${preview.branch}` &&
+    upstream?.trim() === preview.upstream?.ref
+  );
 }
 
 function unavailableSync(timedOut: boolean): GitProcessResult {

@@ -139850,7 +139850,7 @@
     {
       "op": "chat.git.read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:410",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitRead.ts:432",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

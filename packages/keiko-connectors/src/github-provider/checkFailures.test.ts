@@ -514,6 +514,34 @@ describe("the end of a failed job's log", () => {
     expect(text).not.toContain("filler-");
   });
 
+  it("keeps the failure lines readable when a credential key is far above the window", async () => {
+    const text = await excerptOf([
+      "password:",
+      "login prompt shown",
+      ...Array.from({ length: 500 }, () => "PASS"),
+      "FAIL src/payment.test.ts",
+      ...Array.from({ length: 45 }, (_, index) => `    assertion-${String(index)} failed`),
+    ]);
+    expect(text).toContain("assertion-44 failed");
+    expect(text).not.toContain("[REDACTED]");
+  });
+
+  it.each([
+    ["an anchor", "password: &pw |"],
+    ["a tag", "password: !!str |"],
+    ["a comment after a bare key", "password: # the value"],
+    ["only an anchor", "password: &pw"],
+    ["an anchor and a comment", "password: &pw # the value"],
+  ])("masks a block value whose key line carries %s", async (_name, keyLine) => {
+    const secret = ["anchored", "block", "value"].join("-");
+    const text = await excerptOf(["config:", `  ${keyLine}`, ...fill("    "), `    ${secret}`]);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain("filler-");
+  });
+
+  // Documented limit: a multi-line quoted scalar (`password: "first`) is not recognised as a key
+  // line, so its continuation lines stay readable when the key is above the window.
+
   it("masks list items at a credential key's own indent when the key is above the window", async () => {
     const secret = ["listed", "token", "value"].join("-");
     const text = await excerptOf(["config:", "  token:", ...fill("  - "), `  - ${secret}`]);

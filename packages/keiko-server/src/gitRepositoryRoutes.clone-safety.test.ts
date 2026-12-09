@@ -1,7 +1,15 @@
 // #4659 findings 22-29: what a clone keeps and removes, who may cancel it, how it ends in the
 // Activity Log, and how a connected clone transfers and checks out.
 
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { lstat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -415,6 +423,26 @@ describe("finding 23: the destination is claimed, and only this run's own folder
       deps(),
     );
     expect(answer).toMatchObject({ status: 409, body: { error: { code: "DESTINATION_EXISTS" } } });
+  });
+
+  // #4659 review: a destination folder that denies access made the repository probe throw, and the
+  // clone answered 400 "The clone request is invalid" instead of the plain "exists" refusal.
+  it("keeps destination-exists for a folder it may not read", async () => {
+    const destination = join(tmp, "app");
+    mkdirSync(destination);
+    chmodSync(destination, 0o000);
+    try {
+      const answer = await handler()(
+        ctx({ repositoryUrl: URL_, destinationPath: destination }),
+        deps(),
+      );
+      expect(answer).toMatchObject({
+        status: 409,
+        body: { error: { code: "DESTINATION_EXISTS" } },
+      });
+    } finally {
+      chmodSync(destination, 0o700);
+    }
   });
 
   it.each(["EPERM", "EACCES", "EBUSY"])(

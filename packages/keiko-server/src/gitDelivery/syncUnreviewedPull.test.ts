@@ -80,6 +80,29 @@ describe("a pull that names another remote than the branch's upstream remote", (
     expect(JSON.stringify(stopped)).not.toContain(root);
   });
 
+  // #4659 review: with a tag named like the branch, `symbolic-ref --short` printed `heads/main`, so
+  // the branch's upstream remote was not found and the other remote was not refused.
+  it("is refused as well when a tag shares the branch's name", async () => {
+    const root = repository();
+    git(root, "tag", "main");
+    const network = vi.fn<GitProcessRunner>(() => Promise.reject(new Error("must not fetch")));
+    const worktree = vi.fn<GitProcessRunner>(() => Promise.reject(new Error("must not join")));
+    const log = captureActivityLog();
+    const result = await pullInTwoSteps(network, worktree, defaultGitProcessRunner, {
+      activityLog: log.sink,
+      correlationId: "other-remote-tag",
+    })([...GIT_BASE_ARGS, "-C", root, "pull", "--ff-only", "--no-edit", "mirror"], {
+      cwd: root,
+      maxBytes: 65_536,
+      timeoutMs: 30_000,
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(network).not.toHaveBeenCalled();
+    expect(log.withOp("git.sync.destination-pin.stopped")).toMatchObject([
+      { correlationId: "other-remote-tag", extra: { stage: "other-remote" } },
+    ]);
+  });
+
   it("does not refuse a pull that names the upstream remote itself", async () => {
     const root = repository();
     const network = vi.fn<GitProcessRunner>(() =>

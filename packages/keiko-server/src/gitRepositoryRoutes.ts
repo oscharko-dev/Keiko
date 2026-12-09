@@ -429,7 +429,8 @@ async function holdsRequestedClone(
   repositoryUrl: string,
   correlationId: string | undefined,
 ): Promise<boolean> {
-  if (!(await hasOwnGitDirectory(destination))) return false;
+  // A folder Keiko may not read cannot be shown to hold the clone, so it keeps "exists" as well.
+  if (!(await hasOwnGitDirectory(destination).catch((): boolean => false))) return false;
   const read = observedGitRunner(defaultGitProcessRunner, processServerLogSink(), correlationId);
   const origin = await read(["config", "--local", "--get", "remote.origin.url"], {
     cwd: destination,

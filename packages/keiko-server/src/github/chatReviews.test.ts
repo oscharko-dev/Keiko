@@ -244,3 +244,37 @@ it.each([
 ])("still offers the write catalog for the request %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(true);
 });
+
+// #4659 review round 9: the text after a command's first colon is its body, so a question mark
+// inside a comment or an issue text never turns the command into an unaddressed question.
+it.each([
+  "Comment on issue #7: Is this still relevant?",
+  "Kommentiere Issue #7: Wann kommt der Fix?",
+  "Kommentiere PR #7: Bitte prüfen?",
+  "Create an issue: why does the export fail?",
+])("offers the write catalog for the command with a quoted question body %j", (command) => {
+  expect(requestsGitHubChange(command)).toBe(true);
+});
+
+// A polite form is still a request; the card decides.
+it.each(["Close issue #7, please?", "Close issue #7, ok?", "Issue #7 bitte schließen?"])(
+  "offers the write catalog for the polite question form %j",
+  (command) => {
+    expect(requestsGitHubChange(command)).toBe(true);
+  },
+);
+
+it.each(["Starte für PR #7 keine Jobs neu", "Rerun for PR #7 no checks"])(
+  "keeps the negated re-run with a target before its object %j out of the write catalog",
+  (command) => {
+    expect(requestsGitHubChange(command)).toBe(false);
+  },
+);
+
+it.each([
+  "Should I close issue #7?",
+  "Can you tell me whether issue #7 is closed?",
+  "Is issue #7 closed?",
+])("keeps the genuine question %j out of the write catalog", (command) => {
+  expect(requestsGitHubChange(command)).toBe(false);
+});
