@@ -225,7 +225,9 @@ the server declines a write that Keiko asks for, and nothing reaches Jira or Git
 exception is a Jira configuration with writes enabled and `"unconfirmedWrites": true`: it allows
 Jira writes from a client without forms, Keiko included. In Ask for approval and Supervised
 workspace, Keiko's own tool permission is then the only question asked. In Full access, Keiko asks
-nothing before a write, so such a Jira write runs without any question. Keiko writes through a Pod.
+nothing before a write, so such a Jira write runs without any question. A write that a Jira or
+GitHub Pod governs takes a separate path: attach the Pod in Chat. That path does not use the
+standalone server.
 Keiko admits a server's tool list only if every input schema passes its bound for patterns. The
 tests in `packages/keiko-connector-mcp` check both servers' lists against that bound.
 
