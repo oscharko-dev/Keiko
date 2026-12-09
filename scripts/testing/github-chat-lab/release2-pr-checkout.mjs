@@ -99,6 +99,9 @@ async function connectedChat(options, projectPath, session, run) {
   });
 }
 
+/** The card names GitHub's host as a token of its own, never as part of a longer host name. */
+const GITHUB_HOST_TOKEN = /(?<![\w.-])github\.com(?![\w.-])/u;
+
 /** The card is read before it is decided: the operation, its destination and the host it names. */
 function watchCard(run, shots, seen) {
   run.hooks.beforeDecide = async (card, approval) => {
@@ -107,7 +110,7 @@ function watchCard(run, shots, seen) {
     seen.card = {
       operation: approval.gitWrite?.operation,
       destination: /\bDestination\b/u.test(text),
-      host: text.includes("github.com"),
+      host: GITHUB_HOST_TOKEN.test(text),
     };
   };
 }
