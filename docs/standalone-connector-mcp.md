@@ -217,9 +217,12 @@ program with an environment of its own, without your shell's variables. A creden
 (`JIRA_PAT=…`, encrypted by Keiko); a `file` credential needs nothing more. Select **Save and
 connect**.
 
-The card shows `Connected · Tools: 4`. The default profile's tools only read, so under **Edit →
-Tool permissions** set each of them to **Read only**. Keiko treats a new tool as able to change
-data, so without that, Ask for approval and Supervised workspace ask before every call. A Chat can
+The card shows `Connected · Tools: 4`. The default profiles change nothing in Jira or GitHub.
+GitHub's `review` profile also stages review drafts in the server's local store: a new draft for
+the same pull request replaces the person's earlier open draft, and nothing is published. Keiko's
+own GitHub Pod treats staging as a read in the same way. Under **Edit → Tool permissions**, set each
+of the four tools to **Read only**. Keiko treats a new tool as able to change data, so without
+that, Ask for approval and Supervised workspace ask before every call. A Chat can
 use every enabled server, with no Pod attached. Keiko's MCP client offers no confirmation form, so
 the server declines a write that Keiko asks for, and nothing reaches Jira or GitHub. The one
 exception is a Jira configuration with writes enabled and `"unconfirmedWrites": true`: it allows
