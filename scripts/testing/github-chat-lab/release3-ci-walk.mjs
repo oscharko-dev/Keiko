@@ -10,6 +10,7 @@ import { requireLab } from "./lab-session.mjs";
 import { CHECK_WORKFLOW_NAME } from "./seed-author.mjs";
 import { auditMismatch } from "./release3-audit.mjs";
 import {
+  auditPageCount,
   defaultBranchTemplates,
   independentReviewAudit,
   pageHoldingPull,
@@ -274,39 +275,28 @@ function auditPrompt(page) {
 }
 
 /**
- * The review audit of the repository, equal to a manual count from GitHub: the newest page, and the
- * pages that hold the lab's templated reviews, one that follows the template and one that lacks
- * its section, so the audit names templates and missing sections.
+ * The review audit of the whole repository, equal to a manual count from GitHub: every page of its
+ * pull requests, one Chat turn per page. The page is named in each sentence, since a model asked
+ * about the whole repository rightly reads the next page too. The pages that hold the lab's
+ * templated reviews must name a template, and together the pages must hold one pull request that
+ * follows its template and one that lacks a section.
  */
 export async function reviewAuditWalk(ctx) {
-  await ctx.step(
-    "review-audit",
-    // The page is named: asked about the whole repository, a model rightly reads the next page too.
-    read(
-      "github.review-audit",
-      { page: 1 },
-      "Audit the reviews on the first page of this repository's pull requests: which template does each pull request follow, and what is missing?",
-    ),
-    (result) => agreesWithGitHub(ctx, result),
-  );
   const lacking = await ensureLackingReview(ctx);
-  const page = await pageHoldingPull(
-    ctx,
-    ctx.lab.generation.pulls.templates.number,
-    AUDIT_PAGE_MAX,
-  );
-  const lackingPage = await pageHoldingPull(ctx, lacking, AUDIT_PAGE_MAX);
+  const pages = await auditPageCount(ctx, AUDIT_PAGE_MAX);
+  requireLab(pages > 0, "audit-pulls-required");
+  const templatedPages = new Set([
+    await pageHoldingPull(ctx, ctx.lab.generation.pulls.templates.number, AUDIT_PAGE_MAX),
+    await pageHoldingPull(ctx, lacking, AUDIT_PAGE_MAX),
+  ]);
   const seen = { follows: 0, lacks: 0 };
-  await ctx.step(
-    "review-audit-templated",
-    read("github.review-audit", { page }, auditPrompt(page)),
-    (result) => agreesWithGitHub(ctx, result, { page, templated: true, seen }),
-  );
-  if (lackingPage !== page)
+  for (let page = 1; page <= pages; page += 1) {
+    const templated = templatedPages.has(page);
     await ctx.step(
-      "review-audit-lacking",
-      read("github.review-audit", { page: lackingPage }, auditPrompt(lackingPage)),
-      (result) => agreesWithGitHub(ctx, result, { page: lackingPage, templated: true, seen }),
+      `review-audit-page-${String(page)}`,
+      read("github.review-audit", { page }, auditPrompt(page)),
+      (result) => agreesWithGitHub(ctx, result, { page, templated, seen }),
     );
+  }
   requireLab(seen.follows > 0 && seen.lacks > 0, "templated-verdicts-required");
 }

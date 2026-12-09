@@ -16,6 +16,8 @@ import {
   cloneAttempt,
   closeDialog,
   codingRun,
+  offeredBranches,
+  offersEveryBranch,
   openMenu,
   refusalsLogged,
   selected,
@@ -66,6 +68,8 @@ export function composerFolders(work) {
   syntheticRepository(existing, "main", "Synthetic existing folder");
   const notes = join(work, "notes");
   syntheticRepository(notes, "main", "Synthetic notes folder");
+  // A second local branch, so the branch menu must list more than the checked-out one.
+  gitIn(notes, ["branch", "notes-draft"]);
   const occupied = join(work, "occupied");
   mkdirSync(occupied);
   writeFileSync(join(occupied, "keep.txt"), "occupied\n");
@@ -118,6 +122,10 @@ async function cloneAndOpen(w, receipt) {
   receipt.cloneSelected = await selected(wb, basename(folders.cloneTarget));
   const cloneBranch = gitIn(folders.cloneTarget, ["rev-parse", "--abbrev-ref", "HEAD"]);
   receipt.cloneBranchShown = await branchShown(wb, cloneBranch);
+  receipt.cloneBranchesListed = offersEveryBranch(
+    await offeredBranches(page, wb),
+    folders.cloneTarget,
+  );
   receipt.cloneRemoteMatches =
     gitIn(folders.cloneTarget, ["remote", "get-url", "origin"]) === w.labUrl;
   receipt.cloneRegistered = await registered(page, folders.cloneTarget);
@@ -136,6 +144,7 @@ async function cloneAndOpen(w, receipt) {
   await page.getByRole("option", { name: "Open folder…", exact: true }).click();
   receipt.openSelected = await selected(wb, "notes");
   receipt.openBranchShown = await branchShown(wb, "main");
+  receipt.openBranchesListed = offersEveryBranch(await offeredBranches(page, wb), folders.notes);
   receipt.openRegistered = await registered(page, folders.notes);
   receipt.openNoDialogLeft =
     (await page.getByRole("dialog", { name: "Add repository" }).count()) === 0;
@@ -198,11 +207,13 @@ export const COMPOSER_FLAGS = [
   "occupiedUntouched",
   "cloneSelected",
   "cloneBranchShown",
+  "cloneBranchesListed",
   "cloneRemoteMatches",
   "cloneRegistered",
   "cloneHeadingKnown",
   "openSelected",
   "openBranchShown",
+  "openBranchesListed",
   "openRegistered",
   "openNoDialogLeft",
   "refusedFolderText",

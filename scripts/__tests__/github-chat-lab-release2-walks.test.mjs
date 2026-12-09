@@ -14,7 +14,10 @@ import {
   composerHolds,
   firstHeading,
 } from "../testing/github-chat-lab/release2-composer.mjs";
-import { startRequestedIn } from "../testing/github-chat-lab/release2-composer-ui.mjs";
+import {
+  offersEveryBranch,
+  startRequestedIn,
+} from "../testing/github-chat-lab/release2-composer-ui.mjs";
 import {
   credentialScanClean,
   filesHoldingCredential,
@@ -231,6 +234,20 @@ describe("Release 2 composer walk: folders", () => {
       expect(existing).toMatch(/\S/u);
       expect(notes).toMatch(/\S/u);
       expect(notes).not.toBe(existing);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts a branch menu only when it offers exactly the folder's local branches", () => {
+    const work = mkdtempSync(join(tmpdir(), "keiko-composer-branches-"));
+    try {
+      const { notes } = composerFolders(work);
+      expect(offersEveryBranch(["notes-draft", "main"], notes)).toBe(true);
+      expect(offersEveryBranch(["main"], notes)).toBe(false);
+      expect(offersEveryBranch(["main", "notes-draft", "other"], notes)).toBe(false);
+      expect(offersEveryBranch(["main", "main"], notes)).toBe(false);
+      expect(offersEveryBranch([], notes)).toBe(false);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

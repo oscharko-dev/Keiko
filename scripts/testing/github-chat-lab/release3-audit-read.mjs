@@ -100,6 +100,19 @@ export async function pageHoldingPull(ctx, number, maxPage) {
   throw new LabError("audit-fixture-page-missing");
 }
 
+/**
+ * How many pages of pull requests the repository has now, thirty a page: the first page shorter
+ * than thirty is the last, and an empty page after a full one ends the count before it.
+ */
+export async function auditPageCount(ctx, maxPage) {
+  for (let page = 1; page <= maxPage; page += 1) {
+    const list = await pullPage(ctx, page);
+    requireLab(Array.isArray(list), "pull-list-failed");
+    if (list.length < AUDIT_PULLS_MAX) return list.length === 0 ? page - 1 : page;
+  }
+  throw new LabError("audit-page-limit");
+}
+
 /** The valid review templates on the default branch now, with the commit they were read at. */
 export async function defaultBranchTemplates(ctx) {
   const commit = await defaultCommit(ctx);

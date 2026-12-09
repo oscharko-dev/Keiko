@@ -1396,14 +1396,16 @@ A single group can replace `all`: `releases`, `drafts`, `publish`, `checks`, `jo
 `tag`, `assets` or `notes`. `all` walks `releases`, `drafts` and `publish` in one Chat and every
 later group in a Chat of its own, so no step answers from the step before it (in one Chat the model
 answered the job-log question from the check-failure answer and called nothing). `publish`
-creates its own drafts first. The audit group audits the first page, then the page holding the
-lab's templated pull request (`review-audit-templated`) and, when it lies on another page, the page
-holding the reviewed pull request (`review-audit-lacking`). Before those steps it publishes,
-natively and once per default-branch commit, a review on the reviewed pull request that names the
-first valid template on the default branch and leaves its last section empty. The group fails
-unless the audited
-pages hold at least one pull request that follows the template and one that lacks a section, so
-the comparison cannot pass on pull requests without a template review.
+creates its own drafts first. The audit group audits every page of the repository's pull
+requests, thirty a page, in one Chat turn per page (`review-audit-page-<n>`); the page is named in
+each sentence. Each page's card must equal an independent audit of the same page read natively from
+GitHub, pull request by pull request. Before those steps the group publishes, natively and once per
+default-branch commit, a review on the reviewed pull request that names the first valid template on
+the default branch and leaves its last section empty. The pages that hold the lab's templated and
+reviewed pull requests must each name a template, and the group fails unless the audited pages hold
+at least one pull request that follows the template and one that lacks a section, so the comparison
+cannot pass on pull requests without a template review. A repository with more than ten pages is
+refused (`audit-page-limit`).
 Set `LAB_REQUIRE_TEMPLATED_AUDIT=1` to require a templated verdict on the first page as well.
 
 | Step       | Person's sentence and card                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Independent check against GitHub                                                                                                                                                                                                                                                                                                                              |

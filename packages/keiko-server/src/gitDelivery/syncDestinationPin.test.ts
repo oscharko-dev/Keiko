@@ -223,6 +223,10 @@ describe("a fetch pinned to the reviewed address", () => {
         "refs/remotes/origin/main",
       ]);
       expect(run.args.join(" ")).not.toContain(remote);
+      // Relocated from the pull's former pinned run: the join is local, so it is handed no pinned
+      // configuration at all, and with it no remote, no address and no credential.
+      expect(run.configuration).toBeUndefined();
+      expect(run.args.some((arg) => arg.startsWith("include.path="))).toBe(false);
       expect(fetch.configuration).toContain(`[remote "${remote}"]`);
       expect(fetch.configuration).not.toContain("[branch");
       expect(fetch.configuration).toContain("\tskipfetchall\n");

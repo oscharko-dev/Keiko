@@ -83,6 +83,27 @@ export function branchShown(wb, branch) {
   return shownWithin(combo, branch, (locator) => locator.isVisible());
 }
 
+/** The branch names the branch menu offers, from each option's accessible name, the menu closed. */
+export async function offeredBranches(page, wb) {
+  await wb.getByRole("combobox", { name: "Choose coding branch", exact: true }).click();
+  const options = page.getByRole("listbox").filter({ visible: true }).last().getByRole("option");
+  await options.first().waitFor({ timeout: 10_000 });
+  const names = await options.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("aria-label") ?? ""),
+  );
+  await page.keyboard.press("Escape");
+  return names;
+}
+
+/** Whether the menu offers exactly the folder's local branches, each once, as Git lists them. */
+export function offersEveryBranch(offered, folder) {
+  const local = gitIn(folder, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+    .split("\n")
+    .filter((name) => name.length > 0);
+  const sorted = (names) => [...names].sort().join("\n");
+  return local.length > 0 && offered.length === local.length && sorted(offered) === sorted(local);
+}
+
 /** Why a Start button stays disabled: the model, the readiness and the composer's own hint, closed words only. */
 async function logStartDisabled(page, wb, start, modelId) {
   const models = wb.getByRole("combobox", { name: "Coding model" });

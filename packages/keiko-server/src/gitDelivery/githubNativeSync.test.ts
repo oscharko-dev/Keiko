@@ -156,6 +156,53 @@ describe("Git Delivery HTTPS fetch on a verified GitHub instance", () => {
     },
   );
 
+  // #4615 AC2: a remote that is not GitHub keeps plain Git and the person's own credential helpers,
+  // the same route over HTTPS, SSH and a local path, so the walked local remote stands for each.
+  it.each([
+    ["fetch", "https://git.example.invalid/team/project.git"],
+    ["fetch", "ssh://git@git.example.invalid/team/project.git"],
+    ["pull", "git@git.example.invalid:team/project.git"],
+    ["pull", "/srv/git/project.git"],
+  ] as const)("keeps plain Git for a %s from %s", async (operation, remote) => {
+    const root = repository();
+    const args =
+      operation === "pull" ? ["pull", "--ff-only", "--no-edit"] : ["fetch", "--no-tags", "origin"];
+    const preview = {
+      schemaVersion: "1",
+      operation,
+      available: true,
+      state: "available",
+      remote: "origin",
+      detached: false,
+      hasRemote: true,
+      hasUpstream: operation === "pull",
+      ahead: 0,
+      behind: 0,
+      dirty: false,
+      executable: true,
+    } as const;
+    const activity = captureActivityLog();
+    const fallback = vi.fn(() => Promise.resolve(success()));
+    const result = await runGitHubNativeSync(
+      {},
+      {
+        args,
+        options: { cwd: root, timeoutMs: 1000, maxBytes: 1024, githubCredentialWebUrls: [WEB_URL] },
+        preview,
+        read: () => Promise.resolve({ ...success(), stdout: `${remote}\n` }),
+        fallback,
+        correlationId: "synthetic-other-host-sync",
+        activityLog: activity.sink,
+      },
+    );
+    expect(result).toEqual(success());
+    expect(fallback).toHaveBeenCalledExactlyOnceWith(
+      args,
+      expect.objectContaining({ withoutCredentialHelpers: false }),
+    );
+    expect(activity.events.filter(({ op }) => op === "github.sync.preflight")).toEqual([]);
+  });
+
   it("routes the ordinary sync entry point to a scoped connector fetch and refuses a changed remote before import", async () => {
     const root = repository();
     const deps = connector(() => true);

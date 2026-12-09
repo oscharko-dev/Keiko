@@ -457,13 +457,33 @@ describe("the review audit walk", () => {
   it("passes when one page holds a followed and a lacking review", async () => {
     const lab = auditLab({ pages: [[2, 1]], reviews: followed() });
     await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
-    expect(lab.steps).toEqual(["review-audit", "review-audit-templated"]);
+    expect(lab.steps).toEqual(["review-audit-page-1"]);
   });
 
-  it("audits the lacking review's own page when it lies on another page", async () => {
-    const lab = auditLab({ pages: [fullPage(100, 2), [1]], reviews: followed() });
+  it("audits every page of the repository, one step per page", async () => {
+    const lab = auditLab({
+      pages: [fullPage(100, 2), fullPage(200, 1), [300]],
+      reviews: followed(),
+    });
     await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
-    expect(lab.steps).toEqual(["review-audit", "review-audit-templated", "review-audit-lacking"]);
+    expect(lab.steps).toEqual([
+      "review-audit-page-1",
+      "review-audit-page-2",
+      "review-audit-page-3",
+    ]);
+  });
+
+  it("ends at an empty page after a full one", async () => {
+    const lab = auditLab({ pages: [fullPage(100, 2), fullPage(200, 1), []], reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+    expect(lab.steps).toEqual(["review-audit-page-1", "review-audit-page-2"]);
+  });
+
+  it("refuses a repository with more pages than the walk audits", async () => {
+    const pages = Array.from({ length: 10 }, (_, index) => fullPage(1000 + index * 100, 2));
+    const lab = auditLab({ pages, reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("audit-page-limit");
+    expect(lab.steps).toEqual([]);
   });
 
   it("fails when the audited pages hold no lacking review", async () => {
