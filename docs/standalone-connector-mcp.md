@@ -201,6 +201,24 @@ In Codex, the equivalent server entry sets `command` and `args` under
 `[mcp_servers.keiko-jira]` in its configuration. To add GitHub, use a second entry with the
 GitHub command and GitHub configuration path.
 
+Keiko can use the servers too, in place of a Jira or GitHub Pod. In **Settings → MCP**, select
+**Add MCP server**. Give it a name such as `keiko-github` and choose **Program on this computer**.
+Enter the full path of the installed command as **Start program**. Put `--config` on the first line
+of **Arguments** and the configuration file's full path on the second. Keiko starts a local
+program with a short search path: the program's own folder, `/usr/bin` and `/bin`. The command
+finds `node` only if `node` is in the same folder, as it is after a global npm install with
+Homebrew, nvm or the Node.js installer. Otherwise, enter the full path of `node` as **Start
+program**, and put the installed `keiko-github-mcp.mjs` (or `keiko-jira-mcp.mjs`) on the first line
+of **Arguments**, before `--config`. Select **Save and connect**.
+The card shows `Connected · Tools: 4`. The default profile's tools only read, so under **Edit →
+Tool permissions** set each of them to **Read only**. Keiko treats a new tool as able to change
+data, so without that, Ask for approval and Supervised workspace ask before every call. A Chat can
+use every enabled server, with no Pod attached. Keiko's MCP client offers no confirmation form, so
+the server declines a write that Keiko asks for, and nothing reaches Jira or GitHub. Keiko writes
+through a Pod.
+Keiko admits a server's tool list only if every input schema passes its bound for patterns. The
+tests in `packages/keiko-connector-mcp` check both servers' lists against that bound.
+
 Jira's default `everyday` profile offers issue reads. GitHub's `review` profile offers
 pull request reads and local review staging. Each default tool list stays within 8 KiB of tool
 definitions. Use `connector_discover` to search the rest of the profile. `connector_describe` returns the operation's schema and contract digest. The read

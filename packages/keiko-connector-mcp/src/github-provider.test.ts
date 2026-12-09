@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
+  admitExternalToolList,
   CONNECTOR_MCP_PROTOCOL_VERSIONS,
   serveConnectorStdio,
   type ConnectorMcpInvocation,
@@ -669,6 +670,38 @@ it("keeps a GitHub review with a lost response uncertain across a SQLite restart
     f.close();
   }
 });
+
+// Keiko itself is one of the standalone server's clients: its external MCP host refuses a whole tool
+// list when one schema fails its bound, so the server could not be used from Keiko's MCP settings.
+it.each([false, true])(
+  "lists only tools Keiko's external MCP host admits (writes enabled: %s)",
+  async (writesEnabled) => {
+    const f = fixture(writesEnabled);
+    const app = await f.compose();
+    const connection = protocolConnection(app, writesEnabled);
+    const _meta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": TEST_CLIENT,
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    try {
+      connection.write({ id: 1, method: "tools/list", params: { _meta } });
+      const listed = (await connection.next()) as {
+        readonly result?: { readonly tools?: readonly { readonly name: string }[] };
+      };
+      const names = (listed.result?.tools ?? []).map(({ name }) => name);
+      expect(names).toContain("github_pull_request");
+      const refused = (listed.result?.tools ?? []).filter(
+        (tool) => admitExternalToolList({ tools: [tool] }) === undefined,
+      );
+      expect(refused.map(({ name }) => name)).toEqual([]);
+      expect(admitExternalToolList(listed.result)).toEqual(names);
+    } finally {
+      await connection.close();
+      f.close();
+    }
+  },
+);
 
 // The bound for each default profile's serialized tool list (ADR-0186 D2).
 const DEFAULT_CATALOG_MAX_BYTES = 8_192;
