@@ -72,20 +72,25 @@ function focusOnPage(): boolean {
 
 /**
  * Keeps a just-restored focus on its trigger through a short disable (#4601 walk: New branch lost
- * focus when the branch list refreshed after the dialog closed). It watches the trigger's
- * `disabled` attribute instead of polling frames and lets go for good as soon as the person focuses
- * anything else, the trigger leaves the page, focus is back, or the hold window ends.
+ * focus when the branch list refreshed after the dialog closed). It watches `disabled` and `inert`
+ * on the trigger and its ancestors instead of polling frames. It lets go for good as soon as the
+ * person focuses or presses on anything else (a click on empty page moves no focus), the trigger
+ * leaves the page, focus is back, or the hold window ends.
  */
 function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
   let settle: ((outcome: FocusOutcome) => void) | undefined;
   const finish = (outcome: FocusOutcome): void => {
     observer.disconnect();
     document.removeEventListener("focusin", onFocusIn, true);
+    document.removeEventListener("pointerdown", onPointerDown, true);
     window.clearTimeout(timer);
     settle?.(outcome);
   };
   const onFocusIn = (event: FocusEvent): void => {
     if (event.target !== trigger) finish("cancelled");
+  };
+  const onPointerDown = (event: PointerEvent): void => {
+    if (!(event.target instanceof Node && trigger.contains(event.target))) finish("cancelled");
   };
   const observer = new MutationObserver((): void => {
     if (!trigger.isConnected) return finish("unavailable");
@@ -101,7 +106,13 @@ function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
     finish("unavailable");
   }, FOCUS_HOLD_MS);
   document.addEventListener("focusin", onFocusIn, true);
-  observer.observe(trigger, { attributes: true, attributeFilter: ["disabled"] });
+  document.addEventListener("pointerdown", onPointerDown, true);
+  // A disabled fieldset or an inert ancestor blocks the trigger without touching it.
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["disabled", "inert"],
+    subtree: true,
+  });
 }
 
 export function restoreModalTriggerFocus(trigger: HTMLElement | null, remainingFrames = 60): void {

@@ -180,13 +180,13 @@ describe("useModalInteractionLock", () => {
   // browser dropped focus to the page body. A browser blurs a focused element it disables; jsdom
   // does not, so each test blurs where the browser would.
   describe("after focus is back on the trigger", () => {
-    function restoredTrigger(): {
+    function restoredTrigger(parent: HTMLElement = document.body): {
       readonly trigger: HTMLButtonElement;
       readonly reports: MockInstance<typeof diagnostics.reportClientDiagnostic>;
       readonly cleanup: () => void;
     } {
       const trigger = document.createElement("button");
-      document.body.append(trigger);
+      parent.append(trigger);
       const reports = vi.spyOn(diagnostics, "reportClientDiagnostic").mockImplementation(() => {});
       const frames: FrameRequestCallback[] = [];
       vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
@@ -287,6 +287,69 @@ describe("useModalInteractionLock", () => {
       } finally {
         other.remove();
         cleanup();
+      }
+    });
+
+    // #4662 review: a click on an empty part of the page moves no focus, so no focusin ends the hold.
+    it("lets go for good once a person pressed on the page elsewhere", async () => {
+      const { trigger, reports, cleanup } = restoredTrigger();
+      try {
+        trigger.blur();
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        trigger.disabled = true;
+        await mutationsDelivered();
+        trigger.disabled = false;
+        await mutationsDelivered();
+
+        expect(document.body).toHaveFocus();
+        expect(reports).toHaveBeenCalledTimes(2);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("keeps holding through a press on the trigger itself", async () => {
+      const { trigger, reports, cleanup } = restoredTrigger();
+      try {
+        trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        trigger.disabled = true;
+        trigger.blur();
+        await mutationsDelivered();
+        trigger.disabled = false;
+        await mutationsDelivered();
+
+        expect(trigger).toHaveFocus();
+        expect(reports.mock.calls.at(-1)?.[1]?.stageReport).toMatchObject({
+          ordinal: 2,
+          navigationOutcome: "applied",
+        });
+      } finally {
+        cleanup();
+      }
+    });
+
+    it.each([
+      ["a disabled fieldset", "fieldset", "disabled"],
+      ["an inert ancestor", "div", "inert"],
+    ] as const)("gives focus back after %s let the trigger go", async (_name, tag, attribute) => {
+      const ancestor = document.createElement(tag);
+      document.body.append(ancestor);
+      const { trigger, reports, cleanup } = restoredTrigger(ancestor);
+      try {
+        ancestor.setAttribute(attribute, "");
+        trigger.blur();
+        await mutationsDelivered();
+        ancestor.removeAttribute(attribute);
+        await mutationsDelivered();
+
+        expect(trigger).toHaveFocus();
+        expect(reports.mock.calls.at(-1)?.[1]?.stageReport).toMatchObject({
+          ordinal: 2,
+          navigationOutcome: "applied",
+        });
+      } finally {
+        cleanup();
+        ancestor.remove();
       }
     });
 
