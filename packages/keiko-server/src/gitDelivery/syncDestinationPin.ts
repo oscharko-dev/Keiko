@@ -207,6 +207,17 @@ export function recordOtherRemoteRefusal(
   recordPinStop({ activityLog, correlationId }, "other-remote");
 }
 
+/**
+ * Records that a pull's join did not run because HEAD left the reviewed branch after the fetch: the
+ * same closed reason for the connected and the unconnected path.
+ */
+export function recordDestinationChanged(
+  activityLog: ServerLogSink,
+  correlationId: string | undefined,
+): void {
+  recordPinStop({ activityLog, correlationId }, "destination-changed");
+}
+
 /** What Keiko did to the merge or rebase a pull's join left half done. */
 export type PullUndone = "merge-aborted" | "rebase-aborted" | "abort-not-proven";
 

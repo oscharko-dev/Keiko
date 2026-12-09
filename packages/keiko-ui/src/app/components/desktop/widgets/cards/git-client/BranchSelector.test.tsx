@@ -3,6 +3,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { GitBranchListEntry } from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 
 import { BranchSelector } from "./BranchSelector";
 
@@ -142,5 +144,47 @@ describe("BranchSelector", () => {
     await user.click(screen.getByRole("button", { name: "New branch" }));
     expect(onCreateBranch).toHaveBeenCalledTimes(1);
     expect(await axe(container)).toHaveNoViolations();
+  });
+  // #4659 walk: the German Git window showed "Branch: No branch" and "Loading branches" in English.
+  it("names the branch control in the person's language when no branch is checked out", () => {
+    const props = {
+      branches: [],
+      loading: false,
+      disabled: false,
+      busy: false,
+      branchesError: null,
+      onSwitchBranch: vi.fn(),
+      onCreateBranch: vi.fn(),
+      onRetryBranches: vi.fn(),
+    } as const;
+    return Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]).then(() => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      try {
+        const { rerender } = render(
+          <I18nProvider>
+            <BranchSelector {...props} currentBranch="" />
+          </I18nProvider>,
+        );
+        expect(screen.getByRole("button", { name: "Branch: Kein Branch" })).toHaveTextContent(
+          "Kein Branch",
+        );
+        rerender(
+          <I18nProvider>
+            <BranchSelector {...props} currentBranch="" loading />
+          </I18nProvider>,
+        );
+        expect(
+          screen.getByRole("button", { name: "Branch: Branches werden geladen" }),
+        ).toHaveTextContent("Branches werden geladen");
+        rerender(
+          <I18nProvider>
+            <BranchSelector {...props} currentBranch="main" />
+          </I18nProvider>,
+        );
+        expect(screen.getByRole("button", { name: "Branch: main" })).toBeInTheDocument();
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+      }
+    });
   });
 });

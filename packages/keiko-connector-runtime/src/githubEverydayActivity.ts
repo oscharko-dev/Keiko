@@ -266,6 +266,10 @@ const REVIEW_AUDIT = defineActivityLogOperation({
     reviewerUnknown: OPTIONAL_COUNT,
     // Merged pull requests whose decision by an account without write access was set aside.
     outsideDecisions: OPTIONAL_COUNT,
+    // Pull requests whose dismissal events were not read completely, by reason.
+    dismissalsRefused: OPTIONAL_COUNT,
+    dismissalsPageBound: OPTIONAL_COUNT,
+    dismissalsUnreadable: OPTIONAL_COUNT,
     complete: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   diagnosticWhen: [{ field: "reason", values: TECHNICAL_REASONS }],

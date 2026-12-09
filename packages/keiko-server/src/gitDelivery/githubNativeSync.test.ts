@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import { createGitHubRepositoryScope } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
+import {
+  defaultGitProcessRunner,
+  gitEnv,
+  type GitProcessOptions,
+  type GitProcessResult,
+} from "@oscharko-dev/keiko-git";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import "../routes.js";
 import {
@@ -14,7 +19,11 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
-import { runGitHubNativeSync, type GitHubNativeSyncDeps } from "./githubNativeSync.js";
+import {
+  configuredSyncRemote,
+  runGitHubNativeSync,
+  type GitHubNativeSyncDeps,
+} from "./githubNativeSync.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 import { runSyncExecute } from "./syncExecution.js";
@@ -373,4 +382,46 @@ describe("a pull whose checkout takes longer than the transport deadline", () =>
     const result = await running;
     expect(result.outcome).not.toBe("succeeded");
   }, 30_000);
+});
+
+describe("what stops the join of a pull once the transport deadline has passed", () => {
+  it("keeps the join startable for the connection and the person's cancel, not the deadline", async () => {
+    const root = repository();
+    const person = new AbortController();
+    const seen: { deadline: boolean; join: boolean; cancelled: boolean }[] = [];
+    vi.mocked(createGitHubNativeFetch).mockImplementation(
+      (scope) => async (): Promise<GitProcessResult> => {
+        while (scope.fetchIsCurrent()) await new Promise<void>((resolve) => setImmediate(resolve));
+        const join = scope.joinIsCurrent?.() ?? false;
+        person.abort();
+        seen.push({
+          deadline: !scope.fetchIsCurrent(),
+          join,
+          cancelled: scope.joinIsCurrent?.() === false,
+        });
+        return success();
+      },
+    );
+    await runSyncExecute("fetch", root, undefined, {
+      githubCredentialWebUrls: () => [WEB_URL],
+      githubNativeSync: connector(() => true),
+      timeoutMs: 1_500,
+      abortSignal: person.signal,
+      activityLog: captureActivityLog().sink,
+    });
+    expect(seen).toEqual([{ deadline: true, join: true, cancelled: true }]);
+  }, 30_000);
+});
+
+describe("the remote a branch with a non-ASCII name is configured for", () => {
+  it("is read from the branch's own configuration, not replaced by origin", async () => {
+    const root = repository();
+    nativeGit(root, "remote", "add", "firma", `${WEB_URL}/team/firma`);
+    nativeGit(root, "config", "branch.Prüfung.remote", "firma");
+    const read = (args: readonly string[], options: GitProcessOptions): Promise<GitProcessResult> =>
+      defaultGitProcessRunner(args, options);
+    const options = { cwd: root, timeoutMs: 5000, maxBytes: 16_384 };
+    await expect(configuredSyncRemote("Prüfung", { options, read })).resolves.toBe("firma");
+    await expect(configuredSyncRemote("Pr\nüfung", { options, read })).resolves.toBe("origin");
+  });
 });

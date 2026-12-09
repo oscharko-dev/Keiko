@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { GitHubReadRefusal } from "./refusals.js";
-import type { GitHubAuditPull } from "./reviewAudit.js";
+import {
+  NO_DISMISSALS_GAPS,
+  withDismissalsGap,
+  type GitHubAuditPull,
+  type GitHubDismissalsGapCounts,
+} from "./reviewAudit.js";
 import {
   emptyTally,
   listEndsBefore,
@@ -88,6 +93,8 @@ export interface WindowChunk {
   readonly reviewsIncomplete: number;
   /** Of those, the ones a reviewer filter could neither keep nor drop. */
   readonly reviewerUnknown: number;
+  /** Pull requests whose dismissal events were not read completely, by reason. */
+  readonly dismissalsGaps: GitHubDismissalsGapCounts;
   /** Where to continue, or nothing when the whole window was read. */
   readonly next: WindowPosition | undefined;
 }
@@ -101,6 +108,7 @@ interface Walk {
   readonly evaluated: readonly number[];
   readonly reviewsIncomplete: number;
   readonly reviewerUnknown: number;
+  readonly dismissalsGaps: GitHubDismissalsGapCounts;
 }
 
 /** Identifies the question a continuation belongs to: the connection, the repository, the filters. */
@@ -166,6 +174,7 @@ function stopped(walk: Walk, next: WindowPosition | undefined): WindowChunk {
     evaluated: walk.evaluated,
     reviewsIncomplete: walk.reviewsIncomplete,
     reviewerUnknown: walk.reviewerUnknown,
+    dismissalsGaps: walk.dismissalsGaps,
     next,
   };
 }
@@ -258,6 +267,7 @@ async function visit(
     evaluated: [...walk.evaluated, listed.number],
     reviewsIncomplete: walk.reviewsIncomplete + Number(pull.reviewsTruncated),
     reviewerUnknown: walk.reviewerUnknown + Number(match === "unknown"),
+    dismissalsGaps: withDismissalsGap(walk.dismissalsGaps, pull),
   };
   if (match !== "match") return step(read, context);
   return step({ ...read, entries: [...walk.entries, { pull, listed }] }, context);
@@ -391,6 +401,7 @@ export function readWindowChunk(
     evaluated: [],
     reviewsIncomplete: 0,
     reviewerUnknown: 0,
+    dismissalsGaps: NO_DISMISSALS_GAPS,
   };
   const resumed = from.position.page > 1 || from.position.index > 0;
   const resume: Lane["done"] = (walk) => main(walk, base, from.position);

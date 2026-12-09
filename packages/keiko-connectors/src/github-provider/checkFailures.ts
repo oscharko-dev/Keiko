@@ -407,7 +407,9 @@ async function annotationPages(
   return annotationPages(session, run, page + 1, limit);
 }
 
-const KEY_LINE = /^\s*(?:-\s+)?[^\s:#][^:]*:(?:\s*[|>][+-]?\d?)?\s*$/u;
+/** A `key:` line, or `key: |` / `key: >` with chomping or indent marks and an optional comment. */
+const KEY_LINE = /^\s*(?:-\s+)?[^\s:#][^:]*:(?:\s*[|>][+-]?\d?[+-]?(?:\s+#.*)?)?\s*$/u;
+const ITEM_LINE = /^\s*-\s/u;
 
 function indentOf(line: string): number {
   return line.length - line.trimStart().length;
@@ -415,21 +417,31 @@ function indentOf(line: string): number {
 
 /**
  * The lines above a window that can own its first line: the chain of less indented `key:` or
- * `key: |` lines up to the top level. Nothing else above the window may decide what it holds.
+ * `key: |` lines up to the top level, and the key of a list at the window's own indent when the
+ * window starts with `- ` items. A less indented line that is no key (the first line of a block
+ * scalar) is walked past: the value lines below it still belong to the key above it.
  */
 function owningKeys(lines: readonly string[], start: number): readonly string[] {
   const first = lines.slice(start).find((line) => line.trim() !== "");
   if (first === undefined) return [];
   let indent = indentOf(first);
+  let listItems = ITEM_LINE.test(first);
   const chain: string[] = [];
-  for (let index = start - 1; index >= 0 && indent > 0; index -= 1) {
+  for (let index = start - 1; index >= 0 && (indent > 0 || listItems); index -= 1) {
     const line = lines[index] ?? "";
-    if (line.trim() === "" || indentOf(line) >= indent) continue;
-    if (!KEY_LINE.test(line)) break;
+    if (!ownsLine(line, indent, listItems)) continue;
     chain.unshift(line);
     indent = indentOf(line);
+    listItems = false;
   }
   return chain;
+}
+
+/** A key line above a window line at `indent`: less indented, or the key of the window's own list. */
+function ownsLine(line: string, indent: number, listItems: boolean): boolean {
+  if (line.trim() === "" || !KEY_LINE.test(line)) return false;
+  const own = indentOf(line);
+  return own < indent || (listItems && own === indent && !ITEM_LINE.test(line));
 }
 
 /**

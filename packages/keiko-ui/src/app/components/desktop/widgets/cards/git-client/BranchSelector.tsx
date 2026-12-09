@@ -52,16 +52,13 @@ function branchMatches(branch: GitBranchListEntry, query: string): boolean {
   return branch.name.toLowerCase().includes(needle);
 }
 
-function branchTriggerLabel(currentBranch: string, loading: boolean): string {
-  let label: string;
-  if (currentBranch.length > 0) {
-    label = currentBranch;
-  } else if (loading) {
-    label = "Loading branches";
-  } else {
-    label = "No branch";
-  }
-  return label;
+function branchTriggerLabel(
+  currentBranch: string,
+  loading: boolean,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): string {
+  if (currentBranch.length > 0) return currentBranch;
+  return loading ? t("gitClientWindow.ui.loadingBranches") : t("gitClientWindow.ui.noBranch");
 }
 
 export function BranchSelector({
@@ -138,7 +135,7 @@ export function BranchSelector({
     }
   };
 
-  const triggerLabel = branchTriggerLabel(currentBranch, loading);
+  const triggerLabel = branchTriggerLabel(currentBranch, loading, t);
 
   useEffect(() => {
     if (open) searchRef.current?.focus();
@@ -198,7 +195,7 @@ export function BranchSelector({
       <button
         ref={triggerRef}
         type="button"
-        aria-label={`Branch: ${triggerLabel}`}
+        aria-label={t("gitClientWindow.ui.branchTrigger", { branch: triggerLabel })}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}

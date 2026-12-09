@@ -50,6 +50,8 @@ function prepareRepository(path) {
       "user.name=Synthetic Lab",
       "-c",
       "user.email=synthetic@invalid",
+      "-c",
+      "commit.gpgsign=false",
       "commit",
       "-q",
       "--allow-empty",

@@ -1,5 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../tests/support/property-testing.js";
 import { createStreamingRedactor, redact } from "./redaction.js";
 
 describe("YAML alias resolution and private key ownership", () => {
@@ -16,12 +21,12 @@ describe("YAML alias resolution and private key ownership", () => {
       const redactMs=Number(process.hrtime.bigint()-started)/1e6;
       process.stdout.write(JSON.stringify({unchanged,redactMs}));`;
     const result = JSON.parse(
-      // The process timeout only guards against a hang or a runaway alias expansion; it is not the
-      // bound.
+      // Unconditional in every lane: a catastrophic alias-expansion regression fails here, far
+      // below the old 60 s allowance. The tight bound is the scaling test below.
       execFileSync(process.execPath, ["--input-type=module", "--eval", script], {
         input,
         encoding: "utf8",
-        timeout: 60_000,
+        timeout: 10_000,
         killSignal: "SIGKILL",
       }),
     ) as { readonly unchanged: boolean; readonly redactMs: number };
@@ -30,7 +35,20 @@ describe("YAML alias resolution and private key ownership", () => {
     // budgets are enforced (AGENTS.md section 10).
     if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1")
       expect(result.redactMs).toBeLessThan(2_000);
-  });
+  }, 20_000);
+
+  it("resolves a shallow alias sequence in linear work", () => {
+    const scaling = measureScaling({
+      build: (size) => "base: &shared public\nrefs:\n" + "  - *shared\n".repeat(size),
+      run: (text) => {
+        expect(redact(text)).toBe(text);
+      },
+      size: 256,
+      maximumSize: 16_384,
+    });
+    expect(scaling.measurable).toBe(true);
+    expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+  }, 20_000);
 
   it.each(["password", "token", '"pass\\u0077ord"'])(
     "protects values owned by the scalar alias key %s across source and stream projections",

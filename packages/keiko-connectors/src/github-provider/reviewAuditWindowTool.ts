@@ -4,6 +4,7 @@ import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubRepository } from "./repositoryScope.js";
 import {
   auditGitHubPullReviews,
+  type GitHubDismissalsGapCounts,
   type GitHubAuditTemplate,
   type GitHubReviewAudit,
 } from "./reviewAudit.js";
@@ -182,6 +183,9 @@ function windowObservation(
     reviewsIncomplete: tally.reviewsIncomplete,
     reviewerUnknown: tally.reviewerUnknown,
     outsideDecisions: tally.outsideDecisions,
+    dismissalsRefused: tally.dismissalsGaps.refused,
+    dismissalsPageBound: tally.dismissalsGaps["page-bound"],
+    dismissalsUnreadable: tally.dismissalsGaps["unreadable-row"],
   };
 }
 
@@ -222,6 +226,7 @@ interface Collected {
   readonly evaluated: readonly number[];
   readonly reviewsIncomplete: number;
   readonly reviewerUnknown: number;
+  readonly dismissalsGaps: GitHubDismissalsGapCounts;
   readonly next: ReturnType<typeof startOfWindow>["position"] | undefined;
   readonly audit: GitHubReviewAudit;
 }
@@ -280,6 +285,7 @@ export async function auditWindow(
     evaluated: collected.evaluated,
     reviewsIncomplete: collected.reviewsIncomplete,
     reviewerUnknown: collected.reviewerUnknown,
+    dismissalsGaps: collected.dismissalsGaps,
     audit,
     reviewer: window.reviewer,
   });

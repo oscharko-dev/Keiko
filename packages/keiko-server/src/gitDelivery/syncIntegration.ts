@@ -518,9 +518,13 @@ export const JOIN_TIMEOUT_MS = 600_000;
 function joinProcessOptions(options: GitProcessOptions): GitProcessOptions {
   const timeoutMs = Math.max(options.timeoutMs, JOIN_TIMEOUT_MS);
   if (!("joinAbortSignal" in options)) return { ...options, timeoutMs };
-  const cancel =
-    options.joinAbortSignal instanceof AbortSignal ? options.joinAbortSignal : undefined;
-  return { ...options, timeoutMs, abortSignal: cancel };
+  return { ...options, timeoutMs, abortSignal: personsCancel(options) };
+}
+
+/** The person's own cancel of a pull, set apart from the transport deadline; none when not set. */
+export function personsCancel(options: GitProcessOptions): AbortSignal | undefined {
+  const signal = (options as { readonly joinAbortSignal?: unknown }).joinAbortSignal;
+  return signal instanceof AbortSignal ? signal : undefined;
 }
 
 /**
@@ -548,10 +552,11 @@ async function headIsReviewed(
   const reviewed = context.witness?.reviewedBranch;
   if (reviewed === undefined) return true;
   const head = await (context.read ?? run)(
-    git(options, "symbolic-ref", "--quiet", "--short", "HEAD"),
+    git(options, "symbolic-ref", "--quiet", "HEAD"),
     bounded(options),
   );
-  return head.exitCode === 0 && !head.truncated && head.stdout.trim() === reviewed;
+  // The full ref: `--short` prints `heads/<name>` when a tag carries the branch's name.
+  return head.exitCode === 0 && !head.truncated && head.stdout.trim() === `refs/heads/${reviewed}`;
 }
 
 /** What a join says when an ignored file is in the way: only Keiko's own check says it. */
@@ -578,7 +583,12 @@ async function joinRefusal(
   const inTheWay = await ignoredFileInTheWay(run, tracking, replayed, options, context.read ?? run);
   if (inTheWay === undefined) return UNREADABLE;
   if (inTheWay) return ignoredRefusal(integration);
-  return (await mayJoin(options, context.witness)) ? undefined : refusal(OPERATION_REFUSAL);
+  if (!(await mayJoin(options, context.witness))) return refusal(OPERATION_REFUSAL);
+  // The reads above take seconds on a large repository, so HEAD is read again immediately before the
+  // join spawns: a branch the person switched to meanwhile must not receive the merge commit.
+  if (await headIsReviewed(run, options, context)) return undefined;
+  context.witness?.refusedToStart();
+  return headChanged(context);
 }
 
 /**

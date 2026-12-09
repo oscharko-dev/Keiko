@@ -22,6 +22,7 @@ import {
   createGitConnectorCheckoutRunner,
   defaultGitNetworkProcessRunner,
   classifyWorkspaceRemoteHost,
+  defaultGitProcessRunner,
   isSafeGitPositional,
   type GitProcessOptions,
   type GitProcessResult,
@@ -174,6 +175,7 @@ type CloneRefusalCode =
   | "REPOSITORY_URL_INVALID"
   | "REPOSITORY_HOST_UNVERIFIED"
   | "DESTINATION_EXISTS"
+  | "DESTINATION_HOLDS_CLONE"
   | "DESTINATION_INVALID"
   | "DESTINATION_DENIED";
 
@@ -181,6 +183,7 @@ const CLONE_REFUSAL_STATUS: Readonly<Record<CloneRefusalCode, number>> = {
   REPOSITORY_URL_INVALID: 400,
   REPOSITORY_HOST_UNVERIFIED: 403,
   DESTINATION_EXISTS: 409,
+  DESTINATION_HOLDS_CLONE: 409,
   DESTINATION_INVALID: 400,
   DESTINATION_DENIED: 403,
 };
@@ -385,7 +388,11 @@ function containsControlCharacter(input: string): boolean {
 
 // A destination that is anything at all is refused, and a symbolic link (dangling or not) is named
 // as one: the clone must never land at a link's target.
-async function destinationTaken(destination: string): Promise<RouteResult | null> {
+async function destinationTaken(
+  destination: string,
+  repositoryUrl: string,
+  correlationId: string | undefined,
+): Promise<RouteResult | null> {
   let info: Stats;
   try {
     info = await lstat(destination);
@@ -395,13 +402,52 @@ async function destinationTaken(destination: string): Promise<RouteResult | null
     if (nothingIsAt(error)) return null;
     throw error;
   }
-  return info.isSymbolicLink()
-    ? refusedClone("DESTINATION_INVALID", "Destination path must not be a symbolic link.")
+  if (info.isSymbolicLink())
+    return refusedClone("DESTINATION_INVALID", "Destination path must not be a symbolic link.");
+  // A clone whose publication finished after the person's Cancel stays in its folder, unregistered:
+  // the next attempt is told that, not only that the path exists.
+  return (await holdsRequestedClone(destination, repositoryUrl, correlationId))
+    ? refusedClone("DESTINATION_HOLDS_CLONE", DESTINATION_HOLDS_CLONE_MESSAGE)
     : refusedClone("DESTINATION_EXISTS", "Destination path already exists.");
+}
+
+const DESTINATION_HOLDS_CLONE_MESSAGE =
+  "This folder already holds a clone of this repository. Add it with Open local repository.";
+
+function comparableRepositoryAddress(address: string): string {
+  return address
+    .trim()
+    .replace(/\/+$/u, "")
+    .replace(/\.git$/iu, "")
+    .toLowerCase();
+}
+
+// The folder is this request's clone only when it has its own repository whose configured origin is
+// the requested address. Git only reads the repository's own configuration; anything else (no
+// repository, no origin, another address, an unreadable folder) keeps the plain "exists" refusal.
+async function holdsRequestedClone(
+  destination: string,
+  repositoryUrl: string,
+  correlationId: string | undefined,
+): Promise<boolean> {
+  if (!(await hasOwnGitDirectory(destination))) return false;
+  const read = observedGitRunner(defaultGitProcessRunner, processServerLogSink(), correlationId);
+  const origin = await read(["config", "--local", "--get", "remote.origin.url"], {
+    cwd: destination,
+    maxBytes: 4096,
+    timeoutMs: 10_000,
+    expectedExitCodes: [1],
+  });
+  return (
+    origin.exitCode === 0 &&
+    !origin.truncated &&
+    comparableRepositoryAddress(origin.stdout) === comparableRepositoryAddress(repositoryUrl)
+  );
 }
 
 async function assertDestination(
   candidate: string,
+  repositoryUrl: string,
   correlationId: string | undefined,
 ): Promise<RouteResult | string> {
   if (!isAbsolute(candidate))
@@ -414,7 +460,7 @@ async function assertDestination(
       "The destination path is excluded from Keiko's safe repository surface.",
     );
   }
-  const taken = await destinationTaken(normalized);
+  const taken = await destinationTaken(normalized, repositoryUrl, correlationId);
   if (taken !== null) return taken;
   const parent = dirname(normalized);
   if (await pathDeniedAsyncRecorded(parent, correlationId)) {
@@ -805,7 +851,7 @@ async function validatedCloneRequest(
   // resolves to one) is named as such, never as a malformed address.
   if (!(await repositoryDnsAllowed(repositoryUrl, lookup)))
     return refusedClone("REPOSITORY_HOST_UNVERIFIED", UNVERIFIED_HOST_MESSAGE);
-  const destination = await assertDestination(destinationInput, ctx.correlationId);
+  const destination = await assertDestination(destinationInput, repositoryUrl, ctx.correlationId);
   if (typeof destination !== "string") return destination;
   // A folder in or around Keiko's own data is a destination the person replaces, never a bad request.
   if (uiDbOverlapsProject(deps.uiDbPath, destination))

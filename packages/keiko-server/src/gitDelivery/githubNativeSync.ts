@@ -26,6 +26,7 @@ import {
 } from "../github/workspaceRemote.js";
 import { gitConnectorTransport } from "../gitCloneCredential.js";
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
+import { personsCancel } from "./syncIntegration.js";
 import {
   GITHUB_FETCH_NEGOTIATION_OUTCOMES,
   type GitHubFetchNegotiationOutcome,
@@ -169,6 +170,17 @@ async function localRead(
 }
 
 /**
+ * Whether a branch name Git itself reported may be put into a config key. It is not a name a person
+ * typed, so a non-ASCII branch (`Prüfung`) is read like any other; only a control character, which
+ * no config key holds, is turned away. The key always starts with `branch.`, so it is never an
+ * option, and it is one argv element, never passed through a shell.
+ */
+function isReadableBranchName(branch: string): boolean {
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what is rejected
+  return branch.length > 0 && !/[\u0000-\u001f\u007f]/u.test(branch);
+}
+
+/**
  * The remote a fetch or pull given none reads from, as Git chooses it: the branch's configured
  * `branch.<name>.remote`, else the only remote, else `origin`. The remote-tracking ref Git reports
  * names no remote: a fetch refspec may map `origin`'s branches under any other prefix.
@@ -177,7 +189,7 @@ export async function configuredSyncRemote(
   branch: string | undefined,
   read: Pick<SyncInvocation, "options" | "read">,
 ): Promise<string | undefined> {
-  if (branch !== undefined && isSafeGitRefName(branch)) {
+  if (branch !== undefined && isReadableBranchName(branch)) {
     const config = await localRead(["config", "--get", `branch.${branch}.remote`], read);
     if (config !== undefined) return config.trim();
   }
@@ -240,6 +252,18 @@ function unavailableSync(timedOut: boolean): GitProcessResult {
   };
 }
 
+/**
+ * Whether the join of a pull may still start: it writes the checkout, so only the person's cancel
+ * and the connection's currency stop it, never the transport deadline that bounded the fetch.
+ */
+function joinMayStart(options: GitProcessOptions, binding: GitHubWorkspaceBinding): boolean {
+  return (
+    personsCancel(options)?.aborted !== true &&
+    binding.current() &&
+    options.beforeNetworkDispatch?.() !== false
+  );
+}
+
 async function scopedFetch(
   deps: GitHubNativeSyncDeps,
   invocation: SyncInvocation,
@@ -269,6 +293,7 @@ async function scopedFetch(
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
       transport: gitConnectorTransport(deps, correlationId, binding.endpoints.webUrl),
       fetchIsCurrent: current,
+      joinIsCurrent: () => joinMayStart(options, binding),
       reviewed: invocation.reviewed,
       explicitRefspec: invocation.reviewed?.explicitRefspec,
       activityLog: invocation.activityLog,

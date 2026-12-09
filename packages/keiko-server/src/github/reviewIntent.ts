@@ -128,15 +128,19 @@ const WRITE_GERUNDS = new Set(
   ),
 );
 
+/** A repository, branch or link is a name: `feature/no-cache` negates nothing and writes nothing. */
+function withoutNameTokens(request: string): string {
+  return request
+    .split(" ")
+    .filter((token) => !token.includes("/"))
+    .join(" ");
+}
+
 /** Whether the clause names a write besides the re-run verb ("retry the merge", "retry closing"). */
 function namesOtherWrite(request: string): boolean {
   // "Pull request" names the target, not a write ("request" is also a write verb), and so does a
   // repository, branch or link: `fixture/merge` and `team/auto_merge` are names, not verbs.
-  const words = request
-    .replace(/\b(?:pull|merge)[ -]requests?\b/gu, " ")
-    .split(" ")
-    .filter((token) => !token.includes("/"))
-    .join(" ");
+  const words = withoutNameTokens(request.replace(/\b(?:pull|merge)[ -]requests?\b/gu, " "));
   for (const [word] of words.matchAll(/\p{L}[\p{L}-]*/gu)) {
     if (RERUN_VERBS.has(word)) continue;
     if (CHANGE_VERBS.has(word) || WRITE_GERUNDS.has(word)) return true;
@@ -173,6 +177,7 @@ const REPORT_NOUNS = new Set(
     " ",
   ),
 );
+const RELATIVE_WORDS = new Set("what which was welche welcher welches welchen welchem".split(" "));
 const ARTICLES = new Set(
   "the a an this that these those die der das den dem des diese dieser dieses diesen diesem eine einen einer".split(
     " ",
@@ -184,6 +189,38 @@ const STATEMENT_VERBS = new Set(
   "is was were would will did does ist war wäre sind waren wird würde hat hätte".split(" "),
 );
 
+// Words between the verb and its object: articles, quantifiers, "failed", polite fillers.
+const OBJECT_FILLERS = new Set(
+  [
+    "no all any failed failing broken red bitte please mir uns me us alle jede jeder jedes",
+    "fehlgeschlagene fehlgeschlagenen fehlgeschlagener fehlerhafte fehlerhaften",
+  ]
+    .join(" ")
+    .split(" "),
+);
+
+/**
+ * Whether the word after the re-run verb (past articles and fillers) is a re-run object: checks,
+ * jobs, a workflow, CI. "Retry the merge" or "Retry closing issue #7" re-run nothing of the kind,
+ * so the question, negation and statement rules of a re-run do not apply to them.
+ */
+function rerunObjectNamed(request: string): boolean {
+  const words = withoutNameTokens(request).match(/\p{L}[\p{L}-]*/gu) ?? [];
+  for (const word of words.slice(1)) {
+    if (ARTICLES.has(word) || OBJECT_FILLERS.has(word) || /^kein\p{L}*$/u.test(word)) continue;
+    return word.split("-").some((part) => RERUN_OBJECTS.has(part));
+  }
+  return false;
+}
+
+/**
+ * "Rerun what failed in the CI" names the failures to re-run; "Wiederhole, welche Tests ..." asks to
+ * be told them. Only a comma makes a word that can also be relative a question.
+ */
+function toldQuestion(head: string, afterVerb: string): boolean {
+  return !RELATIVE_WORDS.has(head) || afterVerb.startsWith(",");
+}
+
 /** Whether the re-run verb is followed by something to be told again rather than re-run. */
 function rerunOfReport(request: string): boolean {
   const verb = RERUN_WORD.exec(request)?.[0];
@@ -191,7 +228,7 @@ function rerunOfReport(request: string): boolean {
   const words = request.slice(verb.length).match(/\p{L}+/gu) ?? [];
   const at = ARTICLES.has(words[0] ?? "") ? 1 : 0;
   const head = words[at] ?? "";
-  if (TOLD_AGAIN.has(head)) return true;
+  if (TOLD_AGAIN.has(head)) return toldQuestion(head, request.slice(verb.length));
   return REPORT_NOUNS.has(head) && !RERUN_OBJECTS.has(words[at + 1] ?? "");
 }
 
@@ -211,9 +248,13 @@ function waiverStartsStatement(request: string): boolean {
  */
 function rerunAsked(request: string, addressed: boolean, question: boolean): boolean {
   if (question && !addressed) return false;
-  if (RERUN_NEGATION.test(request.replace(NO_CONFIRMATION, " "))) return false;
   if (RERUN_TELL_ME_EN.test(request) || RERUN_TELL_ME_DE.test(request)) return false;
-  return !rerunOfReport(request) && !waiverStartsStatement(request);
+  if (rerunOfReport(request)) return false;
+  // Another operation ("Retry the merge ... without squash") keeps its own words; only the
+  // re-run of checks, jobs or CI is negated or stated about by the rest of the clause.
+  if (!rerunObjectNamed(request)) return true;
+  const negated = withoutNameTokens(request.replace(NO_CONFIRMATION, " "));
+  return !RERUN_NEGATION.test(negated) && !waiverStartsStatement(request);
 }
 
 const READ_REQUEST =
@@ -277,12 +318,18 @@ function changeClause(clause: string, question: boolean): boolean {
   const request = removeRequestPrefixes(clause);
   if (!affirmativeGitHubClause(clauseAction(request))) return false;
   const addressed = request !== clause;
+  // A question the person did not address to Keiko ("Close issue #7?") asks; it requests nothing.
+  if (question && !addressed && !passiveQuestion(request)) return false;
   if (rerunShaped(request, addressed)) {
     if (!rerunAsked(request, addressed, question)) return false;
     if (!namesOtherWrite(request)) return namesRerunObject(request);
   }
   if (leadingChange(request) || separableChange(request)) return true;
   return finalChangeRequested(request, addressed);
+}
+
+function passiveQuestion(request: string): boolean {
+  return /^can\s/u.test(request) && request.includes(" be ");
 }
 
 /** German "mache Issue ... zu" and "starte ... neu", where the verb's particle ends the clause. */
@@ -293,12 +340,11 @@ function separableChange(request: string): boolean {
 
 function finalChangeRequested(request: string, addressed: boolean): boolean {
   const finalVerb = request.slice(request.lastIndexOf(" ") + 1);
-  const passiveQuestion = /^can\s/u.test(request) && request.includes(" be ");
+  const passive = passiveQuestion(request);
   if (TARGET_FIRST.test(request) && CHANGE_VERBS.has(finalVerb)) return true;
-  if ((addressed || passiveQuestion) && RERUN_TRAILING.test(request)) return true;
+  if ((addressed || passive) && RERUN_TRAILING.test(request)) return true;
   return (
-    (addressed || passiveQuestion) &&
-    (CHANGE_VERBS.has(finalVerb) || FINAL_CHANGE_VERBS.has(finalVerb))
+    (addressed || passive) && (CHANGE_VERBS.has(finalVerb) || FINAL_CHANGE_VERBS.has(finalVerb))
   );
 }
 

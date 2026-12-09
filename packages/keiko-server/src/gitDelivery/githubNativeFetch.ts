@@ -40,11 +40,13 @@ import {
 } from "./githubFetchRefspecs.js";
 import {
   readPullUpstream,
+  recordDestinationChanged,
   recordOtherRemoteRefusal,
   type PinnedSyncDestination,
 } from "./syncDestinationPin.js";
 import {
   ignoredFileCheckUnavailable,
+  headChangedBeforeJoin,
   integrateTracking,
   trackingRef,
   IGNORED_FILE_IN_THE_WAY,
@@ -57,6 +59,12 @@ interface GitHubNativeFetchOptions {
   readonly credential: GitHubPushCredentialChannel;
   readonly scratchRoot?: string | undefined;
   readonly fetchIsCurrent: () => boolean;
+  /**
+   * Whether the join of a pull may still start: the person's cancel and the connection's currency,
+   * never the transport deadline, which bounds the network phase only. With it the join is not bound
+   * by the transport's remaining time either; it keeps its own timeout. Defaults to `fetchIsCurrent`.
+   */
+  readonly joinIsCurrent?: (() => boolean) | undefined;
   readonly importIsCurrent: () => Promise<boolean>;
   /**
    * The card a Chat pull runs under: the import merges exactly the remote branch its upstream
@@ -485,17 +493,20 @@ async function runImport(
   },
 ): Promise<GitProcessResult> {
   const { invocation, started, join: tracking, read } = run;
-  const within = (): GitProcessOptions | undefined => {
+  const within = (isCurrent: () => boolean): GitProcessOptions | undefined => {
     const timeoutMs = timeRemaining(invocation.timeoutMs, started);
     return timeoutMs === 0
       ? undefined
-      : { ...invocation, timeoutMs, beforeNetworkDispatch: options.fetchIsCurrent };
+      : { ...invocation, timeoutMs, beforeNetworkDispatch: isCurrent };
   };
-  const firstOptions = within();
+  const firstOptions = within(options.fetchIsCurrent);
   if (firstOptions === undefined) return stoppedFetch(options, "deadline");
   const imported = await importFetched(first, firstOptions);
   if (tracking === undefined || imported.exitCode !== 0 || imported.truncated) return imported;
-  const joinOptions = within();
+  const joinOptions =
+    options.joinIsCurrent === undefined
+      ? within(options.fetchIsCurrent)
+      : { ...invocation, beforeNetworkDispatch: options.joinIsCurrent };
   if (joinOptions === undefined) return stoppedFetch(options, "deadline");
   return joinImported(options, tracking, joinOptions, read);
 }
@@ -520,6 +531,8 @@ async function joinImported(
     recordFetchFailure(options, "ignored-file-overwrite");
   if (ignoredFileCheckUnavailable(joined))
     recordFetchFailure(options, "ignored-file-check-unavailable");
+  // HEAD left the reviewed branch after the fetch: nothing was joined, and the card is stale.
+  if (headChangedBeforeJoin(joined)) recordDestinationChanged(log, options.correlationId);
   return joined;
 }
 

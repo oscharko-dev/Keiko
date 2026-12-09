@@ -71,6 +71,8 @@ const COUNTS = object(
     changesRequested: NUMBER,
     approvedEarlier: NUMBER,
     changesRequestedEarlier: NUMBER,
+    outsideApproved: NUMBER,
+    outsideChangesRequested: NUMBER,
     sinceCommits: NUMBER,
     sinceFiles: NUMBER,
     sinceFilesAtLeast: { type: "boolean" },

@@ -286,6 +286,19 @@ export function foreignLinkOfTurn(
 }
 
 /**
+ * A foreign link after a comment command's colon does not refuse the turn (only the write target
+ * decides), but it is still not covered by the Pod: the model is told so wherever it stands.
+ */
+function foreignLinkBeyondWriteTarget(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  return foreignLinkOfTurn(content, pod) === undefined
+    ? scanPullLinkHosts(content, pod).foreign
+    : undefined;
+}
+
+/**
  * The first foreign pull request link of a message that also links one of the Pod's own GitHub.
  * The turn is answered from the own link, so this link is never read; it is named to the model
  * so Pod data is not presented as that other host's.
@@ -873,7 +886,9 @@ export function foreignLinkBesideOwnGuidance(
   context: GitHubCatalogContext,
   message: ChatMessage,
 ): string | undefined {
-  const foreign = foreignPullLinkBesideOwn(message.content, context.pod);
+  const foreign =
+    foreignPullLinkBesideOwn(message.content, context.pod) ??
+    foreignLinkBeyondWriteTarget(message.content, context.pod);
   return foreign === undefined
     ? undefined
     : `The person also linked a pull request on ${foreign.linkHost}, a different GitHub than the one this Pod is bound to (${foreign.podHost}). That link is not covered: it is never read, and nothing you read from this Pod describes it. Say so in the person's language and never present data of the Pod's repositories as belonging to ${foreign.linkHost}.`;

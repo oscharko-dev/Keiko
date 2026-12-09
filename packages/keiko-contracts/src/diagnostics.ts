@@ -1937,6 +1937,7 @@ export const CLIENT_GIT_CLIENT_ADDITION_REFUSALS = [
   "repository-unreachable",
   "repository-clone-failed",
   "destination-exists",
+  "destination-holds-clone",
   "destination-invalid",
   "destination-denied",
   "folder-not-found",
@@ -1977,6 +1978,8 @@ export const GIT_CLIENT_CLONE_REFUSAL_BY_CODE: Readonly<
   GIT_CLONE_OUTPUT_TRUNCATED: "repository-clone-failed",
   GIT_CLONE_UNSAFE_REPOSITORY: "repository-clone-failed",
   DESTINATION_EXISTS: "destination-exists",
+  // A Cancel during publishing left the finished clone in place, unregistered.
+  DESTINATION_HOLDS_CLONE: "destination-holds-clone",
   DESTINATION_INVALID: "destination-invalid",
   DESTINATION_DENIED: "destination-denied",
   GIT_UNAVAILABLE: "git-unavailable",

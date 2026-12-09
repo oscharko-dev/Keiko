@@ -3119,9 +3119,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.auditReviewerUnknownOne":
     "1 pull request could not be checked for this reviewer and is not counted.",
   "githubResults.auditOutsideDecisions":
-    "Merged pull requests with a decision by an account GitHub does not show as owner, member or collaborator: {count}. Those decisions were not counted. GitHub hides a private organization membership from accounts that may not see it.",
+    "Merged pull requests with a decision by an account GitHub does not show as owner, member or collaborator: {count}. Those decisions were not counted in the merge decisions. GitHub hides a private organization membership from accounts that may not see it.",
   "githubResults.auditOutsideDecisionsOne":
-    "1 merged pull request has a decision by an account GitHub does not show as owner, member or collaborator. That decision was not counted. GitHub hides a private organization membership from accounts that may not see it.",
+    "1 merged pull request has a decision by an account GitHub does not show as owner, member or collaborator. That decision was not counted in the merge decisions. GitHub hides a private organization membership from accounts that may not see it.",
   "githubResults.auditPartialOne":
     "Not complete yet: 1 pull request read so far. These counts cover only that one.",
   "githubResults.auditRowApproved": "Merged with an approval",
@@ -3929,6 +3929,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The repository's server could not be reached. Try again later.",
   "gitClientWindow.addRepository.refusal.destination-exists":
     "A folder with this name already exists there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.destination-holds-clone":
+    "This folder already holds this repository. Add it with Open local repository instead of cloning it again.",
   "gitClientWindow.addRepository.refusal.destination-invalid":
     "Enter a full path inside a folder that exists.",
   "gitClientWindow.addRepository.refusal.destination-denied":
@@ -6815,6 +6817,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.openFiles": "Open Files",
   "gitClientWindow.ui.selectRepository": "Select a repository",
   "gitClientWindow.ui.noBranch": "No branch",
+  "gitClientWindow.ui.loadingBranches": "Loading branches",
+  "gitClientWindow.ui.branchTrigger": "Branch: {branch}",
   "gitClientWindow.ui.repository": "Repository",
   "gitClientWindow.ui.currentBranch": "Current branch",
   "gitClientWindow.ui.boundWorkspace": "Bound active workspace",

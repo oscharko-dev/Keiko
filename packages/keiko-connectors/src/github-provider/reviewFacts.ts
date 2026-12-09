@@ -54,6 +54,9 @@ interface GitHubReviewDecisions {
   /** People whose latest decision is on an earlier revision and who did not decide on this one. */
   readonly approvedEarlier: number;
   readonly changesRequestedEarlier: number;
+  /** Decisions on this revision by accounts GitHub does not show as a writer: not in the counts above. */
+  readonly outsideApproved: number;
+  readonly outsideChangesRequested: number;
 }
 
 interface GitHubReviewSince {
@@ -208,30 +211,52 @@ function checkEvidence(
 type Decision = "APPROVED" | "CHANGES_REQUESTED";
 
 /** An approval or request for changes by an owner, member or collaborator: the audit's rule. */
-function writersDecision(row: Readonly<Record<string, unknown>>): Decision | undefined {
-  if (!isGitHubReviewWriter(row.author_association)) return undefined;
+function decisionOf(row: Readonly<Record<string, unknown>>): Decision | undefined {
   return row.state === "APPROVED" || row.state === "CHANGES_REQUESTED" ? row.state : undefined;
+}
+
+function placeDecision(
+  row: Readonly<Record<string, unknown>>,
+  head: string,
+): { user: number; decision: Decision; onHead: boolean; writer: boolean } | undefined {
+  const user = gitHubJsonObject(row.user)?.id;
+  const decision = decisionOf(row);
+  if (typeof row.commit_id !== "string" || typeof user !== "number" || decision === undefined)
+    return undefined;
+  return {
+    user,
+    decision,
+    onHead: row.commit_id === head,
+    writer: isGitHubReviewWriter(row.author_association),
+  };
 }
 
 function decisions(reviews: NativeRows | undefined, head: string): GitHubReviewFacts["decisions"] {
   if (reviews === undefined) return null;
   const current = new Map<number, Decision>();
   const earlier = new Map<number, Decision>();
+  const outside = new Map<number, Decision>();
   for (const row of reviews.all) {
-    const user = gitHubJsonObject(row.user)?.id;
-    if (typeof row.commit_id !== "string" || typeof user !== "number") continue;
-    const decision = writersDecision(row);
-    if (decision === undefined) continue;
-    (row.commit_id === head ? current : earlier).set(user, decision);
+    const placed = placeDecision(row, head);
+    if (placed === undefined) continue;
+    const group = placed.writer ? (placed.onHead ? current : earlier) : outside;
+    // A non-writer decides nothing, but a review on this revision is never dropped unmentioned.
+    if (placed.writer || placed.onHead) group.set(placed.user, placed.decision);
   }
-  for (const user of current.keys()) earlier.delete(user);
+  for (const user of current.keys()) {
+    earlier.delete(user);
+    outside.delete(user);
+  }
   const approved = countOf(current, "APPROVED");
   const approvedEarlier = countOf(earlier, "APPROVED");
+  const outsideApproved = countOf(outside, "APPROVED");
   return {
     approved,
     changesRequested: current.size - approved,
     approvedEarlier,
     changesRequestedEarlier: earlier.size - approvedEarlier,
+    outsideApproved,
+    outsideChangesRequested: outside.size - outsideApproved,
   };
 }
 
@@ -514,6 +539,12 @@ const COPY = {
 } as const;
 
 type Copy = (typeof COPY)[GitHubReviewLanguage];
+
+/** The label of decisions on this revision by accounts GitHub does not show as a writer. */
+const OUTSIDE_DECISIONS: Readonly<Record<GitHubReviewLanguage, string>> = {
+  en: "Not counted above, by accounts GitHub does not show as a writer",
+  de: "Oben nicht mitgezählt, von Konten, die GitHub nicht als Schreibberechtigte zeigt",
+};
 const CHECK_STATE_PRIORITY = ["failed", "pending", "unknown", "passed", "skipped"] as const;
 const DEFAULT_AREA_PAGE = Object.freeze({ offset: 0, size: 50 });
 
@@ -551,7 +582,7 @@ export function renderGitHubReviewFacts(
     `${copy.areas}: ${areasText(facts.areas, areaPage, copy)}.`,
     factLine(checksText(facts.checkCounts, copy), partsOfChecks, copy),
     factLine(`${copy.threads}: ${threadText}`, partsOfThreads, copy),
-    decisionsText(choices, copy),
+    decisionsText(choices, copy, OUTSIDE_DECISIONS[language]),
     ...(facts.sinceReview === undefined ? [] : [sinceText(facts.sinceReview, copy)]),
     ...partial
       .filter(({ source }) => source === "files" || source === "reviews")
@@ -562,11 +593,22 @@ export function renderGitHubReviewFacts(
   ].join("\n");
 }
 
-function decisionsText(choices: GitHubReviewFacts["decisions"], copy: Copy): string {
+function decisionsText(
+  choices: GitHubReviewFacts["decisions"],
+  copy: Copy,
+  outsideLabel: string,
+): string {
   if (choices === null) return `${copy.decisions}: ${copy.unavailable}.`;
   const now = `${copy.approvals}: ${String(choices.approved)}. ${copy.changeRequests}: ${String(choices.changesRequested)}.`;
-  if (choices.approvedEarlier === 0 && choices.changesRequestedEarlier === 0) return now;
-  return `${now} ${copy.earlierDecisions}: ${copy.earlierApprovals} ${String(choices.approvedEarlier)}, ${copy.earlierChangeRequests} ${String(choices.changesRequestedEarlier)}.`;
+  const earlier =
+    choices.approvedEarlier === 0 && choices.changesRequestedEarlier === 0
+      ? ""
+      : ` ${copy.earlierDecisions}: ${copy.earlierApprovals} ${String(choices.approvedEarlier)}, ${copy.earlierChangeRequests} ${String(choices.changesRequestedEarlier)}.`;
+  const outside =
+    choices.outsideApproved === 0 && choices.outsideChangesRequested === 0
+      ? ""
+      : ` ${outsideLabel}: ${copy.earlierApprovals} ${String(choices.outsideApproved)}, ${copy.earlierChangeRequests} ${String(choices.outsideChangesRequested)}.`;
+  return `${now}${earlier}${outside}`;
 }
 
 function sinceText(since: GitHubReviewSince, copy: Copy): string {

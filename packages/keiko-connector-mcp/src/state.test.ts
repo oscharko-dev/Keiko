@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  statSync,
   existsSync,
   readdirSync,
   mkdtempSync,
@@ -10,8 +11,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { recordStandalone } from "./activity.js";
+import { DatabaseSync } from "node:sqlite";
 import { openConnectorState } from "./state.js";
 
 /** Every byte under the log folder, so a test sees what a check appended. */
@@ -215,3 +217,52 @@ it("rejects a check against the other connector's state directory like a server 
     );
   });
 });
+
+// #4659 review: a check built an empty in-memory schema and never looked at the real database, so a
+// damaged file or an unsupported version passed and `serve` then failed.
+describe.each(["jira", "github"] as const)(
+  "a %s check validates an existing state file",
+  (connector) => {
+    it("fails on a damaged file", () => {
+      inDirectory((directory) => {
+        writeFileSync(join(directory, `${connector}.sqlite`), "this is not a database".repeat(40), {
+          mode: 0o600,
+        });
+        expect(() => openConnectorState(directory, connector, "check")).toThrow(
+          /cannot be opened/u,
+        );
+      });
+    });
+
+    it("fails on an unsupported schema version", () => {
+      inDirectory((directory) => {
+        const path = join(directory, `${connector}.sqlite`);
+        const db = new DatabaseSync(path);
+        db.exec("CREATE TABLE t (a INTEGER); PRAGMA user_version=9");
+        db.close();
+        expect(() => openConnectorState(directory, connector, "check")).toThrow(
+          /unsupported version/u,
+        );
+      });
+    });
+
+    it("passes on a valid database and leaves its bytes and mtime untouched", () => {
+      inDirectory((directory) => {
+        openConnectorState(directory, connector).close();
+        const path = join(directory, `${connector}.sqlite`);
+        const bytes = readFileSync(path);
+        const mtime = statSync(path).mtimeMs;
+        openConnectorState(directory, connector, "check").close();
+        expect(readFileSync(path)).toEqual(bytes);
+        expect(statSync(path).mtimeMs).toBe(mtime);
+      });
+    });
+
+    it("passes on an absent database and creates no file", () => {
+      inDirectory((directory) => {
+        openConnectorState(directory, connector, "check").close();
+        expect(existsSync(join(directory, `${connector}.sqlite`))).toBe(false);
+      });
+    });
+  },
+);

@@ -22,6 +22,7 @@ describe("repositoryAddRefusal (#4616)", () => {
     ["GIT_CLONE_REMOTE_UNAVAILABLE", "repository-unreachable"],
     ["GIT_CLONE_TIMEOUT", "repository-unreachable"],
     ["DESTINATION_EXISTS", "destination-exists"],
+    ["DESTINATION_HOLDS_CLONE", "destination-holds-clone"],
     ["DESTINATION_INVALID", "destination-invalid"],
     ["DESTINATION_DENIED", "destination-denied"],
     ["GIT_CLONE_HOST_KEY_UNTRUSTED", "repository-host-key-untrusted"],

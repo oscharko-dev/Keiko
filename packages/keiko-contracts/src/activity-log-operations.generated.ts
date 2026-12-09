@@ -7411,6 +7411,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "repository-unreachable",
           "repository-clone-failed",
           "destination-exists",
+          "destination-holds-clone",
           "destination-invalid",
           "destination-denied",
           "folder-not-found",
@@ -39640,6 +39641,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       outsideDecisions: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      dismissalsRefused: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      dismissalsPageBound: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      dismissalsUnreadable: {
         type: "integer",
         dataClass: "count",
         required: false,

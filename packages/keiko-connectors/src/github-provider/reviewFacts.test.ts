@@ -613,6 +613,68 @@ describe("GitHub review facts", () => {
     expect(renderGitHubReviewFacts(facts, "en")).not.toContain("Changed since the same reviewer");
   });
 
+  describe("decisions by accounts GitHub does not show as a writer", () => {
+    function withReviews(reviews: readonly unknown[]): GitHubReviewRead {
+      return (operation) =>
+        operation.kind === "rest" && operation.path.endsWith("/reviews")
+          ? reply(reviews)
+          : upstream()(operation);
+    }
+
+    it("counts a non-writer change request on this revision apart and says so", async () => {
+      const facts = await readGitHubReviewFacts(
+        withReviews([
+          { commit_id: head, user: { id: 15 }, state: "APPROVED", ...WRITER },
+          {
+            commit_id: head,
+            user: { id: 20 },
+            state: "CHANGES_REQUESTED",
+            author_association: "CONTRIBUTOR",
+          },
+          { commit_id: head, user: { id: 21 }, state: "APPROVED", author_association: "NONE" },
+        ]),
+        binding,
+        pull,
+      );
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.decisions).toMatchObject({
+        approved: 1,
+        changesRequested: 0,
+        outsideApproved: 1,
+        outsideChangesRequested: 1,
+      });
+      expect(renderGitHubReviewFacts(facts, "en")).toContain(
+        "Not counted above, by accounts GitHub does not show as a writer: approvals 1, requests for changes 1.",
+      );
+      expect(renderGitHubReviewFacts(facts, "de")).toContain("Oben nicht mitgezählt");
+    });
+
+    it("leaves the writers' counts and text unchanged and adds no line without such accounts", async () => {
+      const facts = await readGitHubReviewFacts(
+        withReviews([
+          { commit_id: head, user: { id: 15 }, state: "CHANGES_REQUESTED", ...WRITER },
+          {
+            commit_id: base,
+            user: { id: 20 },
+            state: "CHANGES_REQUESTED",
+            author_association: "CONTRIBUTOR",
+          },
+        ]),
+        binding,
+        pull,
+      );
+      if ("reason" in facts) throw new Error("Fact block unavailable");
+      expect(facts.decisions).toMatchObject({
+        approved: 0,
+        changesRequested: 1,
+        outsideApproved: 0,
+        outsideChangesRequested: 0,
+      });
+      expect(renderGitHubReviewFacts(facts, "en")).not.toContain("does not show as a writer");
+      expect(renderGitHubReviewFacts(facts, "de")).not.toContain("Oben nicht mitgezählt");
+    });
+  });
+
   describe("changes since the viewing person's last review", () => {
     const earlier = "c".repeat(40);
     function withReview(

@@ -252,7 +252,15 @@ function eventsRequest(
 function dismissalsRefused(list: Refused, pull: GitHubAuditPull): GitHubAuditPull | Refused {
   return list.refused === "primary-rate-limit" || list.refused === "secondary-rate-limit"
     ? list
-    : { ...pull, dismissalsUnavailable: true };
+    : {
+        ...pull,
+        dismissalsUnavailable: true,
+        dismissalsGap: { reason: "refused", refusal: list.refused },
+      };
+}
+
+function gapped(pull: GitHubAuditPull, reason: "page-bound" | "unreadable-row"): GitHubAuditPull {
+  return { ...pull, dismissalsUnavailable: true, dismissalsGap: { reason } };
 }
 
 /** Keeps the first dismissal event read for each review. */
@@ -285,10 +293,10 @@ export async function readDismissals(
     );
     if ("refused" in list) return dismissalsRefused(list, pull);
     addDismissals(found, list.rows);
-    if (list.unreadable > 0) return { ...pull, dismissalsUnavailable: true };
+    if (list.unreadable > 0) return gapped(pull, "unreadable-row");
     if (!list.more) return { ...pull, dismissals: found };
   }
-  return { ...pull, dismissalsUnavailable: true };
+  return gapped(pull, "page-bound");
 }
 
 /** List pages that make up one page of the page audit: a list page is small enough to transport. */

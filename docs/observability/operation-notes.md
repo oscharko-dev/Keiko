@@ -714,11 +714,11 @@ Clone repository… and Open folder… entries reports `client.git-operation.att
 settlement through the shared Add-repository dialog. A failed addition's `client.diagnostic`
 line carries the closed `gitClientOperationRefusal` the person read: `repository-url-invalid`,
 `repository-host-unverified`, `repository-host-key-untrusted`, `repository-access-refused`,
-`repository-unreachable`, `repository-clone-failed`, `destination-exists`, `destination-invalid`,
+`repository-unreachable`, `repository-clone-failed`, `destination-exists`, `destination-holds-clone`, `destination-invalid`,
 `destination-denied`, `folder-not-found`, `folder-not-a-directory`, `folder-invalid`,
 `folder-denied`, `git-unavailable` or `other`. The server answers the clone refusals with their own
 codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS`,
-`DESTINATION_INVALID`, `DESTINATION_DENIED`); the contract's code tables map the codes a person can
+`DESTINATION_HOLDS_CLONE` (the folder already holds a clone of the requested address, for example one a Cancel left unregistered), `DESTINATION_INVALID`, `DESTINATION_DENIED`); the contract's code tables map the codes a person can
 act on to these classes, and every other code the clone and open routes answer (`BAD_REQUEST`,
 `PAYLOAD_TOO_LARGE`, `PROJECT_EXISTS`, `PROJECT_IDENTITY_CHANGED`, `GIT_CLONE_CANCELLED` and any
 code the dialog does not know) is recorded as `other`. The dialog itself gives each known code, and
@@ -2065,7 +2065,10 @@ author, never their logins), `reviewsIncomplete` (pull requests whose reviews we
 pull requests whose standing decision includes a review by an account GitHub does not list as an
 owner, member or collaborator; such a review is not counted, and when counting it would change the
 verdict the pull request is `unverified`, because GitHub shows a private organization membership
-only to accounts that may see it) and `complete`.
+only to accounts that may see it), `dismissalsRefused`, `dismissalsPageBound` and
+`dismissalsUnreadable` (pull requests whose dismissal events could not be read completely, by closed
+reason: the read was refused, held more pages than the bound, or had a row that could not be read;
+such a pull request is `unverified` when a dismissal could decide it) and `complete`.
 `complete=false` means the call ended on its read budget and a cursor continues it; the same line
 carries `truncated=true`, which stays true on every later call once a pull request was read in
 part. A call refused because its continuation is no longer held (`invalid-arguments`) tells the

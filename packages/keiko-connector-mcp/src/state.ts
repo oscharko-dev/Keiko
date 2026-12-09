@@ -173,13 +173,44 @@ function connectorState(directory: string, db: DatabaseSync, writer: DatabaseSyn
   };
 }
 
+const UNOPENABLE_STATE = "The standalone state database cannot be opened. Restore or remove it.";
+
+function assertReadableState(db: DatabaseSync): void {
+  const version = db.prepare("PRAGMA user_version").get()?.user_version;
+  if (version !== 0 && version !== 3 && version !== 4)
+    throw new InputError("The standalone state database uses an unsupported version.");
+  if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok")
+    throw new InputError(UNOPENABLE_STATE);
+}
+
+/**
+ * Validates an existing state file the way `serve` would open it, without writing a byte: a
+ * read-only handle, a structural check and the supported schema versions (0 is a fresh file that
+ * `serve` initialises, 3 is migrated, 4 is current).
+ */
+function verifyExistingState(path: string): void {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+    assertReadableState(db);
+  } catch (error) {
+    if (error instanceof InputError) throw error;
+    throw new InputError(UNOPENABLE_STATE);
+  } finally {
+    if (db?.isOpen === true) db.close();
+  }
+}
+
 /**
  * A check beside a running server: the same schema in memory, so it neither takes the exclusive
  * state lock nor writes the state the running server owns. Its outcome is still recorded: one
  * body-free line appended durably, the way a process that does not own the writer logs.
  */
 function openEphemeralState(directory: string, connector: Connector): ConnectorState {
-  assertSqliteStatePath(connectorDatabasePath(directory, connector));
+  const path = connectorDatabasePath(directory, connector);
+  assertSqliteStatePath(path);
+  // An absent file is a first start: nothing to validate and nothing is created.
+  if (existsSync(path)) verifyExistingState(path);
   const db = new DatabaseSync(":memory:");
   try {
     initialize(db);

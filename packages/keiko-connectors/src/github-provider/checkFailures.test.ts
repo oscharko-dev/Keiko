@@ -472,6 +472,62 @@ describe("the end of a failed job's log", () => {
     expect(entry?.text).toMatch(/\n##\[error\]Process completed with exit code 1\.$/u);
   });
 
+  // #4659 review round 8: the walk up from the window stopped at the first less indented line that
+  // is no key, and a block marker allowed no comment, so these shapes showed the secret again.
+  async function excerptOf(lines: readonly string[]): Promise<string> {
+    const log = [...lines, "##[error]Process completed with exit code 1."]
+      .map((line) => `2026-12-08T10:00:00.0000000Z ${line}`)
+      .join("\n");
+    const { read } = reader({ ...BASE_ROUTES, "/logs": ok(log) });
+    const result = await readGitHubCheckFailures(read, repository, 7);
+    if ("reason" in result) throw new Error(result.reason);
+    const entry = result.context.entries.at(-1);
+    expect(entry?.kind).toBe("log");
+    expect(entry?.text).toMatch(/\n##\[error\]Process completed with exit code 1\.$/u);
+    return entry?.text ?? "";
+  }
+  const fill = (indent: string, prefix = "filler"): string[] =>
+    Array.from({ length: 44 }, (_, index) => `${indent}${prefix}-${String(index)}`);
+
+  it("masks a block value whose first line is less indented than the lines in the window", async () => {
+    const secret = ["deeper", "block", "value"].join("-");
+    const text = await excerptOf([
+      "config:",
+      "  password: |",
+      "    first",
+      ...fill("      "),
+      `      ${secret}`,
+    ]);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain("filler-");
+  });
+
+  it("masks a block value whose marker carries a comment", async () => {
+    const secret = ["commented", "block", "value"].join("-");
+    const text = await excerptOf([
+      "config:",
+      "  password: | # prod",
+      ...fill("    "),
+      `    ${secret}`,
+    ]);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain("filler-");
+  });
+
+  it("masks list items at a credential key's own indent when the key is above the window", async () => {
+    const secret = ["listed", "token", "value"].join("-");
+    const text = await excerptOf(["config:", "  token:", ...fill("  - "), `  - ${secret}`]);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain("filler-");
+  });
+
+  it("keeps ordinary lines readable when the owning keys are not secrets", async () => {
+    const text = await excerptOf(["config:", "  note: | # build", "    first", ...fill("      ")]);
+    expect(text).toContain("filler-43");
+    const listed = await excerptOf(["config:", "  steps:", ...fill("  - ")]);
+    expect(listed).toContain("filler-43");
+  });
+
   // #4659 review: replacing every "***" turned the one line that names the failure into a hidden
   // secret. Only a value that is GitHub's mark alone is shown as redacted.
   it("keeps the asterisks of an ordinary failure line and still masks a masked value", async () => {

@@ -6,6 +6,8 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 const POLITE = /^(?:(?:please|bitte|can you|could you|kannst du) ){0,3}/iu;
 const EXACT_FIELDS = /^apply github operation (github\.[a-z-]+) with (\{.*\})$/isu;
 const CREATE_ISSUE = /^(?:create (?:an? )?issue titled |erstelle (?:ein )?issue mit titel )/iu;
+const GERMAN_COMMENT_TARGET =
+  /^(kommentiere (?:issue|pr|pull request) #[1-9]\d{0,14}(?: in [\w.-]{1,39}\/[\w.-]{1,100})?): /iu;
 const COMMENT_COMMAND =
   /^(comment on (?:issue|pr|pull request) #([1-9]\d{0,14})(?: in ([\w.-]{1,39}\/[\w.-]{1,100}))?): /iu;
 const QUOTES = [
@@ -129,7 +131,8 @@ function numberTargets(number: number): readonly [string, string, string] {
 }
 
 export function githubWriteTargetText(text: string): string {
-  return COMMENT_COMMAND.exec(text.trim().replace(POLITE, ""))?.[1] ?? text;
+  const command = text.trim().replace(POLITE, "");
+  return (COMMENT_COMMAND.exec(command) ?? GERMAN_COMMENT_TARGET.exec(command))?.[1] ?? text;
 }
 
 function commentEffect(text: string, input: GitHubEverydayWriteInput): boolean {
@@ -354,7 +357,12 @@ export function createCardlessRerunLimit(): (input: GitHubEverydayWriteInput) =>
 
 /** An unconfirmed write must match the person's full request, including every proposed field. */
 export function exactGitHubWriteEffect(text: string, input: GitHubEverydayWriteInput): boolean {
-  const raw = text.trim().replace(POLITE, "");
+  const trimmed = text.trim();
+  const raw = trimmed.replace(POLITE, "");
+  // A question nobody addressed to Keiko ("Close issue #7?") asks; it never lifts a card. A comment's
+  // own text may end in a question mark, so only the other operations are judged here.
+  if (input.operation !== "github.comment-issue" && trimmed.endsWith("?") && raw === trimmed)
+    return false;
   const command = raw.replace(/[.!?]$/u, "");
   if (exactFields(command, input)) return true;
   const { operation, repository } = input;

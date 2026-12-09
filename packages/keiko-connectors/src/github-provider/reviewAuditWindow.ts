@@ -1,4 +1,11 @@
-import type { GitHubAuditPull, GitHubAuditReview, GitHubReviewAudit } from "./reviewAudit.js";
+import {
+  NO_DISMISSALS_GAPS,
+  addDismissalsGaps,
+  type GitHubAuditPull,
+  type GitHubAuditReview,
+  type GitHubDismissalsGapCounts,
+  type GitHubReviewAudit,
+} from "./reviewAudit.js";
 
 /**
  * Team review questions over a time window: which pull requests, who reviewed them, and how each
@@ -377,6 +384,8 @@ export interface GitHubAuditTally {
    * the reviews that were not read.
    */
   readonly reviewerUnknown: number;
+  /** Pull requests read for this question whose dismissal events were not read completely. */
+  readonly dismissalsGaps: GitHubDismissalsGapCounts;
   /**
    * Some chunk was audited in part (a review cap or the template history bound). It only ever
    * turns on, so the last call of a question still says so after a later chunk was whole.
@@ -419,6 +428,7 @@ export function emptyTally(): GitHubAuditTally {
     evaluated: new Set(),
     reviewsIncomplete: 0,
     reviewerUnknown: 0,
+    dismissalsGaps: NO_DISMISSALS_GAPS,
     truncated: false,
     outsideDecisions: 0,
   };
@@ -505,6 +515,7 @@ export function addToTally(
     readonly reviewsIncomplete: number;
     /** Of those, the ones a reviewer filter could neither keep nor drop. */
     readonly reviewerUnknown: number;
+    readonly dismissalsGaps: GitHubDismissalsGapCounts;
     readonly audit: GitHubReviewAudit;
     /** With a reviewer filter, only that person is counted as a reviewer. */
     readonly reviewer?: string | undefined;
@@ -533,6 +544,7 @@ export function addToTally(
     evaluated,
     reviewsIncomplete: before.reviewsIncomplete + chunk.reviewsIncomplete,
     reviewerUnknown: before.reviewerUnknown + chunk.reviewerUnknown,
+    dismissalsGaps: addDismissalsGaps(before.dismissalsGaps, chunk.dismissalsGaps),
     truncated: before.truncated || chunk.audit.truncated,
     outsideDecisions: before.outsideDecisions + outside,
   };

@@ -159,8 +159,14 @@ export async function runWalkCommand(source, spec) {
   }
 }
 
+/**
+ * Lab-side Git never signs: a commit, merge or tag it makes is synthetic, so the operator's global
+ * signing setup must never apply to it.
+ */
+const NEVER_SIGN = ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"];
+
 export function gitIn(cwd, args) {
-  return execFileSync("git", args, {
+  return execFileSync("git", [...NEVER_SIGN, ...args], {
     cwd,
     encoding: "utf8",
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },

@@ -1162,6 +1162,53 @@ describe("windowed review audit", () => {
       });
     });
 
+    // #4659 review round 8: a failed events read left no reason, so a missing token permission
+    // could not be diagnosed. The audit's observation counts each closed reason, body-free.
+    const NO_GAPS = { dismissalsRefused: 0, dismissalsPageBound: 0, dismissalsUnreadable: 0 };
+    it.each([
+      ["refused", (): GitHubHttpReadResult => reply({}, 403), { ...NO_GAPS, dismissalsRefused: 1 }],
+      [
+        "refused with a server error",
+        (): GitHubHttpReadResult => reply({}, 502),
+        { ...NO_GAPS, dismissalsRefused: 1 },
+      ],
+      [
+        "held past the page bound",
+        (): GitHubHttpReadResult => reply([], 200, true),
+        { ...NO_GAPS, dismissalsPageBound: 1 },
+      ],
+      [
+        "unreadable in a row",
+        (): GitHubHttpReadResult => reply(["not an object"]),
+        { ...NO_GAPS, dismissalsUnreadable: 1 },
+      ],
+    ])("counts the closed reason when the events read is %s", async (_label, events, counts) => {
+      const { tool, observe } = setup({
+        rows: PULL_ROWS,
+        reviews: () => reply(dismissedRequest),
+        events,
+      });
+      await tool.execute(NOVEMBER, context);
+      expect(observe).toHaveBeenCalledExactlyOnceWith(
+        "window-correlation",
+        expect.objectContaining({ unverified: 1, ...counts }),
+      );
+      expect(JSON.stringify(observe.mock.calls)).not.toContain("alice");
+    });
+
+    it("counts no dismissal gap when the events were read", async () => {
+      const { tool, observe } = setup({
+        rows: PULL_ROWS,
+        reviews: () => reply(dismissedRequest),
+        events: () => reply([dismissalEvent(1, "changes_requested", BEFORE_MERGE)]),
+      });
+      await tool.execute(NOVEMBER, context);
+      expect(observe).toHaveBeenCalledExactlyOnceWith(
+        "window-correlation",
+        expect.objectContaining(NO_GAPS),
+      );
+    });
+
     it("reads no issue events for a pull request without a dismissed review", async () => {
       const { tool, requested } = setup({ rows: PULL_ROWS });
       await tool.execute(NOVEMBER, context);

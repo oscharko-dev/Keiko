@@ -109,6 +109,10 @@ const REMOTE_FAILURE_PHRASES: readonly (readonly [GitRemoteFailureReason, readon
       "self signed certificate",
       "schannel: sec_e_untrusted_root",
       "certificate is not trusted",
+      // Git built on GnuTLS (Debian, Ubuntu): "SSL certificate verification failed: certificate
+      // signer not trusted" and "server verification failed: certificate signer not trusted".
+      "certificate verification failed",
+      "certificate signer not trusted",
     ],
   ],
   // Authentication markers precede the generic "permission denied": an SSH

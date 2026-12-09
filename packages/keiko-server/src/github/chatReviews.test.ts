@@ -62,6 +62,14 @@ it.each([
   "Rerun the failed jobs of workflow run 55 of PR #7 in fixture/merge",
   "Rerun the failed jobs of PR #7 on feature/close-dialog",
   "Rerun the summary job of PR #7",
+  // #4659 review round 8: the question rules belong to a re-run of checks and jobs, not to the
+  // retry of another write, and a name with "no" or "ohne" in it is a name, not a negation.
+  "Retry closing issue #7 without a comment",
+  "Retry the merge of PR #7 without squash",
+  "Wiederhole das Zusammenführen von PR #7 ohne Squash",
+  "Rerun what failed in the CI of PR #7",
+  "Rerun the failed jobs of PR #7 on feature/no-cache",
+  "Starte die fehlgeschlagenen Jobs von PR #7 auf fix/ohne-umlaute neu",
 ])("offers the write catalog for a re-run request in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(true);
 });
@@ -103,6 +111,8 @@ it.each([
   "Retry explaining the build failure of PR #7",
   "Rerun the jobs of PR #7 without asking is what the bot did yesterday",
   "Retry the checks of PR #7 ohne Rückfrage wäre falsch",
+  "Retry closing issue #7 without a comment?",
+  "Wiederhole das Zusammenführen von PR #7 ohne Squash?",
 ])("keeps a negated, conditional or question re-run out of the write catalog in %j", (command) => {
   expect(requestsGitHubChange(command)).toBe(false);
 });
@@ -210,4 +220,27 @@ it.each([
   expect(requestedChatReplyComment(command, "governed-assist")).toBe(42);
   expect(requestedChatReplyComment(command, "supervised-coding")).toBe(42);
   expect(requestedChatReplyComment(command, "autonomous-delivery")).toBeUndefined();
+});
+
+// #4659 review round 8: a question without an addressed request is never a card-less write.
+it.each([
+  "Delete branch feature/x?",
+  "Close issue #7?",
+  "Lösche den Branch feature/x?",
+  "Schließe Issue #7?",
+  "Merge PR #7?",
+  "Comment on issue #7?",
+])("keeps the unaddressed question %j out of the write catalog", (command) => {
+  expect(requestsGitHubChange(command)).toBe(false);
+});
+
+it.each([
+  "Delete branch feature/x",
+  "Close issue #7",
+  "Can you delete branch feature/x?",
+  "Please close issue #7?",
+  "Kannst du Issue #7 schließen?",
+  "Bitte lösche den Branch feature/x?",
+])("still offers the write catalog for the request %j", (command) => {
+  expect(requestsGitHubChange(command)).toBe(true);
 });

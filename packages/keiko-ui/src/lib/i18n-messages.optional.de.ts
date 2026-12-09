@@ -3297,9 +3297,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.auditReviewerUnknownOne":
     "1 Pull Request konnte für diesen Reviewer nicht geprüft werden und ist nicht mitgezählt.",
   "githubResults.auditOutsideDecisions":
-    "Zusammengeführte Pull Requests mit einer Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt: {count}. Diese Entscheidungen wurden nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
+    "Zusammengeführte Pull Requests mit einer Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt: {count}. Diese Entscheidungen wurden bei den Merge-Entscheidungen nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
   "githubResults.auditOutsideDecisionsOne":
-    "1 zusammengeführter Pull Request hat eine Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt. Diese Entscheidung wurde nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
+    "1 zusammengeführter Pull Request hat eine Entscheidung eines Kontos, das GitHub nicht als Owner, Mitglied oder Collaborator zeigt. Diese Entscheidung wurde bei den Merge-Entscheidungen nicht mitgezählt. GitHub verbirgt eine private Organisationsmitgliedschaft vor Konten, die sie nicht sehen dürfen.",
   "githubResults.auditPartialOne":
     "Noch nicht vollständig: bisher 1 Pull Request gelesen. Diese Zahlen betreffen nur ihn.",
   "githubResults.auditRowApproved": "Mit Freigabe zusammengeführt",
@@ -4139,6 +4139,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Server des Repositorys war nicht erreichbar. Später noch einmal versuchen.",
   "gitClientWindow.addRepository.refusal.destination-exists":
     "Dort gibt es schon einen Ordner mit diesem Namen. Ein anderes Ziel wählen.",
+  "gitClientWindow.addRepository.refusal.destination-holds-clone":
+    "Dieser Ordner enthält dieses Repository bereits. Füge ihn über „Lokales Repository öffnen“ hinzu, statt es erneut zu klonen.",
   "gitClientWindow.addRepository.refusal.destination-invalid":
     "Einen vollständigen Pfad in einem vorhandenen Ordner angeben.",
   "gitClientWindow.addRepository.refusal.destination-denied":
@@ -7153,6 +7155,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.openFiles": "Dateien öffnen",
   "gitClientWindow.ui.selectRepository": "Repository auswählen",
   "gitClientWindow.ui.noBranch": "Kein Branch",
+  "gitClientWindow.ui.loadingBranches": "Branches werden geladen",
+  "gitClientWindow.ui.branchTrigger": "Branch: {branch}",
   "gitClientWindow.ui.repository": "Repository",
   "gitClientWindow.ui.currentBranch": "Aktueller Branch",
   "gitClientWindow.ui.boundWorkspace": "Aktiver Arbeitsbereich (gebunden)",

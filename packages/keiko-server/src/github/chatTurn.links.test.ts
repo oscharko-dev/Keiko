@@ -270,4 +270,26 @@ describe("a link inside the text of a comment command", () => {
     });
     expect(foreignLinkOfTurn(`Comment on PR #7: fine. Also see ${foreign}`, pod)).toBeUndefined();
   });
+
+  const FOREIGN = "https://github.com/org/lib/pull/42";
+  const said = (content: string): string | undefined =>
+    foreignLinkBesideOwnGuidance(
+      { pod } as unknown as Parameters<typeof foreignLinkBesideOwnGuidance>[0],
+      {
+        content,
+      } as Parameters<typeof foreignLinkBesideOwnGuidance>[1],
+    );
+
+  it.each([
+    `Comment on PR #7: done.\n\nThen summarize ${FOREIGN} for me`,
+    `Kommentiere PR #7: erledigt.\n\nFasse dann ${FOREIGN} zusammen`,
+    `Kommentiere PR #7 in team/lib: erledigt. Siehe ${FOREIGN}`,
+  ])("does not refuse the turn but names the uncovered link in %j", (content) => {
+    expect(foreignLinkOfTurn(content, pod)).toBeUndefined();
+    expect(said(content)).toMatch(/github\.com.*not covered/u);
+  });
+
+  it("still refuses a foreign link in the German command's target", () => {
+    expect(foreignLinkOfTurn(`Kommentiere ${FOREIGN}: erledigt`, pod)).toBeDefined();
+  });
 });

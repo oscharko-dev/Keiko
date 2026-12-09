@@ -61,7 +61,8 @@ request was sent.
 The server answers each refusal with its own code. The contract maps the codes a person can act on
 to a closed class (`repository-url-invalid`, `repository-host-unverified`,
 `repository-host-key-untrusted`, `repository-access-refused`, `repository-unreachable`,
-`repository-clone-failed`, `destination-exists`, `destination-invalid`, `destination-denied`,
+`repository-clone-failed`, `destination-exists`, `destination-holds-clone`, `destination-invalid`,
+`destination-denied`,
 `folder-not-found`, `folder-not-a-directory`, `folder-invalid`, `folder-denied`,
 `git-unavailable`); every other code is recorded as `other`. Some causes read alike:
 `repository-host-unverified` covers a host that does not resolve and an address class Keiko does not

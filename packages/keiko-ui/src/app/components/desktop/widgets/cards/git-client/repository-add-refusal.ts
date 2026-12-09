@@ -122,7 +122,9 @@ function keptCloneOf(error: unknown): GitCloneKept | undefined {
 export function keepsClone(error: unknown): boolean {
   return (
     error instanceof ApiError &&
-    (error.code === "GIT_CLONE_PUBLISH_FAILED" || error.code === "GIT_CLONE_REGISTRATION_FAILED")
+    (error.code === "GIT_CLONE_PUBLISH_FAILED" ||
+      error.code === "GIT_CLONE_REGISTRATION_FAILED" ||
+      error.code === "DESTINATION_HOLDS_CLONE")
   );
 }
 

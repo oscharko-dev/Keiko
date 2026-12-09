@@ -34,6 +34,14 @@ export interface GitHubReviewAuditObservation {
   readonly reviewerUnknown?: number;
   /** Merged pull requests whose decision by an account without write access was set aside. */
   readonly outsideDecisions?: number;
+  /**
+   * Pull requests whose dismissal events could not be read completely, by reason: the read was
+   * refused, held more pages than the bound, or had a row that could not be read. Each makes the
+   * pull request's merge decision unverified when it depended on a dismissal.
+   */
+  readonly dismissalsRefused?: number;
+  readonly dismissalsPageBound?: number;
+  readonly dismissalsUnreadable?: number;
 }
 
 /** The facts every result carries: a page audit says which page and where it goes on. */

@@ -297,3 +297,16 @@ it("leaves a release creation with undeclared fields, and every publication, to 
   expect(requestsGitHubChange("Publish the release v1.2.0 in team/first")).toBe(true);
   expect(requestsGitHubChange("Show the release v1.2.0 in team/first")).toBe(false);
 });
+
+// #4659 review round 8: the trailing "?" is not stripped into a card-less write.
+it("keeps a question about a delete or close subject to a decision", () => {
+  const remove = write("github.delete-branch", { branch: "feature/x" });
+  const close = write("github.update-issue", { number: 7, state: "closed" });
+  expect(exactGitHubWriteEffect("Delete branch feature/x", remove)).toBe(true);
+  expect(exactGitHubWriteEffect("Delete branch feature/x?", remove)).toBe(false);
+  expect(exactGitHubWriteEffect("Close issue #7", close)).toBe(true);
+  expect(exactGitHubWriteEffect("Close issue #7?", close)).toBe(false);
+  expect(exactGitHubWriteEffect("Schließe issue #7?", close)).toBe(false);
+  expect(exactGitHubWriteEffect("Can you close issue #7?", close)).toBe(true);
+  expect(exactGitHubWriteEffect("Kannst du close issue #7?", close)).toBe(true);
+});

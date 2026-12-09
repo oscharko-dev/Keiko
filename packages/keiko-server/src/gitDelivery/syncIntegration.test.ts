@@ -35,7 +35,7 @@ import {
   type PullIntegration,
 } from "./syncIntegration.js";
 import { BRANCH_UPSTREAM, pullInTwoSteps } from "./syncUnreviewedPull.js";
-import { createPullJoinWitness } from "./syncPullRecovery.js";
+import { createPullJoinWitness, type PullJoinWitness } from "./syncPullRecovery.js";
 import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
 
 // How a pull joins what its fetch brought in, on real Git and real temporary repositories: never
@@ -654,6 +654,64 @@ describe("a join after HEAD left the branch the pull was reviewed for", () => {
     expect(witness.started()).toBe(false);
     expect(git(f.root, "rev-parse", "release")).toBe(before);
   });
+
+  it("joins while HEAD is the reviewed branch although a tag carries the branch's name", async () => {
+    const f = fixture();
+    commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+    publish(f.incoming);
+    commit(f.root, "local.txt", "local\n", "Local");
+    git(f.root, "tag", "main");
+    git(f.root, "fetch", "--quiet", "origin");
+    const result = await integrateTracking(
+      gitWorktreeWriteRunner,
+      "merge",
+      "refs/remotes/origin/main",
+      options(f.root),
+      { read: defaultGitProcessRunner, witness: createPullJoinWitness({ reviewedBranch: "main" }) },
+    );
+    expect(headChangedBeforeJoin(result)).toBe(false);
+    expect(result.exitCode).toBe(0);
+  });
+
+  it.each(["merge", "rebase"] as const)(
+    "runs no %s when HEAD moves to another branch while the join is being prepared",
+    async (integration) => {
+      const f = fixture();
+      commit(f.incoming, "new.txt", "incoming\n", "Incoming");
+      publish(f.incoming);
+      commit(f.root, "local.txt", "local\n", "Local");
+      git(f.root, "branch", "release");
+      git(f.root, "fetch", "--quiet", "origin");
+      const before = git(f.root, "rev-parse", "release");
+      let told = 0;
+      const inner = createPullJoinWitness({
+        reviewedBranch: "main",
+        onHeadChanged: () => {
+          told += 1;
+        },
+      });
+      // The person switches branch in the window the ignored-file reads leave open.
+      const witness: PullJoinWitness = {
+        ...inner,
+        beforeJoin: async (inProgress) => {
+          const may = await inner.beforeJoin(inProgress);
+          git(f.root, "switch", "--quiet", "release");
+          return may;
+        },
+      };
+      const result = await integrateTracking(
+        gitWorktreeWriteRunner,
+        integration,
+        "refs/remotes/origin/main",
+        options(f.root),
+        { read: defaultGitProcessRunner, witness },
+      );
+      expect(headChangedBeforeJoin(result)).toBe(true);
+      expect(told).toBe(1);
+      expect(witness.started()).toBe(false);
+      expect(git(f.root, "rev-parse", "release")).toBe(before);
+    },
+  );
 
   it("joins as before while HEAD is still the reviewed branch", async () => {
     const f = fixture();

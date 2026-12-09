@@ -3,6 +3,7 @@ import {
   type GitHubReviewProvenance,
   type GitHubReviewTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import type { GitHubReadRefusal } from "./refusals.js";
 import { projectGitHubAuthoredText } from "./authoredText.js";
 import type { GitHubRemoteTemplateOrigin } from "./reviewTemplates.js";
 import { gitHubReviewProse } from "./reviewProse.js";
@@ -56,6 +57,43 @@ export interface GitHubReviewDismissal {
   readonly originalState: "APPROVED" | "CHANGES_REQUESTED";
 }
 
+/** Why a pull request's dismissal events were not read completely: a closed, body-free reason. */
+export const GITHUB_DISMISSALS_GAP_REASONS = ["refused", "page-bound", "unreadable-row"] as const;
+export type GitHubDismissalsGapReason = (typeof GITHUB_DISMISSALS_GAP_REASONS)[number];
+
+export type GitHubDismissalsGap =
+  | { readonly reason: "refused"; readonly refusal: GitHubReadRefusal }
+  | { readonly reason: "page-bound" | "unreadable-row" };
+
+/** Pull requests per reason their dismissal events were not read completely. */
+export type GitHubDismissalsGapCounts = Readonly<Record<GitHubDismissalsGapReason, number>>;
+
+export const NO_DISMISSALS_GAPS: GitHubDismissalsGapCounts = Object.freeze({
+  refused: 0,
+  "page-bound": 0,
+  "unreadable-row": 0,
+});
+
+/** The counts after one more pull request: its gap, when it has one, is counted under its reason. */
+export function withDismissalsGap(
+  counts: GitHubDismissalsGapCounts,
+  pull: GitHubAuditPull,
+): GitHubDismissalsGapCounts {
+  const reason = pull.dismissalsGap?.reason;
+  return reason === undefined ? counts : { ...counts, [reason]: counts[reason] + 1 };
+}
+
+export function addDismissalsGaps(
+  a: GitHubDismissalsGapCounts,
+  b: GitHubDismissalsGapCounts,
+): GitHubDismissalsGapCounts {
+  return {
+    refused: a.refused + b.refused,
+    "page-bound": a["page-bound"] + b["page-bound"],
+    "unreadable-row": a["unreadable-row"] + b["unreadable-row"],
+  };
+}
+
 export interface GitHubAuditPull {
   readonly number: number;
   /**
@@ -66,6 +104,8 @@ export interface GitHubAuditPull {
   readonly dismissals?: ReadonlyMap<number, GitHubReviewDismissal>;
   /** The dismissals were needed and could not be read completely. */
   readonly dismissalsUnavailable?: true;
+  /** Why they could not be read; present exactly when `dismissalsUnavailable` is. */
+  readonly dismissalsGap?: GitHubDismissalsGap;
   /** Reviews in the order GitHub returned them, oldest first. */
   readonly reviews: readonly GitHubAuditReview[];
   /** Not every review was read: GitHub held more than the reader fetched, or a row was unreadable. */

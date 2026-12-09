@@ -344,6 +344,79 @@ describe("finding 23: the destination is claimed, and only this run's own folder
     });
   });
 
+  // Minimal repository Git reads without a process: HEAD, objects, refs and a configured origin.
+  function writeClone(folder: string, origin: string | undefined): void {
+    const git = join(folder, ".git");
+    mkdirSync(join(git, "objects"), { recursive: true });
+    mkdirSync(join(git, "refs"), { recursive: true });
+    writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(
+      join(git, "config"),
+      `[core]\n\trepositoryformatversion = 0\n${
+        origin === undefined ? "" : `[remote "origin"]\n\turl = ${origin}\n`
+      }`,
+    );
+  }
+
+  it("tells the retry of a clone that a Cancel left unregistered that the folder already holds it", async () => {
+    vi.stubEnv("HOME", tmp);
+    vi.stubEnv("XDG_CONFIG_HOME", tmp);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    const destination = join(tmp, "app");
+    const runner: CloneRepositoryRunner = (_url, staging) => {
+      writeClone(staging, URL_);
+      return Promise.resolve(null);
+    };
+    const first = ctx({ repositoryUrl: URL_, destinationPath: destination }, "corr-cancel-again");
+    renaming.onRename = (): void => {
+      first.res.emit("close");
+    };
+    await handler(runner)(first, deps());
+    renaming.onRename = undefined;
+    expect(store.listProjects()).toEqual([]);
+    const activity = captureActivityLog();
+    const retry = await handler(runner, activity.sink)(
+      ctx({ repositoryUrl: URL_, destinationPath: destination }),
+      deps(),
+    );
+    expect(retry).toMatchObject({
+      status: 409,
+      body: { error: { code: "DESTINATION_HOLDS_CLONE" } },
+    });
+    expect((retry.body as { error: { message: string } }).error.message).toContain(
+      "Open local repository",
+    );
+    expect(store.listProjects()).toEqual([]);
+  });
+
+  it.each([
+    ["another address", "https://github.com/acme/other.git"],
+    ["no origin", undefined],
+  ])("keeps destination-exists for a repository folder with %s", async (_label, origin) => {
+    vi.stubEnv("HOME", tmp);
+    vi.stubEnv("XDG_CONFIG_HOME", tmp);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    const destination = join(tmp, "app");
+    mkdirSync(destination);
+    writeClone(destination, origin);
+    const answer = await handler()(
+      ctx({ repositoryUrl: URL_, destinationPath: destination }),
+      deps(),
+    );
+    expect(answer).toMatchObject({ status: 409, body: { error: { code: "DESTINATION_EXISTS" } } });
+  });
+
+  it("keeps destination-exists for a folder without a repository", async () => {
+    const destination = join(tmp, "app");
+    mkdirSync(destination);
+    writeFileSync(join(destination, "mine.txt"), "keep");
+    const answer = await handler()(
+      ctx({ repositoryUrl: URL_, destinationPath: destination }),
+      deps(),
+    );
+    expect(answer).toMatchObject({ status: 409, body: { error: { code: "DESTINATION_EXISTS" } } });
+  });
+
   it.each(["EPERM", "EACCES", "EBUSY"])(
     "keeps the complete staged clone and says where it is when %s never clears",
     async (code) => {

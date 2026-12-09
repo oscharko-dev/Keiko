@@ -2840,6 +2840,7 @@ describe("review audit caveats (#4659)", () => {
       screen.getByText(/Merged pull requests with a decision by an account GitHub does not show/u),
     ).toBeVisible();
     expect(screen.getByText(/private organization membership/u)).toBeVisible();
+    expect(screen.getByText(/not counted in the merge decisions/u)).toBeVisible();
   });
 
   it("shows no caveat for a complete audit", () => {

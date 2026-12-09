@@ -11,11 +11,36 @@ import {
 import { createGitHubNativeFetch } from "./githubNativeFetch.js";
 import { ownedPullRequestRef, pullRequestRefspec } from "./pullRequestFetchHead.js";
 import type { PullMerge } from "./syncDestinationPin.js";
+import { createPullJoinWitness } from "./syncPullRecovery.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
-import { gitEnv, type GitProcessResult } from "@oscharko-dev/keiko-git";
+import {
+  gitEnv,
+  gitFileOnlySyncRunner,
+  type GitProcessResult,
+  type GitProcessRunner,
+} from "@oscharko-dev/keiko-git";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { CommandCancelledError } from "@oscharko-dev/keiko-security/errors/tools";
 import { isolateGitConfiguration } from "./gitFixtureConfiguration.test-support.js";
+
+// Runs a test's hook once the import into the checkout settled, before the join is set up: the one
+// point a transport deadline can lapse between the two.
+const afterImport = vi.hoisted((): { run: (() => void) | undefined } => ({ run: undefined }));
+vi.mock("../gitProcessActivity.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../gitProcessActivity.js")>();
+  return {
+    ...actual,
+    observedGitRunner: (...args: Parameters<typeof actual.observedGitRunner>): GitProcessRunner => {
+      const run = actual.observedGitRunner(...args);
+      if (args[0] !== gitFileOnlySyncRunner) return run;
+      return async (gitArgs, options) => {
+        const result = await run(gitArgs, options);
+        afterImport.run?.();
+        return result;
+      };
+    },
+  };
+});
 
 it("keeps an unusable pull plan observable and leaves the credential channel untouched", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "keiko-native-fetch-proof-"));
@@ -385,6 +410,153 @@ it("refuses a connected pull of a remote that is not its branch's upstream remot
       extra: { stage: "other-remote" },
     });
     expect(JSON.stringify(stopped)).not.toContain(fixture.state);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+/** The wrap of the fixture's stand-in repository for the connected address, as `connectedPull` has. */
+function standIn(fixture: ImportFixture): (spawn: SpawnFn) => SpawnFn {
+  return (spawn) => (command, args, options) =>
+    spawn(
+      command,
+      args.map((arg) => (arg === REMOTE_URL ? fixture.bare : arg)),
+      { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } },
+    );
+}
+
+it("stops the connected join with the one destination-changed line when HEAD left the reviewed branch", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    gitIn(fixture.root, "branch", "release");
+    gitIn(fixture.root, "switch", "--quiet", "release");
+    const before = gitIn(fixture.root, "rev-parse", "release");
+    const fetch = createGitHubNativeFetch({
+      remoteAlias: "origin",
+      remoteUrl: REMOTE_URL,
+      credential: { configArgs: [], wrapSpawn: standIn(fixture) },
+      fetchIsCurrent: () => true,
+      importIsCurrent: () => Promise.resolve(true),
+      reviewed: {
+        pullMerge: () =>
+          Promise.resolve({ ref: "refs/heads/main", tracking: "refs/remotes/origin/main" }),
+        stop: stopResult,
+        pullStrategy: "merge",
+        joinWitness: createPullJoinWitness({ reviewedBranch: "main" }),
+      },
+      activityLog: activityLog.sink,
+      correlationId: "github-native-fetch-head-changed",
+    });
+    const result = await fetch(["pull", "--ff-only", "--no-edit"], {
+      cwd: fixture.root,
+      timeoutMs: 30_000,
+      maxBytes: 65_536,
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(gitIn(fixture.root, "rev-parse", "release")).toBe(before);
+    const lines = activityLog.events.filter(
+      (line) => line.op === "git.sync.destination-pin.stopped",
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      correlationId: "github-native-fetch-head-changed",
+      errorKind: "target-mutated",
+      extra: { stage: "destination-changed" },
+    });
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("starts the join although the transport's whole time was spent by the import", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  const realNow = performance.now.bind(performance);
+  let spentMs = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => realNow() + spentMs);
+  afterImport.run = (): void => {
+    spentMs = 60_000;
+  };
+  try {
+    divergedFixture(fixture);
+    const fetch = createGitHubNativeFetch({
+      remoteAlias: "origin",
+      remoteUrl: REMOTE_URL,
+      credential: { configArgs: [], wrapSpawn: standIn(fixture) },
+      fetchIsCurrent: () => spentMs === 0,
+      joinIsCurrent: () => true,
+      importIsCurrent: () => Promise.resolve(true),
+      reviewed: {
+        pullMerge: (): Promise<PullMerge> =>
+          Promise.resolve({ ref: "refs/heads/main", tracking: "refs/remotes/origin/main" }),
+        stop: stopResult,
+        pullStrategy: "merge",
+      },
+      activityLog: activityLog.sink,
+      correlationId: "github-native-fetch-join-time-spent",
+    });
+    const result = await fetch(["pull", "--ff-only", "--no-edit"], {
+      cwd: fixture.root,
+      timeoutMs: 30_000,
+      maxBytes: 65_536,
+    });
+    expect(spentMs).toBe(60_000);
+    expect(result).toMatchObject({ exitCode: 0 });
+    expect(gitIn(fixture.root, "rev-parse", "HEAD^2")).toBe(fixture.mainHead);
+  } finally {
+    afterImport.run = undefined;
+    vi.restoreAllMocks();
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+it("starts the join although the transport deadline ran out before it, and still honours the join's own check", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  try {
+    divergedFixture(fixture);
+    let deadlineExpired = false;
+    let joinCurrent = true;
+    const reviewed = {
+      pullMerge: (): Promise<PullMerge> =>
+        Promise.resolve({ ref: "refs/heads/main", tracking: "refs/remotes/origin/main" }),
+      stop: stopResult,
+      // Read once the import is done and the join is about to be set up: the deadline passes here.
+      get pullStrategy(): "merge" {
+        deadlineExpired = true;
+        return "merge";
+      },
+    };
+    const fetch = createGitHubNativeFetch({
+      remoteAlias: "origin",
+      remoteUrl: REMOTE_URL,
+      credential: { configArgs: [], wrapSpawn: standIn(fixture) },
+      fetchIsCurrent: () => !deadlineExpired,
+      joinIsCurrent: () => joinCurrent,
+      importIsCurrent: () => Promise.resolve(true),
+      reviewed,
+      activityLog: activityLog.sink,
+      correlationId: "github-native-fetch-join-deadline",
+    });
+    const run = (): Promise<GitProcessResult> =>
+      fetch(["pull", "--ff-only", "--no-edit"], {
+        cwd: fixture.root,
+        timeoutMs: 30_000,
+        maxBytes: 65_536,
+      });
+    await expect(run()).resolves.toMatchObject({ exitCode: 0 });
+    expect(gitIn(fixture.root, "rev-parse", "HEAD^2")).toBe(fixture.mainHead);
+    expect(activityLog.events.filter((line) => line.op === "github.fetch.stage-failed")).toEqual(
+      [],
+    );
+    // The person's cancel (or a revoked connection) still stops the join.
+    gitIn(fixture.root, "reset", "--quiet", "--hard", "HEAD^");
+    deadlineExpired = false;
+    joinCurrent = false;
+    const stopped = await run();
+    expect(stopped.exitCode).not.toBe(0);
+    expect(gitIn(fixture.root, "log", "--format=%s", "-1")).toBe("Local");
   } finally {
     await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
   }
