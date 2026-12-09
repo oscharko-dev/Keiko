@@ -9,7 +9,13 @@ import { read } from "./everyday-issue-walk.mjs";
 import { requireLab } from "./lab-session.mjs";
 import { CHECK_WORKFLOW_NAME } from "./seed-author.mjs";
 import { auditMismatch } from "./release3-audit.mjs";
-import { independentReviewAudit, pageHoldingPull } from "./release3-audit-read.mjs";
+import {
+  auditPageCount,
+  defaultBranchTemplates,
+  independentReviewAudit,
+  pageHoldingPull,
+} from "./release3-audit-read.mjs";
+import { lackingReviewBody } from "./seed-reviewer.mjs";
 
 const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure", "error"]);
 const FAILED_STATUS = new Set(["failure", "error"]);
@@ -226,43 +232,72 @@ function auditExtra(expected) {
   };
 }
 
-async function agreesWithGitHub(ctx, result, { page = 1, templated = false } = {}) {
+async function agreesWithGitHub(ctx, result, { page = 1, templated = false, seen } = {}) {
   const expected = await independentReviewAudit(ctx, page);
+  if (seen !== undefined) {
+    seen.follows += expected.totals.follows;
+    seen.lacks += expected.totals.lacks;
+  }
   const mismatch = auditMismatch(result, expected);
   requireLab(mismatch === undefined, mismatch ?? "audit-mismatch");
   requireLab(result.templateCount === expected.templateCount, "audit-template-count-mismatch");
   requireLab(expected.totals.pulls > 0, "audit-pulls-required");
-  if (templated || process.env.LAB_REQUIRE_TEMPLATED_AUDIT === "1")
+  // The option asks a templated verdict of the first page only; later pages may hold none.
+  if (templated || (page === 1 && process.env.LAB_REQUIRE_TEMPLATED_AUDIT === "1"))
     requireLab(expected.totals.follows + expected.totals.lacks > 0, "templated-review-required");
   return { passed: true, extra: auditExtra(expected) };
 }
 
 const AUDIT_PAGE_MAX = 10;
+/**
+ * The `reviewed` fixture carries a review that names the first valid template on the default
+ * branch and leaves its last section empty. It is published natively once per default-branch commit
+ * and template, so the audit has a lacking section to name whichever template the lab holds.
+ */
+async function ensureLackingReview(ctx) {
+  const fixture = ctx.lab.generation.pulls.reviewed;
+  const { commit, templates } = await defaultBranchTemplates(ctx);
+  requireLab(templates.length > 0, "audit-template-missing");
+  const body = lackingReviewBody(templates[0].template, commit, fixture.headSha);
+  const path = `/pulls/${String(fixture.number)}/reviews`;
+  const reviews = await ctx.native(`${path}?per_page=100`);
+  requireLab(Array.isArray(reviews), "review-list-failed");
+  if (!reviews.some((row) => row.body === body))
+    await ctx.native(
+      path,
+      { method: "POST", data: { body, event: "COMMENT", commit_id: fixture.headSha } },
+      200,
+    );
+  return fixture.number;
+}
+
+function auditPrompt(page) {
+  return `Audit the reviews on page ${String(page)} of this repository's pull requests: which template does each pull request follow, and what is missing?`;
+}
 
 /**
- * The review audit of the repository, equal to a manual count from GitHub: the newest page, and the
- * page that holds the lab's templated reviews, so the audit names templates and missing sections.
+ * The review audit of the whole repository, equal to a manual count from GitHub: every page of its
+ * pull requests, one Chat turn per page. The page is named in each sentence, since a model asked
+ * about the whole repository rightly reads the next page too. The pages that hold the lab's
+ * templated reviews must name a template, and together the pages must hold one pull request that
+ * follows its template and one that lacks a section.
  */
 export async function reviewAuditWalk(ctx) {
-  await ctx.step(
-    "review-audit",
-    // The page is named: asked about the whole repository, a model rightly reads the next page too.
-    read(
-      "github.review-audit",
-      { page: 1 },
-      "Audit the reviews on the first page of this repository's pull requests: which template does each pull request follow, and what is missing?",
-    ),
-    (result) => agreesWithGitHub(ctx, result),
-  );
-  const templated = ctx.lab.generation.pulls.templates.number;
-  const page = await pageHoldingPull(ctx, templated, AUDIT_PAGE_MAX);
-  await ctx.step(
-    "review-audit-templated",
-    read(
-      "github.review-audit",
-      { page },
-      `Audit the reviews on page ${String(page)} of this repository's pull requests: which template does each pull request follow, and what is missing?`,
-    ),
-    (result) => agreesWithGitHub(ctx, result, { page, templated: true }),
-  );
+  const lacking = await ensureLackingReview(ctx);
+  const pages = await auditPageCount(ctx, AUDIT_PAGE_MAX);
+  requireLab(pages > 0, "audit-pulls-required");
+  const templatedPages = new Set([
+    await pageHoldingPull(ctx, ctx.lab.generation.pulls.templates.number, AUDIT_PAGE_MAX),
+    await pageHoldingPull(ctx, lacking, AUDIT_PAGE_MAX),
+  ]);
+  const seen = { follows: 0, lacks: 0 };
+  for (let page = 1; page <= pages; page += 1) {
+    const templated = templatedPages.has(page);
+    await ctx.step(
+      `review-audit-page-${String(page)}`,
+      read("github.review-audit", { page }, auditPrompt(page)),
+      (result) => agreesWithGitHub(ctx, result, { page, templated, seen }),
+    );
+  }
+  requireLab(seen.follows > 0 && seen.lacks > 0, "templated-verdicts-required");
 }

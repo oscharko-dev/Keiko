@@ -1144,14 +1144,14 @@ one access mode),
 [`milestone2-workbench-browser.mjs`](../../scripts/testing/github-chat-lab/milestone2-workbench-browser.mjs)
 (optional access mode; `KEIKO_LAB_WORKBENCH_TASK=thread` walks the review thread card).
 
-| Issue | Walk or check                                                                                                                                                                                                     | Required observation                                                                                                                                                                                                                                                                              |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| #4614 | Open, update and explicitly merge a disposable pull request from Coding Workbench in Ask for approval, Supervised workspace and Full access.                                                                      | Each successful merge requires its own personal confirmation recorded before dispatch in every mode. A decline leaves the PR open and a later merge needs a fresh confirmation. Fail the walk if any confirmation is missing. Native reads match the PR, the approved update and the merged head. |
-| #4614 | Push from Keiko with the GitHub CLI absent.                                                                                                                                                                       | A separate GitHub ref read matches the intended commit. Credential checks for process arguments, the run environment, configuration and logs report only pass or fail. Grant reuse and redemption for a different host are refused.                                                               |
-| #4614 | Run the existing Git Delivery regressions and audit Git Delivery and Coding Workbench dispatch.                                                                                                                   | Existing assertions pass at their original or relocated owning layer. GitHub operations use the connector without spawning the GitHub CLI.                                                                                                                                                        |
-| #4615 | Walk each row of the [parity table](#git-client-window-parity-4615) in a repository-bound Chat. Repeat each write in all three modes.                                                                             | Compare the affected state with separate Git reads and, for GitHub effects, with native GitHub reads. Run pull and push against a non-GitHub remote without a GitHub Pod and verify both resulting refs independently.                                                                            |
-| #4646 | Later, not in Release 2: after parity is green and no Chat Git defect is open, restore a layout saved with the Git client window (`GitClientWindow`, also called Git Desktop) open, and run the retirement gates. | The ordinary desktop restores the other windows without error. The Git client window is absent, and the dead-code and end-to-end suite-wiring gates pass.                                                                                                                                         |
-| #4616 | Use Clone repository… and Open folder… at the end of the Workbench composer's repository menu. Open folder… goes straight to the system folder chooser where Keiko has one.                                       | Each successful operation registers and selects its folder, loads branches and admits a Coding run. An invalid URL, an occupied destination and a refused folder each show their own plain-language result, and the Activity Log records the matching closed `gitClientOperationRefusal`.         |
+| Issue | Walk or check                                                                                                                                                                                                                                | Required observation                                                                                                                                                                                                                                                                                     |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #4614 | Open, update and explicitly merge a disposable pull request from Coding Workbench in Ask for approval, Supervised workspace and Full access.                                                                                                 | Each successful merge requires its own personal confirmation recorded before dispatch in every mode. A decline leaves the PR open and a later merge needs a fresh confirmation. Fail the walk if any confirmation is missing. Native reads match the PR, the approved update and the merged head.        |
+| #4614 | Push from Keiko with the GitHub CLI absent.                                                                                                                                                                                                  | A separate GitHub ref read matches the intended commit. Credential checks for process arguments, the run environment, configuration and logs report only pass or fail. Grant reuse and redemption for a different host are refused.                                                                      |
+| #4614 | Run the existing Git Delivery regressions and audit Git Delivery and Coding Workbench dispatch.                                                                                                                                              | Existing assertions pass at their original or relocated owning layer. GitHub operations use the connector without spawning the GitHub CLI.                                                                                                                                                               |
+| #4615 | Walk each row of the [parity table](#git-client-window-parity-4615) in a repository-bound Chat. Repeat each write in all three modes.                                                                                                        | Compare the affected state with separate Git reads and, for GitHub effects, with native GitHub reads. Run pull and push against a non-GitHub remote without a GitHub Pod and verify both resulting refs independently.                                                                                   |
+| #4646 | Later, not in Release 2: after parity is green and no Chat Git defect is open, restore a layout saved with the Git client window (`GitClientWindow`, also called Git Desktop) open, and run the retirement gates.                            | The ordinary desktop restores the other windows without error. The Git client window is absent, and the dead-code and end-to-end suite-wiring gates pass.                                                                                                                                                |
+| #4616 | Use Clone repository… and Open folder… at the end of the Workbench composer's repository menu. Open folder… goes straight to the system folder chooser where Keiko has one. The clone is the private lab repository, through its GitHub Pod. | Each successful operation registers and selects its folder, loads branches and admits a Coding run in that folder. An invalid URL, an occupied destination and a refused folder each show their own plain-language result, and the Activity Log records the matching closed `gitClientOperationRefusal`. |
 
 For each completed walk, record the tested build, effective mode where applicable, closed outcome,
 and body-free receipt digest here. Keep lab identifiers and credential material in the private
@@ -1312,6 +1312,17 @@ On `cc71408fa` the Full access walk ran once more with `gh` absent from the PATH
 sampler found no credential in 1,440 samples and 287 written files held none. Body-free receipt
 SHA-256: `c47e952273f786fb66085afa31d05298574ba7eef3db5526aa2ccedad75ac643`.
 
+On 2026-12-09 all four walks ran again on `61c5bcb9a` (#4662). Every check passed. The process-list
+sampler found no credential in 1,388 to 2,613 samples per walk, and 301 or 302 written files held
+none, with no folder left unread:
+
+| Access mode               | Decisions (open, update, ready, decline, merge) | Body-free receipt SHA-256                                          |
+| ------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
+| Ask for approval          | 18 (10, 5, 1, 1, 1)                             | `c920318853c6e1006304e8144ef82382ad413cfcd2c8c4e853a6e459a7b6e420` |
+| Supervised workspace      | 8 (3, 2, 1, 1, 1)                               | `99e2e13f64bee4822d841bd307659d0804e79fd9a1dcdd81b7e84ef6587fd9d7` |
+| Full access               | 3 (0, 0, 1, 1, 1)                               | `b698037a8a003b4591cc2f24db1a50e2e2f32007871e0f09a7bf97f6bbcbbec4` |
+| Full access, `gh` removed | 3 (0, 0, 1, 1, 1)                               | `f00f070a0c169c88e9efae2be8aa4a639f845a1e2d09ee0922bc926e7421a81d` |
+
 ### Git Delivery merge confirmation
 
 On 2026-12-06, a separate check used the runtime built from `5c6817969` and a deterministic
@@ -1361,6 +1372,19 @@ SHA-256 is `8e5957d3225e749929a82d784579853009bf810b54186d25a2471caa7b6a3297`.
 This walk found the denied-folder gap fixed in `23be0063c`. Before that fix, the chooser's
 deny-listed folder showed the generic invalid-selection sentence and recorded no refusal.
 
+On 2026-12-09 the walk ran again on `8c6e322f0` (#4662) with `keiko-gemma4-31b-8bit`. Since that
+head, each synthetic folder names itself in its README's first heading. Each Coding run must be
+started for the selected folder (the start request's `expectedWorkspace.root`) and must answer
+with that folder's own heading. The private lab repository was cloned through the Pod's
+credential. Both runs, in the clone and in Open folder…'s repository, passed every check. The
+credential scan read every folder of the walk and found the Pod's token in none. Body-free receipt
+SHA-256: `71220008501aebed85ef24e81916731dd499f19af72ed5a0d1bfe755e86646bf`.
+
+It ran once more on `61c5bcb9a`. Since that head, the walk also opens the branch menu and requires
+it to offer exactly the folder's local branches, for the clone and for the opened folder, which
+carries a second branch. Every check passed. Body-free receipt SHA-256:
+`5efedf66b6feb8b1385378b2c2691abd2d3583af60beea4dff7a256ad0c7ad64`.
+
 ## Release 3 qualification (#4617)
 
 Release 3 adds the release reads (`github.releases`, `github.release`), the draft release write
@@ -1388,10 +1412,18 @@ A single group can replace `all`: `releases`, `drafts`, `publish`, `checks`, `jo
 `tag`, `assets` or `notes`. `all` walks `releases`, `drafts` and `publish` in one Chat and every
 later group in a Chat of its own, so no step answers from the step before it (in one Chat the model
 answered the job-log question from the check-failure answer and called nothing). `publish`
-creates its own drafts first. The audit group audits the first page and then the page holding the
-lab's templated pull request, and fails the second step unless a pull request there follows or
-lacks a review template, so the comparison cannot pass on pull requests without a template review.
-Set `LAB_REQUIRE_TEMPLATED_AUDIT=1` to require the same of the first page.
+creates its own drafts first. The audit group audits every page of the repository's pull
+requests, thirty a page, in one Chat turn per page (`review-audit-page-<n>`); the page is named in
+each sentence. Each page's card must equal an independent audit of the same page read natively from
+GitHub, pull request by pull request. Before those steps the group publishes, natively and once per
+default-branch commit, a review on the reviewed pull request that names the first valid template on
+the default branch and leaves its last section empty. The pages that hold the lab's templated and
+reviewed pull requests must each name a template, and the group fails unless the audited pages hold
+at least one pull request that follows the template and one that lacks a section, so the comparison
+cannot pass on pull requests without a template review. Ten full pages (300 pull requests) are
+audited; a repository with more pages is refused (`audit-page-limit`). Set
+`LAB_REQUIRE_TEMPLATED_AUDIT=1` to require a templated verdict on the first page as well; later
+pages may hold none.
 
 | Step       | Person's sentence and card                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Independent check against GitHub                                                                                                                                                                                                                                                                                                                              |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1462,6 +1494,23 @@ sentence lifts the card, so the walk now sends the plain sentence for that step.
 
 `LAB_CAPTURE_DIR` kept every result card for the visual check. The audit window card read "No
 approval on the merged commit: 4" in its totals and "No approval on the merged commit" on each row.
+
+The `audit` group was walked again on `1ad56d06a` (#4662) with the lacking review seeded from the
+first valid template on the default branch. Both cases passed: the first page held 30 pull requests
+without a template review, and page 4 held 1 that follows its template, 1 that lacks a section
+and 28 without. An independent count with `gh`, `jq` and `awk` only, which reads each cited template
+at its revision, gave the same three numbers for every page. Body-free receipt SHA-256:
+`9d58bbe0491a3a6c125623ffcdebdb1fb894da55886463a2b1da406323c01620` (cases digest
+`6fb5c8eb368c161f148944ed397a6ab7662409b80d8d4dc7c1c4344b85b70cdf`).
+
+Since `61c5bcb9a` the group audits every page, one turn each. On that head all five pages passed:
+pages 1 to 3 held 30 pull requests each and page 5 held 11, all without a template review; page 4
+held 1 that follows, 1 that lacks and 28 without. The independent count gave the same numbers for
+every page. Body-free receipt SHA-256:
+`6ed196e1a577947890e7f087d9dff8ddbe43507af8b710e05f2a712c4e9cc13c` (cases digest
+`b70f1d27c3382943c559d4a0bd837ae41906fcd7ff2e86a3d9b7ba61717ce089`). The later fix that audits
+exactly ten full pages and limits `LAB_REQUIRE_TEMPLATED_AUDIT` to the first page changes neither a
+five-page repository nor a run without the option.
 
 The fetch and pull walk ([`release2-fetch-pull.mjs`](../../scripts/testing/github-chat-lab/release2-fetch-pull.mjs)) ran on `ca62cca90` as well: 7 of 7 checks passed.
 Each card named its destination and was read back, and the run whose remote was re-pointed while

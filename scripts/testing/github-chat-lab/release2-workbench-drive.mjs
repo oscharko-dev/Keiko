@@ -269,20 +269,26 @@ export function sampleProcessList(secrets) {
   };
 }
 
-/** Every file the run left behind (configuration, logs, databases, checkouts and their Git config). */
-export function filesHoldingCredential(secrets, roots) {
-  const counts = { files: 0, hits: 0 };
-  const visit = (path) => {
+/**
+ * Every file the run left behind (configuration, logs, databases, checkouts and their Git config).
+ * A root that does not exist is absent, not a gap; any folder below a root that cannot be listed is
+ * counted in `unreadable`, and a receipt holds only when that count is zero, so a partial scan never
+ * passes as a clean one. `readdir` is replaceable for a test that cannot make a folder unreadable.
+ */
+export function filesHoldingCredential(secrets, roots, { readdir = readdirSync } = {}) {
+  const counts = { files: 0, hits: 0, unreadable: 0 };
+  const visit = (path, isRoot) => {
     let entries;
     try {
-      entries = readdirSync(path, { withFileTypes: true });
-    } catch {
+      entries = readdir(path, { withFileTypes: true });
+    } catch (error) {
+      if (!(isRoot && error?.code === "ENOENT")) counts.unreadable += 1;
       return;
     }
     for (const entry of entries) {
       const full = join(path, entry.name);
       if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) visit(full);
+      if (entry.isDirectory()) visit(full, false);
       else if (entry.isFile()) {
         counts.files += 1;
         const bytes = readFileSync(full);
@@ -290,8 +296,13 @@ export function filesHoldingCredential(secrets, roots) {
       }
     }
   };
-  for (const root of roots) visit(root);
+  for (const root of roots) visit(root, true);
   return counts;
+}
+
+/** A credential scan that read every folder, found files and found the credential in none. */
+export function credentialScanClean(scan) {
+  return scan?.files > 0 && scan.hits === 0 && scan.unreadable === 0;
 }
 
 export function noGhSpawned(directory) {

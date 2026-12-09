@@ -159,6 +159,39 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     expect(audit.structuredContent).toMatchObject({ operation: "github.review-audit" });
   });
 
+  // #4614: a merge is the person's own approval-gated request through the Merge Gateway, never a
+  // tool a Coding model can see or call, whatever scopes the run holds.
+  for (const [label, scopes] of [
+    ["read", ["source-control.read"]],
+    ["writable", ["source-control.read", "source-control.write"]],
+  ] as const) {
+    it(`never offers or runs a merge on the ${label} relay`, async ({ onTestFinished }) => {
+      const store = createInMemoryUiStore();
+      onTestFinished(() => {
+        store.close();
+      });
+      const f = await createCodingGitHubPodFixture(RUN, onTestFinished, store);
+      const binding = f.native.resolve(f.view.id);
+      if (binding === undefined) throw new Error("Missing GitHub Pod binding");
+      const relay = f.native.connections(undefined, binding, {
+        runId: RUN,
+        currentScopes: () => [...scopes],
+      });
+      const list = await invoke(relay, RUN, "tools/list", {});
+      const names = list.tools?.map(({ name }) => name) ?? [];
+      expect(names).toContain("github.pull-request");
+      expect(names.filter((name) => /merge/iu.test(name))).toEqual([]);
+      const callsBefore = f.fetchImpl.mock.calls.length;
+      await expect(
+        invoke(relay, RUN, "tools/call", {
+          name: "github.merge-pull-request",
+          arguments: { number: 7, head: "a".repeat(40), strategy: "squash" },
+        }),
+      ).resolves.toMatchObject({ isError: true });
+      expect(f.fetchImpl.mock.calls).toHaveLength(callsBefore);
+    });
+  }
+
   it("refuses a correctly shaped submit on the writable relay without a grant", async ({
     onTestFinished,
   }) => {

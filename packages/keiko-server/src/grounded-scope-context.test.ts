@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFileServerLogSink, type ServerLogSink } from "./observability/index.js";
 import { readPersistedActivityLog } from "../../../tests/support/activity-log-proof.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_EXPLORATION_BUDGET } from "@oscharko-dev/keiko-contracts/connected-context";
 import { memFs } from "@oscharko-dev/keiko-workspace/testing";
 import type { WorkspaceInfo, WorkspaceFs } from "@oscharko-dev/keiko-workspace";
@@ -11,7 +11,13 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { KnownFitScopeContext } from "./grounded-scope-context.js";
 import { retrieveConnectedContextPack } from "./grounded-orchestrator.js";
-import { materializeConnectedFixture } from "./grounded-eval-support.js";
+import {
+  CONNECTED_FIXTURE_TEST_TIMEOUT_MS,
+  materializeConnectedFixture,
+} from "./grounded-eval-support.js";
+
+// A hung Git in the fixture must fail with its named cause, so the suite outlasts the Git bounds.
+vi.setConfig({ testTimeout: CONNECTED_FIXTURE_TEST_TIMEOUT_MS });
 
 const ROOT = "/scope-context-fixture";
 const WORKSPACE: WorkspaceInfo = {

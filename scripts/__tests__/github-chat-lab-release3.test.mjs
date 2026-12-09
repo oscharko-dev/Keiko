@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { URL } from "node:url";
 import { existsSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { turnResultCard } from "../testing/github-chat-lab/everyday-browser-context.mjs";
 import { checkedLabEvidence } from "../testing/github-chat-lab/lab-evidence.mjs";
 import {
@@ -20,12 +20,19 @@ import {
 import {
   excerptFollowsLog,
   jobLogExcerptShown,
+  reviewAuditWalk,
   storageLogReadCount,
 } from "../testing/github-chat-lab/release3-ci-walk.mjs";
+import { independentReviewAudit } from "../testing/github-chat-lab/release3-audit-read.mjs";
 import {
   countTypedTerminals,
   receiptDigest,
 } from "../testing/github-chat-lab/release3-evidence.mjs";
+import { AUDIT_TEMPLATE, AUDIT_TEMPLATE_PATH } from "../testing/github-chat-lab/fixtures.mjs";
+import {
+  lackingReviewBody,
+  templatedReviewBody,
+} from "../testing/github-chat-lab/seed-reviewer.mjs";
 
 const COMMIT = "c".repeat(40);
 
@@ -313,6 +320,228 @@ describe("agreement with the product audit", () => {
       expect(auditMismatch(product, auditPulls(pulls, TEMPLATES))).toBeUndefined();
     },
   );
+});
+
+// #4617: the audit walk needs a "follows" and a "lacks" verdict on the lab. The seed provides the
+// templated review, and the walk publishes one that leaves the last section of whichever template
+// the default branch holds empty; the walk's own reading and the product's must agree on both.
+describe("seeded audit reviews", () => {
+  const synthetic = parseTemplateFiles([AUDIT_TEMPLATE], COMMIT);
+  const threeSections = parseTemplateFiles(
+    [templateText("Milestone review", 1, ["Summary", "Risks", "Recommendation"])],
+    COMMIT,
+  );
+  const seeded = (templates) => [
+    {
+      number: 2,
+      reviews: [{ id: 1, state: "COMMENTED", body: templatedReviewBody(COMMIT, "a".repeat(40)) }],
+    },
+    {
+      number: 1,
+      reviews: [
+        {
+          id: 2,
+          state: "COMMENTED",
+          body: lackingReviewBody(templates[0].template, COMMIT, "a".repeat(40)),
+        },
+      ],
+    },
+  ];
+
+  it("give the walk one review that follows the template and one that lacks it", () => {
+    expect(synthetic).toHaveLength(1);
+    expect(auditPulls(seeded(synthetic), synthetic).totals).toMatchObject({
+      follows: 1,
+      lacks: 1,
+    });
+  });
+
+  it("leave only the last section of a longer template empty", () => {
+    const [, lacking] = auditPulls(seeded(threeSections), threeSections).pulls;
+    expect(lacking).toMatchObject({ status: "lacks", lacking: ["Recommendation"] });
+  });
+
+  it.skipIf(!existsSync(PRODUCT))("are read the same way by the product audit", async () => {
+    const { auditGitHubPullReviews } = await import(PRODUCT.href);
+    for (const templates of [synthetic, threeSections]) {
+      const product = auditGitHubPullReviews(
+        seeded(templates).map((pull) => ({ ...pull, reviewsTruncated: false })),
+        templates.map(({ template, revision }) => ({ template, revision })),
+      );
+      expect(auditMismatch(product, auditPulls(seeded(templates), templates))).toBeUndefined();
+    }
+    const product = auditGitHubPullReviews(
+      seeded(synthetic).map((pull) => ({ ...pull, reviewsTruncated: false })),
+      synthetic.map(({ template, revision }) => ({ template, revision })),
+    );
+    expect(product.totals).toMatchObject({ follows: 1, lacks: 1 });
+  });
+});
+
+/**
+ * An in-memory lab repository for the audit walk: the default branch holds the synthetic audit
+ * template, `pages` lists the pull request numbers per page of thirty, and `reviews` holds each pull
+ * request's reviews. `storePosts: false` drops the walk's review publication, as a lost write would.
+ */
+function auditLab({ pages, reviews, storePosts = true }) {
+  const HEAD = "a".repeat(40);
+  const encoded = { encoding: "base64", content: Buffer.from(AUDIT_TEMPLATE).toString("base64") };
+  const directory = AUDIT_TEMPLATE_PATH.slice(0, AUDIT_TEMPLATE_PATH.lastIndexOf("/"));
+  const reviewCall = (number, url, options) => {
+    if (options.method !== "POST")
+      return Number(url.searchParams.get("page") ?? "1") > 1 ? [] : (reviews[number] ?? []);
+    const rows = reviews[number] ?? (reviews[number] = []);
+    if (storePosts) rows.push({ id: rows.length + 100, state: "COMMENTED", ...options.data });
+    return {};
+  };
+  const pullsPage = (url) =>
+    (pages[Number(url.searchParams.get("page")) - 1] ?? []).map((number) => ({ number }));
+  const contentsPath = `/contents/${AUDIT_TEMPLATE_PATH}`;
+  const fixedRead = (url) => {
+    if (url.pathname === "/commits") return [{ sha: COMMIT }];
+    if (url.pathname === "/pulls") return pullsPage(url);
+    if (url.pathname === contentsPath) return encoded;
+    throw new Error(`unexpected native read ${url.pathname}`);
+  };
+  const nativeRead = (suffix, options) => {
+    const url = new URL(suffix, "https://lab.invalid");
+    const pull = /^\/pulls\/(\d+)\/reviews$/u.exec(url.pathname);
+    if (pull !== null) return reviewCall(pull[1], url, options);
+    return fixedRead(url);
+  };
+  // A rejected promise, never a synchronous throw, as the real transport would give.
+  const native = (suffix, options = {}) =>
+    Promise.resolve().then(() => nativeRead(suffix, options));
+  const listing = {
+    status: 200,
+    value: [
+      {
+        type: "file",
+        name: AUDIT_TEMPLATE_PATH.slice(directory.length + 1),
+        path: AUDIT_TEMPLATE_PATH,
+      },
+    ],
+  };
+  const api = (path) =>
+    Promise.resolve(
+      path === `/repos/lab/contents/${directory}?ref=${COMMIT}`
+        ? listing
+        : { status: 404, value: null },
+    );
+  const steps = [];
+  const ctx = {
+    root: "/repos/lab",
+    native,
+    api,
+    lab: {
+      generation: {
+        pulls: { templates: { number: 2, headSha: HEAD }, reviewed: { number: 1, headSha: HEAD } },
+      },
+    },
+    // The product's answer is the oracle's own here, so each step tests only the walk's rules.
+    async step(id, scenario, check) {
+      steps.push(id);
+      const { passed } = await check(await independentReviewAudit(ctx, scenario.fields.page));
+      expect(passed).toBe(true);
+    },
+  };
+  return { ctx, steps };
+}
+
+const fullPage = (first, extra) => [...Array.from({ length: 29 }, (_, i) => first + i), extra];
+const followed = () => ({
+  2: [{ id: 1, state: "COMMENTED", body: templatedReviewBody(COMMIT, "a".repeat(40)) }],
+});
+
+describe("the review audit walk", () => {
+  it("passes when one page holds a followed and a lacking review", async () => {
+    const lab = auditLab({ pages: [[2, 1]], reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+    expect(lab.steps).toEqual(["review-audit-page-1"]);
+  });
+
+  it("audits every page of the repository, one step per page", async () => {
+    const lab = auditLab({
+      pages: [fullPage(100, 2), fullPage(200, 1), [300]],
+      reviews: followed(),
+    });
+    await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+    expect(lab.steps).toEqual([
+      "review-audit-page-1",
+      "review-audit-page-2",
+      "review-audit-page-3",
+    ]);
+  });
+
+  it("ends at an empty page after a full one", async () => {
+    const lab = auditLab({ pages: [fullPage(100, 2), fullPage(200, 1), []], reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+    expect(lab.steps).toEqual(["review-audit-page-1", "review-audit-page-2"]);
+  });
+
+  // Ten full pages: the reviewed pull request 2 on the first, the lacking pull request 1 on the last.
+  const tenFullPages = () => [
+    fullPage(100, 2),
+    ...Array.from({ length: 8 }, (_, index) => fullPage(200 + index * 100, 3000 + index)),
+    fullPage(1100, 1),
+  ];
+
+  it("audits exactly ten full pages, 300 pull requests", async () => {
+    const lab = auditLab({ pages: tenFullPages(), reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+    expect(lab.steps).toEqual(Array.from({ length: 10 }, (_, i) => `review-audit-page-${i + 1}`));
+  });
+
+  it("refuses an eleventh page, 301 pull requests", async () => {
+    const lab = auditLab({ pages: [...tenFullPages(), [4000]], reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("audit-page-limit");
+    expect(lab.steps).toEqual([]);
+  });
+
+  it("refuses a full eleventh page", async () => {
+    const lab = auditLab({ pages: [...tenFullPages(), fullPage(5000, 5100)], reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("audit-page-limit");
+    expect(lab.steps).toEqual([]);
+  });
+
+  describe("with LAB_REQUIRE_TEMPLATED_AUDIT=1", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("accepts a later page without a template review", async () => {
+      vi.stubEnv("LAB_REQUIRE_TEMPLATED_AUDIT", "1");
+      const lab = auditLab({
+        pages: [fullPage(100, 2), fullPage(200, 1), [5]],
+        reviews: followed(),
+      });
+      await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+      expect(lab.steps).toEqual([
+        "review-audit-page-1",
+        "review-audit-page-2",
+        "review-audit-page-3",
+      ]);
+    });
+
+    it("still requires a templated verdict on the first page", async () => {
+      vi.stubEnv("LAB_REQUIRE_TEMPLATED_AUDIT", "1");
+      const lab = auditLab({
+        pages: [fullPage(100, 5), fullPage(200, 2), [1]],
+        reviews: followed(),
+      });
+      await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("templated-review-required");
+    });
+  });
+
+  it("fails when the audited pages hold no lacking review", async () => {
+    const lab = auditLab({ pages: [[2, 1]], reviews: followed(), storePosts: false });
+    await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("templated-verdicts-required");
+  });
+
+  it("fails when the audited pages hold no followed review", async () => {
+    const lab = auditLab({ pages: [[2, 1]], reviews: {} });
+    await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("templated-verdicts-required");
+  });
 });
 
 describe("Release 3 receipts", () => {

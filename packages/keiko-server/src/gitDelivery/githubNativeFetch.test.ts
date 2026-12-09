@@ -370,6 +370,36 @@ it("imports a connected pull of the card's upstream by name, whatever the branch
   }
 });
 
+// Relocated from "records the cause when the import arguments cannot be prepared" (#4659 retired the
+// import configuration file): a failure after a successful transfer must reach the log, not vanish,
+// and nothing may be joined after it.
+it("records the cause when the import fails after the transfer, and never joins", async () => {
+  const fixture = await importFixture();
+  const activityLog = captureActivityLog();
+  // The import cannot update the remote-tracking branch: another Git holds its lock.
+  writeFileSync(join(fixture.root, ".git", "refs", "remotes", "origin", "main.lock"), "");
+  try {
+    const pull = connectedPull(
+      fixture,
+      { ref: "refs/heads/main", tracking: "refs/remotes/origin/main" },
+      activityLog,
+    );
+    const result = await pull.run();
+    expect(result.exitCode).not.toBe(0);
+    expect(gitIn(fixture.root, "rev-parse", "HEAD")).toBe(fixture.base);
+    const failures = activityLog.events.filter((line) => line.op === "git.process.failed");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({
+      correlationId: "github-native-fetch-merge",
+      level: "warn",
+      errorKind: expect.any(String) as unknown,
+    });
+    expect(JSON.stringify(activityLog.events)).not.toContain(fixture.state);
+  } finally {
+    await rm(fixture.state, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 it("refuses a connected pull of a remote that is not its branch's upstream remote, with one logged reason", async () => {
   const fixture = await importFixture();
   const activityLog = captureActivityLog();

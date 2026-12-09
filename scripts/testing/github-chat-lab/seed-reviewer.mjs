@@ -92,13 +92,36 @@ async function seedExistingReviews(api, repo, generation, reviewer) {
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 
-function templatedReviewBody(commit, head) {
+function auditTrailer(commit, head, check) {
   const name = `${AUDIT_TEMPLATE_NAME} v${String(AUDIT_TEMPLATE_VERSION)}`;
+  return `Review provenance | Template ${name} | Template revision ${commit} | Head ${head} | Check ${check} | Prepared with Keiko`;
+}
+
+export function templatedReviewBody(commit, head) {
   return [
     "## Summary",
     "Synthetic review that follows the synthetic review template.",
     "",
-    `Review provenance | Template ${name} | Template revision ${commit} | Head ${head} | Check conforms | Prepared with Keiko`,
+    auditTrailer(commit, head, "conforms"),
+  ].join("\n");
+}
+
+/**
+ * A review that names `template` (a parsed Keiko review template) and leaves its last section empty,
+ * as a person may publish a flagged draft: the review audit must name the template and the section
+ * it lacks. Every other section carries text.
+ */
+export function lackingReviewBody(template, commit, head) {
+  const last = template.sections.length - 1;
+  const sections = template.sections.flatMap(({ heading }, index) =>
+    index === last ? [`## ${heading}`, ""] : [`## ${heading}`, "Synthetic section text.", ""],
+  );
+  const name = `${template.name} v${String(template.version)}`;
+  return [
+    "Synthetic review whose last template section was left empty.",
+    "",
+    ...sections,
+    `Review provenance | Template ${name} | Template revision ${commit} | Head ${head} | Check advisory 1 | Prepared with Keiko`,
   ].join("\n");
 }
 

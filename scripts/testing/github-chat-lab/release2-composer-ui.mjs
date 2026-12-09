@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { listActivityLogFiles } from "@oscharko-dev/keiko-activity-log";
 import { requireLab } from "./lab-session.mjs";
@@ -82,6 +83,27 @@ export function branchShown(wb, branch) {
   return shownWithin(combo, branch, (locator) => locator.isVisible());
 }
 
+/** The branch names the branch menu offers, from each option's accessible name, the menu closed. */
+export async function offeredBranches(page, wb) {
+  await wb.getByRole("combobox", { name: "Choose coding branch", exact: true }).click();
+  const options = page.getByRole("listbox").filter({ visible: true }).last().getByRole("option");
+  await options.first().waitFor({ timeout: 10_000 });
+  const names = await options.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("aria-label") ?? ""),
+  );
+  await page.keyboard.press("Escape");
+  return names;
+}
+
+/** Whether the menu offers exactly the folder's local branches, each once, as Git lists them. */
+export function offersEveryBranch(offered, folder) {
+  const local = gitIn(folder, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+    .split("\n")
+    .filter((name) => name.length > 0);
+  const sorted = (names) => [...names].sort().join("\n");
+  return local.length > 0 && offered.length === local.length && sorted(offered) === sorted(local);
+}
+
 /** Why a Start button stays disabled: the model, the readiness and the composer's own hint, closed words only. */
 async function logStartDisabled(page, wb, start, modelId) {
   const models = wb.getByRole("combobox", { name: "Coding model" });
@@ -123,6 +145,17 @@ async function logStartDisabled(page, wb, start, modelId) {
   });
 }
 
+/**
+ * Whether a run start request was made for `folder`: its `expectedWorkspace.root` is the folder
+ * the Workbench showed, and the server admits a start only in exactly that folder.
+ */
+export function startRequestedIn(body, folder) {
+  const root = body?.expectedWorkspace?.root;
+  if (typeof root !== "string" || root.length === 0) return false;
+  const canonical = (path) => (existsSync(path) ? realpathSync(path) : resolve(path));
+  return canonical(root) === canonical(folder);
+}
+
 async function startAdmittedRun(page, wb, modelId) {
   const start = wb.getByRole("button", { name: "Start coding run" });
   await chooseCodingModel(page, wb, modelId);
@@ -136,7 +169,7 @@ async function startAdmittedRun(page, wb, modelId) {
   await start.click();
   const response = await started;
   requireLab(response.ok(), "composer-run-not-admitted");
-  return runIdOf(await response.json());
+  return { id: runIdOf(await response.json()), request: response.request().postDataJSON() };
 }
 
 /** Declines every permission the read-only run asks for, until the run settles. */
@@ -163,8 +196,12 @@ async function settleRun(page, wb, id) {
   return { state, permissionsDeclined };
 }
 
-/** A read-only Coding run on the folder just opened: it must be admitted, answer, and change nothing. */
-export async function codingRun(page, wb, projectPath, modelId) {
+/**
+ * A read-only Coding run in the selected repository: it must be started for that folder, answer,
+ * and change nothing. `heading` is that repository's README heading, which no other
+ * repository of the walk carries, so a matching answer proves which folder it read.
+ */
+export async function codingRun(page, wb, { projectPath, modelId, heading }) {
   const before = gitIn(projectPath, ["status", "--porcelain"]);
   const head = gitIn(projectPath, ["rev-parse", "HEAD"]);
   await wb
@@ -172,14 +209,14 @@ export async function codingRun(page, wb, projectPath, modelId) {
     .fill(
       "Read README.md in this repository and tell me its first heading. Do not change any file.",
     );
-  const id = await startAdmittedRun(page, wb, modelId);
+  const { id, request } = await startAdmittedRun(page, wb, modelId);
   const { state, permissionsDeclined } = await settleRun(page, wb, id);
-  // The run read the selected folder: its answer names that folder's README heading, which no other
-  // repository of the lab carries.
+  // The read tool's collapsed output holds the README too; only a visible match is the answer.
   const answerNamesHeading =
     state === "succeeded" &&
     (await wb
-      .getByText(/Synthetic lab folder/u)
+      .getByText(heading)
+      .filter({ visible: true })
       .first()
       .waitFor({ timeout: 30_000 })
       .then(
@@ -188,6 +225,7 @@ export async function codingRun(page, wb, projectPath, modelId) {
       ));
   return {
     admitted: true,
+    boundToFolder: startRequestedIn(request, projectPath),
     state,
     permissionsDeclined,
     answerNamesHeading,
