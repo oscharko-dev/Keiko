@@ -178,10 +178,12 @@ export async function codingRun(page, wb, projectPath, modelId, heading = "Synth
     );
   const id = await startAdmittedRun(page, wb, modelId);
   const { state, permissionsDeclined } = await settleRun(page, wb, id);
+  // The read tool's collapsed output holds the README too; only a visible match is the answer.
   const answerNamesHeading =
     state === "succeeded" &&
     (await wb
       .getByText(heading)
+      .filter({ visible: true })
       .first()
       .waitFor({ timeout: 30_000 })
       .then(

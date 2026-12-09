@@ -107,16 +107,21 @@ export function templatedReviewBody(commit, head) {
 }
 
 /**
- * A review that names the synthetic audit template but leaves its only section empty, as a person
- * may publish a flagged draft: the review audit must name the template and the section it lacks.
+ * A review that names `template` (a parsed Keiko review template) and leaves its last section empty,
+ * as a person may publish a flagged draft: the review audit must name the template and the section
+ * it lacks. Every other section carries text.
  */
-export function lackingReviewBody(commit, head) {
+export function lackingReviewBody(template, commit, head) {
+  const last = template.sections.length - 1;
+  const sections = template.sections.flatMap(({ heading }, index) =>
+    index === last ? [`## ${heading}`, ""] : [`## ${heading}`, "Synthetic section text.", ""],
+  );
+  const name = `${template.name} v${String(template.version)}`;
   return [
-    "Synthetic review whose template section was left empty.",
+    "Synthetic review whose last template section was left empty.",
     "",
-    "## Summary",
-    "",
-    auditTrailer(commit, head, "advisory 1"),
+    ...sections,
+    `Review provenance | Template ${name} | Template revision ${commit} | Head ${head} | Check advisory 1 | Prepared with Keiko`,
   ].join("\n");
 }
 

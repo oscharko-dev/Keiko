@@ -320,34 +320,59 @@ describe("agreement with the product audit", () => {
   );
 });
 
-// #4617: the audit walk needs a "follows" and a "lacks" verdict on the lab; the seed provides one
-// review of each, and both the walk's own reading and the product's must agree on them.
+// #4617: the audit walk needs a "follows" and a "lacks" verdict on the lab. The seed provides the
+// templated review, and the walk publishes one that leaves the last section of whichever template
+// the default branch holds empty; the walk's own reading and the product's must agree on both.
 describe("seeded audit reviews", () => {
-  const seeded = () => [
+  const synthetic = parseTemplateFiles([AUDIT_TEMPLATE], COMMIT);
+  const threeSections = parseTemplateFiles(
+    [templateText("Milestone review", 1, ["Summary", "Risks", "Recommendation"])],
+    COMMIT,
+  );
+  const seeded = (templates) => [
     {
       number: 2,
       reviews: [{ id: 1, state: "COMMENTED", body: templatedReviewBody(COMMIT, "a".repeat(40)) }],
     },
     {
       number: 1,
-      reviews: [{ id: 2, state: "COMMENTED", body: lackingReviewBody(COMMIT, "a".repeat(40)) }],
+      reviews: [
+        {
+          id: 2,
+          state: "COMMENTED",
+          body: lackingReviewBody(templates[0].template, COMMIT, "a".repeat(40)),
+        },
+      ],
     },
   ];
-  const templates = parseTemplateFiles([AUDIT_TEMPLATE], COMMIT);
 
   it("give the walk one review that follows the template and one that lacks it", () => {
-    expect(templates).toHaveLength(1);
-    expect(auditPulls(seeded(), templates).totals).toMatchObject({ follows: 1, lacks: 1 });
+    expect(synthetic).toHaveLength(1);
+    expect(auditPulls(seeded(synthetic), synthetic).totals).toMatchObject({
+      follows: 1,
+      lacks: 1,
+    });
+  });
+
+  it("leave only the last section of a longer template empty", () => {
+    const [, lacking] = auditPulls(seeded(threeSections), threeSections).pulls;
+    expect(lacking).toMatchObject({ status: "lacks", lacking: ["Recommendation"] });
   });
 
   it.skipIf(!existsSync(PRODUCT))("are read the same way by the product audit", async () => {
     const { auditGitHubPullReviews } = await import(PRODUCT.href);
+    for (const templates of [synthetic, threeSections]) {
+      const product = auditGitHubPullReviews(
+        seeded(templates).map((pull) => ({ ...pull, reviewsTruncated: false })),
+        templates.map(({ template, revision }) => ({ template, revision })),
+      );
+      expect(auditMismatch(product, auditPulls(seeded(templates), templates))).toBeUndefined();
+    }
     const product = auditGitHubPullReviews(
-      seeded().map((pull) => ({ ...pull, reviewsTruncated: false })),
-      templates.map(({ template, revision }) => ({ template, revision })),
+      seeded(synthetic).map((pull) => ({ ...pull, reviewsTruncated: false })),
+      synthetic.map(({ template, revision }) => ({ template, revision })),
     );
     expect(product.totals).toMatchObject({ follows: 1, lacks: 1 });
-    expect(auditMismatch(product, auditPulls(seeded(), templates))).toBeUndefined();
   });
 });
 

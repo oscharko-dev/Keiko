@@ -100,10 +100,15 @@ export async function pageHoldingPull(ctx, number, maxPage) {
   throw new LabError("audit-fixture-page-missing");
 }
 
+/** The valid review templates on the default branch now, with the commit they were read at. */
+export async function defaultBranchTemplates(ctx) {
+  const commit = await defaultCommit(ctx);
+  return { commit, templates: parseTemplateFiles(await templateTexts(ctx, commit), commit) };
+}
+
 /** The audit of one page of pull requests (all states), computed from GitHub alone. */
 export async function independentReviewAudit(ctx, page = 1) {
-  const commit = await defaultCommit(ctx);
-  const templates = parseTemplateFiles(await templateTexts(ctx, commit), commit);
+  const { templates } = await defaultBranchTemplates(ctx);
   const list = await pullPage(ctx, page);
   requireLab(Array.isArray(list), "pull-list-failed");
   const pulls = [];

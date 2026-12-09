@@ -9,7 +9,11 @@ import { read } from "./everyday-issue-walk.mjs";
 import { requireLab } from "./lab-session.mjs";
 import { CHECK_WORKFLOW_NAME } from "./seed-author.mjs";
 import { auditMismatch } from "./release3-audit.mjs";
-import { independentReviewAudit, pageHoldingPull } from "./release3-audit-read.mjs";
+import {
+  defaultBranchTemplates,
+  independentReviewAudit,
+  pageHoldingPull,
+} from "./release3-audit-read.mjs";
 import { lackingReviewBody } from "./seed-reviewer.mjs";
 
 const FAILED = new Set(["failure", "timed_out", "action_required", "startup_failure", "error"]);
@@ -243,18 +247,16 @@ async function agreesWithGitHub(ctx, result, { page = 1, templated = false, seen
 }
 
 const AUDIT_PAGE_MAX = 10;
-const COMMIT = /^[0-9a-f]{40}$/u;
-
 /**
- * The `reviewed` fixture carries a review that names the audit template and leaves its section
- * empty; it is published natively once per default-branch commit, so the audit has a lacking
- * section to name.
+ * The `reviewed` fixture carries a review that names the first valid template on the default
+ * branch and leaves its last section empty. It is published natively once per default-branch commit
+ * and template, so the audit has a lacking section to name whichever template the lab holds.
  */
 async function ensureLackingReview(ctx) {
   const fixture = ctx.lab.generation.pulls.reviewed;
-  const commit = (await ctx.native("/commits?per_page=1"))?.[0]?.sha;
-  requireLab(COMMIT.test(commit ?? ""), "default-commit-unavailable");
-  const body = lackingReviewBody(commit, fixture.headSha);
+  const { commit, templates } = await defaultBranchTemplates(ctx);
+  requireLab(templates.length > 0, "audit-template-missing");
+  const body = lackingReviewBody(templates[0].template, commit, fixture.headSha);
   const path = `/pulls/${String(fixture.number)}/reviews`;
   const reviews = await ctx.native(`${path}?per_page=100`);
   requireLab(Array.isArray(reviews), "review-list-failed");
