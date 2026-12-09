@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { isBoundedExternalJsonSchema } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import { checkProperty, propertySettings } from "../../../../tests/support/property-testing.js";
+import {
+  assertFrequencyFloor,
+  checkProperty,
+  propertySettings,
+} from "../../../../tests/support/property-testing.js";
 import { githubReadOperations } from "./registry.js";
 import { resolveGitHubRepository, type GitHubRepositoryScope } from "./repositoryScope.js";
 
@@ -41,7 +45,14 @@ describe("GitHub read schemas for external MCP clients", () => {
         expect(`${repository.owner}/${repository.name}`.toLowerCase()).toBe(value.toLowerCase());
       },
     });
-    expect(resolved).toBeGreaterThan(propertySettings({ name }).runs / 10);
+    // A one-seed replay is decided by the property's own assertions, not by this quota.
+    assertFrequencyFloor({
+      what: "a repository that resolves",
+      count: resolved,
+      runs: propertySettings({ name }).runs,
+      share: 0.1,
+      validatedRuns: 200,
+    });
   });
 
   it("refuses malformed and out-of-scope repositories at resolution", () => {

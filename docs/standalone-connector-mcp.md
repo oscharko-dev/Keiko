@@ -209,15 +209,22 @@ program with a short search path: the program's own folder and the system folder
 `/bin` on macOS and Linux, `System32` and the Windows folder on Windows). The command finds `node`
 only if `node` is in the same folder. On macOS and Linux it is after a global npm install with
 Homebrew, nvm or the Node.js installer. On Windows, npm puts the command in `%AppData%\npm`, away
-from `node.exe`. Where `node` is not beside the command, enter the full path of `node` (or `node.exe`) as **Start program**,
-and put the installed `keiko-github-mcp.mjs` (or `keiko-jira-mcp.mjs`) on the first line of
-**Arguments**, before `--config`. Select **Save and connect**.
+from `node.exe`. Where `node` is not beside the command, enter the full path of `node` (or
+`node.exe`) as **Start program**, and put the installed `keiko-github-mcp.mjs` (or
+`keiko-jira-mcp.mjs`) on the first line of **Arguments**, before `--config`. Keiko also starts the
+program with an environment of its own, without your shell's variables. A credential of the
+`environment` kind therefore needs its value under **Advanced options → Environment values**
+(`JIRA_PAT=…`, encrypted by Keiko); a `file` credential needs nothing more. Select **Save and
+connect**.
+
 The card shows `Connected · Tools: 4`. The default profile's tools only read, so under **Edit →
 Tool permissions** set each of them to **Read only**. Keiko treats a new tool as able to change
 data, so without that, Ask for approval and Supervised workspace ask before every call. A Chat can
 use every enabled server, with no Pod attached. Keiko's MCP client offers no confirmation form, so
-the server declines a write that Keiko asks for, and nothing reaches Jira or GitHub. Keiko writes
-through a Pod.
+the server declines a write that Keiko asks for, and nothing reaches Jira or GitHub. The one
+exception is a Jira configuration with writes enabled and `"unconfirmedWrites": true`: it allows
+Jira writes from a client without forms, Keiko included, and Keiko's own tool permission is then
+the only question asked. Keiko writes through a Pod.
 Keiko admits a server's tool list only if every input schema passes its bound for patterns. The
 tests in `packages/keiko-connector-mcp` check both servers' lists against that bound.
 
