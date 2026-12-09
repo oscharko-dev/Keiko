@@ -242,7 +242,8 @@ async function agreesWithGitHub(ctx, result, { page = 1, templated = false, seen
   requireLab(mismatch === undefined, mismatch ?? "audit-mismatch");
   requireLab(result.templateCount === expected.templateCount, "audit-template-count-mismatch");
   requireLab(expected.totals.pulls > 0, "audit-pulls-required");
-  if (templated || process.env.LAB_REQUIRE_TEMPLATED_AUDIT === "1")
+  // The option asks a templated verdict of the first page only; later pages may hold none.
+  if (templated || (page === 1 && process.env.LAB_REQUIRE_TEMPLATED_AUDIT === "1"))
     requireLab(expected.totals.follows + expected.totals.lacks > 0, "templated-review-required");
   return { passed: true, extra: auditExtra(expected) };
 }

@@ -1369,6 +1369,11 @@ credential. Both runs, in the clone and in Open folder…'s repository, passed e
 credential scan read every folder of the walk and found the Pod's token in none. Body-free receipt
 SHA-256: `71220008501aebed85ef24e81916731dd499f19af72ed5a0d1bfe755e86646bf`.
 
+It ran once more on `61c5bcb9a`. Since that head, the walk also opens the branch menu and requires
+it to offer exactly the folder's local branches, for the clone and for the opened folder, which
+carries a second branch. Every check passed. Body-free receipt SHA-256:
+`5efedf66b6feb8b1385378b2c2691abd2d3583af60beea4dff7a256ad0c7ad64`.
+
 ## Release 3 qualification (#4617)
 
 Release 3 adds the release reads (`github.releases`, `github.release`), the draft release write
@@ -1404,9 +1409,10 @@ default-branch commit, a review on the reviewed pull request that names the firs
 the default branch and leaves its last section empty. The pages that hold the lab's templated and
 reviewed pull requests must each name a template, and the group fails unless the audited pages hold
 at least one pull request that follows the template and one that lacks a section, so the comparison
-cannot pass on pull requests without a template review. A repository with more than ten pages is
-refused (`audit-page-limit`).
-Set `LAB_REQUIRE_TEMPLATED_AUDIT=1` to require a templated verdict on the first page as well.
+cannot pass on pull requests without a template review. Ten full pages (300 pull requests) are
+audited; a repository with more pages is refused (`audit-page-limit`). Set
+`LAB_REQUIRE_TEMPLATED_AUDIT=1` to require a templated verdict on the first page as well; later
+pages may hold none.
 
 | Step       | Person's sentence and card                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Independent check against GitHub                                                                                                                                                                                                                                                                                                                              |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1485,6 +1491,15 @@ and 28 without. An independent count with `gh`, `jq` and `awk` only, which reads
 at its revision, gave the same three numbers for every page. Body-free receipt SHA-256:
 `9d58bbe0491a3a6c125623ffcdebdb1fb894da55886463a2b1da406323c01620` (cases digest
 `6fb5c8eb368c161f148944ed397a6ab7662409b80d8d4dc7c1c4344b85b70cdf`).
+
+Since `61c5bcb9a` the group audits every page, one turn each. On that head all five pages passed:
+pages 1 to 3 held 30 pull requests each and page 5 held 11, all without a template review; page 4
+held 1 that follows, 1 that lacks and 28 without. The independent count gave the same numbers for
+every page. Body-free receipt SHA-256:
+`6ed196e1a577947890e7f087d9dff8ddbe43507af8b710e05f2a712c4e9cc13c` (cases digest
+`b70f1d27c3382943c559d4a0bd837ae41906fcd7ff2e86a3d9b7ba61717ce089`). The later fix that audits
+exactly ten full pages and limits `LAB_REQUIRE_TEMPLATED_AUDIT` to the first page changes neither a
+five-page repository nor a run without the option.
 
 The fetch and pull walk ([`release2-fetch-pull.mjs`](../../scripts/testing/github-chat-lab/release2-fetch-pull.mjs)) ran on `ca62cca90` as well: 7 of 7 checks passed.
 Each card named its destination and was read back, and the run whose remote was re-pointed while

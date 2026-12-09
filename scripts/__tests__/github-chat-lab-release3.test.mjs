@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { URL } from "node:url";
 import { existsSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { turnResultCard } from "../testing/github-chat-lab/everyday-browser-context.mjs";
 import { checkedLabEvidence } from "../testing/github-chat-lab/lab-evidence.mjs";
 import {
@@ -479,11 +479,58 @@ describe("the review audit walk", () => {
     expect(lab.steps).toEqual(["review-audit-page-1", "review-audit-page-2"]);
   });
 
-  it("refuses a repository with more pages than the walk audits", async () => {
-    const pages = Array.from({ length: 10 }, (_, index) => fullPage(1000 + index * 100, 2));
-    const lab = auditLab({ pages, reviews: followed() });
+  // Ten full pages: the reviewed pull request 2 on the first, the lacking pull request 1 on the last.
+  const tenFullPages = () => [
+    fullPage(100, 2),
+    ...Array.from({ length: 8 }, (_, index) => fullPage(200 + index * 100, 3000 + index)),
+    fullPage(1100, 1),
+  ];
+
+  it("audits exactly ten full pages, 300 pull requests", async () => {
+    const lab = auditLab({ pages: tenFullPages(), reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+    expect(lab.steps).toEqual(Array.from({ length: 10 }, (_, i) => `review-audit-page-${i + 1}`));
+  });
+
+  it("refuses an eleventh page, 301 pull requests", async () => {
+    const lab = auditLab({ pages: [...tenFullPages(), [4000]], reviews: followed() });
     await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("audit-page-limit");
     expect(lab.steps).toEqual([]);
+  });
+
+  it("refuses a full eleventh page", async () => {
+    const lab = auditLab({ pages: [...tenFullPages(), fullPage(5000, 5100)], reviews: followed() });
+    await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("audit-page-limit");
+    expect(lab.steps).toEqual([]);
+  });
+
+  describe("with LAB_REQUIRE_TEMPLATED_AUDIT=1", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("accepts a later page without a template review", async () => {
+      vi.stubEnv("LAB_REQUIRE_TEMPLATED_AUDIT", "1");
+      const lab = auditLab({
+        pages: [fullPage(100, 2), fullPage(200, 1), [5]],
+        reviews: followed(),
+      });
+      await expect(reviewAuditWalk(lab.ctx)).resolves.toBeUndefined();
+      expect(lab.steps).toEqual([
+        "review-audit-page-1",
+        "review-audit-page-2",
+        "review-audit-page-3",
+      ]);
+    });
+
+    it("still requires a templated verdict on the first page", async () => {
+      vi.stubEnv("LAB_REQUIRE_TEMPLATED_AUDIT", "1");
+      const lab = auditLab({
+        pages: [fullPage(100, 5), fullPage(200, 2), [1]],
+        reviews: followed(),
+      });
+      await expect(reviewAuditWalk(lab.ctx)).rejects.toThrow("templated-review-required");
+    });
   });
 
   it("fails when the audited pages hold no lacking review", async () => {

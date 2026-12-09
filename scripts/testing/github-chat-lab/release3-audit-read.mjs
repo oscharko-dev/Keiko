@@ -105,10 +105,15 @@ export async function pageHoldingPull(ctx, number, maxPage) {
  * than thirty is the last, and an empty page after a full one ends the count before it.
  */
 export async function auditPageCount(ctx, maxPage) {
-  for (let page = 1; page <= maxPage; page += 1) {
+  // One page past the limit is read too: exactly `maxPage` full pages end at an empty page.
+  for (let page = 1; page <= maxPage + 1; page += 1) {
     const list = await pullPage(ctx, page);
     requireLab(Array.isArray(list), "pull-list-failed");
-    if (list.length < AUDIT_PULLS_MAX) return list.length === 0 ? page - 1 : page;
+    if (list.length < AUDIT_PULLS_MAX) {
+      const pages = list.length === 0 ? page - 1 : page;
+      requireLab(pages <= maxPage, "audit-page-limit");
+      return pages;
+    }
   }
   throw new LabError("audit-page-limit");
 }
