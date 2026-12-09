@@ -542,6 +542,30 @@ describe("the end of a failed job's log", () => {
   // Documented limit: a multi-line quoted scalar (`password: "first`) is not recognised as a key
   // line, so its continuation lines stay readable when the key is above the window.
 
+  // #4659 review round 10: in list mode a non-owning column-0 line left the walk in list mode, so
+  // it climbed the whole log to a credential key and blanked a window of everyday `- ` lines.
+  it("keeps list lines readable when a credential key is far above them", async () => {
+    const text = await excerptOf([
+      "password:",
+      "login prompt shown",
+      ...Array.from({ length: 500 }, () => "PASS"),
+      ...Array.from(
+        { length: 39 },
+        (_, index) => `- expected status 200 for case ${String(index)}`,
+      ),
+    ]);
+    expect(text).toContain("- expected status 200 for case 0");
+    expect(text).toContain("- expected status 200 for case 38");
+    expect(text).not.toContain("[REDACTED]");
+  });
+
+  it("still masks list items whose credential key has a comment line between", async () => {
+    const secret = ["commented", "list", "value"].join("-");
+    const text = await excerptOf(["password:", "# rotated weekly", ...fill("- "), `- ${secret}`]);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain("filler-");
+  });
+
   it("masks list items at a credential key's own indent when the key is above the window", async () => {
     const secret = ["listed", "token", "value"].join("-");
     const text = await excerptOf(["config:", "  token:", ...fill("  - "), `  - ${secret}`]);

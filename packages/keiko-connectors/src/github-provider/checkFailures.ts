@@ -408,6 +408,7 @@ async function annotationPages(
 }
 
 const ITEM_LINE = /^\s*-\s/u;
+const COMMENT_LINE = /^\s*#/u;
 const BLOCK_SCALAR_HEADER = /^[|>][+-]?\d?[+-]?$/u;
 const COMMENT_START = /\s#/u;
 
@@ -464,7 +465,11 @@ function owningKeys(lines: readonly string[], start: number): readonly string[] 
     if (!ownsLine(line, indent, listItems)) {
       // Any indented line between key and window ends the key's reach: only a less indented
       // line (a block value's first line) may be walked past, and only down to its own indent.
-      if (line.trim() !== "") indent = Math.min(indent, indentOf(line));
+      // A plain line at or left of the list's own indent ends the list: its key cannot be above it.
+      if (line.trim() !== "") {
+        listItems &&= !endsList(line, indent);
+        indent = Math.min(indent, indentOf(line));
+      }
       continue;
     }
     chain.unshift(line);
@@ -472,6 +477,11 @@ function owningKeys(lines: readonly string[], start: number): readonly string[] 
     listItems = false;
   }
   return chain;
+}
+
+/** A line that is no item and no comment of the window's list, at or left of its indent. */
+function endsList(line: string, indent: number): boolean {
+  return indentOf(line) <= indent && !ITEM_LINE.test(line) && !COMMENT_LINE.test(line);
 }
 
 /** A key line above a window line at `indent`: less indented, or the key of the window's own list. */
