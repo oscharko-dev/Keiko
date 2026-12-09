@@ -239,9 +239,9 @@ function decisions(reviews: NativeRows | undefined, head: string): GitHubReviewF
   for (const row of reviews.all) {
     const placed = placeDecision(row, head);
     if (placed === undefined) continue;
-    const group = placed.writer ? (placed.onHead ? current : earlier) : outside;
+    if (placed.writer) (placed.onHead ? current : earlier).set(placed.user, placed.decision);
     // A non-writer decides nothing, but a review on this revision is never dropped unmentioned.
-    if (placed.writer || placed.onHead) group.set(placed.user, placed.decision);
+    else if (placed.onHead) outside.set(placed.user, placed.decision);
   }
   for (const user of current.keys()) {
     earlier.delete(user);

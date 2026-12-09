@@ -407,9 +407,27 @@ async function annotationPages(
   return annotationPages(session, run, page + 1, limit);
 }
 
-/** A `key:` line, or `key: |` / `key: >` with chomping or indent marks and an optional comment. */
-const KEY_LINE = /^\s*(?:-\s+)?[^\s:#][^:]*:(?:\s*[|>][+-]?\d?[+-]?(?:\s+#.*)?)?\s*$/u;
 const ITEM_LINE = /^\s*-\s/u;
+const BLOCK_SCALAR_HEADER = /^[|>][+-]?\d?[+-]?$/u;
+const COMMENT_START = /\s#/u;
+
+/**
+ * A `key:` line, or `key: |` / `key: >` with chomping or indent marks and an optional comment. A
+ * scan rather than one expression: an end-anchored pattern over the key and its tail backtracks
+ * super-linearly on a long line that is not a key.
+ */
+function isKeyLine(line: string): boolean {
+  // A list item needs no own branch: its "-" may start the key, which runs to the first colon.
+  const rest = line.trimStart();
+  const first = rest.charAt(0);
+  if (first === "" || first === ":" || first === "#") return false;
+  const colon = rest.indexOf(":");
+  if (colon === -1) return false;
+  const tail = rest.slice(colon + 1).trim();
+  if (tail === "") return true;
+  const comment = tail.search(COMMENT_START);
+  return BLOCK_SCALAR_HEADER.test(comment === -1 ? tail : tail.slice(0, comment).trimEnd());
+}
 
 function indentOf(line: string): number {
   return line.length - line.trimStart().length;
@@ -439,7 +457,7 @@ function owningKeys(lines: readonly string[], start: number): readonly string[] 
 
 /** A key line above a window line at `indent`: less indented, or the key of the window's own list. */
 function ownsLine(line: string, indent: number, listItems: boolean): boolean {
-  if (line.trim() === "" || !KEY_LINE.test(line)) return false;
+  if (line.trim() === "" || !isKeyLine(line)) return false;
   const own = indentOf(line);
   return own < indent || (listItems && own === indent && !ITEM_LINE.test(line));
 }

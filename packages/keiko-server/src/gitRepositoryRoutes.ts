@@ -30,6 +30,7 @@ import {
   type GitRemoteFailureReason,
 } from "@oscharko-dev/keiko-git";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { stripTrailingSlashes } from "./embedding-provider-identity.js";
 import { observedGitRunner } from "./gitProcessActivity.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
@@ -415,9 +416,7 @@ const DESTINATION_HOLDS_CLONE_MESSAGE =
   "This folder already holds a clone of this repository. Add it with Open local repository.";
 
 function comparableRepositoryAddress(address: string): string {
-  return address
-    .trim()
-    .replace(/\/+$/u, "")
+  return stripTrailingSlashes(address.trim())
     .replace(/\.git$/iu, "")
     .toLowerCase();
 }
