@@ -26,6 +26,11 @@ import {
   countTypedTerminals,
   receiptDigest,
 } from "../testing/github-chat-lab/release3-evidence.mjs";
+import { AUDIT_TEMPLATE } from "../testing/github-chat-lab/fixtures.mjs";
+import {
+  lackingReviewBody,
+  templatedReviewBody,
+} from "../testing/github-chat-lab/seed-reviewer.mjs";
 
 const COMMIT = "c".repeat(40);
 
@@ -313,6 +318,37 @@ describe("agreement with the product audit", () => {
       expect(auditMismatch(product, auditPulls(pulls, TEMPLATES))).toBeUndefined();
     },
   );
+});
+
+// #4617: the audit walk needs a "follows" and a "lacks" verdict on the lab; the seed provides one
+// review of each, and both the walk's own reading and the product's must agree on them.
+describe("seeded audit reviews", () => {
+  const seeded = () => [
+    {
+      number: 2,
+      reviews: [{ id: 1, state: "COMMENTED", body: templatedReviewBody(COMMIT, "a".repeat(40)) }],
+    },
+    {
+      number: 1,
+      reviews: [{ id: 2, state: "COMMENTED", body: lackingReviewBody(COMMIT, "a".repeat(40)) }],
+    },
+  ];
+  const templates = parseTemplateFiles([AUDIT_TEMPLATE], COMMIT);
+
+  it("give the walk one review that follows the template and one that lacks it", () => {
+    expect(templates).toHaveLength(1);
+    expect(auditPulls(seeded(), templates).totals).toMatchObject({ follows: 1, lacks: 1 });
+  });
+
+  it.skipIf(!existsSync(PRODUCT))("are read the same way by the product audit", async () => {
+    const { auditGitHubPullReviews } = await import(PRODUCT.href);
+    const product = auditGitHubPullReviews(
+      seeded().map((pull) => ({ ...pull, reviewsTruncated: false })),
+      templates.map(({ template, revision }) => ({ template, revision })),
+    );
+    expect(product.totals).toMatchObject({ follows: 1, lacks: 1 });
+    expect(auditMismatch(product, auditPulls(seeded(), templates))).toBeUndefined();
+  });
 });
 
 describe("Release 3 receipts", () => {

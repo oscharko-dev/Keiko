@@ -163,8 +163,12 @@ async function settleRun(page, wb, id) {
   return { state, permissionsDeclined };
 }
 
-/** A read-only Coding run on the folder just opened: it must be admitted, answer, and change nothing. */
-export async function codingRun(page, wb, projectPath, modelId) {
+/**
+ * A read-only Coding run in the selected repository: it must be admitted, answer, and change
+ * nothing. `heading` is that repository's README heading, which no other repository of the walk
+ * carries, so a matching answer proves which folder it read.
+ */
+export async function codingRun(page, wb, projectPath, modelId, heading = "Synthetic lab folder") {
   const before = gitIn(projectPath, ["status", "--porcelain"]);
   const head = gitIn(projectPath, ["rev-parse", "HEAD"]);
   await wb
@@ -174,12 +178,10 @@ export async function codingRun(page, wb, projectPath, modelId) {
     );
   const id = await startAdmittedRun(page, wb, modelId);
   const { state, permissionsDeclined } = await settleRun(page, wb, id);
-  // The run read the selected folder: its answer names that folder's README heading, which no other
-  // repository of the lab carries.
   const answerNamesHeading =
     state === "succeeded" &&
     (await wb
-      .getByText(/Synthetic lab folder/u)
+      .getByText(heading)
       .first()
       .waitFor({ timeout: 30_000 })
       .then(

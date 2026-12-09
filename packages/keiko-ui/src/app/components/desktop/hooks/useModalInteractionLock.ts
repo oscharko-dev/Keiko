@@ -18,12 +18,22 @@ function emitModalLockChange(): void {
 
 type FocusOutcome = "applied" | "unavailable" | "cancelled";
 
-function startFocusRestoration(): (outcome: FocusOutcome) => void {
-  const correlationId = newClientCorrelationId();
+/**
+ * How long focus stays held on a restored trigger. A refresh that disables the trigger for a moment
+ * right after the dialog closed makes the browser drop focus to the page body; within this window
+ * the trigger gets it back once it is enabled again.
+ */
+const FOCUS_HOLD_MS = 5000;
+
+/** One attempt of the restoration, reported under the restoration's correlation id. */
+function startFocusRestoration(
+  correlationId: string = newClientCorrelationId(),
+  ordinal = 1,
+): (outcome: FocusOutcome) => void {
   const started = performance.now();
   reportClientDiagnostic("Modal focus restoration started.", {
     correlationId,
-    stageReport: { stage: "modal focus restoration", phase: "started", ordinal: 1 },
+    stageReport: { stage: "modal focus restoration", phase: "started", ordinal },
   });
   return (navigationOutcome): void => {
     reportClientDiagnostic("Modal focus restoration settled.", {
@@ -31,7 +41,7 @@ function startFocusRestoration(): (outcome: FocusOutcome) => void {
       stageReport: {
         stage: "modal focus restoration",
         phase: "settled",
-        ordinal: 1,
+        ordinal,
         durationMs: Math.min(
           CLIENT_STAGE_DURATION_MS_MAX,
           Math.max(0, Math.round(performance.now() - started)),
@@ -52,16 +62,58 @@ function focusMovedAway(initialFocus: Element | null, trigger: HTMLElement): boo
   );
 }
 
+function triggerBlocked(trigger: HTMLElement): boolean {
+  return trigger.closest("[inert]") !== null || trigger.matches(":disabled");
+}
+
+function focusOnPage(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
+}
+
+/**
+ * Keeps a just-restored focus on its trigger through a short disable (#4601 walk: New branch lost
+ * focus when the branch list refreshed after the dialog closed). It watches the trigger's
+ * `disabled` attribute instead of polling frames and lets go at once when the person focuses
+ * something else, the trigger leaves the page, focus is back, or the hold window ends.
+ */
+function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
+  let settle: ((outcome: FocusOutcome) => void) | undefined;
+  const finish = (outcome: FocusOutcome): void => {
+    observer.disconnect();
+    window.clearTimeout(timer);
+    settle?.(outcome);
+  };
+  const observer = new MutationObserver((): void => {
+    if (!trigger.isConnected) return finish("unavailable");
+    if (!focusOnPage() && document.activeElement !== trigger) return finish("cancelled");
+    if (triggerBlocked(trigger)) {
+      settle ??= startFocusRestoration(correlationId, 2);
+      return undefined;
+    }
+    if (settle === undefined) return undefined;
+    if (focusOnPage()) trigger.focus();
+    return finish(document.activeElement === trigger ? "applied" : "unavailable");
+  });
+  const timer = window.setTimeout((): void => {
+    finish("unavailable");
+  }, FOCUS_HOLD_MS);
+  observer.observe(trigger, { attributes: true, attributeFilter: ["disabled"] });
+}
+
 export function restoreModalTriggerFocus(trigger: HTMLElement | null, remainingFrames = 60): void {
-  const settle = startFocusRestoration();
+  const correlationId = newClientCorrelationId();
+  const settle = startFocusRestoration(correlationId);
   const initialFocus = document.activeElement;
   const restore = (frames: number): void => {
     window.requestAnimationFrame(() => {
       if (trigger?.isConnected !== true) return settle("unavailable");
       if (focusMovedAway(initialFocus, trigger)) return settle("cancelled");
-      if (trigger.closest("[inert]") === null && !trigger.matches(":disabled")) {
+      if (!triggerBlocked(trigger)) {
         trigger.focus();
-        return settle(document.activeElement === trigger ? "applied" : "unavailable");
+        const applied = document.activeElement === trigger;
+        settle(applied ? "applied" : "unavailable");
+        if (applied) holdRestoredFocus(trigger, correlationId);
+        return undefined;
       }
       if (frames > 1) restore(frames - 1);
       else settle("unavailable");

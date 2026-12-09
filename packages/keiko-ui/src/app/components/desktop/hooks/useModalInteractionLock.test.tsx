@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { useRef, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import * as diagnostics from "@/lib/client-diagnostics";
 import { restoreModalTriggerFocus, useModalInteractionLock } from "./useModalInteractionLock";
 
@@ -174,6 +174,119 @@ describe("useModalInteractionLock", () => {
     expect(trigger).toHaveFocus();
     expect(frames).toHaveLength(0);
     view.unmount();
+  });
+
+  // #4601 walk: the branch list refresh after New branch disabled the just-focused trigger, and the
+  // browser dropped focus to the page body. A browser blurs a focused element it disables; jsdom
+  // does not, so each test blurs where the browser would.
+  describe("after focus is back on the trigger", () => {
+    function restoredTrigger(): {
+      readonly trigger: HTMLButtonElement;
+      readonly reports: MockInstance<typeof diagnostics.reportClientDiagnostic>;
+      readonly cleanup: () => void;
+    } {
+      const trigger = document.createElement("button");
+      document.body.append(trigger);
+      const reports = vi.spyOn(diagnostics, "reportClientDiagnostic").mockImplementation(() => {});
+      const frames: FrameRequestCallback[] = [];
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      restoreModalTriggerFocus(trigger);
+      runNextFrame(frames);
+      expect(trigger).toHaveFocus();
+      expect(frames).toHaveLength(0);
+      return {
+        trigger,
+        reports,
+        cleanup: (): void => {
+          trigger.remove();
+        },
+      };
+    }
+    const mutationsDelivered = (): Promise<void> => Promise.resolve();
+
+    it("gives focus back when a refresh disabled the trigger for a moment", async () => {
+      const { trigger, reports, cleanup } = restoredTrigger();
+      try {
+        trigger.disabled = true;
+        trigger.blur();
+        await mutationsDelivered();
+        expect(document.body).toHaveFocus();
+        trigger.disabled = false;
+        await mutationsDelivered();
+
+        expect(trigger).toHaveFocus();
+        const correlationId = reports.mock.calls[0]?.[1]?.correlationId;
+        expect(reports.mock.calls.slice(2).map(([, detail]) => detail)).toEqual([
+          {
+            correlationId,
+            stageReport: { stage: "modal focus restoration", phase: "started", ordinal: 2 },
+          },
+          {
+            correlationId,
+            stageReport: {
+              stage: "modal focus restoration",
+              phase: "settled",
+              ordinal: 2,
+              durationMs: expect.any(Number),
+              navigationOutcome: "applied",
+            },
+          },
+        ]);
+        trigger.disabled = true;
+        trigger.blur();
+        trigger.disabled = false;
+        await mutationsDelivered();
+        expect(trigger).not.toHaveFocus();
+        expect(reports).toHaveBeenCalledTimes(4);
+      } finally {
+        cleanup();
+      }
+    });
+
+    it("keeps the focus a person moved elsewhere while the trigger was disabled", async () => {
+      const { trigger, reports, cleanup } = restoredTrigger();
+      const other = document.createElement("button");
+      document.body.append(other);
+      try {
+        trigger.disabled = true;
+        trigger.blur();
+        await mutationsDelivered();
+        other.focus();
+        trigger.disabled = false;
+        await mutationsDelivered();
+
+        expect(other).toHaveFocus();
+        expect(reports.mock.calls.at(-1)?.[1]?.stageReport).toMatchObject({
+          ordinal: 2,
+          phase: "settled",
+          navigationOutcome: "cancelled",
+        });
+      } finally {
+        other.remove();
+        cleanup();
+      }
+    });
+
+    it("lets go once the hold window has passed", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { trigger, reports, cleanup } = restoredTrigger();
+      try {
+        vi.advanceTimersByTime(5000);
+        trigger.disabled = true;
+        trigger.blur();
+        trigger.disabled = false;
+        await mutationsDelivered();
+
+        expect(trigger).not.toHaveFocus();
+        expect(reports).toHaveBeenCalledTimes(2);
+      } finally {
+        cleanup();
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("stops retrying when the focus-restoration budget is exhausted", () => {

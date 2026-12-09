@@ -92,13 +92,31 @@ async function seedExistingReviews(api, repo, generation, reviewer) {
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 
-function templatedReviewBody(commit, head) {
+function auditTrailer(commit, head, check) {
   const name = `${AUDIT_TEMPLATE_NAME} v${String(AUDIT_TEMPLATE_VERSION)}`;
+  return `Review provenance | Template ${name} | Template revision ${commit} | Head ${head} | Check ${check} | Prepared with Keiko`;
+}
+
+export function templatedReviewBody(commit, head) {
   return [
     "## Summary",
     "Synthetic review that follows the synthetic review template.",
     "",
-    `Review provenance | Template ${name} | Template revision ${commit} | Head ${head} | Check conforms | Prepared with Keiko`,
+    auditTrailer(commit, head, "conforms"),
+  ].join("\n");
+}
+
+/**
+ * A review that names the synthetic audit template but leaves its only section empty, as a person
+ * may publish a flagged draft: the review audit must name the template and the section it lacks.
+ */
+export function lackingReviewBody(commit, head) {
+  return [
+    "Synthetic review whose template section was left empty.",
+    "",
+    "## Summary",
+    "",
+    auditTrailer(commit, head, "advisory 1"),
   ].join("\n");
 }
 
