@@ -502,6 +502,14 @@ state. Body-free receipt SHA-256: `efe1378a73418c4bb5cd0c1733789e6efdb2f73dbb5ff
 able to change data, also called it once with no card, as that mode allows. Body-free receipt SHA-256:
 `6e865d74e299cc8efacdfcf2e5a01a984dacbf9af953735de0dd6be2fd054ef3`.
 
+The same tarball's `keiko-jira-mcp` was added the same way against the synthetic Jira Data Center
+lab, with the lab's private CA as `caBundle` and the existing API token file by reference. The card
+read `Connected · Tools: 4`, the person set each tool to **Read only**, and in an ordinary Chat with
+no Jira Pod in Ask for approval, `keiko-gemma4-31b-8bit` called `jira_issue` once with no card. Its
+answer held the issue's exact summary, which a separate Jira REST read returned. Before the fix
+this list was refused like GitHub's; the conformance test shows that on `dev`. Body-free receipt
+SHA-256: `39573b24629af3f1d29b760c1315e9edc2fef4dfc21bb327037afedd5688ed25`.
+
 ## Milestone 2 qualification receipts
 
 ### Review template structure (#4607 AC1 and AC2)
