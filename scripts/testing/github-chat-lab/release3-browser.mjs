@@ -65,8 +65,18 @@ const LATER_WALKS = Object.freeze([
   ["notes", notesWalk],
 ]);
 
-async function walk(ctx, group) {
-  const wants = (name) => group === "all" || group === name;
+// `all` walks the release groups in one Chat and every later walk in a Chat of its own: in one Chat
+// the model answered the job-log question from the check-failure answer before it and called
+// nothing (lab walk, 2026-12-09).
+const RELEASE_PART = "release-groups";
+const RELEASE_GROUPS = Object.freeze(["releases", "drafts", "publish"]);
+
+function chatParts(group) {
+  return group === "all" ? [RELEASE_PART, ...LATER_WALKS.map(([name]) => name)] : [group];
+}
+
+async function walk(ctx, part) {
+  const wants = (name) => part === name || (part === RELEASE_PART && RELEASE_GROUPS.includes(name));
   if (wants("releases")) await releaseReadWalk(ctx);
   const drafts = wants("drafts") || wants("publish") ? await draftWalk(ctx) : [];
   if (wants("publish")) await publishWalk(ctx, drafts);
@@ -128,18 +138,24 @@ function main([directory, configPath, group = "all", ...rest]) {
       const verified = await preflight(session, { signal });
       const cases = [];
       const options = { session, configPath, model, mode: "governed-assist" };
-      return withGitHubLabBrowser(options, async (browser) => {
-        const record = () =>
-          privateJson(
-            join(browser.state, "release3-evidence.json"),
-            receipt(session, modelFields, group, cases, false),
+      const evidence = (browser, passed) =>
+        privateJson(
+          join(browser.state, "release3-evidence.json"),
+          receipt(session, modelFields, group, cases, passed),
+        );
+      let result;
+      for (const part of chatParts(group)) {
+        result = await withGitHubLabBrowser(options, async (browser) => {
+          const record = () => evidence(browser, false);
+          await walkAndClean(
+            release3Context(verified, browser, session, signal, cases, record),
+            part,
           );
-        const ctx = release3Context(verified, browser, session, signal, cases, record);
-        await walkAndClean(ctx, group);
-        const result = receipt(session, modelFields, group, cases, true);
-        privateJson(join(browser.state, "release3-evidence.json"), result);
-        return result;
-      });
+          evidence(browser, true);
+          return receipt(session, modelFields, group, cases, true);
+        });
+      }
+      return result;
     }),
   );
 }

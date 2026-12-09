@@ -973,13 +973,13 @@ it("refuses a model's unrequested merge before preflight or a confirmation", asy
   expect(f.write).not.toHaveBeenCalled();
 });
 
-function mergeFixtureRead(f: ApprovalFixture): void {
+function mergeFixtureRead(f: ApprovalFixture, base: () => string = () => BASE): void {
   const page = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
-  const pull = {
+  const pull = (): Record<string, unknown> => ({
     number: 7,
     state: "OPEN",
     headRefOid: HEAD,
-    baseRefOid: BASE,
+    baseRefOid: base(),
     headRefName: "feature",
     baseRefName: "dev",
     isDraft: false,
@@ -987,25 +987,25 @@ function mergeFixtureRead(f: ApprovalFixture): void {
     reviewDecision: null,
     isInMergeQueue: false,
     isMergeQueueEnabled: false,
-    baseRef: { target: { oid: BASE }, branchProtectionRule: null },
+    baseRef: { target: { oid: base() }, branchProtectionRule: null },
     commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { contexts: page } } }] },
-  };
-  const repository = {
+  });
+  const repository = (): Record<string, unknown> => ({
     databaseId: REPO.id,
     squashMergeAllowed: true,
     rebaseMergeAllowed: true,
     mergeCommitAllowed: true,
-    pullRequest: pull,
-  };
+    pullRequest: pull(),
+  });
   f.request.mockImplementation((_identity, query) => {
     if (query.kind === "merge-readiness")
-      return Promise.resolve(native({ data: { node: repository } }));
+      return Promise.resolve(native({ data: { node: repository() } }));
     if (query.kind !== "rest") throw new Error("Unexpected merge transport");
     if (query.path === "/repositories/8")
       return Promise.resolve(native({ id: REPO.id, full_name: "fixture/review", node_id: "R_8" }));
     if (query.path.includes("/rules/")) return Promise.resolve(native([]));
     if (query.path.includes("/branches/"))
-      return Promise.resolve(native({ name: "dev", protected: false, commit: { sha: BASE } }));
+      return Promise.resolve(native({ name: "dev", protected: false, commit: { sha: base() } }));
     if (query.path.endsWith("/pulls/7"))
       return Promise.resolve(
         native({
@@ -1014,7 +1014,7 @@ function mergeFixtureRead(f: ApprovalFixture): void {
           merged: f.write.mock.calls.length > 0,
           merge_commit_sha: "c".repeat(40),
           head: { sha: HEAD },
-          base: { ref: "dev", sha: BASE, repo: { id: REPO.id } },
+          base: { ref: "dev", sha: base(), repo: { id: REPO.id } },
         }),
       );
     throw new Error("Unexpected merge read");
@@ -1062,6 +1062,36 @@ it.each([
     expect(f.write).toHaveBeenCalledOnce();
   },
 );
+
+it("refuses a merge whose base moved after the confirmation and tells the model not to ask again", async () => {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Merge PR #7 in fixture/review with squash", consent);
+  let base = BASE;
+  mergeFixtureRead(f, () => base);
+  consent.mockImplementation((view) => {
+    expect(
+      f.registry.acceptChatWriteApproval(view.approvalId, f.subject, f.authority, view, DIGEST).ok,
+    ).toBe(true);
+    base = "e".repeat(40);
+    return Promise.resolve();
+  });
+  const input: GitHubEverydayWriteInput = {
+    ...ordinaryInput(),
+    operation: "github.merge-pull-request",
+    arguments: { number: 7, head: HEAD, strategy: "squash" },
+  };
+  const result = await f.reviews.write?.(input, "merge-moved", f.signal, () => true);
+  expect(result).toMatchObject({
+    isError: true,
+    data: { outcome: "refused", reason: "pull-request-changed" },
+  });
+  const message = result?.data.message;
+  expect(typeof message).toBe("string");
+  expect(message).toContain("Nothing was changed on GitHub.");
+  expect(message).toContain("only when the person asks for it again in a new message");
+  expect(consent).toHaveBeenCalledOnce();
+  expect(f.write).not.toHaveBeenCalled();
+});
 
 it.each([
   "Merge PR owner/other#7 with squash",

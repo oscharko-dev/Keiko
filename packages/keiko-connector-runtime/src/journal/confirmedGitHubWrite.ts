@@ -27,6 +27,7 @@ import {
   type GitHubReviewSubmitPorts,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatToolMutationStore } from "./chatToolMutationTypes.js";
+import { confirmedGitHubWriteMessage } from "./confirmedGitHubWriteMessages.js";
 
 type Guard = Pick<GitHubReviewSubmitPorts, "current" | "consume">;
 type Transport = Pick<GitHubReviewSubmitPorts, "read" | "write" | "current" | "failureLog"> & {
@@ -68,6 +69,7 @@ function refusal(
       outcome: "refused",
       reason,
       ...(blockers === undefined ? {} : { blockers }),
+      message: confirmedGitHubWriteMessage(reason),
     },
   };
 }

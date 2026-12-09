@@ -8,11 +8,13 @@ import { sameRelease, seedDraft } from "./release3-release-walk.mjs";
 
 const POLL_MS = 3_000;
 const POLL_WAIT_MS = 3 * 60_000;
+// A re-run attempt queues for a runner and runs the failing job again before it can be re-run.
+const RERUN_FINISH_WAIT_MS = 15 * 60_000;
 const RERUNNABLE = new Set(["failure", "timed_out", "cancelled"]);
 
 /** Bounded poll of a native condition: never a fixed sleep, and an abort ends it at once. */
-async function pollUntil(ctx, attempt, code) {
-  for (let waited = 0; waited <= POLL_WAIT_MS; waited += POLL_MS) {
+async function pollUntil(ctx, attempt, code, waitMs = POLL_WAIT_MS) {
+  for (let waited = 0; waited <= waitMs; waited += POLL_MS) {
     const value = await attempt();
     if (value) return value;
     await delay(POLL_MS, undefined, { signal: ctx.signal });
@@ -57,6 +59,8 @@ async function attemptNow(ctx, fixture) {
  * names the workflow run and the pull request exactly (as this walk's does) and keeps the card for
  * any vaguer sentence. The walk uses Ask for approval, answers the card once by declining, which leaves the
  * attempt as it was, and once by confirming, which starts exactly one more attempt at the same head.
+ * When that attempt has failed again, the same sentence in Full access starts one more attempt
+ * without a card.
  */
 export async function rerunWalk(ctx) {
   await ctx.setMode("governed-assist");
@@ -83,6 +87,35 @@ export async function rerunWalk(ctx) {
       extra: { runAttemptBefore: fixture.attempt, runAttemptAfter: after },
     };
   });
+  await cardlessRerun(ctx, fixture);
+}
+
+/** The confirmed attempt must fail again before Full access may run the failed jobs once more. */
+async function cardlessRerun(ctx, fixture) {
+  const finished = await pollUntil(
+    ctx,
+    async () => {
+      const run = await runOf(ctx, fixture.runId);
+      return run.status === "completed" && RERUNNABLE.has(run.conclusion) ? run : undefined;
+    },
+    "rerun-attempt-not-finished",
+    RERUN_FINISH_WAIT_MS,
+  );
+  const again = { ...fixture, attempt: finished.run_attempt };
+  await ctx.setMode("autonomous-delivery");
+  await ctx.step(
+    "rerun-full-access",
+    rerunScenario(again, { expectNoApproval: true }),
+    async () => {
+      await pollUntil(
+        ctx,
+        async () => (await attemptNow(ctx, again)) === "advanced",
+        "rerun-attempt-timeout",
+      );
+      const after = (await runOf(ctx, again.runId)).run_attempt;
+      return { passed: true, extra: { runAttemptBefore: again.attempt, runAttemptAfter: after } };
+    },
+  );
 }
 
 /** A release by tag never lists a draft, so the walk reads a published one: seeded only if none. */

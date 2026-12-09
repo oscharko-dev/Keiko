@@ -1179,36 +1179,43 @@ The Chat walk below holds the receipts for each access mode. The Git client wind
 
 ### Chat Git parity walk (#4615)
 
-On 2026-12-07, Chromium walked the parity table in an ordinary repository-bound Chat on
-`22287a15e` with the verified local model `keiko-qwen36-35b-8bit`. The repository's remote was a
-bare non-GitHub repository, and no GitHub Pod was connected. Nine reads ran once: current branch,
-status, a file diff, history and its older page, commit detail, blame, remotes and branches. Each
-answer agreed with separate Git reads, and no read wrote or asked.
+On 2026-12-09, Chromium walked the parity table in an ordinary repository-bound Chat on
+`ca62cca90`, the head of pull request #4659, with the verified local model
+`keiko-gemma4-31b-8bit`. The repository's remote was a bare non-GitHub repository that also serves
+one pull request head, and no GitHub Pod was connected. Fourteen reads ran once: current branch,
+status, a file diff, history and its older page, commit detail, blame and the Editor's blame,
+remotes, branches, a detached HEAD, a conflict state, a branch without a commit, and a detached
+commit. Each answer agreed with separate Git reads, and no read wrote or asked. The branch without
+a commit was read again in each access mode.
 
-Fourteen write rows ran in each access mode: fetch, pull, branch creation, staging named files and
-all changes, unstaging named files and everything, staging again, staging an unchanged file,
-commit, push with upstream tracking, branch switch, a divergent pull, and initialization of an
-empty folder. Separate Git reads confirmed each effect: the index, HEAD, the commit's parent, tree
-and message, the remote ref and the upstream. Staging an unchanged file was refused before any
-card as `no-changes-to-stage`, and each divergent pull left HEAD unchanged.
+Twenty write rows ran in each access mode: fetch, pull, branch creation, staging named files and all
+changes, unstaging named files and everything, staging again, staging an unchanged file, commit,
+push with upstream tracking, branch switch, a divergent pull, initialization of an empty folder,
+the checkout of a pull request head into a new branch, a branch from a named start point and from a
+detached HEAD, a pull with rebase, a pull with merge that conflicts, and a pull during the person's
+own merge. Ask for approval also walked a write refused during a conflict. Separate Git reads
+confirmed each effect: the index, HEAD, the commit's parent, tree and message, the remote ref and
+the upstream. Staging an unchanged file was refused before any card as `no-changes-to-stage`; the
+divergent pull failed as `not-fast-forward` with HEAD unchanged; the conflicting pull stopped as
+`pull-conflicts` and the pull during an own merge as `merge-in-progress`, each leaving the work tree
+as it was.
 
 The decisions matched the mode matrix. Ask for approval asked before every write that could run.
-Supervised workspace asked before fetch, pull, commit and push only. Full access asked before
-commit and push only. Each confirmation card read "Confirm Git change", each commit card named its
-files, message and branch, and each push card its branch and destination.
+Supervised workspace asked before fetch, every pull, commit, push and the pull request checkout.
+Full access asked before commit and push, and before a pull that names a strategy (rebase or
+merge), which asks in every mode (ADR-0098). Each confirmation card read "Confirm Git change", each commit
+card named its files, message and branch, and each push card its branch and destination.
 
-| Access mode          | Rows                       | Result                        | Receipt SHA-256                                                    |
-| -------------------- | -------------------------- | ----------------------------- | ------------------------------------------------------------------ |
-| Ask for approval     | 23 (9 reads and 14 writes) | Passed                        | `b2e001b69266656ae58abb69215b2ee849f9c238d23892dc50351ee97eb6f699` |
-| Supervised workspace | 14                         | 13 passed, divergent pull red | `43c9e65b29eaa7801b0d1b0feace6fea2b639cccf4d18010606225e3e419a35a` |
-| Full access          | 14                         | Passed                        | `22ffb2f77869d9a10e44ca83bf3ea9695981b1ea6ceae50388e68243a952d2e6` |
+| Access mode          | Rows                        | Result | Receipt SHA-256                                                    |
+| -------------------- | --------------------------- | ------ | ------------------------------------------------------------------ |
+| Ask for approval     | 35 (14 reads and 21 writes) | Passed | `5b0f84f760b599ad544767d37a353a98c6c4f517698a836a73b8375059314cd6` |
+| Supervised workspace | 21 (1 read and 20 writes)   | Passed | `825aa0fb25c02a3abf02916305677fde7a36429d9032b5b6c565190c20b5e8c9` |
+| Full access          | 21 (1 read and 20 writes)   | Passed | `49b001266fd1062e79d6309e6eaf4d07b5d6ee379a71b2a4627710e2901d7424` |
 
-In Supervised workspace, Git refused the divergent pull as not-fast-forward and HEAD stayed
-unchanged, but the model then fetched and pulled again: three decisions where the row expects
-one. Each of those writes was governed and read back, so the red is the model's next step, not a
-wrong effect. The tool description now says that a pull refused as not-fast-forward means the
-branches diverged and that fetching or pulling again does not change that. The walk is repeated on
-the final head before the #4615 criterion is checked.
+The walk on `22287a15e` with `keiko-qwen36-35b-8bit` (2026-12-07) is superseded: its Supervised
+workspace divergent pull was red because the model fetched and pulled again after Git refused the
+pull. The tool description now says that a refused not-fast-forward pull means the branches
+diverged, and on this head the row asks once and leaves HEAD unchanged in every mode.
 
 ### Local repository-bound Chat read smoke
 
@@ -1241,8 +1248,33 @@ creation. The Full access run required no personal confirmation for either effec
 | Supervised workspace |                  4 | `0c4b15635cd1033e32387552016c1ca1d9ca527af5476e85a0b5dd2abd7f7059` |
 | Full access          |                  0 | `fc0f9e7b1652626e8be9919dc6cc1bcc0deef633d944a1ced16b5f6a0a346f58` |
 
-The Workbench description update and merge journey remain incomplete. The formal walk with a
-verified model remains pending.
+These 2026-12-06 receipts cover push and draft creation only. The complete journey was walked on
+the head of pull request #4659 below.
+
+#### Workbench open, update, ready and merge on the head of pull request #4659
+
+On 2026-12-09, `release2-workbench.mjs` drove the ordinary Workbench on macOS with
+`keiko-gemma4-31b-8bit` on `ca62cca90`, once per access mode, against GitHub.com. Each walk let a
+Coding run open a draft pull request from a new local worktree, then update the same pull request
+with a second change. Independent GitHub reads found the draft at the committed head, its base
+unchanged, and after the update the same pull request at the moved head with the new content. The
+person then marked the pull request ready, declined one merge in the Merge Gateway (the pull
+request stayed open, its base unchanged) and confirmed a second one: GitHub found the pull request
+merged at the approved head and the base at the merge commit. Merge was the person's own request in
+every mode; the model never saw a merge operation (ADR-0087). A process-list sampler found no
+credential in more than 1,100 samples per walk, and 281 to 283 written files held none.
+
+| Access mode          | Decisions (open, update, ready, decline, merge) | Body-free receipt SHA-256                                          |
+| -------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
+| Ask for approval     | 14 (6, 5, 1, 1, 1)                              | `3359c6c61fe6136f259b9954cbe4a85d1b348e28f18b416b636c8251dd777ac3` |
+| Supervised workspace | 8 (3, 2, 1, 1, 1)                               | `1011e2516bf55594bc97aee5d440399a483f64a520620fc27786bf379df6f3b9` |
+| Full access          | 3 (0, 0, 1, 1, 1)                               | `2c6de985dad02a397506d891ad38fdc78cea406923cd526145d7f88fc701f47b` |
+
+In Ask for approval the open and update decisions are the run's edit, stage, commit, push and pull
+request approvals; Supervised workspace asks only before commit, push and the pull request; Full
+access asks for none of them. In the first two modes the person also trusted the repository's build
+files once, which the walk does not count as a decision. Ready, decline and merge are the person's
+own Workbench actions in every mode.
 
 ### Git Delivery merge confirmation
 
@@ -1317,7 +1349,9 @@ node scripts/testing/github-chat-lab/release3-browser.mjs "$LAB_DIRECTORY" "$LOC
 ```
 
 A single group can replace `all`: `releases`, `drafts`, `publish`, `checks`, `joblog`, `audit`, `window`, `rerun`,
-`tag`, `assets` or `notes`. `publish`
+`tag`, `assets` or `notes`. `all` walks `releases`, `drafts` and `publish` in one Chat and every
+later group in a Chat of its own, so no step answers from the step before it (in one Chat the model
+answered the job-log question from the check-failure answer and called nothing). `publish`
 creates its own drafts first. The audit group audits the first page and then the page holding the
 lab's templated pull request, and fails the second step unless a pull request there follows or
 lacks a review template, so the comparison cannot pass on pull requests without a template review.
@@ -1357,57 +1391,51 @@ step with its access mode, decision count and counts (`itemCount`, `failureEntry
 
 ### Release 3 receipts on the head of pull request #4659
 
-Walked on 2026-12-08 on macOS (Node 26.13.1) through ordinary Chromium Chat with
-`keiko-gemma4-31b-8bit`, after `npm run build` and `npm run build:ui`. Nine groups ran on
-`5e42006ce`. `checks` and `joblog` ran on `afcd8f230`, whose only change against `5e42006ce` is the
-redaction of a job log excerpt in `checkFailures.ts`, which the other nine groups do not call. Every
-group passed, and each step matched one new persisted typed terminal.
+Walked on 2026-12-09 on macOS (Node 26.13.1) through ordinary Chromium Chat with
+`keiko-gemma4-31b-8bit` on `ca62cca90`, the head of pull request #4659, with `all`. Every step
+passed and matched one new persisted typed terminal. Body-free receipt SHA-256:
+`07872760989030d6c3ba963164eb616b69eb4a2366ba579b1143d0cbe994fe91` (cases digest
+`9c99bf6efe5506cb998dddebd0d9858c88bbedb75ffd02b1bde90a08c885b1e4`).
 
-How the run went:
+How the run went: the first `all` run on this head walked the release groups and the failure
+analysis green, then failed the job-log step as `expected-operation-missing`. In one Chat the model
+answered the job-log question from the failure analysis before it and called nothing. `all` now
+walks every later group in a Chat of its own (see the procedure above), and the run above is the
+complete second one.
 
-- The `joblog` walk on `5e42006ce` found a product defect. GitHub writes a step's secret as `***`
-  in its env block. The excerpt's redaction read that block as YAML, could not parse the alias
-  `***`, and masked the rest of the excerpt, the `##[error]` line included. Chat showed the log
-  ending in `[REDACTED]`. Since `afcd8f230` a job log is redacted as plain text: the error mark
-  stays, and credentials and key-value secrets are still masked. A test with the lab's log shape
-  was red before the fix.
-- The lab's 90 % host guard stopped the first `releases` attempt (`host-cpu-limit-exceeded`) while
-  the machine indexed files and ran another test suite. The groups were then started one by one on
-  a calm host, and none was stopped again.
-- During the `tag`, `assets`, `notes` and `window` groups the connector package was rebuilt from
-  `afcd8f230`. That build differs from `5e42006ce` only in `checkFailures.ts`.
+| Group      | Cases: access mode and decisions                                                             | Counts                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `releases` | List and one release, Ask for approval, no card                                              | `itemCount` 1; ID, tag, draft flag and base equal GitHub's                                                              |
+| `drafts`   | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card) | Each draft read back with its ID, `draft: true`, tag, title and body                                                    |
+| `publish`  | In Full access publishing declined, then confirmed (one card each)                           | The release stayed a draft after the decline; after the confirm the tag names the commit the card showed                |
+| `checks`   | Failure analysis of the failing fixture pull request, Ask for approval, no card              | `failureEntryCount` 6, equal to GitHub's failed check runs and failing statuses at that head                            |
+| `joblog`   | Failure analysis with the failed job's log, Ask for approval, no card                        | `logExcerptBytes` 1,682; the excerpt ends at the job's `##[error]` line; one new storage read; no credential or host    |
+| `audit`    | First page, then the page holding the templated pull request, Ask for approval, no card      | 30 pull requests per page; first page 30 without a template; templated page 1 following its template, 29 without        |
+| `window`   | One UTC day by last activity, then by merge date, Ask for approval, no card                  | Activity day: 7 pull requests, 4 merged, 1 reviewer; merge day: 4 pull requests, 4 merged; every row equals the rebuild |
+| `rerun`    | Re-run of the failed jobs, Ask for approval: declined, then confirmed (one card each)        | `run_attempt` unchanged after the decline; 2, then 3 after the confirm, at the same head                                |
+| `tag`      | Release by tag, Ask for approval, no card                                                    | `itemCount` 1; ID, tag, draft flag, base and title equal GitHub's                                                       |
+| `assets`   | Files of a seeded draft release, Ask for approval, no card                                   | `assetCount` 2; ID, name, size and digest equal GitHub's, in order                                                      |
+| `notes`    | Generated release notes for a new tag, Ask for approval, no card                             | `notesByteCount` 130; the text's SHA-256 equals GitHub's own generated notes                                            |
 
-| Group      | Head        | Cases: access mode and decisions                                                                                                                                 | Counts                                                                                                                          | Body-free receipt SHA-256                                          |
-| ---------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `releases` | `5e42006ce` | List and one release, Ask for approval, no card                                                                                                                  | `itemCount` 1; ID, tag, draft flag and base equal GitHub's                                                                      | `baa682fa1430d6866af446b8b328f8793abc2a20f5621649ac5b1e90764835c3` |
-| `drafts`   | `5e42006ce` | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card)                                                                     | Each draft read back with its ID, `draft: true`, tag, title and body                                                            | `75aa53bfa27179df029408929ef6d737e7d5359a796002519411f2e03955059b` |
-| `publish`  | `5e42006ce` | Draft in Ask for approval (one card), Supervised workspace (one card), Full access (no card); in Full access publishing declined, then confirmed (one card each) | The release stayed a draft after the decline; after the confirm the tag names the commit the card showed                        | `0c3659976fc9323810ca46c67a4609669b45ca8023614f31111ee5ff6331490e` |
-| `checks`   | `afcd8f230` | Failure analysis of the failing fixture pull request, Ask for approval, no card                                                                                  | `failureEntryCount` 6, equal to GitHub's failed check runs and failing statuses at that head                                    | `6a204b37441c0f99a0163b31be2f2390f7e401ac8ca9980a719cac13be31d075` |
-| `joblog`   | `afcd8f230` | Failure analysis with the failed job's log, Ask for approval, no card                                                                                            | `logExcerptBytes` 1,682; the excerpt ends at the job's `##[error]` line; one new storage read; no credential or host in the log | `dd28c5a714f1b75e739ffaf42b4b936d46cc1f5398fc235a7396127baa76bcf3` |
-| `audit`    | `5e42006ce` | First page, then the page holding the templated pull request, Ask for approval, no card                                                                          | 30 pull requests per page; first page 30 without a template; templated page 1 following its template, 29 without                | `f2228c283ca81b54f4b7a193819679597d194edcb2ddbf65a79d799df6e943a8` |
-| `rerun`    | `5e42006ce` | Re-run of the failed jobs, Ask for approval: declined, then confirmed (one card each)                                                                            | `run_attempt` unchanged after the decline; 1, then 2 after the confirm, at the same head                                        | `1748ab30bd13c4d42bcf03992fd188f69a5848d0156b76c8d0762bfe0a1ca015` |
-| `tag`      | `5e42006ce` | Release by tag, Ask for approval, no card                                                                                                                        | `itemCount` 1; ID, tag, draft flag, base and title equal GitHub's                                                               | `53851e77fa5b54c6cc8c96240a17cc5e4ace0ccacb2c19dd92aaee6327c176e8` |
-| `assets`   | `5e42006ce` | Files of a seeded draft release, Ask for approval, no card                                                                                                       | `assetCount` 2; ID, name, size and digest equal GitHub's, in order                                                              | `c5b16633fb66153381ef8718b851188bbbe6d62979e49e34c697a2902728c91a` |
-| `notes`    | `5e42006ce` | Generated release notes for a new tag, Ask for approval, no card                                                                                                 | `notesByteCount` 130; the text's SHA-256 equals GitHub's own generated notes                                                    | `a6cb6c071cba025cd5debca13ceacbe7c233264a10a3a0225c8f62e57df72afd` |
-| `window`   | `5e42006ce` | One UTC day by last activity, then by merge date, Ask for approval, no card                                                                                      | Activity day: 7 pull requests, 4 merged, 1 reviewer; merge day: 4 pull requests, 4 merged; every row equals the rebuild         | `60ed98028c8ce98d80abc2bd266a79e2cd1e120a337204051e768dba6367ed7d` |
+`LAB_CAPTURE_DIR` kept every result card for the visual check. The audit window card read "No
+approval on the merged commit: 4" in its totals and "No approval on the merged commit" on each row.
 
-The fetch and pull walk ([`release2-fetch-pull.mjs`](../../scripts/testing/github-chat-lab/release2-fetch-pull.mjs)) ran on `afcd8f230` as well: 7 of 7 checks passed.
+The fetch and pull walk ([`release2-fetch-pull.mjs`](../../scripts/testing/github-chat-lab/release2-fetch-pull.mjs)) ran on `ca62cca90` as well: 7 of 7 checks passed.
 Each card named its destination and was read back, and the run whose remote was re-pointed while
 its card was open was refused and fetched nothing. Its body-free receipt SHA-256 is
-`7b648a12f34ca77fe65c60e7da67e357f6ab9e9daa495dfb4a630480ae124715`.
+`bdbb01bd69b6d303a58ec2861765d467548a22e240e1aff11981ce29eeed4acd`.
 
 Every Release 3 operation, the job log included, now has a receipt on the head of pull request
 #4659; none is left as not walked.
 
-The connected pull request checkout walk ([`release2-pr-checkout.mjs`](../../scripts/testing/github-chat-lab/release2-pr-checkout.mjs)) ran on `10dd33f3f`, whose
-product code equals `afcd8f230`. 14 of 14 checks passed. The card named the operation, its
+The connected pull request checkout walk ([`release2-pr-checkout.mjs`](../../scripts/testing/github-chat-lab/release2-pr-checkout.mjs)) ran on `ca62cca90`. 14 of 14 checks passed. The card named the operation, its
 destination and the host. The checkout switched to `pull/<number>` at the pull request's head, kept
 the local `main` and imported no remote branches. A pull request that does not exist was refused as
 `pull-request-not-found` and left no branch. Only the connected preflight ran, and the Activity Log
-parsed and held neither a credential nor the head commit. Its first run failed only because the walk
+parsed and held neither a credential nor the head commit. An earlier run failed only because the walk
 expected the outcome `succeeded`, while a Chat Git write reports success as `completed`; the walk
 now checks for `completed`, which also makes its check of the refused case meaningful. Body-free
-receipt SHA-256: `a3ed3ae6dcf9f95fd4345c8293d28ad3c89bfa306d14a4c7030d2071fd6ac87d`.
+receipt SHA-256: `501340c1daba45ac2378f45e2a4f1cbd93eb1154981473f2050722d88dc7c91d`.
 
 Earlier walks on this story:
 

@@ -99,7 +99,12 @@ describe("the card and journal of a re-run", () => {
     );
     expect(result).toMatchObject({
       isError: true,
-      data: { outcome: "refused", reason: "run-in-progress" },
+      data: {
+        outcome: "refused",
+        reason: "run-in-progress",
+        message:
+          "The workflow run has not finished. Nothing was changed on GitHub. Tell the person to wait until it ends.",
+      },
     });
     expect(seen.cards).toHaveLength(0);
   });

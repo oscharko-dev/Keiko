@@ -161,6 +161,7 @@
     "keiko-connector-runtime/journal/chatToolMutationTypes",
     "keiko-connector-runtime/journal/chatToolMutations",
     "keiko-connector-runtime/journal/confirmedGitHubWrite",
+    "keiko-connector-runtime/journal/confirmedGitHubWriteMessages",
     "keiko-connector-runtime/journal/errors",
     "keiko-connector-runtime/journal/index",
     "keiko-connector-runtime/journal/jiraMutationExecution",

@@ -470,6 +470,10 @@ a change, a review or a reply, it stays declined for the rest of that Chat turn:
 second card for that exact change (the same operation with the same details) and reports that
 nothing was changed. A different change, on that item or another, still gets its own card.
 
+Every refused write tells the model whether GitHub changed and what it may do next. When a pull
+request or its base branch moves after you confirmed a merge, nothing is merged and the model
+reports the change instead of asking for the merge again; you ask again in a new message.
+
 When an issue update needs approval and replaces labels, assignees or a milestone, the card lists each
 removal. For a milestone it includes GitHub's number and the available title. A label or
 assignee name that resembles a credential needs review on GitHub. Keiko reads the current
