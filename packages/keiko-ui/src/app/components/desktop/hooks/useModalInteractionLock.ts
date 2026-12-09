@@ -73,19 +73,22 @@ function focusOnPage(): boolean {
 /**
  * Keeps a just-restored focus on its trigger through a short disable (#4601 walk: New branch lost
  * focus when the branch list refreshed after the dialog closed). It watches the trigger's
- * `disabled` attribute instead of polling frames and lets go at once when the person focuses
- * something else, the trigger leaves the page, focus is back, or the hold window ends.
+ * `disabled` attribute instead of polling frames and lets go for good as soon as the person focuses
+ * anything else, the trigger leaves the page, focus is back, or the hold window ends.
  */
 function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
   let settle: ((outcome: FocusOutcome) => void) | undefined;
   const finish = (outcome: FocusOutcome): void => {
     observer.disconnect();
+    document.removeEventListener("focusin", onFocusIn, true);
     window.clearTimeout(timer);
     settle?.(outcome);
   };
+  const onFocusIn = (event: FocusEvent): void => {
+    if (event.target !== trigger) finish("cancelled");
+  };
   const observer = new MutationObserver((): void => {
     if (!trigger.isConnected) return finish("unavailable");
-    if (!focusOnPage() && document.activeElement !== trigger) return finish("cancelled");
     if (triggerBlocked(trigger)) {
       settle ??= startFocusRestoration(correlationId, 2);
       return undefined;
@@ -97,6 +100,7 @@ function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
   const timer = window.setTimeout((): void => {
     finish("unavailable");
   }, FOCUS_HOLD_MS);
+  document.addEventListener("focusin", onFocusIn, true);
   observer.observe(trigger, { attributes: true, attributeFilter: ["disabled"] });
 }
 

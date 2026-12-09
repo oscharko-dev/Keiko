@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { listActivityLogFiles } from "@oscharko-dev/keiko-activity-log";
 import { requireLab } from "./lab-session.mjs";
@@ -123,6 +124,17 @@ async function logStartDisabled(page, wb, start, modelId) {
   });
 }
 
+/**
+ * Whether a run start request was made for `folder`: its `expectedWorkspace.root` is the folder
+ * the Workbench showed, and the server admits a start only in exactly that folder.
+ */
+export function startRequestedIn(body, folder) {
+  const root = body?.expectedWorkspace?.root;
+  if (typeof root !== "string" || root.length === 0) return false;
+  const canonical = (path) => (existsSync(path) ? realpathSync(path) : resolve(path));
+  return canonical(root) === canonical(folder);
+}
+
 async function startAdmittedRun(page, wb, modelId) {
   const start = wb.getByRole("button", { name: "Start coding run" });
   await chooseCodingModel(page, wb, modelId);
@@ -136,7 +148,7 @@ async function startAdmittedRun(page, wb, modelId) {
   await start.click();
   const response = await started;
   requireLab(response.ok(), "composer-run-not-admitted");
-  return runIdOf(await response.json());
+  return { id: runIdOf(await response.json()), request: response.request().postDataJSON() };
 }
 
 /** Declines every permission the read-only run asks for, until the run settles. */
@@ -164,11 +176,11 @@ async function settleRun(page, wb, id) {
 }
 
 /**
- * A read-only Coding run in the selected repository: it must be admitted, answer, and change
- * nothing. `heading` is that repository's README heading, which no other repository of the walk
- * carries, so a matching answer proves which folder it read.
+ * A read-only Coding run in the selected repository: it must be started for that folder, answer,
+ * and change nothing. `heading` is that repository's README heading, which no other
+ * repository of the walk carries, so a matching answer proves which folder it read.
  */
-export async function codingRun(page, wb, projectPath, modelId, heading = "Synthetic lab folder") {
+export async function codingRun(page, wb, { projectPath, modelId, heading }) {
   const before = gitIn(projectPath, ["status", "--porcelain"]);
   const head = gitIn(projectPath, ["rev-parse", "HEAD"]);
   await wb
@@ -176,7 +188,7 @@ export async function codingRun(page, wb, projectPath, modelId, heading = "Synth
     .fill(
       "Read README.md in this repository and tell me its first heading. Do not change any file.",
     );
-  const id = await startAdmittedRun(page, wb, modelId);
+  const { id, request } = await startAdmittedRun(page, wb, modelId);
   const { state, permissionsDeclined } = await settleRun(page, wb, id);
   // The read tool's collapsed output holds the README too; only a visible match is the answer.
   const answerNamesHeading =
@@ -192,6 +204,7 @@ export async function codingRun(page, wb, projectPath, modelId, heading = "Synth
       ));
   return {
     admitted: true,
+    boundToFolder: startRequestedIn(request, projectPath),
     state,
     permissionsDeclined,
     answerNamesHeading,

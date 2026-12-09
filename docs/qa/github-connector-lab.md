@@ -1392,7 +1392,8 @@ creates its own drafts first. The audit group audits the first page, then the pa
 lab's templated pull request (`review-audit-templated`) and, when it lies on another page, the page
 holding the reviewed pull request (`review-audit-lacking`). Before those steps it publishes,
 natively and once per default-branch commit, a review on the reviewed pull request that names the
-synthetic audit template and leaves its only section empty. The group fails unless the audited
+first valid template on the default branch and leaves its last section empty. The group fails
+unless the audited
 pages hold at least one pull request that follows the template and one that lacks a section, so
 the comparison cannot pass on pull requests without a template review.
 Set `LAB_REQUIRE_TEMPLATED_AUDIT=1` to require a templated verdict on the first page as well.

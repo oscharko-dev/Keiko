@@ -270,6 +270,26 @@ describe("useModalInteractionLock", () => {
       }
     });
 
+    it("lets go for good once a person focused another control", async () => {
+      const { trigger, reports, cleanup } = restoredTrigger();
+      const other = document.createElement("button");
+      document.body.append(other);
+      try {
+        other.focus();
+        other.blur();
+        trigger.disabled = true;
+        await mutationsDelivered();
+        trigger.disabled = false;
+        await mutationsDelivered();
+
+        expect(document.body).toHaveFocus();
+        expect(reports).toHaveBeenCalledTimes(2);
+      } finally {
+        other.remove();
+        cleanup();
+      }
+    });
+
     it("lets go once the hold window has passed", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const { trigger, reports, cleanup } = restoredTrigger();

@@ -5,7 +5,11 @@ import { assertLabRepository, labApi } from "./lab-api.mjs";
 import { withLabLock } from "./lab-lock.mjs";
 import { loadLabSession } from "./lab-session.mjs";
 import { createPod } from "./pods-browser.mjs";
-import { filesHoldingCredential, noGhSpawned } from "./release2-workbench-drive.mjs";
+import {
+  credentialScanClean,
+  filesHoldingCredential,
+  noGhSpawned,
+} from "./release2-workbench-drive.mjs";
 import { withResourceGuard } from "./resources.mjs";
 import {
   branchShown,
@@ -43,23 +47,25 @@ const USAGE =
 const SHAPE = { modes: "none", flags: [] };
 const REFUSED_FOLDER_TEXT = "Keiko may not use this folder.";
 
-function syntheticRepository(path, branch) {
+// Each folder names itself in its README's first heading, so a run's answer proves which folder
+// it read: a run left on `existing` while `notes` is selected names the wrong heading.
+function syntheticRepository(path, branch, heading) {
   mkdirSync(path, { recursive: true });
   gitIn(path, ["init", "--quiet", `--initial-branch=${branch}`]);
   configureGitIdentity(path);
   commitFile(
     path,
     "README.md",
-    "# Synthetic lab folder\n\nNothing here is real.\n",
+    `# ${heading}\n\nNothing here is real.\n`,
     "Initial synthetic commit",
   );
 }
 
-function composerFolders(work) {
+export function composerFolders(work) {
   const existing = join(work, "existing");
-  syntheticRepository(existing, "main");
+  syntheticRepository(existing, "main", "Synthetic existing folder");
   const notes = join(work, "notes");
-  syntheticRepository(notes, "main");
+  syntheticRepository(notes, "main", "Synthetic notes folder");
   const occupied = join(work, "occupied");
   mkdirSync(occupied);
   writeFileSync(join(occupied, "keep.txt"), "occupied\n");
@@ -95,7 +101,7 @@ async function menuAndRefusals(w, receipt) {
 }
 
 /** The README's first heading: the answer of a run that read this repository names it. */
-function firstHeading(folder) {
+export function firstHeading(folder) {
   const line = readFileSync(join(folder, "README.md"), "utf8")
     .split("\n")
     .find((row) => row.startsWith("# "));
@@ -118,7 +124,11 @@ async function cloneAndOpen(w, receipt) {
   w.tracker.phase = "clone-coding-run";
   const heading = firstHeading(folders.cloneTarget);
   receipt.cloneHeadingKnown = heading.length > 0;
-  receipt.cloneCodingRun = await codingRun(page, wb, folders.cloneTarget, w.modelId, heading);
+  receipt.cloneCodingRun = await codingRun(page, wb, {
+    projectPath: folders.cloneTarget,
+    modelId: w.modelId,
+    heading,
+  });
 
   w.tracker.phase = "open-folder";
   chooser.next = { cancelled: false, paths: [folders.notes] };
@@ -172,12 +182,16 @@ async function browserPhases(w, receipt, { page }) {
     refusedFolderText: receipt.refusedFolderText === REFUSED_FOLDER_TEXT,
   });
   w.tracker.phase = "coding-run";
-  receipt.codingRun = await codingRun(page, w.wb, w.folders.notes, w.modelId);
+  receipt.codingRun = await codingRun(page, w.wb, {
+    projectPath: w.folders.notes,
+    modelId: w.modelId,
+    heading: firstHeading(w.folders.notes),
+  });
   w.tracker.phase = "activity-log";
   receipt.loggedRefusals = refusalsLogged(w.directory);
 }
 
-const COMPOSER_FLAGS = [
+export const COMPOSER_FLAGS = [
   "menuEndsWithActions",
   "invalidUrlText",
   "occupiedText",
@@ -196,24 +210,24 @@ const COMPOSER_FLAGS = [
   "refusedFolderStillSelectedNotes",
   "noGitHubCli",
 ];
-const LOGGED_REFUSALS = ["repository-url-invalid", "destination-exists", "folder-denied"];
+export const LOGGED_REFUSALS = ["repository-url-invalid", "destination-exists", "folder-denied"];
 
 const runHolds = (run) =>
   run?.admitted === true &&
+  run.boundToFolder === true &&
   run.state === "succeeded" &&
   run.answerNamesHeading === true &&
   run.unchanged === true;
 
 /** Every observation the walk requires, read from the sealed receipt alone. */
-function composerHolds(receipt) {
+export function composerHolds(receipt) {
   return (
     COMPOSER_FLAGS.every((flag) => receipt[flag] === true) &&
     receipt.chooserOpened > 0 &&
     runHolds(receipt.cloneCodingRun) &&
     runHolds(receipt.codingRun) &&
     LOGGED_REFUSALS.every((code) => receipt.loggedRefusals?.includes(code)) &&
-    receipt.credentialFiles?.files > 0 &&
-    receipt.credentialFiles.hits === 0
+    credentialScanClean(receipt.credentialFiles)
   );
 }
 

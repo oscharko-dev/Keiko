@@ -24,7 +24,11 @@ import { createRunRegistry } from "./runs.js";
 import { observedGitRunner } from "./gitProcessActivity.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
+import {
+  defaultGitProcessRunner,
+  type GitProcessResult,
+  type GitProcessRunner,
+} from "@oscharko-dev/keiko-git";
 
 import type {
   ConnectedContextPack,
@@ -206,6 +210,11 @@ function evalChatMessage(
 export async function materializeConnectedFixture(
   root: string,
   files: Readonly<Record<string, string>>,
+  runner: GitProcessRunner = observedGitRunner(
+    defaultGitProcessRunner,
+    processServerLogSink(),
+    undefined,
+  ),
 ): Promise<void> {
   const gitFixture = files[".git/HEAD"] !== undefined;
   for (const [path, content] of Object.entries(files)) {
@@ -214,11 +223,27 @@ export async function materializeConnectedFixture(
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   }
-  if (gitFixture) await initializeConnectedFixtureRepository(root);
+  if (gitFixture) await initializeConnectedFixtureRepository(root, runner);
 }
 
-async function initializeConnectedFixtureRepository(root: string): Promise<void> {
-  const runner = observedGitRunner(defaultGitProcessRunner, processServerLogSink(), undefined);
+/**
+ * A bound against a hung Git only. A loaded CI runner took longer than the former three seconds
+ * for one of these local commands, which ended a healthy evaluation run (dev run on `3dace7247`).
+ */
+const FIXTURE_GIT_TIMEOUT_MS = 30_000;
+
+function fixtureGitFailure(result: GitProcessResult): string {
+  if (result.timedOut === true) return "timed out";
+  if (result.truncated) return "output cut";
+  return result.exitCode === null
+    ? `signal ${String(result.signal)}`
+    : `exit ${String(result.exitCode)}`;
+}
+
+async function initializeConnectedFixtureRepository(
+  root: string,
+  runner: GitProcessRunner,
+): Promise<void> {
   const commands = [
     ["init", "--quiet", "--initial-branch=fixture", "--template="],
     ["add", "--", "."],
@@ -236,11 +261,15 @@ async function initializeConnectedFixtureRepository(root: string): Promise<void>
       "Connected retrieval fixture baseline",
     ],
   ];
-  const options = { cwd: root, maxBytes: 65_536, timeoutMs: 3_000 };
+  const options = { cwd: root, maxBytes: 65_536, timeoutMs: FIXTURE_GIT_TIMEOUT_MS };
   for (const args of commands) {
     const result = await runner(args, options); // NOSONAR typescript:S9382 -- init, add and commit build on the previous command's repository state
-    if (result.exitCode !== 0 || result.truncated)
-      throw new Error("Connected retrieval fixture Git initialization failed");
+    if (result.exitCode !== 0 || result.truncated) {
+      const step = args.find((arg) => ["init", "add", "commit"].includes(arg)) ?? "git";
+      throw new Error(
+        `Connected retrieval fixture Git initialization failed: ${step} ${fixtureGitFailure(result)}`,
+      );
+    }
   }
 }
 

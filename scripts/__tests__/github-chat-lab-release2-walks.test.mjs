@@ -8,6 +8,18 @@ import { LabError } from "../testing/github-chat-lab/lab-session.mjs";
 import { toolShape } from "../testing/github-chat-lab/milestone2-workbench-observer.mjs";
 import { has } from "../testing/github-chat-lab/release2-chat-git-rows.mjs";
 import {
+  COMPOSER_FLAGS,
+  LOGGED_REFUSALS,
+  composerFolders,
+  composerHolds,
+  firstHeading,
+} from "../testing/github-chat-lab/release2-composer.mjs";
+import { startRequestedIn } from "../testing/github-chat-lab/release2-composer-ui.mjs";
+import {
+  credentialScanClean,
+  filesHoldingCredential,
+} from "../testing/github-chat-lab/release2-workbench-drive.mjs";
+import {
   DEFAULT_MODEL,
   WALK_MODES,
   allChecksTrue,
@@ -169,5 +181,111 @@ describe("Release 2 lab walks: start", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr.trim().split("\n")).toHaveLength(1);
     expect(result.stderr).toContain(`${name}.mjs <session>`);
+  });
+});
+
+describe("Release 2 composer walk: verdict", () => {
+  const run = () => ({
+    admitted: true,
+    boundToFolder: true,
+    state: "succeeded",
+    answerNamesHeading: true,
+    unchanged: true,
+  });
+  const complete = () => ({
+    ...Object.fromEntries(COMPOSER_FLAGS.map((flag) => [flag, true])),
+    chooserOpened: 1,
+    cloneCodingRun: run(),
+    codingRun: run(),
+    loggedRefusals: [...LOGGED_REFUSALS],
+    credentialFiles: { files: 3, hits: 0, unreadable: 0 },
+  });
+
+  it("holds for a receipt with every observation", () => {
+    expect(composerHolds(complete())).toBe(true);
+  });
+
+  it.each(["cloneCodingRun", "codingRun"])(
+    "fails when the %s was started for another folder",
+    (key) => {
+      const receipt = complete();
+      receipt[key] = { ...run(), boundToFolder: false };
+      expect(composerHolds(receipt)).toBe(false);
+    },
+  );
+
+  it("fails when the credential scan could not read a folder", () => {
+    const receipt = complete();
+    receipt.credentialFiles = { files: 3, hits: 0, unreadable: 1 };
+    expect(composerHolds(receipt)).toBe(false);
+  });
+});
+
+describe("Release 2 composer walk: folders", () => {
+  it("gives each synthetic repository a heading no other folder carries", () => {
+    const work = mkdtempSync(join(tmpdir(), "keiko-composer-folders-"));
+    try {
+      const folders = composerFolders(work);
+      const existing = firstHeading(folders.existing);
+      const notes = firstHeading(folders.notes);
+      expect(existing).toMatch(/\S/u);
+      expect(notes).toMatch(/\S/u);
+      expect(notes).not.toBe(existing);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("binds a start request only to the folder its expected workspace names", () => {
+    const work = mkdtempSync(join(tmpdir(), "keiko-composer-start-"));
+    try {
+      const notes = join(work, "notes");
+      const body = { requestId: "r", expectedWorkspace: { root: `${notes}/` } };
+      expect(startRequestedIn(body, notes)).toBe(true);
+      expect(startRequestedIn(body, join(work, "existing"))).toBe(false);
+      expect(startRequestedIn({ expectedWorkspace: { root: "" } }, notes)).toBe(false);
+      expect(startRequestedIn({ requestId: "r" }, notes)).toBe(false);
+      expect(startRequestedIn(null, notes)).toBe(false);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Release 2 lab walks: credential scan", () => {
+  const entry = (name, kind) => ({
+    name,
+    isSymbolicLink: () => false,
+    isDirectory: () => kind === "dir",
+    isFile: () => kind === "file",
+  });
+
+  it("counts a folder it may not read and never calls that scan clean", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-credential-scan-"));
+    try {
+      const denied = join(root, "denied");
+      const readdir = (path) => {
+        if (path === denied) throw Object.assign(new Error("denied"), { code: "EACCES" });
+        if (path === root) return [entry("denied", "dir")];
+        throw Object.assign(new Error("absent"), { code: "ENOENT" });
+      };
+      const scan = filesHoldingCredential(["synthetic-secret"], [root], { readdir });
+      expect(scan).toEqual({ files: 0, hits: 0, unreadable: 1 });
+      expect(credentialScanClean({ ...scan, files: 2 })).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("skips a root that does not exist without calling it unreadable", () => {
+    const missing = join(tmpdir(), "keiko-credential-scan-never-created");
+    const readdir = () => {
+      throw Object.assign(new Error("absent"), { code: "ENOENT" });
+    };
+    expect(filesHoldingCredential(["synthetic-secret"], [missing], { readdir })).toEqual({
+      files: 0,
+      hits: 0,
+      unreadable: 0,
+    });
   });
 });

@@ -15,6 +15,7 @@ import {
   checkFiles,
   cloneLab,
   driveRun,
+  credentialScanClean,
   filesHoldingCredential,
   followUp,
   githubChatTurn,
@@ -322,8 +323,7 @@ function hygieneHolds(s) {
     s.processList?.samples > 0 &&
     s.processList.hits === 0 &&
     s.processList.failures === 0 &&
-    s.files?.files > 0 &&
-    s.files.hits === 0
+    credentialScanClean(s.files)
   );
 }
 
