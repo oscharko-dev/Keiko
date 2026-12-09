@@ -1240,3 +1240,11 @@ The UI client (`packages/keiko-ui/src/lib/api.ts`) and the i18n catalogs changed
 review-audit fixes. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The
 three records were renewed from a clean export of `6fe1ee6aa`; the B1, B2 and B3 budgets passed and
 the Editor bundle record did not change.
+
+## Review round 8 on the story — 2026-12-09 (#4659)
+
+The i18n catalogs changed with the clone refusal for a destination that already holds the
+requested repository, the review decisions by non-writers and the translated branch control of the
+Git window. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three
+records were renewed from a clean export of `4428e1747`; the B1, B2 and B3 budgets passed and the
+Editor bundle record did not change.
