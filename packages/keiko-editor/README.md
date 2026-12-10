@@ -80,7 +80,7 @@ embed it. A standalone host performs three steps — install the local Monaco ru
 the host port, and render the controlled `KeikoCodeEditor`.
 
 The package declares `react` and `react-dom` (`^19.2.8`) as **peer** dependencies and pins
-`monaco-editor` (`0.57.0`) and `@monaco-editor/react` (`4.7.0`); the host installs all four. Monaco is
+`monaco-editor` (`0.58.0`) and `@monaco-editor/react` (`4.7.0`); the host installs all four. Monaco is
 a browser-only module that imports CSS, so the editor surface must be loaded behind a client-only
 boundary (for example `next/dynamic(..., { ssr: false })` or an equivalent lazy import) — never during
 a server render. There is no CDN fallback by design (ADR-0042 D3).
@@ -264,7 +264,7 @@ npm --workspace @oscharko-dev/keiko-editor run build
 npm --workspace @oscharko-dev/keiko-editor run typecheck
 npm --workspace @oscharko-dev/keiko-editor test
 
-# Editor bundle-size budget: own-code gzip ceiling, the Monaco 0.57.0 pin, and first-load isolation
+# Editor bundle-size budget: own-code gzip ceiling, the Monaco 0.58.0 pin, and first-load isolation
 # (Monaco/editor value-imported only behind a client-only dynamic boundary). Add --require-static-export
 # after `npm run build:ui` to also scan the static export's first-load JavaScript.
 npm run check:editor-bundle-size
@@ -397,7 +397,7 @@ All dependencies are pinned and permissively licensed. The package manifest decl
 
 | Dependency                      | Version        | License    | Role                                                                                                                                      |
 | ------------------------------- | -------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `monaco-editor`                 | `0.57.0`       | MIT        | Editor + diff editor + bundled language workers. Runtime wiring lands in #1193 (served same-origin, no CDN).                              |
+| `monaco-editor`                 | `0.58.0`       | MIT        | Editor + diff editor + bundled language workers. Runtime wiring lands in #1193 (served same-origin, no CDN).                              |
 | `@monaco-editor/react`          | `4.7.0`        | MIT        | React lifecycle wrapper for Monaco. Its default loader fetches Monaco from a CDN unless configured.                                       |
 | `@monaco-editor/loader`         | `1.7.0`        | MIT        | Transitive loader used by `@monaco-editor/react`; pinned via a root `overrides` entry.                                                    |
 | `@oscharko-dev/keiko-contracts` | workspace      | Apache-2.0 | Shared contracts. Imported **type-only** (`WorkspaceLanguage`, `FileContent`); no value import.                                           |
@@ -410,15 +410,16 @@ Notes:
   local package before first mount so `@monaco-editor/react`'s default CDN loader is never used.
 - **Loader pin.** `@monaco-editor/loader` is pinned through a root `overrides` entry; `npm ci`
   enforces SHA-512 lockfile integrity for every Monaco artifact, and the resolved `monaco-editor`
-  version is `0.57.0`.
+  version is `0.58.0`.
 - **Maintenance / bus-factor.** `@monaco-editor/react` and `@monaco-editor/loader` are
   community-maintained packages with a small maintainer base. The pinned versions, the lockfile
   integrity hashes, the SBOM + license gate (`npm run check:workspace-supply-chain`), and the
   no-CDN policy are the controls that bound this supply-chain exposure (blueprint §12, risk R1).
-- **DOMPurify dependency and vendored runtime.** Monaco 0.57.0 declares and vendors DOMPurify
-  3.4.15. The root `overrides: { dompurify: "3.5.1" }` controls the installed npm dependency;
+- **DOMPurify dependency and vendored runtime.** Monaco 0.58.0 declares and vendors DOMPurify
+  3.4.17. The root `overrides: { dompurify: "3.5.1" }` controls the installed npm dependency;
   it does not replace Monaco's vendored source. The 2026-10-23 Dependabot update replaces the
-  previous vendored 3.4.8 copy. The existing plain-text rendering boundary remains independent
+  previous vendored 3.4.8 copy; the 2026-12-10 update to 0.58.0 (#4668) moves it from 3.4.15 to
+  3.4.17 and adds `@vscode/diff` (MIT) as Monaco's diff backend. The existing plain-text rendering boundary remains independent
   of this version change.
   - **Runtime rendering independently constrained.** Monaco still bundles a **vendored** DOMPurify copy
     (`esm/vs/base/browser/dompurify/dompurify.js`) that the override does not replace; that copy is

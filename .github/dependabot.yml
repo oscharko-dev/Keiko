@@ -60,6 +60,10 @@ updates:
         versions: [">0.12.1"]
       - dependency-name: entities
         update-types: ["version-update:semver-major"]
+      # cross-spawn 8 (#4669) is ESM-only with no default export and rewrites the Windows command
+      # resolution of the MCP stdio launch path; no CI job runs that path on Windows yet.
+      - dependency-name: cross-spawn
+        update-types: ["version-update:semver-major"]
       - dependency-name: jsdom
         update-types: ["version-update:semver-major"]
       - dependency-name: axe-core

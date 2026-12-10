@@ -10,7 +10,7 @@ const repoRoot = resolve(here, "..", "..");
 const workflow = readFileSync(resolve(repoRoot, ".github/workflows/workflow-hygiene.yml"), "utf8");
 const config = readFileSync(resolve(repoRoot, ".github/zizmor.yml"), "utf8");
 
-const ZIZMOR_ACTION_SHA = "45d7276c9ca790aabd705e31ca99c6185c3e76dd";
+const ZIZMOR_ACTION_SHA = "1b4550e929643b8b26a62303c6bd64814271a4f1";
 
 // The job these assertions moved from contained zizmor and nothing else; the one they moved to runs
 // four tools. Scoping to the step keeps the pin as tight as it was: another step carrying
