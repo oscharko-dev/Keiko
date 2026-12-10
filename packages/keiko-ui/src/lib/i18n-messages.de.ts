@@ -133,29 +133,6 @@ export const DE_MESSAGES = {
   "editor.command.cancelVerification": "Verifizierung abbrechen",
   "editor.command.trustWorkspaceScripts": "Arbeitsbereichsskripten vertrauen",
   "editor.command.revokeWorkspaceScriptTrust": "Vertrauen in Arbeitsbereichsskripte widerrufen",
-  "settings.profiles.reset": "Auf Standard zurücksetzen",
-  "settings.profiles.portabilityTitle": "Profilübertragung",
-  "settings.profiles.portabilityDescription":
-    "Exportiere ein serverseitig bereinigtes Profil oder prüfe jede Einstellung vor dem Import als neues Profil.",
-  "settings.profiles.export": "Ausgewähltes Profil exportieren",
-  "settings.profiles.importFile": "Profildatei importieren",
-  "settings.profiles.switchAfterImport": "Nach Import wechseln",
-  "settings.profiles.proposedName": "Neues Profil: {name}",
-  "settings.profiles.setting": "Einstellung",
-  "settings.profiles.disposition": "Änderung",
-  "settings.profiles.value": "Wert oder Grund",
-  "settings.profiles.disposition.add": "Hinzufügen",
-  "settings.profiles.disposition.change": "Ändern",
-  "settings.profiles.disposition.noOp": "Keine Änderung",
-  "settings.profiles.disposition.rejected": "Abgelehnt",
-  "settings.profiles.applyImport": "Import anwenden",
-  "settings.profiles.exported": "Profil exportiert.",
-  "settings.profiles.exportedRedacted":
-    "Profil mit {count} entfernten unsicheren Werten exportiert.",
-  "settings.profiles.imported": "Profil als neues Profil importiert.",
-  "settings.profiles.fileTooLarge": "Die Profildatei überschreitet das Importlimit von 64 KiB.",
-  "settings.profiles.invalid": "Der Profilimport konnte nicht validiert oder angewendet werden.",
-  "settings.profiles.stale": "Profile wurden nach der Vorschau geändert. Prüfe die Datei erneut.",
   "boundRoot.pickerLabel": "{surface}-Root",
   "boundRoot.surface.problems": "Probleme",
   "boundRoot.surface.debug": "Debug",
@@ -170,62 +147,6 @@ export const DE_MESSAGES = {
   "boundRoot.denied.rootBindingRequired":
     "Dieses Fenster arbeitet auf genau einem Arbeitsbereichs-Root, und es wurde keiner gewählt. Der fokussierte Root wird nie automatisch verwendet — wähle oben einen Root, um fortzufahren.",
   "boundRoot.denied.placeholder": "Kein Root gewählt",
-  "workspaceTrust.title": "Arbeitsbereichsvertrauen",
-  "workspaceTrust.restrictedMode": "Eingeschränkter Modus",
-  "workspaceTrust.trustedMode": "Vertrauenswürdiger Arbeitsbereich",
-  "workspaceTrust.unavailable": "Arbeitsbereichsvertrauen nicht verfügbar",
-  "workspaceTrust.manage": "Arbeitsbereichsvertrauen verwalten",
-  "workspaceTrust.loading": "Serverseitigen Vertrauensstatus laden…",
-  "workspaceTrust.retry": "Erneut versuchen",
-  "workspaceTrust.loadFailed":
-    "Das Arbeitsbereichsvertrauen konnte nicht sicher gelesen werden. Ausführungsfunktionen bleiben nicht verfügbar.",
-  "workspaceTrust.updateFailed":
-    "Der Server hat die Vertrauensänderung nicht bestätigt. Dieser Arbeitsbereich bleibt eingeschränkt.",
-  "workspaceTrust.updateFailedTrusted":
-    "Der Server hat die Vertrauensänderung nicht bestätigt. Dieser Arbeitsbereich bleibt vertrauenswürdig.",
-  "workspaceTrust.errorCode": "Fehlercode: {code}",
-  "workspaceTrust.supportId": "Support-ID: {correlationId}",
-  "workspaceTrust.banner.editor":
-    "Arbeitsbereichsskripte, Sprachserver und Agentenausführung bleiben für diese Wurzel nicht verfügbar.",
-  "workspaceTrust.banner.commands":
-    "Vom Repository definierte Befehle bleiben deaktiviert, bis dieser Wurzel vertraut wird.",
-  "workspaceTrust.banner.languages":
-    "Verwaltete Sprachserver bleiben deaktiviert, bis dieser Wurzel vertraut wird.",
-  "workspaceTrust.reason.humanGrant":
-    "Das Vertrauen wurde ausdrücklich für den aktuellen Arbeitsbereich erteilt.",
-  "workspaceTrust.reason.derivedFromTrustedRoot": "Vom freigegebenen Repository abgeleitet.",
-  "workspaceTrust.reason.humanRevocation":
-    "Das Vertrauen wurde ausdrücklich für diesen Arbeitsbereich widerrufen.",
-  "workspaceTrust.reason.identityChanged":
-    "Das Vertrauen ist abgelaufen, weil sich die Arbeitsbereichsidentität geändert hat.",
-  "workspaceTrust.reason.manifestChanged":
-    "Das Vertrauen ist abgelaufen, weil sich das Arbeitsbereichsmanifest geändert hat.",
-  "workspaceTrust.reason.trustBasisChanged":
-    "Das Vertrauen ist abgelaufen, weil sich das Arbeitsbereichsmanifest geändert hat.",
-  "workspaceTrust.reason.policy":
-    "Die Bereitstellungsrichtlinie verlangt, dass dieser Arbeitsbereich eingeschränkt bleibt.",
-  "workspaceTrust.reason.stateUnavailable":
-    "Für diesen Arbeitsbereich ist keine aktuelle servervalidierte Vertrauensfreigabe verfügbar.",
-  "workspaceTrust.dialog.grantTitle": "Diesem Arbeitsbereich vertrauen?",
-  "workspaceTrust.dialog.grantBody":
-    "Vertrauen erlaubt Arbeitsbereichsskripte, Sprachserver und Agentenausführung für diese Wurzel. Vom Repository definierter Code kann mit der von der Richtlinie erlaubten Berechtigung ausgeführt werden.",
-  "workspaceTrust.dialog.revokeTitle": "Vertrauen für diesen Arbeitsbereich widerrufen?",
-  "workspaceTrust.dialog.revokeBody":
-    "Der Widerruf stoppt oder deaktiviert Arbeitsbereichsskripte, Sprachserver und Agentenausführung für diese Wurzel.",
-  "workspaceTrust.dialog.cancel": "Abbrechen",
-  "workspaceTrust.dialog.trust": "Arbeitsbereich vertrauen",
-  "workspaceTrust.dialog.revoke": "Vertrauen widerrufen",
-  "workspaceTrust.dialog.waiting": "Auf Server warten…",
-  "workspaceTrust.action.trust": "Vertrauen",
-  "workspaceTrust.action.revoke": "Widerrufen",
-  "workspaceTrust.management.description":
-    "Prüfen Sie jede registrierte Wurzel und treffen Sie eine ausdrückliche Vertrauensentscheidung. Vertrauensentscheidungen werden vom lokalen Server gespeichert und durchgesetzt.",
-  "workspaceTrust.management.digestHelp":
-    "Eine Freigabe ist an die aktuelle Arbeitsbereichsidentität und das Manifest gebunden. Keiko kehrt in den eingeschränkten Modus zurück, wenn sich eines davon ändert.",
-  "workspaceTrust.management.empty": "Keine registrierten Arbeitsbereichswurzeln verfügbar.",
-  "workspaceTrust.settings.description":
-    "Prüfen oder widerrufen Sie das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
-  "workspaceTrust.settings.open": "Arbeitsbereichsvertrauen öffnen",
   "rail.figma": "Figma-Snapshot",
   "rail.lightMode": "Heller Modus",
   "rail.darkMode": "Dunkler Modus",
@@ -512,9 +433,7 @@ export const DE_MESSAGES = {
   "command.open": "{label} öffnen",
   "command.openEditorSettings": "Editor-Einstellungen öffnen",
   "command.toggleTheme": "Hellen / dunklen Modus umschalten",
-  "command.undo": "Rückgängig (nur Fenster- und Panel-Änderungen)",
   "command.undoLabelled": "Rückgängig: {label}",
-  "command.redo": "Wiederherstellen (nur Fenster- und Panel-Änderungen)",
 
   // #3591: Gateway-Fehler auf den Desktop-Chat-Oberflächen (format-error.ts). Ein langsames Gateway
   // ist kein defektes Gateway, und keiner der Texte macht die Größe der Anfrage verantwortlich.
