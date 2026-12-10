@@ -143,7 +143,7 @@ export interface WorkbenchExecutionLocationState {
  * A failed checkout whose cause tells the person what to do: a closed server code, or a folder that
  * still has no workspace after the bind (a repository cloned again at the same path).
  */
-export type LocationFailureReason = "unregistered" | "git-unreadable" | "unbound";
+export type LocationFailureReason = "unregistered" | "git-unreadable" | "unbound" | "run-active";
 
 const LOCATION_FAILURE_REASONS: Readonly<Record<string, LocationFailureReason>> = {
   // The folder is no longer among the registered folders under its real path.
@@ -151,6 +151,9 @@ const LOCATION_FAILURE_REASONS: Readonly<Record<string, LocationFailureReason>> 
   // Git could not be run for the checkout, or did not report the selected folder as the
   // repository's top folder: the two answers the server gives under this code.
   REPOSITORY_UNREACHABLE: "git-unreadable",
+  // A coding run holds the runtime slot, or an interrupted run still waits for its recovery to be
+  // confirmed: the server refuses every checkout selection, whichever repository is chosen.
+  LOCK_CONTENTION: "run-active",
 };
 
 function locationFailureReason(error: unknown): LocationFailureReason | undefined {

@@ -130,6 +130,7 @@ describe("workbench execution location restoration", () => {
   it.each([
     [new ApiError("REPOSITORY_UNREACHABLE", "unreachable", 503), "git-unreadable"],
     [new ApiError("MISSING_REPOSITORY", "missing", 404), "unregistered"],
+    [new ApiError("LOCK_CONTENTION", "A coding run is still active.", 409), "run-active"],
     [new ApiError("UNSAFE_PATH", "unsafe", 400), undefined],
     [new Error("WORKSPACE_REFRESH_UNAVAILABLE"), undefined],
   ])("names the server's cause of a failed checkout (%s)", async (failure, reason) => {

@@ -64,6 +64,10 @@ describe("a checkout failure the server named", () => {
       "Keiko no longer finds this folder among the added folders. Add it again, then try again.",
     ],
     ["unbound", "Reconnect this repository in Git, then choose Retry."],
+    [
+      "run-active",
+      "A coding run is still active or waits for you to confirm its recovery. Open that run, confirm the recovery or stop it, then choose Retry.",
+    ],
   ] as const)("says the %s cause with Retry and without the branch guess", (reason, text) => {
     render(<LocationBindingNotices locationState={state({ error: true, reason })} />);
     expect(screen.getByRole("alert")).toHaveTextContent(text);
