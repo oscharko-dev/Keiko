@@ -1106,17 +1106,21 @@ resolved), `chatCount` (the chats removed with it, its Coding task chats include
 the same write), `workspacesRemoved` and `workspacesKept` (settled Keiko task worktrees the governed
 cleanup removed, and those it left: unfinished, holding changes or not provably Keiko's),
 `workspacesRefused` (worktrees whose removal the cleanup refused or could not finish), `sessionsBlocked`
-(retained runtime sessions of removed tasks a running process still held, so they stayed), and
+(retained runtime sessions of removed tasks a running process still held, so they stayed),
 `attachmentsUnreadable` (image records the vault could not decrypt; they are neither deleted nor
-allowed to block the removal). `completeness` is `partial` when a step around the commit failed
-(reading the active binding before it, detaching that binding in the same lane step, or a cleanup
-after it), a worktree removal was refused or a session stayed; each failed step is reported once as a
+allowed to block the removal), and `runtimeKept` (the removed repository's run still holds the
+runtime slot because the stop at its undo window's close and the reap's reconcile both failed; those
+failures are logged by the runtime under the run). `completeness` is `partial` when a step around the
+commit failed (reading the active binding before it, detaching that binding in the same lane step, or
+a cleanup after it), a worktree removal was refused, a session stayed or the runtime slot stayed;
+each failed step is reported once as a
 body-free diagnostic from `store-handlers.<source>` (`attachment-purge`, `binding-read`,
 `binding-detach`, `workspace-cleanup`, `session-prune`). A removal never fails for such a step: the
 repository is gone, and the line says what stayed. The repository's sealed image attachments are enumerated once
 before its rows go, and only once it is known removable (not one root of a multi-root workspace), so
 a vault that cannot be listed leaves it in place for a retry. They are deleted only after the rows are
-committed away, so a removal that does not happen loses no image (#4666, #4667).
+committed away, so a removal that does not happen loses no image; each image is attempted even when
+one deletion fails, and that failure is reported once (#4666, #4667).
 
 `chat.deletion` records the hard deletion of one chat under the request's correlation id, with
 `attachmentsUnreadable`: the chat's sealed image records the vault could not decrypt. They are

@@ -51019,6 +51019,12 @@
               "required": false
             },
             {
+              "name": "runtimeKept",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "sessionsBlocked",
               "type": "integer",
               "dataClass": "count",

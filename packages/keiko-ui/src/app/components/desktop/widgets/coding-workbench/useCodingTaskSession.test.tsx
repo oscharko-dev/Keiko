@@ -226,6 +226,40 @@ describe("a repository removed with its Coding History (#4667)", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  // The retired first read named the removed task; its run must not be followed again once the
+  // removal detached the workspace, or the window reads the deleted task and offers Retry.
+  it("never follows the retired first read's run again once the workspace changes", async () => {
+    const first = deferred<CodingHistoryDetail>();
+    read.mockReturnValueOnce(first.promise).mockRejectedValue(new Error("Coding task not found."));
+    const { result, rerender } = renderHook(
+      ({ root, workspace }: { root: string | undefined; workspace: ActiveWorkspaceApi }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root,
+          workspace,
+          selection: undefined,
+        }),
+      { initialProps: { root: "/repo" as string | undefined, workspace: activeWorkspace() } },
+    );
+    await waitFor(() => expect(result.current.pending).toBe(true));
+    act(() => {
+      notifyCodingHistoryRepositoryRemoved("/repo");
+    });
+    rerender({
+      root: undefined,
+      workspace: { ...activeWorkspace(), activeInstance: null, activeRoot: null },
+    });
+    await act(async () => {
+      first.reject(new Error("Coding task not found."));
+      await first.promise.catch(() => undefined);
+    });
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.error).toBe(false);
+    expect(result.current.retry).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it("lets a read in another repository go on", async () => {
     const first = deferred<CodingHistoryDetail>();
     read.mockReturnValueOnce(first.promise);

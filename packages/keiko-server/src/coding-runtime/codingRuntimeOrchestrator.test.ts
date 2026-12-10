@@ -11753,6 +11753,7 @@ describe("post-completion undo window", () => {
     await expect(run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit)).resolves.toEqual({
       admitted: true,
       committed: "rows-removed",
+      runtimeKept: false,
     });
 
     expect(commit).toHaveBeenCalledOnce();
@@ -11780,7 +11781,7 @@ describe("post-completion undo window", () => {
 
     await expect(
       run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit),
-    ).resolves.toMatchObject({ admitted: true });
+    ).resolves.toMatchObject({ admitted: true, runtimeKept: false });
 
     expect(commit).toHaveBeenCalledOnce();
     expect(run.commitRevert.mock.invocationCallOrder[0] ?? 0).toBeGreaterThan(
@@ -11842,11 +11843,38 @@ describe("post-completion undo window", () => {
 
     await expect(
       run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit),
-    ).resolves.toMatchObject({ admitted: true });
+    ).resolves.toMatchObject({ admitted: true, runtimeKept: false });
 
     expect(commit).toHaveBeenCalledOnce();
     expect(run.f.manager.reconcile).toHaveBeenCalledWith("run-1");
     expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+  });
+
+  it("says the removed repository's run kept the slot when its stop and the reap both fail", async () => {
+    // The stop at the window's close and the reap's reconcile both fail; each logs its failure and
+    // goes on, so only the removal's outcome can say that the slot stayed taken (#4667).
+    const run = heldRun(0);
+    run.f.manager.health.mockImplementation(() => ({
+      status: "recovery-required",
+      activeRunId: "run-1",
+    }));
+    run.f.manager.reconcile.mockImplementation(() =>
+      Promise.resolve({ ok: false } as Awaited<ReturnType<CodingRuntimeManager["reconcile"]>>),
+    );
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    bindRunToRepository(run, "/workspace/removed");
+    const commit = vi.fn(() => "rows-removed");
+
+    await expect(run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit)).resolves.toEqual({
+      admitted: true,
+      committed: "rows-removed",
+      runtimeKept: true,
+    });
+
+    expect(commit).toHaveBeenCalledOnce();
+    expect(run.f.manager.reconcile).toHaveBeenCalledWith("run-1");
   });
 
   it("keeps the removed repository's undo window when the write withdraws on the lane", async () => {
@@ -11877,7 +11905,7 @@ describe("post-completion undo window", () => {
     bindRunToRepository(run, "/workspace/other-repository");
     await expect(
       run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, () => "rows-removed"),
-    ).resolves.toEqual({ admitted: true, committed: "rows-removed" });
+    ).resolves.toEqual({ admitted: true, committed: "rows-removed", runtimeKept: false });
     expect(
       run.log.records.filter((event) => event.op === "coding-runtime.workspace-selection.refused"),
     ).toEqual([]);

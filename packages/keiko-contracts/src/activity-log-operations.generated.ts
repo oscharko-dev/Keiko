@@ -49524,6 +49524,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      runtimeKept: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
       repositoryId: {
         type: "string",
         dataClass: "opaque-id",

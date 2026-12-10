@@ -47,6 +47,7 @@ import {
 } from "./github/chatBindingPatch.js";
 import { containsPath } from "@oscharko-dev/keiko-git";
 import type { UiHandlerDeps } from "./deps.js";
+import type { RepositoryRemovalOutcome } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import {
   currentConversationReadinessObservation,
   currentGatewayConfig,
@@ -209,6 +210,8 @@ const PROJECT_REMOVAL_OPERATION = defineActivityLogOperation({
     sessionsBlocked: { type: "integer", dataClass: "count", required: true },
     // Image records of the vault that could not be read: never deleted, never blocking (#4667).
     attachmentsUnreadable: { type: "integer", dataClass: "count", required: true },
+    // The removed repository's run still holds the runtime slot: its stop and reap failed (#4667).
+    runtimeKept: { type: "boolean", dataClass: "closed-enum", required: true },
     // The id the `task-workspace.repository.*` lines name, once the registration was resolved.
     repositoryId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
     ...PROJECT_OUTCOME_COMPLETENESS_FIELDS,
@@ -781,6 +784,7 @@ interface ProjectRemovalRecord {
   readonly workspacesRefused?: number;
   readonly sessionsBlocked?: number;
   readonly attachmentsUnreadable?: number;
+  readonly runtimeKept?: boolean;
   readonly repositoryId?: string;
   /** Something the removal set out to end stayed: the removal stands, the line says partial. */
   readonly partial?: boolean;
@@ -797,6 +801,7 @@ const NO_REMOVAL_EFFECTS = {
   workspacesRefused: 0,
   sessionsBlocked: 0,
   attachmentsUnreadable: 0,
+  runtimeKept: false,
 } as const;
 
 function recordProjectRemoval(ctx: RouteContext, record: ProjectRemovalRecord): void {
@@ -819,6 +824,7 @@ function recordProjectRemoval(ctx: RouteContext, record: ProjectRemovalRecord): 
         workspacesRefused: effects.workspacesRefused,
         sessionsBlocked: effects.sessionsBlocked,
         attachmentsUnreadable: effects.attachmentsUnreadable,
+        runtimeKept: effects.runtimeKept,
         ...(record.repositoryId === undefined ? {} : { repositoryId: record.repositoryId }),
         completeness: record.partial === true ? "partial" : "complete",
         loss: "none",
@@ -894,9 +900,7 @@ function detachActiveManagedBinding(
   }
 }
 
-type RemovalOutcome =
-  | { readonly admitted: false; readonly withdrawn: boolean }
-  | { readonly admitted: true; readonly committed: CommittedRemoval };
+type RemovalOutcome = RepositoryRemovalOutcome<CommittedRemoval>;
 
 // Every removal is judged against the removed repository's own run only: a run, an undo window or a
 // held runtime slot of another repository is none of its business. The write runs on the runtime's
@@ -916,7 +920,9 @@ function removeThroughRuntime(
   // the caller's await.
   const committed = write();
   return Promise.resolve(
-    committed === undefined ? { admitted: false, withdrawn: true } : { admitted: true, committed },
+    committed === undefined
+      ? { admitted: false, withdrawn: true }
+      : { admitted: true, committed, runtimeKept: false },
   );
 }
 
@@ -1054,23 +1060,40 @@ async function removeProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<Ro
     const refusal = outcome.withdrawn ? "refused-coding-tasks" : "refused-run-active";
     return refuseProjectRemoval(ctx, refusal, repository.repositoryId);
   }
-  const removal = outcome.committed;
-  const left = await cleanUpRemovedRepository(ctx, deps, removal, reportFailure);
+  const left = await cleanUpRemovedRepository(ctx, deps, outcome.committed, reportFailure);
+  recordRemoved(ctx, repository, outcome, {
+    ...left,
+    failedSteps: leftovers.count,
+  });
+  return { status: 204, body: null };
+}
+
+// The line of a removal that happened: what went, and whether anything it set out to end stayed.
+function recordRemoved(
+  ctx: RouteContext,
+  repository: RemovedRepository,
+  { committed, runtimeKept }: Extract<RemovalOutcome, { readonly admitted: true }>,
+  left: RemovalLeftovers & { readonly failedSteps: number },
+): void {
   recordProjectRemoval(ctx, {
     outcome: "removed",
     status: 204,
     repositoryId: repository.repositoryId,
-    chatCount: removal.deletedChatIds.length,
-    codingHistoryRemoved: removal.codingHistoryRemoved,
-    githubAccessRevoked: removal.scope.githubAccessGranted,
+    chatCount: committed.deletedChatIds.length,
+    codingHistoryRemoved: committed.codingHistoryRemoved,
+    githubAccessRevoked: committed.scope.githubAccessGranted,
     workspacesRemoved: left.workspaces.removed,
     workspacesKept: left.workspaces.kept,
     workspacesRefused: left.workspaces.refused,
     sessionsBlocked: left.sessionsBlocked,
-    attachmentsUnreadable: removal.attachmentsUnreadable,
-    partial: leftovers.count > 0 || left.workspaces.refused > 0 || left.sessionsBlocked > 0,
+    attachmentsUnreadable: committed.attachmentsUnreadable,
+    runtimeKept,
+    partial:
+      left.failedSteps > 0 ||
+      left.workspaces.refused > 0 ||
+      left.sessionsBlocked > 0 ||
+      runtimeKept,
   });
-  return { status: 204, body: null };
 }
 
 interface RemovalLeftovers {

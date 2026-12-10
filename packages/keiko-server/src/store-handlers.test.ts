@@ -1568,6 +1568,60 @@ describe("DELETE /api/projects", () => {
     }
   });
 
+  it("asks the runtime before removing a repository without Coding tasks, and keeps it when refused", async () => {
+    // A crash between a run's snapshot and its task row leaves a recovery whose repository is not
+    // known; it counts as this repository's, so even a repository without tasks waits for it.
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "Kept while the run is unsettled", "m");
+    const admit = vi.fn(() => Promise.resolve({ admitted: false as const, withdrawn: false }));
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({
+        codingRuntimeOrchestrator: {
+          removeRepository: admit,
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      }),
+    );
+    expect(admit).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      status: 409,
+      body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+    });
+    expect(store.listProjects()).toHaveLength(1);
+    expect(store.listChats(projDir).map((item) => item.id)).toEqual([chat.id]);
+  });
+
+  it("records a removal as partial when the repository's run kept the runtime slot", async () => {
+    store.createProject(projDir);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const lane = vi.fn((_owns: unknown, write: () => unknown) =>
+        Promise.resolve({ admitted: true as const, committed: write(), runtimeKept: true }),
+      );
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps({
+          codingRuntimeOrchestrator: {
+            removeRepository: lane,
+            pruneRetainedSessions: (): number => 0,
+          } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+        }),
+      );
+      // The registration is gone either way; the line says what stayed.
+      expect(result).toEqual({ status: 204, body: null });
+      expect(store.listProjects()).toHaveLength(0);
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        status: 204,
+        outcome: "removed",
+        runtimeKept: true,
+        completeness: "partial",
+      });
+    } finally {
+      resetServerLogger();
+    }
+  });
+
   it("purges every removed chat's sealed attachments once, after the rows, and records the removal", async () => {
     store.createProject(projDir);
     const chat = store.createChat(projDir, "With an image", "m");
@@ -1775,7 +1829,7 @@ describe("DELETE /api/projects", () => {
         const committed = write();
         return committed === undefined
           ? { admitted: false, withdrawn: true }
-          : { admitted: true, committed };
+          : { admitted: true, committed, runtimeKept: false };
       }),
     );
   }

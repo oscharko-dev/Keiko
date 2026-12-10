@@ -6,7 +6,7 @@
 // window into the connected Changes view. Styles compose existing globals.css tokens (ADR-0051).
 // See ADR-0098 for the git-client window conventions.
 
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import {
   useOptionalWidgetTranslate,
@@ -99,7 +99,8 @@ const UNAVAILABLE_BADGE_STYLE = {
  */
 function UnavailableRepositoryRow({ repo }: { readonly repo: ProjectWithAvailability }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const noteId = `git-unavailable-${repo.path}`;
+  // Not the path: a path with a space would split into two id references.
+  const noteId = useId();
   return (
     <button
       type="button"

@@ -768,20 +768,24 @@ function forgetRemovedRepository(removed: string, refs: RemovedRepositoryRefs): 
   const remembered = scopeTasks.current.get(removed)?.taskId;
   const gone = new Set([remembered, shownGone ? detail.task.id : undefined]);
   scopeTasks.current.delete(removed);
+  // A read under way for the removed repository reads one of its tasks, the first read of a window
+  // included, where nothing is shown or remembered yet.
+  const read = controller.reading.current;
+  const readGone = readsRemovedTask(read, removed, gone);
+  if (readGone) gone.add(read.taskId);
   // The status the window last read may still name the removed task's run; following it again
   // (after the active workspace changes, say) would read a task that is gone.
   const snapshot = latest.current.snapshot;
   if (snapshot?.conversationId !== undefined && gone.has(snapshot.conversationId))
     ignoredRun.current = snapshot.runId;
-  if (shownGone || readsRemovedTask(controller.reading.current, removed, gone))
-    retireTaskRead(controller, shownGone);
+  if (shownGone || readGone) retireTaskRead(controller, shownGone);
 }
 
 function readsRemovedTask(
   read: PendingTaskRead | undefined,
   removed: string,
   gone: ReadonlySet<string | undefined>,
-): boolean {
+): read is PendingTaskRead {
   return read !== undefined && (read.root === removed || gone.has(read.taskId));
 }
 

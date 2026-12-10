@@ -893,7 +893,12 @@ const CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION = defineActivityLogOperatio
  */
 export type RepositoryRemovalOutcome<T> =
   | { readonly admitted: false; readonly withdrawn: boolean }
-  | { readonly admitted: true; readonly committed: T };
+  | {
+      readonly admitted: true;
+      readonly committed: T;
+      /** The repository's run still holds the runtime slot: its stop and the reap both failed. */
+      readonly runtimeKept: boolean;
+    };
 
 /** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
 export interface WorkspaceSelectionBlock {
@@ -2672,7 +2677,8 @@ export class CodingRuntimeOrchestrator {
    * run whose task is unknown counts as its. Its executing run or unacknowledged recovery refuses the removal before anything is ended.
    * Otherwise `commit`, the synchronous write, runs; only once it committed is the repository's undo
    * window closed (a staged undo is committed as at any close) or the stale runtime slot of its
-   * settled run reaped. A refused, withdrawn (`commit` returned `undefined`) or failed removal
+   * settled run reaped; `runtimeKept` says when that failed and the slot stayed taken. A refused,
+   * withdrawn (`commit` returned `undefined`) or failed removal
    * therefore keeps the undo window open (ADR-0137), and another repository's run, undo window or
    * runtime slot is left exactly as it is.
    */
@@ -2691,8 +2697,15 @@ export class CodingRuntimeOrchestrator {
       const ownsRuntime = this.repositoryOwnsRuntime(owns);
       const committed = commit();
       if (committed === undefined) return { admitted: false, withdrawn: true };
-      if (ownsRuntime) await this.closeUndoWindow("repository-removed");
-      return { admitted: true, committed };
+      if (!ownsRuntime) return { admitted: true, committed, runtimeKept: false };
+      await this.closeUndoWindow("repository-removed");
+      // The close and the reap log a failed stop or reconcile and go on; the removal still has to
+      // say that its run kept the slot. Nothing else can take the slot meanwhile: this is the lane.
+      return {
+        admitted: true,
+        committed,
+        runtimeKept: this.deps.manager.health().status !== "stopped",
+      };
     });
   }
 

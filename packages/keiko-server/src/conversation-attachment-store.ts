@@ -413,8 +413,22 @@ function stageChatsAttachmentDeletion(
   }
   if (unreadable > 0) onUnreadable?.(unreadable);
   return (): void => {
-    for (const ref of refsToDelete) vault.delete(ref);
+    deleteEvery(vault, refsToDelete);
   };
+}
+
+// A removal deletes its images after its rows, so an image skipped here could not be found again
+// by retrying it: every image is attempted, and the first failure is raised once all were (#4667).
+function deleteEvery(vault: LocalSecretVault, refs: readonly string[]): void {
+  const failures: unknown[] = [];
+  for (const ref of refs) {
+    try {
+      vault.delete(ref);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw failures[0];
 }
 
 function openAttachmentVault(options: CreateConversationAttachmentStoreOptions): LocalSecretVault {

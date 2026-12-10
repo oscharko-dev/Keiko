@@ -718,6 +718,25 @@ describe("GitClientWindow — repository list", () => {
     expect(client.reconnectRepository).not.toHaveBeenCalled();
   });
 
+  // An id built from the path split at a space into two references, so the note was no longer the
+  // row's description (#4667 review).
+  it("keeps the note as the description of an unavailable row whose path has a space", async () => {
+    const spaced = {
+      ...makeRepo("/work/My Repo", "My Repo"),
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name" as const,
+    };
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects: [REPO_A, spaced] })),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /My Repo/ })).toHaveAccessibleDescription(
+      /remove the repository in the Coding Workbench/u,
+    );
+  });
+
   // #3652: a transient repository-list failure left Recent repositories empty with an error and no
   // way to retry — the list was requested again only after an unrelated re-pair or a successful
   // add-repository flow, stranding the normal selection path.
