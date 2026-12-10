@@ -884,6 +884,26 @@ interface MutableJudgeCounts {
   modelParameters?: Record<string, unknown> | undefined;
 }
 
+function tallyJudgeOutcome(
+  counts: MutableJudgeCounts,
+  slots: JudgeSlots,
+  index: number,
+  outcome: JudgeOutcome,
+): void {
+  counts.modelParameters ??= outcome.modelParameters;
+  if (!outcome.judged) {
+    recordJudgeOutcome(slots, index, outcome);
+    incrementDiagnosticCount(counts, outcome);
+    return;
+  }
+  counts.judgedCount += 1;
+  if (recordJudgeOutcome(slots, index, outcome)) {
+    counts.strongCount += 1;
+  } else {
+    counts.weakCount += 1;
+  }
+}
+
 async function judgeCandidates(
   ctx: RunContext,
   candidates: readonly Candidate[],
@@ -917,18 +937,7 @@ async function judgeCandidates(
           ingestedAtoms,
           judge,
         );
-      counts.modelParameters ??= outcome.modelParameters;
-      if (outcome.judged) {
-        counts.judgedCount += 1;
-        if (recordJudgeOutcome(slots, i, outcome)) {
-          counts.strongCount += 1;
-        } else {
-          counts.weakCount += 1;
-        }
-      } else {
-        recordJudgeOutcome(slots, i, outcome);
-        incrementDiagnosticCount(counts, outcome);
-      }
+      tallyJudgeOutcome(counts, slots, i, outcome);
     }
   };
 

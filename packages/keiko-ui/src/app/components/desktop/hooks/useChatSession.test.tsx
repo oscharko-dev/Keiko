@@ -94,6 +94,7 @@ import {
   registerChatWindowRuntime,
   chatScopeTransition,
 } from "../windows/chatWindowActivity";
+import { CODING_HISTORY_CHANGED, removedRepositoryOf } from "@/lib/coding-history-events";
 
 const runSummaryModule = vi.hoisted(() => {
   let finishLoad = (): void => undefined;
@@ -1695,6 +1696,14 @@ describe("useChatSession bootstrap", () => {
   it("hears a removal another tab of the browser shared, and nothing else on that channel", async () => {
     const diagnostics = vi.fn();
     setClientDiagnosticWriter(diagnostics);
+    // The removal took the repository's Coding tasks with it; this tab's history windows and task
+    // sessions hear it as they would from a removal in this tab.
+    const historyRemovals: string[] = [];
+    const onHistoryChange = (event: Event): void => {
+      const removed = removedRepositoryOf(event);
+      if (removed !== undefined) historyRemovals.push(removed);
+    };
+    window.addEventListener(CODING_HISTORY_CHANGED, onHistoryChange);
     try {
       vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
       vi.mocked(fetchProjects).mockResolvedValue({
@@ -1720,11 +1729,14 @@ describe("useChatSession bootstrap", () => {
             "project-removal-received",
         ).length;
       expect(received()).toBe(0);
+      expect(historyRemovals).toEqual([]);
 
       share("keiko:project-removed", "nonce-1\n/repo-other");
       expect(result.current.projects.map((item) => item.path)).toEqual(["/repo"]);
       expect(received()).toBe(1);
+      expect(historyRemovals).toEqual(["/repo-other"]);
     } finally {
+      window.removeEventListener(CODING_HISTORY_CHANGED, onHistoryChange);
       resetClientDiagnosticWriter();
     }
   });

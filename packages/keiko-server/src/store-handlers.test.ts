@@ -2076,13 +2076,13 @@ describe("DELETE /api/projects", () => {
     };
     return {
       workspaceLifecycle: {
-        activeRepositoryRoot: vi.fn(source === "binding-read" ? fail : () => projDir),
-        clearActive: vi.fn(source === "binding-detach" ? fail : () => undefined),
-        listAll: vi.fn(source === "workspace-cleanup" ? fail : () => []),
+        activeRepositoryRoot: vi.fn(source === "binding-read" ? fail : (): string => projDir),
+        clearActive: vi.fn(source === "binding-detach" ? fail : (): undefined => undefined),
+        listAll: vi.fn(source === "workspace-cleanup" ? fail : (): readonly never[] => []),
       } as unknown as UiHandlerDeps["workspaceLifecycle"],
       codingRuntimeOrchestrator: {
         removeRepository: runtimeLane(),
-        pruneRetainedSessions: vi.fn(source === "session-prune" ? fail : () => 0),
+        pruneRetainedSessions: vi.fn(source === "session-prune" ? fail : (): number => 0),
       } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
     };
   }

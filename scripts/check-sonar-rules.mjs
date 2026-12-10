@@ -422,10 +422,8 @@ export async function evaluate({
   ignored = ignoredBySonarProperties,
 }) {
   const baseRef = resolveBaseRef(argv, env);
-  let base;
-  try {
-    base = run(["merge-base", baseRef, "HEAD"]).trim();
-  } catch {
+  const base = mergeBase(run, baseRef);
+  if (base === undefined) {
     return {
       failures: [
         `sonar-rules: FAIL - cannot resolve "${baseRef}" against HEAD. Fetch the base ` +
@@ -434,21 +432,7 @@ export async function evaluate({
       ok: false,
     };
   }
-  const changedNames = run(["diff", "--name-only", `${base}..HEAD`, "--"]);
-  const whole = ruleEngineChanged(
-    changedNames,
-    (ref, path) => run(["show", `${ref}:${path}`]),
-    base,
-  );
-  // Every file HEAD tracks exists in it, so the whole tree skips the per-file existence check.
-  const files = (
-    whole
-      ? changedLintableFiles(run(["ls-tree", "-r", "--name-only", "HEAD"]), () => true)
-      : changedLintableFiles(changedNames, exists)
-  ).filter((file) => analysed(file));
-  const scope = whole
-    ? `the rule engine changed, so all ${String(files.length)} source file(s) were checked`
-    : `${String(files.length)} changed file(s)`;
+  const { files, whole } = filesToLint(run, base, exists, analysed);
   if (files.length === 0) {
     return {
       failures: [],
@@ -457,7 +441,37 @@ export async function evaluate({
     };
   }
   const findings = summarise(await lint(files)).filter((finding) => !ignored(finding));
+  return verdictFor(findings, files.length, whole);
+}
+
+function mergeBase(run, baseRef) {
+  try {
+    return run(["merge-base", baseRef, "HEAD"]).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The files to lint: the changed ones, or every tracked one when the rule engine changed. */
+function filesToLint(run, base, exists, analysed) {
+  const changedNames = run(["diff", "--name-only", `${base}..HEAD`, "--"]);
+  const whole = ruleEngineChanged(
+    changedNames,
+    (ref, path) => run(["show", `${ref}:${path}`]),
+    base,
+  );
+  // Every file HEAD tracks exists in it, so the whole tree skips the per-file existence check.
+  const candidates = whole
+    ? changedLintableFiles(run(["ls-tree", "-r", "--name-only", "HEAD"]), () => true)
+    : changedLintableFiles(changedNames, exists);
+  return { files: candidates.filter((file) => analysed(file)), whole };
+}
+
+function verdictFor(findings, fileCount, whole) {
   if (findings.length === 0) {
+    const scope = whole
+      ? `the rule engine changed, so all ${String(fileCount)} source file(s) were checked`
+      : `${String(fileCount)} changed file(s)`;
     return {
       failures: [],
       ok: true,

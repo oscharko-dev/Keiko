@@ -7,6 +7,7 @@ import {
   applyChatWriteApproval,
 } from "@/lib/chat-tool-events";
 import { watchChatToolConsent } from "@/lib/chat-tool-consent";
+import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import {
   restoredPendingToolTurn,
   restoredTurnSnapshot,
@@ -834,6 +835,9 @@ function onSharedProjectRemoval(event: StorageEvent): void {
     composerActivity: "project-removal-received",
   });
   forgetRemovedProject(projectPath);
+  // A removal always takes the repository's Coding tasks with it (the server refuses one that would
+  // keep them), so this tab's Coding History and task sessions let go of them as the removing tab's do.
+  notifyCodingHistoryRepositoryRemoved(projectPath);
 }
 
 let projectRemovalSubscriberCount = 0;
