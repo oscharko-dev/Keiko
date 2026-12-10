@@ -358,6 +358,27 @@ it("names the tools Keiko set aside on a connected server, with the reason, and 
   expect(await axe(container)).toHaveNoViolations();
 });
 
+it("states the full set-aside count past the bounded list and says when no tool is usable", async () => {
+  api.mockResolvedValueOnce({
+    ...saved,
+    connections: [
+      {
+        name: "notes",
+        state: "connected",
+        toolCount: 0,
+        refusedTools: Array.from({ length: 32 }, () => ({ reason: "invalid-name" as const })),
+        refusedToolCount: 40,
+      },
+    ],
+  });
+  panel();
+  expect(await screen.findByText("Connected · Tools: 0")).toBeInTheDocument();
+  const note = screen.getByRole("note");
+  expect(note).toHaveTextContent("None of this server's tools is usable in Keiko (40).");
+  expect(note).not.toHaveTextContent("The server's other tools work.");
+  expect(note).toHaveTextContent("and 8 more");
+});
+
 it("does not keep a green connection badge after the connection can no longer be verified", async () => {
   api
     .mockResolvedValueOnce(connectedSnapshot(3).snapshot)

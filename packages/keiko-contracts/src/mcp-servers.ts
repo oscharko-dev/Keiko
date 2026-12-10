@@ -688,8 +688,12 @@ export interface McpServerConnectionView {
   readonly state: "disabled" | "idle" | "connecting" | "connected" | "failed" | "unsupported";
   /** Discovered tools of this live generation, absent when no connection is usable. */
   readonly toolCount: number | null;
-  /** Tools of a connected server that Keiko set aside, with a closed reason; absent when none. */
+  /**
+   * Tools of a connected server that Keiko set aside, with a closed reason; absent when none. The
+   * list is bounded; `refusedToolCount` is the full number.
+   */
   readonly refusedTools?: readonly ExternalMcpRefusedTool[];
+  readonly refusedToolCount?: number;
 }
 
 /** Shared Settings projection. Secret values are write-only and never part of this document. */

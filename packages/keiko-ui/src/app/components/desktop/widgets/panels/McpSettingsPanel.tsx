@@ -86,9 +86,13 @@ function RefusedTools({
 }): ReactNode {
   const refused = connection?.refusedTools;
   if (state !== "connected" || refused === undefined || refused.length === 0) return null;
+  // The list is bounded; the count is the full number the server set aside.
+  const count = Math.max(connection?.refusedToolCount ?? refused.length, refused.length);
+  const summary =
+    connection?.toolCount === 0 ? "settings.mcp.refusedAll" : "settings.mcp.refusedTools";
   return (
     <div className={styles.cmpRefused} role="note">
-      <p>{t("settings.mcp.refusedTools", { count: refused.length })}</p>
+      <p>{t(summary, { count })}</p>
       <ul>
         {refused.map((tool, index) => (
           <li key={`${tool.name ?? ""}-${String(index)}`}>
@@ -99,6 +103,9 @@ function RefusedTools({
             {t(`settings.mcp.refusedReason.${tool.reason}`)}
           </li>
         ))}
+        {count > refused.length ? (
+          <li>{t("settings.mcp.refusedMore", { count: count - refused.length })}</li>
+        ) : null}
       </ul>
     </div>
   );

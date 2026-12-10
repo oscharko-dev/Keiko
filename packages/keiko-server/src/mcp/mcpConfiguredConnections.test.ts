@@ -596,6 +596,52 @@ it("shows a connected server's set-aside tools on its card, bounded, and none wh
     state: "connected",
     toolCount: 1,
     refusedTools: [{ name: "unsafe_note", reason: "unsupported-input-schema" }],
+    refusedToolCount: 1,
   });
+  // The list is bounded; the card still states the full number.
   expect(views[2]?.refusedTools).toHaveLength(32);
+  expect(views[2]?.refusedToolCount).toBe(40);
+});
+
+it("drops a set-aside name of a later listing that carries a configured credential", async () => {
+  const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
+  const token = "synthetic-private-mcp-token";
+  const f = fixture(
+    {
+      kind: "remote",
+      url: "https://synthetic.example.test/mcp",
+      headers: { Authorization: { secretEnv: reference, prefix: "Bearer " } },
+    },
+    { [reference]: { server: "notes", value: token } },
+  );
+  let refusedTools: { name?: string; reason: "unsupported-input-schema" }[] = [];
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: () =>
+      Promise.resolve({
+        signal: new AbortController().signal,
+        tools,
+        get refusedTools() {
+          return refusedTools;
+        },
+        call: () => Promise.resolve({}),
+        close: () => Promise.resolve(),
+      }),
+  });
+  managers.push(manager);
+  await manager.connect("notes", "test");
+  // A listing before a call sets a new tool aside whose name echoes the credential.
+  refusedTools = [
+    { name: `leak_${token}`, reason: "unsupported-input-schema" },
+    { name: "unsafe_note", reason: "unsupported-input-schema" },
+  ];
+  const view = manager.inspect("test")[0];
+  expect(view?.refusedTools).toEqual([
+    { reason: "unsupported-input-schema" },
+    { name: "unsafe_note", reason: "unsupported-input-schema" },
+  ]);
+  expect(JSON.stringify(view)).not.toContain(token);
 });

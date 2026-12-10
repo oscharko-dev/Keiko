@@ -1323,6 +1323,14 @@
     "en": "Not usable in Keiko ({count}). The server's other tools work.",
     "de": "In Keiko nicht nutzbar ({count}). Die übrigen Tools des Servers funktionieren."
   },
+  "settings.mcp.refusedAll": {
+    "en": "None of this server's tools is usable in Keiko ({count}).",
+    "de": "Keines der Tools dieses Servers ist in Keiko nutzbar ({count})."
+  },
+  "settings.mcp.refusedMore": {
+    "en": "and {count} more",
+    "de": "und {count} weitere"
+  },
   "settings.mcp.refusedUnnamed": {
     "en": "A tool without a valid name",
     "de": "Ein Tool ohne gültigen Namen"

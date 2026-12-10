@@ -9,6 +9,8 @@ import {
 import { ManagedMcpError } from "./definitions.js";
 
 type JsonObject = Record<string, unknown>;
+/** The MCP tool-name grammar: the only set-aside names a card shows. */
+const SHOWN_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 const MAX_BYTES = 1024 * 1024;
 interface ListLimits {
   readonly tools: number;
@@ -186,7 +188,9 @@ export function partitionExternalToolList(
     }
     const reason = schemaRefusal(tool);
     if (reason === undefined) tools.push(tool);
-    else refused.push({ name: tool.name, reason });
+    // A set-aside name reaches a card without the SDK's parse; only the MCP name grammar is shown.
+    else if (SHOWN_TOOL_NAME.test(tool.name)) refused.push({ name: tool.name, reason });
+    else refused.push({ reason: "invalid-name" });
   }
   const names = [...tools.map(({ name }) => name), ...refused.flatMap(({ name }) => name ?? [])];
   return new Set(names).size === names.length ? { tools, refused } : undefined;

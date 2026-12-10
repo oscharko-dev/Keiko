@@ -279,6 +279,16 @@ async function callObserved(
     throw error;
   }
 }
+function credentialFreeRefusedTools(
+  refused: readonly ExternalMcpRefusedTool[],
+  secrets: readonly string[],
+): readonly ExternalMcpRefusedTool[] {
+  return refused.map((tool) =>
+    tool.name === undefined || redactContent(tool.name, "preserve", secrets) === tool.name
+      ? tool
+      : { reason: tool.reason },
+  );
+}
 function guardedConnection(
   options: Options,
   server: McpServerDefinition,
@@ -300,9 +310,10 @@ function guardedConnection(
   return {
     signal: connection.signal,
     tools: connection.tools,
-    // A later listing can set different tools aside, so the card reads the live value.
+    // A later listing can set different tools aside, so the card reads the live value, and a name
+    // the connect-time check never saw loses its name when it carries a configured credential.
     get refusedTools(): readonly ExternalMcpRefusedTool[] {
-      return connection.refusedTools ?? [];
+      return credentialFreeRefusedTools(connection.refusedTools ?? [], secrets);
     },
     // The wrapper forwards the caller's context unchanged, so the inner gate stays the gate.
     ...(connection.dispatchGate === true ? { dispatchGate: true } : {}),
@@ -395,7 +406,12 @@ function connectedView(name: string, client: ExternalMcpConnection): McpServerCo
     name,
     state: "connected",
     toolCount: client.tools.length,
-    ...(refused.length === 0 ? {} : { refusedTools: refused.slice(0, MAX_REFUSED_TOOLS_SHOWN) }),
+    ...(refused.length === 0
+      ? {}
+      : {
+          refusedTools: refused.slice(0, MAX_REFUSED_TOOLS_SHOWN),
+          refusedToolCount: refused.length,
+        }),
   };
 }
 function connectedToolsOf(
