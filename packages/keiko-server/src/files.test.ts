@@ -820,7 +820,9 @@ describe("desktop files browser", () => {
       pathInput: "src/app.ts",
       content: 'export const value = "the person";\n',
     });
-    for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((done) => setImmediate(done));
+    // The save reaches the gate after its own file reads; release the runtime write only once the
+    // save waits there, however many event-loop turns those reads take on a loaded machine.
+    while (nativeWriteGateWaiters() === 0) await new Promise<void>((done) => setImmediate(done));
     expect((await readFilesContent(store, root, "src/app.ts")).content).toContain('"ok"');
     release();
     await native;
