@@ -659,4 +659,8 @@ it("lets the person decline a server's question after approving the call, and re
   expect(
     f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
   ).toBe("unknown");
+  // The model hears the person's decline, never the server's reply read as a provider failure.
+  const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
+  expect(told).toContain("declined the server's confirmation question");
+  expect(told).not.toContain("not saved");
 });
