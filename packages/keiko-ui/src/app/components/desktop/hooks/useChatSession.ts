@@ -793,6 +793,21 @@ function removedProjectPath(event: Event): string | undefined {
   return typeof detail?.projectPath === "string" ? detail.projectPath : undefined;
 }
 
+/**
+ * Calls `listener` with the path of every project another surface removes, until the returned
+ * function is called. A window that lists repositories reads its list again (#4667).
+ */
+export function subscribeProjectRemoved(listener: (projectPath: string) => void): () => void {
+  const onProjectRemoved = (event: Event): void => {
+    const projectPath = removedProjectPath(event);
+    if (projectPath !== undefined) listener(projectPath);
+  };
+  window.addEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+  return (): void => {
+    window.removeEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+  };
+}
+
 function sessionWithoutProject(previous: SessionState, projectPath: string): SessionState {
   const projects = previous.projects.filter((project) => project.path !== projectPath);
   if (previous.activeProject?.path !== projectPath) return { ...previous, projects };
@@ -809,7 +824,8 @@ function sessionWithoutProject(previous: SessionState, projectPath: string): Ses
 // A navigation still waiting for its messages when its project is removed would restore a
 // conversation that no longer exists. It is superseded here, and the active chat identity returns to
 // what is rendered (nothing, when the rendered chat belonged to the removed project); a navigation
-// into any other project keeps running.
+// into any other project keeps running. An answer this session is still receiving for the removed
+// project is stopped as well: the server has deleted its chat, so nothing it writes can land (#4667).
 function supersedeNavigationIntoRemovedProject(
   projectPath: string,
   refs: {
@@ -819,9 +835,13 @@ function supersedeNavigationIntoRemovedProject(
     readonly renderedChatId: { readonly current: string | undefined };
     readonly activeProjectPath: { readonly current: string | undefined };
     readonly discardAttachmentsLocally: () => void;
+    readonly cancelSend: { readonly current: () => void };
   },
 ): void {
-  if (refs.activeProjectPath.current === projectPath) refs.discardAttachmentsLocally();
+  if (refs.activeProjectPath.current === projectPath) {
+    refs.cancelSend.current();
+    refs.discardAttachmentsLocally();
+  }
   if (refs.navigationTargetProject.current !== projectPath) return;
   invalidateChatNavigation(refs.navigationOwner.current);
   refs.navigationTargetProject.current = undefined;
@@ -833,18 +853,14 @@ function useRemovedProjectSync(
   setState: (update: (previous: SessionState) => SessionState) => void,
   refs: Parameters<typeof supersedeNavigationIntoRemovedProject>[1],
 ): void {
-  useEffect(() => {
-    const onProjectRemoved = (event: Event): void => {
-      const projectPath = removedProjectPath(event);
-      if (projectPath === undefined) return;
-      supersedeNavigationIntoRemovedProject(projectPath, refs);
-      setState((previous) => sessionWithoutProject(previous, projectPath));
-    };
-    window.addEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
-    return (): void => {
-      window.removeEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
-    };
-  }, [setState, refs]);
+  useEffect(
+    () =>
+      subscribeProjectRemoved((projectPath) => {
+        supersedeNavigationIntoRemovedProject(projectPath, refs);
+        setState((previous) => sessionWithoutProject(previous, projectPath));
+      }),
+    [setState, refs],
+  );
 }
 
 export function notifyChatDeleted(chatId: string): void {
@@ -4387,6 +4403,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }));
     });
   }, [chatDraft.controller]);
+  // cancelSend is defined further down; the removed-project sync reaches it through this ref.
+  const cancelSendRef = useRef<() => void>(() => undefined);
   const removedProjectRefs = useMemo(
     () => ({
       navigationOwner: navigationOwnerRef,
@@ -4395,6 +4413,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       renderedChatId: renderedActiveChatIdRef,
       activeProjectPath: activeProjectPathRef,
       discardAttachmentsLocally: discardPendingAttachmentsLocally,
+      cancelSend: cancelSendRef,
     }),
     [discardPendingAttachmentsLocally],
   );
@@ -5550,6 +5569,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   );
 
   useChatScopeCancellation(cancelSendForConversation);
+  cancelSendRef.current = cancelSend;
 
   // Issue #185 → #152: cancelGrounded is preserved as a thin alias so existing
   // call sites (ChatWindow.tsx grounded TypingBubble) keep working. New code

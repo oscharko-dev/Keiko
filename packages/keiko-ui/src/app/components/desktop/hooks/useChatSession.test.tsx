@@ -1669,6 +1669,70 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.messages).toEqual([]);
   });
 
+  // #4667: an answer still arriving for a removed project's chat is stopped by the session that
+  // receives it, whichever window shows it; the server already deleted the chat.
+  it("stops an answer it is still receiving when its project is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let activeSignal: AbortSignal | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal, handlers) => {
+      activeSignal = signal;
+      return new Promise((resolve) =>
+        signal.addEventListener(
+          "abort",
+          () => {
+            handlers.onCancelled();
+            resolve();
+          },
+          { once: true },
+        ),
+      );
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => {
+      void result.current.sendMessage({ text: "Summarize the repository." });
+    });
+    await waitFor(() => expect(activeSignal).toBeDefined());
+    expect(activeSignal?.aborted).toBe(false);
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+
+    expect(activeSignal?.aborted).toBe(true);
+    await waitFor(() => expect(result.current.sendStatus).not.toBe("streaming"));
+    expect(result.current.messages).toEqual([]);
+  });
+
+  it("keeps an answer it is receiving when another project is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let activeSignal: AbortSignal | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal) => {
+      activeSignal = signal;
+      return new Promise(() => undefined);
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => {
+      void result.current.sendMessage({ text: "Summarize the repository." });
+    });
+    await waitFor(() => expect(activeSignal).toBeDefined());
+
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+
+    expect(activeSignal?.aborted).toBe(false);
+  });
+
   it("supersedes a chat navigation into the removed project", async () => {
     const opened = chat({ id: "chat-opened", projectPath: "/repo", updatedAt: 5 });
     const pending = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();

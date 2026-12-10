@@ -101,6 +101,7 @@ import {
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
 import { requestEditorBufferReconciliation } from "../editor-buffer-reconciliation-events";
 import { restoreModalTriggerFocus } from "../../../hooks/useModalInteractionLock";
+import { subscribeProjectRemoved } from "../../../hooks/useChatSession";
 import { useCommitDraftRevision } from "./commitDraftRevision";
 import {
   BODY_STYLE,
@@ -1660,6 +1661,9 @@ export function GitClientWindow({
   useEffect(() => {
     loadRepositories();
   }, [loadRepositories, redemptions]);
+  // A repository removed elsewhere (the Coding Workbench) leaves this window's list at once instead
+  // of staying offered until the next reload; a window showing it then says it is unavailable.
+  useEffect(() => subscribeProjectRemoved(loadRepositories), [loadRepositories]);
 
   useRightPaneFocus(rightPaneMode, rightPaneRef);
 

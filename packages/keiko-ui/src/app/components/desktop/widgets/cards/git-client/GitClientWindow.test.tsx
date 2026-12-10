@@ -51,6 +51,7 @@ import { GitClientWindow } from "./GitClientWindow";
 import { parseUnifiedDiff } from "../shared/diffParser";
 import { notifyWorkspaceFileMutated } from "../workspace-file-events";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
+import { notifyProjectRemoved } from "../../../hooks/useChatSession";
 import type { WindowCfgValue } from "../../../windows/types";
 
 // Issue #3400 — the "Connect to Chat" dialog calls fetchChats/connectGitChangeToChat directly
@@ -731,6 +732,25 @@ describe("GitClientWindow — repository list", () => {
 
     expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+  });
+
+  // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
+  // instead of staying offered until a later reload.
+  it("drops a repository another surface removed from its list", async () => {
+    let projects = [REPO_A, REPO_B];
+    const client = makeClient({ listRepositories: vi.fn(async () => ({ projects })) });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /beta/ })).toBeInTheDocument();
+
+    projects = [REPO_A];
+    act(() => {
+      notifyProjectRemoved(REPO_B.path);
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /beta/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /alpha/ })).toBeInTheDocument();
   });
 
   it("revalidates a repo without registering it again before persisting the path", async () => {
