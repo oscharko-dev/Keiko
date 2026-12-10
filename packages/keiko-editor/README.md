@@ -401,7 +401,7 @@ All dependencies are pinned and permissively licensed. The package manifest decl
 | `@monaco-editor/react`          | `4.7.0`        | MIT        | React lifecycle wrapper for Monaco. Its default loader fetches Monaco from a CDN unless configured.                                       |
 | `@monaco-editor/loader`         | `1.7.0`        | MIT        | Transitive loader used by `@monaco-editor/react`; pinned via a root `overrides` entry.                                                    |
 | `@oscharko-dev/keiko-contracts` | workspace      | Apache-2.0 | Shared contracts. Imported **type-only** (`WorkspaceLanguage`, `FileContent`); no value import.                                           |
-| `react`, `react-dom`            | `^19.2.8` peer | MIT        | Provided by the host (`keiko-ui` ships React 19.2.8). Declared as **peer** dependencies so React is never bundled as a duplicate runtime. |
+| `react`, `react-dom`            | `^19.2.8` peer | MIT        | Provided by the host (`keiko-ui` ships React 19.3.1). Declared as **peer** dependencies so React is never bundled as a duplicate runtime. |
 
 Notes:
 
@@ -419,7 +419,8 @@ Notes:
   3.4.17. The root `overrides: { dompurify: "3.5.1" }` controls the installed npm dependency;
   it does not replace Monaco's vendored source. The 2026-10-23 Dependabot update replaces the
   previous vendored 3.4.8 copy; the 2026-12-10 update to 0.58.0 (#4668) moves it from 3.4.15 to
-  3.4.17 and adds `@vscode/diff` (MIT) as Monaco's diff backend. The existing plain-text rendering boundary remains independent
+  3.4.17 and adds `@vscode/diff` (MIT), an opt-in diff backend that Keiko does not enable (the default `diffAlgorithm`
+  is Monaco's built-in `advanced` computer). The existing plain-text rendering boundary remains independent
   of this version change.
   - **Runtime rendering independently constrained.** Monaco still bundles a **vendored** DOMPurify copy
     (`esm/vs/base/browser/dompurify/dompurify.js`) that the override does not replace; that copy is
@@ -436,7 +437,7 @@ Notes:
     reached. **Hover** (`hover.enabled`) is enabled only when a governed hover provider is wired
     (#1201); the hover bridge (`hover-bridge.ts`) renders the server's plain-text quick info inside an
     inert Markdown code fence sized longer than any backtick run in the content (`toInertCodeFence`),
-    so the Markdown renderer HTML-escapes the content and the vendored DOMPurify 3.4.15 copy only ever processes
+    so the Markdown renderer HTML-escapes the content and the vendored DOMPurify 3.4.17 copy only ever processes
     inert, escaped text — never active markup a buffer's own type signatures could smuggle in. The
     #1196 host bootstrap also disables Monaco's built-in TypeScript/JavaScript `modeConfiguration`
     providers for completion, hover, diagnostics, formatting, symbols, code actions, rename,

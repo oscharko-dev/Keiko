@@ -230,7 +230,7 @@ selection (what the Workbench's folder pickers send) is granted package-script t
 registration, which would silently consume the trust pause that the runs of this guide measure.
 `wb-trust.mjs grant` registers too, so on a state directory that has never seen the copy trust can be
 granted before the first run. When the server refuses, the driver stops and prints its own code and
-message, not only the status. The usual ones are `LOCK_CONTENTION` ("A coding run is still active.":
+message, not only the status. The usual ones are `RUN_ACTIVE` ("A coding run is still active.":
 wait for that run or stop it with `wb-stop.mjs`) and `INVALID_BASE_BRANCH` ("Select an existing
 local branch.": the copy has no local branch `main`; create it or pass `--branch`).
 

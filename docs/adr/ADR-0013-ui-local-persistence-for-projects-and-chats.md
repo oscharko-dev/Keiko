@@ -955,3 +955,21 @@ history revision. Terminal canonical turns cannot be updated. Legacy null rows r
 corrupt non-null transcripts fail closed. Coding History isolation also applies to this method.
 This storage does not authorize or replay execution; authority, approvals and the mutation journal
 retain those decisions. The registered Activity Log records only identity digests, phase and counts.
+
+### Repository removal and moved folders (#4666, #4667)
+
+`DELETE /api/projects` removes a repository together with its chats, its messages and its single-root
+workspace manifest in one transaction. A repository that still holds Coding tasks is refused with
+`409 PROJECT_HAS_CODING_TASKS` unless the person confirmed with `removeCodingHistory=true`, which
+deletes the tasks with it; a Coding run that holds the runtime slot, including one whose recovery has
+not been confirmed, refuses even a confirmed removal with `409 ACTIVE_RUN_CONFLICT`, so a run's
+history never vanishes under it. A repository that is one root of a multi-root workspace is refused
+with `400`. The sealed image attachments of the removed chats are enumerated before the rows go (a
+vault fault leaves the repository in place for a retry) and deleted only after the commit; a failed
+deletion is reported once as a body-free diagnostic and never fails the removal. The route records
+`project.removal`.
+
+A folder that moved on disk registers at its new location without a conflict: the stale registration
+that still holds the folder's object identity keeps its project but loses that identity (ADR-0147 D1),
+while a holder whose directory still is that object stays a `409` conflict. A registration the
+operating system can no longer name stays listed as unavailable and removable.

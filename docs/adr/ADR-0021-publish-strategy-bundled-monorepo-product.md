@@ -10,7 +10,7 @@ Accepted
 
 ## Version
 
-1.4
+1.5
 
 ## Context
 
@@ -108,8 +108,8 @@ The three Sigstore TUF ancestors (`@sigstore/tuf`, `tuf-js`, `@tufjs/models`) of
 `minimatch` pin left it on 2026-12-10 (#4668): `@tufjs/models` 5.0.3 declares `minimatch ^11.0.9`
 itself, which the lockfile's 11.0.10 satisfies, so no override rewrites that edge and the chain is
 an unchanged registry dependency again. A consumer resolves the newest 11.x for it; only a tree that
-already holds 11.0.9 could reuse it, the same residual as for every other registry dependency. The planner accepts only exact pins selected by the reviewed
-lockfile: a flat `name` key, or a `name@range` key whose range covers every version the original
+already holds 11.0.9 could reuse it, the same residual as for every other registry dependency. The planner accepts only exact pins
+selected by the reviewed lockfile: a flat `name` key, or a `name@range` key whose range covers every version the original
 descriptor admits; unsupported alias identity changes fail closed. Upstream source and license bytes are preserved, lifecycle scripts
 are removed from staged manifests, and installed/source manifests are never rewritten. Clean npm
 and pinned Yarn consumers must execute the real Java parser with the reviewed leaf versions,
@@ -398,3 +398,4 @@ version and record the reason in the Version History table below.
 | 1.2     | 2026-08-18 | Recorded that `@oscharko-dev/keiko-connectors` (ADR-0128) and `@oscharko-dev/keiko-git` (ADR-0115) joined the vendored inventory since v1.1. |
 | 1.3     | 2026-10-20 | D1/D6: selectively stage the five Java parser ancestors affected by reviewed exact root override pins; retain unchanged registry children and clarify identity/license ownership (#4037, #4046). |
 | 1.4     | 2026-10-31 | D1: project version-keyed exact pins whose key range covers the original descriptor; the `minimatch` 11.0.3 pin (GHSA-g3hv-75wg-m249) stages the three Sigstore TUF ancestors (#3907). |
+| 1.5     | 2026-12-10 | D1: the three Sigstore TUF ancestors left the staged exception once `@tufjs/models` 5.0.3 declared `minimatch ^11.0.9` itself; the bundle keeps the five Java parser ancestors. The same group moved `@sigstore/verify` to 4.1.4 and `@sigstore/core` to 4.0.2, which close GHSA-8fj9-f6hx-pqxx (#4668, #4667). |

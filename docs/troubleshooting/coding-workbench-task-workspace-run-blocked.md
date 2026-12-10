@@ -91,9 +91,10 @@ process containment.
 
 **Symptom**
 
-Choosing any repository in the Coding Workbench fails, for every repository and on every retry.
-Releases before #4666 showed the generic "The chosen checkout could not be opened. Choose the branch
-in Git and try again." Since #4666 the notice says that a Coding run is still active or waits for its
+Choosing another repository in the Coding Workbench fails, for every repository and on every retry
+(choosing the repository that is already selected answers `200` `unchanged` and is not refused).
+Releases before #4666 showed the generic "The selected checkout could not be opened. Choose a branch
+in Git, then try again." Since #4666 the notice says that a Coding run is still active or waits for its
 recovery to be confirmed. Confirmed removal of a repository with Coding tasks (the request
 carrying `removeCodingHistory=true`) is refused with `ACTIVE_RUN_CONFLICT` for the same reason; the
 unconfirmed request is answered with `PROJECT_HAS_CODING_TASKS` first.
@@ -120,8 +121,8 @@ text pointed at the branch instead.
    `runtime-slot-held`. The same correlation carries the `task-workspace.lifecycle` line with
    `operation: "activate"` and `failureKind: "RUN_ACTIVE"`, and the `request` line with
    `status: 409`.
-3. `blockedBy: "runtime-slot-held"` with no run means the runtime manager has not proven its process
-   tree gone. Read the run's `coding-runtime.reap.stage` lines.
+3. `blockedBy: "runtime-slot-held"` means the runtime manager has not proven the process tree of the
+   run named by `runId` gone. Read that run's `coding-runtime.reap.stage` lines.
 
 **Resolution**
 

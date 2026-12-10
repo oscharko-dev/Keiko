@@ -69,7 +69,7 @@ default, evidence is redacted before persistence, and Keiko is explicitly **not*
 agentic coding loop must preserve all of these invariants.
 
 The host stack is fixed and non-trivial for editor runtime loading: `@oscharko-dev/keiko-ui` runs
-**Next.js 16.2.12 (App Router), Turbopack, and `output: "export"` static export**
+**Next.js 16.4.6 (App Router), Turbopack, and `output: "export"` static export**
 (`packages/keiko-ui/next.config.mjs`). `monaco-editor@0.58.0` and `@monaco-editor/react@4.7.0` are
 local, no-CDN editor runtime dependencies. The Model Gateway's `ModelCapability` contract
 (`packages/keiko-contracts/src/gateway.ts`) has no fill-in-the-middle (FIM) capability today.
@@ -311,5 +311,5 @@ agent execution or change package boundaries.
 
 The 2026-12-10 Dependabot group (#4668, integrated in #4667) updates the shared Monaco runtime to
 0.58.0 with the same single pin in the UI and the editor. Monaco now vendors DOMPurify 3.4.17, adds
-`@vscode/diff` (MIT) as its diff backend and no longer loads remote images in Markdown it renders;
+`@vscode/diff` (MIT) as an opt-in diff backend that Keiko does not enable (the default `diffAlgorithm` stays Monaco's built-in `advanced` computer) and no longer loads remote images in Markdown it renders;
 the governed rendering controls above are unchanged and the package boundaries stay as they are.

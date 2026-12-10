@@ -28,6 +28,8 @@ import {
   SONAR_RULES_HEAP_MB,
   sonarRuleKey,
   summarise,
+  TEST_FILE_RULE,
+  testFileRules,
 } from "../check-sonar-rules.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -338,6 +340,39 @@ describe("existsInTree", () => {
 describe("createEngine", () => {
   it("builds the engine the entry point lints with", () => {
     expect(createEngine()).toBeInstanceOf(ESLint);
+  });
+
+  // #4667: eslint-plugin-sonarjs 4.2.3 switched S2187 off in `recommended`, which silently dropped
+  // it from this gate while SonarCloud's profile still activates it for test sources.
+  it("reports a test file without a test, and only a test file", async () => {
+    const lint = async (name, code) =>
+      summarise(await createEngine().lintText(code, { filePath: resolve(repoRoot, name) })).map(
+        (finding) => finding.rule,
+      );
+    const empty = "export const value = 1;\n";
+    expect(await lint("scripts/__tests__/probe.test.mjs", empty)).toEqual([
+      "sonarjs/no-empty-test-file",
+    ]);
+    expect(await lint("scripts/__tests__/probe.spec.mjs", empty)).toEqual([
+      "sonarjs/no-empty-test-file",
+    ]);
+    expect(
+      await lint(
+        "scripts/__tests__/probe.test.mjs",
+        'it("runs", () => { expect(compute()).toBe(2); });\n',
+      ),
+    ).toEqual([]);
+    expect(await lint("scripts/probe.mjs", empty)).toEqual([]);
+  }, 120_000);
+
+  it("scopes the rule to test files and the profile's languages", () => {
+    expect(testFileRules("typescript")).toEqual({ [TEST_FILE_RULE]: "error" });
+    expect(testFileRules("javascript")).toEqual({ [TEST_FILE_RULE]: "error" });
+    expect(testFileRules("typescript", sonarjs, { typescript: [] })).toEqual({});
+  });
+
+  it("fails closed when the plugin no longer ships the test-file rule", () => {
+    expect(() => testFileRules("typescript", { rules: {} })).toThrow(/is not shipped/u);
   });
 
   // #4525: the UI's own ESLint config is untyped, so S4782 could not see exactOptionalPropertyTypes

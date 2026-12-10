@@ -1667,8 +1667,10 @@ Security review for implementation under this ADR must cover:
 - **2026-12-10 — D9, Coding Workbench list (#4666):** The Workbench listed the program-folder row
   that a folderless Chat registers as an unavailable repository, and once a gone registration became
   removable from the menu, choosing it offered to remove the row with that Chat's history. The
-  Workbench now lists no folder the read surface refuses, as the Git window already did; the
-  refusal itself stays on the existing `workspace.root.denied` line.
+  Workbench and the Git window now list no folder the read surface refuses as Keiko's own (the
+  deny list, the program folder, an installation's payload); a folder refused only because the
+  operating system could not name it (`readDenial` `unresolvable-name`) stays listed, unavailable
+  and removable (#4667). The refusal itself stays on the existing `workspace.root.denied` line.
 - **2026-11-19 — Windows setup retired (#4068, ADR-0043 D21):** The one-step Windows gateway setup
   (D5, 2026-11-17) and the `gateway-service-managed-outside` reason of D9 are gone: the runtime
   supervisor confines every Windows Coding run itself as the signed-in user, so an update

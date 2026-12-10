@@ -783,7 +783,8 @@ source tree.
 PR #4667 integrates the Dependabot group #4668 (Monaco 0.58.0, Mermaid 12.4.1, Vite 8.4.1 and the
 other updates recorded in `docs/release/2296-dependency-security-closeout.md`), a change of
 `package.json`, `package-lock.json` and `packages/keiko-ui/package.json`. All four original producers
-passed in the Linux gates image (Node 26.13.1) on a copy that carries the real commit `91bb3e8d8`.
+passed in the Linux gates image (Node 26.13.1) on a copy of the branch's pre-rebase head (a local commit that was never pushed). The sources that
+the records hash are the ones pushed in `3b3ce60d7` of PR #4667, whose tree is the one to check out.
 Component and editor fidelity passed with zero gated differences, the browser replay captured all 108
 scenarios without page errors, unexpected API requests, missing selectors, crashes, visible error
 notices or unavailable workspace trust, the editor captured all 14 reference pages, and the seven

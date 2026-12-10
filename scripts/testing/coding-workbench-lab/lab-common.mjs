@@ -479,7 +479,7 @@ export function exitCodeForState(state) {
 
 /**
  * Stops a run the driver started when its deadline passed before the run ended. An active run keeps
- * holding the dev server's checkout, so the next task would be refused with LOCK_CONTENTION.
+ * holding the dev server's checkout, so the next task would be refused with RUN_ACTIVE.
  * `post(path, body)` resolves to `{ status }`. Returns the stop's status, or null for an ended run.
  */
 export async function stopUnfinishedRun(post, runId, snapshot, why = "deadline passed") {
@@ -494,7 +494,7 @@ export async function stopUnfinishedRun(post, runId, snapshot, why = "deadline p
 /**
  * Follows a started run; when the driver itself fails on the way (a control it cannot click, a
  * closed page), it stops the run and names it before rethrowing. A live run left behind holds the
- * workspace lock, so every later task of a campaign would be refused with LOCK_CONTENTION.
+ * workspace lock, so every later task of a campaign would be refused with RUN_ACTIVE.
  */
 export async function watchOrStop(watch, post, runId) {
   try {

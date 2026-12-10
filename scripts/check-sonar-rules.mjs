@@ -130,6 +130,24 @@ export function profileRules(language, plugin = sonarjs, profile = QUALITY_PROFI
   );
 }
 
+// eslint-plugin-sonarjs 4.2.3 turned `no-empty-test-file` (S2187) off in `recommended`, because the
+// rule reports every file without a test call; SonarCloud runs it on test sources only while its
+// quality profile still activates it. Without this the gate silently lost the rule, so it is
+// layered on for files that name themselves tests. A rule the plugin no longer ships fails closed.
+export const TEST_FILE_RULE = "sonarjs/no-empty-test-file";
+const testFilesOf = (extensions) => ["test", "spec"].map((kind) => `**/*.${kind}.{${extensions}}`);
+
+/** The test-file-only rules the given profile language activates. */
+export function testFileRules(language, plugin = sonarjs, profile = QUALITY_PROFILE) {
+  const rule = plugin.rules[TEST_FILE_RULE.slice("sonarjs/".length)];
+  if (rule === undefined)
+    throw new Error(`the Sonar rule ${TEST_FILE_RULE} is not shipped by the installed plugin`);
+  const key = sonarRuleKey(rule);
+  return key !== undefined && new Set(profile[language]).has(key)
+    ? { [TEST_FILE_RULE]: "error" }
+    : {};
+}
+
 /** A TypeScript file under the UI package, whose own ESLint config carries no type information. */
 export function isUiTypeScriptFile(path) {
   return path.startsWith(UI_ROOT + sep) && /\.tsx?$/u.test(path);
@@ -146,6 +164,16 @@ export function createEngine() {
     overrideConfig: [
       { files: TYPESCRIPT_FILES, plugins: { sonarjs }, rules: profileRules("typescript") },
       { files: JAVASCRIPT_FILES, plugins: { sonarjs }, rules: profileRules("javascript") },
+      {
+        files: testFilesOf("ts,tsx,mts,cts"),
+        plugins: { sonarjs },
+        rules: testFileRules("typescript"),
+      },
+      {
+        files: testFilesOf("js,jsx,mjs,cjs"),
+        plugins: { sonarjs },
+        rules: testFileRules("javascript"),
+      },
       {
         // A function, not a glob: override globs resolve against the config that owns the file,
         // which for UI files is the UI's own directory.

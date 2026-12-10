@@ -77,7 +77,7 @@ A `workflow-hygiene` job whose check context is `workflow hygiene`. It runs, on 
 after one checkout: actionlint 1.7.12 downloaded from the same URL and verified against the same
 SHA-256 `8aca8db9…a3d8`, invoked as `./actionlint -color .github/workflows/*.yml`; the pinned-SHA
 grep verbatim, including its `./` and `docker://` exemptions and its 40-hex pattern; zizmor 1.26.1
-through `zizmorcore/zizmor-action@70fb788f84895a7701f5643d103d587e460b5c99` (v0.6.3) with
+through `zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1` (v0.9.2, which since #4667 replaced v0.6.3) with
 `config: .github/zizmor.yml`, `advanced-security: false` and `annotations: true`, and `.github/zizmor.yml`
 itself unchanged; and OSV-Scanner through
 `google/osv-scanner-action/osv-scanner-action@a345acffa64b0eaede81a3d9aae6141214d9c8fc` (v2.6.0)
@@ -233,12 +233,12 @@ This is the first ergonomic cost of the change, and it is why D2's `!cancelled()
 red `workflow hygiene` reports every hygiene finding it found, not the first.
 
 Four availability domains become one, and this is the consequence to weigh before the phase-2 swap.
-Two of the four steps pull a container from `ghcr.io` — the zizmor action pulls
-`ghcr.io/zizmorcore/zizmor:1.26.1` and runs online audits against the GitHub API, and the OSV action
-is itself a Docker action — and the third downloads a tarball from the GitHub release CDN. Today a
-registry outage reddens `zizmor` and `Scan dependency lockfiles` while `actionlint` and `Verify
-pinned action SHAs` still report green on their own runners. Afterwards it reddens the one context
-that answers for all four. The merge outcome is identical either way, because all four are required
+Three of the four steps fetch an artifact from an external registry — the zizmor action installs the
+hash-locked zizmor 1.26.1 wheel from PyPI and runs online audits against the GitHub API, the OSV
+action is itself a Docker action that pulls its container from `ghcr.io`, and actionlint downloads a
+tarball from the GitHub release CDN. Today a registry outage reddens `zizmor` and `Scan dependency lockfiles` while
+`actionlint` and `Verify pinned action SHAs` still report green on their own runners. Afterwards it
+reddens the one context that answers for all four. The merge outcome is identical either way, because all four are required
 and any one of them red already blocks; what changes is that a re-run is no longer targetable at the
 one gate that failed. At roughly 55 seconds for the whole bundle, re-running all four is not a cost
 worth designing around — but the collapse is real and is not implied by "fewer contexts".

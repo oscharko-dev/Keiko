@@ -37,7 +37,7 @@ not defaults:
   repositories only: `POST /api/projects` with its canonical real path and no `selectionIntent`
   (an explicit folder selection would also grant package-script trust), repeated without harm on
   every run. A refusal prints the server's own code and message, for example `MISSING_REPOSITORY`,
-  `LOCK_CONTENTION` or `INVALID_BASE_BRANCH`.
+  `RUN_ACTIVE` or `INVALID_BASE_BRANCH`.
 - **No implicit trust.** `wb-trust.mjs` takes `grant` or `revoke`; neither is a default.
 
 ## Environment

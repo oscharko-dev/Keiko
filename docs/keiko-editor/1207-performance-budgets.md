@@ -116,14 +116,16 @@ available standalone via `npm run check:editor-bundle-size`.
 The owner-requested Dependabot #4062 update retains every existing ceiling and runtime-import
 allow-list entry. The Linux production export has zero first-load Monaco markers, 1,002.5 KiB
 shipped lazy runtime against B2's 2,560-KiB budget, and a 108.3-KiB largest worker against B3's
-750-KiB budget. The detailed measured export is `docs/release/1209-bundle-evidence.json`.
+750-KiB budget. The measured export of that update was recorded in `docs/release/1209-bundle-evidence.json`, which
+the group below since renewed.
 
 The Dependabot group #4668 (integrated in #4667, 2026-12-10) moves Monaco to 0.58.0 and retains every
 ceiling and runtime-import allow-list entry. The Linux production export has zero first-load Monaco
 markers across 21 first-load scripts, 1,042.3 KiB shipped lazy runtime against B2 and a 116.1-KiB
 largest worker against B3. The group's Next.js 16.5.0 would have grown the first-load JavaScript from
 348,931 B to 349,677 B, 493 B over the ceiling below, all of it in Next's framework chunks; it is held
-at 16.4.6 until #4670 reclaims that margin, and the export measures 348,931 B again.
+at 16.4.6 until #4670 reclaims that margin, and the export measures 348,931 B again. The detailed
+measured export is `docs/release/1209-bundle-evidence.json`.
 
 The first-load initial-page ceiling stays at 349,184 B after PR #4581 (epic #4491) reclaimed margin
 instead of raising it. Accepting every attachment format had pulled the attachment reader client

@@ -596,6 +596,11 @@ ADR-0021 D1 staged bundle and are registry dependencies again; the bundle keeps 
 ancestors. The registry-install smoke now checks the reviewed peer pin of every staged ancestor
 against the lockfile instead of the TUF ancestor alone.
 
+`@sigstore/verify` 4.1.4 and `@sigstore/core` 4.0.2 close GHSA-8fj9-f6hx-pqxx (low, 2026-12-08; core
+`<=4.0.1`, verify `<=4.1.3`), the advisory against the verification chain that `sigstore` loads.
+`@sigstore/verify` 4.1.5 (2026-12-09,
+tighter certificate and transparency-log checks) is taken after the 7-day cooldown.
+
 **Retained, with a matching Dependabot ignore:**
 
 | Proposal                    | Retained at | Reason                                                                                                                                                                                                                                                                                                                                                                                          |

@@ -130,7 +130,7 @@ lifecycle hook.
 | tuf-js                | 6.0.3   | MIT           | LICENSE               | Unchanged registry child      |
 | @tufjs/models         | 5.0.3   | MIT           | LICENSE               | Unchanged registry child      |
 | @tufjs/canonical-json | 2.0.0   | MIT           | LICENSE               | Unchanged registry child      |
-| minimatch             | 11.0.10 | BlueOak-1.0.0 | LICENSE.md            | Registry leaf (`^11.0.9`)     |
+| minimatch             | 11.0.10 | BlueOak-1.0.0 | LICENSE.md            | Registry child (`^11.0.9`)    |
 
 ### 2.2 Denied — explicit deny rows
 

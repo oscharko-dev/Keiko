@@ -1092,8 +1092,11 @@ for a completed task it keeps waiting (#4491).
 `project.removal` records every removal of a repository from Keiko under the request's correlation
 id: the closed `outcome` (`removed`, `refused-coding-tasks`, `refused-run-active`), `chatCount` (the
 chats removed with it) and `codingHistoryRemoved`, never a path or a name. The repository's sealed
-image attachments are purged before its rows go, and only once it is known removable (not one root of
-a multi-root workspace), so a vault fault leaves it in place for a retry (#4666).
+image attachments are enumerated once before its rows go, and only once it is known removable (not
+one root of a multi-root workspace), so a vault fault leaves it in place for a retry. They are deleted
+only after the rows are committed away, so a removal that does not happen loses no image; a failed
+deletion cannot fail the removal and is reported once as a body-free diagnostic from
+`store-handlers.attachment-purge` (the image then keeps its time to live) (#4666).
 
 `coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
 left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:

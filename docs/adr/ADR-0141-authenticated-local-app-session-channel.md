@@ -544,6 +544,12 @@ binding, the current app session, the explicit delivery intent, and the selected
 capability. Only the existing Model Gateway content-part contract receives the resulting data URL.
 SQLite chat text, evidence, diagnostics, and delivery projections remain body-free. Hard chat purge
 deletes bound sealed blobs before deleting the chat row and fails closed if custody cleanup fails.
+Removing a repository from Keiko (#4666, #4667) is the only other path that deletes them: the BFF
+enumerates the removed repository's sealed blobs once before its rows go, so a vault fault leaves the
+repository in place for a retry, deletes them only after the rows are committed away, and reports a
+failed deletion once as a body-free diagnostic instead of failing the removal (the blob then keeps
+its time to live). The browser only revokes its previews and empties its staging area for the
+removed repository's chats; it never sends a delete request for them.
 
 ## W1.5 finalization (Issue #2478)
 

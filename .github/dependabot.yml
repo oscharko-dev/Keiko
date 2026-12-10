@@ -23,6 +23,9 @@ updates:
         patterns:
           - "*"
     ignore:
+      # Holds are written with `update-types`, never `versions`: Dependabot applies a `versions`
+      # range to security updates too, so a fix released only inside a held range would open no
+      # pull request, while `update-types` leave security updates untouched.
       # The Vitest 5 major is deferred by a reviewed disposition (docs/release/2296-dependency-security-
       # closeout.md, "major-deferred", #3474): Stryker 10 with Vitest 5 reports zero killed mutants, so
       # the security mutation evidence would be meaningless. Dependabot must stop reopening it until
@@ -39,7 +42,7 @@ updates:
       # typescript-eslint 8.73 adds `no-unsafe-class-instance-assignment` to `strictTypeChecked`
       # (214 sites, #4577). Adopting the rule is its own change, which removes this entry.
       - dependency-name: typescript-eslint
-        versions: [">=8.73.0"]
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       # TypeScript 7 is `major-deferred` in the same closeout document (the programmatic API lane,
       # #2269/#2270). Proposed inside the daily group it made `npm ci` fail with ERESOLVE in every
       # job, because typescript-eslint 8.x accepts `typescript >=4.8.4 <6.1.0`; the whole group's
@@ -57,36 +60,46 @@ updates:
       # artifact (`COMPONENT_LICENSE_DECISIONS` in scripts/check-workspace-supply-chain.mjs): any other
       # version fails the review, so it moves with a new reviewed decision, never in the daily group.
       - dependency-name: elkjs
-        versions: [">0.12.1"]
+        update-types:
+          [
+            "version-update:semver-patch",
+            "version-update:semver-minor",
+            "version-update:semver-major",
+          ]
       - dependency-name: entities
+        update-types: ["version-update:semver-major"]
+      - dependency-name: jsdom
         update-types: ["version-update:semver-major"]
       # cross-spawn 8 (#4669) is ESM-only with no default export and rewrites the Windows command
       # resolution of the MCP stdio launch path; no CI job runs that path on Windows yet.
       - dependency-name: cross-spawn
         update-types: ["version-update:semver-major"]
-      - dependency-name: jsdom
-        update-types: ["version-update:semver-major"]
       # Next.js 16.5 grows the static export's first-load JavaScript past the ceiling in
       # scripts/editor-bundle-size.budget.json (+746 B on Linux, #4670). It moves with the margin
       # that reclaims it; config and framework stay one version.
       - dependency-name: next
-        versions: [">=16.5.0"]
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: eslint-config-next
-        versions: [">=16.5.0"]
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: axe-core
-        versions: [">4.14.0"]
+        update-types:
+          [
+            "version-update:semver-patch",
+            "version-update:semver-minor",
+            "version-update:semver-major",
+          ]
       # Stryker 10.1.1's instrumenter requires `@babel/core` and `@babel/parser` `~8.0.0`. Taking 8.1
       # (Dependabot #4528) moves only the hoisted copy and nests a third Babel tree for Stryker, for a
       # development-only toolchain; the closeout document records it. Revisit with a Stryker that
       # accepts 8.1.
       - dependency-name: "@babel/core"
-        versions: [">=8.1.0"]
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: "@babel/parser"
-        versions: [">=8.1.0"]
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       # Playwright 1.65's Firefox 159 build exits on signal 11 rendering the memory-journal Journal
       # rows (#4524); revisit with a Playwright release that ships a newer Firefox build.
       - dependency-name: "@playwright/test"
-        versions: [">=1.65.0"]
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     cooldown:
       default-days: 7
 
