@@ -6303,18 +6303,6 @@
     },
     {
       "path": "packages/keiko-server/src/workspace-manifest-routes.ts",
-      "owner": "handleAddWorkspaceRoot",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/workspace-manifest-routes.ts",
-      "owner": "handleFocusWorkspaceRoot",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/workspace-manifest-routes.ts",
       "owner": "handleGetWorkspaceManifest",
       "kind": "unregistered-catch",
       "count": 1
@@ -6322,18 +6310,6 @@
     {
       "path": "packages/keiko-server/src/workspace-manifest-routes.ts",
       "owner": "handleListWorkspaceManifests",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/workspace-manifest-routes.ts",
-      "owner": "handleRemoveWorkspaceRoot",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/workspace-manifest-routes.ts",
-      "owner": "handleReorderWorkspaceRoots",
       "kind": "unregistered-catch",
       "count": 1
     },

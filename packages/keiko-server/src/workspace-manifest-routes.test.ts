@@ -283,6 +283,35 @@ describe("workspace manifest routes", () => {
     expect(acceptedBody.manifest.roots.map((root) => root.canonicalRoot)).toEqual([rootA, rootB]);
   });
 
+  // #4667: the four root routes share one handler; a refused change is findable in the log under
+  // the request's correlation id, without the path or the request body.
+  it("records a refused root change under the request's correlation id, body-free", async () => {
+    const manifest = await alphaManifest();
+    const refused = await fetch(requestUrl(`/api/workspaces/${manifest.workspaceId}/roots`), {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        projectPath: rootB,
+        dispatch: {
+          ...dispatch(manifest),
+          rootRef: "root-foreign",
+          rootIdentityDigest: "f".repeat(64),
+        },
+      }),
+    });
+
+    expect(refused.status).toBe(403);
+    const entries = diagnostics.filter((record) => record.operation === "workspace.root.add");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      correlationId: TEST_CORRELATION_ID,
+      source: "workspace-manifest-routes",
+      errorClass: "WorkspaceManifestError",
+    });
+    expect(JSON.stringify(entries[0])).not.toContain(rootA);
+    expect(JSON.stringify(entries[0])).not.toContain(rootB);
+  });
+
   it("serves a manifest without a task-domain binding field and 404s an unknown workspace id", async () => {
     const manifest = await alphaManifest();
     const found = await fetch(requestUrl(`/api/workspaces/${manifest.workspaceId}`), {

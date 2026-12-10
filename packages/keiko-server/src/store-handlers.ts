@@ -17,6 +17,7 @@ import {
 // applied uniformly by the server layer. JSON body reading is bounded by MAX_STORE_BODY_BYTES.
 
 import type { IncomingMessage } from "node:http";
+import { readBoundedRequestBody, RequestBodyTooLargeError } from "./bounded-request-body.js";
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
@@ -209,48 +210,16 @@ const PROJECT_REMOVAL_OPERATION = defineActivityLogOperation({
   proofIds: ["project.removal.outcome"],
 });
 
-class BodyTooLargeError extends Error {
-  public constructor() {
-    super("body too large");
-    this.name = "BodyTooLargeError";
-  }
-}
-
 // ──────────────────────────────────────────────────────────────────────────
 // Body parsing helpers
 // ──────────────────────────────────────────────────────────────────────────
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let capped = false;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > MAX_STORE_BODY_BYTES) {
-        if (!capped) {
-          capped = true;
-          chunks.length = 0;
-          reject(new BodyTooLargeError());
-          req.resume();
-        }
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (!capped) resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    req.on("error", reject);
-  });
-}
-
 async function readJsonObject(req: IncomingMessage): Promise<Record<string, unknown>> {
   let raw: string;
   try {
-    raw = await readBody(req);
+    raw = await readBoundedRequestBody(req, MAX_STORE_BODY_BYTES);
   } catch (error) {
-    if (error instanceof BodyTooLargeError) throw error;
+    if (error instanceof RequestBodyTooLargeError) throw error;
     throw new InvalidRequest("Failed to read request body.");
   }
   let parsed: unknown;
@@ -303,7 +272,7 @@ async function runHandler(worker: () => Promise<RouteResult> | RouteResult): Pro
   try {
     return await worker();
   } catch (error) {
-    if (error instanceof BodyTooLargeError) return payloadTooLarge();
+    if (error instanceof RequestBodyTooLargeError) return payloadTooLarge();
     if (error instanceof InvalidRequest) return badRequest("INVALID_REQUEST", error.message);
     if (error instanceof UiStoreError) return uiStoreErrorResult(error);
     throw error;

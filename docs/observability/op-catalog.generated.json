@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "302aa5ec097c8c0940a2e20ace355f0760d33247afd565389ec7d900e4124011",
+    "catalogDigest": "64f5c1055ba18b9f73cbce0685f32a7608eca459d11c780ac811fb9679df54ea",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -51316,8 +51316,8 @@
         },
         "failureClasses": ["project-removal"],
         "proofIds": ["project.removal.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:182",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:773"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:183",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:742"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -51350,8 +51350,8 @@
         },
         "failureClasses": ["workspace-reconnect"],
         "proofIds": ["project.workspace.reconnect.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:158",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:665"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:159",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:634"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139914,7 +139914,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:1765",
+      "site": "packages/keiko-server/src/store-handlers.ts:1734",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -139942,21 +139942,21 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/workspace-manifest-routes.ts:144",
+      "site": "packages/keiko-server/src/workspace-manifest-routes.ts:145",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/workspace-manifest-routes.ts:154",
+      "site": "packages/keiko-server/src/workspace-manifest-routes.ts:155",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "DELETE /api/projects",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:834",
+      "site": "packages/keiko-server/src/store-handlers.ts:803",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140103,7 +140103,7 @@
     {
       "op": "POST /api/repositories/clone",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:213",
+      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:181",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144357,26 +144357,26 @@
     {
       "op": "project.create.trust.grant",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:516",
+      "site": "packages/keiko-server/src/store-handlers.ts:485",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "project.removal",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:184",
+      "site": "packages/keiko-server/src/store-handlers.ts:185",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:160",
+      "site": "packages/keiko-server/src/store-handlers.ts:161",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:681",
+      "site": "packages/keiko-server/src/store-handlers.ts:650",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145321,7 +145321,7 @@
     {
       "op": "workspace.root.restore.reason",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/workspace-manifest-routes.ts:181",
+      "site": "packages/keiko-server/src/workspace-manifest-routes.ts:182",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     }
