@@ -13,32 +13,9 @@ import { ApiError } from "./api";
 import { bffFetchJson } from "./http";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { saveTextDownload } from "./browser-download";
+import { CODING_HISTORY_CHANGED } from "./coding-history-events";
 
 const ROOT = "/api/coding-workbench/history";
-/** An update's event carries the server's task record, so an open session shows it at once. */
-export const CODING_HISTORY_CHANGED = "keiko:coding-history-changed";
-
-/**
- * A repository removed together with its Coding History is named in the event, so a window that
- * shows or follows one of its tasks lets go of it instead of reading a task that no longer exists.
- */
-export function notifyCodingHistoryRepositoryRemoved(projectPath: string): void {
-  window.dispatchEvent(
-    new CustomEvent(CODING_HISTORY_CHANGED, { detail: { removedRepository: projectPath } }),
-  );
-}
-
-/** The repository a history change removed, or undefined for any other change. */
-export function removedRepositoryOf(event: Event): string | undefined {
-  if (!(event instanceof CustomEvent)) return undefined;
-  const detail: unknown = event.detail;
-  return typeof detail === "object" &&
-    detail !== null &&
-    "removedRepository" in detail &&
-    typeof detail.removedRepository === "string"
-    ? detail.removedRepository
-    : undefined;
-}
 
 export async function fetchCodingHistory(): Promise<readonly CodingHistoryTask[]> {
   await codingAppSessionPairingSettled();

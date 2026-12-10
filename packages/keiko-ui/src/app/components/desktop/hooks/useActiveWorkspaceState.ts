@@ -52,6 +52,7 @@ interface State {
   readonly loading: boolean;
   readonly switching: boolean;
   readonly error: string | null;
+  readonly readFailed: boolean;
   readonly inventoryUnavailable: boolean;
 }
 
@@ -67,11 +68,13 @@ interface ReadCommit {
 // refused — dropping that refusal would leave the operator with no sign it happened (AGENTS.md §7).
 type ReloadMode = "settle" | "reconcile";
 
+// `read-failed` says the binding could not be read, so the one shown is no longer confirmed;
+// `refused` says only that a mutation was refused: the binding read last still stands (#4666).
 type Action =
   | { readonly kind: "load-start" }
   | { readonly kind: "mutate-start" }
   | ({ readonly kind: ReloadMode } & ReadCommit)
-  | { readonly kind: "fail"; readonly error: string };
+  | { readonly kind: "read-failed" | "refused"; readonly error: string };
 
 const INITIAL: State = {
   instances: [],
@@ -79,6 +82,7 @@ const INITIAL: State = {
   loading: true,
   switching: false,
   error: null,
+  readFailed: false,
   inventoryUnavailable: false,
 };
 
@@ -89,6 +93,7 @@ function committed(read: ReadCommit, error: string | null): State {
     loading: false,
     switching: false,
     error,
+    readFailed: false,
     inventoryUnavailable: read.inventoryUnavailable,
   };
 }
@@ -103,7 +108,9 @@ function reducer(state: State, action: Action): State {
       return committed(action, null);
     case "reconcile":
       return committed(action, state.error);
-    case "fail":
+    case "read-failed":
+      return { ...state, loading: false, switching: false, error: action.error, readFailed: true };
+    case "refused":
       return { ...state, loading: false, switching: false, error: action.error };
     default:
       return state;
@@ -164,6 +171,11 @@ async function runMutation(action: () => Promise<unknown>): Promise<MutationOutc
   }
 }
 
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
+}
+
 function messageFor(error: unknown, t: I18nTranslate): string {
   // The restore-verification sentinel is UI-authored text and must speak the operator's locale;
   // its Error message is only a non-localized safety net (review finding on #2841).
@@ -176,6 +188,9 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   if (error instanceof TaskWorkspaceRepairOperatorRequiredError) {
     return t("workspace.binding.repairOperatorRequired");
   }
+  // The server refuses a workspace change during a Coding run with English text; its code names the
+  // case, so the person reads it in their own language (#4667).
+  if (errorCodeOf(error) === "RUN_ACTIVE") return t("workspace.binding.runActive");
   // ApiError extends Error and already carries the redacted server message, so a single Error check
   // covers it. Avoids importing ApiError here so AppShell's import graph does not require the @/lib/api
   // `ApiError` export to exist on every test mock of that module.
@@ -247,7 +262,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       return operationSeqRef.current === operationSeq;
     } catch (error) {
       if (operationSeqRef.current !== operationSeq) return false;
-      dispatch({ kind: "fail", error: messageFor(error, t) });
+      dispatch({ kind: "read-failed", error: messageFor(error, t) });
       return false;
     }
   }, [reload, t]);
@@ -262,7 +277,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
         await reload(operationSeq, mode);
       } catch (error) {
         if (operationSeqRef.current === operationSeq) {
-          dispatch({ kind: "fail", error: messageFor(error, t) });
+          dispatch({ kind: "read-failed", error: messageFor(error, t) });
         }
       }
     },
@@ -293,7 +308,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       inFlightMutationsRef.current -= 1;
       if (!outcome.ok) {
         if (mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq) {
-          dispatch({ kind: "fail", error: messageFor(outcome.error, t) });
+          dispatch({ kind: "refused", error: messageFor(outcome.error, t) });
         }
         return false;
       }
@@ -402,6 +417,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       loading: state.loading,
       switching: state.switching,
       error: state.error,
+      readFailed: state.readFailed,
       inventoryUnavailable: state.inventoryUnavailable,
       refresh,
       switchTo,
@@ -417,6 +433,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       state.loading,
       state.switching,
       state.error,
+      state.readFailed,
       state.inventoryUnavailable,
       activeBinding,
       activeInstance,

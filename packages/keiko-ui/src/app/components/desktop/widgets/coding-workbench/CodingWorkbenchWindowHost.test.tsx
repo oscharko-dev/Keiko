@@ -90,7 +90,7 @@ const BOUND: WorkspaceBinding = {
 };
 
 function workspaceState(
-  state: Partial<Pick<ActiveWorkspaceApi, "loading" | "error" | "activeBinding">>,
+  state: Partial<Pick<ActiveWorkspaceApi, "loading" | "error" | "readFailed" | "activeBinding">>,
 ): ActiveWorkspaceApi {
   const activeBinding = state.activeBinding ?? null;
   return {
@@ -101,6 +101,7 @@ function workspaceState(
     loading: state.loading ?? false,
     switching: false,
     error: state.error ?? null,
+    readFailed: state.readFailed ?? false,
     inventoryUnavailable: false,
   } as unknown as ActiveWorkspaceApi;
 }
@@ -259,7 +260,7 @@ describe("CodingWorkbenchWindowHost", () => {
       </ActiveWorkspaceProvider>,
     );
     view.rerender(
-      <ActiveWorkspaceProvider value={workspaceState({ error: "unavailable" })}>
+      <ActiveWorkspaceProvider value={workspaceState({ error: "unavailable", readFailed: true })}>
         <CodingWorkbenchWindowHost cfg={{}} context={context} />
       </ActiveWorkspaceProvider>,
     );
@@ -281,7 +282,7 @@ describe("CodingWorkbenchWindowHost", () => {
   });
 
   it("follows a binding that is present even while a later read is pending or failed", () => {
-    for (const state of [{ loading: true }, { error: "unavailable" }]) {
+    for (const state of [{ loading: true }, { error: "unavailable", readFailed: true }]) {
       windowRendered.mockClear();
       diagnostics.writes = [];
       const context = contextFixture({ selectedRoot: "/repos/shell", activeBinding: BOUND });

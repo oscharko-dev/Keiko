@@ -7,6 +7,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceBinding, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import { useActiveWorkspaceState } from "./useActiveWorkspaceState";
+import { EN_MESSAGES } from "@/lib/i18n-messages.en";
 import { useCodingTaskSession } from "../widgets/coding-workbench/useCodingTaskSession";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionEstablished } from "@/lib/coding-app-session-client";
@@ -743,6 +744,93 @@ describe("useActiveWorkspaceState", () => {
       expect(result.current.error).toBe("locked");
     });
     expect(result.current.switching).toBe(false);
+  });
+
+  // #4667: the server refuses a workspace change during a Coding run with English text; the person
+  // reads the catalog sentence of their language instead.
+  it("shows a run-active refusal in the catalog's words, not the server's English text", async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.startsWith("/api/task-workspaces/active") && method === "GET") {
+        return Promise.resolve(json({ active: null }));
+      }
+      if (url.startsWith("/api/task-workspaces?")) {
+        return Promise.resolve(json({ instances: [] }));
+      }
+      return Promise.resolve(
+        json({ error: { code: "RUN_ACTIVE", message: "A coding run is still active." } }, 409),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useActiveWorkspaceState());
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    await act(async (): Promise<void> => {
+      await result.current.pause("ws-1");
+    });
+    await waitFor(() => {
+      expect(result.current.error).toBe(EN_MESSAGES["workspace.binding.runActive"]);
+    });
+  });
+
+  // #4666: a refused Clear active during a Coding run said nothing about the binding, yet every
+  // Workbench surface read the refusal as an unreadable binding: "The selected checkout could not
+  // be opened" and "Workspace refresh failed" while the run went on in a healthy checkout.
+  it("keeps the binding confirmed when a mutation is refused, and unconfirmed only after a failed read", async () => {
+    const state: RouterState = {
+      active: {
+        instance: instance("ws-1", "/wt/1"),
+        binding: binding("ws-1", "/wt/1"),
+        pointer: {},
+      },
+      instances: [instance("ws-1", "/wt/1")],
+    };
+    let activeReadFails = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = requestMethod(init);
+        if (url === "/api/task-workspaces/active" && method === "DELETE") {
+          return Promise.resolve(
+            json({ error: { code: "RUN_ACTIVE", message: "A coding run is still active." } }, 409),
+          );
+        }
+        if (activeReadFails && url.startsWith("/api/task-workspaces/active")) {
+          return Promise.resolve(json({ error: { code: "INTERNAL", message: "redacted" } }, 503));
+        }
+        return workspaceReadResponse(state, url, method) ?? Promise.resolve(json({}, 404));
+      }),
+    );
+    const { result } = renderHook(() => useActiveWorkspaceState());
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    expect(result.current.activeRoot).toBe("/wt/1");
+    expect(result.current.readFailed).toBe(false);
+
+    let cleared = true;
+    await act(async (): Promise<void> => {
+      cleared = await result.current.clearActive();
+    });
+
+    expect(cleared).toBe(false);
+    expect(result.current.error).toBe(EN_MESSAGES["workspace.binding.runActive"]);
+    expect(result.current.readFailed).toBe(false);
+    expect(result.current.activeRoot).toBe("/wt/1");
+
+    activeReadFails = true;
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    expect(result.current.readFailed).toBe(true);
+
+    activeReadFails = false;
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    expect(result.current.readFailed).toBe(false);
+    expect(result.current.error).toBeNull();
   });
 
   describe("repair", () => {

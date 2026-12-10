@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
-import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-api";
+import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-events";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { CodingWorkbenchRepositorySelector } from "./CodingWorkbenchRepositorySelector";
 import { REMOVE_TIMEOUT_MS, SECOND_QUESTION_ARM_MS } from "./CodingWorkbenchRepositoryRemove";
@@ -75,6 +75,7 @@ function activeWorkspace(refresh: () => Promise<boolean>): ActiveWorkspaceApi {
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    readFailed: false,
     refresh,
     switchTo: settled,
     clearActive: settled,

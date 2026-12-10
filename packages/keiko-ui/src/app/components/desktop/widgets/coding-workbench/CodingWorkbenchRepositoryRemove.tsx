@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { ApiError, deleteProject } from "@/lib/api";
-import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-api";
+import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";

@@ -249,6 +249,7 @@ const EMPTY_WORKSPACE = {
   loading: false,
   switching: false,
   error: null,
+  readFailed: false,
   refresh: (): Promise<boolean> => Promise.resolve(true),
 } as const;
 
@@ -852,7 +853,7 @@ type WorkbenchWorkspaceApi = UseCodingWorkbenchRuntimeInput["workspace"];
 /** The live active root, or null when the read failed — one definition, so the surfaces that
  * consume it (the editor bridge, the changes panel, the run-workspace lock) cannot disagree. */
 function liveWorkspaceRootOf(workspace: WorkbenchWorkspaceApi): string | null {
-  return workspace.error === null ? (workspace.activeBinding?.activeRoot ?? null) : null;
+  return workspace.readFailed ? null : (workspace.activeBinding?.activeRoot ?? null);
 }
 
 /** True while the live binding is unsettled and therefore proves nothing about where it points. */
@@ -896,7 +897,7 @@ function liveRepositoryTrustBindingOf(
 ): CodingWorkbenchRepositoryTrustBinding | null {
   const instance = workspace.activeInstance;
   if (
-    workspace.error !== null ||
+    workspace.readFailed ||
     workspaceBindingPendingOf(workspace) ||
     instance === null ||
     workspace.activeBinding?.workspaceId !== instance.workspaceId ||
@@ -964,7 +965,7 @@ function useRunWorkspaceBinding(
     live: liveWorkspaceIdentity(activeWorkspace, state),
     // An unreadable binding is as unsettled as a switching one: it proves nothing about where the
     // pointer now points, so it must not be read as a divergence from the run's workspace.
-    bindingPending: workspaceBindingPendingOf(activeWorkspace) || activeWorkspace.error !== null,
+    bindingPending: workspaceBindingPendingOf(activeWorkspace) || activeWorkspace.readFailed,
   });
 }
 
@@ -1432,7 +1433,7 @@ export function CodingWorkbenchWindow({
     branchError: branchInventory.error !== null,
     branchDenied: branchInventory.denied,
     workspaceLoading: locationSelectionPending(activeWorkspace, history, historySelection),
-    workspaceError: activeWorkspace.error !== null,
+    workspaceError: activeWorkspace.readFailed,
     runIsActive,
     locationsPending: executionLocationsPending(state),
     activationTrigger,

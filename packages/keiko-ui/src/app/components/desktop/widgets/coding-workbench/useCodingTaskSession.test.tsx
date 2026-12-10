@@ -7,7 +7,7 @@ import { useCodingTaskSession } from "./useCodingTaskSession";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
-import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-api";
+import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 
 const scopeEffects = vi.hoisted(() => ({ deferred: false }));
 vi.mock("react", async (importOriginal) => {
@@ -84,6 +84,7 @@ function activeWorkspace(): ActiveWorkspaceApi {
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    readFailed: false,
     refresh: action,
     switchTo: action,
     clearActive: action,

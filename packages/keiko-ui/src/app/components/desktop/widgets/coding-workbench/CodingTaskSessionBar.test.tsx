@@ -21,7 +21,6 @@ import * as historyApi from "@/lib/coding-history-api";
 import * as inputApi from "@/lib/jira-human-input-api";
 
 vi.mock("@/lib/coding-history-api", () => ({
-  CODING_HISTORY_CHANGED: "keiko:coding-history-changed",
   fetchCodingTask: vi.fn(),
   updateCodingTask: vi.fn(),
 }));

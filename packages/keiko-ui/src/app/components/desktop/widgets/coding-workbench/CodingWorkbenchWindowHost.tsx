@@ -119,7 +119,7 @@ function handledHistoryPatch(restoringHistory: boolean): WindowCfgRecord {
 // to wait for.
 function activeBindingKnown(workspace: ActiveWorkspaceApi | null): boolean {
   // No provider reads as `undefined`, which is not null: known.
-  return workspace?.activeBinding !== null || (!workspace.loading && workspace.error === null);
+  return workspace?.activeBinding !== null || (!workspace.loading && !workspace.readFailed);
 }
 
 function shellSeed(context: WindowRenderContext): { readonly root: string | null } | null {

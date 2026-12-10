@@ -14,12 +14,8 @@ import type {
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
-import {
-  CODING_HISTORY_CHANGED,
-  fetchCodingTask,
-  removedRepositoryOf,
-  updateCodingTask,
-} from "@/lib/coding-history-api";
+import { fetchCodingTask, updateCodingTask } from "@/lib/coding-history-api";
+import { CODING_HISTORY_CHANGED, removedRepositoryOf } from "@/lib/coding-history-events";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";

@@ -39,7 +39,6 @@ const previewMock = vi.hoisted(() => vi.fn());
 const githubGrantMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/coding-history-api", () => ({
-  CODING_HISTORY_CHANGED: "keiko:coding-history-changed",
   fetchCodingTask: historyTaskMock,
   updateCodingTask: vi.fn(),
 }));
@@ -165,6 +164,7 @@ function workspaceApi(overrides: Partial<ActiveWorkspaceApi> = {}): ActiveWorksp
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    readFailed: false,
     refresh: vi.fn(() => Promise.resolve(true)),
     switchTo: vi.fn(() => Promise.resolve(true)),
     clearActive: vi.fn(() => Promise.resolve(true)),

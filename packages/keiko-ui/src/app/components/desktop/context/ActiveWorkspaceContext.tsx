@@ -35,8 +35,14 @@ export interface ActiveWorkspaceApi {
   readonly inventoryUnavailable: boolean;
   // True while a switch/pause/resume/handoff/provision mutation is in flight (atomic-switch guard).
   readonly switching: boolean;
-  // The last action error (already redacted server-side), or null.
+  // The last action error (already redacted server-side), or null: a refused mutation's reason or a
+  // failed read's.
   readonly error: string | null;
+  // True when the LAST read of the active binding failed: the binding shown is the last one the
+  // server confirmed and proves nothing about where the pointer now points. A refused mutation leaves
+  // it as it was — the server changed nothing, so the binding read last still stands (#4666).
+  // Cleared by the next read that succeeds.
+  readonly readFailed: boolean;
   // Re-fetch the inventory and the active binding.
   readonly refresh: () => Promise<boolean>;
   // Every mutation below resolves `false` if and ONLY IF the wire call was refused (the redacted

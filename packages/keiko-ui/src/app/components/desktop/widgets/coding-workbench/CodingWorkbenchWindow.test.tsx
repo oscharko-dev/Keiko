@@ -540,6 +540,7 @@ function activeWorkspaceWithBinding(
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    readFailed: false,
     refresh: vi.fn(() => Promise.resolve(true)),
     switchTo: vi.fn(() => Promise.resolve(true)),
     clearActive: vi.fn(() => Promise.resolve(true)),
@@ -5493,7 +5494,7 @@ describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
   it.each<Partial<ActiveWorkspaceApi>>([
     { loading: true },
     { switching: true },
-    { error: "workspace unavailable" },
+    { error: "workspace unavailable", readFailed: true },
     { activeInstance: null },
     { activeBinding: null },
   ])("withholds trust while the workspace binding is unsettled: %j", (unsettled) => {
@@ -5503,6 +5504,21 @@ describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
     });
     expect(trustStatusMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId("coding-workbench-trust-affordance")).not.toBeInTheDocument();
+  });
+
+  // #4666: a mutation another surface had refused (Clear active during a run) left the binding
+  // standing; reading its reason as an unreadable binding withheld everything bound to it.
+  it("reads trust for a binding a refused mutation left standing", async () => {
+    trustStatusMock.mockResolvedValue(trustStatus("/repos/keiko", "restricted"));
+    renderWorkbench(scriptTrustPausedState(), actions(), undefined, {
+      ...activeWorkspaceWithBinding("/repos/keiko", "/repos/keiko"),
+      error: "A Coding run is still active.",
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Trust this repository's build files" }),
+    ).toBeEnabled();
+    expect(trustStatusMock).toHaveBeenCalledWith("/repos/keiko");
   });
 
   it("shows the allow action once the bound workspace resolves as restricted", async () => {
@@ -8766,7 +8782,7 @@ describe("newTaskReferenceRoot", () => {
   it.each([
     ["loading", { loading: true }],
     ["switching", { switching: true }],
-    ["unreadable", { error: "binding read failed" }],
+    ["unreadable", { error: "binding read failed", readFailed: true }],
   ] as const)("is the selected repository while the live binding is %s", (_name, unsettled) => {
     const workspace = {
       ...activeWorkspaceWithBinding(REPOSITORY, "/worktrees/task-1"),

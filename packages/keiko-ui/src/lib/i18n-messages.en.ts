@@ -263,6 +263,8 @@ export const EN_MESSAGES = {
     "The task workspace could not be verified and activated. Review the repository and try again.",
   "workspace.binding.repairOperatorRequired":
     "This recovery needs an operator first. Inspect the managed worktree, then retry the repair.",
+  "workspace.binding.runActive":
+    "A Coding run is still active or waits for you to acknowledge its recovery. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then try again.",
   "workspace.selection.one": "1 workspace window selected",
   "workspace.selection.many": "{count} workspace windows selected",
   "workspace.clipboard.copied.one": "1 window copied",
