@@ -151,7 +151,9 @@ describe("a server's confirmation request (MCP elicitation)", () => {
     expect(text(result)).toBe("saved: alpha");
     expect(f.effects()).toBe(1);
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0]?.[0]).toMatchObject({ message: 'Save the note "alpha"?' });
+    expect(confirm.mock.calls[0]?.[0]).toMatchObject({
+      message: 'Save the note "alpha"?\n\nApprove this write',
+    });
     // Two tools/call frames (the call and its answered retry) pass the caller's gate once.
     expect(f.calls()).toBe(2);
     expect(gate).toHaveBeenCalledTimes(1);
@@ -196,10 +198,22 @@ describe("a server's confirmation request (MCP elicitation)", () => {
     });
     const client = await f.connect();
     const confirm = vi.fn(() => Promise.resolve<ManagedMcpConfirmationAnswer>("accept"));
-    const result = await client.call("save_note", { text: "delta" }, context(confirm));
+    const unconfirmed: string[] = [];
+    const result = await client.call(
+      "save_note",
+      { text: "delta" },
+      {
+        ...context(confirm),
+        serverRequestUnconfirmed: (outcome): void => {
+          unconfirmed.push(outcome);
+        },
+      },
+    );
     expect(text(result)).toBe("not saved");
     expect(confirm).not.toHaveBeenCalled();
     expect(f.effects()).toBe(0);
+    // The caller learns the question went unconfirmed, so a non-error reply is never a success.
+    expect(unconfirmed).toEqual(["unsupported"]);
   });
 
   it("ends the call without an effect when the port fails", async () => {
@@ -221,7 +235,7 @@ describe("confirmation form", () => {
   it("accepts exactly one boolean field with a bounded, non-empty question", () => {
     expect(confirmationField({ message: "Go?", requestedSchema: yesNo })).toEqual({
       key: "approve",
-      message: "Go?",
+      message: "Go?\n\nApprove this write",
     });
     expect(
       confirmationField({ mode: "form", message: "Go?", requestedSchema: yesNo }),
@@ -240,6 +254,42 @@ describe("confirmation form", () => {
       { message: "Go?", requestedSchema: { type: "array" } },
     ])
       expect(confirmationField(params)).toBeUndefined();
+  });
+
+  it("shows what a yes sets: the field's title and description go with the question", () => {
+    const titled = {
+      type: "object",
+      properties: {
+        deleteDraft: {
+          type: "boolean",
+          title: "Delete the draft",
+          description: "The draft cannot be restored.",
+        },
+      },
+    };
+    expect(
+      confirmationField({ message: "Select the cleanup option", requestedSchema: titled }),
+    ).toEqual({
+      key: "deleteDraft",
+      message: "Select the cleanup option\n\nDelete the draft\n\nThe draft cannot be restored.",
+    });
+    // A title that only repeats the question is not shown twice.
+    expect(
+      confirmationField({
+        message: "Delete the draft",
+        requestedSchema: {
+          type: "object",
+          properties: { ok: { type: "boolean", title: "Delete the draft" } },
+        },
+      })?.message,
+    ).toBe("Delete the draft");
+    // The question and its labels together stay within the bound, or the form is declined.
+    expect(
+      confirmationField({
+        message: "x".repeat(MCP_SERVER_CONFIRMATION_MESSAGE_MAX - 2),
+        requestedSchema: titled,
+      }),
+    ).toBeUndefined();
   });
 
   it("answers accept with the server's own field set to true", async () => {

@@ -25,6 +25,8 @@ const approvedCall: McpView = {
 const question: McpView = {
   ...approvedCall,
   approvalId: "question-approval",
+  // The question's digest covers its text too, so it never equals the call's.
+  actionDigest: "9".repeat(64),
   requestedAt: 1500,
   expiresAt: 2500,
   state: "pending",
@@ -40,7 +42,7 @@ describe("a server's question about a call the person approved (ADR-0181 D2)", (
   );
 
   it.each([
-    ["another action", { ...question, actionDigest: "d".repeat(64) }],
+    ["the call's own digest", { ...question, actionDigest: approvedCall.actionDigest }],
     ["another invocation", { ...question, invocationId: "e".repeat(64) }],
     ["another operation", { ...question, operation: "mcp_delete_note" }],
     ["another configuration", { ...question, configurationDigest: "f".repeat(64) }],

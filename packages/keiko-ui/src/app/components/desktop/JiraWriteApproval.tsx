@@ -163,13 +163,27 @@ function ActionDetails({
 }
 
 /** The MCP server's own question before it writes: untrusted text, shown as text, never as markup. */
+/** Past this length the question names how long it is; the person scrolls to read all of it. */
+const LONG_SERVER_QUESTION = 1_000;
 function ServerQuestion({ message }: { readonly message: string }): ReactNode {
   const t = useTranslate();
+  const label = t("chat.mcp.serverQuestion.label");
+  const length =
+    message.length > LONG_SERVER_QUESTION
+      ? ` · ${t("markdownEditor.characters", { count: message.length.toLocaleString() })}`
+      : "";
   return (
-    <section className={styles.cmpServerQuestion} aria-label={t("chat.mcp.serverQuestion.label")}>
-      <p className={styles.cmpDraftNote}>{t("chat.mcp.serverQuestion.label")}</p>
-      <p className={styles.cmpServerQuestionText}>{message}</p>
-    </section>
+    <div className={styles.cmpServerQuestion}>
+      <p className={styles.cmpDraftNote}>
+        {label}
+        {length}
+      </p>
+      {/* Bounded so the buttons stay in view, however long the server's question is. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable question must be keyboard-focusable (axe scrollable-region-focusable) */}
+      <section aria-label={label} tabIndex={0} className={styles.cmpServerQuestionText}>
+        {message}
+      </section>
+    </div>
   );
 }
 

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3e58a5f24ea51d4e6ec490b190896c7e2da719dfe0613f70e8c58c8f7af9b283",
+    "catalogDigest": "19d9b4dc0a335ad32b39f6458aeb64fbf5c99be451592ab68036a70eb0e83bbb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4592,8 +4592,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.marker-omitted.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:600",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:627"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:607",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:634"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4707,8 +4707,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.updated.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:226",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1385"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:227",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1392"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139960,13 +139960,13 @@
     {
       "op": "chat.tool-transcript.marker-omitted",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:603",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:610",
       "package": "keiko-server"
     },
     {
       "op": "chat.tool-transcript.updated",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:229",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:230",
       "package": "keiko-server"
     },
     {

@@ -30,17 +30,28 @@ function confirmationMessage(params: Readonly<Record<string, unknown>>): string 
 export function confirmationField(params: unknown): ConfirmationField | undefined {
   if (!record(params) || (params.mode !== undefined && params.mode !== "form")) return undefined;
   const message = confirmationMessage(params);
-  const key = soleBooleanField(params.requestedSchema);
-  return message === undefined || key === undefined ? undefined : { key, message };
+  const field = soleBooleanField(params.requestedSchema);
+  if (message === undefined || field === undefined) return undefined;
+  // A yes sets the field, so the person reads what the field says as well as the question.
+  const shown = [message, ...field.labels.filter((label) => label !== message)].join("\n\n");
+  return shown.length <= MCP_SERVER_CONFIRMATION_MESSAGE_MAX
+    ? { key: field.key, message: shown }
+    : undefined;
 }
-/** The name of a flat object schema's only field when that field is a boolean. */
-function soleBooleanField(schema: unknown): string | undefined {
+/** A flat object schema's only field when it is a boolean, with its own title and description. */
+function soleBooleanField(
+  schema: unknown,
+): { readonly key: string; readonly labels: readonly string[] } | undefined {
   if (!record(schema) || schema.type !== "object" || !record(schema.properties)) return undefined;
   const keys = Object.keys(schema.properties);
   const key = keys[0];
   if (keys.length !== 1 || key === undefined) return undefined;
   const field = schema.properties[key];
-  return record(field) && field.type === "boolean" ? key : undefined;
+  if (!record(field) || field.type !== "boolean") return undefined;
+  const labels = [field.title, field.description].filter(
+    (label): label is string => typeof label === "string" && label.trim().length > 0,
+  );
+  return { key, labels };
 }
 /**
  * Answers one server confirmation request inside a call. Without a confirmation port (a read, or

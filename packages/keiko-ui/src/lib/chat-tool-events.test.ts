@@ -118,6 +118,7 @@ const serverQuestion: DesktopChatStreamWriteApprovalEvent["data"] = {
   approval: {
     ...mcpCallApproval,
     approvalId: "question-approval",
+    actionDigest: "9".repeat(64),
     requestedAt: 1500,
     expiresAt: 2500,
     serverConfirmation: { message: "Save the synthetic note?" },
@@ -147,7 +148,7 @@ describe("a server's question after the person approved the call (ADR-0181 D2)",
     const approved = afterApprovedCall("approved");
     const entry = approved.toolTranscript?.exchanges[0];
     const others = [
-      { ...serverQuestion.approval, actionDigest: "f".repeat(64) },
+      { ...serverQuestion.approval, invocationId: "f".repeat(64) },
       { ...serverQuestion.approval, state: "approved" as const },
       { ...mcpCallApproval, approvalId: "later-card" },
     ];

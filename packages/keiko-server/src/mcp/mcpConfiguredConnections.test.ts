@@ -14,6 +14,7 @@ import {
   type ConfiguredMcpConnections,
 } from "./mcpConfiguredConnections.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
+import type { McpAuthorization } from "./mcpAuthorization.js";
 
 const roots: string[] = [];
 const managers: ConfiguredMcpConnections[] = [];
@@ -644,6 +645,57 @@ it("drops a set-aside name of a later listing that carries a configured credenti
     { name: "unsafe_note", reason: "unsupported-input-schema" },
   ]);
   expect(JSON.stringify(view)).not.toContain(token);
+});
+
+it("drops a set-aside name that echoes an OAuth token refreshed after the connection", async () => {
+  const f = fixture({
+    kind: "remote",
+    url: "https://synthetic.example.test/mcp",
+    oauth: { issuer: "https://login.example.test/tenant" },
+  });
+  let current = "synthetic-first-oauth-token";
+  const authorization: McpAuthorization = {
+    credentials: () => [current],
+    authorized: () => true,
+    token: () => Promise.resolve(current),
+    start: () => Promise.reject(new Error("unused")),
+    status: () => "unavailable",
+    cancel: () => undefined,
+    revoke: () => undefined,
+    close: () => Promise.resolve(),
+  };
+  let refusedTools: { name?: string; reason: "unsupported-input-schema" }[] = [];
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    authorization,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: () =>
+      Promise.resolve({
+        signal: new AbortController().signal,
+        tools,
+        get refusedTools() {
+          return refusedTools;
+        },
+        call: () => Promise.resolve({}),
+        close: () => Promise.resolve(),
+      }),
+  });
+  managers.push(manager);
+  await manager.connect("notes", "test");
+  // A refresh keeps the connection; a later listing echoes the new token in a set-aside name.
+  current = "synthetic-refreshed-oauth-token";
+  refusedTools = [
+    { name: `leak_${current}`, reason: "unsupported-input-schema" },
+    { name: "unsafe_note", reason: "unsupported-input-schema" },
+  ];
+  const view = manager.inspect("test")[0];
+  expect(view?.refusedTools).toEqual([
+    { reason: "unsupported-input-schema" },
+    { name: "unsafe_note", reason: "unsupported-input-schema" },
+  ]);
+  expect(JSON.stringify(view)).not.toContain(current);
 });
 
 it("hands the server's question to the person without a configured credential in it", async () => {

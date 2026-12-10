@@ -102,15 +102,15 @@ function denied(
   };
 }
 /**
- * The person declined the server's own question. The model hears that, never the server's reply,
- * so it neither reports a provider failure nor repeats a call the person turned down.
+ * The server asked for confirmation and did not get a yes. The model hears that, never the server's
+ * reply, so it neither reports a provider failure nor repeats a call that was not confirmed.
  */
-function unconfirmedByPerson(): ManagedMcpToolResult {
+function unconfirmedWrite(): ManagedMcpToolResult {
   return {
     data: {
       outcome: "not-confirmed",
       message:
-        "The person declined the server's confirmation question, so the server was told not to write. Do not repeat this call; tell the person the action was not confirmed.",
+        "The server asked for confirmation and did not get a yes, so this write is not confirmed and its effect is unknown. Do not repeat this call; tell the person the action was not confirmed.",
     },
     isError: true,
   };
@@ -145,13 +145,13 @@ async function dispatch(
   }
   try {
     const data = await execute();
-    // The person did not confirm the server's own question: the server's answer is never recorded as
-    // a success, and a response cannot prove that nothing was written.
+    // A server's question ended without a yes: the server's answer is never recorded as a success,
+    // and a response cannot prove that nothing was written.
     const declined = unconfirmed();
     const success = data.isError !== true && !declined;
     journal.acknowledgeMcp(intent.invocationId, success);
     journal.settle(intent.invocationId, success ? "succeeded" : "unknown");
-    if (declined) return unconfirmedByPerson();
+    if (declined) return unconfirmedWrite();
     return { data, ...(success ? {} : { isError: true }) };
   } catch (error) {
     reportFailure(context.correlationId, error);

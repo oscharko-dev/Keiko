@@ -300,6 +300,16 @@ function credentialFreeQuestion(
     : (request): Promise<ManagedMcpConfirmationAnswer> =>
         confirm({ ...request, message: redactContent(request.message, "preserve", secrets()) });
 }
+/**
+ * Metadata defines dispatch identities/schema: refuse credential-bearing metadata rather than
+ * rewriting it. The names of set-aside tools reach the Settings card, so they pass the same check.
+ */
+function admitMetadata(connection: ExternalMcpConnection, secrets: readonly string[]): void {
+  const metadata = JSON.stringify([connection.tools, connection.refusedTools ?? []]);
+  if (redactContent(metadata, "preserve", secrets) === metadata) return;
+  void connection.close().catch(() => undefined);
+  throw new ManagedMcpError("not-admitted");
+}
 function guardedConnection(
   options: Options,
   server: McpServerDefinition,
@@ -311,20 +321,19 @@ function guardedConnection(
     .map((reference) => options.settings.secret(reference, server))
     .filter((value): value is string => value !== undefined)
     .concat(oauthCredentials(options, server));
-  // Metadata defines dispatch identities/schema: refuse credential-bearing metadata rather than rewriting it.
-  // The names of set-aside tools reach the Settings card, so they pass the same check.
-  const metadata = JSON.stringify([connection.tools, connection.refusedTools ?? []]);
-  if (redactContent(metadata, "preserve", secrets) !== metadata) {
-    void connection.close().catch(() => undefined);
-    throw new ManagedMcpError("not-admitted");
-  }
+  admitMetadata(connection, secrets);
+  // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
+  const floor = (known: Iterable<string>): string[] => [
+    ...known,
+    ...oauthCredentials(options, server),
+  ];
   return {
     signal: connection.signal,
     tools: connection.tools,
     // A later listing can set different tools aside, so the card reads the live value, and a name
     // the connect-time check never saw loses its name when it carries a configured credential.
     get refusedTools(): readonly ExternalMcpRefusedTool[] {
-      return credentialFreeRefusedTools(connection.refusedTools ?? [], secrets);
+      return credentialFreeRefusedTools(connection.refusedTools ?? [], floor(secrets));
     },
     // The wrapper forwards the caller's context unchanged, so the inner gate stays the gate.
     ...(connection.dispatchGate === true ? { dispatchGate: true } : {}),
@@ -340,17 +349,16 @@ function guardedConnection(
         ...context,
         signal: AbortSignal.any([signal, context.signal]),
         beforeEffect,
-        confirmServerRequest: credentialFreeQuestion(context.confirmServerRequest, () => [
-          ...credentials,
-          ...oauthCredentials(options, server),
-        ]),
+        confirmServerRequest: credentialFreeQuestion(context.confirmServerRequest, () =>
+          floor(credentials),
+        ),
         observeCredential: (value): void => {
           credentials.add(value);
           context.observeCredential?.(value);
         },
       });
       if (!beforeEffect()) throw new ManagedMcpError("not-admitted");
-      return projectMcpResult(data, [...credentials, ...oauthCredentials(options, server)]);
+      return projectMcpResult(data, floor(credentials));
     },
   };
 }

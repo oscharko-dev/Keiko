@@ -12,8 +12,12 @@ import {
   type NormalizedResponse,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import type { ExternalMcpConnection } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type {
+  ExternalMcpConnection,
+  ManagedMcpInvocationContext,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
 import { handleRegenerateDesktopChat, handleSendDesktopChat } from "../chat-handlers.js";
@@ -23,6 +27,7 @@ import { handleDecideChatWriteApproval } from "../atlassian/chatWriteApprovalRou
 import { installJiraChatCatalogRuntime } from "../atlassian/jiraChatCatalogRuntime.js";
 import { installMcpChatCatalogRuntime } from "./mcpChatCatalogRuntime.js";
 import { isCurrentMcpChatReadGrant } from "./mcpChatAuthority.js";
+import { mcpServerConfirmationApprovalDigest } from "./mcpServerConfirmationDigest.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -116,12 +121,29 @@ function model(calls: GatewayCallRequest[], write: boolean): ModelPort {
     },
   };
 }
+/** The synthetic server's question: a yes lets it write; a form Keiko cannot show is declined. */
+async function serverQuestionAnswered(
+  asks: boolean | "unshowable",
+  invocation: ManagedMcpInvocationContext,
+): Promise<boolean> {
+  if (asks === false) return true;
+  if (asks === "unshowable") {
+    // The client declined a form it cannot show; the server replies without an error.
+    invocation.serverRequestUnconfirmed?.("unsupported");
+    return false;
+  }
+  const answer = await invocation.confirmServerRequest?.({
+    message: "Save the synthetic note?",
+    signal: invocation.signal,
+  });
+  return answer === "accept";
+}
 function fixture(
   write = false,
   responseLoss = false,
   unselectedMode = false,
-  /** The server asks the person before it writes (an MCP elicitation). */
-  asks = false,
+  /** The server asks the person before it writes (an MCP elicitation), or asks with a form Keiko cannot show. */
+  asks: boolean | "unshowable" = false,
 ): {
   deps: UiHandlerDeps;
   root: string;
@@ -177,13 +199,8 @@ function fixture(
     ],
     call: async (name, args, invocation) => {
       if (!invocation.beforeEffect()) throw new Error("Missing MCP authority");
-      if (asks && name === "create_note") {
-        const answer = await invocation.confirmServerRequest?.({
-          message: "Save the synthetic note?",
-          signal: invocation.signal,
-        });
-        if (answer !== "accept") return { content: [{ type: "text", text: "not saved" }] };
-      }
+      if (name === "create_note" && !(await serverQuestionAnswered(asks, invocation)))
+        return { content: [{ type: "text", text: "not saved" }] };
       effects.push(name);
       if (responseLoss) return Promise.reject(new Error("Synthetic response lost after effect"));
       return Promise.resolve({
@@ -629,6 +646,23 @@ async function askedAfterApprovedCall(
   if (question?.kind !== "mcp-chat-write") throw new Error("Missing server question card");
   // Approving the call on Keiko's card never answers the server: its question gets its own card.
   expect(question.serverConfirmation).toEqual({ message: "Save the synthetic note?" });
+  // Its digest binds the question the person reads, not only the call.
+  const argumentsDigest = sha256Hex(
+    canonicalise(
+      f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.call.arguments,
+    ),
+  );
+  expect(question.actionDigest).toBe(
+    mcpServerConfirmationApprovalDigest(
+      question.operation,
+      argumentsDigest,
+      "Save the synthetic note?",
+    ),
+  );
+  expect(question.actionDigest).not.toBe(
+    mcpServerConfirmationApprovalDigest(question.operation, argumentsDigest, "Save another note?"),
+  );
+  expect(question.actionDigest).not.toBe(call.actionDigest);
   expect(f.effects).toEqual([]);
   return question;
 }
@@ -659,8 +693,19 @@ it("lets the person decline a server's question after approving the call, and re
   expect(
     f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
   ).toBe("unknown");
-  // The model hears the person's decline, never the server's reply read as a provider failure.
+  // The model hears that the write is not confirmed, never the server's reply as a provider failure.
   const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
-  expect(told).toContain("declined the server's confirmation question");
+  expect(told).toContain("did not get a yes");
   expect(told).not.toContain("not saved");
+});
+
+it("never records a write as a success when the server's question could not be shown", async () => {
+  const f = fixture(true, false, true, "unshowable");
+  expect((await send(f)).status).toBe(200);
+  expect(f.effects).toEqual([]);
+  const exchange = f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0];
+  expect(exchange?.mutationOutcome).toBe("unknown");
+  expect(exchange?.approval).toBeUndefined();
+  const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
+  expect(told).toContain("did not get a yes");
 });

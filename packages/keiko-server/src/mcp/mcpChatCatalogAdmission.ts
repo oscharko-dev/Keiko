@@ -28,6 +28,7 @@ import {
   requestMcpChatWriteApproval,
   requestMcpServerConfirmation,
 } from "./mcpChatWriteApproval.js";
+import { mcpServerConfirmationApprovalDigest } from "./mcpServerConfirmationDigest.js";
 import type {
   ManagedMcpConfirmationAnswer,
   ManagedMcpConfirmationRequest,
@@ -298,8 +299,14 @@ async function confirmWithPerson(
   request: ManagedMcpConfirmationRequest,
 ): Promise<ManagedMcpConfirmationAnswer> {
   const context = options.context();
+  // The card's digest binds the question the person reads, not only the call it is about.
   const identity = {
     ...mcpChatWriteAction(action),
+    actionDigest: mcpServerConfirmationApprovalDigest(
+      action.name,
+      action.argumentsDigest,
+      request.message,
+    ),
     serverConfirmation: { message: request.message },
   };
   const requested = requestMcpServerConfirmation(

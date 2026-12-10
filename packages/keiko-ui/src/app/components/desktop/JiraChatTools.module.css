@@ -225,7 +225,10 @@
 .cmpServerQuestion p {
   margin: 0;
 }
+/* A long question scrolls inside the card, so Approve and Decline stay in view. */
 .cmpServerQuestionText {
+  max-block-size: 12em;
+  overflow: auto;
   color: var(--text-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

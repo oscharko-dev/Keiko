@@ -603,14 +603,16 @@ function managedMutationState(
     ? OUTCOME_KEYS.pending
     : OUTCOME_KEYS.unknown;
 }
-/** The person did not confirm the server's own question, so the server was told not to write. */
+/**
+ * The server's own question provably got no yes: the person declined it, or it lapsed unanswered.
+ * A revoked card proves nothing, since a claimed yes can be revoked after the server began writing.
+ */
 function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
   const approval = exchange.approval;
   return (
     approval?.kind === "mcp-chat-write" &&
     approval.serverConfirmation !== undefined &&
-    approval.state !== "approved" &&
-    approval.state !== "claimed"
+    (approval.state === "rejected" || approval.state === "expired")
   );
 }
 /** The state of a write whose owner names it: an MCP write, a Jira mutation or a Git change. */

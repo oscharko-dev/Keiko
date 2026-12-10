@@ -191,7 +191,89 @@ export function mcpStdioEnvironment(
  */
 interface Flight {
   dispatched: boolean;
-  confirmation?: ExternalConfirmationOutcome;
+  /** `pending` from the moment a question arrives, so a second one is declined even before. */
+  confirmation?: ExternalConfirmationOutcome | "pending";
+  /** Aborts when the call ends for any reason: a question never outlives its call. */
+  readonly ended: AbortController;
+  /** The server's idle budget; it rests while the person answers the server's question. */
+  idle?: IdleDeadline;
+}
+/**
+ * The server's idle budget for one call. Progress restarts it; a question the person is answering
+ * pauses it, since the server is waiting for the person, not hanging.
+ */
+/** A second question in one call: neither question can confirm the write any more. */
+function declineSecondQuestion(
+  invocation: ManagedMcpInvocationContext,
+  flight: Flight,
+): ExternalConfirmationResult {
+  if (flight.confirmation !== "pending") flight.confirmation = "declined";
+  invocation.serverRequestUnconfirmed?.("unsupported");
+  return { action: "decline" };
+}
+/** The person answers the call's one question; Keiko's idle budget rests while they read it. */
+async function askPerson(
+  params: unknown,
+  invocation: ManagedMcpInvocationContext,
+  flight: Flight,
+  signal: AbortSignal,
+): Promise<ExternalConfirmationResult> {
+  flight.confirmation = "pending";
+  flight.idle?.pause();
+  try {
+    const answered = await answerConfirmation(
+      params,
+      invocation,
+      AbortSignal.any([signal, flight.ended.signal]),
+    );
+    // A call that already ended counted its open question; a late answer changes nothing.
+    if (flight.ended.signal.aborted) return answered.result;
+    flight.confirmation = answered.outcome;
+    if (answered.outcome !== "accepted") invocation.serverRequestUnconfirmed?.(answered.outcome);
+    return answered.result;
+  } finally {
+    if (!flight.ended.signal.aborted) flight.idle?.restart();
+  }
+}
+/** The server replied while the person still had its question: that is no confirmed write. */
+function settleOpenQuestion(invocation: ManagedMcpInvocationContext, flight: Flight): void {
+  if (flight.confirmation !== "pending") return;
+  flight.confirmation = "cancelled";
+  invocation.serverRequestUnconfirmed?.("cancelled");
+}
+function endedDetails(
+  details: ManagedMcpLineDetails,
+  started: number,
+  flight: Flight,
+): ManagedMcpLineDetails {
+  return {
+    ...details,
+    durationMs: Date.now() - started,
+    ...(flight.confirmation === undefined
+      ? {}
+      : { confirmation: settledOutcome(flight.confirmation) }),
+  };
+}
+
+class IdleDeadline {
+  readonly #controller = new AbortController();
+  #timer: NodeJS.Timeout | undefined;
+  constructor(private readonly ms: number) {
+    this.restart();
+  }
+  get signal(): AbortSignal {
+    return this.#controller.signal;
+  }
+  restart(): void {
+    this.pause();
+    this.#timer = setTimeout(() => {
+      this.#controller.abort(new ManagedMcpError("deadline-exceeded"));
+    }, this.ms);
+  }
+  pause(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
 }
 /** A server asks at most once per call; a second request in the same call is declined. */
 const CONFIRMATION_MAX_ROUNDS = 2;
@@ -298,13 +380,11 @@ class ExternalClient implements ExternalMcpConnection {
   async #confirm(params: unknown, signal: AbortSignal): Promise<ExternalConfirmationResult> {
     const invocation = this.#confirmingCall();
     const flight = invocation === undefined ? undefined : this.#flights.get(invocation);
-    if (flight?.confirmation !== undefined) {
-      flight.confirmation = "declined";
-      return { action: "decline" };
-    }
-    const answered = await answerConfirmation(params, invocation, signal);
-    if (flight !== undefined) flight.confirmation = answered.outcome;
-    return answered.result;
+    if (invocation === undefined || flight === undefined)
+      return (await answerConfirmation(params, undefined, signal)).result;
+    // One question per call, reserved before its answer: a second one is declined at once.
+    if (flight.confirmation !== undefined) return declineSecondQuestion(invocation, flight);
+    return askPerson(params, invocation, flight, signal);
   }
   get signal(): AbortSignal {
     return this.#retired.signal;
@@ -442,7 +522,7 @@ class ExternalClient implements ExternalMcpConnection {
     context: ManagedMcpInvocationContext,
     signal: AbortSignal,
   ): Promise<CatalogJsonObject> {
-    const flight: Flight = { dispatched: false };
+    const flight: Flight = { dispatched: false, ended: new AbortController() };
     const invocation = gatedOnce(context, signal, flight);
     const details = {
       toolDigest: sha256Hex(tool.name),
@@ -453,13 +533,10 @@ class ExternalClient implements ExternalMcpConnection {
     this.line("started", "none", details, context.correlationId);
     this.#inflight++;
     this.#flights.set(invocation, flight);
-    const ended = (): ManagedMcpLineDetails => ({
-      ...details,
-      durationMs: Date.now() - started,
-      ...(flight.confirmation === undefined ? {} : { confirmation: flight.confirmation }),
-    });
+    const ended = (): ManagedMcpLineDetails => endedDetails(details, started, flight);
     try {
-      const data = await this.#exchange(tool, args, invocation, signal);
+      const data = await this.#exchange(tool, args, invocation, flight, signal);
+      settleOpenQuestion(invocation, flight);
       this.line(
         "completed",
         "none",
@@ -478,6 +555,8 @@ class ExternalClient implements ExternalMcpConnection {
       );
       throw new ManagedMcpError(reason, undefined, effect);
     } finally {
+      flight.idle?.pause();
+      flight.ended.abort();
       this.#flights.delete(invocation);
       this.#leave();
     }
@@ -486,29 +565,41 @@ class ExternalClient implements ExternalMcpConnection {
     tool: AdmittedTool,
     args: CatalogJsonObject,
     invocation: ManagedMcpInvocationContext,
+    flight: Flight,
     signal: AbortSignal,
   ): Promise<{ readonly value: CatalogJsonObject; readonly bytes: number }> {
     await this.#contexts.run(invocation, () => this.verifyDeclarations(signal));
-    const result = await this.#contexts.run(invocation, () =>
-      this.#client.callTool(
-        { name: tool.name, arguments: args },
-        {
-          // Pin the admitted definition: SDK HEADER_MISMATCH recovery must never replay effects.
-          toolDefinition: tool,
-          signal,
-          // The call has its own budget; progress from the server extends it up to the hard cap.
-          timeout: CALL_IDLE_TIMEOUT_MS,
-          resetTimeoutOnProgress: true,
-          onprogress: noProgress,
-          // A person answering the server's confirmation gets as long as a Chat approval lives.
-          maxTotalTimeout:
-            invocation.confirmServerRequest === undefined
-              ? CALL_MAX_MS
-              : CALL_MAX_MS + CONFIRMATION_WAIT_MAX_MS,
-        },
-      ),
-    );
-    return capturedResult(result);
+    // A person answering the server's confirmation gets as long as a Chat approval lives.
+    const cap =
+      invocation.confirmServerRequest === undefined
+        ? CALL_MAX_MS
+        : CALL_MAX_MS + CONFIRMATION_WAIT_MAX_MS;
+    const idle = new IdleDeadline(CALL_IDLE_TIMEOUT_MS);
+    flight.idle = idle;
+    const called = AbortSignal.any([signal, idle.signal]);
+    try {
+      const result = await this.#contexts.run(invocation, () =>
+        this.#client.callTool(
+          { name: tool.name, arguments: args },
+          {
+            // Pin the admitted definition: SDK HEADER_MISMATCH recovery must never replay effects.
+            toolDefinition: tool,
+            signal: called,
+            // Keiko's own idle budget ends a silent server; it rests while the person answers the
+            // server's question. Progress restarts it, and the cap bounds the whole call.
+            timeout: cap,
+            resetTimeoutOnProgress: true,
+            onprogress: (): void => {
+              if (flight.confirmation !== "pending") idle.restart();
+            },
+            maxTotalTimeout: cap,
+          },
+        ),
+      );
+      return capturedResult(result);
+    } catch (error) {
+      throw idle.signal.aborted ? new ManagedMcpError("deadline-exceeded") : error;
+    }
   }
   #leave(): void {
     this.#inflight--;
@@ -583,8 +674,11 @@ class ExternalClient implements ExternalMcpConnection {
   }
 }
 
-function noProgress(): void {
-  /* progress only extends the call's idle deadline */
+/** A question still open when the call's line is written ended with the call. */
+function settledOutcome(
+  confirmation: ExternalConfirmationOutcome | "pending",
+): ExternalConfirmationOutcome {
+  return confirmation === "pending" ? "cancelled" : confirmation;
 }
 
 /** The result is bounded after the frame was read, so an oversized one never closes the stream. */

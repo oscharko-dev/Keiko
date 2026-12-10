@@ -367,26 +367,37 @@ describe("observed Chat processing steps", () => {
     );
   });
 
-  it.each(["rejected", "expired", "revoked"] as const)(
+  function serverQuestionExchange(state: "rejected" | "expired" | "revoked"): ChatToolExchange {
+    return {
+      ...completed(call("mcp_fixture_save")),
+      mutationOutcome: "unknown",
+      approval: {
+        kind: "mcp-chat-write",
+        approvalId: "mcp-approval",
+        chatId: "chat-1",
+        operation: "mcp_fixture_save",
+        configurationDigest: "a".repeat(64),
+        invocationId: "mcp-invocation",
+        actionDigest: "b".repeat(64),
+        requestedAt: 1,
+        expiresAt: 2,
+        state,
+        serverConfirmation: { message: "Save it?" },
+      },
+    };
+  }
+  it("keeps a revoked server question's effect unknown: a claimed yes can be revoked mid-write", () => {
+    const exchange = serverQuestionExchange("revoked");
+    expect(jiraToolState(exchange, "completed")).not.toBe("chat.mcp.write.serverDeclined");
+    expect(jiraToolState(exchange, "completed")).toBe(
+      jiraToolState({ ...exchange, approval: undefined }, "completed"),
+    );
+  });
+
+  it.each(["rejected", "expired"] as const)(
     "names a %s server question as not confirmed, never as a confirmed or unknown action",
     (state) => {
-      const exchange: ChatToolExchange = {
-        ...completed(call("mcp_fixture_save")),
-        mutationOutcome: "unknown",
-        approval: {
-          kind: "mcp-chat-write",
-          approvalId: "mcp-approval",
-          chatId: "chat-1",
-          operation: "mcp_fixture_save",
-          configurationDigest: "a".repeat(64),
-          invocationId: "mcp-invocation",
-          actionDigest: "b".repeat(64),
-          requestedAt: 1,
-          expiresAt: 2,
-          state,
-          serverConfirmation: { message: "Save it?" },
-        },
-      };
+      const exchange = serverQuestionExchange(state);
       expect(jiraToolState(exchange, "completed")).toBe("chat.mcp.write.serverDeclined");
       expect(chatProcessingSteps(transcript(exchange), "completed", false)[1]?.state).toBe(
         "blocked",

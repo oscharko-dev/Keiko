@@ -694,19 +694,49 @@ export function isServerQuestionAfterApprovedCall(
   next: ChatToolWriteApprovalView,
 ): boolean {
   if (previous.kind !== "mcp-chat-write" || next.kind !== "mcp-chat-write") return false;
-  const { serverConfirmation, approvalId, requestedAt, expiresAt, state, ...question } = next;
-  const { approvalId: _id, requestedAt: _at, expiresAt: _until, state: _state, ...call } = previous;
   return (
     previous.serverConfirmation === undefined &&
-    serverConfirmation !== undefined &&
-    approvalId !== previous.approvalId &&
-    requestedAt >= previous.requestedAt &&
-    expiresAt > requestedAt &&
+    next.serverConfirmation !== undefined &&
     // The transcript may still show the decision when the guard has already claimed it.
     SERVER_QUESTION_AFTER.has(previous.state) &&
-    state === "pending" &&
-    canonicalise(question) === canonicalise(call)
+    next.state === "pending" &&
+    isFreshQuestionCard(previous, next) &&
+    isSameCall(previous, next)
   );
+}
+
+type McpWriteApprovalView = Extract<ChatToolWriteApprovalView, { kind: "mcp-chat-write" }>;
+
+/** The question is a card of its own: its own id, a digest that also covers its text, a later life. */
+function isFreshQuestionCard(previous: McpWriteApprovalView, next: McpWriteApprovalView): boolean {
+  return (
+    next.approvalId !== previous.approvalId &&
+    next.actionDigest !== previous.actionDigest &&
+    next.requestedAt >= previous.requestedAt &&
+    next.expiresAt > next.requestedAt
+  );
+}
+
+/** Everything else the person approved is the same: the server asks about that very action. */
+function isSameCall(previous: McpWriteApprovalView, next: McpWriteApprovalView): boolean {
+  const {
+    serverConfirmation: _question,
+    approvalId: _nextId,
+    actionDigest: _nextDigest,
+    requestedAt: _nextAt,
+    expiresAt: _nextUntil,
+    state: _nextState,
+    ...question
+  } = next;
+  const {
+    approvalId: _id,
+    actionDigest: _digest,
+    requestedAt: _at,
+    expiresAt: _until,
+    state: _state,
+    ...call
+  } = previous;
+  return canonicalise(question) === canonicalise(call);
 }
 
 export interface ChatToolWriteApprovalDecision {

@@ -10,6 +10,11 @@ export const MANAGED_MCP_PROTOCOL_VERSION = "2026-07-28";
 
 /** How the person answered a server's confirmation request (MCP elicitation). */
 export type ManagedMcpConfirmationAnswer = "accept" | "decline" | "cancel";
+/**
+ * How a server's confirmation request ended without a yes: the person declined, it was cancelled or
+ * outlived by its call, or Keiko could not show it (a form it cannot show, or a second question).
+ */
+export type ManagedMcpUnconfirmedOutcome = "declined" | "cancelled" | "unsupported";
 /** One confirmation request an external server sent during a call; `message` is untrusted text. */
 export interface ManagedMcpConfirmationRequest {
   readonly message: string;
@@ -56,6 +61,11 @@ export interface ManagedMcpInvocationContext {
    */
   readonly confirmServerRequest?:
     ((request: ManagedMcpConfirmationRequest) => Promise<ManagedMcpConfirmationAnswer>) | undefined;
+  /**
+   * Told each time a server's confirmation request in this call ends without a yes. A write whose
+   * server asked and did not get one is never a confirmed success, whatever the server replies.
+   */
+  readonly serverRequestUnconfirmed?: ((outcome: ManagedMcpUnconfirmedOutcome) => void) | undefined;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly signal: AbortSignal;
