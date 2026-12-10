@@ -594,28 +594,69 @@ it("passes the person's no on a server's question to the server, which does not 
   ).toBe("unknown");
 });
 
-it("answers a server's question from the person's approval of the exact call, with no second card", async () => {
-  const f = fixture(true, false, false, true);
-  const pending = send(f);
-  void pending.catch(() => undefined);
+async function decide(
+  f: ReturnType<typeof fixture>,
+  approval: ChatToolWriteApprovalView,
+  decision: "approve" | "reject",
+): Promise<number> {
+  return (
+    await handleDecideChatWriteApproval(
+      context(
+        { decision, actionDigest: approval.actionDigest },
+        { approvalId: approval.approvalId },
+      ),
+      f.deps,
+    )
+  ).status;
+}
+
+async function askedAfterApprovedCall(
+  f: ReturnType<typeof fixture>,
+): Promise<ChatToolWriteApprovalView> {
   await vi.waitFor(() => {
     expect(serverQuestionCard(f)?.state).toBe("pending");
   });
-  const approval = serverQuestionCard(f);
-  if (approval?.kind !== "mcp-chat-write") throw new Error("Missing write approval");
-  expect(approval.serverConfirmation).toBeUndefined();
-  expect(
-    (
-      await handleDecideChatWriteApproval(
-        context(
-          { decision: "approve", actionDigest: approval.actionDigest },
-          { approvalId: approval.approvalId },
-        ),
-        f.deps,
-      )
-    ).status,
-  ).toBe(200);
+  const call = serverQuestionCard(f);
+  if (call?.kind !== "mcp-chat-write") throw new Error("Missing write approval");
+  expect(call.serverConfirmation).toBeUndefined();
+  expect(await decide(f, call, "approve")).toBe(200);
+  await vi.waitFor(() => {
+    const question = serverQuestionCard(f);
+    expect(question?.approvalId).not.toBe(call.approvalId);
+    expect(question?.state).toBe("pending");
+  });
+  const question = serverQuestionCard(f);
+  if (question?.kind !== "mcp-chat-write") throw new Error("Missing server question card");
+  // Approving the call on Keiko's card never answers the server: its question gets its own card.
+  expect(question.serverConfirmation).toEqual({ message: "Save the synthetic note?" });
+  expect(f.effects).toEqual([]);
+  return question;
+}
+
+it("shows a server's question on its own card after the person approved the call, and writes only after that yes", async () => {
+  const f = fixture(true, false, false, true);
+  const pending = send(f);
+  void pending.catch(() => undefined);
+  const question = await askedAfterApprovedCall(f);
+  expect(await decide(f, question, "approve")).toBe(200);
   expect((await pending).status).toBe(200);
   expect(f.effects).toEqual(["create_note"]);
-  expect(serverQuestionCard(f)?.approvalId).toBe(approval.approvalId);
+  expect(serverQuestionCard(f)?.state).toBe("claimed");
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
+  ).toBe("succeeded");
+});
+
+it("lets the person decline a server's question after approving the call, and records no success", async () => {
+  const f = fixture(true, false, false, true);
+  const pending = send(f);
+  void pending.catch(() => undefined);
+  const question = await askedAfterApprovedCall(f);
+  expect(await decide(f, question, "reject")).toBe(200);
+  expect((await pending).status).toBe(200);
+  expect(f.effects).toEqual([]);
+  expect(serverQuestionCard(f)?.state).toBe("rejected");
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
+  ).toBe("unknown");
 });

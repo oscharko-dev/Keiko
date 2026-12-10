@@ -84,8 +84,11 @@ at most one question per call and two input rounds, and it routes the question t
 as a Chat approval card that shows the server's text (credential floor applied). Approve
 answers `accept`; Decline, expiry or a closed turn answer `decline` or `cancel`, and the
 journal never records that call as a success. The card is shown in every mode, Full access
-included, because the server itself asked for a person; a read, an unsupported form or a
-missing person declines without a card. Unsolicited protocol behavior cannot create
+included, because the server itself asked for a person. In Ask for approval and Supervised
+workspace the person has already approved the call on Keiko's own card; that approval never
+answers the server, and the call's card moves once to the server's pending question about the same
+action (a separate approval of the same invocation). A read, an unsupported form or a missing
+person declines without a card. Unsolicited protocol behavior cannot create
 additional model calls or retry a handler. Request/result sizes
 are bounded. One invocation deadline covers uncached listing and calling together.
 Caller cancellation, host shutdown, request cancellation and the SDK handler signal

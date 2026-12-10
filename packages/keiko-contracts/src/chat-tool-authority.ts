@@ -669,7 +669,7 @@ export interface McpChatToolWriteApprovalView {
   readonly githubReview?: GitHubReviewConfirmation;
   readonly githubMutation?: GitHubMutationConfirmation;
   readonly gitWrite?: ChatGitWriteApprovalPreview;
-  /** Present only on the card an external server's confirmation request opened in Full access. */
+  /** Present only on the card an external server's confirmation request opened, in every mode. */
   readonly serverConfirmation?: McpServerConfirmationPreview;
   /** A GitHub confirmation withdrawn while still pending cannot have dispatched a write. */
   readonly revokedBeforeClaim?: true;

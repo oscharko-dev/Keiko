@@ -229,8 +229,9 @@ change data, so a write tool set to **Read only** cannot confirm, and the server
 write. When a write tool asks for confirmation, Keiko
 shows the server's question on an approval card in the Chat, in every mode, Full access included.
 Approve lets the server write; Decline tells the server not to write, and the Chat names the
-action as not confirmed. In Ask for approval and Supervised workspace, a write tool that Keiko
-already asked about does not ask again for the same call. A Jira configuration with
+action as not confirmed. In Ask for approval and Supervised workspace, Keiko first asks whether
+the tool may run; when the server then asks, its question replaces that card with its own, since
+approving the call never showed what the server is about to write. A Jira configuration with
 `"unconfirmedWrites": true` does not send that question, so Keiko's own tool permission is then
 the only question, and in Full access such a Jira write runs without any question. A write that a Jira or
 GitHub Pod governs takes a separate path: attach the Pod in Chat. That path does not use the

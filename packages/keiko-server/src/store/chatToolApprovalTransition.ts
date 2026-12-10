@@ -89,12 +89,43 @@ export function admitsFirstApproval(next: ChatToolWriteApprovalView): boolean {
   return exclusionsOf(next).length === 0 && !hasRevocationReceipt(next);
 }
 
+const SERVER_QUESTION_AFTER: ReadonlySet<ChatToolWriteApprovalState> = new Set([
+  "approved",
+  "claimed",
+]);
+
+/**
+ * ADR-0181 D2: an external MCP server may ask the person during a call the person already approved.
+ * The card then moves once from that approved call to the server's pending question about the
+ * very same action; approving the call never answers the server, and nothing else replaces a card.
+ */
+function admitsServerQuestion(
+  previous: ChatToolWriteApprovalView,
+  next: ChatToolWriteApprovalView,
+): boolean {
+  if (previous.kind !== "mcp-chat-write" || next.kind !== "mcp-chat-write") return false;
+  const { serverConfirmation, approvalId, requestedAt, expiresAt, state, ...question } = next;
+  const { approvalId: _id, requestedAt: _at, expiresAt: _until, state: _state, ...call } = previous;
+  return (
+    previous.serverConfirmation === undefined &&
+    serverConfirmation !== undefined &&
+    approvalId !== previous.approvalId &&
+    requestedAt >= previous.requestedAt &&
+    expiresAt > requestedAt &&
+    // The transcript may still show the decision when the guard has already claimed it.
+    SERVER_QUESTION_AFTER.has(previous.state) &&
+    state === "pending" &&
+    canonicalise(question) === canonicalise(call)
+  );
+}
+
 /** Same action, a permitted state move, and decision evidence consistent with that move. */
 export function admitsApprovalTransition(
   previous: ChatToolWriteApprovalView,
   next: ChatToolWriteApprovalView,
   call: ChatToolExchange["call"],
 ): boolean {
+  if (admitsServerQuestion(previous, next)) return true;
   return (
     approvalIdentity(previous) === approvalIdentity(next) &&
     APPROVAL_STATES[previous.state].has(next.state) &&
