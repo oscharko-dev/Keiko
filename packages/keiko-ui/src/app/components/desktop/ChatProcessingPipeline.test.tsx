@@ -11,7 +11,7 @@ import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
 import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { ChatProcessingPipeline } from "./ChatProcessingPipeline";
 import { chatProcessingSteps, type ChatProcessingStep } from "./chat-processing-pipeline";
-import { jiraToolState } from "./jira-tool-presentation";
+import { jiraToolOutcomeHelp, jiraToolState } from "./jira-tool-presentation";
 import {
   CONNECTED_GIT_TOOL_CONTRACT_VERSION,
   CONNECTED_GIT_WRITE_TOOL_ID,
@@ -366,6 +366,48 @@ describe("observed Chat processing steps", () => {
       "attention",
     );
   });
+
+  function serverQuestionExchange(state: "rejected" | "expired" | "revoked"): ChatToolExchange {
+    return {
+      ...completed(call("mcp_fixture_save")),
+      mutationOutcome: "unknown",
+      approval: {
+        kind: "mcp-chat-write",
+        approvalId: "mcp-approval",
+        chatId: "chat-1",
+        operation: "mcp_fixture_save",
+        configurationDigest: "a".repeat(64),
+        invocationId: "mcp-invocation",
+        actionDigest: "b".repeat(64),
+        requestedAt: 1,
+        expiresAt: 2,
+        state,
+        serverConfirmation: { message: "Save it?" },
+      },
+    };
+  }
+  it("keeps a revoked server question's effect unknown: a claimed yes can be revoked mid-write", () => {
+    const exchange = serverQuestionExchange("revoked");
+    expect(jiraToolState(exchange, "completed")).not.toBe("chat.mcp.write.serverDeclined");
+    expect(jiraToolState(exchange, "completed")).toBe(
+      jiraToolState({ ...exchange, approval: undefined }, "completed"),
+    );
+  });
+
+  it.each(["rejected", "expired"] as const)(
+    "names a %s server question as not confirmed and keeps its effect unconfirmed, never as not performed",
+    (state) => {
+      const exchange = serverQuestionExchange(state);
+      expect(jiraToolState(exchange, "completed")).toBe("chat.mcp.write.serverDeclined");
+      // A no to the server's question cannot prove that the server wrote nothing.
+      expect(chatProcessingSteps(transcript(exchange), "completed", false)[1]?.state).toBe(
+        "attention",
+      );
+      expect(jiraToolOutcomeHelp("chat.mcp.write.serverDeclined")).toBe(
+        "chat.mcp.write.unknownHelp",
+      );
+    },
+  );
 
   it("keeps a failed tool visible when the final response completed", () => {
     const original = completed();

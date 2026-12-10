@@ -112,7 +112,6 @@ import {
   ATLASSIAN_JQL_MAX_CHARS,
   JIRA_FIELD_KINDS,
   JIRA_FIELD_READ_MAX,
-  JIRA_FIELD_ID_PATTERN,
   JIRA_MANAGED_READ_TOOLS,
   JIRA_MUTATION_OPERATIONS,
   type JiraManagedReadToolName,
@@ -245,11 +244,14 @@ const ISSUE_SUMMARY = {
   updated: text(64),
 };
 // Requested fields: ids as the instance names them, typed by the instance's own schema (#4176).
+// `selectedJiraReadFields` refuses an id outside JIRA_FIELD_ID_PATTERN before any request. The
+// schema names the form instead of repeating that expression: its alternation made an MCP client
+// that admits only linear patterns, Keiko's own external host among them, refuse the tool list.
 const FIELD_IDS = {
   type: "array",
   minItems: 1,
   maxItems: JIRA_FIELD_READ_MAX,
-  items: { ...text(64), pattern: JIRA_FIELD_ID_PATTERN },
+  items: { ...text(64), description: "A field ID, such as summary or customfield_10010." },
 };
 interface ReadDefinition {
   readonly description: string;

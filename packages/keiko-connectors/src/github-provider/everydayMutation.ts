@@ -3,7 +3,11 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import { githubResponseFailure } from "../github-connection-verification.js";
 import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
 import type { GitHubReadBinding } from "./provider.js";
-import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import {
+  resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
+  type GitHubRepository,
+} from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply } from "./reviewPull.js";
 import {
   nativeRefusalStatus,
@@ -157,7 +161,7 @@ export async function executeGitHubMutation(
   ports: Ports,
 ): Promise<Result> {
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return refused("repository-outside-scope");
+  if (repository === undefined) return refused(unresolvedGitHubRepositoryReason(args.repository));
   const read: Ports["read"] = (query) =>
     ports.current() ? ports.read(query) : Promise.resolve({ kind: "stale-connection" });
   if (!ports.current()) return refused("approval-stale");

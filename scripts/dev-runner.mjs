@@ -180,13 +180,24 @@ function acceptsDocument(req) {
   return accept === undefined || accept.includes("text/html") || accept.includes("*/*");
 }
 
+/**
+ * The request target as a URL on the public origin, or undefined when it is not a path. A target
+ * such as "//" is a path here, never a scheme-relative URL, so one odd request cannot end the lane.
+ */
+export function publicRequestUrl(rawUrl, port) {
+  const target = rawUrl ?? "/";
+  const origin = `http://${host}:${String(port)}`;
+  if (!target.startsWith("/") || !URL.canParse(`${origin}${target}`)) return undefined;
+  return new URL(`${origin}${target}`);
+}
+
 export function canonicalLocalhostRedirectLocation(req, port) {
   const method = (req.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") return undefined;
   const requestHost = headerValue(req, "host")?.toLowerCase();
   if (requestHost !== `${host}:${String(port)}`) return undefined;
-  const url = new URL(req.url ?? "/", `http://${host}:${String(port)}`);
-  if (!isDocumentPath(url.pathname) || !acceptsDocument(req)) return undefined;
+  const url = publicRequestUrl(req.url, port);
+  if (url === undefined || !isDocumentPath(url.pathname) || !acceptsDocument(req)) return undefined;
   const target = new URL(publicBrowserUrl(port));
   target.pathname = url.pathname;
   target.search = url.search;
@@ -1348,7 +1359,12 @@ if (invokedDirectly) {
   else console.log("[dev] serving the prebuilt static UI export through the BFF (no next dev)");
 
   server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", `http://${host}:${String(publicPort)}`);
+    const url = publicRequestUrl(req.url, publicPort);
+    if (url === undefined) {
+      res.writeHead(400, { "cache-control": "no-store" });
+      res.end();
+      return;
+    }
     if (redirectToCanonicalLocalhost(req, res)) {
       return;
     }
@@ -1373,7 +1389,11 @@ if (invokedDirectly) {
       );
       return;
     }
-    const url = new URL(req.url ?? "/", `http://${host}:${String(publicPort)}`);
+    const url = publicRequestUrl(req.url, publicPort);
+    if (url === undefined) {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      return;
+    }
     proxyUpgrade(req, socket, head, targetPortFor(url.pathname));
   });
 

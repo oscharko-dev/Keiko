@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { posix, win32 } from "node:path";
 import {
   Client,
-  fromJsonSchema,
   StreamableHTTPClientTransport,
   SSEClientTransport, // NOSONAR typescript:S1874 -- ADR-0181 explicitly supports opt-in legacy SSE; the SDK documents coexistence during migration.
   SseError,
@@ -15,6 +14,7 @@ import {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ExternalMcpConnection,
+  ExternalMcpRefusedTool,
   ExternalMcpTool,
   ManagedMcpInvocationContext,
   ManagedMcpLogPort,
@@ -33,7 +33,16 @@ import {
   type AdmittedTool,
 } from "./external-catalog.js";
 import { connectCause, failureReason } from "./external-failure.js";
-import { installExternalMetadataAdmission } from "./external-metadata.js";
+import {
+  externalToolValidator,
+  installExternalMetadataAdmission,
+  type ExternalToolValidator,
+} from "./external-metadata.js";
+import {
+  answerConfirmation,
+  type ExternalConfirmationOutcome,
+  type ExternalConfirmationResult,
+} from "./external-confirmation.js";
 import {
   ownedStdioLaunch,
   isNativeMcpLocalAbsolutePath,
@@ -176,15 +185,114 @@ export function mcpStdioEnvironment(
   };
 }
 
-/** One in-flight call's bookkeeping: whether its `tools/call` frame passed the dispatch gate. */
+/**
+ * One in-flight call's bookkeeping: whether its `tools/call` frame passed the dispatch gate, and
+ * how a server confirmation request during it ended.
+ */
 interface Flight {
   dispatched: boolean;
+  /** `pending` from the moment a question arrives, so a second one is declined even before. */
+  confirmation?: ExternalConfirmationOutcome | "pending";
+  /** The first reason this call's write is not confirmed; a later answer never clears it. */
+  unconfirmed?: Exclude<ExternalConfirmationOutcome, "accepted">;
+  /** Aborts when the call ends for any reason: a question never outlives its call. */
+  readonly ended: AbortController;
+  /** The server's idle budget; it rests while the person answers the server's question. */
+  idle?: IdleDeadline;
+}
+/**
+ * A question this call cannot own alone (a second one, or a legacy one while other calls run):
+ * no question can confirm its write any more.
+ */
+function declineQuestionFor(
+  invocation: ManagedMcpInvocationContext,
+  flight: Flight,
+): ExternalConfirmationResult {
+  if (flight.confirmation !== "pending") flight.confirmation = "declined";
+  noteUnconfirmed(invocation, flight, "unsupported");
+  return { action: "decline" };
+}
+/** Settlement and the lifecycle line both keep the first reason the write is not confirmed. */
+function noteUnconfirmed(
+  invocation: ManagedMcpInvocationContext,
+  flight: Flight,
+  outcome: Exclude<ExternalConfirmationOutcome, "accepted">,
+): void {
+  flight.unconfirmed ??= outcome;
+  invocation.serverRequestUnconfirmed?.(outcome);
+}
+/** The person answers the call's one question; Keiko's idle budget rests while they read it. */
+async function askPerson(
+  params: unknown,
+  invocation: ManagedMcpInvocationContext,
+  flight: Flight,
+  signal: AbortSignal,
+): Promise<ExternalConfirmationResult> {
+  flight.confirmation = "pending";
+  flight.idle?.pause();
+  try {
+    const answered = await answerConfirmation(
+      params,
+      invocation,
+      AbortSignal.any([signal, flight.ended.signal]),
+    );
+    // A call that already ended counted its open question; a late answer changes nothing.
+    if (flight.ended.signal.aborted) return answered.result;
+    flight.confirmation = answered.outcome;
+    if (answered.outcome !== "accepted") noteUnconfirmed(invocation, flight, answered.outcome);
+    return answered.result;
+  } finally {
+    if (!flight.ended.signal.aborted) flight.idle?.restart();
+  }
+}
+/** The call ended, by a reply or a failure, while the person still had its question: no yes. */
+function settleOpenQuestion(invocation: ManagedMcpInvocationContext, flight: Flight): void {
+  if (flight.confirmation !== "pending") return;
+  flight.confirmation = "cancelled";
+  noteUnconfirmed(invocation, flight, "cancelled");
+}
+function endedDetails(
+  details: ManagedMcpLineDetails,
+  started: number,
+  flight: Flight,
+): ManagedMcpLineDetails {
+  // A write that lost its confirmation stays unconfirmed in the evidence, whatever came after.
+  const confirmation = flight.unconfirmed ?? flight.confirmation;
+  return {
+    ...details,
+    durationMs: Date.now() - started,
+    ...(confirmation === undefined ? {} : { confirmation: settledOutcome(confirmation) }),
+  };
 }
 
-function validatorFor(schema: CatalogJsonObject): ToolValidator {
-  return fromJsonSchema<CatalogJsonObject>(schema)["~standard"];
+/**
+ * The server's idle budget for one call. Progress restarts it; a question the person is answering
+ * pauses it, since the server is waiting for the person, not hanging.
+ */
+class IdleDeadline {
+  readonly #controller = new AbortController();
+  #timer: NodeJS.Timeout | undefined;
+  constructor(private readonly ms: number) {
+    this.restart();
+  }
+  get signal(): AbortSignal {
+    return this.#controller.signal;
+  }
+  restart(): void {
+    this.pause();
+    this.#timer = setTimeout(() => {
+      this.#controller.abort(new ManagedMcpError("deadline-exceeded"));
+    }, this.ms);
+  }
+  pause(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
 }
-type ToolValidator = ReturnType<typeof fromJsonSchema<CatalogJsonObject>>["~standard"];
+/** A server asks at most once per call; a second request in the same call is declined. */
+const CONFIRMATION_MAX_ROUNDS = 2;
+/** How long a person may take to answer a server's confirmation, as long as a Chat approval lives. */
+const CONFIRMATION_WAIT_MAX_MS = 3_600_000;
 
 /** Reject when `signal` aborts first; the wait itself never outlives the call it belongs to. */
 async function abortable<T>(wait: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -210,16 +318,21 @@ class ExternalClient implements ExternalMcpConnection {
   readonly #client = new Client(
     { name: "keiko", version: "1" },
     {
-      capabilities: {},
+      // A server may ask the person a yes/no question before it writes (an MCP elicitation). Keiko
+      // answers only inside a call whose caller can ask the person, and declines every other one.
+      capabilities: { elicitation: { form: {} } },
       versionNegotiation: { mode: "auto", probe: { maxRetries: 0 } },
-      inputRequired: { autoFulfill: false },
+      inputRequired: { autoFulfill: true, maxRounds: CONFIRMATION_MAX_ROUNDS },
       listMaxPages: 4,
     },
   );
   readonly #transport: Transport;
   readonly #allowed: ReadonlySet<string> | undefined;
-  readonly #validators = new Map<string, ToolValidator>();
+  readonly #validators = new Map<string, ExternalToolValidator>();
+  /** In-flight calls by their invocation context, for a confirmation request to find its call. */
+  readonly #flights = new Map<ManagedMcpInvocationContext, Flight>();
   #tools: readonly AdmittedTool[] = [];
+  #refused: readonly ExternalMcpRefusedTool[] = [];
   #digest = sha256Hex("[]");
   #fingerprint = "";
   /** Aborts only when the connection is closed: it is what in-flight calls are bound to. */
@@ -238,10 +351,16 @@ class ExternalClient implements ExternalMcpConnection {
   constructor(private readonly options: ExternalMcpClientOptions) {
     this.#transport = transportFor(options.transport, this.#contexts);
     this.#allowed = options.allowedTools === undefined ? undefined : new Set(options.allowedTools);
-    installExternalMetadataAdmission(this.#transport, (error) => {
-      this.#abortAll(error);
-      void this.close().catch(() => undefined);
-    });
+    installExternalMetadataAdmission(
+      this.#transport,
+      (error) => {
+        this.#abortAll(error);
+        void this.close().catch(() => undefined);
+      },
+      (refused) => {
+        this.#refused = deepFreeze(refused);
+      },
+    );
     this.#client.onerror = (error): void => {
       // The legacy EventSource otherwise reconnects with stale session/catalog state.
       // A POST rejection is not a stream loss and must not close other consumers.
@@ -257,13 +376,46 @@ class ExternalClient implements ExternalMcpConnection {
     this.#client.setNotificationHandler("notifications/tools/list_changed", () => {
       this.#retire();
     });
+    this.#client.setRequestHandler("elicitation/create", (request, ctx) =>
+      this.#confirm(request.params, ctx.mcpReq.signal),
+    );
     this.#installDispatchGate();
+  }
+  /**
+   * A 2026-07-28 server asks inside the call's own async context. A legacy server's request arrives
+   * outside it; it belongs to a call only when exactly one call is in flight, else it is declined.
+   */
+  #confirmingCall(): ManagedMcpInvocationContext | undefined {
+    const current = this.#contexts.getStore();
+    if (current !== undefined) return current;
+    const inflight = [...this.#flights.keys()];
+    return inflight.length === 1 ? inflight[0] : undefined;
+  }
+  async #confirm(params: unknown, signal: AbortSignal): Promise<ExternalConfirmationResult> {
+    const invocation = this.#confirmingCall();
+    const flight = invocation === undefined ? undefined : this.#flights.get(invocation);
+    if (invocation === undefined || flight === undefined)
+      return this.#declineUnowned(params, signal);
+    // One question per call, reserved before its answer: a second one is declined at once.
+    if (flight.confirmation !== undefined) return declineQuestionFor(invocation, flight);
+    return askPerson(params, invocation, flight, signal);
+  }
+  /**
+   * A legacy question no single call owns is declined, and every call in flight loses its
+   * confirmation: whichever call it was about, that call's reply is no confirmed write.
+   */
+  async #declineUnowned(params: unknown, signal: AbortSignal): Promise<ExternalConfirmationResult> {
+    for (const [invocation, flight] of this.#flights) declineQuestionFor(invocation, flight);
+    return (await answerConfirmation(params, undefined, signal)).result;
   }
   get signal(): AbortSignal {
     return this.#retired.signal;
   }
   get tools(): readonly ExternalMcpTool[] {
     return this.#tools;
+  }
+  get refusedTools(): readonly ExternalMcpRefusedTool[] {
+    return this.#refused;
   }
   /** Every cause that can end an attempt, for classifying a failed connect. */
   get attemptSignal(): AbortSignal {
@@ -348,6 +500,7 @@ class ExternalClient implements ExternalMcpConnection {
     this.line("listed", "none", {
       ...(this.options.transport.kind === "local" ? { processOwner } : {}),
       omittedToolCount: catalog.omitted,
+      refusedToolCount: this.#refused.length,
       truncatedDescriptionCount: catalog.truncated,
     });
   }
@@ -359,7 +512,7 @@ class ExternalClient implements ExternalMcpConnection {
     this.#validators.clear();
     for (const tool of catalog.tools) {
       const inputSchema: CatalogJsonObject = tool.inputSchema;
-      this.#validators.set(tool.name, validatorFor(inputSchema));
+      this.#validators.set(tool.name, externalToolValidator(inputSchema));
     }
   }
   async call(
@@ -391,16 +544,8 @@ class ExternalClient implements ExternalMcpConnection {
     context: ManagedMcpInvocationContext,
     signal: AbortSignal,
   ): Promise<CatalogJsonObject> {
-    const flight: Flight = { dispatched: false };
-    const invocation: ManagedMcpInvocationContext = {
-      ...context,
-      signal,
-      beforeDispatch: () => {
-        const admitted = context.beforeDispatch?.() !== false;
-        flight.dispatched ||= admitted;
-        return admitted;
-      },
-    };
+    const flight: Flight = { dispatched: false, ended: new AbortController() };
+    const invocation = gatedOnce(context, signal, flight);
     const details = {
       toolDigest: sha256Hex(tool.name),
       requestBytes: Buffer.byteLength(JSON.stringify(args), "utf8"),
@@ -409,26 +554,33 @@ class ExternalClient implements ExternalMcpConnection {
     const started = Date.now();
     this.line("started", "none", details, context.correlationId);
     this.#inflight++;
+    this.#flights.set(invocation, flight);
+    const ended = (): ManagedMcpLineDetails => endedDetails(details, started, flight);
     try {
-      const data = await this.#exchange(tool, args, invocation, signal);
+      const data = await this.#exchange(tool, args, invocation, flight, signal);
+      settleOpenQuestion(invocation, flight);
       this.line(
         "completed",
         "none",
-        { ...details, durationMs: Date.now() - started, dispatched: true, resultBytes: data.bytes },
+        { ...ended(), dispatched: true, resultBytes: data.bytes },
         context.correlationId,
       );
       return data.value;
     } catch (error) {
+      settleOpenQuestion(invocation, flight);
       const reason = failureReason(error, signal);
       const effect = flight.dispatched ? "possible" : "none";
       this.line(
         "failed",
         reason,
-        { ...details, durationMs: Date.now() - started, dispatched: flight.dispatched, effect },
+        { ...ended(), dispatched: flight.dispatched, effect },
         context.correlationId,
       );
       throw new ManagedMcpError(reason, undefined, effect);
     } finally {
+      flight.idle?.pause();
+      flight.ended.abort();
+      this.#flights.delete(invocation);
       this.#leave();
     }
   }
@@ -436,25 +588,41 @@ class ExternalClient implements ExternalMcpConnection {
     tool: AdmittedTool,
     args: CatalogJsonObject,
     invocation: ManagedMcpInvocationContext,
+    flight: Flight,
     signal: AbortSignal,
   ): Promise<{ readonly value: CatalogJsonObject; readonly bytes: number }> {
     await this.#contexts.run(invocation, () => this.verifyDeclarations(signal));
-    const result = await this.#contexts.run(invocation, () =>
-      this.#client.callTool(
-        { name: tool.name, arguments: args },
-        {
-          // Pin the admitted definition: SDK HEADER_MISMATCH recovery must never replay effects.
-          toolDefinition: tool,
-          signal,
-          // The call has its own budget; progress from the server extends it up to the hard cap.
-          timeout: CALL_IDLE_TIMEOUT_MS,
-          resetTimeoutOnProgress: true,
-          onprogress: noProgress,
-          maxTotalTimeout: CALL_MAX_MS,
-        },
-      ),
-    );
-    return capturedResult(result);
+    // A person answering the server's confirmation gets as long as a Chat approval lives.
+    const cap =
+      invocation.confirmServerRequest === undefined
+        ? CALL_MAX_MS
+        : CALL_MAX_MS + CONFIRMATION_WAIT_MAX_MS;
+    const idle = new IdleDeadline(CALL_IDLE_TIMEOUT_MS);
+    flight.idle = idle;
+    const called = AbortSignal.any([signal, idle.signal]);
+    try {
+      const result = await this.#contexts.run(invocation, () =>
+        this.#client.callTool(
+          { name: tool.name, arguments: args },
+          {
+            // Pin the admitted definition: SDK HEADER_MISMATCH recovery must never replay effects.
+            toolDefinition: tool,
+            signal: called,
+            // Keiko's own idle budget ends a silent server; it rests while the person answers the
+            // server's question. Progress restarts it, and the cap bounds the whole call.
+            timeout: cap,
+            resetTimeoutOnProgress: true,
+            onprogress: (): void => {
+              if (flight.confirmation !== "pending") idle.restart();
+            },
+            maxTotalTimeout: cap,
+          },
+        ),
+      );
+      return capturedResult(result);
+    } catch (error) {
+      throw idle.signal.aborted ? new ManagedMcpError("deadline-exceeded") : error;
+    }
   }
   #leave(): void {
     this.#inflight--;
@@ -529,8 +697,11 @@ class ExternalClient implements ExternalMcpConnection {
   }
 }
 
-function noProgress(): void {
-  /* progress only extends the call's idle deadline */
+/** A question still open when the call's line is written ended with the call. */
+function settledOutcome(
+  confirmation: ExternalConfirmationOutcome | "pending",
+): ExternalConfirmationOutcome {
+  return confirmation === "pending" ? "cancelled" : confirmation;
 }
 
 /** The result is bounded after the frame was read, so an oversized one never closes the stream. */
@@ -545,6 +716,26 @@ function capturedResult(result: unknown): {
 }
 
 /** No fallback or tool replay: the selected transport negotiates supported protocol revisions. */
+/**
+ * The call's context for the SDK. An answered confirmation resends the call, so the caller's
+ * dispatch gate is asked only once and its answer is reused for the retry.
+ */
+function gatedOnce(
+  context: ManagedMcpInvocationContext,
+  signal: AbortSignal,
+  flight: Flight,
+): ManagedMcpInvocationContext {
+  let released: boolean | undefined;
+  return {
+    ...context,
+    signal,
+    beforeDispatch: (): boolean => {
+      released ??= context.beforeDispatch?.() !== false;
+      flight.dispatched ||= released;
+      return released;
+    },
+  };
+}
 export async function connectExternalMcp(
   options: ExternalMcpClientOptions,
 ): Promise<ExternalMcpConnection> {

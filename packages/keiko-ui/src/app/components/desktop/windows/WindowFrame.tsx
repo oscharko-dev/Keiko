@@ -962,6 +962,14 @@ function windowBodyStyle(
   };
 }
 
+// The restoration only rescues focus that the removal dropped to <body>. Focus that a person (or an
+// automation) placed on a surviving control before the next frame stays there: a click into the
+// Chat composer right after closing a window must not lose the text typed next.
+function focusMovedSince(origin: Element | null): boolean {
+  const current = document.activeElement;
+  return current !== null && current !== document.body && current !== origin && current.isConnected;
+}
+
 // `linkRevision` only feeds the React.memo comparison and the linked-context
 // useMemo dependency below — it carries the "some other window's connection or
 // cfg changed" signal so this window refreshes its derived cross-window context
@@ -1375,7 +1383,14 @@ function WindowFrameImpl({
   // closed), and finally to any surviving window, so focus never lands on <body>.
   const restoreFocusAfterRemoval = useCallback((): void => {
     const priorTop = top ? null : document.querySelector<HTMLElement>('.window[data-top="true"]');
+    const origin = document.activeElement;
     requestAnimationFrame(() => {
+      if (focusMovedSince(origin)) {
+        reportClientDiagnostic("workspace-window: close focus restoration superseded", {
+          kind: "other",
+        });
+        return;
+      }
       const target =
         (priorTop?.isConnected ? priorTop : null) ??
         document.querySelector<HTMLElement>('.window[data-top="true"]') ??

@@ -216,6 +216,23 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* An MCP server's question before it writes: its own line breaks, wrapped inside the card. */
+.cmpServerQuestion {
+  margin: 0 0 var(--space-2);
+  padding-inline-start: var(--space-2);
+  border-inline-start: 2px solid var(--border-strong);
+}
+.cmpServerQuestion p {
+  margin: 0;
+}
+/* A long question scrolls inside the card, so Approve and Decline stay in view. */
+.cmpServerQuestionText {
+  max-block-size: 12em;
+  overflow: auto;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* A commit message keeps its own line breaks and wraps inside the card, at any width (#4615). */
 .cmpGitMessage {
   margin: 0;

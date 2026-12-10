@@ -603,13 +603,28 @@ function managedMutationState(
     ? OUTCOME_KEYS.pending
     : OUTCOME_KEYS.unknown;
 }
+/**
+ * The server's own question provably got no yes: the person declined it, or it lapsed unanswered.
+ * A revoked card proves nothing, since a claimed yes can be revoked after the server began writing.
+ * Even a no leaves the server's effect unknown, so the label names the answer, not "not performed".
+ */
+function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
+  const approval = exchange.approval;
+  return (
+    approval?.kind === "mcp-chat-write" &&
+    approval.serverConfirmation !== undefined &&
+    (approval.state === "rejected" || approval.state === "expired")
+  );
+}
 /** The state of a write whose owner names it: an MCP write, a Jira mutation or a Git change. */
 function ownedWriteState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): WidgetMessageKey | undefined {
   if (exchange.call.name.startsWith("mcp_") && exchange.mutationOutcome !== undefined)
-    return MCP_OUTCOME_KEYS[exchange.mutationOutcome];
+    return serverQuestionUnconfirmed(exchange)
+      ? "chat.mcp.write.serverDeclined"
+      : MCP_OUTCOME_KEYS[exchange.mutationOutcome];
   if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
   return connectedGitToolState(exchange);
 }
@@ -635,6 +650,7 @@ export function jiraToolOutcomeHelp(state: WidgetMessageKey): WidgetMessageKey |
     case "chat.mcp.write.unconfirmed":
       return "chat.mcp.write.unconfirmedHelp";
     case "chat.mcp.write.unknown":
+    case "chat.mcp.write.serverDeclined":
       return "chat.mcp.write.unknownHelp";
     case "chat.mcp.write.pending":
       return "chat.mcp.write.pendingHelp";

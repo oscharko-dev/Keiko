@@ -236,6 +236,17 @@ type RetainedApproval =
   | RetainedChatReadGrant
   | RetainedChatWriteApproval;
 
+/**
+ * A call's own approval and an external MCP server's question about that same call are two
+ * approvals of one invocation (ADR-0181 D2): approving the call never answers the server.
+ */
+export type ChatWriteApprovalSlot = "call" | "server-confirmation";
+export function chatWriteApprovalSlot(approval: ChatToolWriteApprovalView): ChatWriteApprovalSlot {
+  return approval.kind === "mcp-chat-write" && approval.serverConfirmation !== undefined
+    ? "server-confirmation"
+    : "call";
+}
+
 export class AtlassianActionApprovalRegistry {
   private readonly entries = new Map<string, RetainedApproval>();
   /**
@@ -329,12 +340,14 @@ export class AtlassianActionApprovalRegistry {
     authority: EditorAgentGovernedAuthorityReference,
     invocationId: string,
     correlationId?: string,
+    slot: ChatWriteApprovalSlot = "call",
   ): ChatWriteApprovalEntry | undefined {
     this.evictExpired(correlationId);
     for (const record of this.entries.values())
       if (
         record.kind === "chat-write" &&
         record.entry.approval.invocationId === invocationId &&
+        chatWriteApprovalSlot(record.entry.approval) === slot &&
         sameReadGrantSubject(record.entry, subject) &&
         sameReadGrantAuthority(record.entry, authority)
       )

@@ -71,6 +71,17 @@ export function createGitHubRepositoryScope(
   return Object.freeze({ generation, repositories: Object.freeze(retained), defaultRepositoryId });
 }
 
+/**
+ * Why a requested repository did not resolve. A value that is not a GitHub `owner/name` slug is a
+ * malformed argument, not a scope question: its refusal must not invite adding a repository.
+ */
+export function unresolvedGitHubRepositoryReason(
+  requested: unknown,
+): "invalid-arguments" | "repository-outside-scope" {
+  return requested !== undefined && githubRepositorySlug(requested) === undefined
+    ? "invalid-arguments"
+    : "repository-outside-scope";
+}
 export function resolveGitHubRepository(
   scope: GitHubRepositoryScope,
   requested: unknown,

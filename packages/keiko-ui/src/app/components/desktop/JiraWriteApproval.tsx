@@ -162,6 +162,31 @@ function ActionDetails({
   );
 }
 
+/** The MCP server's own question before it writes: untrusted text, shown as text, never as markup. */
+/** Past this length the question names how long it is; the person scrolls to read all of it. */
+const LONG_SERVER_QUESTION = 1_000;
+function ServerQuestion({ message }: { readonly message: string }): ReactNode {
+  const t = useTranslate();
+  const label = t("chat.mcp.serverQuestion.label");
+  const length =
+    message.length > LONG_SERVER_QUESTION
+      ? ` · ${t("markdownEditor.characters", { count: message.length.toLocaleString() })}`
+      : "";
+  return (
+    <div className={styles.cmpServerQuestion}>
+      <p className={styles.cmpDraftNote}>
+        {label}
+        {length}
+      </p>
+      {/* Bounded so the buttons stay in view, however long the server's question is. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable question must be keyboard-focusable (axe scrollable-region-focusable) */}
+      <section aria-label={label} tabIndex={0} className={styles.cmpServerQuestionText}>
+        {message}
+      </section>
+    </div>
+  );
+}
+
 function isDraft(approval: ChatToolWriteApprovalView): boolean {
   return approval.kind === "jira-chat-write" && approval.operation === "jira.draft";
 }
@@ -200,17 +225,22 @@ function useDeselection(): readonly [readonly string[], (ref: string) => void] {
   return [deselection, toggle];
 }
 
-function approvalTitleKey(approval: ChatToolWriteApprovalView): WidgetMessageKey {
-  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
-    return "githubChange.confirm";
-  if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
+type McpWriteApproval = Extract<ChatToolWriteApprovalView, { readonly kind: "mcp-chat-write" }>;
+
+function mcpApprovalTitleKey(approval: McpWriteApproval): WidgetMessageKey {
+  if (approval.githubMutation !== undefined) return "githubChange.confirm";
+  if (approval.githubReview !== undefined)
     return approval.githubReview.replyTo === undefined
       ? "githubReview.confirm"
       : "githubReview.confirmReply";
-  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
-    return "chat.git.write.confirm";
+  if (approval.gitWrite !== undefined) return "chat.git.write.confirm";
+  if (approval.serverConfirmation !== undefined) return "chat.mcp.serverQuestion.title";
+  return "chat.mcp.writeApproval.title";
+}
+
+function approvalTitleKey(approval: ChatToolWriteApprovalView): WidgetMessageKey {
   return approval.kind === "mcp-chat-write"
-    ? "chat.mcp.writeApproval.title"
+    ? mcpApprovalTitleKey(approval)
     : "chat.jira.writeApproval.title";
 }
 
@@ -604,13 +634,29 @@ function ApprovalContent({
         toggle={toggle}
       />
     );
+  return <PlainApprovalDetails approval={approval} args={staged.args} />;
+}
+
+/** The proposed call's arguments, under the MCP server's own question when it asked one. */
+function PlainApprovalDetails({
+  approval,
+  args,
+}: {
+  readonly approval: ChatToolWriteApprovalView;
+  readonly args: Parameters<typeof shownArgs>[1];
+}): ReactNode {
+  const question =
+    approval.kind === "mcp-chat-write" ? approval.serverConfirmation?.message : undefined;
   return (
-    <ActionDetails
-      args={shownArgs(approval, staged.args)}
-      managed={approval.kind === "jira-chat-write"}
-      operation={approval.operation}
-      {...(isDraft(approval) ? { note: "chat.jira.draft.unreadable" as const } : {})}
-    />
+    <>
+      {question !== undefined && <ServerQuestion message={question} />}
+      <ActionDetails
+        args={shownArgs(approval, args)}
+        managed={approval.kind === "jira-chat-write"}
+        operation={approval.operation}
+        {...(isDraft(approval) ? { note: "chat.jira.draft.unreadable" as const } : {})}
+      />
+    </>
   );
 }
 

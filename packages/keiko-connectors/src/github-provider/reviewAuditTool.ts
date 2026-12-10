@@ -12,7 +12,11 @@ import {
   githubReadRefusal,
   type GitHubReadRefusal,
 } from "./refusals.js";
-import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import {
+  resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
+  type GitHubRepository,
+} from "./repositoryScope.js";
 import {
   GITHUB_REVIEW_AUDIT_LACKING_MAX,
   GITHUB_REVIEW_AUDIT_NONE_REASONS,
@@ -319,7 +323,8 @@ function connect<Context extends ManagedMcpInvocationContext>(
   const page = args.page === undefined ? 1 : positive(args.page);
   if (page === undefined || page > PAGE_MAX) return { reason: "invalid-arguments" };
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return { reason: "repository-outside-scope" };
+  if (repository === undefined)
+    return { reason: unresolvedGitHubRepositoryReason(args.repository) };
   const read: GitHubReviewRead = (query) => {
     context.signal.throwIfAborted();
     return context.beforeEffect()

@@ -46403,6 +46403,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "confirmation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "connectCause",
               "type": "string",
               "dataClass": "closed-enum",
@@ -46455,6 +46461,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "refusedToolCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "registrySha256",

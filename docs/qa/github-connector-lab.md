@@ -477,6 +477,39 @@ request expired unanswered and produced zero native effects.
 The structure digest equals the Keiko Chat receipts for #4607 AC1 and AC2 below, so the
 standalone review and the Keiko review share the same section structure.
 
+### Keiko as an external MCP client of the standalone servers
+
+Keiko is also a client of the standalone servers: a person can add `keiko-github-mcp` or
+`keiko-jira-mcp` under **Settings → MCP** in place of a Pod ([operator
+guide](../standalone-connector-mcp.md)). Before 2026-12-09, Keiko refused both servers' tool lists.
+Its external MCP host admits a list only when every input schema passes its bound for patterns.
+`github_pull_request` carried a repository pattern, and `jira_issue` a field-ID pattern with an
+alternation, that this bound refuses. The card showed "Connection failed", and the Activity Log
+recorded `mcp.managed.lifecycle` with `phase: failed` and `reason: protocol-error`. MCP Inspector and
+MCP Tools apply no such bound, so the qualification above never met the refusal. Both patterns
+repeated a check the runtime makes before any request (`resolveGitHubRepository`,
+`selectedJiraReadFields`), and the schemas no longer carry them. Tests in
+`packages/keiko-connector-mcp` require Keiko's host to admit both servers' complete lists, with
+writes enabled and disabled.
+
+On 2026-12-09, the tarball built from the fix was installed independently of Keiko and added through
+the ordinary Settings form as a program on this computer. Keiko runs a local program with a short
+search path, so the form named `node` and the installed entry module. The card read `Connected ·
+Tools: 4`. The person set each tool to **Read only** and switched an ordinary Chat with no GitHub
+Pod to Ask for approval. `keiko-gemma4-31b-8bit` called `github_pull_request` once through the
+external server, with no confirmation card. Its answer named the pull request's exact title and
+state. Body-free receipt SHA-256: `efe1378a73418c4bb5cd0c1733789e6efdb2f73dbb5ff6e24df019dcd6072e5b`. An earlier run in Full access, with every tool left as
+able to change data, also called it once with no card, as that mode allows. Body-free receipt SHA-256:
+`6e865d74e299cc8efacdfcf2e5a01a984dacbf9af953735de0dd6be2fd054ef3`.
+
+The same tarball's `keiko-jira-mcp` was added the same way against the synthetic Jira Data Center
+lab, with the lab's private CA as `caBundle` and the existing API token file by reference. The card
+read `Connected · Tools: 4`, the person set each tool to **Read only**, and in an ordinary Chat with
+no Jira Pod in Ask for approval, `keiko-gemma4-31b-8bit` called `jira_issue` once with no card. Its
+answer held the issue's exact summary, which a separate Jira REST read returned. Before the fix
+this list was refused like GitHub's; the conformance test shows that on `dev`. Body-free receipt
+SHA-256: `39573b24629af3f1d29b760c1315e9edc2fef4dfc21bb327037afedd5688ed25`.
+
 ## Milestone 2 qualification receipts
 
 ### Review template structure (#4607 AC1 and AC2)

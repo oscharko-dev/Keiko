@@ -103,7 +103,9 @@ observation stays in the journal, and recording the finding sends no Jira reques
 
 ## Verification
 
-The protocol tests exercise every served revision. Provider tests cover template rejection,
+The protocol tests exercise every served revision. Keiko's own external MCP host is one of the servers' clients: tests require that it
+admits every listed tool of both servers, with writes enabled and disabled, so no input schema
+carries a pattern its bound refuses. Provider tests cover template rejection,
 confirmation, repository admission and retry behavior. The package builder checks its emitted
 module graph and packs both bins without npm lifecycle scripts. Follow the [operator guide](
 ../standalone-connector-mcp.md) and [lab qualification](../qa/github-connector-lab.md) for

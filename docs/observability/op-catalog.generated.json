@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5aa603675cb123011d01da79222e10601a4b65a5cde5c2f0a7df9a74ca2c6bb8",
+    "catalogDigest": "19d9b4dc0a335ad32b39f6458aeb64fbf5c99be451592ab68036a70eb0e83bbb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4592,8 +4592,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.marker-omitted.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:600",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:627"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:607",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:634"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4707,8 +4707,8 @@
         "failureClasses": ["chat-tool-transcript"],
         "proofIds": ["chat.tool-transcript.updated.line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:226",
-        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1385"]
+        "registrationSite": "packages/keiko-server/src/store/chatToolTranscript.ts:227",
+        "emitterSites": ["packages/keiko-server/src/store/chatToolTranscript.ts:1392"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -47875,10 +47875,21 @@
             "dataClass": "count",
             "required": false
           },
+          "refusedToolCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "truncatedDescriptionCount": {
             "type": "integer",
             "dataClass": "count",
             "required": false
+          },
+          "confirmation": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["accepted", "declined", "cancelled", "unsupported"]
           },
           "connectCause": {
             "type": "string",
@@ -47894,7 +47905,7 @@
         "proofIds": ["mcp.managed.lifecycle.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-mcp/src/activity.ts:12",
-        "emitterSites": ["packages/keiko-mcp/src/activity.ts:139"]
+        "emitterSites": ["packages/keiko-mcp/src/activity.ts:152"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -121558,6 +121569,12 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
+                  "name": "confirmation",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "connectCause",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -121610,6 +121627,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "refusedToolCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
                 },
                 {
                   "name": "registrySha256",
@@ -139269,14 +139292,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpChatCatalogRuntime.ts:101",
+      "site": "packages/keiko-server/src/mcp/mcpChatCatalogRuntime.ts:106",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpChatCatalogRuntime.ts:70",
+      "site": "packages/keiko-server/src/mcp/mcpChatCatalogRuntime.ts:75",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -139937,13 +139960,13 @@
     {
       "op": "chat.tool-transcript.marker-omitted",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:603",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:610",
       "package": "keiko-server"
     },
     {
       "op": "chat.tool-transcript.updated",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:229",
+      "site": "packages/keiko-server/src/store/chatToolTranscript.ts:230",
       "package": "keiko-server"
     },
     {
@@ -143431,7 +143454,7 @@
     {
       "op": "mcp.mutation-execution-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpChatMutation.ts:109",
+      "site": "packages/keiko-server/src/mcp/mcpChatMutation.ts:132",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144241,7 +144264,7 @@
     {
       "op": "tool-catalog.binding-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpChatCatalogRuntime.ts:63",
+      "site": "packages/keiko-server/src/mcp/mcpChatCatalogRuntime.ts:68",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

@@ -13,7 +13,10 @@ import type {
 import { randomUUID } from "node:crypto";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { validateChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
-import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "./atlassian/actionApprovals.js";
+import {
+  ATLASSIAN_ACTION_APPROVAL_TTL_MS,
+  chatWriteApprovalSlot,
+} from "./atlassian/actionApprovals.js";
 import {
   type ChatReadGrantEntry,
   projectChatReadGrant,
@@ -358,6 +361,7 @@ function requestRetainedChatWriteApproval(
     entry.authority,
     action.invocationId,
     correlationId,
+    chatWriteApprovalSlot(entry.approval),
   );
   if (retained === undefined) {
     const created = registry.createChatWriteApproval(entry, correlationId);

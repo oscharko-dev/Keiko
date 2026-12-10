@@ -7,7 +7,12 @@ import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import * as activityLog from "@oscharko-dev/keiko-activity-log";
-import { serveConnectorStdio, type ConnectorMcpInvocation } from "@oscharko-dev/keiko-mcp";
+import {
+  admitExternalToolList,
+  admitExternalToolsLikeHost,
+  serveConnectorStdio,
+  type ConnectorMcpInvocation,
+} from "@oscharko-dev/keiko-mcp";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { field } from "../../../tests/support/jira-managed-remote.js";
 import {
@@ -356,6 +361,7 @@ async function jiraWriteFixture(
     directory: string,
   ) => Promise<void>,
   unconfirmedWrites = false,
+  readOnly = false,
 ): Promise<void> {
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-jira-write-"));
   const stateDirectory = join(directory, "state");
@@ -369,8 +375,8 @@ async function jiraWriteFixture(
       stateDirectory,
       templateDirectory: templates,
       credential: { kind: "environment", name: "SYN_JIRA_TOKEN" },
-      profile: "write",
-      writesEnabled: true,
+      profile: readOnly ? "everyday" : "write",
+      writesEnabled: !readOnly,
       ...(unconfirmedWrites ? { unconfirmedWrites } : {}),
     },
     directory,
@@ -585,6 +591,61 @@ it("settles a dispatched Jira write after the client deadline and before stdin s
     true,
   );
 });
+
+// Keiko itself is one of the standalone server's clients: its external MCP host sets a tool aside
+// when its schema fails the host's bound, so every tool of both profiles must pass it.
+it.each([false, true])(
+  "lists only tools Keiko's external MCP host admits (writes enabled: %s)",
+  async (writesEnabled) => {
+    await jiraWriteFixture(
+      fakeJira(),
+      async (compose, state) => {
+        const app = await compose();
+        const input = new PassThrough();
+        const output = new PassThrough();
+        const lines = createInterface({ input: output });
+        const server = serveConnectorStdio({
+          ...app,
+          log: state.log,
+          writesEnabled,
+          server: { name: "jira-admission-fixture", version: "1" },
+          streams: { input, output },
+          onProtocolError: vi.fn(),
+        });
+        const _meta = {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "synthetic-client", version: "1" },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        };
+        try {
+          input.write(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta } }) +
+              "\n",
+          );
+          const reply = await lines[Symbol.asyncIterator]().next();
+          const listed = JSON.parse(reply.value ?? "") as {
+            readonly result?: { readonly tools?: readonly { readonly name: string }[] };
+          };
+          const names = (listed.result?.tools ?? []).map(({ name }) => name);
+          expect(names).toContain("jira_issue");
+          const refused = (listed.result?.tools ?? []).filter(
+            (tool) => admitExternalToolList({ tools: [tool] }) === undefined,
+          );
+          expect(refused.map(({ name }) => name)).toEqual([]);
+          // The host's own listing bounds and one compiled validator per input and output schema.
+          expect(await admitExternalToolsLikeHost(listed.result)).toEqual(names);
+        } finally {
+          await server.close();
+          lines.close();
+          input.destroy();
+          output.destroy();
+        }
+      },
+      false,
+      !writesEnabled,
+    );
+  },
+);
 
 function incapableClient(): ConnectorMcpInvocation & { readonly supportsConfirmation: false } {
   return {

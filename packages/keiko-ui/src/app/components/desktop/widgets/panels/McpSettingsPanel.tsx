@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type {
+  McpServerConnectionView,
+  McpServerDefinition,
+} from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { Icons } from "../../Icons";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
 import styles from "./McpSettingsPanel.module.css";
@@ -66,8 +69,45 @@ function McpServerCard({ model, t, server }: ServerViewProps): ReactNode {
         </span>
         <McpServerActions model={model} t={t} server={server} />
       </div>
+      <RefusedTools state={state} connection={connection} t={t} />
       <ServerAuthorization model={model} server={server} />
     </li>
+  );
+}
+/** Tools Keiko set aside on a connected server; the server's other tools stay usable. */
+function RefusedTools({
+  state,
+  connection,
+  t,
+}: {
+  readonly state: string;
+  readonly connection: McpServerConnectionView | undefined;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  const refused = connection?.refusedTools;
+  if (state !== "connected" || refused === undefined || refused.length === 0) return null;
+  // The list is bounded; the count is the full number the server set aside.
+  const count = Math.max(connection?.refusedToolCount ?? refused.length, refused.length);
+  const summary =
+    connection?.toolCount === 0 ? "settings.mcp.refusedAll" : "settings.mcp.refusedTools";
+  return (
+    <div className={styles.cmpRefused} role="note">
+      <p>{t(summary, { count })}</p>
+      <ul>
+        {refused.map((tool, index) => (
+          <li key={`${tool.name ?? ""}-${String(index)}`}>
+            <span className={styles.cmpRefusedName}>
+              {tool.name ?? t("settings.mcp.refusedUnnamed")}
+            </span>
+            {" · "}
+            {t(`settings.mcp.refusedReason.${tool.reason}`)}
+          </li>
+        ))}
+        {count > refused.length ? (
+          <li>{t("settings.mcp.refusedMore", { count: count - refused.length })}</li>
+        ) : null}
+      </ul>
+    </div>
   );
 }
 function ServerAuthorization({

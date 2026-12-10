@@ -8,6 +8,18 @@ export {
 
 export const MANAGED_MCP_PROTOCOL_VERSION = "2026-07-28";
 
+/** How the person answered a server's confirmation request (MCP elicitation). */
+export type ManagedMcpConfirmationAnswer = "accept" | "decline" | "cancel";
+/**
+ * How a server's confirmation request ended without a yes: the person declined, it was cancelled or
+ * outlived by its call, or Keiko could not show it (a form it cannot show, or a second question).
+ */
+export type ManagedMcpUnconfirmedOutcome = "declined" | "cancelled" | "unsupported";
+/** One confirmation request an external server sent during a call; `message` is untrusted text. */
+export interface ManagedMcpConfirmationRequest {
+  readonly message: string;
+  readonly signal: AbortSignal;
+}
 /** Resolved by server composition; never serialized into MCP arguments or metadata. */
 export interface ManagedMcpInvocationContext {
   /** Private local-provider result capture; never supplied through MCP arguments or metadata. */
@@ -43,6 +55,17 @@ export interface ManagedMcpInvocationContext {
    * after every pre-send check passed. `false` refuses the frame; nothing has left the process.
    */
   readonly beforeDispatch?: (() => boolean) | undefined;
+  /**
+   * Answers an external server's yes/no confirmation request during this call. Only a write call
+   * carries it; without it, Keiko declines every confirmation request the server sends.
+   */
+  readonly confirmServerRequest?:
+    ((request: ManagedMcpConfirmationRequest) => Promise<ManagedMcpConfirmationAnswer>) | undefined;
+  /**
+   * Told each time a server's confirmation request in this call ends without a yes. A write whose
+   * server asked and did not get one is never a confirmed success, whatever the server replies.
+   */
+  readonly serverRequestUnconfirmed?: ((outcome: ManagedMcpUnconfirmedOutcome) => void) | undefined;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly signal: AbortSignal;
@@ -159,6 +182,14 @@ export interface ExternalMcpTool {
   readonly outputSchema?: CatalogJsonObject;
   readonly annotations?: CatalogJsonObject;
 }
+/** Why Keiko set one tool of an external server's listing aside; the server's other tools stay usable. */
+export type ExternalMcpRefusedToolReason =
+  "invalid-name" | "unsupported-input-schema" | "unsupported-output-schema";
+/** One tool Keiko did not admit. A name that is not a valid tool name is never carried. */
+export interface ExternalMcpRefusedTool {
+  readonly name?: string;
+  readonly reason: ExternalMcpRefusedToolReason;
+}
 export interface ExternalMcpConnection {
   /** Server-owned adapter identity; an external server named Jira cannot set this marker. */
   readonly localProvider?: "jira" | "github";
@@ -169,6 +200,8 @@ export interface ExternalMcpConnection {
   /** Server-owned guidance for the relayed server; an external server's own text never fills it. */
   readonly instructions?: string;
   readonly tools: readonly ExternalMcpTool[];
+  /** Tools of the current listing that Keiko set aside; absent or empty when every tool passed. */
+  readonly refusedTools?: readonly ExternalMcpRefusedTool[];
   /**
    * The connection calls `context.beforeDispatch` exactly once at the gate that releases the
    * `tools/call` frame, before anything can reach the server. Only such a connection lets a
