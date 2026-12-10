@@ -330,7 +330,13 @@ initially empty tool map, and local secret environment entries use references in
 literal credentials. Existing explicit tool maps retain their admission semantics. Discovery
 never grants execution authority. Server names accept lowercase letters, digits, underscores
 and hyphens; ambiguous native action identities across servers are refused. External tool
-names retain the MCP grammar through 128 characters. Native action admission allows the full
+names retain the MCP grammar through 128 characters. A listed tool whose name, input schema or
+output schema Keiko does not admit (for example a pattern outside the linear bound) is set aside
+before the SDK parses the listing. It never reaches a validator, a model or a call. The server's
+other tools stay usable, and its Settings card names each set-aside tool with a closed reason
+(`invalid-name`, `unsupported-input-schema`, `unsupported-output-schema`). The listing line
+records only `refusedToolCount`. A listing that is malformed, over its bounds or names a tool
+twice is still refused whole. Native action admission allows the full
 64-character server name plus separator and 128-character normalized tool name (193 total);
 length admission never replaces the exact server/tool grant.
 

@@ -563,3 +563,39 @@ describe("a hung or crashing server (finding 4)", () => {
     expect(seen).toEqual([["probe"], undefined]);
   });
 });
+
+it("shows a connected server's set-aside tools on its card, bounded, and none when every tool passed", async () => {
+  const views = [];
+  for (const refusedTools of [
+    [],
+    [{ name: "unsafe_note", reason: "unsupported-input-schema" as const }],
+    Array.from({ length: 40 }, () => ({ reason: "invalid-name" as const })),
+  ]) {
+    const f = fixture();
+    const manager = createConfiguredMcpConnections({
+      settings: f.store,
+      stateDir: f.root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      connect: () =>
+        Promise.resolve({
+          signal: new AbortController().signal,
+          tools,
+          refusedTools,
+          call: () => Promise.resolve({}),
+          close: () => Promise.resolve(),
+        }),
+    });
+    managers.push(manager);
+    await manager.connect("notes", "test");
+    views.push(manager.inspect("test")[0]);
+  }
+  expect(views[0]).toEqual({ name: "notes", state: "connected", toolCount: 1 });
+  expect(views[1]).toEqual({
+    name: "notes",
+    state: "connected",
+    toolCount: 1,
+    refusedTools: [{ name: "unsafe_note", reason: "unsupported-input-schema" }],
+  });
+  expect(views[2]?.refusedTools).toHaveLength(32);
+});

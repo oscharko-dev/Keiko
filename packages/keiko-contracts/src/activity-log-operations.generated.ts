@@ -46188,6 +46188,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      refusedToolCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       truncatedDescriptionCount: {
         type: "integer",
         dataClass: "count",

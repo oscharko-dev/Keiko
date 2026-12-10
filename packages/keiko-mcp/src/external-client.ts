@@ -15,6 +15,7 @@ import {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ExternalMcpConnection,
+  ExternalMcpRefusedTool,
   ExternalMcpTool,
   ManagedMcpInvocationContext,
   ManagedMcpLogPort,
@@ -220,6 +221,7 @@ class ExternalClient implements ExternalMcpConnection {
   readonly #allowed: ReadonlySet<string> | undefined;
   readonly #validators = new Map<string, ToolValidator>();
   #tools: readonly AdmittedTool[] = [];
+  #refused: readonly ExternalMcpRefusedTool[] = [];
   #digest = sha256Hex("[]");
   #fingerprint = "";
   /** Aborts only when the connection is closed: it is what in-flight calls are bound to. */
@@ -238,10 +240,16 @@ class ExternalClient implements ExternalMcpConnection {
   constructor(private readonly options: ExternalMcpClientOptions) {
     this.#transport = transportFor(options.transport, this.#contexts);
     this.#allowed = options.allowedTools === undefined ? undefined : new Set(options.allowedTools);
-    installExternalMetadataAdmission(this.#transport, (error) => {
-      this.#abortAll(error);
-      void this.close().catch(() => undefined);
-    });
+    installExternalMetadataAdmission(
+      this.#transport,
+      (error) => {
+        this.#abortAll(error);
+        void this.close().catch(() => undefined);
+      },
+      (refused) => {
+        this.#refused = deepFreeze(refused);
+      },
+    );
     this.#client.onerror = (error): void => {
       // The legacy EventSource otherwise reconnects with stale session/catalog state.
       // A POST rejection is not a stream loss and must not close other consumers.
@@ -264,6 +272,9 @@ class ExternalClient implements ExternalMcpConnection {
   }
   get tools(): readonly ExternalMcpTool[] {
     return this.#tools;
+  }
+  get refusedTools(): readonly ExternalMcpRefusedTool[] {
+    return this.#refused;
   }
   /** Every cause that can end an attempt, for classifying a failed connect. */
   get attemptSignal(): AbortSignal {
@@ -348,6 +359,7 @@ class ExternalClient implements ExternalMcpConnection {
     this.line("listed", "none", {
       ...(this.options.transport.kind === "local" ? { processOwner } : {}),
       omittedToolCount: catalog.omitted,
+      refusedToolCount: this.#refused.length,
       truncatedDescriptionCount: catalog.truncated,
     });
   }

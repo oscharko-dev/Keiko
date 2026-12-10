@@ -159,6 +159,14 @@ export interface ExternalMcpTool {
   readonly outputSchema?: CatalogJsonObject;
   readonly annotations?: CatalogJsonObject;
 }
+/** Why Keiko set one tool of an external server's listing aside; the server's other tools stay usable. */
+export type ExternalMcpRefusedToolReason =
+  "invalid-name" | "unsupported-input-schema" | "unsupported-output-schema";
+/** One tool Keiko did not admit. A name that is not a valid tool name is never carried. */
+export interface ExternalMcpRefusedTool {
+  readonly name?: string;
+  readonly reason: ExternalMcpRefusedToolReason;
+}
 export interface ExternalMcpConnection {
   /** Server-owned adapter identity; an external server named Jira cannot set this marker. */
   readonly localProvider?: "jira" | "github";
@@ -169,6 +177,8 @@ export interface ExternalMcpConnection {
   /** Server-owned guidance for the relayed server; an external server's own text never fills it. */
   readonly instructions?: string;
   readonly tools: readonly ExternalMcpTool[];
+  /** Tools of the current listing that Keiko set aside; absent or empty when every tool passed. */
+  readonly refusedTools?: readonly ExternalMcpRefusedTool[];
   /**
    * The connection calls `context.beforeDispatch` exactly once at the gate that releases the
    * `tools/call` frame, before anything can reach the server. Only such a connection lets a

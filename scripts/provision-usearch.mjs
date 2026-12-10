@@ -39,6 +39,9 @@ const DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024;
 // pinned SHA-256 still decides whether the archive is accepted.
 const DOWNLOAD_RETRIES = 2;
 const DOWNLOAD_RETRY_DELAY_SECONDS = 5;
+// A server's Retry-After can ask curl to wait far longer than the delay above; no retry starts
+// after this many seconds, so a long Retry-After ends the download instead of stalling the job.
+const DOWNLOAD_RETRY_MAX_SECONDS = 120;
 
 // IDX55 follow-up (PR #3355 review): this used to read SystemRoot raw (`systemRoot ?? "C:\Windows"`)
 // and join it straight onto System32/curl.exe and System32/tar.exe, unvalidated — the same banned
@@ -143,6 +146,8 @@ export function download(
       String(DOWNLOAD_RETRIES),
       "--retry-delay",
       String(DOWNLOAD_RETRY_DELAY_SECONDS),
+      "--retry-max-time",
+      String(DOWNLOAD_RETRY_MAX_SECONDS),
       "--retry-connrefused",
       "-sSfL",
       "-o",

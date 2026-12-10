@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
   ExternalMcpConnection,
+  ExternalMcpRefusedTool,
   ExternalMcpTool,
   ManagedMcpInvocationContext,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
@@ -290,7 +291,8 @@ function guardedConnection(
     .filter((value): value is string => value !== undefined)
     .concat(oauthCredentials(options, server));
   // Metadata defines dispatch identities/schema: refuse credential-bearing metadata rather than rewriting it.
-  const metadata = JSON.stringify(connection.tools);
+  // The names of set-aside tools reach the Settings card, so they pass the same check.
+  const metadata = JSON.stringify([connection.tools, connection.refusedTools ?? []]);
   if (redactContent(metadata, "preserve", secrets) !== metadata) {
     void connection.close().catch(() => undefined);
     throw new ManagedMcpError("not-admitted");
@@ -298,6 +300,10 @@ function guardedConnection(
   return {
     signal: connection.signal,
     tools: connection.tools,
+    // A later listing can set different tools aside, so the card reads the live value.
+    get refusedTools(): readonly ExternalMcpRefusedTool[] {
+      return connection.refusedTools ?? [];
+    },
     // The wrapper forwards the caller's context unchanged, so the inner gate stays the gate.
     ...(connection.dispatchGate === true ? { dispatchGate: true } : {}),
     close: () => connection.close(),
@@ -359,6 +365,8 @@ function unsupportedLocalServer(options: Options, server: McpServerDefinition): 
     !supportsOwnedMcpStdio(process.platform, options.nativeOwner)
   );
 }
+/** The card names at most this many set-aside tools; the count in the log is complete. */
+const MAX_REFUSED_TOOLS_SHOWN = 32;
 function connectionView(
   options: Options,
   connections: ReadonlyMap<string, ConnectionEntry>,
@@ -379,7 +387,16 @@ function connectionView(
     return { name: server.name, state: "failed", toolCount: null };
   return entry.client === undefined
     ? { name: server.name, state: "connecting", toolCount: null }
-    : { name: server.name, state: "connected", toolCount: entry.client.tools.length };
+    : connectedView(server.name, entry.client);
+}
+function connectedView(name: string, client: ExternalMcpConnection): McpServerConnectionView {
+  const refused = client.refusedTools ?? [];
+  return {
+    name,
+    state: "connected",
+    toolCount: client.tools.length,
+    ...(refused.length === 0 ? {} : { refusedTools: refused.slice(0, MAX_REFUSED_TOOLS_SHOWN) }),
+  };
 }
 function connectedToolsOf(
   options: Options,

@@ -231,8 +231,9 @@ workspace, Keiko's own tool permission is then the only question asked. In Full 
 nothing before a write, so such a Jira write runs without any question. A write that a Jira or
 GitHub Pod governs takes a separate path: attach the Pod in Chat. That path does not use the
 standalone server.
-Keiko admits a server's tool list only if every input schema passes its bound for patterns. The
-tests in `packages/keiko-connector-mcp` check both servers' lists against that bound.
+Keiko sets aside a tool whose input or result schema it does not accept, and names it on the
+server's card in Settings. The server's other tools stay usable. The tests in
+`packages/keiko-connector-mcp` check that Keiko accepts every tool of both servers.
 
 Jira's default `everyday` profile offers issue reads. GitHub's `review` profile offers
 pull request reads and local review staging. Each default tool list stays within 8 KiB of tool

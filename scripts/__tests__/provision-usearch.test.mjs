@@ -257,6 +257,8 @@ describe("provisioned USearch runtime trust", () => {
       "2",
       "--retry-delay",
       "5",
+      "--retry-max-time",
+      "120",
       "--retry-connrefused",
       "-sSfL",
       "-o",

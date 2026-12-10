@@ -334,6 +334,30 @@ it("shows the server-owned connection state on initial load", async () => {
   expect(api).toHaveBeenCalledTimes(1);
 });
 
+it("names the tools Keiko set aside on a connected server, with the reason, and keeps the rest", async () => {
+  api.mockResolvedValueOnce({
+    ...saved,
+    connections: [
+      {
+        name: "notes",
+        state: "connected",
+        toolCount: 3,
+        refusedTools: [
+          { name: "unsafe_note", reason: "unsupported-input-schema" },
+          { reason: "invalid-name" },
+        ],
+      },
+    ],
+  });
+  const { container } = panel();
+  expect(await screen.findByText("Connected · Tools: 3")).toBeInTheDocument();
+  const note = screen.getByRole("note");
+  expect(note).toHaveTextContent("Not usable in Keiko (2). The server's other tools work.");
+  expect(note).toHaveTextContent("unsafe_note · Keiko does not accept its input description");
+  expect(note).toHaveTextContent("A tool without a valid name · its name is not a valid tool name");
+  expect(await axe(container)).toHaveNoViolations();
+});
+
 it("does not keep a green connection badge after the connection can no longer be verified", async () => {
   api
     .mockResolvedValueOnce(connectedSnapshot(3).snapshot)

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5aa603675cb123011d01da79222e10601a4b65a5cde5c2f0a7df9a74ca2c6bb8",
+    "catalogDigest": "1f0cb3afa7ad03ea351baf2b3a755de9f9c022c430efd8b2e87dd570e21f9322",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -47875,6 +47875,11 @@
             "dataClass": "count",
             "required": false
           },
+          "refusedToolCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "truncatedDescriptionCount": {
             "type": "integer",
             "dataClass": "count",
@@ -47894,7 +47899,7 @@
         "proofIds": ["mcp.managed.lifecycle.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-mcp/src/activity.ts:12",
-        "emitterSites": ["packages/keiko-mcp/src/activity.ts:139"]
+        "emitterSites": ["packages/keiko-mcp/src/activity.ts:143"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -121610,6 +121615,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "refusedToolCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
                 },
                 {
                   "name": "registrySha256",

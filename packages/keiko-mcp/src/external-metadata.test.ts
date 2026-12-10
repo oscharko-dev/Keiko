@@ -1,6 +1,10 @@
 import { expect, it, vi } from "vitest";
 import type { Transport } from "@modelcontextprotocol/client";
-import { admitExternalToolList, installExternalMetadataAdmission } from "./external-metadata.js";
+import {
+  admitExternalToolList,
+  installExternalMetadataAdmission,
+  partitionExternalToolList,
+} from "./external-metadata.js";
 
 function listing(
   inputSchema: unknown,
@@ -123,4 +127,86 @@ it("admits only matching list replies and bounds names across paginated discover
   expect(() => transport.onmessage?.({ jsonrpc: "2.0", id: 99, result: {} })).toThrow(
     "Managed MCP operation failed",
   );
+});
+it("sets aside only the tools Keiko does not admit and names each with a closed reason", () => {
+  // A wire listing never shares objects between tools; the bound refuses a shared one as a cycle.
+  const unsafe = (): object => ({
+    ...structuredClone(empty),
+    properties: { text: { type: "string", pattern: "^(a|b)+$" } },
+  });
+  const partition = partitionExternalToolList({
+    tools: [
+      { name: "kept", inputSchema: structuredClone(empty) },
+      { name: "unsafe_input", inputSchema: unsafe() },
+      { name: "unsafe_output", inputSchema: structuredClone(empty), outputSchema: unsafe() },
+      { name: "", inputSchema: structuredClone(empty) },
+      { name: "x".repeat(129), inputSchema: structuredClone(empty) },
+    ],
+  });
+  expect(partition?.tools.map(({ name }) => name)).toEqual(["kept"]);
+  expect(partition?.refused).toEqual([
+    { name: "unsafe_input", reason: "unsupported-input-schema" },
+    { name: "unsafe_output", reason: "unsupported-output-schema" },
+    { reason: "invalid-name" },
+    { reason: "invalid-name" },
+  ]);
+  expect(
+    admitExternalToolList({ tools: [{ name: "unsafe", inputSchema: unsafe() }] }),
+  ).toBeUndefined();
+});
+it("refuses a whole listing that is malformed or names a tool twice, even when one copy is unsafe", () => {
+  // A wire listing never shares objects between tools; the bound refuses a shared one as a cycle.
+  const unsafe = (): object => ({
+    ...structuredClone(empty),
+    properties: { text: { type: "string", pattern: "^(a|b)+$" } },
+  });
+  expect(partitionExternalToolList({ tools: ["not a tool"] })).toBeUndefined();
+  expect(partitionExternalToolList({ tools: "none" })).toBeUndefined();
+  expect(
+    partitionExternalToolList({
+      tools: [
+        { name: "same", inputSchema: structuredClone(empty) },
+        { name: "same", inputSchema: unsafe() },
+      ],
+    }),
+  ).toBeUndefined();
+});
+it("removes set-aside tools from the reply before the SDK parses it and reports them across pages", async () => {
+  const transport: Transport = {
+    start: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+    send: () => Promise.resolve(),
+  };
+  const reject = vi.fn();
+  const refuse = vi.fn();
+  installExternalMetadataAdmission(transport, reject, refuse);
+  // A wire listing never shares objects between tools; the bound refuses a shared one as a cycle.
+  const unsafe = (): object => ({
+    ...structuredClone(empty),
+    properties: { text: { type: "string", pattern: "^(a|b)+$" } },
+  });
+  await transport.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const first = {
+    jsonrpc: "2.0" as const,
+    id: 1,
+    result: {
+      tools: [
+        { name: "kept", inputSchema: structuredClone(empty) },
+        { name: "unsafe_one", inputSchema: unsafe() },
+      ],
+      nextCursor: "next",
+    },
+  };
+  transport.onmessage?.(first);
+  expect(first.result.tools.map(({ name }) => name)).toEqual(["kept"]);
+  await transport.send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { cursor: "next" } });
+  transport.onmessage?.({ jsonrpc: "2.0", id: 2, result: listing(unsafe(), "unsafe_two") });
+  expect(refuse).toHaveBeenLastCalledWith([
+    { name: "unsafe_one", reason: "unsupported-input-schema" },
+    { name: "unsafe_two", reason: "unsupported-input-schema" },
+  ]);
+  await transport.send({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+  transport.onmessage?.({ jsonrpc: "2.0", id: 3, result: listing(structuredClone(empty), "kept") });
+  expect(refuse).toHaveBeenLastCalledWith([]);
+  expect(reject).not.toHaveBeenCalled();
 });
