@@ -36,7 +36,7 @@ keiko support export   # prints the path of the private report it writes
 keiko support analyze <report.json> --json
 ```
 
-The `mcp.managed.lifecycle.line` event with phase `listed` carries `toolCount` and
+The `mcp.managed.lifecycle` operation with phase `listed` carries `toolCount` and
 `refusedToolCount`. A server that fails to connect at all is a different failure; its card says so.
 
 **Resolution**

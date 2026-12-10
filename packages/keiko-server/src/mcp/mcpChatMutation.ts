@@ -164,12 +164,21 @@ async function dispatch(
     return { data, ...(success ? {} : { isError: true }) };
   } catch (error) {
     reportFailure(context.correlationId, error);
-    const record = journal.find(intent.invocationId);
-    const outcome =
-      record === undefined ? "unknown" : (observedChatToolMutationOutcome(record) ?? "unknown");
-    if (record !== undefined) journal.settle(intent.invocationId, outcome);
-    return denied(outcome);
+    return failedDispatch(journal, intent.invocationId, unconfirmed);
   }
+}
+/** The call threw; a question that got no yes still tells the model why, not a bare failure. */
+function failedDispatch(
+  journal: ChatToolMutationStore,
+  invocationId: string,
+  unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined,
+): ManagedMcpToolResult {
+  const record = journal.find(invocationId);
+  const outcome =
+    record === undefined ? "unknown" : (observedChatToolMutationOutcome(record) ?? "unknown");
+  if (record !== undefined) journal.settle(invocationId, outcome);
+  const question = unconfirmed();
+  return question === undefined ? denied(outcome) : unconfirmedWrite(question);
 }
 /** The existing SQLite journal commits before tools/call; a protocol error never proves no effect. */
 export async function executeMcpChatMutation(

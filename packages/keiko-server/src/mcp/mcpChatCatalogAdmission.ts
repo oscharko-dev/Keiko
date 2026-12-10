@@ -317,7 +317,8 @@ async function confirmWithPerson(
     new Date(options.now()).toISOString(),
     context.correlationId,
   );
-  if (requested.kind !== "review-required") return "decline";
+  // No card could be shown (no room, or the authority no longer allows one): nobody declined.
+  if (requested.kind !== "review-required") return "cancel";
   await options.requestWriteConsent(requested.approval, request.signal);
   return request.signal.aborted
     ? "cancel"

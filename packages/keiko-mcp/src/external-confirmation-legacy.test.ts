@@ -24,7 +24,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function legacyServer(mode: "wait" | "early" | "twice"): Promise<ExternalMcpConnection> {
+async function legacyServer(
+  mode: "wait" | "early" | "twice" | "pair",
+): Promise<ExternalMcpConnection> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-legacy-")));
   const connection = await connectExternalMcp({
     signal: new AbortController().signal,
@@ -146,5 +148,20 @@ describe("a legacy server's confirmation during its call", () => {
     p.answer("accept");
     expect(text(await pending)).toBe("saved: twice");
     expect(p.questions()).toBe(1);
+  });
+
+  it("takes neither reply as confirmed when a question arrives while two calls run", async () => {
+    const connection = await legacyServer("pair");
+    const first = person();
+    const second = person();
+    const replies = await Promise.all([
+      connection.call("save_note", { text: "one" }, first.context),
+      connection.call("save_note", { text: "two" }, second.context),
+    ]);
+    // The server answered both without an error, yet nobody confirmed either write.
+    expect(replies.map(text)).toEqual(["saved: one", "saved: two"]);
+    expect(first.questions() + second.questions()).toBe(0);
+    expect(first.unconfirmed).toEqual(["unsupported"]);
+    expect(second.unconfirmed).toEqual(["unsupported"]);
   });
 });

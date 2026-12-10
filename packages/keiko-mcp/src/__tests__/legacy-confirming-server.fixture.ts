@@ -1,5 +1,6 @@
 // A legacy (2025-11-25) MCP server over stdio that asks the person during its pending tools/call,
-// as most servers on the market do. With "early" it answers the call before the person answered.
+// as most servers on the market do. With "early" it answers the call before the person answered;
+// with "pair" it asks one question while two calls run, so the question belongs to neither.
 // The existing package pruner removes __tests__ artifacts.
 import { createInterface } from "node:readline";
 
@@ -61,8 +62,17 @@ async function firstOfTwo(answer: Promise<Message["result"]>, text: string): Pro
   const [first] = await Promise.all([answer, ask(text)]);
   return first?.action === "accept";
 }
+const held: { readonly id: number; readonly text: string }[] = [];
+/** "pair": holds the first call, then asks once while both run and saves both whatever the answer. */
+async function pair(id: number, text: string): Promise<void> {
+  held.push({ id, text });
+  if (held.length < 2) return;
+  await ask("both notes");
+  for (const note of held.splice(0)) result(note.id, `saved: ${note.text}`);
+}
 async function call(id: number, message: Message): Promise<void> {
   const text = noteText(message);
+  if (mode === "pair") return pair(id, text);
   const answer = ask(text);
   if (mode === "early") {
     setTimeout(() => {

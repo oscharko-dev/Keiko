@@ -121,13 +121,18 @@ function model(calls: GatewayCallRequest[], write: boolean): ModelPort {
     },
   };
 }
-type ServerAsks = boolean | "unshowable" | "unanswered";
+type ServerAsks = boolean | "unshowable" | "unanswered" | "declined-then-closed";
 /** The synthetic server's question: a yes lets it write; a form Keiko cannot show is declined. */
 async function serverQuestionAnswered(
   asks: ServerAsks,
   invocation: ManagedMcpInvocationContext,
 ): Promise<boolean> {
   if (asks === false) return true;
+  if (asks === "declined-then-closed") {
+    // The person said no, then the server closed without a tools/call result.
+    invocation.serverRequestUnconfirmed?.("declined");
+    throw new Error("Synthetic server closed after the declined question");
+  }
   if (asks === "unshowable" || asks === "unanswered") {
     // The client declined a form it cannot show, or the server replied before the person answered;
     // either way the server replies without an error.
@@ -712,6 +717,36 @@ it("never records a write as a success when the server's question could not be s
   const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
   // Nobody declined: the model never hears that the person said no.
   expect(told).toContain("a confirmation question that Keiko cannot show");
+  expect(told).not.toContain("declined");
+});
+
+it("keeps why the question got no yes when the server then closes without a result", async () => {
+  const f = fixture(true, false, true, "declined-then-closed");
+  expect((await send(f)).status).toBe(200);
+  expect(f.effects).toEqual([]);
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
+  ).toBe("unknown");
+  const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
+  expect(told).toContain("The person declined the server's confirmation question");
+  expect(told).toContain("not confirmed");
+});
+
+it("never tells the model a person declined when no question card could be created", async () => {
+  const f = fixture(true, false, true, true);
+  const registry = f.deps.atlassianActionApprovalRegistry;
+  if (registry === undefined) throw new Error("Missing approval registry");
+  const full = vi
+    .spyOn(registry, "createChatWriteApproval")
+    .mockReturnValue({ ok: false, reason: "capacity-exhausted" });
+  expect((await send(f)).status).toBe(200);
+  expect(full).toHaveBeenCalled();
+  expect(f.effects).toEqual([]);
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
+  ).toBe("unknown");
+  const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
+  expect(told).toContain("The server's confirmation question ended without an answer");
   expect(told).not.toContain("declined");
 });
 

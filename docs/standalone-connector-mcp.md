@@ -229,7 +229,8 @@ change data, so a write tool set to **Read only** cannot confirm, and the server
 write. When a write tool asks for confirmation, Keiko
 shows the server's question on an approval card in the Chat, in every mode, Full access included.
 Approve lets the server write; Decline tells the server not to write, and the Chat names the
-action as not confirmed. In Ask for approval and Supervised workspace, Keiko first asks whether
+action as not confirmed and its outcome as unconfirmed, since Keiko cannot prove that the server
+wrote nothing. In Ask for approval and Supervised workspace, Keiko first asks whether
 the tool may run; when the server then asks, its question replaces that card with its own, since
 approving the call never showed what the server is about to write. Jira's `"unconfirmedWrites":
 true` lets Jira write without a question only for a client that cannot show one. Keiko shows

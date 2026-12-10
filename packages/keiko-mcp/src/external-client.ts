@@ -202,8 +202,11 @@ interface Flight {
  * The server's idle budget for one call. Progress restarts it; a question the person is answering
  * pauses it, since the server is waiting for the person, not hanging.
  */
-/** A second question in one call: neither question can confirm the write any more. */
-function declineSecondQuestion(
+/**
+ * A question this call cannot own alone (a second one, or a legacy one while other calls run):
+ * no question can confirm its write any more.
+ */
+function declineQuestionFor(
   invocation: ManagedMcpInvocationContext,
   flight: Flight,
 ): ExternalConfirmationResult {
@@ -381,10 +384,18 @@ class ExternalClient implements ExternalMcpConnection {
     const invocation = this.#confirmingCall();
     const flight = invocation === undefined ? undefined : this.#flights.get(invocation);
     if (invocation === undefined || flight === undefined)
-      return (await answerConfirmation(params, undefined, signal)).result;
+      return this.#declineUnowned(params, signal);
     // One question per call, reserved before its answer: a second one is declined at once.
-    if (flight.confirmation !== undefined) return declineSecondQuestion(invocation, flight);
+    if (flight.confirmation !== undefined) return declineQuestionFor(invocation, flight);
     return askPerson(params, invocation, flight, signal);
+  }
+  /**
+   * A legacy question no single call owns is declined, and every call in flight loses its
+   * confirmation: whichever call it was about, that call's reply is no confirmed write.
+   */
+  async #declineUnowned(params: unknown, signal: AbortSignal): Promise<ExternalConfirmationResult> {
+    for (const [invocation, flight] of this.#flights) declineQuestionFor(invocation, flight);
+    return (await answerConfirmation(params, undefined, signal)).result;
   }
   get signal(): AbortSignal {
     return this.#retired.signal;

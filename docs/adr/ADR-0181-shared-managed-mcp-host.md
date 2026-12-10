@@ -90,12 +90,17 @@ answers the server, and the call's card moves once to the server's pending quest
 action (a separate approval of the same invocation). That card's digest also covers the question,
 and the question shows the form field's title and description, since a yes sets that field. A read,
 an unsupported form, a second question in the same call or a missing person declines without a
-card. Every server gets the hour a Chat approval lives: a 2026-07-28 server, whose question ends the
+card. A legacy question that arrives while several calls run belongs to none of them: Keiko declines
+it, and every call then in flight stays unconfirmed. When no card can be created (the approval
+registry is full, or the authority no longer allows one), Keiko answers `cancel`, since nobody
+declined. Every server gets the hour a Chat approval lives: a 2026-07-28 server, whose question ends the
 first `tools/call`, and a legacy server, whose `elicitation/create` arrives during the pending call.
 For a legacy server Keiko's own 30-second idle budget rests while the question is open, and the
 question ends with its call, so no card outlives the call it belongs to. Any question that ended
 without a yes (declined, cancelled, unsupported, or still open when the server replied) leaves the
-write unconfirmed: the journal never records it as a success, whatever the server replied. Unsolicited protocol behavior cannot create
+write unconfirmed: the journal never records it as a success, whatever the server replied or if
+the call failed afterwards, and the Chat shows its effect as unconfirmed, since a no to the
+question cannot prove that the server wrote nothing. Unsolicited protocol behavior cannot create
 additional model calls or retry a handler. Request/result sizes
 are bounded. One invocation deadline covers uncached listing and calling together.
 Caller cancellation, host shutdown, request cancellation and the SDK handler signal

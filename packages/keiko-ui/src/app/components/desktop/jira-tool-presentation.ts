@@ -606,6 +606,7 @@ function managedMutationState(
 /**
  * The server's own question provably got no yes: the person declined it, or it lapsed unanswered.
  * A revoked card proves nothing, since a claimed yes can be revoked after the server began writing.
+ * Even a no leaves the server's effect unknown, so the label names the answer, not "not performed".
  */
 function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
   const approval = exchange.approval;
@@ -649,6 +650,7 @@ export function jiraToolOutcomeHelp(state: WidgetMessageKey): WidgetMessageKey |
     case "chat.mcp.write.unconfirmed":
       return "chat.mcp.write.unconfirmedHelp";
     case "chat.mcp.write.unknown":
+    case "chat.mcp.write.serverDeclined":
       return "chat.mcp.write.unknownHelp";
     case "chat.mcp.write.pending":
       return "chat.mcp.write.pendingHelp";

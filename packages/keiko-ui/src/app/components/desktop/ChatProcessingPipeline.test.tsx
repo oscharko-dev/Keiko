@@ -11,7 +11,7 @@ import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
 import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { ChatProcessingPipeline } from "./ChatProcessingPipeline";
 import { chatProcessingSteps, type ChatProcessingStep } from "./chat-processing-pipeline";
-import { jiraToolState } from "./jira-tool-presentation";
+import { jiraToolOutcomeHelp, jiraToolState } from "./jira-tool-presentation";
 import {
   CONNECTED_GIT_TOOL_CONTRACT_VERSION,
   CONNECTED_GIT_WRITE_TOOL_ID,
@@ -395,12 +395,16 @@ describe("observed Chat processing steps", () => {
   });
 
   it.each(["rejected", "expired"] as const)(
-    "names a %s server question as not confirmed, never as a confirmed or unknown action",
+    "names a %s server question as not confirmed and keeps its effect unconfirmed, never as not performed",
     (state) => {
       const exchange = serverQuestionExchange(state);
       expect(jiraToolState(exchange, "completed")).toBe("chat.mcp.write.serverDeclined");
+      // A no to the server's question cannot prove that the server wrote nothing.
       expect(chatProcessingSteps(transcript(exchange), "completed", false)[1]?.state).toBe(
-        "blocked",
+        "attention",
+      );
+      expect(jiraToolOutcomeHelp("chat.mcp.write.serverDeclined")).toBe(
+        "chat.mcp.write.unknownHelp",
       );
     },
   );
