@@ -1276,3 +1276,10 @@ first-load catalogs returned to their earlier entries. The nine Chromium cases p
 gates image with Node 26.13.1. The records were renewed from a clean export of `e3bb36a90`; the B1,
 B2 and B3 budgets passed. The Editor bundle record counts one more static-export file, the lazily
 loaded task-workspace bind sequence; its Monaco measurements did not change.
+
+## Repository removal review catalogs — 2026-12-10 (#4667)
+
+The optional widget catalogs gained the unavailable-repository label and note of the Git window.
+The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The records were renewed
+from a clean export of `93ca8da2e`; the B1, B2 and B3 budgets passed and the Editor bundle record
+did not change.
