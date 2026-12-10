@@ -174,6 +174,33 @@ async function settleFileSystemTurns(path: string, rounds = 5): Promise<void> {
   }
 }
 
+/**
+ * Waits until the pending files operation waits at the native write gate. It stops when the
+ * operation settles first, with that operation's own failure, or after a bounded number of event-loop
+ * turns, so an operation that never reaches the gate cannot hold the test until its timeout. Only
+ * setImmediate turns are used, which the tests' fake timers leave real.
+ */
+async function untilWaitingAtGate(pending: Promise<unknown>): Promise<void> {
+  const outcome = { settled: false };
+  pending.then(
+    () => {
+      outcome.settled = true;
+    },
+    () => {
+      outcome.settled = true;
+    },
+  );
+  for (let turn = 0; turn < 100_000; turn += 1) {
+    if (nativeWriteGateWaiters() > 0) return;
+    if (outcome.settled) {
+      await pending;
+      throw new Error("The operation settled before it waited at the native write gate.");
+    }
+    await new Promise<void>((done) => setImmediate(done)); // NOSONAR typescript:S9382 -- each turn polls the gate the previous turn left
+  }
+  throw new Error("The operation never waited at the native write gate.");
+}
+
 describe("desktop files browser", () => {
   let root: string;
   let extraRoot: string | null = null;
@@ -822,10 +849,13 @@ describe("desktop files browser", () => {
     });
     // The save reaches the gate after its own file reads; release the runtime write only once the
     // save waits there, however many event-loop turns those reads take on a loaded machine.
-    while (nativeWriteGateWaiters() === 0) await new Promise<void>((done) => setImmediate(done));
-    expect((await readFilesContent(store, root, "src/app.ts")).content).toContain('"ok"');
-    release();
-    await native;
+    try {
+      await untilWaitingAtGate(saving);
+      expect((await readFilesContent(store, root, "src/app.ts")).content).toContain('"ok"');
+    } finally {
+      release();
+      await native;
+    }
     await saving;
 
     expect((await readFilesContent(store, root, "src/app.ts")).content).toBe(
@@ -847,32 +877,33 @@ describe("desktop files browser", () => {
       await released;
     });
     await entered;
-    const before = (await readFilesContent(store, root, "src/app.ts")).content;
-
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
-      const saving = writeFilesContent({
-        store,
-        rootInput: root,
-        pathInput: "src/app.ts",
-        content: 'export const value = "never written";\n',
-      });
-      const refused = expect(saving).rejects.toMatchObject({
-        status: 409,
-        code: "BUSY",
-        message: "A Coding run is still writing these files. Try again in a moment.",
-      });
-      // The save reaches the gate after its own file reads; advance the clock only once it waits.
-      while (nativeWriteGateWaiters() === 0) await new Promise<void>((done) => setImmediate(done));
-      await vi.advanceTimersByTimeAsync(HUMAN_WRITE_WAIT_MS);
-      await refused;
+      const before = (await readFilesContent(store, root, "src/app.ts")).content;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const saving = writeFilesContent({
+          store,
+          rootInput: root,
+          pathInput: "src/app.ts",
+          content: 'export const value = "never written";\n',
+        });
+        const refused = expect(saving).rejects.toMatchObject({
+          status: 409,
+          code: "BUSY",
+          message: "A Coding run is still writing these files. Try again in a moment.",
+        });
+        // The save reaches the gate after its own file reads; advance the clock only once it waits.
+        await untilWaitingAtGate(saving);
+        await vi.advanceTimersByTimeAsync(HUMAN_WRITE_WAIT_MS);
+        await refused;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect((await readFilesContent(store, root, "src/app.ts")).content).toBe(before);
     } finally {
-      vi.useRealTimers();
+      release();
+      await native;
     }
-
-    expect((await readFilesContent(store, root, "src/app.ts")).content).toBe(before);
-    release();
-    await native;
   });
 
   it("proves the creation parent again after the gate wait: a parent swapped for a link is refused", async () => {
@@ -899,7 +930,7 @@ describe("desktop files browser", () => {
         kind: "file",
       });
       const refused = expect(creating).rejects.toBeInstanceOf(FilesError);
-      while (nativeWriteGateWaiters() === 0) await new Promise<void>((done) => setImmediate(done));
+      await untilWaitingAtGate(creating);
       // While the create waits behind the runtime write, its parent is swapped for a link.
       rmSync(join(root, "src", "sub"), { recursive: true });
       symlinkSync(outside, join(root, "src", "sub"), DIRECTORY_LINK_TYPE);
@@ -983,30 +1014,31 @@ describe("desktop files browser", () => {
       await entered;
       const sink = createBufferedServerLogSink();
       setServerLogger(createServerLogger({ sink, level: "debug" }));
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       try {
-        const attempting = attempt("corr-files-busy-0001");
-        const refused = expect(attempting).rejects.toMatchObject({ status: 409, code: "BUSY" });
-        while (nativeWriteGateWaiters() === 0)
-          await new Promise<void>((done) => setImmediate(done));
-        await vi.advanceTimersByTimeAsync(HUMAN_WRITE_WAIT_MS);
-        await refused;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        try {
+          const attempting = attempt("corr-files-busy-0001");
+          const refused = expect(attempting).rejects.toMatchObject({ status: 409, code: "BUSY" });
+          await untilWaitingAtGate(attempting);
+          await vi.advanceTimersByTimeAsync(HUMAN_WRITE_WAIT_MS);
+          await refused;
+        } finally {
+          vi.useRealTimers();
+          resetServerLogger();
+        }
+        expect(sink.events).toMatchObject([
+          {
+            op: "coding-runtime.revert.refused",
+            correlationId: "corr-files-busy-0001",
+            errorKind: "timeout",
+            extra: { operation: "write", reason: "write-gate-timeout" },
+          },
+        ]);
+        expect((await readFilesContent(store, root, "src/app.ts")).content).toContain('"ok"');
       } finally {
-        vi.useRealTimers();
-        resetServerLogger();
+        release();
+        await native;
       }
-
-      expect(sink.events).toMatchObject([
-        {
-          op: "coding-runtime.revert.refused",
-          correlationId: "corr-files-busy-0001",
-          errorKind: "timeout",
-          extra: { operation: "write", reason: "write-gate-timeout" },
-        },
-      ]);
-      expect((await readFilesContent(store, root, "src/app.ts")).content).toContain('"ok"');
-      release();
-      await native;
     },
   );
 

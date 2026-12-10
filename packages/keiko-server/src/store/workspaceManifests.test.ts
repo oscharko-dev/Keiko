@@ -359,6 +359,38 @@ describe("a folder that moved on disk", () => {
   });
 });
 
+function expectIdentityKeptAcrossPermissionChange(
+  live: ReturnType<typeof inspectWorkspaceRootIdentity>,
+  before: number,
+): void {
+  expect(statSync(project).mode).not.toBe(before);
+  const changed = inspectWorkspaceRootIdentity(project);
+  // The mode is part of the legacy identity digest, so a permission change moves it; the object
+  // and the canonical root stay the same.
+  expect(changed.identityDigest).not.toBe(live.identityDigest);
+  expect(changed.objectIdentityDigest).toBe(live.objectIdentityDigest);
+  const db = new DatabaseSync(dbPath);
+  try {
+    const holder = db
+      .prepare("SELECT object_identity_digest AS digest FROM workspace_manifest_roots")
+      .get() as unknown as { readonly digest: string | null };
+    expect(holder.digest).toBe(live.objectIdentityDigest);
+    // Another path claims the same object; the default inspector re-reads the holder for real.
+    expect(() => {
+      releaseStaleObjectIdentity(db, live.objectIdentityDigest, "another-root");
+    }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
+    expect(
+      (
+        db
+          .prepare("SELECT object_identity_digest AS digest FROM workspace_manifest_roots")
+          .get() as unknown as { readonly digest: string | null }
+      ).digest,
+    ).toBe(live.objectIdentityDigest);
+  } finally {
+    db.close();
+  }
+}
+
 describe("releasing a stale object identity", () => {
   function holderOf(digest: string): { readonly rootRef: string; readonly db: DatabaseSync } {
     const store = createNodeUiStore(dbPath, { now: () => 1 });
@@ -417,33 +449,16 @@ describe("releasing a stale object identity", () => {
     store.close();
     const live = inspectWorkspaceRootIdentity(project);
     const before = statSync(project).mode;
-    // Toggle the others-execute bit of whatever mode the umask produced, so the mode always moves.
-    chmodSync(project, (before & 0o7777) ^ 0o001);
-    expect(statSync(project).mode).not.toBe(before);
-    const changed = inspectWorkspaceRootIdentity(project);
-    // The mode is part of the legacy identity digest, so a permission change moves it; the object
-    // and the canonical root stay the same.
-    expect(changed.identityDigest).not.toBe(live.identityDigest);
-    expect(changed.objectIdentityDigest).toBe(live.objectIdentityDigest);
-    const db = new DatabaseSync(dbPath);
+    // Toggle a bit Node can change on this platform, from whatever mode the umask produced, so the
+    // mode always moves: on Windows chmod only sets or clears the read-only attribute (the owner
+    // write bit), elsewhere the others-execute bit is the least intrusive one.
+    const toggled = process.platform === "win32" ? 0o200 : 0o001;
+    chmodSync(project, (before & 0o7777) ^ toggled);
     try {
-      const holder = db
-        .prepare("SELECT object_identity_digest AS digest FROM workspace_manifest_roots")
-        .get() as unknown as { readonly digest: string | null };
-      expect(holder.digest).toBe(live.objectIdentityDigest);
-      // Another path claims the same object; the default inspector re-reads the holder for real.
-      expect(() => {
-        releaseStaleObjectIdentity(db, live.objectIdentityDigest, "another-root");
-      }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
-      expect(
-        (
-          db
-            .prepare("SELECT object_identity_digest AS digest FROM workspace_manifest_roots")
-            .get() as unknown as { readonly digest: string | null }
-        ).digest,
-      ).toBe(live.objectIdentityDigest);
+      expectIdentityKeptAcrossPermissionChange(live, before);
     } finally {
-      db.close();
+      // A read-only directory would stop the temporary tree's removal on Windows.
+      chmodSync(project, before & 0o7777);
     }
   });
 
