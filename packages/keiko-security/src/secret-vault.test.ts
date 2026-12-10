@@ -1387,6 +1387,18 @@ function shardedVaultAt(storeDir: string): ReturnType<typeof createShardedLocalS
 }
 
 describe("createShardedLocalSecretVault — CRUD parity with the single-file layout", () => {
+  it("lists a never-created directory as empty but refuses to read an unreadable one as empty", () => {
+    const storeDir = join(dir, "sharded-listing");
+    const vault = shardedVaultAt(storeDir);
+    expect(vault.list()).toEqual([]);
+    vault.set("cred:a", "secret-A");
+    rmSync(storeDir, { recursive: true });
+    writeFileSync(storeDir, "not a directory");
+    // The listing fails for a reason other than "absent"; a caller that purges by listing must see
+    // the failure, not an empty vault whose entries it would silently leave behind.
+    expect(() => vault.list()).toThrow();
+  });
+
   it("round-trips, reports membership, lists references, and deletes one entry", () => {
     const vault = shardedVaultAt(join(dir, "sharded"));
     vault.set("cred:a", "secret-A");

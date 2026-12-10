@@ -632,7 +632,7 @@ async function reconnectExistingProject(
   try {
     const project = await projectWithWorkspaceAvailability(
       deps.store,
-      deps.store.reconnectProject(targetPath),
+      deps.store.reconnectProject(targetPath, ctx.correlationId),
       ctx,
     );
     processServerLogSink().write(
@@ -706,16 +706,22 @@ type ProjectRemovalRefusal = "refused-coding-tasks" | "refused-run-active";
 // Removing a repository with Coding tasks destroys its Coding History, so the person must confirm
 // it. A live run acts on this repository through its Coding task, and removing the task under it
 // would leave the run with no destination for its conversation and its settlement; a run that waits
-// for its recovery to be confirmed still holds the slot, so it counts as live here.
-function projectRemovalRefusal(
+// for its recovery to be confirmed still holds the slot, so it counts as live here. A settled run
+// only keeps its runtime for the undo window, which ends first, exactly as a workspace selection
+// ends it, so a finished run never refuses the removal.
+async function projectRemovalRefusal(
+  ctx: RouteContext,
   deps: UiHandlerDeps,
   projectPath: string,
   removeCodingHistory: boolean,
-): ProjectRemovalRefusal | undefined {
+): Promise<ProjectRemovalRefusal | undefined> {
   if (deps.store.codingHistory?.hasTasksForProject(projectPath) !== true) return undefined;
   if (!removeCodingHistory) return "refused-coding-tasks";
-  const block = deps.codingRuntimeOrchestrator?.workspaceSelectionBlock();
-  return block === undefined ? undefined : "refused-run-active";
+  const orchestrator = deps.codingRuntimeOrchestrator;
+  if (orchestrator === undefined) return undefined;
+  return (await orchestrator.admitWorkspaceSelection(ctx.correlationId))
+    ? undefined
+    : "refused-run-active";
 }
 
 const PROJECT_REMOVAL_REFUSALS: Readonly<
@@ -749,12 +755,54 @@ function recordProjectRemoval(
   );
 }
 
-export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  return runHandlerSync(() => {
+// The repository the active managed workspace belongs to, read while that repository is still
+// registered (reading the binding repairs a missing registration, so it must not wait until after
+// the removal). A binding that cannot be read is no binding to detach.
+function activeManagedRepositoryRoot(ctx: RouteContext, deps: UiHandlerDeps): string | undefined {
+  try {
+    return deps.workspaceLifecycle?.getActive(ctx.correlationId)?.instance.repositoryRoot;
+  } catch (error) {
+    reportRemovalCleanupFailure(ctx, deps, error, "binding-read");
+    return undefined;
+  }
+}
+
+// The rows are gone when this runs, so a failure cannot fail the removal; it is named once, body-free,
+// so an operator sees what was left behind (an unreachable image keeps its time to live; an active
+// binding keeps pointing at a repository that is no longer registered).
+function reportRemovalCleanupFailure(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  error: unknown,
+  source: "attachment-purge" | "binding-detach" | "binding-read",
+): void {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+      operation: "DELETE /api/projects",
+      source: `store-handlers.${source}`,
+      error,
+      summary: "server-operation-failed",
+      redact: (): string => "server-operation-failed",
+    }),
+  );
+}
+
+function detachActiveManagedBinding(ctx: RouteContext, deps: UiHandlerDeps): void {
+  try {
+    deps.workspaceLifecycle?.clearActive();
+  } catch (error) {
+    reportRemovalCleanupFailure(ctx, deps, error, "binding-detach");
+  }
+}
+
+export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
+  return runHandler(async () => {
     const targetPath = requireQuery(ctx, "path");
     const normalizedPath = validateProjectPath(targetPath, { mustExist: false });
     const removeCodingHistory = requestedCodingHistoryRemoval(ctx);
-    const refusal = projectRemovalRefusal(deps, normalizedPath, removeCodingHistory);
+    const refusal = await projectRemovalRefusal(ctx, deps, normalizedPath, removeCodingHistory);
     if (refusal !== undefined) {
       recordProjectRemoval(ctx, refusal, 0, false);
       const { code, message } = PROJECT_REMOVAL_REFUSALS[refusal];
@@ -763,13 +811,27 @@ export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Rou
     const codingHistoryRemoved =
       deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true;
     const deletedChats = deps.store.listChats(normalizedPath);
-    // Fail closed like a single chat's delete: encrypted image custody is purged before the rows,
-    // and only once the repository is known removable, so a vault fault or a refusal leaves it in
-    // place for a retry instead of orphaned blobs or lost images.
+    const detachActiveBinding = activeManagedRepositoryRoot(ctx, deps) === normalizedPath;
+    // Fail closed like a single chat's delete, without losing images to a removal that then does
+    // not happen: the vault is enumerated once before the rows (a vault fault leaves the repository
+    // in place for a retry) and the images are deleted only after the rows are committed away.
     deps.store.deleteProject(normalizedPath, () => {
-      for (const chat of deletedChats)
-        deps.conversationAttachmentStore?.deleteForChat(normalizedPath, chat.id);
+      const purge = deps.conversationAttachmentStore?.stageDeleteForChats(
+        normalizedPath,
+        deletedChats.map((chat) => chat.id),
+      );
+      return (): void => {
+        try {
+          purge?.();
+        } catch (error) {
+          reportRemovalCleanupFailure(ctx, deps, error, "attachment-purge");
+        }
+      };
     });
+    // A managed workspace of the removed repository must not stay the active binding: reading it
+    // would register the repository again and keep it selected. Only the pointer is cleared; the
+    // worktree's files and every other binding stay.
+    if (detachActiveBinding) detachActiveManagedBinding(ctx, deps);
     for (const chat of deletedChats) {
       revokeJiraChatAccess(deps, chat.id, ctx.correlationId);
       clearGroundedContextIndexesForConversation(chat.id);

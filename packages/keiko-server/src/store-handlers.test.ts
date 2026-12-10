@@ -1375,19 +1375,22 @@ describe("DELETE /api/projects", () => {
       `/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=true`,
     );
 
-  it("refuses removing a repository with Coding tasks while a run holds the runtime slot", () => {
+  it("refuses removing a repository with Coding tasks while a run holds the runtime slot", async () => {
     store.createProject(projDir);
     const taskId = codingTask("Keep while the run is unsettled");
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
+      const admit = vi.fn(() => Promise.resolve(false));
       const orchestrator = {
-        workspaceSelectionBlock: () => ({ cause: "recovery-unacknowledged", runId: "run-1" }),
+        admitWorkspaceSelection: admit,
       } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"];
-      const result = handleDeleteProject(
-        removeWithHistory().ctx,
+      const fixture = removeWithHistory();
+      const result = await handleDeleteProject(
+        fixture.ctx,
         deps({ codingRuntimeOrchestrator: orchestrator }),
       );
+      expect(admit).toHaveBeenCalledWith(fixture.ctx.correlationId);
       expect(result).toMatchObject({
         status: 409,
         body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
@@ -1405,11 +1408,12 @@ describe("DELETE /api/projects", () => {
     }
   });
 
-  it("purges every removed chat's sealed attachments before the rows and records the removal", () => {
+  it("purges every removed chat's sealed attachments once, after the rows, and records the removal", async () => {
     store.createProject(projDir);
     const chat = store.createChat(projDir, "With an image", "m");
     codingTask("Removed with its repository");
     const purged: string[] = [];
+    const staged: string[] = [];
     const attachmentStore = {
       put: (): never => {
         throw new Error("not used");
@@ -1418,20 +1422,30 @@ describe("DELETE /api/projects", () => {
         throw new Error("not used");
       },
       deleteBound: (): void => undefined,
-      deleteForChat: (projectPath: string, chatId: string): void => {
+      deleteForChat: (): never => {
+        throw new Error("not used");
+      },
+      stageDeleteForChats: (projectPath: string, chatIds: readonly string[]): (() => void) => {
+        // Enumerated once, while the repository is still registered.
         expect(store.listProjects()).toHaveLength(1);
-        purged.push(`${projectPath}|${chatId}`);
+        staged.push(`${projectPath}|${chatIds.join(",")}`);
+        return (): void => {
+          // Deleted only once the rows are gone.
+          expect(store.listProjects()).toHaveLength(0);
+          purged.push(`${projectPath}|${chatIds.join(",")}`);
+        };
       },
     };
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
-      const result = handleDeleteProject(
+      const result = await handleDeleteProject(
         removeWithHistory().ctx,
         deps({ conversationAttachmentStore: attachmentStore }),
       );
       expect(result).toMatchObject({ status: 204 });
-      expect(purged.filter((entry) => entry.endsWith(`|${chat.id}`))).toHaveLength(1);
+      expect(staged).toEqual([`${projDir}|${chat.id}`]);
+      expect(purged).toEqual(staged);
       expect(store.listProjects()).toHaveLength(0);
       const line = removalLine(sink);
       expect(expectActivityLogProof("project.removal.outcome", line)).toMatchObject({
@@ -1448,7 +1462,7 @@ describe("DELETE /api/projects", () => {
     }
   });
 
-  it("keeps the repository when its attachment purge fails", () => {
+  it("keeps the repository when the vault cannot be enumerated", async () => {
     store.createProject(projDir);
     store.createChat(projDir, "t", "m");
     const attachmentStore = {
@@ -1460,16 +1474,93 @@ describe("DELETE /api/projects", () => {
       },
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
+        throw new Error("not used");
+      },
+      stageDeleteForChats: (): never => {
         throw new Error("sealed store unavailable");
       },
     };
-    expect(() =>
+    await expect(
       handleDeleteProject(
         directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
         deps({ conversationAttachmentStore: attachmentStore }),
       ),
-    ).toThrow("sealed store unavailable");
+    ).rejects.toThrow("sealed store unavailable");
     expect(store.listProjects()).toHaveLength(1);
+  });
+
+  it("still removes the repository when the images cannot be deleted after the commit", async () => {
+    store.createProject(projDir);
+    store.createChat(projDir, "t", "m");
+    const attachmentStore = {
+      put: (): never => {
+        throw new Error("not used");
+      },
+      resolve: (): never => {
+        throw new Error("not used");
+      },
+      deleteBound: (): void => undefined,
+      deleteForChat: (): never => {
+        throw new Error("not used");
+      },
+      stageDeleteForChats: (): (() => void) => () => {
+        throw new Error("sealed store unavailable");
+      },
+    };
+    const records: unknown[] = [];
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({
+        conversationAttachmentStore: attachmentStore,
+        diagnostics: { record: (record: unknown): number => records.push(record) },
+      }),
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(store.listProjects()).toHaveLength(0);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ operation: "DELETE /api/projects" });
+  });
+
+  it.each([
+    ["the removed repository", true],
+    ["another repository", false],
+  ])("detaches the active managed binding only when it belongs to %s", async (_label, removed) => {
+    store.createProject(projDir);
+    const clearActive = vi.fn();
+    const getActive = vi.fn(() => ({
+      instance: { repositoryRoot: removed ? projDir : join(tmp, "elsewhere") },
+    }));
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({
+        workspaceLifecycle: {
+          getActive,
+          clearActive,
+        } as unknown as UiHandlerDeps["workspaceLifecycle"],
+      }),
+    );
+    expect(result).toMatchObject({ status: 204 });
+    // The binding is read while the repository is still registered, never after the removal.
+    expect(getActive).toHaveBeenCalledTimes(1);
+    expect(clearActive).toHaveBeenCalledTimes(removed ? 1 : 0);
+  });
+
+  it("ends a settled run's undo window before judging the removal", async () => {
+    store.createProject(projDir);
+    codingTask("Removed once the undo window closed");
+    const admit = vi.fn(() => Promise.resolve(true));
+    const fixture = removeWithHistory();
+    const result = await handleDeleteProject(
+      fixture.ctx,
+      deps({
+        codingRuntimeOrchestrator: {
+          admitWorkspaceSelection: admit,
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      }),
+    );
+    expect(admit).toHaveBeenCalledWith(fixture.ctx.correlationId);
+    expect(result).toMatchObject({ status: 204 });
+    expect(store.listProjects()).toHaveLength(0);
   });
 
   it("rejects a malformed removeCodingHistory flag instead of reading it as consent", async () => {
@@ -3513,6 +3604,9 @@ describe("DELETE /api/chats", () => {
       deleteBound: (): void => undefined,
       deleteForChat: (): never => {
         throw new Error("sealed store unavailable");
+      },
+      stageDeleteForChats: (): never => {
+        throw new Error("not used");
       },
     };
 

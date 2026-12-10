@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "97f217431132f914d4ecc5cf1be16007626017d028c057e83ba36ee5307a65b0",
+    "catalogDigest": "c9f4b8a9ee924817fc2562198a28a9e3f9441a88087d727ee3c9270bba9addce",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -51278,7 +51278,7 @@
         "failureClasses": ["project-removal"],
         "proofIds": ["project.removal.outcome"],
         "registrationSite": "packages/keiko-server/src/store-handlers.ts:167",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:741"]
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:747"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55446,7 +55446,7 @@
         "failureClasses": ["security-vault-rollback"],
         "proofIds": ["security.vault.entries-rollback-failed.count"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:327",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1222"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1226"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57774,7 +57774,7 @@
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/store/db.ts:158",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1051"]
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1058"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139845,7 +139845,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:1524",
+      "site": "packages/keiko-server/src/store-handlers.ts:1586",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -139881,6 +139881,13 @@
       "op": "<dynamic>",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/workspace-manifest-routes.ts:154",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "DELETE /api/projects",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/store-handlers.ts:783",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145251,6 +145258,7 @@
     }
   ],
   "operations": [
+    "DELETE /api/projects",
     "POST /api/coding-sidecar/gateway/chat/completions",
     "POST /api/gateway/setup",
     "POST /api/git-delivery/pr/mark-ready/execute",

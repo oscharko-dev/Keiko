@@ -783,6 +783,7 @@ const PROJECT_REMOVED_EVENT = "keiko:project-removed";
 export function notifyProjectRemoved(projectPath: string): void {
   invalidateSharedBootstrap();
   sharedChatListInflight.delete(projectPath);
+  purgeCanonicalVoicePageOutboxProject(projectPath);
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(PROJECT_REMOVED_EVENT, { detail: { projectPath } }));
 }
@@ -807,21 +808,44 @@ function sessionWithoutProject(previous: SessionState, projectPath: string): Ses
   };
 }
 
+// A navigation still waiting for its messages when its project is removed would restore a
+// conversation that no longer exists. It is superseded here, and the active chat identity returns to
+// what is rendered (nothing, when the rendered chat belonged to the removed project); a navigation
+// into any other project keeps running.
+function supersedeNavigationIntoRemovedProject(
+  projectPath: string,
+  refs: {
+    readonly navigationOwner: { readonly current: ChatNavigationOwner };
+    readonly navigationTargetProject: { current: string | undefined };
+    readonly activeChatId: { current: string | undefined };
+    readonly renderedChatId: { readonly current: string | undefined };
+    readonly activeProjectPath: { readonly current: string | undefined };
+  },
+): void {
+  if (refs.navigationTargetProject.current !== projectPath) return;
+  invalidateChatNavigation(refs.navigationOwner.current);
+  refs.navigationTargetProject.current = undefined;
+  refs.activeChatId.current =
+    refs.activeProjectPath.current === projectPath ? undefined : refs.renderedChatId.current;
+}
+
 function useRemovedProjectSync(
   setState: (update: (previous: SessionState) => SessionState) => void,
+  refs: Parameters<typeof supersedeNavigationIntoRemovedProject>[1],
 ): void {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onProjectRemoved = (event: Event): void => {
       const projectPath = removedProjectPath(event);
       if (projectPath === undefined) return;
+      supersedeNavigationIntoRemovedProject(projectPath, refs);
       setState((previous) => sessionWithoutProject(previous, projectPath));
     };
     window.addEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
     return (): void => {
       window.removeEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
     };
-  }, [setState]);
+  }, [setState, refs]);
 }
 
 export function notifyChatDeleted(chatId: string): void {
@@ -1374,6 +1398,17 @@ function purgeCanonicalVoicePageOutboxChat(chatId: string): void {
   clearSettledCanonicalVoiceDeliveries(chatId);
   if (removed.length === 0) return;
   removeCanonicalVoicePageOutboxItems(removed, { status: "failed", retryable: false });
+}
+
+// A removed project's chats are gone from the server, so a spoken turn still queued for one of them
+// could never be delivered. Every queued turn bound to that project leaves the outbox the way a
+// single deleted chat's does, including a suspension that only that turn held.
+function purgeCanonicalVoicePageOutboxProject(projectPath: string): void {
+  const chatIds = new Set<string>();
+  for (const item of canonicalVoicePageOutbox.queueRef.current) {
+    if (item.target.chat.projectPath === projectPath) chatIds.add(item.target.chat.id);
+  }
+  for (const chatId of chatIds) purgeCanonicalVoicePageOutboxChat(chatId);
 }
 
 // The local human's escape hatch from a wedged spoken turn. Terminal by intent: the identity is
@@ -3787,6 +3822,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     signal.aborted || activeChatIdRef.current !== id;
   const activeProjectPathRef = useRef<string | undefined>(renderedProjectIdentity);
   const navigationOwnerRef = useRef<ChatNavigationOwner>({ generation: 0, release: undefined });
+  // The project the navigation in flight is heading for; a removal of that project supersedes it.
+  const navTargetRef = useRef<string | undefined>(undefined);
+  const beginNavigationInto = (projectPath: string): (() => boolean) => {
+    navTargetRef.current = projectPath;
+    return beginChatNavigation(navigationOwnerRef, mountedRef);
+  };
   const renderedProjectPathRef = useRef(renderedProjectIdentity);
   synchronizeRenderedIdentity(
     activeProjectPathRef,
@@ -4340,7 +4381,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }));
     });
   }, [chatDraft.controller]);
-  useRemovedProjectSync(setState);
+  const removedProjectRefs = useMemo(
+    () => ({
+      navigationOwner: navigationOwnerRef,
+      navigationTargetProject: navTargetRef,
+      activeChatId: activeChatIdRef,
+      renderedChatId: renderedActiveChatIdRef,
+      activeProjectPath: activeProjectPathRef,
+    }),
+    [],
+  );
+  useRemovedProjectSync(setState, removedProjectRefs);
 
   useEffect(() => {
     const reconciliationControllers = reconciliationControllersRef.current;
@@ -4593,7 +4644,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       resetComposerForConversationSwitch();
       activeProjectPathRef.current = project.path;
       setState((previous) => ({ ...previous, activeProject: project }));
-      const ownsNavigation = beginChatNavigation(navigationOwnerRef, mountedRef);
+      const ownsNavigation = beginNavigationInto(project.path);
       const current = (): boolean =>
         ownsNavigation() && activeProjectPathRef.current === project.path;
       const load = startSharedChatListLoad(project.path);
@@ -4641,7 +4692,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const openChat = useCallback(
     async (chat: Chat): Promise<void> => {
-      const ownsNavigation = beginChatNavigation(navigationOwnerRef, mountedRef);
+      const ownsNavigation = beginNavigationInto(chat.projectPath);
       const current = (): boolean => ownsNavigation() && isStillActiveChat(chat.id);
       if (
         chatSelectionIsCurrent(

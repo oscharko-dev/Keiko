@@ -100,6 +100,7 @@ function fixture(): AttachmentRouteFixture {
     resolve: () => Buffer.alloc(0),
     deleteBound: () => undefined,
     deleteForChat: () => undefined,
+    stageDeleteForChats: () => () => undefined,
   };
   return {
     cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`,

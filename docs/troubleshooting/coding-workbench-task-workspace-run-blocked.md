@@ -99,10 +99,11 @@ recovery to be confirmed. Removing a repository with Coding tasks is refused wit
 
 **Root Cause**
 
-A run was live when the previous Keiko process ended: the application was quit, the machine
-restarted (an operating system update, for one) or the process crashed. At the next start that run
-is `recovery-required` and keeps the runtime slot, because Keiko cannot know whether its last action
-went through. Until a person acknowledges the recovery, every task-workspace selection is refused
+A run was live when the previous Keiko process ended without settling it: the machine restarted (an
+operating system update, for one), the process crashed, or a quit could not end the run cleanly. An
+ordinary quit that stops the run records it as cancelled and leaves nothing behind. At the next start
+a run left unsettled is `recovery-required` and keeps the runtime slot, because Keiko cannot know
+whether its last action went through. Until a person acknowledges the recovery, every task-workspace selection is refused
 with `RUN_ACTIVE` (`409` on `POST /api/task-workspaces/local`; releases before #4666 answered
 `LOCK_CONTENTION`), whichever repository is chosen.
 The "Reconcile before retrying" card at the top of the Workbench is the way out. The older generic

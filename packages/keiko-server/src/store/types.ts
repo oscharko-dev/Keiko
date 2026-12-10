@@ -171,14 +171,16 @@ export interface UiStore {
   readonly codingHistory?: CodingHistoryStore | undefined;
   readonly listProjects: () => readonly Project[];
   readonly createProject: (path: string, name?: string, correlationId?: string) => Project;
-  readonly reconnectProject: (path: string) => Project;
+  readonly reconnectProject: (path: string, correlationId?: string) => Project;
   readonly updateProject: (path: string, patch: UpdateProjectPatch) => Project;
   /**
    * Removes a project and everything that cascades from it. `beforeDelete` runs once the project is
    * known to be removable (it is not one root of a multi-root workspace) and before any row goes,
-   * so content kept outside SQLite can be purged first and a failure there removes nothing.
+   * so content kept outside SQLite can be staged first and a failure there removes nothing. The
+   * function it returns runs only after the rows are committed away: an irreversible deletion never
+   * happens for a removal that then fails to commit.
    */
-  readonly deleteProject: (path: string, beforeDelete?: () => void) => void;
+  readonly deleteProject: (path: string, beforeDelete?: () => (() => void) | undefined) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
   readonly findChatById: (id: string) => Chat | undefined;

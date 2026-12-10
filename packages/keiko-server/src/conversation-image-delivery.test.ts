@@ -79,6 +79,7 @@ function fixture(revalidate = true): {
       resolve,
       deleteBound: () => undefined,
       deleteForChat: () => undefined,
+      stageDeleteForChats: () => () => undefined,
     },
   };
   return {

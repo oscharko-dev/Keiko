@@ -157,6 +157,35 @@ describe("conversation attachment store", () => {
     expect(() => store.resolve(expired.ref, binding())).toThrow(ConversationAttachmentStoreError);
   });
 
+  it("stages one enumeration for many chats, deletes nothing until run, and keeps other chats", () => {
+    const store = createConversationAttachmentStore({
+      runtimeStateDir: realpathSync(mkdtempSync(join(tmpdir(), "keiko-chat-attachments-"))),
+      env: { KEIKO_CONVERSATION_ATTACHMENT_KEY: Buffer.alloc(32, 8).toString("base64") },
+    });
+    const mine = store.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const sibling = store.put({ ...binding(), chatId: "chat-2", bytes: BYTES });
+    const other = store.put({ ...binding(), chatId: "chat-3", bytes: BYTES });
+    const elsewhere = store.put({
+      ...binding(),
+      projectPath: "/workspace/other",
+      chatId: "chat-1",
+      bytes: BYTES,
+    });
+    const run = store.stageDeleteForChats(binding().projectPath, ["chat-1", "chat-2"]);
+    expect(store.resolve(mine.ref, { ...binding(), chatId: "chat-1" })).toEqual(BYTES);
+    run();
+    expect(() => store.resolve(mine.ref, { ...binding(), chatId: "chat-1" })).toThrow(
+      ConversationAttachmentStoreError,
+    );
+    expect(() => store.resolve(sibling.ref, { ...binding(), chatId: "chat-2" })).toThrow(
+      ConversationAttachmentStoreError,
+    );
+    expect(store.resolve(other.ref, { ...binding(), chatId: "chat-3" })).toEqual(BYTES);
+    expect(store.resolve(elsewhere.ref, { ...binding(), projectPath: "/workspace/other" })).toEqual(
+      BYTES,
+    );
+  });
+
   it("removes expired entries during an upload scan before applying live quotas", () => {
     let now = 1_000;
     const { vault } = memoryVault();

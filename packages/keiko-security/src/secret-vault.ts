@@ -1167,8 +1167,12 @@ function listShardReferences(dir: string): readonly string[] {
   let names: readonly string[];
   try {
     names = readdirSync(dir);
-  } catch {
-    return [];
+  } catch (cause) {
+    // A directory that was never created holds no references; a listing that failed for any other
+    // reason (permission, I/O) is not an empty vault, and a caller purging by listing must not read
+    // it as one.
+    if (isEnoent(cause)) return [];
+    throw cause;
   }
   const references: string[] = [];
   for (const name of names) {

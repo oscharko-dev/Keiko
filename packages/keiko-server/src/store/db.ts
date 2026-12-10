@@ -409,6 +409,7 @@ function reconnectProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
   path: string,
+  correlationId?: string,
 ): Project {
   const normalized = validateProjectPath(path, { mustExist: false });
   const now = options.now();
@@ -419,7 +420,7 @@ function reconnectProjectRecord(
     validateProjectPath(project.path, { mustExist: true });
     reconnectProjectWorkspaceManifest(db, project.path, project.name, now);
     db.exec("COMMIT");
-    logReleasedObjectIdentities(undefined);
+    logReleasedObjectIdentities(correlationId);
     return project;
   } catch (error) {
     db.exec("ROLLBACK");
@@ -438,13 +439,17 @@ function updateProjectRecord(
   return sqlUpdateProject(db, normalized, patch, options.now());
 }
 
-function deleteProjectRecord(db: DatabaseSync, path: string, beforeDelete?: () => void): void {
+function deleteProjectRecord(
+  db: DatabaseSync,
+  path: string,
+  beforeDelete?: () => (() => void) | undefined,
+): void {
   const normalized = validateProjectPath(path, { mustExist: false });
   const rootCount = workspaceManifestRootCountForProject(db, normalized);
   if (rootCount !== undefined && rootCount > 1) {
     throw invalidRequest("Project is bound to a multi-root workspace.");
   }
-  beforeDelete?.();
+  const afterCommit = beforeDelete?.();
   db.exec("BEGIN IMMEDIATE");
   try {
     deleteSingletonWorkspaceManifestForProject(db, normalized);
@@ -454,6 +459,7 @@ function deleteProjectRecord(db: DatabaseSync, path: string, beforeDelete?: () =
     db.exec("ROLLBACK");
     throw error;
   }
+  afterCommit?.();
 }
 
 function validateClientTurnId(clientTurnId: string): void {
@@ -769,10 +775,11 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     listProjects: () => sqlListProjects(db),
     createProject: (path: string, name?: string, correlationId?: string): Project =>
       createProjectRecord(db, options, path, name, correlationId),
-    reconnectProject: (path: string): Project => reconnectProjectRecord(db, options, path),
+    reconnectProject: (path: string, correlationId?: string): Project =>
+      reconnectProjectRecord(db, options, path, correlationId),
     updateProject: (path: string, patch: UpdateProjectPatch): Project =>
       updateProjectRecord(db, options, path, patch),
-    deleteProject: (path: string, beforeDelete?: () => void): void => {
+    deleteProject: (path: string, beforeDelete?: () => (() => void) | undefined): void => {
       deleteProjectRecord(db, path, beforeDelete);
     },
     listChats: (projectPath: string, limit?: number) =>

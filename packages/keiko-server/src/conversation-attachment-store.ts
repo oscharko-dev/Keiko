@@ -58,6 +58,12 @@ export interface ConversationAttachmentStore {
   readonly resolve: (ref: string, binding: ConversationAttachmentBinding) => Buffer;
   readonly deleteBound: (ref: string, binding: ConversationAttachmentBinding) => void;
   readonly deleteForChat: (projectPath: string, chatId: string) => void;
+  /**
+   * Enumerates the vault once and returns the deletion of every record bound to one of these chats
+   * (and of corrupt custody), without deleting anything yet. A listing failure throws here, so a
+   * caller can keep its own state intact and run the returned deletion only after that state moved.
+   */
+  readonly stageDeleteForChats: (projectPath: string, chatIds: readonly string[]) => () => void;
 }
 
 export interface CreateConversationAttachmentStoreOptions {
@@ -342,12 +348,13 @@ function deleteBoundAttachment(
   vault.delete(ref);
 }
 
-function deleteChatAttachments(
+function stageChatsAttachmentDeletion(
   runtime: AttachmentStoreRuntime,
   projectPath: string,
-  chatId: string,
-): void {
+  chatIds: readonly string[],
+): () => void {
   const vault = runtime.getVault();
+  const chats = new Set(chatIds);
   const refsToDelete: string[] = [];
   for (const ref of vault.list()) {
     const verified = readStoredForScan(vault, ref);
@@ -360,9 +367,11 @@ function deleteChatAttachments(
       continue;
     }
     const { stored } = verified;
-    if (stored.projectPath === projectPath && stored.chatId === chatId) refsToDelete.push(ref);
+    if (stored.projectPath === projectPath && chats.has(stored.chatId)) refsToDelete.push(ref);
   }
-  for (const ref of refsToDelete) vault.delete(ref);
+  return (): void => {
+    for (const ref of refsToDelete) vault.delete(ref);
+  };
 }
 
 export function createConversationAttachmentStore(
@@ -402,7 +411,9 @@ export function createConversationAttachmentStore(
       deleteBoundAttachment(runtime, ref, binding);
     },
     deleteForChat: (projectPath, chatId): void => {
-      deleteChatAttachments(runtime, projectPath, chatId);
+      stageChatsAttachmentDeletion(runtime, projectPath, [chatId])();
     },
+    stageDeleteForChats: (projectPath, chatIds): (() => void) =>
+      stageChatsAttachmentDeletion(runtime, projectPath, chatIds),
   };
 }

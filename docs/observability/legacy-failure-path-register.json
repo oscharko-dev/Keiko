@@ -1959,12 +1959,6 @@
     },
     {
       "path": "packages/keiko-security/src/secret-vault.ts",
-      "owner": "listShardReferences",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-security/src/secret-vault.ts",
       "owner": "writeDurableTextFile",
       "kind": "unregistered-catch",
       "count": 1

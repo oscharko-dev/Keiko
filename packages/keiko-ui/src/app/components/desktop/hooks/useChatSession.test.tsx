@@ -1669,6 +1669,63 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.messages).toEqual([]);
   });
 
+  it("supersedes a chat navigation into the removed project", async () => {
+    const opened = chat({ id: "chat-opened", projectPath: "/repo", updatedAt: 5 });
+    const pending = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", updatedAt: 10 }), opened],
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [message()] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    vi.mocked(fetchChatMessages).mockReturnValueOnce(pending.promise);
+    let navigation: Promise<void> | undefined;
+    act(() => {
+      navigation = result.current.openChat(opened);
+    });
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+    pending.resolve({ messages: [message()] });
+    await act(async () => {
+      await navigation;
+    });
+    expect(result.current.activeChat).toBeUndefined();
+    expect(result.current.messages).toEqual([]);
+  });
+
+  it("keeps a chat navigation into another project when an unrelated project is removed", async () => {
+    const opened = chat({ id: "chat-opened", projectPath: "/repo", updatedAt: 5 });
+    const pending = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", updatedAt: 10 }), opened],
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [message()] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    vi.mocked(fetchChatMessages).mockReturnValueOnce(pending.promise);
+    let navigation: Promise<void> | undefined;
+    act(() => {
+      navigation = result.current.openChat(opened);
+    });
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+    pending.resolve({ messages: [message()] });
+    await act(async () => {
+      await navigation;
+    });
+    expect(result.current.activeChat?.id).toBe("chat-opened");
+  });
+
   it("keeps chat mutation broadcasts inside their owning project catalog", async () => {
     const projectBChat = chat({ id: "chat-b", projectPath: "/repo-b", updatedAt: 20 });
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
@@ -6045,6 +6102,36 @@ describe("useChatSession canonical Voice FIFO", () => {
       });
 
       expect(sendDesktopChat).toHaveBeenCalledTimes(3);
+      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("purges a removed project's queued voice turns without resuming a suspended head", async () => {
+    const chatA = chat({ id: "chat-a", updatedAt: 2 });
+    const chatB = chat({ id: "chat-b", updatedAt: 1, projectPath: "/repo-b" });
+    const rendered = await setupVoiceQueueSession([chatA, chatB]);
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(sendDesktopChat).mockRejectedValue(new TypeError("network unavailable"));
+    vi.useFakeTimers();
+    try {
+      let second: Promise<SendMessageOutcome> | undefined;
+      act(() => {
+        void rendered.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("suspended A", "suspended-a", chatA),
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      act(() => {
+        second = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("queued B", "queued-b", chatB),
+        );
+        notifyProjectRemoved("/repo-b");
+      });
+      await expect(second).resolves.toEqual({ status: "failed", retryable: false });
       expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
     } finally {
       vi.useRealTimers();

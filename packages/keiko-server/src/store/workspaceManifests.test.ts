@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -148,6 +156,45 @@ describe("a folder that moved on disk", () => {
       store.createProject(moved);
     });
     expect(lines).toBe(1);
+  });
+
+  it("logs a reconnect's release under the reconnect request's correlation", () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const store = createNodeUiStore(dbPath, { now: () => 1 });
+      try {
+        const original = store.createProject(project, "Project");
+        const moved = join(tmp, "moved");
+        renameSync(project, moved);
+        store.createProject(moved, undefined, "req-create-correlation-1");
+        renameSync(moved, project);
+        store.reconnectProject(original.path, "req-reconnect-correlation-1");
+      } finally {
+        store.close();
+      }
+    } finally {
+      resetServerLogger();
+    }
+    const released = sink.events.filter(
+      (event) => event.op === "task-workspace.repository.identity-released",
+    );
+    expect(released.map((event) => event.correlationId)).toEqual([
+      "req-create-correlation-1",
+      "req-reconnect-correlation-1",
+    ]);
+  });
+
+  it("keeps the holder's identity when only its permissions changed", () => {
+    const store = createNodeUiStore(dbPath, { now: () => 1 });
+    const original = store.createProject(project, "Project");
+    // A permission change alters the holder's mode digest but not the directory it names.
+    chmodSync(project, 0o750);
+    const alias = join(tmp, "alias");
+    symlinkSync(project, alias);
+    expect(() => store.createProject(alias)).not.toThrow(/./);
+    store.close();
+    expect(objectIdentities().get(original.path)).toEqual(expect.any(String));
   });
 
   it("logs nothing when the registration is refused and rolled back", () => {

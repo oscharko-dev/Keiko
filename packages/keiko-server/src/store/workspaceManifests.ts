@@ -282,8 +282,10 @@ function provenHolderIdentity(row: LegacyRootIdentityRow): string | undefined {
     if (holderPathNoLongerNamesObject(error)) return undefined;
     throw projectExists();
   }
-  if (live.rootRef !== row.root_ref || live.identityDigest !== row.identity_digest)
-    return undefined;
+  // The mode and owner inside `identityDigest` change under a plain chmod/chown of a directory that
+  // is still there, so only the canonical root and the object identity decide loss: a permission
+  // change must never let another path (a bind-mounted alias) take the holder's identity.
+  if (live.rootRef !== row.root_ref) return undefined;
   return live.objectIdentityDigest;
 }
 
