@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ccc6d1b3e163e2429a08e8824a9314c7df926a1a8400a810edc06789b9547df0",
+    "catalogDigest": "0b0b17e2546afe27c06c4922659d58d8117e9e4c3116766441089227ba5d1040",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36862,7 +36862,7 @@
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeActivityOperations.ts:399",
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/codingRuntimeVerifiedCommitAuthorityStore.ts:48",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeSnapshotStore.ts:622"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeSnapshotStore.ts:638"
         ]
       },
       {
@@ -55452,7 +55452,7 @@
         "failureClasses": ["security-vault-rollback"],
         "proofIds": ["security.vault.entries-rollback-failed.count"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:327",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1226"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1232"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55587,7 +55587,7 @@
         "failureClasses": ["security-vault-read"],
         "proofIds": ["security.vault.shard-unreadable.count"],
         "registrationSite": "packages/keiko-security/src/secret-vault.ts:315",
-        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1137"]
+        "emitterSites": ["packages/keiko-security/src/secret-vault.ts:1142"]
       },
       {
         "contractKind": "activity-log-operation",
