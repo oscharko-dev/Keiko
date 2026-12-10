@@ -1617,7 +1617,7 @@ describe("GitClientWindow — repository list", () => {
       notifyProjectRemoved(removedPath);
     });
     await waitFor(() =>
-      expect(vi.mocked(client.listRepositories).mock.calls.length).toBe(listReads + 1),
+      expect(vi.mocked(client.listRepositories).mock.calls).toHaveLength(listReads + 1),
     );
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /alpha/ })).toBeInTheDocument(),

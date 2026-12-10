@@ -6334,7 +6334,7 @@ describe("useChatSession canonical Voice FIFO", () => {
             answer.reject(new TypeError("network unavailable"));
             await vi.advanceTimersByTimeAsync(1);
           });
-          expect(vi.mocked(fetchChatMessages).mock.calls.length).toBe(reads + 1);
+          expect(vi.mocked(fetchChatMessages).mock.calls).toHaveLength(reads + 1);
           act(() => {
             notifyProjectRemoved("/repo-b");
           });
