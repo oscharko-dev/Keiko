@@ -99,16 +99,16 @@ values live in `scripts/editor-bundle-size.budget.json`. The gate runs in `ci` d
 the prepack chain (`smoke:install` → `npm pack` → `prepack`) via `check:package-surface`; it is also
 available standalone via `npm run check:editor-bundle-size`.
 
-**Baselines (monaco-editor 0.57.0, Linux arm64 Node 24.18, 2026-10-23):**
+**Baselines (monaco-editor 0.58.0, Linux arm64 Node 26.13.1, 2026-12-10):**
 
-- Editor package own code (`keiko-editor/dist/**/*.js`): **~76.4 KiB gzip** (observed 78,238 B
+- Editor package own code (`keiko-editor/dist/**/*.js`): **~76.9 KiB gzip** (observed 78,792 B
   across 80 files after a clean `@oscharko-dev/keiko-editor` build). Committed ceiling **100 KiB**
   (`editorOwnCodeGzipBytesCeiling = 102400`) — ≈ 23 KiB headroom while still catching the headline
   regression (a heavy dependency, or Monaco itself, accidentally bundled into the editor package's
   own code, which would balloon this by orders of magnitude). Re-baseline by updating
   `editorOwnCodeGzipBytesObserved` and, if intentional, the ceiling, with a rationale in the PR.
 - Monaco runtime footprint (informational): the full installed `monaco-editor/esm` JavaScript is
-  28,938,724 B raw / 5,336,323 B gzip across 1,338 files; the governed v1 production bundle ships only the tree-shaken
+  29,190,345 B raw / 5,391,028 B gzip across 1,353 files; the governed v1 production bundle ships only the tree-shaken
   editor runtime plus `editor.worker.js`. #1209 measures that shipped static export against B2
   (≤ 2.5 MB gzip) and B3 (≤ 750 KB gzip per worker). Keiko's server-governed TS/JS provider remains
   the language-intelligence source of truth; #1213 owns any future multi-language worker expansion.
@@ -117,6 +117,13 @@ The owner-requested Dependabot #4062 update retains every existing ceiling and r
 allow-list entry. The Linux production export has zero first-load Monaco markers, 1,002.5 KiB
 shipped lazy runtime against B2's 2,560-KiB budget, and a 108.3-KiB largest worker against B3's
 750-KiB budget. The detailed measured export is `docs/release/1209-bundle-evidence.json`.
+
+The Dependabot group #4668 (integrated in #4667, 2026-12-10) moves Monaco to 0.58.0 and retains every
+ceiling and runtime-import allow-list entry. The Linux production export has zero first-load Monaco
+markers across 21 first-load scripts, 1,042.3 KiB shipped lazy runtime against B2 and a 116.1-KiB
+largest worker against B3. The group's Next.js 16.5.0 would have grown the first-load JavaScript from
+348,931 B to 349,677 B, 493 B over the ceiling below, all of it in Next's framework chunks; it is held
+at 16.4.6 until #4670 reclaims that margin, and the export measures 348,931 B again.
 
 The first-load initial-page ceiling stays at 349,184 B after PR #4581 (epic #4491) reclaimed margin
 instead of raising it. Accepting every attachment format had pulled the attachment reader client
