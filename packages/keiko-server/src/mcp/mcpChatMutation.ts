@@ -2,7 +2,10 @@ import type { McpChatToolAuthoritySubject } from "@oscharko-dev/keiko-contracts/
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
 import type { ChatMessage } from "../store/index.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type {
+  ManagedMcpToolResult,
+  ManagedMcpUnconfirmedOutcome,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { CatalogHandlerContext } from "../tool-catalog/catalogToolPorts.js";
@@ -101,16 +104,22 @@ function denied(
     isError: true,
   };
 }
+/** Why the server's question got no yes, as the model hears it: only a person's own no is a no. */
+const UNCONFIRMED_REASON: Readonly<Record<ManagedMcpUnconfirmedOutcome, string>> = {
+  declined: "The person declined the server's confirmation question",
+  cancelled: "The server's confirmation question ended without an answer",
+  unsupported: "The server asked a confirmation question that Keiko cannot show",
+};
 /**
  * The server asked for confirmation and did not get a yes. The model hears that, never the server's
  * reply, so it neither reports a provider failure nor repeats a call that was not confirmed.
  */
-function unconfirmedWrite(): ManagedMcpToolResult {
+function unconfirmedWrite(outcome: ManagedMcpUnconfirmedOutcome): ManagedMcpToolResult {
   return {
     data: {
       outcome: "not-confirmed",
-      message:
-        "The server asked for confirmation and did not get a yes, so this write is not confirmed and its effect is unknown. Do not repeat this call; tell the person the action was not confirmed.",
+      confirmation: outcome,
+      message: `${UNCONFIRMED_REASON[outcome]}, so this write is not confirmed and its effect is unknown. Do not repeat this call; tell the person the action was not confirmed.`,
     },
     isError: true,
   };
@@ -132,7 +141,7 @@ async function dispatch(
   intent: McpChatToolMutationIntent,
   context: Context,
   execute: () => Promise<CatalogJsonObject>,
-  unconfirmed: () => boolean,
+  unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined,
 ): Promise<ManagedMcpToolResult> {
   if (
     !journal.beginDispatch(
@@ -147,11 +156,11 @@ async function dispatch(
     const data = await execute();
     // A server's question ended without a yes: the server's answer is never recorded as a success,
     // and a response cannot prove that nothing was written.
-    const declined = unconfirmed();
-    const success = data.isError !== true && !declined;
+    const question = unconfirmed();
+    const success = data.isError !== true && question === undefined;
     journal.acknowledgeMcp(intent.invocationId, success);
     journal.settle(intent.invocationId, success ? "succeeded" : "unknown");
-    if (declined) return unconfirmedWrite();
+    if (question !== undefined) return unconfirmedWrite(question);
     return { data, ...(success ? {} : { isError: true }) };
   } catch (error) {
     reportFailure(context.correlationId, error);
@@ -169,7 +178,7 @@ export async function executeMcpChatMutation(
   args: CatalogJsonObject,
   context: Context,
   execute: () => Promise<CatalogJsonObject>,
-  unconfirmed: () => boolean = () => false,
+  unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined = () => undefined,
 ): Promise<ManagedMcpToolResult> {
   try {
     const journal = deps.store.chatToolMutations;

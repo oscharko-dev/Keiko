@@ -3,6 +3,7 @@ import type {
   ExternalMcpConnection,
   ExternalMcpTool,
   ManagedMcpConfirmationAnswer,
+  ManagedMcpUnconfirmedOutcome,
   ManagedMcpInvocationContext,
   ManagedMcpProvider,
   ManagedMcpTool,
@@ -44,13 +45,13 @@ export interface McpChatCatalogRuntime {
 export interface McpChatCatalogOptions {
   readonly deps: Deps;
   readonly log: CatalogLifecycleLogPort;
-  /** `unconfirmed` is true once a server's question in the call ended without a yes. */
+  /** `unconfirmed` names how the first server question in the call ended without a yes. */
   readonly executeMutation: (
     declaration: McpChatDeclaration,
     args: CatalogJsonObject,
     context: Context,
     execute: () => Promise<CatalogJsonObject>,
-    unconfirmed: () => boolean,
+    unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined,
   ) => Promise<ManagedMcpToolResult>;
 }
 interface Discovered {
@@ -121,13 +122,16 @@ function providerTool(
         tool.risk === "write" ? context.mutationGuard.write?.confirmServerRequest : undefined;
       // Every question that ended without a yes counts: the person's own no, and any question the
       // client declined or saw outlived by its call.
-      let unconfirmed = false;
+      let unconfirmed: ManagedMcpUnconfirmedOutcome | undefined;
+      const note = (outcome: ManagedMcpUnconfirmedOutcome): void => {
+        unconfirmed ??= outcome;
+      };
       const confirm: ManagedMcpInvocationContext["confirmServerRequest"] =
         ask === undefined
           ? undefined
           : async (request): Promise<ManagedMcpConfirmationAnswer> => {
               const answer = await ask(request);
-              unconfirmed ||= answer !== "accept";
+              if (answer !== "accept") note(answer === "decline" ? "declined" : "cancelled");
               return answer;
             };
       const execute = (): Promise<CatalogJsonObject> =>
@@ -135,9 +139,7 @@ function providerTool(
           ...context,
           signal: AbortSignal.any([signal, context.signal]),
           confirmServerRequest: confirm,
-          serverRequestUnconfirmed: (): void => {
-            unconfirmed = true;
-          },
+          serverRequestUnconfirmed: note,
         });
       if (tool.risk === "write")
         return options.executeMutation(tool, args, context, execute, () => unconfirmed);

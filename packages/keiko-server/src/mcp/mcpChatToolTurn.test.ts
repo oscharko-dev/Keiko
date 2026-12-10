@@ -121,15 +121,17 @@ function model(calls: GatewayCallRequest[], write: boolean): ModelPort {
     },
   };
 }
+type ServerAsks = boolean | "unshowable" | "unanswered";
 /** The synthetic server's question: a yes lets it write; a form Keiko cannot show is declined. */
 async function serverQuestionAnswered(
-  asks: boolean | "unshowable",
+  asks: ServerAsks,
   invocation: ManagedMcpInvocationContext,
 ): Promise<boolean> {
   if (asks === false) return true;
-  if (asks === "unshowable") {
-    // The client declined a form it cannot show; the server replies without an error.
-    invocation.serverRequestUnconfirmed?.("unsupported");
+  if (asks === "unshowable" || asks === "unanswered") {
+    // The client declined a form it cannot show, or the server replied before the person answered;
+    // either way the server replies without an error.
+    invocation.serverRequestUnconfirmed?.(asks === "unshowable" ? "unsupported" : "cancelled");
     return false;
   }
   const answer = await invocation.confirmServerRequest?.({
@@ -143,7 +145,7 @@ function fixture(
   responseLoss = false,
   unselectedMode = false,
   /** The server asks the person before it writes (an MCP elicitation), or asks with a form Keiko cannot show. */
-  asks: boolean | "unshowable" = false,
+  asks: ServerAsks = false,
 ): {
   deps: UiHandlerDeps;
   root: string;
@@ -695,7 +697,8 @@ it("lets the person decline a server's question after approving the call, and re
   ).toBe("unknown");
   // The model hears that the write is not confirmed, never the server's reply as a provider failure.
   const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
-  expect(told).toContain("did not get a yes");
+  expect(told).toContain("The person declined the server's confirmation question");
+  expect(told).toContain("not confirmed");
   expect(told).not.toContain("not saved");
 });
 
@@ -707,5 +710,19 @@ it("never records a write as a success when the server's question could not be s
   expect(exchange?.mutationOutcome).toBe("unknown");
   expect(exchange?.approval).toBeUndefined();
   const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
-  expect(told).toContain("did not get a yes");
+  // Nobody declined: the model never hears that the person said no.
+  expect(told).toContain("a confirmation question that Keiko cannot show");
+  expect(told).not.toContain("declined");
+});
+
+it("tells the model a question that ended unanswered is not confirmed, not that anyone declined", async () => {
+  const f = fixture(true, false, true, "unanswered");
+  expect((await send(f)).status).toBe(200);
+  expect(f.effects).toEqual([]);
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
+  ).toBe("unknown");
+  const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
+  expect(told).toContain("The server's confirmation question ended without an answer");
+  expect(told).not.toContain("declined");
 });
