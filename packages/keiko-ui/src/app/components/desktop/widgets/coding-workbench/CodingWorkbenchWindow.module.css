@@ -261,7 +261,12 @@
   font-size: var(--text-caption);
 }
 
+/* A label wider than its column (a German compound such as "Aufgabenarbeitsbereich") wraps inside
+   it instead of running under the value (#4667). */
 .cmpInfoRow dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   color: var(--text-tertiary);
 }
 
