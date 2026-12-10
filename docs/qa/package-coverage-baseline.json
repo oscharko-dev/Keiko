@@ -150,7 +150,7 @@
       }
     },
     "keiko-mcp": {
-      "files": 19,
+      "files": 20,
       "uncoveredFiles": 0,
       "uncoveredLines": 37,
       "totalLines": 1180,
