@@ -176,7 +176,9 @@ it("never carries a set-aside name outside the MCP tool-name grammar to the card
     { reason: "invalid-name" },
     { name: "dotted.name-1_ok", reason: "unsupported-input-schema" },
   ]);
-  for (const name of hostile) expect(JSON.stringify(partition)).not.toContain(name.slice(0, 6));
+  // What reaches the SDK and the card: the admitted tools and the set-aside list.
+  const forwarded = JSON.stringify({ tools: partition?.tools, refused: partition?.refused });
+  for (const name of hostile) expect(forwarded).not.toContain(name.slice(0, 6));
 });
 it("refuses a whole listing that is malformed or names a tool twice, even when one copy is unsafe", () => {
   // A wire listing never shares objects between tools; the bound refuses a shared one as a cycle.
@@ -233,4 +235,73 @@ it("removes set-aside tools from the reply before the SDK parses it and reports 
   transport.onmessage?.({ jsonrpc: "2.0", id: 3, result: listing(structuredClone(empty), "kept") });
   expect(refuse).toHaveBeenLastCalledWith([]);
   expect(reject).not.toHaveBeenCalled();
+});
+it("sets aside a name outside the MCP tool-name grammar even when its schemas are supported", () => {
+  const partition = partitionExternalToolList({
+    tools: [
+      { name: "has space/and", inputSchema: structuredClone(empty) },
+      { name: "kept", inputSchema: structuredClone(empty) },
+    ],
+  });
+  expect(partition?.tools.map(({ name }) => name)).toEqual(["kept"]);
+  expect(partition?.refused).toEqual([{ reason: "invalid-name" }]);
+});
+function listingHook(): {
+  readonly transport: Transport;
+  readonly reject: ReturnType<typeof vi.fn>;
+  readonly page: (id: number, tools: readonly object[], next?: string) => Promise<void>;
+} {
+  const transport: Transport = {
+    start: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+    send: () => Promise.resolve(),
+  };
+  const reject = vi.fn();
+  installExternalMetadataAdmission(transport, reject);
+  const page = async (id: number, tools: readonly object[], next?: string): Promise<void> => {
+    await transport.send({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/list",
+      ...(id === 1 ? {} : { params: { cursor: `page-${String(id)}` } }),
+    });
+    transport.onmessage?.({
+      jsonrpc: "2.0",
+      id,
+      result: { tools: [...tools], ...(next === undefined ? {} : { nextCursor: next }) },
+    });
+  };
+  return { transport, reject, page };
+}
+it("refuses a listing whose later page admits a name an earlier page set aside", async () => {
+  const unsafe = (): object => ({
+    ...structuredClone(empty),
+    properties: { text: { type: "string", pattern: "^(a|b)+$" } },
+  });
+  const f = listingHook();
+  await f.page(1, [{ name: "same", inputSchema: unsafe() }], "page-2");
+  await expect(f.page(2, [{ name: "same", inputSchema: structuredClone(empty) }])).rejects.toThrow(
+    "Managed MCP operation failed",
+  );
+  expect(f.reject).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ reason: "protocol-error" }),
+  );
+});
+it("counts set-aside tools toward the listing's total tool bound across pages", async () => {
+  const unsafe = (): object => ({
+    ...structuredClone(empty),
+    properties: { text: { type: "string", pattern: "^(a|b)+$" } },
+  });
+  const tools = (from: number): object[] =>
+    Array.from({ length: 300 }, (_, index) => ({
+      name: `set_aside_${String(from + index)}`,
+      inputSchema: unsafe(),
+    }));
+  const f = listingHook();
+  await f.page(1, tools(0), "page-2");
+  expect(f.reject).not.toHaveBeenCalled();
+  await expect(f.page(2, tools(300))).rejects.toThrow("Managed MCP operation failed");
+  expect(f.reject).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ reason: "protocol-error" }),
+  );
 });

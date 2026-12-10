@@ -223,7 +223,10 @@ the same pull request replaces the person's earlier open draft, and nothing is p
 own GitHub Pod treats staging as a read in the same way. Under **Edit → Tool permissions**, set each
 of the four tools to **Read only**. Keiko treats a new tool as able to change data, so without
 that, Ask for approval and Supervised workspace ask before every call. A Chat can
-use every enabled server, with no Pod attached. When a write tool asks for confirmation, Keiko
+use every enabled server, with no Pod attached. With a write profile, leave the write executor's
+permission at its default: Keiko answers a server's question only for a tool it treats as able to
+change data, so a write tool set to **Read only** cannot confirm, and the server declines the
+write. When a write tool asks for confirmation, Keiko
 shows the server's question on an approval card in the Chat, in every mode, Full access included.
 Approve lets the server write; Decline tells the server not to write, and the Chat names the
 action as not confirmed. In Ask for approval and Supervised workspace, a write tool that Keiko

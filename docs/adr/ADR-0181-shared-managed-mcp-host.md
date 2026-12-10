@@ -343,7 +343,8 @@ before the SDK parses the listing. It never reaches a validator, a model or a ca
 other tools stay usable, and its Settings card names each set-aside tool with a closed reason
 (`invalid-name`, `unsupported-input-schema`, `unsupported-output-schema`). The listing line
 records only `refusedToolCount`. A listing that is malformed, over its bounds or names a tool
-twice is still refused whole. Native action admission allows the full
+twice is still refused whole; set-aside tools count toward the tool limit and the duplicate check
+across every page of one listing, and a name outside the grammar is set aside whatever its schemas. Native action admission allows the full
 64-character server name plus separator and 128-character normalized tool name (193 total);
 length admission never replaces the exact server/tool grant.
 

@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { posix, win32 } from "node:path";
 import {
   Client,
-  fromJsonSchema,
   StreamableHTTPClientTransport,
   SSEClientTransport, // NOSONAR typescript:S1874 -- ADR-0181 explicitly supports opt-in legacy SSE; the SDK documents coexistence during migration.
   SseError,
@@ -34,7 +33,11 @@ import {
   type AdmittedTool,
 } from "./external-catalog.js";
 import { connectCause, failureReason } from "./external-failure.js";
-import { installExternalMetadataAdmission } from "./external-metadata.js";
+import {
+  externalToolValidator,
+  installExternalMetadataAdmission,
+  type ExternalToolValidator,
+} from "./external-metadata.js";
 import {
   answerConfirmation,
   type ExternalConfirmationOutcome,
@@ -195,11 +198,6 @@ const CONFIRMATION_MAX_ROUNDS = 2;
 /** How long a person may take to answer a server's confirmation, as long as a Chat approval lives. */
 const CONFIRMATION_WAIT_MAX_MS = 3_600_000;
 
-function validatorFor(schema: CatalogJsonObject): ToolValidator {
-  return fromJsonSchema<CatalogJsonObject>(schema)["~standard"];
-}
-type ToolValidator = ReturnType<typeof fromJsonSchema<CatalogJsonObject>>["~standard"];
-
 /** Reject when `signal` aborts first; the wait itself never outlives the call it belongs to. */
 async function abortable<T>(wait: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) throw noEffectError("aborted");
@@ -234,7 +232,7 @@ class ExternalClient implements ExternalMcpConnection {
   );
   readonly #transport: Transport;
   readonly #allowed: ReadonlySet<string> | undefined;
-  readonly #validators = new Map<string, ToolValidator>();
+  readonly #validators = new Map<string, ExternalToolValidator>();
   /** In-flight calls by their invocation context, for a confirmation request to find its call. */
   readonly #flights = new Map<ManagedMcpInvocationContext, Flight>();
   #tools: readonly AdmittedTool[] = [];
@@ -412,7 +410,7 @@ class ExternalClient implements ExternalMcpConnection {
     this.#validators.clear();
     for (const tool of catalog.tools) {
       const inputSchema: CatalogJsonObject = tool.inputSchema;
-      this.#validators.set(tool.name, validatorFor(inputSchema));
+      this.#validators.set(tool.name, externalToolValidator(inputSchema));
     }
   }
   async call(

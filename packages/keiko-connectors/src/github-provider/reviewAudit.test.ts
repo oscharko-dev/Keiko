@@ -411,6 +411,10 @@ describe("review audit read operation", () => {
     await expect(tool.execute({ repository: "other/place" }, context)).resolves.toMatchObject({
       data: { reason: "repository-outside-scope" },
     });
+    // A malformed slug is an argument error, never a question about the Pod's scope.
+    await expect(tool.execute({ repository: "../../x" }, context)).resolves.toMatchObject({
+      data: { reason: "invalid-arguments" },
+    });
     await expect(tool.execute({ page: 0 }, context)).resolves.toMatchObject({
       data: { reason: "invalid-arguments" },
     });

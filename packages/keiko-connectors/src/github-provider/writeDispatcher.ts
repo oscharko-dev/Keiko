@@ -23,7 +23,11 @@ import {
 } from "./registry.js";
 import { unsupportedGitHubOperation } from "./accountingAnswer.js";
 import { GITHUB_NOT_SUPPORTED_RULE } from "./refusals.js";
-import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import {
+  resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
+  type GitHubRepository,
+} from "./repositoryScope.js";
 
 export interface GitHubEverydayWriteInput {
   readonly operation: GitHubEverydayWriteOperation;
@@ -89,7 +93,8 @@ function prepare<Context extends ManagedMcpInvocationContext>(
   const binding = options.binding(context);
   if (binding === undefined) return refused(entry.tool, "connector-scope-missing");
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return refused(entry.tool, "repository-outside-scope");
+  if (repository === undefined)
+    return refused(entry.tool, unresolvedGitHubRepositoryReason(args.repository));
   if (!context.beforeEffect()) return refused(entry.tool, "authorization-changed");
   return {
     operation: entry.tool,

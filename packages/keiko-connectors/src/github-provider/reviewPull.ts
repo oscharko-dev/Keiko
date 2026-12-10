@@ -14,7 +14,11 @@ import type {
 } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
 import { githubPullVerificationRequest, type GitHubOperationRequest } from "./requests.js";
-import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import {
+  resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
+  type GitHubRepository,
+} from "./repositoryScope.js";
 import type { GitHubTemplateSubject } from "./reviewTemplates.js";
 
 export type GitHubReviewRead = (request: GitHubOperationRequest) => Promise<GitHubHttpReadResult>;
@@ -226,7 +230,7 @@ export async function resolveGitHubReviewAccess<Context extends ManagedMcpInvoca
   const { number } = args;
   if (selected === null || !positivePullNumber(number)) return { reason: "invalid-arguments" };
   const target = resolveGitHubRepository(binding.scope, args.repository);
-  if (target === undefined) return { reason: "repository-outside-scope" };
+  if (target === undefined) return { reason: unresolvedGitHubRepositoryReason(args.repository) };
   const read: GitHubReviewRead = (query) => {
     context.signal.throwIfAborted();
     return context.beforeEffect()
