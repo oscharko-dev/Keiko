@@ -65,11 +65,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "29fd8bbfb6e15fae341638a086f009130afbd0fa3462e1c4877ee035434ad3ca"
+      "sha256": "02acfde52a9b67e9c3abb2fb90e28368b26828ba57c0f4bf9028aa60538cac0e"
     },
     {
       "path": "package.json",
-      "sha256": "88bb49ef59c085eab5fcd24b0094fb04f1cb560fc4f2a357db592e53917bce06"
+      "sha256": "8a12f3b0f2edc99cd068a78c9e7485bc88b252b36d043248465a95ad0ab29edb"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -81,7 +81,7 @@
     },
     {
       "path": "packages/keiko-ui/package.json",
-      "sha256": "fe12dd999384116a3b142baa4a5747bc7077fd097801907205ae9b266b78e639"
+      "sha256": "6b6167fbf27b064ab5ea13c3db54416bf62caa1dbf8ea7a76b3087997e5d3c27"
     },
     {
       "path": "packages/keiko-ui/read-stylesheet.mjs",
@@ -130,8 +130,8 @@
   ],
   "postCssSha256": "194386096835bd3e9e790bfb38d043fb81f535316ba54cc98c298b6bfd8b96d5",
   "run": {
-    "generatedAt": "2026-12-05T22:56:20.871Z",
-    "repoHeadSha": "5f94133d1436f45add73772aa30d8c2b8bbc0c08"
+    "generatedAt": "2026-12-10T09:28:18.277Z",
+    "repoHeadSha": "91bb3e8d8399b764bf15e874936d49e26595318d"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

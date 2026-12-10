@@ -777,3 +777,16 @@ captures and 14 editor reference captures. The 427 component and 160 editor prob
 gated differences. The seven Axe modes recorded zero serious or critical findings and zero
 unresolved incomplete findings. The browser manifest binds the CSS and capture inputs of the same
 source tree.
+
+## Dependabot #4668 lockfile rerun — 2026-12-10
+
+PR #4667 integrates the Dependabot group #4668 (Monaco 0.58.0, Mermaid 12.4.1, Vite 8.4.1 and the
+other updates recorded in `docs/release/2296-dependency-security-closeout.md`), a change of
+`package.json`, `package-lock.json` and `packages/keiko-ui/package.json`. All four original producers
+passed in the Linux gates image (Node 26.13.1) on a copy that carries the real commit `91bb3e8d8`.
+Component and editor fidelity passed with zero gated differences, the browser replay captured all 108
+scenarios without page errors, unexpected API requests, missing selectors, crashes, visible error
+notices or unavailable workspace trust, the editor captured all 14 reference pages, and the seven
+accessibility modes reported zero serious or critical violations and zero unresolved incomplete
+findings. The checked-in PNGs retain their original capture provenance. The generated JSON records
+the new run.

@@ -65,11 +65,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "29fd8bbfb6e15fae341638a086f009130afbd0fa3462e1c4877ee035434ad3ca"
+      "sha256": "02acfde52a9b67e9c3abb2fb90e28368b26828ba57c0f4bf9028aa60538cac0e"
     },
     {
       "path": "package.json",
-      "sha256": "88bb49ef59c085eab5fcd24b0094fb04f1cb560fc4f2a357db592e53917bce06"
+      "sha256": "8a12f3b0f2edc99cd068a78c9e7485bc88b252b36d043248465a95ad0ab29edb"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -81,7 +81,7 @@
     },
     {
       "path": "packages/keiko-ui/package.json",
-      "sha256": "fe12dd999384116a3b142baa4a5747bc7077fd097801907205ae9b266b78e639"
+      "sha256": "6b6167fbf27b064ab5ea13c3db54416bf62caa1dbf8ea7a76b3087997e5d3c27"
     },
     {
       "path": "packages/keiko-ui/read-stylesheet.mjs",
@@ -129,7 +129,7 @@
     }
   ],
   "postCssSha256": "194386096835bd3e9e790bfb38d043fb81f535316ba54cc98c298b6bfd8b96d5",
-  "renderedCssBundleSha256": "429d2d3a4c0ca787f64e5a49cf76e2c3fa35c502c2d42096ed7dfdb6c0f94f17",
+  "renderedCssBundleSha256": "e34adc006fcb96aa10c61308577e4c831ceedbb9e5aa4e4b0494a0fbf2a444eb",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,

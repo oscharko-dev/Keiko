@@ -115,19 +115,20 @@ staging; unchanged children and reviewed leaves remain registry dependencies.
 | lodash-es                 | 4.18.1  | MIT        | LICENSE               | Reviewed registry leaf                                 |
 | yaml                      | 2.9.1   | ISC        | LICENSE               | Direct registry dependency; empty runtime closure      |
 
-The reviewed `minimatch` 11.0.8 pin closes GHSA-g3hv-75wg-m249, which no `^10` release fixes.
-`@tufjs/models` declares `^10.2.1`, so a consumer installing Keiko would otherwise resolve an
-affected 10.x copy. ADR-0021 D1 therefore stages the three ancestors of that edge; Keiko still
-imports only the `@sigstore/tuf` seeds export and performs no TUF fetch. None of these packages
-declares an install lifecycle hook.
+Keiko imports only the `@sigstore/tuf` seeds export and performs no TUF fetch. Until 2026-12-10,
+`@tufjs/models` declared `minimatch ^10`, which no release fixed for GHSA-g3hv-75wg-m249, so
+ADR-0021 D1 staged the three ancestors of that edge with an exact peer on the reviewed pin. Since
+Dependabot #4668, `@tufjs/models` 5.0.3 declares `^11.0.9`, which the lockfile's 11.0.10 satisfies:
+the chain is an unchanged registry dependency, and a consumer resolves the newest 11.x (11.0.10 and
+later close GHSA-3924-r96c-gp9w). None of these packages declares an install lifecycle hook.
 
-| Package               | Version | License       | Retained license file | Delivery                                  |
-| --------------------- | ------- | ------------- | --------------------- | ----------------------------------------- |
-| @sigstore/tuf         | 5.0.0   | Apache-2.0    | LICENSE               | Selective ancestor archive and npm bundle |
-| tuf-js                | 6.0.0   | MIT           | LICENSE               | Selective ancestor archive and npm bundle |
-| @tufjs/models         | 5.0.0   | MIT           | LICENSE               | Selective ancestor archive and npm bundle |
-| @tufjs/canonical-json | 2.0.0   | MIT           | LICENSE               | Unchanged registry child                  |
-| minimatch             | 11.0.8  | BlueOak-1.0.0 | LICENSE.md            | Reviewed registry leaf                    |
+| Package               | Version | License       | Retained license file | Delivery                      |
+| --------------------- | ------- | ------------- | --------------------- | ----------------------------- |
+| @sigstore/tuf         | 5.0.2   | Apache-2.0    | LICENSE               | Unchanged registry dependency |
+| tuf-js                | 6.0.3   | MIT           | LICENSE               | Unchanged registry child      |
+| @tufjs/models         | 5.0.3   | MIT           | LICENSE               | Unchanged registry child      |
+| @tufjs/canonical-json | 2.0.0   | MIT           | LICENSE               | Unchanged registry child      |
+| minimatch             | 11.0.10 | BlueOak-1.0.0 | LICENSE.md            | Registry leaf (`^11.0.9`)     |
 
 ### 2.2 Denied — explicit deny rows
 

@@ -655,15 +655,14 @@ describe("installable package smoke optional-dependency coverage", () => {
         expect(bundled.filter((name) => name.startsWith("@oscharko-dev/")).sort()).toEqual(
           [...ROOT_MANIFEST.bundleDependencies].sort(),
         );
+        // The tuf chain (@sigstore/tuf, tuf-js, @tufjs/models) left this list with @tufjs/models
+        // 5.0.3, which asks for minimatch ^11.0.9 itself: no root override rewrites it any more.
         expect(bundled.filter((name) => !name.startsWith("@oscharko-dev/")).sort()).toEqual([
           "@chevrotain/cst-dts-gen",
           "@chevrotain/gast",
-          "@sigstore/tuf",
-          "@tufjs/models",
           "chevrotain",
           "chevrotain-allstar",
           "java-parser",
-          "tuf-js",
         ]);
       } finally {
         artifact?.cleanup();
@@ -3410,13 +3409,29 @@ describe("installable package smoke optional-dependency coverage", () => {
     // Actual archive bytes/peer edges are pinned by stage-publish-package.test; real consumers
     // separately prove the published runtime. This test retains the installed-closure oracle.
     const plan = prepareRuntimeStagingPlan(ROOT);
-    const tufModels = plan.packages.find((record) => record.manifest.name === "@tufjs/models");
-    // The reviewed pin is the lockfile's own selection; the plan must carry exactly that version.
-    const lockedMinimatch = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8"))
-      .packages["node_modules/minimatch"].version;
-    expect(ROOT_MANIFEST.overrides["minimatch@^10"]).toBe(lockedMinimatch);
-    expect(tufModels?.stagedManifest.peerDependencies.minimatch).toBe(lockedMinimatch);
-    expect(plan.rootManifest.dependencies.minimatch).toBe(lockedMinimatch);
+    const lockedPackages = JSON.parse(
+      readFileSync(join(ROOT, "package-lock.json"), "utf8"),
+    ).packages;
+    // The reviewed pin is the lockfile's own selection.
+    expect(ROOT_MANIFEST.overrides["minimatch@^10"]).toBe(
+      lockedPackages["node_modules/minimatch"].version,
+    );
+    // Every peer an archive-delivered ancestor names is pinned to exactly the lockfile's version,
+    // and the staged root carries that version or the vendored archive of it.
+    const ancestors = plan.packages.filter((record) => record.external);
+    expect(ancestors.length).toBeGreaterThan(0);
+    for (const ancestor of ancestors) {
+      for (const [peer, pinned] of Object.entries(ancestor.stagedManifest.peerDependencies ?? {})) {
+        const locked = lockedPackages[`node_modules/${peer}`]?.version;
+        expect(pinned, `${ancestor.manifest.name} -> ${peer}`).toBe(locked);
+        expect(plan.rootManifest.dependencies[peer], peer).toMatch(
+          new RegExp(
+            `^(?:${locked.replaceAll(".", "\\.")}|file:vendor/.+-${locked.replaceAll(".", "\\.")}\\.tgz)$`,
+            "u",
+          ),
+        );
+      }
+    }
     const { packages, stubs, missing } = resolveVendorClosure(
       join(ROOT, "node_modules"),
       plan.rootManifest,

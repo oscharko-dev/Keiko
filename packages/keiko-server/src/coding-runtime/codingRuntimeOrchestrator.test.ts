@@ -5620,6 +5620,66 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.rows.get("run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
+  // #4666: an acknowledged recovery of another task or repository releases the slot, but it is not
+  // the new run's lineage. Linked as its predecessor, it failed every model call of the new run
+  // closed, because the CI-repair lineage admits a run only when one task spans its whole chain.
+  it.each([
+    ["task", (row: CodingRuntimeSnapshot) => ({ ...row, taskDigest: "5".repeat(64) })],
+    ["workspace", (row: CodingRuntimeSnapshot) => ({ ...row, workspaceDigest: "6".repeat(64) })],
+  ])(
+    "starts without lineage against an acknowledged recovery of a different %s",
+    async (_name, change) => {
+      const captured = captureActivityLog();
+      const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      f.rows.set("run-1", change(rowFor(f.rows, "run-1")));
+
+      const restarted = successfulSnapshot(
+        await f.orchestrator.start({ ...start, requestId: "request-2" }),
+      );
+
+      expect(restarted).toMatchObject({ runId: "run-2", state: "running" });
+      expect(f.rows.get("run-2")?.predecessorRunId).toBeUndefined();
+      expect(f.rows.get("run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
+      expect(
+        captured.records.find(
+          (event) => event.op === "coding-runtime.run.started" && event.extra?.runId === "run-2",
+        ),
+      ).toMatchObject({
+        extra: {
+          hasPredecessor: false,
+          predecessorSelectionReason: "no-bounded-lineage",
+          releasedRecoveryRunId: "run-1",
+        },
+      });
+    },
+  );
+
+  it("names the released recovery and links it on the start line of its same-task successor", async () => {
+    const captured = captureActivityLog();
+    const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+
+    await f.orchestrator.start({ ...start, requestId: "request-2" });
+
+    const started = captured.records.filter((event) => event.op === "coding-runtime.run.started");
+    expect(started.find((event) => event.extra?.runId === "run-2")).toMatchObject({
+      extra: {
+        hasPredecessor: true,
+        predecessorSelectionReason: "acknowledged-recovery",
+        predecessorRunId: "run-1",
+        releasedRecoveryRunId: "run-1",
+      },
+    });
+    expect(started.find((event) => event.extra?.runId === "run-1")?.extra).not.toHaveProperty(
+      "releasedRecoveryRunId",
+    );
+  });
+
   it("retains a bounded draft lineage when its first linked successor fails before adoption", async () => {
     const captured = captureActivityLog();
     const f = await failedSuccessorWithDraftLineage(captured.activityLog);
@@ -8003,6 +8063,25 @@ describe("issue-bound runs (#3385)", () => {
           event.extra?.runId === "run-2",
       ),
     ).toBeDefined();
+  });
+
+  // #4666: the durable issue of an acknowledged recovery belongs to that recovery's repository. A
+  // plain start in another repository neither re-attaches it nor links the recovery as lineage.
+  it("does not carry an acknowledged recovery's issue into a start in another workspace", async () => {
+    const intake = issueIntake();
+    const f = await acknowledgedIssueBoundRecovery(intake);
+    f.rows.set("run-1", { ...rowFor(f.rows, "run-1"), workspaceDigest: "6".repeat(64) });
+    intake.buildContext.mockClear();
+
+    const started = successfulSnapshot(
+      await f.orchestrator.start({ ...start, requestId: "request-2" }),
+    );
+
+    expect(started.runId).toBe("run-2");
+    expect(started.issueBinding).toBeUndefined();
+    expect(intake.buildContext).not.toHaveBeenCalled();
+    expect(f.rows.get("run-2")?.predecessorRunId).toBeUndefined();
+    expect(f.rows.get("run-1")?.terminalAt).toBeDefined();
   });
 
   // The tightened half of the relocated pin: an actually unresolvable durable binding (authorization

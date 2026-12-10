@@ -1104,6 +1104,14 @@ refused task-workspace selection under the selection request's correlation id, w
 the slot. Together they name what refuses every repository after a restart: the `activate` line alone
 carries only the `RUN_ACTIVE` code, not which run or why (#4666).
 
+A start or retry that releases an acknowledged recovery names it in `coding-runtime.run.started` as
+`releasedRecoveryRunId`. The recovery is also the run's `predecessorRunId` (reason
+`acknowledged-recovery`) only when both are one task: same task, workspace and issue binding. A start
+of another task or in another repository releases the slot without lineage, and the recovery's issue is
+never re-attached outside its own workspace. Linked across two tasks, the CI-repair lineage refused
+every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
+`coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
+
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
