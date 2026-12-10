@@ -1830,6 +1830,16 @@ paths, URLs and credential values are excluded. A known configuration refusal on
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
 
+## External MCP servers in Chat
+
+`mcp.managed.lifecycle` lines of an external server connection record `refusedToolCount`, the
+number of tools Keiko set aside from its listing; names and schemas are excluded. A call line
+records `confirmation` when the server asked the person to confirm during that call: `accepted`
+or `declined` after the Chat card, `cancelled` when the turn or the card ended without an
+answer, and `unsupported` when the request was a read, an unsupported form or a second question
+in one call. The question text is never recorded. The journal settles such a call as `unknown`
+unless the person approved, so a declined question is never counted as a success.
+
 ## Standalone connector lifecycle
 
 `connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio
@@ -2098,3 +2108,14 @@ approval or a comment. Dates, logins, pull request numbers and cursors are never
 and file names are never logged. `github.release-notes` is a POST that GitHub stores nothing for;
 it is registered as a read, and its body is checked against every supported description like a
 write body.
+
+## Managed MCP call confirmation
+
+A `mcp.managed.lifecycle` `completed` or `failed` line carries `confirmation` when the server asked
+the person during the call (an MCP elicitation): `accepted`, `declined`, `cancelled` or
+`unsupported`. The line keeps the first reason the write lost its confirmation. A legacy question
+that Keiko could not attribute to one call stays `unsupported` on every call then in flight, even
+when the person later accepts a call's own question; a question still open when the call ended, by
+a reply or a failure, is `cancelled`. Settlement hears the same reason, so the line and the Chat's
+mutation outcome agree. The line never carries the question's text
+([ADR-0181](../adr/ADR-0181-shared-managed-mcp-host.md) D2).

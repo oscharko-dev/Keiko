@@ -1319,6 +1319,34 @@
     "en": "Connected · Tools: {count}",
     "de": "Verbunden · Tools: {count}"
   },
+  "settings.mcp.refusedTools": {
+    "en": "Not usable in Keiko ({count}). The server's other tools work.",
+    "de": "In Keiko nicht nutzbar ({count}). Die übrigen Tools des Servers funktionieren."
+  },
+  "settings.mcp.refusedAll": {
+    "en": "None of this server's tools is usable in Keiko ({count}).",
+    "de": "Keines der Tools dieses Servers ist in Keiko nutzbar ({count})."
+  },
+  "settings.mcp.refusedMore": {
+    "en": "and {count} more",
+    "de": "und {count} weitere"
+  },
+  "settings.mcp.refusedUnnamed": {
+    "en": "A tool without a valid name",
+    "de": "Ein Tool ohne gültigen Namen"
+  },
+  "settings.mcp.refusedReason.invalid-name": {
+    "en": "its name is not a valid tool name",
+    "de": "sein Name ist kein gültiger Tool-Name"
+  },
+  "settings.mcp.refusedReason.unsupported-input-schema": {
+    "en": "Keiko does not accept its input description",
+    "de": "Keiko lässt seine Eingabebeschreibung nicht zu"
+  },
+  "settings.mcp.refusedReason.unsupported-output-schema": {
+    "en": "Keiko does not accept its result description",
+    "de": "Keiko lässt seine Ergebnisbeschreibung nicht zu"
+  },
   "settings.mcp.connect": {
     "en": "Check connection",
     "de": "Verbindung prüfen"

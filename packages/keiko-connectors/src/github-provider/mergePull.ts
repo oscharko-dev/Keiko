@@ -5,7 +5,11 @@ import { readMergePreview } from "./mergeReadiness.js";
 import type { MergeStrategy } from "./mergePolicy.js";
 import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
-import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import {
+  resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
+  type GitHubRepository,
+} from "./repositoryScope.js";
 import {
   gitHubJsonObject as object,
   gitHubReviewReadReply,
@@ -65,7 +69,7 @@ export async function previewGitHubMerge(
 ): Promise<GitHubMergePreview | { readonly reason: GitHubReadRefusal | "page-limit" }> {
   if (!Object.keys(args).every((key) => FIELDS.has(key))) return { reason: "invalid-arguments" };
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (!repository) return { reason: "repository-outside-scope" };
+  if (!repository) return { reason: unresolvedGitHubRepositoryReason(args.repository) };
   if (!targetNumber(args.number) || !headSha(args.head) || !strategy(args.strategy))
     return { reason: "invalid-arguments" };
   return await readMergePreview(

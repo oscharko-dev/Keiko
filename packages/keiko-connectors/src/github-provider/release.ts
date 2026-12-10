@@ -6,7 +6,7 @@ import { repositoryRead } from "./requests.js";
 import { nativeNumber } from "./everydayWire.js";
 import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
-import { resolveGitHubRepository } from "./repositoryScope.js";
+import { resolveGitHubRepository, unresolvedGitHubRepositoryReason } from "./repositoryScope.js";
 import { gitHubJsonObject, gitHubReviewReadReply, type GitHubReviewRead } from "./reviewPull.js";
 
 /** A file attached to a draft: publishing the release makes it downloadable. */
@@ -172,7 +172,8 @@ export async function previewGitHubRelease(
   read: GitHubReviewRead,
 ): Promise<GitHubReleasePin | Refused> {
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return { reason: "repository-outside-scope" };
+  if (repository === undefined)
+    return { reason: unresolvedGitHubRepositoryReason(args.repository) };
   const id = args.releaseId;
   if (!nativeNumber(id)) return { reason: "invalid-arguments" };
   const response = gitHubReviewReadReply(

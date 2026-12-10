@@ -1249,9 +1249,14 @@ Git window. The nine Chromium cases passed in the Linux gates image with Node 26
 records were renewed from a clean export of `4428e1747`; the B1, B2 and B3 budgets passed and the
 Editor bundle record did not change.
 
-## Repository removal and moved folders — 2026-12-10 (#4666)
+## External MCP server confirmation — 2026-12-10 (#4663)
 
-`api.ts` and the Coding Workbench catalogs changed with the repository removal action and the named
-refusal for a running or unconfirmed-recovery run. The nine Chromium cases passed in the Linux gates
-image with Node 26.13.1. The three records were renewed from a clean export of `e23de5107`; the
-Editor bundle record did not change.
+The i18n catalogs changed with the Chat card that shows an external MCP server's own confirmation
+question and the "Not confirmed" outcome when the person declines it. The nine Chromium cases passed
+in the Linux gates image with Node 26.13.1. The three records were renewed from a clean export of
+`f10e3d03f`; the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
+
+The window focus restoration changed with the fix that keeps focus a person placed on a surviving
+control after a close. The nine Chromium cases passed again in the Linux gates image; the records
+were renewed from a clean export of `6ce0b0589`, the B1, B2 and B3 budgets passed and the Editor
+bundle record did not change.

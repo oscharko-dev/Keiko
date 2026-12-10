@@ -6,6 +6,8 @@ import {
   validateChatToolAuthorityEnvelope,
   validateChatToolAuthoritySubject,
   validateChatToolReadGrant,
+  validateChatToolWriteApprovalView,
+  MCP_SERVER_CONFIRMATION_MESSAGE_MAX,
   CHAT_TOOL_READ_GRANT_STATES,
   type ChatToolReadGrant,
   type ChatToolAuthorityEnvelope,
@@ -300,6 +302,39 @@ describe("configured MCP Chat authority", () => {
       false,
     );
     expect(validateChatToolReadGrant({ ...value, kind: "jira-chat-read-grant" }).ok).toBe(false);
+  });
+  const question = {
+    kind: "mcp-chat-write",
+    approvalId: "approval-1",
+    chatId: "chat-mcp",
+    configurationDigest: "c".repeat(64),
+    invocationId: "invocation-1",
+    operation: "mcp_notes_save_note",
+    actionDigest: "a".repeat(64),
+    requestedAt: 1,
+    expiresAt: 2,
+    state: "pending",
+    serverConfirmation: { message: "Save the note?" },
+  };
+  it("carries a server's own question on an MCP write card", () => {
+    expect(validateChatToolWriteApprovalView(question).ok).toBe(true);
+    expect(
+      validateChatToolWriteApprovalView({
+        ...question,
+        serverConfirmation: { message: "x".repeat(MCP_SERVER_CONFIRMATION_MESSAGE_MAX) },
+      }).ok,
+    ).toBe(true);
+  });
+  it.each([
+    { message: "" },
+    { message: "   " },
+    { message: "x".repeat(MCP_SERVER_CONFIRMATION_MESSAGE_MAX + 1) },
+    { message: "Save\u202Eit?" },
+    { message: "Save it?", extra: true },
+    { message: 42 },
+    "Save it?",
+  ])("refuses a malformed server question %#", (serverConfirmation) => {
+    expect(validateChatToolWriteApprovalView({ ...question, serverConfirmation }).ok).toBe(false);
   });
 });
 

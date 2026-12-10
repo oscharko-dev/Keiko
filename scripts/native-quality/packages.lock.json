@@ -6,7 +6,7 @@
         "type": "Direct",
         "requested": "[10.0.16, )",
         "resolved": "10.0.16",
-        "contentHash": "t/quaotj5zesb3bJGm1RkDCGiEkQ8sWYa5EX96znqh3PTMMlwuHJcmxl6fWvoTSQxzMY4xCL6C6GBCWxFlrgeQ==",
+        "contentHash": "gRnExUQuTqqhqKjmluyrH+oALicoAA+2wXWgT4zEIwOdLkNdcZwnUh4nEjyNh1HjhFEQLDwA2fCibQaNbMPKag==",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "10.0.16",
           "System.Formats.Asn1": "10.0.16"
@@ -15,7 +15,7 @@
       "Microsoft.Bcl.Cryptography": {
         "type": "Transitive",
         "resolved": "10.0.16",
-        "contentHash": "UGN1n/AIGO/UMYJrdDU/WAiJMRjSUGAtJ+a3blms/PkwbPLCn3IfJisIGnUb5otPmQTIvfmTSDPpJFtU0KNaig==",
+        "contentHash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA==",
         "dependencies": {
           "System.Formats.Asn1": "10.0.16"
         }
@@ -23,7 +23,7 @@
       "System.Formats.Asn1": {
         "type": "Transitive",
         "resolved": "10.0.16",
-        "contentHash": "Nz21xuB3WVksF2pRVhhb47DYOnZx0mNV/owrSQXiXSDJyJTqfIPY5xlIfRrJbsA9IH3sFnQgNmcBJhzvYkacjg=="
+        "contentHash": "FZ6x92fgHOP4GqR057MnW0iIJUUwPhgCnjZ098JMeZHkQKRTEJlsVTjcLzYpbI8AYbQuJjrb6OT9nNnwGvLKCQ=="
       }
     }
   }

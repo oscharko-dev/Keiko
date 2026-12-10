@@ -4,6 +4,7 @@ import {
   type JiraOperationBinding,
 } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
+import { mcpServerConfirmationApprovalDigest } from "../mcp/mcpServerConfirmationDigest.js";
 import {
   gitHubMutationApprovalDigest,
   gitHubReviewApprovalDigest,
@@ -355,6 +356,12 @@ function approvalActionDigest(
     return gitHubReviewApprovalDigest(approval.operation, argumentsDigest, approval.githubReview);
   if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
     return chatGitWriteApprovalDigest(argumentsDigest, approval.gitWrite);
+  if (approval.kind === "mcp-chat-write" && approval.serverConfirmation !== undefined)
+    return mcpServerConfirmationApprovalDigest(
+      approval.operation,
+      argumentsDigest,
+      approval.serverConfirmation.message,
+    );
   return approval.kind === "jira-chat-write"
     ? jiraOperationActionDigest(
         approval.operation,

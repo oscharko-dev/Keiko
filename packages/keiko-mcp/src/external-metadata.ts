@@ -1,8 +1,15 @@
-import type { Transport } from "@modelcontextprotocol/client";
-import { isBoundedExternalJsonSchema } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { fromJsonSchema, type Transport } from "@modelcontextprotocol/client";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import {
+  isBoundedExternalJsonSchema,
+  type ExternalMcpRefusedTool,
+  type ExternalMcpRefusedToolReason,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { ManagedMcpError } from "./definitions.js";
 
 type JsonObject = Record<string, unknown>;
+/** The MCP tool-name grammar: the only names Keiko admits, sets aside by name or shows on a card. */
+const MCP_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 const MAX_BYTES = 1024 * 1024;
 interface ListLimits {
   readonly tools: number;
@@ -145,47 +152,136 @@ function headersAdmitted(schema: JsonObject): boolean {
   }
   return true;
 }
-function toolAdmitted(tool: unknown): tool is JsonObject & { name: string } {
+function validToolName(tool: JsonObject): tool is JsonObject & { name: string } {
+  return typeof tool.name === "string" && MCP_TOOL_NAME.test(tool.name);
+}
+/** Why one validly named tool is not admitted, or undefined when it is. */
+function schemaRefusal(tool: JsonObject): ExternalMcpRefusedToolReason | undefined {
+  if (!isBoundedExternalJsonSchema(tool.inputSchema) || !headersAdmitted(tool.inputSchema))
+    return "unsupported-input-schema";
+  if (tool.outputSchema !== undefined && !isBoundedExternalJsonSchema(tool.outputSchema))
+    return "unsupported-output-schema";
+  return undefined;
+}
+interface ToolListPartition {
+  readonly tools: readonly (JsonObject & { name: string })[];
+  readonly refused: readonly ExternalMcpRefusedTool[];
+  /** Every string name the page declares, admitted or set aside, for the duplicate check. */
+  readonly declared: readonly string[];
+  /** Every tool the page declares, for the listing's total bound. */
+  readonly count: number;
+}
+/**
+ * Splits one `tools/list` reply into the tools Keiko admits and the ones it sets aside. A reply that
+ * is not a bounded listing, or that names a tool twice, is refused whole (undefined).
+ */
+export function partitionExternalToolList(
+  value: unknown,
+  limits: ListLimits = STRICT_LIMITS,
+): ToolListPartition | undefined {
+  const listed = boundedToolArray(value, limits);
+  if (listed === undefined) return undefined;
+  const tools: (JsonObject & { name: string })[] = [];
+  const refused: ExternalMcpRefusedTool[] = [];
+  const declared: string[] = [];
+  for (const tool of listed) {
+    if (!object(tool)) return undefined;
+    if (typeof tool.name === "string") declared.push(tool.name);
+    // A name outside the MCP grammar is set aside whatever its schemas, and never shown.
+    if (!validToolName(tool)) {
+      refused.push({ reason: "invalid-name" });
+      continue;
+    }
+    const reason = schemaRefusal(tool);
+    if (reason === undefined) tools.push(tool);
+    else refused.push({ name: tool.name, reason });
+  }
+  return new Set(declared).size === declared.length
+    ? { tools, refused, declared, count: listed.length }
+    : undefined;
+}
+function boundedToolArray(value: unknown, limits: ListLimits): readonly unknown[] | undefined {
+  return object(value) &&
+    boundedMetadata(value, limits) &&
+    Array.isArray(value.tools) &&
+    value.tools.length <= limits.tools
+    ? value.tools
+    : undefined;
+}
+/** What the pages of one listing declared so far, admitted or set aside. */
+interface ListingSoFar {
+  readonly names: Set<string>;
+  count: number;
+}
+/**
+ * Whether one page keeps the whole listing in bounds: every declaration counts toward the tool
+ * limit, and a name declared on an earlier page, admitted or set aside, is a duplicate.
+ */
+function pageFits(partition: ToolListPartition, soFar: ListingSoFar): boolean {
   return (
-    object(tool) &&
-    typeof tool.name === "string" &&
-    tool.name.length > 0 &&
-    tool.name.length <= 128 &&
-    isBoundedExternalJsonSchema(tool.inputSchema) &&
-    headersAdmitted(tool.inputSchema) &&
-    (tool.outputSchema === undefined || isBoundedExternalJsonSchema(tool.outputSchema))
+    soFar.count + partition.count <= LIST_LIMITS.tools &&
+    partition.declared.every((name) => !soFar.names.has(name))
   );
 }
+/** The validator Keiko's host compiles for an external tool schema. */
+export function externalToolValidator(schema: CatalogJsonObject): ExternalToolValidator {
+  return fromJsonSchema<CatalogJsonObject>(schema)["~standard"];
+}
+export type ExternalToolValidator = ReturnType<
+  typeof fromJsonSchema<CatalogJsonObject>
+>["~standard"];
+/** The names of a listing whose every tool Keiko admits; undefined when any tool is set aside. */
 export function admitExternalToolList(
   value: unknown,
   limits: ListLimits = STRICT_LIMITS,
 ): readonly string[] | undefined {
-  if (
-    !object(value) ||
-    !boundedMetadata(value, limits) ||
-    !Array.isArray(value.tools) ||
-    value.tools.length > limits.tools
-  )
-    return undefined;
-  const names: string[] = [];
-  for (const tool of value.tools) {
-    if (!toolAdmitted(tool)) return undefined;
-    names.push(tool.name);
-  }
-  return new Set(names).size === names.length ? names : undefined;
+  const partition = partitionExternalToolList(value, limits);
+  return partition === undefined || partition.refused.length > 0
+    ? undefined
+    : partition.tools.map(({ name }) => name);
 }
-/** Protocol.connect chains this public hook synchronously before its own response parser/cache. */
+/**
+ * The tool names Keiko's host admits from one `tools/list` reply, the way it connects: the hook's
+ * listing bounds, then one compiled validator per input and output schema. Undefined when any tool
+ * would be set aside or the listing refused. Servers use it to prove their complete lists.
+ */
+export async function admitExternalToolsLikeHost(
+  value: unknown,
+): Promise<readonly string[] | undefined> {
+  const partition = partitionExternalToolList(value, LIST_LIMITS);
+  if (partition === undefined || partition.refused.length > 0) return undefined;
+  const schemas = partition.tools.flatMap((tool) =>
+    [tool.inputSchema, tool.outputSchema].filter((schema) => schema !== undefined),
+  );
+  await Promise.all(
+    schemas.map(async (schema): Promise<void> => {
+      await externalToolValidator(schema as CatalogJsonObject).validate({});
+    }),
+  );
+  return partition.tools.map(({ name }) => name);
+}
+/**
+ * Protocol.connect chains this public hook synchronously before its own response parser/cache. A
+ * tool Keiko does not admit is removed from the reply before the SDK parses it and reported through
+ * `refuse`; the server's other tools stay usable. A malformed listing still refuses the connection.
+ */
 export function installExternalMetadataAdmission(
   transport: Transport,
   reject: (error: ManagedMcpError) => void,
+  refuse: (refused: readonly ExternalMcpRefusedTool[]) => void = () => undefined,
 ): void {
   const lists = new Set<string | number>();
   let refused = false;
-  const names = new Set<string>();
+  const soFar: ListingSoFar = { names: new Set<string>(), count: 0 };
+  const setAside: ExternalMcpRefusedTool[] = [];
   const send = transport.send.bind(transport);
   transport.send = (message, options): ReturnType<Transport["send"]> => {
     if ("method" in message && message.method === "tools/list" && "id" in message) {
-      if (!object(message.params) || message.params.cursor === undefined) names.clear();
+      if (!object(message.params) || message.params.cursor === undefined) {
+        soFar.names.clear();
+        soFar.count = 0;
+        setAside.length = 0;
+      }
       lists.add(message.id);
     }
     return send(message, options);
@@ -199,13 +295,13 @@ export function installExternalMetadataAdmission(
       !("result" in message)
     )
       return;
-    const admitted = admitExternalToolList(message.result, LIST_LIMITS);
-    if (
-      admitted !== undefined &&
-      names.size + admitted.length <= LIST_LIMITS.tools &&
-      admitted.every((name) => !names.has(name))
-    ) {
-      for (const name of admitted) names.add(name);
+    const partition = partitionExternalToolList(message.result, LIST_LIMITS);
+    if (partition !== undefined && pageFits(partition, soFar) && object(message.result)) {
+      for (const name of partition.declared) soFar.names.add(name);
+      soFar.count += partition.count;
+      message.result.tools = [...partition.tools];
+      setAside.push(...partition.refused);
+      refuse([...setAside]);
       return;
     }
     refused = true;

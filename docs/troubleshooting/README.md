@@ -1084,6 +1084,12 @@ push credential, is covered in
 
 ---
 
+An MCP server's tool that the server's card in Settings names as not usable in Keiko, including a
+tool whose name stopped working after an update, is covered in
+[An MCP server's tool is not usable in Keiko](./mcp-server-tool-not-usable.md).
+
+---
+
 A push requested in Chat that is refused before its card because of its address
 (`destination-not-allowed`, `destination-ambiguous`, `destination-too-long`) is covered in
 [A Chat push is refused because of its address](./chat-git-push-destination-refused.md).

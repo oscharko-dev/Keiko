@@ -3426,6 +3426,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.live.add": "Jira Pod erstellen",
   "chat.mcp.tool": "MCP-Aktion",
   "chat.mcp.writeApproval.title": "MCP-Aktion freigeben",
+  "chat.mcp.serverQuestion.title": "Der MCP-Server fragt vor dem Schreiben",
+  "chat.mcp.serverQuestion.label": "Frage des Servers",
+  "chat.mcp.write.serverDeclined":
+    "Nicht bestätigt: Der Server wurde angewiesen, nicht zu schreiben",
   "chat.mcp.write.notDispatched": "Nicht an den MCP-Server gesendet",
   "chat.mcp.write.rejected": "MCP-Aktion abgelehnt",
   "chat.mcp.write.succeeded": "Aktion bestätigt",

@@ -2,6 +2,9 @@ import { mcpChatConfigurationDigest, selectedMcpServers } from "./mcpChatSelecti
 import type {
   ExternalMcpConnection,
   ExternalMcpTool,
+  ManagedMcpConfirmationAnswer,
+  ManagedMcpUnconfirmedOutcome,
+  ManagedMcpInvocationContext,
   ManagedMcpProvider,
   ManagedMcpTool,
   ManagedMcpToolResult,
@@ -42,11 +45,13 @@ export interface McpChatCatalogRuntime {
 export interface McpChatCatalogOptions {
   readonly deps: Deps;
   readonly log: CatalogLifecycleLogPort;
+  /** `unconfirmed` names how the first server question in the call ended without a yes. */
   readonly executeMutation: (
     declaration: McpChatDeclaration,
     args: CatalogJsonObject,
     context: Context,
     execute: () => Promise<CatalogJsonObject>,
+    unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined,
   ) => Promise<ManagedMcpToolResult>;
 }
 interface Discovered {
@@ -112,12 +117,32 @@ function providerTool(
     ...tool,
     execute: async (args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> => {
       requireDispatch(!signal.aborted && context.beforeEffect(), "denied", "effect-denied");
+      // Only a write can answer the server's own confirmation request; a read declines it.
+      const ask =
+        tool.risk === "write" ? context.mutationGuard.write?.confirmServerRequest : undefined;
+      // Every question that ended without a yes counts: the person's own no, and any question the
+      // client declined or saw outlived by its call.
+      let unconfirmed: ManagedMcpUnconfirmedOutcome | undefined;
+      const note = (outcome: ManagedMcpUnconfirmedOutcome): void => {
+        unconfirmed ??= outcome;
+      };
+      const confirm: ManagedMcpInvocationContext["confirmServerRequest"] =
+        ask === undefined
+          ? undefined
+          : async (request): Promise<ManagedMcpConfirmationAnswer> => {
+              const answer = await ask(request);
+              if (answer !== "accept") note(answer === "decline" ? "declined" : "cancelled");
+              return answer;
+            };
       const execute = (): Promise<CatalogJsonObject> =>
         connection.call(tool.toolName, args, {
           ...context,
           signal: AbortSignal.any([signal, context.signal]),
+          confirmServerRequest: confirm,
+          serverRequestUnconfirmed: note,
         });
-      if (tool.risk === "write") return options.executeMutation(tool, args, context, execute);
+      if (tool.risk === "write")
+        return options.executeMutation(tool, args, context, execute, () => unconfirmed);
       const data = await execute();
       return { data, ...(data.isError === true ? { isError: true } : {}) };
     },
@@ -236,8 +261,8 @@ export function installMcpChatCatalogRuntime(
   const runtime = createMcpChatCatalogRuntime({
     deps,
     log,
-    executeMutation: (declaration, args, context, execute) =>
-      executeMcpChatMutation(deps, declaration, args, context, execute),
+    executeMutation: (declaration, args, context, execute, unconfirmed) =>
+      executeMcpChatMutation(deps, declaration, args, context, execute, unconfirmed),
   });
   const previousDispose = deps.dispose;
   return Object.assign(deps, {

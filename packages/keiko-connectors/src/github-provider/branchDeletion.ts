@@ -5,7 +5,11 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { compareGitHubText } from "./authoredText.js";
 import type { GitHubReadBinding } from "./provider.js";
 import type { GitHubReadRefusal } from "./refusals.js";
-import { resolveGitHubRepository, type GitHubRepository } from "./repositoryScope.js";
+import {
+  resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
+  type GitHubRepository,
+} from "./repositoryScope.js";
 import { repositoryRead } from "./requests.js";
 import { MAX_SOURCE_PAGES, readGitHubRepositoryNodeId } from "./reviewFactsReads.js";
 import {
@@ -214,7 +218,7 @@ export async function previewGitHubBranchDeletion(
   read: GitHubReviewRead,
 ): Promise<GitHubBranchDeletionPin | Refused> {
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (!repository) return { reason: "repository-outside-scope" };
+  if (!repository) return { reason: unresolvedGitHubRepositoryReason(args.repository) };
   if (!isGitHubBranchName(args.branch)) return { reason: "invalid-arguments" };
   const target = await branchTarget(read, repository, args.branch);
   return "reason" in target ? target : deletionImpact(target, read);

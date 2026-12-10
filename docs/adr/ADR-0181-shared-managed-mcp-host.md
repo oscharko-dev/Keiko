@@ -77,9 +77,33 @@ and the handler rejects legacy requests. SDK defaults and linked legacy transpor
 not qualify this protocol. Tests exercise real discovery, listing and invocation and
 assert the modern era and per-request metadata.
 
-Automatic input fulfillment and reconnection retries are disabled. No sampling,
-elicitation, resource, prompt or task integration is registered. Unsolicited protocol
-behavior cannot create additional model calls or retry a handler. Request/result sizes
+Reconnection retries are disabled. No sampling, resource, prompt or task integration is
+registered. The external client answers exactly one kind of server request: a confirmation
+form (elicitation) during a Chat write. It accepts only a flat form with one boolean field,
+at most one question per call and two input rounds, and it routes the question to the person
+as a Chat approval card that shows the server's text (credential floor applied). Approve
+answers `accept`; Decline, expiry or a closed turn answer `decline` or `cancel`, and the
+journal never records that call as a success. The card is shown in every mode, Full access
+included, because the server itself asked for a person. In Ask for approval and Supervised
+workspace the person has already approved the call on Keiko's own card; that approval never
+answers the server, and the call's card moves once to the server's pending question about the same
+action (a separate approval of the same invocation). That card's digest also covers the question,
+and the question shows the form field's title and description, since a yes sets that field. A read,
+an unsupported form, a second question in the same call or a missing person declines without a
+card. A legacy question that arrives while several calls run belongs to none of them: Keiko declines
+it, and every call then in flight stays unconfirmed. When no card can be created (the approval
+registry is full, or the authority no longer allows one), Keiko answers `cancel`, since nobody
+declined. Every server gets the hour a Chat approval lives: a 2026-07-28 server, whose question ends the
+first `tools/call`, and a legacy server, whose `elicitation/create` arrives during the pending call.
+For a legacy server Keiko's own 30-second idle budget rests while the question is open, and the
+question ends with its call, so no card outlives the call it belongs to. Any question that ended
+without a yes (declined, cancelled, unsupported, or still open when the server replied) leaves the
+write unconfirmed: the journal never records it as a success, whatever the server replied or if
+the call failed afterwards, and the Chat shows its effect as unconfirmed, since a no to the
+question cannot prove that the server wrote nothing. The call's `mcp.managed.lifecycle` line keeps
+the first such reason, so a later yes never reports it as `accepted`; a question still open when
+the call fails is `cancelled`, as when the server replies first. Unsolicited protocol behavior cannot create
+additional model calls or retry a handler. Request/result sizes
 are bounded. One invocation deadline covers uncached listing and calling together.
 Caller cancellation, host shutdown, request cancellation and the SDK handler signal
 are combined in the provider context and its final before-effect guard; settlement
@@ -330,7 +354,14 @@ initially empty tool map, and local secret environment entries use references in
 literal credentials. Existing explicit tool maps retain their admission semantics. Discovery
 never grants execution authority. Server names accept lowercase letters, digits, underscores
 and hyphens; ambiguous native action identities across servers are refused. External tool
-names retain the MCP grammar through 128 characters. Native action admission allows the full
+names retain the MCP grammar through 128 characters. A listed tool whose name, input schema or
+output schema Keiko does not admit (for example a pattern outside the linear bound) is set aside
+before the SDK parses the listing. It never reaches a validator, a model or a call. The server's
+other tools stay usable, and its Settings card names each set-aside tool with a closed reason
+(`invalid-name`, `unsupported-input-schema`, `unsupported-output-schema`). The listing line
+records only `refusedToolCount`. A listing that is malformed, over its bounds or names a tool
+twice is still refused whole; set-aside tools count toward the tool limit and the duplicate check
+across every page of one listing, and a name outside the grammar is set aside whatever its schemas. Native action admission allows the full
 64-character server name plus separator and 128-character normalized tool name (193 total);
 length admission never replaces the exact server/tool grant.
 

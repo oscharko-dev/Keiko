@@ -7,6 +7,7 @@ import {
   foreignGitHubPullLink,
   parseGitHubPullLink,
   resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
 } from "./repositoryScope.js";
 import { boundedGitHubText, projectGitHubAuthoredText } from "./authoredText.js";
 
@@ -21,6 +22,13 @@ describe("repository authority", () => {
     expect(resolveGitHubRepository(scope, "fixture/alpha")).toEqual(alpha);
     expect(resolveGitHubRepository(scope, "fixture/other")).toBeUndefined();
     expect(resolveGitHubRepository(scope, "https://github.com/fixture/alpha")).toBeUndefined();
+  });
+
+  it("names a malformed slug an argument error and an unbound slug a scope question", () => {
+    for (const malformed of ["../../x", "a b/c", "owner/name/extra", "", 42, null])
+      expect(unresolvedGitHubRepositoryReason(malformed)).toBe("invalid-arguments");
+    for (const unbound of [undefined, "fixture/other", "Fixture/Gamma"])
+      expect(unresolvedGitHubRepositoryReason(unbound)).toBe("repository-outside-scope");
   });
 
   it("rejects ambiguous members and stale defaults", () => {

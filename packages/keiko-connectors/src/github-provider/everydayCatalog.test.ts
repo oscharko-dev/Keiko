@@ -156,6 +156,19 @@ describe("GitHub Release 2 catalog dispatch", () => {
     },
   );
 
+  it.each(["../../x", "a b/c", "owner/name/extra"])(
+    "refuses an everyday write for the malformed repository %s as invalid arguments",
+    async (repository) => {
+      const f = fixture();
+      const args = { operation: "github.rerun-failed-jobs", number: 7, runId: 900, repository };
+      await expect(f.tool("github.write").execute(args, context)).resolves.toMatchObject({
+        isError: true,
+        data: { operation: args.operation, reason: "invalid-arguments" },
+      });
+      expect(f.everydayWrite).not.toHaveBeenCalled();
+    },
+  );
+
   it("records a write refused for another GitHub with a closed marker and no host", async () => {
     const f = fixture();
     f.everydayWrite.mockResolvedValue({

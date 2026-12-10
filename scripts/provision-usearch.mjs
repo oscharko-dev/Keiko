@@ -34,6 +34,17 @@ const LICENSE_ARCHIVE_PATH = "package/LICENSE";
 const DOWNLOAD_CONNECT_TIMEOUT_SECONDS = 10;
 const DOWNLOAD_MAX_SECONDS = 300;
 const DOWNLOAD_MAX_BYTES = 64 * 1024 * 1024;
+// A hosted runner occasionally loses one name lookup or connection (curl exit 28, "Resolving timed
+// out"). curl retries such transient failures, a refused connection included; it never retries an
+// HTTP error status or an archive over the size limit. The archive is checked against its pinned
+// SHA-256 after curl returns, whatever attempt wrote it.
+const DOWNLOAD_RETRIES = 2;
+const DOWNLOAD_RETRY_DELAY_SECONDS = 5;
+// A server's Retry-After can ask curl to wait far longer than the delay above; no retry starts
+// after this many seconds, so a long Retry-After ends the download instead of stalling the job.
+const DOWNLOAD_RETRY_MAX_SECONDS = 120;
+// The whole download, retries included, keeps the single attempt's former bound.
+const DOWNLOAD_TOTAL_MS = DOWNLOAD_MAX_SECONDS * 1000;
 
 // IDX55 follow-up (PR #3355 review): this used to read SystemRoot raw (`systemRoot ?? "C:\Windows"`)
 // and join it straight onto System32/curl.exe and System32/tar.exe, unvalidated — the same banned
@@ -134,12 +145,19 @@ export function download(
       String(DOWNLOAD_MAX_SECONDS),
       "--max-filesize",
       String(DOWNLOAD_MAX_BYTES),
+      "--retry",
+      String(DOWNLOAD_RETRIES),
+      "--retry-delay",
+      String(DOWNLOAD_RETRY_DELAY_SECONDS),
+      "--retry-max-time",
+      String(DOWNLOAD_RETRY_MAX_SECONDS),
+      "--retry-connrefused",
       "-sSfL",
       "-o",
       destination,
       runtimeManifest.tarballUrl,
     ],
-    { stdio: ["ignore", "ignore", "inherit"] },
+    { stdio: ["ignore", "ignore", "inherit"], timeout: DOWNLOAD_TOTAL_MS, killSignal: "SIGKILL" },
   );
   const downloaded = inspect(destination);
   if (downloaded.isFile() && downloaded.size <= DOWNLOAD_MAX_BYTES) return;

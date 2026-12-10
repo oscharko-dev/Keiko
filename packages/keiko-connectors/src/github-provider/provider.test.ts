@@ -21,7 +21,7 @@ import {
   GITHUB_READ_REFUSAL_RULES,
   GITHUB_READ_REFUSAL_SCHEMA,
 } from "./refusals.js";
-import { gitHubJsonObject } from "./reviewPull.js";
+import { gitHubJsonObject, resolveGitHubReviewAccess } from "./reviewPull.js";
 import { createGitHubRepositoryListTool } from "./repositoryListing.js";
 import { githubPodReadOperations, type GitHubReadTool } from "./registry.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
@@ -165,6 +165,39 @@ describe("GitHub managed provider", () => {
       },
     );
   });
+
+  it.each(["../../x", "a b/c", "owner/name/extra"])(
+    "refuses the malformed repository %s as invalid arguments, never as a scope question",
+    async (repository) => {
+      const f = fixture();
+      await expect(f.detail.execute({ number: 42, repository }, context)).resolves.toEqual({
+        isError: true,
+        data: {
+          outcome: "refused",
+          reason: "invalid-arguments",
+          rule: GITHUB_READ_REFUSAL_RULES["invalid-arguments"],
+          operation: "github.pull-request",
+        },
+      });
+      expect(f.request).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["../../x", "a b/c", "owner/name/extra"])(
+    "refuses the malformed repository %s of a pull request review read as invalid arguments",
+    async (repository) => {
+      const f = fixture();
+      await expect(
+        resolveGitHubReviewAccess(
+          { binding: f.binding, request: f.request },
+          "github.review-templates",
+          { number: 42, repository },
+          context,
+        ),
+      ).resolves.toEqual({ reason: "invalid-arguments" });
+      expect(f.request).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["url", "method", "headers", "query", "credential"])(
     "refuses model-supplied %s",

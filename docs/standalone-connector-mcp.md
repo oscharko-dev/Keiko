@@ -201,6 +201,46 @@ In Codex, the equivalent server entry sets `command` and `args` under
 `[mcp_servers.keiko-jira]` in its configuration. To add GitHub, use a second entry with the
 GitHub command and GitHub configuration path.
 
+Keiko can use the servers too, in place of a Jira or GitHub Pod. In **Settings → MCP**, select
+**Add MCP server**. Give it a name such as `keiko-github` and choose **Program on this computer**.
+Enter the full path of the installed command as **Start program**. Put `--config` on the first line
+of **Arguments** and the configuration file's full path on the second. Keiko starts a local
+program with a short search path: the program's own folder and the system folders (`/usr/bin` and
+`/bin` on macOS and Linux, `System32` and the Windows folder on Windows). The command finds `node`
+only if `node` is in the same folder. On macOS and Linux it is after a global npm install with
+Homebrew, nvm or the Node.js installer. On Windows, npm puts the command in `%AppData%\npm`, away
+from `node.exe`. Where `node` is not beside the command, enter the full path of `node` (or
+`node.exe`) as **Start program**, and put the installed `keiko-github-mcp.mjs` (or
+`keiko-jira-mcp.mjs`) on the first line of **Arguments**, before `--config`. Keiko also starts the
+program with an environment of its own, without your shell's variables. A credential of the
+`environment` kind therefore needs its value under **Advanced options → Environment values**
+(`JIRA_PAT=…`, encrypted by Keiko); a `file` credential needs nothing more. Select **Save and
+connect**.
+
+The card shows `Connected · Tools: 4`. The default profiles change nothing in Jira or GitHub.
+GitHub's `review` profile also stages review drafts in the server's local store: a new draft for
+the same pull request replaces the person's earlier open draft, and nothing is published. Keiko's
+own GitHub Pod treats staging as a read in the same way. Under **Edit → Tool permissions**, set each
+of the four tools to **Read only**. Keiko treats a new tool as able to change data, so without
+that, Ask for approval and Supervised workspace ask before every call. A Chat can
+use every enabled server, with no Pod attached. With a write profile, leave the write executor's
+permission at its default: Keiko answers a server's question only for a tool it treats as able to
+change data, so a write tool set to **Read only** cannot confirm, and the server declines the
+write. When a write tool asks for confirmation, Keiko
+shows the server's question on an approval card in the Chat, in every mode, Full access included.
+Approve lets the server write; Decline tells the server not to write, and the Chat names the
+action as not confirmed and its outcome as unconfirmed, since Keiko cannot prove that the server
+wrote nothing. In Ask for approval and Supervised workspace, Keiko first asks whether
+the tool may run; when the server then asks, its question replaces that card with its own, since
+approving the call never showed what the server is about to write. Jira's `"unconfirmedWrites":
+true` lets Jira write without a question only for a client that cannot show one. Keiko shows
+forms, so Jira still asks, and Keiko shows the card in every mode. A write that a Jira or
+GitHub Pod governs takes a separate path: attach the Pod in Chat. That path does not use the
+standalone server.
+Keiko sets aside a tool whose input or result schema it does not accept, and names it on the
+server's card in Settings. The server's other tools stay usable. The tests in
+`packages/keiko-connector-mcp` check that Keiko accepts every tool of both servers.
+
 Jira's default `everyday` profile offers issue reads. GitHub's `review` profile offers
 pull request reads and local review staging. Each default tool list stays within 8 KiB of tool
 definitions. Use `connector_discover` to search the rest of the profile. `connector_describe` returns the operation's schema and contract digest. The read
@@ -238,8 +278,8 @@ GitHub requires an accepted protocol confirmation even when writes are enabled. 
 does not support the confirmation request (called elicitation in the MCP protocol), the refusal
 is `confirmation-unavailable` and its guidance says that this MCP client cannot ask the person to
 confirm. Copy the staged review text and publish it in GitHub yourself, or use a client that
-supports confirmation. Check your client's documentation to see whether it does; this guide does
-not list clients that do. Jira also requires
+supports confirmation. Keiko does; for other clients check their documentation, because this
+guide does not list them. Jira also requires
 confirmation by default. To allow unattended Jira writes from a client without forms, set
 `"unconfirmedWrites": true` in addition to the write profile and write switch. The startup
 Activity Log records this setting. A client with forms still asks for confirmation, and Jira

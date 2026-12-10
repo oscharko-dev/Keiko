@@ -1,5 +1,5 @@
 import { createRef, useCallback, useState, type ReactNode, type RefObject } from "react";
-import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceApi } from "../hooks/useWorkspace.types";
@@ -7,6 +7,7 @@ import { WindowFrame } from "./WindowFrame";
 import type { AppWindow } from "./types";
 import { localizedWindowTitle, registerWindowRender, WIN_TYPES } from "./WindowsRegistry";
 import { translate, type I18nTranslate } from "@/lib/i18n";
+import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { workspaceApiFixture } from "../../../../test-utils/workspace-api-fixture";
 
 const originalPlatform = window.navigator.platform;
@@ -2196,6 +2197,44 @@ describe("WindowFrame close/minimize focus restore (GEN-UI-FOCUS-012)", () => {
       expect(active).toHaveAttribute("data-window-id", "files-1");
       expect(active).toHaveAttribute("data-top", "true");
     });
+  });
+
+  it("keeps focus a person placed on a surviving control before the restoration frame", async () => {
+    // Firefox smoke run 48448260257: the memory-journal journey closed a window and filled the
+    // Chat composer at once; the deferred restoration then moved focus to the window section and
+    // the typed text never reached the composer, so Send stayed disabled.
+    const frames: FrameRequestCallback[] = [];
+    const diagnostics: string[] = [];
+    setClientDiagnosticWriter((message) => diagnostics.push(message));
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    try {
+      render(
+        <>
+          <FocusRestoreHarness
+            wins={[
+              appWindow({ id: "chat-1", type: "chat", z: 5, w: 600, h: 420 }),
+              appWindow({ id: "files-1", type: "files", z: 1, w: 600, h: 420 }),
+            ]}
+          />
+          <input aria-label="Surviving draft" />
+        </>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close Chat window" }));
+      const draft = screen.getByRole("textbox", { name: "Surviving draft" });
+      draft.focus();
+      expect(frames.length).toBeGreaterThan(0);
+      act(() => {
+        for (const frame of frames.splice(0)) frame(0);
+      });
+      expect(document.activeElement).toBe(draft);
+      expect(diagnostics).toContain("workspace-window: close focus restoration superseded");
+    } finally {
+      raf.mockRestore();
+      resetClientDiagnosticWriter();
+    }
   });
 
   it("never leaves focus on <body> when the last window is closed (falls back to the workspace surface)", async () => {
