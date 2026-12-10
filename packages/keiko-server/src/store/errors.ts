@@ -6,6 +6,7 @@ export type UiStoreErrorCode =
   | "PATH_NOT_DIRECTORY"
   | "PATH_NOT_FOUND"
   | "PROJECT_EXISTS"
+  | "PROJECT_LOCATION_UNREADABLE"
   | "PROJECT_IDENTITY_CHANGED"
   | "GROUNDING_SCOPE_CHANGED"
   | "NOT_FOUND"
@@ -59,6 +60,24 @@ export function invalidRequest(message: string, refusal?: UiStoreRefusal): UiSto
 
 export function projectExists(): UiStoreError {
   return new UiStoreError("PROJECT_EXISTS", "Project already registered.", 409);
+}
+
+/** Why the earlier location of a registered folder could not be read; a closed log vocabulary. */
+export type ProjectLocationUnreadableCause = "permission-denied" | "read-failed";
+
+/**
+ * The folder is registered at an earlier location that cannot be read right now, so Keiko cannot
+ * tell whether the folder moved or is a second registration of one directory. The registration is
+ * refused like a conflict, but the person is told the true cause and what to do about it.
+ */
+export function projectLocationUnreadable(cause: ProjectLocationUnreadableCause): UiStoreError {
+  const reason = cause === "permission-denied" ? "access to it is denied" : "it could not be read";
+  return new UiStoreError(
+    "PROJECT_LOCATION_UNREADABLE",
+    `This folder may already be registered at an earlier location, but ${reason}. Restore access to the earlier location or remove its entry, then add the folder again.`,
+    409,
+    { reason: cause },
+  );
 }
 
 export function projectIdentityChanged(): UiStoreError {

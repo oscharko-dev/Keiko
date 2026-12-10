@@ -6,7 +6,7 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest, type Server } from "node:http";
@@ -900,3 +900,62 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
     expect((await postFolder()).status).toBe(503);
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "selecting another repository while the active workspace's repository is unreadable",
+  () => {
+    function initRepository(root: string): void {
+      mkdirSync(root);
+      const git = (...args: string[]): void => {
+        execFileSync("git", args, { cwd: root });
+      };
+      git("init", "-q", "-b", "main");
+      git("config", "user.email", "test@keiko.example");
+      git("config", "user.name", "Keiko Test");
+      git("config", "commit.gpgsign", "false");
+      writeFileSync(join(root, "README.md"), "# a\n");
+      git("add", "README.md");
+      git("commit", "-q", "-m", "initial");
+    }
+
+    it("fails closed for the unreadable repository and never for another one", async () => {
+      const parent = realpathSync(mkdtempSync(join(tmpdir(), "keiko-locked-")));
+      const repoA = join(parent, "repo-a");
+      initRepository(repoA);
+      const fixture = await localRouteFixture();
+      deps.store.createProject(repoA, "repo A");
+      const provisioned = await fetch(`${baseUrl()}/api/task-workspaces`, {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({
+          root: repoA,
+          taskId: "locked-a",
+          baseBranch: "main",
+          requestedBy: "u",
+        }),
+      });
+      const workspaceId = ((await provisioned.json()) as ProvisionBody).instance.workspaceId;
+      const activated = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({ workspaceId, requestedBy: "u" }),
+      });
+      expect(activated.status).toBe(200);
+      try {
+        chmodSync(parent, 0o000);
+        expect((await fetch(`${baseUrl()}/api/task-workspaces/active`)).status).toBe(503);
+        const selectB = await postLocal();
+        expect(selectB.status).toBe(200);
+        expect(await selectB.json()).toMatchObject({
+          active: { instance: { repositoryRoot: repoRoot } },
+        });
+        expect(fixture.pointer.get()?.workspaceId).not.toBe(workspaceId);
+        const selectA = await postLocal({ root: repoA, branch: "main", requestedBy: "u" });
+        expect(selectA.status).not.toBe(200);
+      } finally {
+        chmodSync(parent, 0o700);
+        rmSync(parent, { recursive: true, force: true });
+      }
+    });
+  },
+);

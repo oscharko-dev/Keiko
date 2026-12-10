@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_ATTACHMENT_MIME_BYTES } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import { SecretboxError } from "@oscharko-dev/keiko-security/errors";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
@@ -184,6 +185,89 @@ describe("conversation attachment store", () => {
     expect(store.resolve(elsewhere.ref, { ...binding(), projectPath: "/workspace/other" })).toEqual(
       BYTES,
     );
+  });
+
+  describe("staging a repository removal over records the vault cannot read", () => {
+    const UNREADABLE_REF = attachmentRef(0x77);
+    function seeded(
+      readFault: (ref: string) => "decrypt" | "unavailable" | undefined,
+      listFault?: Error,
+    ): {
+      readonly store: ReturnType<typeof createConversationAttachmentStore>;
+      readonly entries: Map<string, string>;
+      readonly mine: string;
+      readonly other: string;
+    } {
+      const { vault, entries } = memoryVault();
+      const refs = [attachmentRef(1), attachmentRef(2)];
+      const seed = createConversationAttachmentStore({
+        runtimeStateDir: "/unused",
+        env: {},
+        vault,
+        now: () => 1_000,
+        mintRef: () => refs.shift() ?? "missing-ref",
+      });
+      const mine = seed.put({ ...binding(), bytes: BYTES });
+      const other = seed.put({ ...binding(), chatId: "chat-2", bytes: BYTES });
+      entries.set(UNREADABLE_REF, "sealed-under-another-key");
+      const faulting: LocalSecretVault = {
+        ...vault,
+        list: (): readonly string[] => {
+          if (listFault !== undefined) throw listFault;
+          return vault.list();
+        },
+        get: (reference): string | undefined => {
+          const fault = readFault(reference);
+          if (fault === "decrypt") throw new SecretboxError("secretbox: authentication failed");
+          return fault === "unavailable" ? undefined : vault.get(reference);
+        },
+      };
+      const store = createConversationAttachmentStore({
+        runtimeStateDir: "/unused",
+        env: {},
+        vault: faulting,
+        now: () => 1_000,
+      });
+      return { store, entries, mine: mine.ref, other: other.ref };
+    }
+
+    it("does not let a record that no longer decrypts block the removal", () => {
+      const { store, entries, mine, other } = seeded((ref) =>
+        ref === UNREADABLE_REF ? "decrypt" : undefined,
+      );
+      const reported: number[] = [];
+      const run = store.stageDeleteForChats(binding().projectPath, ["chat-1"], (count): void => {
+        reported.push(count);
+      });
+      run();
+      expect(entries.has(mine)).toBe(false);
+      expect(entries.has(other)).toBe(true);
+      expect(entries.has(UNREADABLE_REF)).toBe(true);
+      expect(reported).toEqual([1]);
+    });
+
+    it("never deletes a record of another chat that the vault cannot return right now", () => {
+      const { store, entries, mine, other } = seeded((ref) =>
+        ref === attachmentRef(2) ? "unavailable" : undefined,
+      );
+      store.stageDeleteForChats(binding().projectPath, ["chat-1"])();
+      expect(entries.has(mine)).toBe(false);
+      expect(entries.has(other)).toBe(true);
+    });
+
+    it("does not touch the vault when the repository has no chats", () => {
+      const { store } = seeded(() => undefined, new InjectedVaultError("vault unavailable"));
+      expect(() => {
+        store.stageDeleteForChats(binding().projectPath, [])();
+      }).not.toThrow();
+    });
+
+    it("still fails closed on a listing fault when chats are being purged", () => {
+      const { store } = seeded(() => undefined, new InjectedVaultError("vault unavailable"));
+      expect(() => store.stageDeleteForChats(binding().projectPath, ["chat-1"])).toThrow(
+        InjectedVaultError,
+      );
+    });
   });
 
   it("removes expired entries during an upload scan before applying live quotas", () => {

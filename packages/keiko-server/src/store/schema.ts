@@ -19,9 +19,14 @@ import {
 import {
   migrateLegacyProjectManifests,
   migrateWorkspaceRootObjectIdentities,
+  repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
 export const SCHEMA_VERSION = 94;
+
+// The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
+// without roots that an upgrade from an older schema used to leave behind.
+const LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION = 15;
 
 interface Migration {
   readonly version: number;
@@ -3812,6 +3817,7 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
           },
         };
   if (pending.length > 0) applyPending(db, pending, safeLog);
+  if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db);
   // The open that migrates to the purge version scrubs the store files itself. Every later open
   // finishes a scrub that one still owes.
   if (start >= GROUNDED_MEMORY_PURGE_SCHEMA_VERSION) resumeGroundedMemoryScrub(db, safeLog);

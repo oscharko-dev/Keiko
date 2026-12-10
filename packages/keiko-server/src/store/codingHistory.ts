@@ -304,9 +304,12 @@ function createTask(
   if (!/^[a-f0-9]{64}$/u.test(input.operatorDigest))
     throw invalidRequest("Invalid operator identity.");
   return withImmediateTransaction(db, () => {
-    if (!store.listProjects().some((project) => project.path === input.projectPath))
+    // A repository registered under another spelling of its path (a symlinked parent, another
+    // letter case) is the same registration: the chat belongs to the path it is registered under.
+    const registered =
+      store.listProjects().find((project) => project.path === input.projectPath) ??
       store.createProject(input.projectPath);
-    const chat = store.createChat(input.projectPath, input.title.trim(), input.modelId, {
+    const chat = store.createChat(registered.path, input.title.trim(), input.modelId, {
       branchLabel: input.branch,
     });
     db.prepare("INSERT INTO coding_history_tasks VALUES (?, ?, ?, ?, 'active')").run(

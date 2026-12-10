@@ -80,7 +80,46 @@ describe("workspace manifest migration", () => {
     expect(migrated.listProjects()).toHaveLength(1);
     expect(migrated.listWorkspaceManifestRecords()).toHaveLength(1);
     expect(migrated.listWorkspaceManifestRecords()[0]?.recordJson).toBe(expected.recordJson);
+    // The backfilled manifest must carry its root row: a manifest without roots makes every
+    // workspace read as unavailable, and nothing ever removes it.
+    expect(migrated.findWorkspaceManifestRecordByProject(realpathSync(project))).toBeDefined();
     migrated.close();
+    const raw = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      expect(
+        raw
+          .prepare(
+            `SELECT COUNT(*) AS count FROM workspace_manifests m WHERE NOT EXISTS (
+               SELECT 1 FROM workspace_manifest_roots r WHERE r.workspace_id = m.workspace_id)`,
+          )
+          .get(),
+      ).toEqual({ count: 0 });
+    } finally {
+      raw.close();
+    }
+  });
+
+  it("removes a manifest without roots that an earlier upgrade left behind, when the store opens", () => {
+    const initial = createNodeUiStore(dbPath, { now: () => 42 });
+    initial.createProject(project, "Project");
+    initial.close();
+    const raw = new DatabaseSync(dbPath);
+    raw
+      .prepare(
+        `INSERT INTO workspace_manifests (
+           workspace_id, schema_version, manifest_ref, revision, manifest_digest, focused_root_ref,
+           record_json, updated_at
+         ) VALUES ('orphan-workspace', 1, 'orphan-ref', 1, ?, 'orphan-root', '{}', 1)`,
+      )
+      .run("d".repeat(64));
+    raw.close();
+    const reopened = createNodeUiStore(dbPath, { now: () => 43 });
+    try {
+      expect(reopened.listWorkspaceManifestRecords()).toHaveLength(1);
+      expect(reopened.findWorkspaceManifestRecordByProject(realpathSync(project))).toBeDefined();
+    } finally {
+      reopened.close();
+    }
   });
 
   it("rejects a future schema with a typed downgrade reason and no reinterpretation", () => {
@@ -225,13 +264,70 @@ describe("a folder that moved on disk", () => {
     });
   });
 
-  it("logs nothing when the registration is refused and rolled back", () => {
+  it("rolls the release back, and logs nothing, when the registration fails after it", () => {
+    const original = realpathSync(project);
+    const holder = createNodeUiStore(dbPath, { now: () => 1 });
+    holder.createProject(project, "Project");
+    holder.close();
+    const before = objectIdentities();
+    const moved = join(tmp, "moved");
+    renameSync(project, moved);
+    // The new root's row is refused after the old registration already released its identity, so
+    // only the transaction's rollback can give that identity back.
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(
+      `CREATE TRIGGER refuse_root_insert BEFORE INSERT ON workspace_manifest_roots
+       BEGIN SELECT RAISE(ABORT, 'refused after the release'); END`,
+    );
+    raw.close();
     const lines = releasedLines((store) => {
-      store.createProject(project, "Project");
-      expect(() => store.createProject(join(tmp, "missing"))).toThrow();
+      expect(() => store.createProject(moved)).toThrow();
+      expect(store.listProjects().map((entry) => entry.path)).toEqual([original]);
     });
     expect(lines).toBe(0);
+    expect(objectIdentities()).toEqual(before);
+    expect(before.get(original)).not.toBeNull();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses with the closed cause when the earlier location cannot be read",
+    () => {
+      const old = join(tmp, "p1", "repo");
+      const next = join(tmp, "p2", "repo");
+      mkdirSync(old, { recursive: true });
+      mkdirSync(join(tmp, "p2"));
+      const store = createNodeUiStore(dbPath, { now: () => 1 });
+      store.createProject(old, "Old");
+      renameSync(old, next);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        chmodSync(join(tmp, "p1"), 0o000);
+        let refusal: unknown;
+        try {
+          store.createProject(next, undefined, "req-unreadable-old-1");
+        } catch (error) {
+          refusal = error;
+        }
+        expect(refusal).toMatchObject({
+          code: "PROJECT_LOCATION_UNREADABLE",
+          status: 409,
+          refusal: { reason: "permission-denied" },
+        });
+        expect((refusal as Error).message).not.toContain(tmp);
+        const denied = sink.events.filter((event) => event.op === "workspace.root.denied");
+        expect(denied).toHaveLength(1);
+        expect(denied[0]).toMatchObject({
+          correlationId: "req-unreadable-old-1",
+          errorKind: "permission-denied",
+        });
+      } finally {
+        chmodSync(join(tmp, "p1"), 0o700);
+        resetServerLogger();
+        store.close();
+      }
+    },
+  );
 
   it("registers its new location; the old registration stays listed and loses the object", () => {
     const store = createNodeUiStore(dbPath, { now: () => 1 });
@@ -371,7 +467,7 @@ describe("releasing a stale object identity", () => {
     );
     expect(() => {
       releaseStaleObjectIdentity(db, DIGEST, "another-root");
-    }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
+    }).toThrow(expect.objectContaining({ code: "PROJECT_LOCATION_UNREADABLE", status: 409 }));
     expect(stored(db)).toBe(DIGEST);
     db.close();
   });

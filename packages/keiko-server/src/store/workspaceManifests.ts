@@ -13,7 +13,7 @@ import {
   reviseWorkspaceManifest,
 } from "../workspace-manifest-identity.js";
 import { inspectWorkspaceRootIdentity } from "../workspace-root-identity.js";
-import { projectExists } from "./errors.js";
+import { projectExists, projectLocationUnreadable } from "./errors.js";
 import type {
   WorkspaceManifestMutationInput,
   WorkspaceManifestRecordRow,
@@ -66,6 +66,12 @@ INSERT INTO workspace_manifest_roots (
   workspace_id, root_ref, position, project_path, canonical_root, identity_digest,
   object_identity_digest
 ) VALUES (?, ?, ?, ?, ?, ?, ?)
+`;
+
+const SQL_INSERT_ROOT_WITHOUT_IDENTITY = `
+INSERT INTO workspace_manifest_roots (
+  workspace_id, root_ref, position, project_path, canonical_root, identity_digest
+) VALUES (?, ?, ?, ?, ?, ?)
 `;
 
 const MAX_WORKSPACE_IDENTITY_ATTEMPTS = 8;
@@ -205,12 +211,24 @@ export function findWorkspaceManifestRecordByProject(
   return rowBySql(db, SQL_FIND_BY_PROJECT, projectPath);
 }
 
+// The V15 backfill runs before V17 adds the object-identity column, so a store upgraded from a
+// schema below 15 registers its roots without it; V17 then binds the identities it can prove.
+function rootsTableHasObjectIdentity(db: DatabaseSync): boolean {
+  const columns = db
+    .prepare("PRAGMA table_info(workspace_manifest_roots)")
+    .all() as unknown as readonly {
+    readonly name: string;
+  }[];
+  return columns.some((column) => column.name === "object_identity_digest");
+}
+
 function insertRootRows(
   db: DatabaseSync,
   manifest: WorkspaceManifest,
   projects: ReadonlyMap<string, string>,
 ): void {
-  const insert = db.prepare(SQL_INSERT_ROOT);
+  const withIdentity = rootsTableHasObjectIdentity(db);
+  const insert = db.prepare(withIdentity ? SQL_INSERT_ROOT : SQL_INSERT_ROOT_WITHOUT_IDENTITY);
   manifest.roots.forEach((root, position) => {
     const projectPath = projects.get(root.rootRef);
     if (projectPath === undefined) throw new Error("WORKSPACE_ROOT_PROJECT_MISSING");
@@ -218,16 +236,20 @@ function insertRootRows(
     if (inspected.rootRef !== root.rootRef || inspected.identityDigest !== root.identityDigest) {
       throw new Error("WORKSPACE_ROOT_IDENTITY_CHANGED");
     }
-    releaseStaleObjectIdentity(db, inspected.objectIdentityDigest, root.rootRef);
-    insert.run(
+    const values = [
       manifest.workspaceId,
       root.rootRef,
       position,
       projectPath,
       root.canonicalRoot,
       root.identityDigest,
-      inspected.objectIdentityDigest ?? null,
-    );
+    ];
+    if (!withIdentity) {
+      insert.run(...values);
+      return;
+    }
+    releaseStaleObjectIdentity(db, inspected.objectIdentityDigest, root.rootRef);
+    insert.run(...values, inspected.objectIdentityDigest ?? null);
   });
 }
 
@@ -268,6 +290,13 @@ export function holderPathNoLongerNamesObject(error: unknown): boolean {
   );
 }
 
+const ACCESS_DENIED_CODES: ReadonlySet<string> = new Set(["EACCES", "EPERM"]);
+
+function unreadableHolderCause(error: unknown): "permission-denied" | "read-failed" {
+  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+  return code !== undefined && ACCESS_DENIED_CODES.has(code) ? "permission-denied" : "read-failed";
+}
+
 /**
  * The object the holder's recorded path names now, or `undefined` when the path provably names no
  * such object any more. A read that fails for any other reason (no permission, an offline volume, an
@@ -280,7 +309,9 @@ function provenHolderIdentity(row: LegacyRootIdentityRow): string | undefined {
     live = inspectWorkspaceRootIdentity(row.canonical_root);
   } catch (error) {
     if (holderPathNoLongerNamesObject(error)) return undefined;
-    throw projectExists();
+    // The read proved nothing, so the registration stays refused; the closed cause is kept so the
+    // person and the log learn why instead of reading "already registered".
+    throw projectLocationUnreadable(unreadableHolderCause(error));
   }
   // The mode and owner inside `identityDigest` change under a plain chmod/chown of a directory that
   // is still there, so only the canonical root and the object identity decide loss: a permission
@@ -515,10 +546,14 @@ export function migrateLegacyProjectManifests(db: DatabaseSync): void {
     // fail-closed `createProjectRecord` path: a legacy project row whose directory no longer
     // exists on disk must not brick the forward-only schema upgrade for the whole store. The
     // skipped project simply stays pre-manifest, which downstream code already handles (#2613).
+    // A savepoint keeps a failed row from leaving a manifest written without its root rows.
+    db.exec("SAVEPOINT keiko_legacy_manifest_backfill");
     try {
       ensureProjectWorkspaceManifest(db, project.path, project.name, 0);
+      db.exec("RELEASE keiko_legacy_manifest_backfill");
     } catch {
-      continue;
+      db.exec("ROLLBACK TO keiko_legacy_manifest_backfill");
+      db.exec("RELEASE keiko_legacy_manifest_backfill");
     }
   }
   const count = db.prepare("SELECT COUNT(*) AS count FROM workspace_manifests").get() as {
@@ -527,6 +562,18 @@ export function migrateLegacyProjectManifests(db: DatabaseSync): void {
   if ((count.count ?? 0) > 0) {
     db.prepare("DELETE FROM workspace_trust_records").run();
   }
+}
+
+/**
+ * A manifest that has no root rows serves nothing and makes every workspace read as unavailable. An
+ * upgrade from a schema below 15 used to leave one behind (the backfill wrote the manifest, then its
+ * root insert failed); a store that already took that upgrade is repaired here on open. Idempotent.
+ */
+export function repairOrphanWorkspaceManifests(db: DatabaseSync): void {
+  db.prepare(
+    `DELETE FROM workspace_manifests WHERE NOT EXISTS (
+       SELECT 1 FROM workspace_manifest_roots r WHERE r.workspace_id = workspace_manifests.workspace_id)`,
+  ).run();
 }
 
 /**

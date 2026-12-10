@@ -549,7 +549,7 @@ function alreadyActiveWorkspace(
   acquireLock: unknown,
 ): RouteResult | undefined {
   if (acquireLock === true) return undefined;
-  const current = guard.getActive(ctx.correlationId);
+  const current = activeForRepeatCheck(guard, ctx.correlationId);
   if (
     current?.instance.workspaceId !== workspaceId ||
     current.instance.executionLocation !== "local" ||
@@ -561,6 +561,23 @@ function alreadyActiveWorkspace(
     status: 200,
     body: redacted(deps, { instance: current.instance, binding: current.binding }),
   };
+}
+
+// The repeat check only asks whether the requested workspace is already the active one. An active
+// workspace whose own proof fails (its repository became unreadable) is not that workspace, so its
+// failure must not block selecting a different repository: the failure is already logged by the
+// lifecycle read, and a selection of the unreadable workspace itself still fails closed in its own
+// identity validation.
+function activeForRepeatCheck(
+  guard: WorkspaceLifecycleService,
+  correlationId: string | undefined,
+): ActiveWorkspaceView | undefined {
+  try {
+    return guard.getActive(correlationId);
+  } catch (error) {
+    if (error instanceof TaskWorkspaceError) return undefined;
+    throw error;
+  }
 }
 
 // Reads an in-place selection (Local checkout, folder) and admits it against the coding runtime.
@@ -578,7 +595,7 @@ async function readInPlaceSelection(
   const resolved = await resolveRoot(deps.store, root, deps.redactor, ctx.correlationId);
   const branch = withBranch ? requireSafeField(body.branch, "branch") : undefined;
   const current = alreadyActiveSelection(
-    guard.getActive(ctx.correlationId),
+    activeForRepeatCheck(guard, ctx.correlationId),
     resolved.realRoot,
     branch,
   );

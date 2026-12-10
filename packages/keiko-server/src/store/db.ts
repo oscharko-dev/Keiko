@@ -364,6 +364,24 @@ function logReleasedObjectIdentities(
     logTaskWorkspaceRootIdentityReleased(processServerLogSink(), correlationId, rootRef);
 }
 
+// The identity denial and the unreadable earlier location are the refusals a registration records;
+// the second keeps the closed cause the answer names.
+function recordProjectRegistrationRefusal(error: unknown, correlationId: string | undefined): void {
+  if (!(error instanceof UiStoreError)) return;
+  if (error.code !== "PROJECT_IDENTITY_CHANGED" && error.code !== "PROJECT_LOCATION_UNREADABLE")
+    return;
+  const unreadable = error.code === "PROJECT_LOCATION_UNREADABLE";
+  recordWorkspaceRootDenied(
+    {
+      reason: "ordinary-root-identity",
+      failureKind: error.code,
+      errorKind:
+        unreadable && error.refusal?.reason === "read-failed" ? "read-failed" : "permission-denied",
+    },
+    { correlationId },
+  );
+}
+
 function createProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
@@ -399,15 +417,7 @@ function createProjectRecord(
     return created;
   } catch (error) {
     takeReleasedObjectIdentityRoots();
-    if (error instanceof UiStoreError && error.code === "PROJECT_IDENTITY_CHANGED")
-      recordWorkspaceRootDenied(
-        {
-          reason: "ordinary-root-identity",
-          failureKind: error.code,
-          errorKind: "permission-denied",
-        },
-        { correlationId },
-      );
+    recordProjectRegistrationRefusal(error, correlationId);
     throw error;
   }
 }
