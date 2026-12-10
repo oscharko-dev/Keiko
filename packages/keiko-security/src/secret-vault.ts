@@ -1131,15 +1131,20 @@ function isEnoent(cause: unknown): boolean {
   );
 }
 
-function emitShardUnreadable(sink: SecurityLogSink | undefined, cause: unknown): void {
+/** `count` is the entry files that could not be read; 0 means the shard directory itself. */
+function emitShardUnreadable(
+  sink: SecurityLogSink | undefined,
+  cause: unknown,
+  count: 0 | 1 = 1,
+): void {
   emitSecurityLogEvent(
     sink,
     activityLogEvent(
       SECURITY_VAULT_SHARD_UNREADABLE_OPERATION,
       { level: "warn", errorKind: "read-failed" },
-      // A single unreadable file per call; never the filename (it decodes to the reference) or the
-      // read error's message (it can carry the resolved path).
-      { count: 1, ...vaultFailureEvidence(cause) },
+      // Never the filename (it decodes to the reference) or the read error's message (it can carry
+      // the resolved path).
+      { count, ...vaultFailureEvidence(cause) },
     ),
   );
 }
@@ -1159,7 +1164,7 @@ function readShardEnvelope(filePath: string, sink?: SecurityLogSink): string | u
   return isSealed(envelope) ? envelope : undefined;
 }
 
-function listShardReferences(dir: string): readonly string[] {
+function listShardReferences(dir: string, sink?: SecurityLogSink): readonly string[] {
   // The single-file layout's list() reads through readStore, which refuses a symlinked path; the
   // sharded one asserts here so the same hostile redirect cannot make it enumerate a foreign
   // directory's references.
@@ -1172,6 +1177,7 @@ function listShardReferences(dir: string): readonly string[] {
     // reason (permission, I/O) is not an empty vault, and a caller purging by listing must not read
     // it as one.
     if (isEnoent(cause)) return [];
+    emitShardUnreadable(sink, cause, 0);
     throw cause;
   }
   const references: string[] = [];
@@ -1291,7 +1297,7 @@ function replaceAllShards(
 ): void {
   // Listed before anything is written: a listing that fails must stop the call with the vault
   // unchanged, never after the new entries are in and the stale ones are not out.
-  const stale = listShardReferences(storeDir).filter((reference) => !next.has(reference));
+  const stale = listShardReferences(storeDir, sink).filter((reference) => !next.has(reference));
   mergeShardEntries(
     storeDir,
     (reference) => requiredShardPath(storeDir, reference),
@@ -1400,7 +1406,7 @@ export function createShardedLocalSecretVault(deps: ShardedLocalSecretVaultDeps)
       );
     },
     has: (reference): boolean => envelopeFor(reference) !== undefined,
-    list: (): readonly string[] => listShardReferences(storeDir),
+    list: (): readonly string[] => listShardReferences(storeDir, sink),
   }));
 }
 
