@@ -590,6 +590,12 @@ declaration). `@babel/core` and `@babel/parser` stay on 8.0.10 for Stryker. The 
 the retained `next` and `eslint-config-next` are `dev`'s, byte for byte. Every other resolved version
 is the one Dependabot proposed.
 
+`@sigstore/tuf` 5.0.2 brings `@tufjs/models` 5.0.3, which declares `minimatch ^11.0.9` itself. The
+`minimatch@^10` override no longer rewrites that edge, so the three Sigstore TUF ancestors leave the
+ADR-0021 D1 staged bundle and are registry dependencies again; the bundle keeps the five Java parser
+ancestors. The registry-install smoke now checks the reviewed peer pin of every staged ancestor
+against the lockfile instead of the TUF ancestor alone.
+
 **Retained, with a matching Dependabot ignore:**
 
 | Proposal                    | Retained at | Reason                                                                                                                                                                                                                                                                                                                                                                                          |
