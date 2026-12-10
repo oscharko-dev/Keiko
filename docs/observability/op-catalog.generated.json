@@ -143454,7 +143454,7 @@
     {
       "op": "mcp.mutation-execution-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcp/mcpChatMutation.ts:109",
+      "site": "packages/keiko-server/src/mcp/mcpChatMutation.ts:123",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
