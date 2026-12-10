@@ -652,6 +652,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Repository-Pfad liegt in keinem lokalen Git-Repository. Gib den Pfad eines vorhandenen Checkouts an.",
   "codingWorkbench.setup.unsafePath":
     "Der Repository-Pfad liegt außerhalb der Ordner, die diese Installation binden darf. Wähle einen Ordner innerhalb eines erlaubten Workspace-Roots.",
+  "codingWorkbench.setup.runActive":
+    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf, bestätige die Wiederherstellung oder beende ihn und versuche es dann erneut.",
   "codingWorkbench.setup.lockContention":
     "Eine andere Aktion hält diesen Task Workspace gerade. Warte einen Moment und versuche es dann erneut.",
   "codingWorkbench.setup.provisioningFailed":

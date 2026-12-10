@@ -107,6 +107,26 @@ const TASK_WORKSPACE_REPOSITORY_REGISTERED_OPERATION = defineActivityLogOperatio
   releaseImpact: "patch",
 });
 
+const TASK_WORKSPACE_ROOT_IDENTITY_RELEASED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "task-workspace.repository.identity-released",
+  category: "security",
+  owner: "keiko-server",
+  emitter: "deps-activity.logTaskWorkspaceRootIdentityReleased",
+  fields: {
+    repositoryId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["task-workspace-root-identity-released"],
+  proofIds: ["task-workspace.repository.identity-released.moved-folder"],
+  releaseImpact: "patch",
+});
+
 const TASK_WORKSPACE_MANIFEST_RECONNECTED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -351,6 +371,25 @@ export function logTaskWorkspaceRepositoryRegistration(
         completeness: "complete",
         loss: "none",
       },
+    ),
+  );
+}
+
+/**
+ * A registered root lost its filesystem object identity because the same folder was registered at a
+ * new location. The root keeps its project; only the stale claim on the object ends, so the line is
+ * what tells an operator why that root has no durable identity any more.
+ */
+export function logTaskWorkspaceRootIdentityReleased(
+  sink: ServerLogSink,
+  correlationId: string | undefined,
+  repositoryId: string,
+): void {
+  sink.write(
+    activityLogEvent(
+      TASK_WORKSPACE_ROOT_IDENTITY_RELEASED_OPERATION,
+      { correlationId: correlationIdOrUnknown(correlationId) },
+      { repositoryId, completeness: "complete", loss: "none" },
     ),
   );
 }

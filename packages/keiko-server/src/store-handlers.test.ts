@@ -58,6 +58,7 @@ import { activityLogLossCounters } from "@oscharko-dev/keiko-contracts/runtime/o
 import {
   DEFAULT_CHAT_LIST_LIMIT as DEFAULT_CHAT_LIST_PAGE,
   handleDeleteChat,
+  handleDeleteProject,
   handleUpdateChat,
   handleListChats,
   handleCompactChatContext,
@@ -1347,6 +1348,36 @@ describe("DELETE /api/projects", () => {
     expect(res.status).toBe(204);
     expect(store.listProjects()).toHaveLength(0);
     expect(store.codingHistory?.get(task.id)).toBeUndefined();
+  });
+
+  it("refuses to remove a repository with Coding tasks while a run still holds the slot", () => {
+    store.createProject(projDir);
+    const task = store.codingHistory?.create({
+      projectPath: projDir,
+      title: "Live run",
+      modelId: "coding",
+      workspaceId: "ws_live",
+      taskId: "task_live",
+      branch: "keiko/task/live",
+      operatorDigest: "a".repeat(64),
+    });
+    if (task === undefined) throw new Error("Coding History store missing");
+    const blocks = vi.fn(() => true);
+    const result = handleDeleteProject(
+      directRouteContext(
+        `/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=true`,
+      ).ctx,
+      deps({
+        codingRuntimeOrchestrator: {
+          blocksWorkspaceSelection: blocks,
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      }),
+    );
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ error: { code: "ACTIVE_RUN_CONFLICT" } });
+    expect(blocks).toHaveBeenCalledTimes(1);
+    expect(store.listProjects()).toHaveLength(1);
+    expect(store.codingHistory?.get(task.id)?.title).toBe("Live run");
   });
 
   it("rejects a malformed removeCodingHistory flag instead of reading it as consent", async () => {

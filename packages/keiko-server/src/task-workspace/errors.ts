@@ -15,6 +15,10 @@ export type TaskWorkspaceErrorCode =
   | "BRANCH_CONFLICT"
   | "EXISTING_UNMANAGED_PATH"
   | "LOCK_CONTENTION"
+  // A coding run holds the runtime slot, or an interrupted run still waits for its recovery to be
+  // confirmed: every workspace selection is refused until a person ends or confirms that run. Not a
+  // workspace lock, and retrying unchanged cannot succeed.
+  | "RUN_ACTIVE"
   | "POINTER_DRIFT"
   | "PROVISIONING_FAILED"
   | "WORKSPACE_NOT_FOUND"
@@ -60,6 +64,7 @@ const ERROR_SPECS: Readonly<Record<TaskWorkspaceErrorCode, TaskWorkspaceErrorSpe
   BRANCH_CONFLICT: { status: 409, outcome: "blocked" },
   EXISTING_UNMANAGED_PATH: { status: 409, outcome: "blocked" },
   LOCK_CONTENTION: { status: 409, outcome: "retry-required" },
+  RUN_ACTIVE: { status: 409, outcome: "blocked" },
   POINTER_DRIFT: { status: 409, outcome: "retry-required" },
   PROVISIONING_FAILED: { status: 500, outcome: "failed" },
   WORKSPACE_NOT_FOUND: { status: 404, outcome: "blocked" },
@@ -86,6 +91,7 @@ const STATUS_MAP: Readonly<Record<TaskWorkspaceErrorCode, number>> = {
   BRANCH_CONFLICT: ERROR_SPECS.BRANCH_CONFLICT.status,
   EXISTING_UNMANAGED_PATH: ERROR_SPECS.EXISTING_UNMANAGED_PATH.status,
   LOCK_CONTENTION: ERROR_SPECS.LOCK_CONTENTION.status,
+  RUN_ACTIVE: ERROR_SPECS.RUN_ACTIVE.status,
   POINTER_DRIFT: ERROR_SPECS.POINTER_DRIFT.status,
   PROVISIONING_FAILED: ERROR_SPECS.PROVISIONING_FAILED.status,
   WORKSPACE_NOT_FOUND: ERROR_SPECS.WORKSPACE_NOT_FOUND.status,
@@ -123,6 +129,7 @@ const WORKSPACE_FAILURE_CLASS_BY_CODE: Readonly<
   BRANCH_CONFLICT: "blocked",
   EXISTING_UNMANAGED_PATH: "blocked",
   LOCK_CONTENTION: "retryable",
+  RUN_ACTIVE: "blocked",
   POINTER_DRIFT: "repairable",
   PROVISIONING_FAILED: "terminal",
   WORKSPACE_NOT_FOUND: "blocked",

@@ -765,6 +765,7 @@
   "task-workspace.identity.creation-time-probe": "tools-workflows",
   "task-workspace.lifecycle": "tools-workflows",
   "task-workspace.manifest.reconnected": "lifecycle-crash",
+  "task-workspace.repository.identity-released": "lifecycle-crash",
   "task-workspace.repository.registered": "tools-workflows",
   "task-workspace.repository.registration-refused": "tools-workflows",
   "tool-catalog.bind-ready": "tools-workflows",

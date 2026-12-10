@@ -275,6 +275,16 @@ export function releaseStaleObjectIdentity(
   db.prepare(
     "UPDATE workspace_manifest_roots SET object_identity_digest = NULL WHERE root_ref = ?",
   ).run(holder.root_ref);
+  releasedRootRefs.push(holder.root_ref);
+}
+
+// Roots whose identity a registration released inside the open transaction. The store is
+// synchronous, so one transaction runs at a time; its caller takes the list after the commit (to log
+// what really happened) or after the rollback (to forget what did not).
+const releasedRootRefs: string[] = [];
+
+export function takeReleasedObjectIdentityRoots(): readonly string[] {
+  return releasedRootRefs.splice(0);
 }
 
 export function migrateWorkspaceRootObjectIdentities(db: DatabaseSync): void {

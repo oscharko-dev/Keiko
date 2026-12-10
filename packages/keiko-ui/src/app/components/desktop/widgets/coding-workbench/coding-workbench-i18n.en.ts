@@ -620,6 +620,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The repository path is not inside a local Git repository. Enter the path of an existing checkout.",
   "codingWorkbench.setup.unsafePath":
     "The repository path is outside the folders this installation may bind. Choose a folder inside an allowed workspace root.",
+  "codingWorkbench.setup.runActive":
+    "A coding run is still active or waits for you to confirm its recovery. Open that run, confirm the recovery or stop it, then try again.",
   "codingWorkbench.setup.lockContention":
     "Another action currently holds this task workspace. Wait a moment, then try again.",
   "codingWorkbench.setup.provisioningFailed":

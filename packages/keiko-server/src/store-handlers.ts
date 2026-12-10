@@ -686,6 +686,21 @@ export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Rou
           ctx.correlationId,
         ),
       };
+    // A live run acts on this repository through its Coding task: removing the task under it would
+    // leave the run with no destination for its conversation and its settlement. A run that waits
+    // for its recovery to be confirmed still holds the slot, so it counts as live here.
+    if (
+      deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true &&
+      deps.codingRuntimeOrchestrator?.blocksWorkspaceSelection() === true
+    )
+      return {
+        status: 409,
+        body: errorBody(
+          "ACTIVE_RUN_CONFLICT",
+          "Stop the active run or confirm its recovery before removing this repository.",
+          ctx.correlationId,
+        ),
+      };
     const deletedChats = deps.store.listChats(normalizedPath);
     deps.store.deleteProject(normalizedPath);
     for (const chat of deletedChats) {

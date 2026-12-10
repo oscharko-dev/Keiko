@@ -11,6 +11,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, deleteProject } from "@/lib/api";
+import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-api";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../hooks/useModalInteractionLock";
 import { PRIMARY_BTN, SECONDARY_BTN } from "../cards/git-client/git-client-styles";
@@ -25,6 +30,15 @@ export function repositoryRemoveOption(t: CodingWorkbenchTranslate): {
   readonly label: string;
 } {
   return { value: REMOVE_REPOSITORY_ACTION, label: t("codingWorkbench.repository.removeAction") };
+}
+
+function reportRemovalFailure(error: unknown): void {
+  reportClientDiagnostic("[keiko] coding workbench repository removal failed", {
+    kind: "other",
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+    correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
+  });
 }
 
 type RemovalStage = "confirm" | "confirm-with-tasks";
@@ -71,10 +85,14 @@ export function useRepositoryRemoval(
     deleteProject(root, { removeCodingHistory })
       .then(() => {
         setState(null);
+        // An open Coding History still lists the tasks that went with the repository.
+        window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
         onRemoved();
       })
       .catch((error: unknown) => {
         const hasTasks = error instanceof ApiError && error.code === "PROJECT_HAS_CODING_TASKS";
+        // The confirmation question is the expected answer; any other failure leaves its cause.
+        if (!hasTasks) reportRemovalFailure(error);
         setState(
           hasTasks
             ? { stage: "confirm-with-tasks", busy: false, failed: false }

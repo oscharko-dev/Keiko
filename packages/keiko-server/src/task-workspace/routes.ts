@@ -476,7 +476,7 @@ export async function handleSetActiveTaskWorkspace(
 async function admitWorkspaceSelection(deps: UiHandlerDeps): Promise<void> {
   const orchestrator = deps.codingRuntimeOrchestrator;
   if (orchestrator !== undefined && !(await orchestrator.admitWorkspaceSelection())) {
-    throw new TaskWorkspaceError("LOCK_CONTENTION", "A coding run is still active.");
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
 }
 
@@ -585,7 +585,7 @@ async function readInPlaceSelection(
   }
   await admitWorkspaceSelection(deps);
   if (deps.codingRuntimeOrchestrator?.blocksWorkspaceSelection()) {
-    throw new TaskWorkspaceError("LOCK_CONTENTION", "A coding run is still active.");
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
   return { body, realRoot: resolved.realRoot, requestedBy };
 }

@@ -135,6 +135,7 @@ import {
   listWorkspaceManifestRecords as sqlListWorkspaceManifestRecords,
   readWorkspaceManifestRecord as sqlReadWorkspaceManifestRecord,
   reconnectProjectWorkspaceManifest,
+  takeReleasedObjectIdentityRoots,
   replaceWorkspaceManifest as sqlReplaceWorkspaceManifest,
   workspaceManifestRootCountForProject,
 } from "./workspaceManifests.js";
@@ -151,6 +152,8 @@ import {
   updateGitHubIssueReaderAuthorization as sqlUpdateGitHubIssueReaderAuthorization,
 } from "./github-issue-reader-authorization.js";
 import { invalidRequest, UiStoreError } from "./errors.js";
+import { processServerLogSink } from "../process-log-sink.js";
+import { logTaskWorkspaceRootIdentityReleased } from "../deps-activity.js";
 
 const STORE_OPENED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -353,6 +356,11 @@ function createTurnAssistantRecord(
   return message;
 }
 
+function logReleasedObjectIdentities(correlationId: string | undefined): void {
+  for (const rootRef of takeReleasedObjectIdentityRoots())
+    logTaskWorkspaceRootIdentityReleased(processServerLogSink(), correlationId, rootRef);
+}
+
 function createProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
@@ -362,8 +370,9 @@ function createProjectRecord(
 ): Project {
   const normalized = validateProjectPath(path, { mustExist: true });
   const now = options.now();
+  takeReleasedObjectIdentityRoots();
   try {
-    return withImmediateTransaction(db, () => {
+    const created = withImmediateTransaction(db, () => {
       const registeredPath = resolveRegisteredWorkspaceProjectPath(
         {
           listProjects: () => sqlListProjects(db),
@@ -379,7 +388,10 @@ function createProjectRecord(
       ensureProjectWorkspaceManifest(db, project.path, project.name, now);
       return project;
     });
+    logReleasedObjectIdentities(correlationId);
+    return created;
   } catch (error) {
+    takeReleasedObjectIdentityRoots();
     if (error instanceof UiStoreError && error.code === "PROJECT_IDENTITY_CHANGED")
       recordWorkspaceRootDenied(
         {
@@ -400,15 +412,18 @@ function reconnectProjectRecord(
 ): Project {
   const normalized = validateProjectPath(path, { mustExist: false });
   const now = options.now();
+  takeReleasedObjectIdentityRoots();
   db.exec("BEGIN IMMEDIATE");
   try {
     const project = sqlUpdateProject(db, normalized, {}, now);
     validateProjectPath(project.path, { mustExist: true });
     reconnectProjectWorkspaceManifest(db, project.path, project.name, now);
     db.exec("COMMIT");
+    logReleasedObjectIdentities(undefined);
     return project;
   } catch (error) {
     db.exec("ROLLBACK");
+    takeReleasedObjectIdentityRoots();
     throw error;
   }
 }

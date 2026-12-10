@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5aa603675cb123011d01da79222e10601a4b65a5cde5c2f0a7df9a74ca2c6bb8"
+    "catalogDigest": "5f872b04692bc1040f0ab7038e960c48f4d158aca78aa1b0e3afdc5d31365894"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 803,
-    "proofCount": 829,
-    "resolvedProofCount": 829,
-    "failureClassCount": 431,
+    "operationCount": 804,
+    "proofCount": 830,
+    "resolvedProofCount": 830,
+    "failureClassCount": 432,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -904,7 +904,8 @@
         "support.incident.rejected",
         "support.incident.retirement-failed",
         "support.incident.retirement-started",
-        "task-workspace.manifest.reconnected"
+        "task-workspace.manifest.reconnected",
+        "task-workspace.repository.identity-released"
       ],
       "scenarios": [
         "lifecycle-crash.crash",
@@ -1390,6 +1391,7 @@
     "task-workspace-lifecycle": ["tools-workflows.dependency-failure"],
     "task-workspace-manifest-reconnect": ["lifecycle-crash.dependency-failure"],
     "task-workspace-repository-registration": ["tools-workflows.rejection"],
+    "task-workspace-root-identity-released": ["lifecycle-crash.dependency-failure"],
     "tool-catalog-binding": ["tools-workflows.dependency-failure"],
     "tool-catalog-binding-unavailable": ["tools-workflows.dependency-failure"],
     "tool-catalog-dispatch-unbound": ["tools-workflows.dependency-failure"],
@@ -3774,6 +3776,9 @@
       "packages/keiko-server/src/task-workspace/local-checkout.test.ts"
     ],
     "task-workspace.manifest.reconnected.trust-revoked": [
+      "packages/keiko-server/src/deps-activity.test.ts"
+    ],
+    "task-workspace.repository.identity-released.moved-folder": [
       "packages/keiko-server/src/deps-activity.test.ts"
     ],
     "task-workspace.repository.registered.restricted": [

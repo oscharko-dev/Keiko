@@ -57445,6 +57445,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "task-workspace.repository.identity-released",
+    category: "security",
+    owner: "keiko-server",
+    emitter: "deps-activity.logTaskWorkspaceRootIdentityReleased",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      repositoryId: {
+        type: "string",
+        dataClass: "opaque-id",
+        required: true,
+        maxLength: 128,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["task-workspace-root-identity-released"],
+    proofIds: ["task-workspace.repository.identity-released.moved-folder"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "task-workspace.repository.registered",
     category: "security",
     owner: "keiko-server",

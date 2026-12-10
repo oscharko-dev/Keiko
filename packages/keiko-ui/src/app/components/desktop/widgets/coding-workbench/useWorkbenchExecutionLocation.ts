@@ -113,7 +113,12 @@ async function bindWorktree(root: string, branch: string, correlationId: string)
       taskId: `${taskId.slice(0, 80)}-${secureRandomId("task").slice(0, 8)}`,
     });
   }
-  if (!result.ok) throw new Error(`WORKTREE_BIND_${result.stage}`);
+  if (result.ok) return;
+  // The server's own refusal keeps its code: a running or unconfirmed-recovery run is a different
+  // cause from a workspace lock another actor holds, and each has its own way out.
+  if (result.code === "RUN_ACTIVE")
+    throw new ApiError("RUN_ACTIVE", "A coding run is still active.", 409);
+  throw new Error(`WORKTREE_BIND_${result.stage}`);
 }
 
 export interface WorkbenchExecutionLocationState {
@@ -153,7 +158,7 @@ const LOCATION_FAILURE_REASONS: Readonly<Record<string, LocationFailureReason>> 
   REPOSITORY_UNREACHABLE: "git-unreadable",
   // A coding run holds the runtime slot, or an interrupted run still waits for its recovery to be
   // confirmed: the server refuses every checkout selection, whichever repository is chosen.
-  LOCK_CONTENTION: "run-active",
+  RUN_ACTIVE: "run-active",
 };
 
 function locationFailureReason(error: unknown): LocationFailureReason | undefined {

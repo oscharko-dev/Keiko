@@ -5,6 +5,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-api";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { CodingWorkbenchRepositorySelector } from "./CodingWorkbenchRepositorySelector";
 
@@ -26,9 +27,10 @@ vi.mock("../cards/git-client/git-client-seam", async (importOriginal) => {
   };
 });
 
+const reportClientDiagnostic = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
-  reportClientDiagnostic: vi.fn(),
+  reportClientDiagnostic,
 }));
 
 function project(path: string): ProjectWithAvailability {
@@ -92,6 +94,39 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     expect(selectableRepositories.mock.calls.length).toBeGreaterThan(loads);
   });
 
+  it("tells an open Coding History that tasks went with the repository", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    const changed = vi.fn();
+    window.addEventListener(CODING_HISTORY_CHANGED, changed);
+    try {
+      const user = await openMenu();
+      await user.click(screen.getByRole("option", { name: "Remove repository…" }));
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    } finally {
+      window.removeEventListener(CODING_HISTORY_CHANGED, changed);
+    }
+  });
+
+  it("notifies nothing and records no diagnostic for a cancelled or confirmation-only answer", async () => {
+    deleteProject.mockRejectedValueOnce(new ApiError("PROJECT_HAS_CODING_TASKS", "has tasks", 409));
+    const changed = vi.fn();
+    window.addEventListener(CODING_HISTORY_CHANGED, changed);
+    try {
+      const user = await openMenu();
+      await user.click(screen.getByRole("option", { name: "Remove repository…" }));
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      await screen.findByRole("button", { name: "Remove with Coding tasks" });
+      expect(changed).not.toHaveBeenCalled();
+      expect(reportClientDiagnostic).not.toHaveBeenCalledWith(
+        expect.stringContaining("repository removal failed"),
+        expect.anything(),
+      );
+    } finally {
+      window.removeEventListener(CODING_HISTORY_CHANGED, changed);
+    }
+  });
+
   it("removes nothing when the person cancels", async () => {
     const user = await openMenu();
     await user.click(screen.getByRole("option", { name: "Remove repository…" }));
@@ -123,5 +158,9 @@ describe("Coding Workbench removes a repository from Keiko", () => {
       "Keiko could not remove this repository.",
     );
     expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+    expect(reportClientDiagnostic).toHaveBeenCalledWith(
+      "[keiko] coding workbench repository removal failed",
+      expect.objectContaining({ kind: "other", correlationId: expect.any(String) }),
+    );
   });
 });

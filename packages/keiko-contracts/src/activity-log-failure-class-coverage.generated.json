@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 431,
-  "completeClassCount": 431,
+  "supportedClassCount": 432,
+  "completeClassCount": 432,
   "completeness": "complete",
   "classes": [
     {
@@ -57004,6 +57004,56 @@
             "causeChain": false
           },
           "proofIds": ["task-workspace.repository.registration-refused.reason"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "task-workspace-root-identity-released",
+      "requirementContract": "task-workspace-root-identity-released",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["task-workspace.repository.identity-released"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "task-workspace.repository.identity-released",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["task-workspace.repository.identity-released"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "task-workspace.repository.identity-released",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "repositoryId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "loss-state", "opaque-id"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["task-workspace.repository.identity-released.moved-folder"],
           "replayReferences": [],
           "missingObligations": []
         }

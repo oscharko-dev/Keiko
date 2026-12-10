@@ -11058,6 +11058,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "task-workspace-root-identity-released",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["task-workspace.repository.identity-released"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["task-workspace.repository.identity-released"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["task-workspace.repository.identity-released"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["task-workspace.repository.identity-released"],
+    requiredEvidenceClasses: ["completeness-state", "loss-state", "opaque-id"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "tool-catalog-binding",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

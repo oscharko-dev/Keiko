@@ -754,7 +754,7 @@ describe("POST /api/task-workspaces/local", () => {
     const fixture = await localRouteFixture(hasLiveRun);
     const response = await postLocal();
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ error: { code: "LOCK_CONTENTION" } });
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
     expect(hasLiveRun).toHaveBeenCalledTimes(phase === "at-admission" ? 1 : 2);
     expect(fixture.selectLocal).not.toHaveBeenCalled();
   });

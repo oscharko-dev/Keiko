@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createNodeUiStore, SCHEMA_VERSION, UiStoreSchemaVersionError } from "./index.js";
 import { restoreV13SchemaFixture } from "./legacySchemaTestFixture.js";
 import { invalidatedRootRefs, releaseStaleObjectIdentity } from "./workspaceManifests.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
 
 let tmp: string;
 let project: string;
@@ -114,6 +117,41 @@ describe("a folder that moved on disk", () => {
       db.close();
     }
   }
+
+  function releasedLines(register: (store: ReturnType<typeof createNodeUiStore>) => void): number {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const store = createNodeUiStore(dbPath, { now: () => 1 });
+      try {
+        register(store);
+      } finally {
+        store.close();
+      }
+    } finally {
+      resetServerLogger();
+    }
+    return sink.events.filter((event) => event.op === "task-workspace.repository.identity-released")
+      .length;
+  }
+
+  it("logs one body-free line when a stale registration releases the folder's identity", () => {
+    const lines = releasedLines((store) => {
+      store.createProject(project, "Project");
+      const moved = join(tmp, "moved");
+      renameSync(project, moved);
+      store.createProject(moved);
+    });
+    expect(lines).toBe(1);
+  });
+
+  it("logs nothing when the registration is refused and rolled back", () => {
+    const lines = releasedLines((store) => {
+      store.createProject(project, "Project");
+      expect(() => store.createProject(join(tmp, "missing"))).toThrow();
+    });
+    expect(lines).toBe(0);
+  });
 
   it("registers its new location; the old registration stays listed and loses the object", () => {
     const store = createNodeUiStore(dbPath, { now: () => 1 });
