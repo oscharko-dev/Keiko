@@ -254,7 +254,7 @@ The deterministic, total mapping of all 17 current codes:
 | `BRANCH_CONFLICT` | `blocked` | task branch already exists; caller must rename/resolve |
 | `EXISTING_UNMANAGED_PATH` | `blocked` | target exists and is not Keiko-managed; caller must clear it |
 | `LOCK_CONTENTION` | `retryable` | another actor holds a live lock; safe to retry after it releases/expires |
-| `RUN_ACTIVE` | `blocked` | a Coding run still holds the runtime slot (live, or recovery-required until acknowledged), so a workspace selection is refused (409); stop the run or confirm its recovery, a bare retry hits the same state (#4666, #4667) |
+| `RUN_ACTIVE` | `blocked` | a Coding run still holds the runtime slot (live, or recovery-required until acknowledged), so a workspace selection — clearing the active pointer included — is refused (409); stop the run or confirm its recovery, a bare retry hits the same state (#4666, #4667) |
 | `POINTER_DRIFT` | `repairable` | persisted worktree pointer is stale/missing → #447 repair re-materializes |
 | `PROVISIONING_FAILED` | `terminal` | a worktree mutation errored; non-transient, needs investigation |
 | `WORKSPACE_NOT_FOUND` | `blocked` | no such instance; caller must change the id |

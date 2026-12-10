@@ -472,6 +472,7 @@ describe("GET /api/task-workspaces/:workspaceId", () => {
 
 interface LocalRouteFixture {
   readonly admitWorkspaceSelection: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
+  readonly getActive: ReturnType<typeof vi.fn<WorkspaceLifecycleService["getActive"]>>;
   readonly selectLocal: ReturnType<
     typeof vi.fn<NonNullable<WorkspaceLifecycleService["selectLocal"]>>
   >;
@@ -501,19 +502,20 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
     now: Date.now,
   });
   const selectLocal = vi.fn(lifecycle.selectLocal);
+  const getActive = vi.fn(lifecycle.getActive);
   const admitWorkspaceSelection = vi.fn(() => Promise.resolve(!hasLiveRun()));
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "debug" }));
   await rebuild({
     store,
-    workspaceLifecycle: { ...lifecycle, selectLocal },
+    workspaceLifecycle: { ...lifecycle, selectLocal, getActive },
     codingRuntimeOrchestrator: {
       workspaceSelectionRefused: hasLiveRun,
       admitWorkspaceSelection,
       hasLiveRun: vi.fn(() => true),
     } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
   });
-  return { selectLocal, sink, pointer, admitWorkspaceSelection };
+  return { selectLocal, getActive, sink, pointer, admitWorkspaceSelection };
 }
 
 function postLocal(
@@ -818,6 +820,81 @@ describe("POST /api/task-workspaces/local", () => {
       expect(fixture.pointer.get()).toBeUndefined();
     },
   );
+});
+
+function deleteActive(): Promise<Response> {
+  return fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    method: "DELETE",
+    headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": "clear-route-regression" },
+  });
+}
+
+// #4666: a running run's authority is bound to the active workspace, so clearing it mid-run made
+// the run's next tool call fail closed as workspace drift and ended the run as a model failure.
+describe("DELETE /api/task-workspaces/active", () => {
+  it("refuses to clear the workspace a running run is bound to, with correlated evidence", async () => {
+    const hasLiveRun = vi.fn(() => false);
+    const fixture = await localRouteFixture(hasLiveRun);
+    expect((await postLocal()).status).toBe(200);
+    const bound = fixture.pointer.get()?.workspaceId;
+    hasLiveRun.mockReturnValue(true);
+    fixture.admitWorkspaceSelection.mockClear();
+    fixture.sink.events.length = 0;
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()?.workspaceId).toBe(bound);
+    expect(fixture.sink.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          op: "task-workspace.lifecycle",
+          correlationId: "clear-route-regression",
+          errorKind: "conflict",
+        }),
+      ]),
+    );
+  });
+
+  it("clears the active workspace once no run holds it", async () => {
+    const fixture = await localRouteFixture();
+    expect((await postLocal()).status).toBe(200);
+    fixture.admitWorkspaceSelection.mockClear();
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ active: null });
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()).toBeUndefined();
+  });
+
+  it("clears a pointer whose binding no longer proves, the way out of that drift", async () => {
+    const fixture = await localRouteFixture();
+    expect((await postLocal()).status).toBe(200);
+    fixture.getActive.mockImplementation(() => {
+      throw new TaskWorkspaceError("POINTER_DRIFT", "The active workspace drifted.");
+    });
+    fixture.admitWorkspaceSelection.mockClear();
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()).toBeUndefined();
+  });
+
+  it("keeps a held undo window when nothing is active to clear", async () => {
+    const fixture = await localRouteFixture();
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ active: null });
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {

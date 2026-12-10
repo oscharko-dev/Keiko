@@ -580,6 +580,20 @@ function activeForRepeatCheck(
   }
 }
 
+// A pointer whose re-proof fails still points at a workspace: clearing it is the way out of that
+// drift, so it counts as active and the clear goes ahead.
+function hasActivePointer(
+  guard: WorkspaceLifecycleService,
+  correlationId: string | undefined,
+): boolean {
+  try {
+    return guard.getActive(correlationId) !== undefined;
+  } catch (error) {
+    if (error instanceof TaskWorkspaceError) return true;
+    throw error;
+  }
+}
+
 // Reads an in-place selection (Local checkout, folder) and admits it against the coding runtime.
 // Body parsing and root resolution yield to other requests, so the run check repeats immediately
 // before the caller's synchronous mutation: a run started meanwhile cannot lose its bound workspace.
@@ -688,15 +702,31 @@ export async function handleSelectFolderWorkspace(
   );
 }
 
-// DELETE /api/task-workspaces/active — clear the active pointer → unbound mode.
-export function handleClearActiveTaskWorkspace(
-  _ctx: RouteContext,
+// DELETE /api/task-workspaces/active — clear the active pointer → unbound mode. A running run's
+// authority is bound to the active workspace, so clearing it is admitted like any selection: a
+// settled run's undo window ends first and a run that still executes refuses it (RUN_ACTIVE),
+// instead of failing closed at its next tool call (#4666). Nothing active means nothing to admit.
+export async function handleClearActiveTaskWorkspace(
+  ctx: RouteContext,
   deps: UiHandlerDeps,
-): RouteResult {
+): Promise<RouteResult> {
   const guard = requireLifecycle(deps);
   if (isRouteResult(guard)) return guard;
-  guard.clearActive();
-  return { status: 200, body: redacted(deps, { active: null }) };
+  return runLoggedMutationHandler(
+    deps,
+    {
+      operation: "activate",
+      workspaceIdentitySeed: "route-clear-active-request",
+      correlationId: ctx.correlationId,
+    },
+    async () => {
+      if (hasActivePointer(guard, ctx.correlationId)) {
+        await admitWorkspaceSelection(deps, ctx.correlationId);
+        guard.clearActive();
+      }
+      return { status: 200, body: redacted(deps, { active: null }) };
+    },
+  );
 }
 
 type LifecycleAction = (
