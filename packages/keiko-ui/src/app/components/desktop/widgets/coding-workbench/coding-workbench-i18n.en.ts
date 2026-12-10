@@ -570,6 +570,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko cannot find this folder right now. If it is on a drive that is not connected, connect it first. If you moved the folder, add it from its new place with “Open folder…”: its chats stay with this entry, and removing the entry deletes them for good.",
   "codingWorkbench.repository.removeConfirm": "Remove",
   "codingWorkbench.repository.removeWithTasksConfirm": "Remove with Coding tasks",
+  "codingWorkbench.repository.removeWithTasksCheck": "Also delete its Coding tasks for good",
   "codingWorkbench.repository.removeCancel": "Cancel",
   "codingWorkbench.repository.removeClose": "Close",
   "codingWorkbench.repository.removed": "Removed {name} from Keiko.",

@@ -600,6 +600,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst. Hast du den Ordner verschoben, füge ihn mit „Ordner öffnen…“ an seinem neuen Ort hinzu: Seine Chats bleiben bei diesem Eintrag, und beim Entfernen des Eintrags werden sie endgültig gelöscht.",
   "codingWorkbench.repository.removeConfirm": "Entfernen",
   "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
+  "codingWorkbench.repository.removeWithTasksCheck": "Auch seine Coding-Aufgaben endgültig löschen",
   "codingWorkbench.repository.removeCancel": "Abbrechen",
   "codingWorkbench.repository.removeClose": "Schließen",
   "codingWorkbench.repository.removed": "{name} wurde aus Keiko entfernt.",

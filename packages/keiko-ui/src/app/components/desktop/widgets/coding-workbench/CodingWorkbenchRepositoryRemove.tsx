@@ -2,7 +2,6 @@
 
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -38,12 +37,6 @@ export function repositoryRemoveOption(t: CodingWorkbenchTranslate): {
  */
 export const REMOVE_TIMEOUT_MS = 30_000;
 
-/**
- * How long the second, destructive question stays inert after it appears. The first answer comes
- * back under the pointer, so a double click would otherwise answer a question nobody could read.
- */
-export const SECOND_QUESTION_ARM_MS = 600;
-
 function reportRemovalFailure(error: unknown): void {
   reportClientDiagnostic("[keiko] coding workbench repository removal failed", {
     kind: "other",
@@ -69,8 +62,12 @@ interface RemovalState {
   readonly target: string;
   readonly stage: RemovalStage;
   readonly busy: boolean;
-  /** False while the second question is still inert (see {@link SECOND_QUESTION_ARM_MS}). */
-  readonly armed: boolean;
+  /**
+   * The person ticked the box that also deletes the Coding tasks. The second question answers only
+   * then: no pause, button order or click count, which all depend on timing, language or font, can
+   * keep a second click on the spot of "Remove" from deleting them (#4667).
+   */
+  readonly tasksConfirmed: boolean;
   readonly failure?: RemovalFailure;
 }
 
@@ -82,6 +79,8 @@ export interface RepositoryRemoval {
   /** Opens the confirmation for a registration that can no longer be chosen (its folder is gone). */
   readonly startFor: (path: string) => void;
   readonly cancel: () => void;
+  /** Ticks or clears the second question's box. */
+  readonly confirmTasks: (checked: boolean) => void;
   readonly confirm: () => void;
 }
 
@@ -89,8 +88,13 @@ const firstConfirmation = (target: string): RemovalState => ({
   target,
   stage: "confirm",
   busy: false,
-  armed: true,
+  tasksConfirmed: false,
 });
+
+/** The first question answers with its button; the second only once its box is ticked. */
+function answerable(state: RemovalState): boolean {
+  return !state.busy && (state.stage === "confirm" || state.tasksConfirmed);
+}
 
 const FAILURE_TEXT: Readonly<Record<RemovalFailure, CodingWorkbenchMessageKey>> = {
   "run-active": "codingWorkbench.repository.removeRunActive",
@@ -124,31 +128,11 @@ function alreadyRemoved(error: unknown): boolean {
 }
 
 function removalAnswer(error: unknown, state: RemovalState): RemovalState {
-  const { target, stage } = state;
+  const { target, stage, tasksConfirmed } = state;
   if (error instanceof ApiError && error.code === "PROJECT_HAS_CODING_TASKS") {
-    return { target, stage: "confirm-with-tasks", busy: false, armed: false };
+    return { target, stage: "confirm-with-tasks", busy: false, tasksConfirmed: false };
   }
-  return { target, stage, busy: false, armed: true, failure: failureOf(error) };
-}
-
-/** Arms the second question once the pause has passed; any other state needs nothing. */
-function useArmSecondQuestion(
-  state: RemovalState | null,
-  setState: (update: (current: RemovalState | null) => RemovalState | null) => void,
-): void {
-  const pending = state !== null && !state.armed;
-  const target = state?.target;
-  useEffect(() => {
-    if (!pending) return undefined;
-    const timer = setTimeout(() => {
-      setState((current) =>
-        current !== null && current.target === target ? { ...current, armed: true } : current,
-      );
-    }, SECOND_QUESTION_ARM_MS);
-    return (): void => {
-      clearTimeout(timer);
-    };
-  }, [pending, target, setState]);
+  return { target, stage, busy: false, tasksConfirmed, failure: failureOf(error) };
 }
 
 type SetRemovalState = (
@@ -204,12 +188,12 @@ function submitRemoval(
   finish: FinishRemoval,
 ): void {
   const mine = ++attempt.current;
-  const { target, stage } = state;
-  setState({ target, stage, busy: true, armed: true });
+  const { target, stage, tasksConfirmed } = state;
+  setState({ target, stage, busy: true, tasksConfirmed });
   const deadline = setTimeout(() => {
     if (attempt.current !== mine) return;
     reportRemovalFailure(new DOMException("The removal did not answer in time.", "TimeoutError"));
-    setState({ target, stage, busy: false, armed: true, failure: "timeout" });
+    setState({ target, stage, busy: false, tasksConfirmed, failure: "timeout" });
   }, REMOVE_TIMEOUT_MS);
   deleteProject(target, { removeCodingHistory: stage === "confirm-with-tasks" }).then(
     () => {
@@ -254,17 +238,21 @@ export function useRepositoryRemoval(
     attempt.current += 1;
     setState(null);
   }, []);
-  useArmSecondQuestion(state, setState);
+  const confirmTasks = useCallback((checked: boolean): void => {
+    setState((current) =>
+      current === null || current.busy ? current : { ...current, tasksConfirmed: checked },
+    );
+  }, []);
   const latestOnRemoved = useRef(onRemoved);
   useLayoutEffect(() => {
     latestOnRemoved.current = onRemoved;
   });
   const finish = useFinishRemoval(attempt, setState, latestOnRemoved);
   const confirm = useCallback((): void => {
-    if (state === null || state.busy || !state.armed) return;
+    if (state === null || !answerable(state)) return;
     submitRemoval(state, attempt, setState, finish);
   }, [finish, state]);
-  return { open: state !== null, state, start, startFor, cancel, confirm };
+  return { open: state !== null, state, start, startFor, cancel, confirmTasks, confirm };
 }
 
 const PATH_STYLE: CSSProperties = {
@@ -280,20 +268,64 @@ const NOTE_STYLE: CSSProperties = {
   color: "var(--fg-muted)",
 };
 
+// Only the box and its words take a click: an empty stretch of the row lies where "Remove" was, and
+// a stray click there must not tick it.
+const CHECK_STYLE: CSSProperties = {
+  display: "flex",
+  alignItems: "flex-start",
+  gap: 8,
+  width: "fit-content",
+  maxWidth: "100%",
+  margin: 0,
+  font: "var(--text-body) / 1.5 var(--font-ui)",
+  color: "var(--fg)",
+};
+
+/** The box that alone lets the second question delete the Coding tasks too. */
+function TasksConfirmation({
+  removal,
+  t,
+}: {
+  readonly removal: RepositoryRemoval;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const { state, confirmTasks } = removal;
+  if (state === null) return null;
+  return (
+    <label style={CHECK_STYLE}>
+      <input
+        type="checkbox"
+        checked={state.tasksConfirmed}
+        disabled={state.busy}
+        onChange={(event): void => {
+          confirmTasks(event.currentTarget.checked);
+        }}
+      />
+      <span>{t("codingWorkbench.repository.removeWithTasksCheck")}</span>
+    </label>
+  );
+}
+
 function RemoveDialogDetails({
+  removal,
   state,
   unavailable,
   t,
 }: {
+  readonly removal: RepositoryRemoval;
   readonly state: RemovalState;
   readonly unavailable: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const permanent = state.failure !== undefined && PERMANENT_FAILURES.has(state.failure);
   return (
     <>
       <p style={PATH_STYLE}>{state.target}</p>
       {unavailable ? (
         <p style={NOTE_STYLE}>{t("codingWorkbench.repository.removeUnavailableNote")}</p>
+      ) : null}
+      {state.stage === "confirm-with-tasks" && !permanent ? (
+        <TasksConfirmation removal={removal} t={t} />
       ) : null}
       {state.failure === undefined ? null : (
         <p role="alert" style={NOTE_STYLE}>
@@ -360,19 +392,18 @@ export function RepositoryRemoveDialog({
       cancelLabel={cancelLabel}
       confirmLabel={confirmLabel}
       tone="danger"
-      confirmBlocked={state.busy || !state.armed}
+      confirmBlocked={!answerable(state)}
       cancelFocusKey={focusKey}
-      // The person's second click lands where "Remove" was: there it is Cancel now (#4667).
-      cancelInConfirmPlace={state.stage === "confirm-with-tasks"}
       announcement={state.stage === "confirm-with-tasks" ? body : ""}
       onCancel={cancel}
-      onConfirm={(event): void => {
-        // The second question must never be answered by the click that answered the first.
-        if (event.detail > 1) return;
-        confirm();
-      }}
+      onConfirm={confirm}
     >
-      <RemoveDialogDetails state={state} unavailable={isUnavailable(state.target)} t={t} />
+      <RemoveDialogDetails
+        removal={removal}
+        state={state}
+        unavailable={isUnavailable(state.target)}
+        t={t}
+      />
     </ConfirmDialog>
   );
 }

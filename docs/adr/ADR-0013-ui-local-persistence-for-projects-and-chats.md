@@ -961,7 +961,9 @@ retain those decisions. The registered Activity Log records only identity digest
 `DELETE /api/projects` removes a repository together with its chats, its messages and its single-root
 workspace manifest in one transaction. A repository that still holds Coding tasks is refused with
 `409 PROJECT_HAS_CODING_TASKS` unless the person confirmed with `removeCodingHistory=true`, which
-deletes the tasks with it. That confirmation needs the paired app session that reading Coding History
+deletes the tasks with it. The Coding Workbench asks for that confirmation as a second question whose
+button answers only after the person ticked a box that names the deletion: no pause, button order or
+click count, which depend on timing, language or font, decides it. That confirmation needs the paired app session that reading Coding History
 needs: without it the route answers `404 CODING_HISTORY_UNAVAILABLE` before it looks for tasks
 (ADR-0141 D6). A confirmed removal is then decided and written inside the Coding runtime's serial
 lane, so no run can start in between. A run of this repository that is executing, awaits the

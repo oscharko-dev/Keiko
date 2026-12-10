@@ -97,13 +97,16 @@ export function removedRepository(
  * not whatever the spelling resolves to now: a link that broke or was repointed would revoke
  * nothing, or another folder's grant. The spelling's current target is added only while it is still
  * that same directory (it may differ in letter case on a case-insensitive disk) and no other
- * registration names it. Without a recorded root the spelling's resolution is all there is.
+ * registration names it. Without a recorded root the spelling's resolution is all there is, unless
+ * another registration names that directory: its grant is that registration's, and only the
+ * spelling itself is left to name this one's (#4667).
  */
 function grantRepositoryIds(
   projectPath: string,
   recorded: string | undefined,
   shared: boolean,
 ): readonly string[] {
+  if (recorded === undefined && shared) return [deriveRepositoryId(projectPath)];
   const current = githubIssueReaderRepositoryId(projectPath);
   if (recorded === undefined) return [current ?? deriveRepositoryId(projectPath)];
   const ids = new Set([deriveRepositoryId(recorded)]);

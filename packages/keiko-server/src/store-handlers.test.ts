@@ -2122,6 +2122,30 @@ describe("DELETE /api/projects", () => {
     expect(cleanup).not.toHaveBeenCalled();
   });
 
+  // Without a recorded root only the spelling itself names the removed entry's grant: its current
+  // target is the surviving registration's folder, whose grant stays (#4667).
+  it("keeps the surviving registration's grant when the old link's entry recorded no root", async () => {
+    store.createProject(projDir);
+    const moved = join(tmp, "proj-moved");
+    renameSync(projDir, moved);
+    symlinkSync(moved, projDir);
+    store.createProject(moved);
+    const movedId = githubIssueReaderRepositoryId(moved);
+    if (movedId === undefined) throw new Error("expected a repository id");
+    store.updateGitHubIssueReaderAuthorization(movedId, true, 0);
+    const recordOf = store.findWorkspaceManifestRecordByProject.bind(store);
+    vi.spyOn(store, "findWorkspaceManifestRecordByProject").mockImplementation((path) =>
+      path === projDir ? undefined : recordOf(path),
+    );
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps(),
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(store.listProjects().map((project) => project.path)).toEqual([moved]);
+    expect(store.readGitHubIssueReaderAuthorization(movedId)?.authorized).toBe(true);
+  });
+
   // Each step the removal takes after it decided to remove names its own failure once, under the
   // request's correlation, and the removal stands as partial (#4667).
   function failingCleanupDeps(source: string): Partial<UiHandlerDeps> {

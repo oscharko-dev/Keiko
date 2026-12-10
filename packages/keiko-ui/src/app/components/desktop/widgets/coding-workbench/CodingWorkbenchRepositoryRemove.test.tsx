@@ -18,7 +18,7 @@ import { ApiError } from "@/lib/api";
 import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-events";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { CodingWorkbenchRepositorySelector } from "./CodingWorkbenchRepositorySelector";
-import { REMOVE_TIMEOUT_MS, SECOND_QUESTION_ARM_MS } from "./CodingWorkbenchRepositoryRemove";
+import { REMOVE_TIMEOUT_MS } from "./CodingWorkbenchRepositoryRemove";
 import {
   ActiveWorkspaceProvider,
   type ActiveWorkspaceApi,
@@ -154,42 +154,18 @@ async function openDialog(options: MenuOptions = {}): Promise<ReturnType<typeof 
 
 const HAS_TASKS = (): ApiError => new ApiError("PROJECT_HAS_CODING_TASKS", "has tasks", 409);
 
-/** The second question's button, once it is armed and no longer inert. */
-async function armedSecondQuestion(): Promise<HTMLElement> {
+const TASKS_BOX = { name: "Also delete its Coding tasks for good" } as const;
+
+/** The second question's button, inert until its box is ticked; the box is ticked here. */
+async function tickedSecondQuestion(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<HTMLElement> {
   const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
-  await waitFor(() => expect(second).toHaveAttribute("aria-disabled", "false"), {
-    timeout: SECOND_QUESTION_ARM_MS * 4,
-  });
+  expect(second).toHaveAttribute("aria-disabled", "true");
+  await user.click(screen.getByRole("checkbox", TASKS_BOX));
+  expect(second).toHaveAttribute("aria-disabled", "false");
   return second;
 }
-
-/**
- * Holds the second question's arming clock still until the test moves it, so a slow runner cannot
- * arm it while the pointer acts (#4667). Testing Library drives a faked clock only through `jest`'s
- * timer API, which the stub lends it; the user acts without delays, so nothing else waits on it.
- */
-async function withHeldArmingClock(run: () => Promise<void>): Promise<void> {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  vi.stubGlobal("jest", {
-    advanceTimersByTime: (ms: number): void => {
-      vi.advanceTimersByTime(ms);
-    },
-  });
-  try {
-    await run();
-  } finally {
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  }
-}
-
-async function advanceClock(ms: number): Promise<void> {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-}
-
-const UNHURRIED = { userOptions: { delay: null } } as const;
 
 /** The failure the open dialog shows (the shell's own announcer regions are alerts, too). */
 function dialogAlert(): Promise<HTMLElement> {
@@ -488,96 +464,73 @@ describe("Coding Workbench removes a repository from Keiko", () => {
 });
 
 describe("the second question for a repository with Coding tasks", () => {
-  it("asks it, then removes the tasks too once the person answers it", async () => {
+  it("asks it, then removes the tasks too once the person ticks its box and answers it", async () => {
     deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValueOnce(undefined);
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Remove" }));
-    const second = await armedSecondQuestion();
+    const second = await tickedSecondQuestion(user);
     expect(deleteProject).toHaveBeenCalledTimes(1);
     await user.click(second);
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(deleteProject).toHaveBeenLastCalledWith("/work/app", { removeCodingHistory: true });
   });
 
-  // B2: the answer to the first click arrives under the pointer, on the very button that now
-  // deletes the Coding tasks. The second click of a double click must not answer it.
-  it("is not answered by the second click of a double click", async () => {
+  // B2 (#4667): the answer to the first click arrives under the pointer. Neither the second click of
+  // a double click nor a later click on the spot of "Remove" may delete the Coding tasks; a pause,
+  // a button order or a click count all depend on timing, language or font, the box does not.
+  it("is not answered by a double click on Remove", async () => {
     deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
-    const user = await openDialog(UNHURRIED);
-    await withHeldArmingClock(async () => {
-      await user.dblClick(screen.getByRole("button", { name: "Remove" }));
-      await advanceClock(0);
-      const second = screen.getByRole("button", { name: "Remove with Coding tasks" });
-      expect(deleteProject).toHaveBeenCalledTimes(1);
-      expect(deleteProject).toHaveBeenCalledWith("/work/app", { removeCodingHistory: false });
-      // Nothing was removed: the question is still there to be read.
-      expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
-      expect(second).toHaveAttribute("aria-disabled", "true");
-    });
+    const user = await openDialog();
+    await user.dblClick(screen.getByRole("button", { name: "Remove" }));
+    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    expect(deleteProject).toHaveBeenCalledWith("/work/app", { removeCodingHistory: false });
+    // Nothing was removed: the question is still there to be read.
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
+    expect(second).toHaveAttribute("aria-disabled", "true");
   });
 
-  // In a browser the first answer often arrives between the two clicks: the second click then lands
-  // on the inert destructive button and focuses it, where a later Enter would answer it.
-  it("keeps focus on Cancel when a double click lands on the unarmed second question", async () => {
-    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
-    const user = await openDialog(UNHURRIED);
-    await withHeldArmingClock(async () => {
-      await user.click(screen.getByRole("button", { name: "Remove" }));
-      await advanceClock(0);
-      const second = screen.getByRole("button", { name: "Remove with Coding tasks" });
-      await advanceClock(SECOND_QUESTION_ARM_MS - 1);
-      await user.dblClick(second);
-      expect(deleteProject).toHaveBeenCalledTimes(1);
-      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    });
-  });
-
-  it("ignores a click on the second question before it is armed, and answers one after", async () => {
-    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
-    const user = await openDialog(UNHURRIED);
-    await withHeldArmingClock(async () => {
-      await user.click(screen.getByRole("button", { name: "Remove" }));
-      await advanceClock(0);
-      const second = screen.getByRole("button", { name: "Remove with Coding tasks" });
-      await advanceClock(SECOND_QUESTION_ARM_MS - 1);
-      await user.click(second);
-      expect(deleteProject).toHaveBeenCalledTimes(1);
-      await advanceClock(1);
-      expect(second).toHaveAttribute("aria-disabled", "false");
-      await user.click(second);
-      await advanceClock(0);
-      expect(deleteProject).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  // B2 (#4667): from about 0.6 s on, a second click at the same spot answered the second question,
-  // before anyone could read it. That spot holds Cancel now.
-  it("puts Cancel where Remove was, so a later second click only closes the question", async () => {
+  it("keeps the button on the spot of Remove inert, however late it is clicked, until the box is ticked", async () => {
     deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
     const user = await openDialog();
     const firstRow = within(screen.getByRole("alertdialog")).getAllByRole("button");
     expect(firstRow.map((button) => button.textContent)).toEqual(["Cancel", "Remove"]);
     await user.click(screen.getByRole("button", { name: "Remove" }));
-    await armedSecondQuestion();
+    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
     const secondRow = within(screen.getByRole("alertdialog")).getAllByRole("button");
     expect(secondRow.map((button) => button.textContent)).toEqual([
-      "Remove with Coding tasks",
       "Cancel",
+      "Remove with Coding tasks",
     ]);
-    await user.click(secondRow[1] as HTMLElement);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", TASKS_BOX)).not.toBeChecked();
+    await user.click(second);
+    await user.click(second);
     expect(deleteProject).toHaveBeenCalledTimes(1);
+    // The ignored click put focus back on Cancel, so a later Enter only closes the question.
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    // Clearing the box again makes the button inert again.
+    await user.click(screen.getByRole("checkbox", TASKS_BOX));
+    await user.click(screen.getByRole("checkbox", TASKS_BOX));
+    await user.click(second);
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("checkbox", TASKS_BOX));
+    await user.click(second);
+    await waitFor(() => expect(deleteProject).toHaveBeenCalledTimes(2));
+    expect(deleteProject).toHaveBeenLastCalledWith("/work/app", { removeCodingHistory: true });
   });
 
-  // The guard that ignores the second click of a double click, after the pause has passed.
-  it("ignores a double click on the armed second question", async () => {
-    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
+  it("asks again with a clear box when the dialog is opened again", async () => {
+    deleteProject.mockRejectedValue(HAS_TASKS());
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Remove" }));
-    const second = await armedSecondQuestion();
-    fireEvent.click(second, { detail: 2 });
-    expect(deleteProject).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await user.click(await screen.findByRole("checkbox", TASKS_BOX));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+    await user.click(screen.getByRole("option", { name: "Remove repository…" }));
+    expect(screen.queryByRole("checkbox", TASKS_BOX)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(await screen.findByRole("checkbox", TASKS_BOX)).not.toBeChecked();
   });
 
   it("moves focus to Cancel and announces the second question to a screen reader", async () => {
@@ -598,13 +551,15 @@ describe("the second question for a repository with Coding tasks", () => {
       .mockRejectedValueOnce(new ApiError("ACTIVE_RUN_CONFLICT", "run active", 409));
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Remove" }));
-    await user.click(await armedSecondQuestion());
+    await user.click(await tickedSecondQuestion(user));
     const alert = await dialogAlert();
     // Only a run of this repository refuses it (#4667).
     expect(alert).toHaveTextContent("A Coding run of this repository is still active");
     // It says where to act, with the buttons' real names.
-    expect(alert).toHaveTextContent("Open that run in the Coding Workbench");
     expect(alert).toHaveTextContent("“Acknowledge recovery” or “Stop run”");
+    expect(alert).toHaveTextContent("Open that run in the Coding Workbench");
+    // The box stays ticked for the retry.
+    expect(screen.getByRole("checkbox", TASKS_BOX)).toBeChecked();
     expect(screen.getByRole("button", { name: "Remove with Coding tasks" })).toHaveAttribute(
       "aria-disabled",
       "false",
@@ -652,7 +607,7 @@ describe("a removal that cannot be completed", () => {
     const onSelect = vi.fn();
     const user = await openDialog({ onSelect });
     await user.click(screen.getByRole("button", { name: "Remove" }));
-    await user.click(await armedSecondQuestion());
+    await user.click(await tickedSecondQuestion(user));
     expect(await dialogAlert()).toHaveTextContent("needs this window to be paired");
     expect(onSelect).not.toHaveBeenCalled();
     expect(

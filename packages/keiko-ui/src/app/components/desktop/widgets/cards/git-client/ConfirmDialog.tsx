@@ -66,17 +66,13 @@ export interface ConfirmDialogProps {
   /** `danger` for an action that deletes something; it is never styled as the main action. */
   readonly tone?: "primary" | "danger";
   /**
-   * The confirm control keeps its place, looks muted and ignores clicks (a request runs, or it is
-   * not armed yet). It stays focusable (aria-disabled), so focus never drops to the page body.
+   * The confirm control keeps its place, looks muted and ignores clicks (a request runs, or the
+   * question asks for more than a click, such as a box to tick). It stays focusable
+   * (aria-disabled), so focus never drops to the page body.
    */
   readonly confirmBlocked?: boolean;
   /** Focus starts on Cancel and returns to it whenever this key changes (a new question). */
   readonly cancelFocusKey?: string;
-  /**
-   * Cancel takes the place the confirm button had: a second question that answers what the first
-   * one asked must not be answered by a second click on the same spot.
-   */
-  readonly cancelInConfirmPlace?: boolean;
   /** Spoken to a screen reader when it changes, e.g. the second question replacing the first. */
   readonly announcement?: string;
   readonly onCancel: () => void;
@@ -107,13 +103,7 @@ function useFocusCancel(
 
 type ConfirmActionsProps = Pick<
   ConfirmDialogProps,
-  | "cancelLabel"
-  | "confirmLabel"
-  | "tone"
-  | "confirmBlocked"
-  | "cancelInConfirmPlace"
-  | "onCancel"
-  | "onConfirm"
+  "cancelLabel" | "confirmLabel" | "tone" | "confirmBlocked" | "onCancel" | "onConfirm"
 > & { readonly cancelRef: RefObject<HTMLButtonElement | null> };
 
 function ConfirmActions({
@@ -121,7 +111,6 @@ function ConfirmActions({
   confirmLabel,
   tone = "primary",
   confirmBlocked = false,
-  cancelInConfirmPlace = false,
   cancelRef,
   onCancel,
   onConfirm,
@@ -133,7 +122,7 @@ function ConfirmActions({
   );
   return (
     <div style={ACTIONS_STYLE}>
-      {cancelInConfirmPlace ? null : cancelButton}
+      {cancelButton}
       {confirmLabel === undefined ? null : (
         <button
           type="button"
@@ -153,7 +142,6 @@ function ConfirmActions({
           {confirmLabel}
         </button>
       )}
-      {cancelInConfirmPlace ? cancelButton : null}
     </div>
   );
 }
