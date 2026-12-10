@@ -4202,6 +4202,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.code.alreadyAdded": "Dieses Repository wurde bereits hinzugefügt.",
   "gitClientWindow.addRepository.code.identityChanged":
     "Der Ordner an diesem Pfad ist nicht mehr das Repository, das Keiko zuvor hinzugefügt hat. Den Pfad prüfen.",
+  "gitClientWindow.addRepository.code.locationUnreadable":
+    "Dieser Ordner ist vielleicht schon von einem früheren Ort aus hinzugefügt, den Keiko gerade nicht lesen kann. Den Zugriff auf diesen Ort wiederherstellen oder seinen Eintrag entfernen, dann den Ordner erneut hinzufügen.",
   "gitClientWindow.addRepository.code.generic":
     "Keiko konnte dieses Repository nicht hinzufügen. Noch einmal versuchen.",
   "gitClientWindow.addRepository.pickerFailed":

@@ -76,7 +76,6 @@ type SetupErrorReason =
   | "repository-catalog-unavailable"
   | "unsafe-path"
   | "lock-contention"
-  | "run-active"
   | "provisioning-failed"
   | "folder-failed"
   | "unavailable"
@@ -164,7 +163,6 @@ const REASON_BY_CODE: Readonly<Partial<Record<string, SetupErrorReason>>> = {
   MISSING_REPOSITORY: "missing-repository",
   UNSAFE_PATH: "unsafe-path",
   LOCK_CONTENTION: "lock-contention",
-  RUN_ACTIVE: "run-active",
   // The server accepted the repository path and target branch and then could not create the managed
   // worktree (or its identity) itself — the generic "review the repository path and target branch"
   // sentence sent the operator after two inputs that were fine (2026-09-10, a trusted repository's
@@ -482,7 +480,6 @@ const PLAIN_ALERT_KEYS: Readonly<Partial<Record<SetupErrorReason, CodingWorkbenc
   "repository-catalog-unavailable": "codingWorkbench.setup.repositoryCatalogUnavailable",
   "unsafe-path": "codingWorkbench.setup.unsafePath",
   "lock-contention": "codingWorkbench.setup.lockContention",
-  "run-active": "codingWorkbench.setup.runActive",
   "provisioning-failed": "codingWorkbench.setup.provisioningFailed",
   "folder-failed": "codingWorkbench.setup.folderBindFailed",
   unavailable: "codingWorkbench.setup.provisioningUnavailable",

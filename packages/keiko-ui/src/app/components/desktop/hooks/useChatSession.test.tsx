@@ -6190,6 +6190,46 @@ describe("useChatSession canonical Voice FIFO", () => {
     }
   });
 
+  // The turn whose request is still awaiting its answer when its project is removed has left the
+  // outbox already. Its late "chat closed" answer is a cancellation: it must not suspend the whole
+  // page's outbox, because nothing is left for the person to retry or discard and every other
+  // chat's spoken turn would wait behind it. (The purge aborts the delivery, which turns the late
+  // answer into a cancellation, so no separate guard around the suspension is needed.)
+  it("does not suspend the outbox when a purged turn's request answers late", async () => {
+    // The shown chat belongs to another project, so removing this one leaves the session alone and
+    // only the outbox has to let go of the turn.
+    const shown = chat({ id: "chat-a", updatedAt: 2 });
+    const target = chat({ id: "chat-b", updatedAt: 1, projectPath: "/repo-b" });
+    const rendered = await setupVoiceQueueSession([shown, target]);
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    const answer = deferred<never>();
+    vi.mocked(sendDesktopChat).mockReturnValueOnce(answer.promise);
+    vi.useFakeTimers();
+    try {
+      let delivery: Promise<SendMessageOutcome> | undefined;
+      act(() => {
+        delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("awaiting its answer", "voice-late", target),
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(sendDesktopChat).toHaveBeenCalledOnce();
+      act(() => {
+        notifyProjectRemoved("/repo-b");
+      });
+      await act(async () => {
+        answer.reject(new ApiError("CHAT_CLOSED", "Chat is closed", 409));
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      await expect(delivery).resolves.toEqual({ status: "failed", retryable: false });
+      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("projects one final transcript immediately while a composer turn owns the send slot", async () => {
     const composer = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
     vi.mocked(sendDesktopChat)

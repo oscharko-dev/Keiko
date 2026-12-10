@@ -3986,6 +3986,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.addRepository.code.alreadyAdded": "This repository has already been added.",
   "gitClientWindow.addRepository.code.identityChanged":
     "The folder at this path is no longer the repository Keiko added before. Check the path.",
+  "gitClientWindow.addRepository.code.locationUnreadable":
+    "This folder may already be added from an earlier location that Keiko cannot read right now. Restore access to that location or remove its entry, then add the folder again.",
   "gitClientWindow.addRepository.code.generic": "Keiko could not add this repository. Try again.",
   "gitClientWindow.addRepository.pickerFailed":
     "The folder chooser could not be opened. Enter the folder path instead.",

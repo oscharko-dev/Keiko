@@ -81,9 +81,10 @@ describe("CodingWorkbenchRepositorySelector reconnect action", () => {
     selectableRepositories.mockResolvedValue([project(true, false)]);
     listBranches.mockResolvedValue(branchList());
     renderSelector();
-    expect(
-      await screen.findByText(/This repository is no longer available in Git/u),
-    ).toBeInTheDocument();
+    // The text names the way out that is on screen: the Reconnect button, never a removal.
+    const help = await screen.findByText(/The folder behind this repository changed/u);
+    expect(help).toHaveTextContent(/Choose Reconnect repository/u);
+    expect(help).not.toHaveTextContent(/remove/iu);
     expect(screen.getByRole("button", { name: "Reconnect repository" })).toBeEnabled();
   });
 
@@ -159,7 +160,7 @@ describe("CodingWorkbenchRepositorySelector reconnect action", () => {
     selectableRepositories.mockResolvedValue([project(false, false)]);
     listBranches.mockResolvedValue(branchList());
     renderSelector();
-    await screen.findByText(/This repository is no longer available in Git/u);
+    await screen.findByText(/Keiko cannot find this repository's folder/u);
     expect(screen.queryByRole("button", { name: "Reconnect repository" })).toBeNull();
   });
 });

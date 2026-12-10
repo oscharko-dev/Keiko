@@ -95,7 +95,7 @@ afterEach(() => {
 });
 
 describe("Coding Workbench composer adds a repository (#4616)", () => {
-  it("ends the repository menu with Clone repository… and Open folder…", async () => {
+  it("ends the repository menu with Clone repository…, Open folder… and Remove repository…", async () => {
     await openMenu();
     const names = screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"));
     expect(names).toEqual([

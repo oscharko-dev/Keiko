@@ -345,15 +345,18 @@ describe("coding task selection", () => {
   });
 
   // F30: an outcome-unknown run ends in "Recovery required". Its panel is forced visible so the
-  // person reads it, but New task must always be a way out: the run stays recoverable from
-  // Coding History, and it never locks the window onto itself.
+  // person reads it. Once the recovery is acknowledged, New task is a way out: the run stays
+  // recoverable from Coding History, and it never locks the window onto itself. Until then the
+  // panel holds the only button that acknowledges it, and no run can start, so New task keeps it.
   describe("leaving a recovery-required run", () => {
-    const recovery = (): CodingWorkbenchRuntimeSnapshot => ({
+    const recovery = (acknowledged = true): CodingWorkbenchRuntimeSnapshot => ({
       ...snapshot("chat-one"),
       state: "recovery-required",
+      ...(acknowledged ? { recoveryAcknowledged: true } : {}),
     });
     const render = (
       selection?: string,
+      first: CodingWorkbenchRuntimeSnapshot = recovery(),
     ): ReturnType<
       typeof renderHook<
         ReturnType<typeof useCodingTaskSession>,
@@ -369,8 +372,25 @@ describe("coding task selection", () => {
             workspace: null,
             selection,
           }),
-        { initialProps: { run: recovery() as CodingWorkbenchRuntimeSnapshot | null } },
+        { initialProps: { run: first as CodingWorkbenchRuntimeSnapshot | null } },
       );
+
+    it("keeps an unacknowledged recovery run in view through New task, until it is acknowledged", async () => {
+      const { result, rerender } = render(undefined, recovery(false));
+      await act(async () => {
+        await result.current.newTask();
+      });
+      // The only button that acknowledges the recovery is on the run's panel: it must stay.
+      expect(result.current.visibleRun).toBe(true);
+      rerender({ run: recovery(true) });
+      expect(result.current.visibleRun).toBe(false);
+    });
+
+    it("keeps an unacknowledged recovery run in view through a New task pick from Coding History", async () => {
+      const { result } = render("new:1", recovery(false));
+      await waitFor(() => expect(result.current.pending).toBe(false));
+      expect(result.current.visibleRun).toBe(true);
+    });
 
     it("lets New task detach the window from an acknowledged recovery run", async () => {
       const { result } = render();

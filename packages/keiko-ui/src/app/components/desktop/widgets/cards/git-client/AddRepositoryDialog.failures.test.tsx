@@ -79,6 +79,7 @@ const CODES: readonly (readonly [string, number, string])[] = [
   ["PAYLOAD_TOO_LARGE", 413, "gitClientWindow.addRepository.code.tooLarge"],
   ["PROJECT_EXISTS", 409, "gitClientWindow.addRepository.code.alreadyAdded"],
   ["PROJECT_IDENTITY_CHANGED", 409, "gitClientWindow.addRepository.code.identityChanged"],
+  ["PROJECT_LOCATION_UNREADABLE", 409, "gitClientWindow.addRepository.code.locationUnreadable"],
   ["INVALID_PATH", 400, "gitClientWindow.addRepository.refusal.folder-invalid"],
   ["PATH_NOT_FOUND", 400, "gitClientWindow.addRepository.refusal.folder-not-found"],
   ["GIT_CLONE_AUTH_FAILED", 409, "gitClientWindow.addRepository.code.authFailed"],

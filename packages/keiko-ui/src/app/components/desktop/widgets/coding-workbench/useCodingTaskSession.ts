@@ -398,8 +398,13 @@ function sessionRunVisible(
 ): boolean {
   if (input.active) return true;
   // A run that needs recovery stays in view so its panel is read, until the person leaves it with
-  // New task (F30): the run remains reachable from Coding History and never locks the window.
-  if (input.snapshot?.state === "recovery-required" && ignoredRun !== input.snapshot.runId) {
+  // New task (F30): the run remains reachable from Coding History and never locks the window. Only
+  // an acknowledged recovery can be left: until then no run can start, and the panel holds the only
+  // button that acknowledges it, so New task must not hide it.
+  if (
+    input.snapshot?.state === "recovery-required" &&
+    (ignoredRun !== input.snapshot.runId || input.snapshot.recoveryAcknowledged !== true)
+  ) {
     return true;
   }
   return (

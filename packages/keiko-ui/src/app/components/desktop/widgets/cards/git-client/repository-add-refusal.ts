@@ -53,6 +53,7 @@ type CodeMessageKey =
       | "tooLarge"
       | "alreadyAdded"
       | "identityChanged"
+      | "locationUnreadable"
       | "generic"}`
   | RefusalMessageKey;
 
@@ -74,6 +75,7 @@ const CODE_MESSAGE_KEYS: Readonly<Record<string, CodeMessageKey>> = {
   PAYLOAD_TOO_LARGE: "gitClientWindow.addRepository.code.tooLarge",
   PROJECT_EXISTS: "gitClientWindow.addRepository.code.alreadyAdded",
   PROJECT_IDENTITY_CHANGED: "gitClientWindow.addRepository.code.identityChanged",
+  PROJECT_LOCATION_UNREADABLE: "gitClientWindow.addRepository.code.locationUnreadable",
   INVALID_PATH: "gitClientWindow.addRepository.refusal.folder-invalid",
   PATH_NOT_FOUND: "gitClientWindow.addRepository.refusal.folder-not-found",
   PATH_NOT_DIRECTORY: "gitClientWindow.addRepository.refusal.folder-not-a-directory",

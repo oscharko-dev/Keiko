@@ -543,7 +543,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationUnregistered":
     "Keiko no longer finds this folder among the added folders. Add it again, then try again.",
   "codingWorkbench.repository.locationRunActive":
-    "A coding run is still active or waits for you to confirm its recovery. Open that run, confirm the recovery or stop it, then choose Retry.",
+    "A Coding run is still active or waits for you to acknowledge its recovery, in this or in another repository. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then choose Retry.",
   "codingWorkbench.repository.locationUnbound":
     "Reconnect this repository in Git, then choose Retry.",
   "codingWorkbench.repository.locationGitUnreadable":
@@ -553,16 +553,27 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeAction": "Remove repository…",
   "codingWorkbench.repository.removeTitle": "Remove {name} from Keiko?",
   "codingWorkbench.repository.removeBody":
-    "Keiko forgets this repository and its chats. The folder and its files stay on your disk.",
+    "Keiko forgets this repository and permanently deletes its chats. This cannot be undone. The folder and its files stay on your disk.",
   "codingWorkbench.repository.removeWithTasksBody":
-    "This repository still has Coding tasks. Removing it also deletes them from Coding History. The folder and its files stay on your disk.",
+    "This repository still has Coding tasks. Removing it also permanently deletes them from Coding History, together with its chats. This cannot be undone. The folder and its files stay on your disk.",
+  "codingWorkbench.repository.removeUnavailableNote":
+    "Keiko cannot find this folder right now. If it is on a drive that is not connected, connect it first: removing the repository deletes its chats for good.",
   "codingWorkbench.repository.removeConfirm": "Remove",
   "codingWorkbench.repository.removeWithTasksConfirm": "Remove with Coding tasks",
   "codingWorkbench.repository.removeCancel": "Cancel",
+  "codingWorkbench.repository.removeClose": "Close",
+  "codingWorkbench.repository.removed": "Removed {name} from Keiko.",
   "codingWorkbench.repository.removing": "Removing…",
   "codingWorkbench.repository.removeFailed": "Keiko could not remove this repository. Try again.",
+  "codingWorkbench.repository.removeTimeout":
+    "Keiko did not get an answer in time. The repository may still be removed in the background; check the repository list, or try again.",
+  "codingWorkbench.repository.removeMultiRoot":
+    "This repository is one folder of a workspace with several folders, so it cannot be removed here. Remove it from that workspace in Files first.",
+  "codingWorkbench.repository.removeNotPaired":
+    "Deleting Coding History needs this window to be paired with Keiko, so nothing was removed. Open Keiko through the launcher and remove the repository there.",
   "codingWorkbench.repository.removeRunActive":
-    "A Coding run is still active or waits for you to confirm its recovery. End it or confirm the recovery, then remove the repository.",
+    "A Coding run is still active or waits for you to acknowledge its recovery, in this or in another repository. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
+  "codingWorkbench.repository.removeOptionHint": "{path} · choose to remove it from Keiko",
   "codingWorkbench.repository.search": "Search repositories",
   "codingWorkbench.repository.searchBranch": "Search branches",
   "codingWorkbench.repository.noMatches": "No matching repositories.",
@@ -574,7 +585,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.chooseFolder": "Choose folder",
   "codingWorkbench.repository.unavailable": "unavailable",
   "codingWorkbench.repository.unavailableHelp":
-    "This repository is no longer available in Git. If its folder moved, choose Open folder… and select the new location; otherwise choose another repository or remove this one.",
+    "Keiko cannot find this repository's folder. If it moved, choose Open folder… and select the new location. To forget this repository, choose it in the repository list and confirm.",
+  "codingWorkbench.repository.changedHelp":
+    "The folder behind this repository changed since Keiko connected it, for example because it was deleted and cloned again. Choose Reconnect repository to use it again.",
+  "codingWorkbench.repository.unregisteredHelp":
+    "This folder is no longer one of Keiko's repositories. Choose another repository, or choose Open folder… to add it again.",
   "codingWorkbench.repository.reconnect": "Reconnect repository",
   "codingWorkbench.repository.reconnectFailed":
     "Keiko could not reconnect this repository. Open Git and reconnect it there, then choose it again.",
@@ -622,8 +637,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The repository path is not inside a local Git repository. Enter the path of an existing checkout.",
   "codingWorkbench.setup.unsafePath":
     "The repository path is outside the folders this installation may bind. Choose a folder inside an allowed workspace root.",
-  "codingWorkbench.setup.runActive":
-    "A coding run is still active or waits for you to confirm its recovery. Open that run, confirm the recovery or stop it, then try again.",
   "codingWorkbench.setup.lockContention":
     "Another action currently holds this task workspace. Wait a moment, then try again.",
   "codingWorkbench.setup.provisioningFailed":
@@ -1774,7 +1787,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedActiveRun":
     "Another run is still active in this task, so Keiko did not start a second one ({code}). Wait until it has finished or stop it, then start again.",
   "codingWorkbench.alert.startRefusedRecoveryRequired":
-    "A run in this task was interrupted and still needs your decision before anything new can start ({code}). Open that run and choose “Acknowledge recovery”, or start a new task, then start again.",
+    "A run in this task was interrupted and still needs your decision before anything new can start ({code}). Open that run and choose “Acknowledge recovery”, then start again.",
   "codingWorkbench.alert.startRefusedIssueContext":
     "Keiko could not read the issue this task is bound to ({code}). Check that you are still signed in to the issue tracker and that the issue still exists, then start again.",
   "codingWorkbench.alert.startRefusedDrift":

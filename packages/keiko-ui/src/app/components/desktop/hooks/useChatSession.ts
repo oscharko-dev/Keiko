@@ -789,10 +789,8 @@ export function notifyProjectRemoved(projectPath: string): void {
 }
 
 function removedProjectPath(event: Event): string | undefined {
-  const detail = (event as CustomEvent<unknown>).detail;
-  if (typeof detail !== "object" || detail === null) return undefined;
-  const projectPath = (detail as { projectPath?: unknown }).projectPath;
-  return typeof projectPath === "string" ? projectPath : undefined;
+  const detail = (event as CustomEvent<{ projectPath?: unknown } | null>).detail;
+  return typeof detail?.projectPath === "string" ? detail.projectPath : undefined;
 }
 
 function sessionWithoutProject(previous: SessionState, projectPath: string): SessionState {
@@ -836,7 +834,6 @@ function useRemovedProjectSync(
   refs: Parameters<typeof supersedeNavigationIntoRemovedProject>[1],
 ): void {
   useEffect(() => {
-    if (typeof window === "undefined") return;
     const onProjectRemoved = (event: Event): void => {
       const projectPath = removedProjectPath(event);
       if (projectPath === undefined) return;
@@ -1636,15 +1633,6 @@ function interpretCanonicalVoiceQueueOutcome(
   if (progress.inProgressPolls < CANONICAL_VOICE_IN_PROGRESS_MAX_POLLS) return undefined;
   runtime.onDeliveryDelayed();
   return { kind: "suspended" };
-}
-
-// A turn purged while its request was awaiting an answer (its project was removed) has nothing
-// left to retry or discard, so it must not hold the whole page's outbox suspended.
-function suspendCanonicalVoiceDeliveryOf(
-  item: CanonicalVoiceQueueItem,
-  queue: readonly CanonicalVoiceQueueItem[],
-): void {
-  if (queue.includes(item)) setCanonicalVoicePageOutboxSuspended(item.target.chat.id);
 }
 
 async function deliverCanonicalVoiceQueueItem(
@@ -5908,7 +5896,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ): boolean => {
       if (delivery === undefined) return false;
       if (delivery.kind === "suspended") {
-        suspendCanonicalVoiceDeliveryOf(item, canonicalVoiceQueueRef.current);
+        setCanonicalVoicePageOutboxSuspended(item.target.chat.id);
         return false;
       }
       if (delivery.kind === "aborted") {

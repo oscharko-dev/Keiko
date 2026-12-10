@@ -3,22 +3,18 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
 import { ApiError, deleteProject } from "@/lib/api";
 import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
-import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
-import { useModalInteractionLock } from "../../hooks/useModalInteractionLock";
-import { PRIMARY_BTN, SECONDARY_BTN } from "../cards/git-client/git-client-styles";
+import { ConfirmDialog } from "../cards/git-client/ConfirmDialog";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 
@@ -33,6 +29,20 @@ export function repositoryRemoveOption(t: CodingWorkbenchTranslate): {
   return { value: REMOVE_REPOSITORY_ACTION, label: t("codingWorkbench.repository.removeAction") };
 }
 
+/**
+ * A removal is a state-changing request, which the shared client gives no deadline, and the dialog
+ * is modal: a request that never answers must not trap the person. Like a reconnect, the wait ends
+ * after this long with a failure the person can retry or close; a removal the server finishes later
+ * still lands (the catalog and the session are told when it does).
+ */
+export const REMOVE_TIMEOUT_MS = 30_000;
+
+/**
+ * How long the second, destructive question stays inert after it appears. The first answer comes
+ * back under the pointer, so a double click would otherwise answer a question nobody could read.
+ */
+export const SECOND_QUESTION_ARM_MS = 600;
+
 function reportRemovalFailure(error: unknown): void {
   reportClientDiagnostic("[keiko] coding workbench repository removal failed", {
     kind: "other",
@@ -46,15 +56,20 @@ type RemovalStage = "confirm" | "confirm-with-tasks";
 
 /**
  * Why the last attempt failed: a Coding run still holds the runtime slot (its history must not
- * vanish under it), or any other failure, which only offers a retry.
+ * vanish under it), the request did not answer in time, the repository belongs to a workspace with
+ * several folders, the window is not paired (deleting Coding History needs the paired session),
+ * or any other failure, which only offers a retry. The workspace and pairing refusals are ones no
+ * retry changes.
  */
-type RemovalFailure = "run-active" | "other";
+type RemovalFailure = "run-active" | "timeout" | "multi-root" | "not-paired" | "other";
 
 interface RemovalState {
   /** The registered repository the dialog removes. */
   readonly target: string;
   readonly stage: RemovalStage;
   readonly busy: boolean;
+  /** False while the second question is still inert (see {@link SECOND_QUESTION_ARM_MS}). */
+  readonly armed: boolean;
   readonly failure?: RemovalFailure;
 }
 
@@ -73,20 +88,136 @@ const firstConfirmation = (target: string): RemovalState => ({
   target,
   stage: "confirm",
   busy: false,
+  armed: true,
 });
 
 const FAILURE_TEXT: Readonly<Record<RemovalFailure, CodingWorkbenchMessageKey>> = {
   "run-active": "codingWorkbench.repository.removeRunActive",
+  timeout: "codingWorkbench.repository.removeTimeout",
+  "multi-root": "codingWorkbench.repository.removeMultiRoot",
+  "not-paired": "codingWorkbench.repository.removeNotPaired",
   other: "codingWorkbench.repository.removeFailed",
 };
 
+// A refusal no retry changes: the dialog then only offers to close.
+const PERMANENT_FAILURES: ReadonlySet<RemovalFailure> = new Set(["multi-root", "not-paired"]);
+
+function failureOf(error: unknown): RemovalFailure {
+  if (!(error instanceof ApiError)) return "other";
+  if (error.code === "ACTIVE_RUN_CONFLICT") return "run-active";
+  // Coding History is read and destroyed only with the paired session: without it the server
+  // answers exactly what an unpaired Coding History read gets, and removes nothing.
+  if (error.code === "CODING_HISTORY_UNAVAILABLE") return "not-paired";
+  // The server refuses a repository that is one root of a multi-root workspace with a plain
+  // invalid-request answer; the person removes the folder from that workspace first.
+  return error.status === 400 ? "multi-root" : "other";
+}
+
+/**
+ * A repository another window or tab already removed is gone, which is what was asked for. Only
+ * the store's own "not found" means that: the unpaired refusal is a 404 too, and its repository is
+ * still there.
+ */
+function alreadyRemoved(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND";
+}
+
 function removalAnswer(error: unknown, state: RemovalState): RemovalState {
   const { target, stage } = state;
-  const code = error instanceof ApiError ? error.code : undefined;
-  if (code === "PROJECT_HAS_CODING_TASKS")
-    return { target, stage: "confirm-with-tasks", busy: false };
-  const failure = code === "ACTIVE_RUN_CONFLICT" ? "run-active" : "other";
-  return { target, stage, busy: false, failure };
+  if (error instanceof ApiError && error.code === "PROJECT_HAS_CODING_TASKS") {
+    return { target, stage: "confirm-with-tasks", busy: false, armed: false };
+  }
+  return { target, stage, busy: false, armed: true, failure: failureOf(error) };
+}
+
+/** Arms the second question once the pause has passed; any other state needs nothing. */
+function useArmSecondQuestion(
+  state: RemovalState | null,
+  setState: (update: (current: RemovalState | null) => RemovalState | null) => void,
+): void {
+  const pending = state !== null && !state.armed;
+  const target = state?.target;
+  useEffect(() => {
+    if (!pending) return undefined;
+    const timer = setTimeout(() => {
+      setState((current) =>
+        current !== null && current.target === target ? { ...current, armed: true } : current,
+      );
+    }, SECOND_QUESTION_ARM_MS);
+    return (): void => {
+      clearTimeout(timer);
+    };
+  }, [pending, target, setState]);
+}
+
+type SetRemovalState = (
+  update: RemovalState | null | ((c: RemovalState | null) => RemovalState | null),
+) => void;
+
+// Counts the attempts and the dialog's closings: only the latest attempt may change what the dialog
+// shows, but a removal that did happen is always told to the catalog and the session.
+type AttemptCounter = { current: number };
+
+/** What a removal that happened sets in motion; a failing follow-up never reads as a failed removal. */
+function useFinishRemoval(
+  attempt: AttemptCounter,
+  setState: SetRemovalState,
+  onRemoved: (path: string) => void,
+): (target: string) => void {
+  return useCallback(
+    (target: string): void => {
+      attempt.current += 1;
+      setState((current) => (current?.target === target ? null : current));
+      // An open Coding History still lists the tasks that went with the repository.
+      window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
+      try {
+        onRemoved(target);
+      } catch (error) {
+        reportClientDiagnostic("[keiko] coding workbench repository removal follow-up failed", {
+          kind: "other",
+          errorKind: bffRequestErrorKind(error),
+          errorEvidence: clientErrorEvidence(error),
+          correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
+        });
+      }
+    },
+    [attempt, onRemoved, setState],
+  );
+}
+
+/** Sends one removal request and settles it: the removal, the second question or a failure. */
+function submitRemoval(
+  state: RemovalState,
+  attempt: AttemptCounter,
+  setState: SetRemovalState,
+  finish: (target: string) => void,
+): void {
+  const mine = ++attempt.current;
+  const { target, stage } = state;
+  setState({ target, stage, busy: true, armed: true });
+  const deadline = setTimeout(() => {
+    if (attempt.current !== mine) return;
+    reportRemovalFailure(new DOMException("The removal did not answer in time.", "TimeoutError"));
+    setState({ target, stage, busy: false, armed: true, failure: "timeout" });
+  }, REMOVE_TIMEOUT_MS);
+  deleteProject(target, { removeCodingHistory: stage === "confirm-with-tasks" }).then(
+    () => {
+      clearTimeout(deadline);
+      finish(target);
+    },
+    (error: unknown) => {
+      clearTimeout(deadline);
+      if (alreadyRemoved(error)) {
+        finish(target);
+        return;
+      }
+      if (attempt.current !== mine) return;
+      const answer = removalAnswer(error, state);
+      // The confirmation question is the expected answer; any other failure leaves its cause.
+      if (answer.failure !== undefined) reportRemovalFailure(error);
+      setState(answer);
+    },
+  );
 }
 
 // The server refuses a repository that still holds Coding tasks until the person confirmed removing
@@ -96,6 +227,7 @@ export function useRepositoryRemoval(
   onRemoved: (path: string) => void,
 ): RepositoryRemoval {
   const [state, setState] = useState<RemovalState | null>(null);
+  const attempt = useRef(0);
   const start = useCallback(
     (value: string): boolean => {
       if (value !== REMOVE_REPOSITORY_ACTION) return false;
@@ -108,137 +240,119 @@ export function useRepositoryRemoval(
     setState(firstConfirmation(path));
   }, []);
   const cancel = useCallback((): void => {
+    attempt.current += 1;
     setState(null);
   }, []);
+  useArmSecondQuestion(state, setState);
+  const finish = useFinishRemoval(attempt, setState, onRemoved);
   const confirm = useCallback((): void => {
-    if (state === null || state.busy) return;
-    setState({ target: state.target, stage: state.stage, busy: true });
-    const removeCodingHistory = state.stage === "confirm-with-tasks";
-    deleteProject(state.target, { removeCodingHistory })
-      .then(() => {
-        setState(null);
-        // An open Coding History still lists the tasks that went with the repository.
-        window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
-        onRemoved(state.target);
-      })
-      .catch((error: unknown) => {
-        const answer = removalAnswer(error, state);
-        // The confirmation question is the expected answer; any other failure leaves its cause.
-        if (answer.failure !== undefined) reportRemovalFailure(error);
-        setState(answer);
-      });
-  }, [onRemoved, state]);
+    if (state === null || state.busy || !state.armed) return;
+    submitRemoval(state, attempt, setState, finish);
+  }, [finish, state]);
   return { open: state !== null, state, start, startFor, cancel, confirm };
 }
 
-const OVERLAY_STYLE: CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  zIndex: 100,
-  display: "grid",
-  placeItems: "center",
-  background: "color-mix(in oklch, var(--surface-primary) 45%, transparent)",
+const PATH_STYLE: CSSProperties = {
+  margin: 0,
+  font: "var(--text-caption) / 1.4 var(--font-mono)",
+  color: "var(--fg-muted)",
+  overflowWrap: "anywhere",
 };
 
-const PANEL_STYLE: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-4)",
-  width: "min(440px, calc(100vw - 48px))",
-  padding: "var(--space-5)",
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-lg)",
-  background: "var(--surface-primary)",
-  boxShadow: "var(--shadow-pop)",
+const NOTE_STYLE: CSSProperties = {
+  margin: 0,
+  font: "var(--text-body) / 1.5 var(--font-ui)",
+  color: "var(--fg-muted)",
 };
 
-function RemoveDialogActions({
+function RemoveDialogDetails({
   state,
-  removal,
+  unavailable,
   t,
 }: {
   readonly state: RemovalState;
-  readonly removal: RepositoryRemoval;
+  readonly unavailable: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const { cancel, confirm } = removal;
-  const confirmKey =
-    state.stage === "confirm-with-tasks"
-      ? "codingWorkbench.repository.removeWithTasksConfirm"
-      : "codingWorkbench.repository.removeConfirm";
   return (
-    <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-3)" }}>
-      <button type="button" style={SECONDARY_BTN} onClick={cancel} disabled={state.busy}>
-        {t("codingWorkbench.repository.removeCancel")}
-      </button>
-      <button type="button" style={PRIMARY_BTN} onClick={confirm} disabled={state.busy}>
-        {state.busy ? t("codingWorkbench.repository.removing") : t(confirmKey)}
-      </button>
-    </div>
+    <>
+      <p style={PATH_STYLE}>{state.target}</p>
+      {unavailable ? (
+        <p style={NOTE_STYLE}>{t("codingWorkbench.repository.removeUnavailableNote")}</p>
+      ) : null}
+      {state.failure === undefined ? null : (
+        <p role="alert" style={NOTE_STYLE}>
+          {t(FAILURE_TEXT[state.failure])}
+        </p>
+      )}
+    </>
   );
 }
 
-function useEscapeToCancel(open: boolean, busy: boolean, cancel: () => void): void {
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape" && !busy) cancel();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return (): void => {
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, busy, cancel]);
+interface QuestionTexts {
+  readonly body: string;
+  readonly cancelLabel: string;
+  /** Absent when only closing is left (a refusal no retry changes). */
+  readonly confirmLabel: string | undefined;
 }
 
-// The title and the body share one size, so the question never reads smaller than its explanation.
-const DIALOG_TEXT: CSSProperties = { margin: 0, font: "var(--text-body) / 1.5 var(--font-ui)" };
+function questionTexts(state: RemovalState, t: CodingWorkbenchTranslate): QuestionTexts {
+  const second = state.stage === "confirm-with-tasks";
+  const permanent = state.failure !== undefined && PERMANENT_FAILURES.has(state.failure);
+  const confirmKey = second
+    ? "codingWorkbench.repository.removeWithTasksConfirm"
+    : "codingWorkbench.repository.removeConfirm";
+  return {
+    body: t(
+      second
+        ? "codingWorkbench.repository.removeWithTasksBody"
+        : "codingWorkbench.repository.removeBody",
+    ),
+    cancelLabel: t(
+      permanent
+        ? "codingWorkbench.repository.removeClose"
+        : "codingWorkbench.repository.removeCancel",
+    ),
+    confirmLabel: permanent
+      ? undefined
+      : t(state.busy ? "codingWorkbench.repository.removing" : confirmKey),
+  };
+}
 
 export function RepositoryRemoveDialog({
   removal,
   nameOf,
+  isUnavailable,
   t,
 }: {
   readonly removal: RepositoryRemoval;
   /** The name the dialog shows for the repository at a path. */
   readonly nameOf: (path: string) => string;
+  /** Whether the folder at a path cannot be found right now (it may be on a drive not connected). */
+  readonly isUnavailable: (path: string) => boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const { open, state, cancel } = removal;
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: dialogRef, active: open });
-  useEscapeToCancel(open, state?.busy === true, cancel);
-  const descriptionId = useId();
+  const { state, cancel, confirm } = removal;
   if (state === null) return null;
-  const title = t("codingWorkbench.repository.removeTitle", { name: nameOf(state.target) });
-  const bodyKey =
-    state.stage === "confirm-with-tasks"
-      ? "codingWorkbench.repository.removeWithTasksBody"
-      : "codingWorkbench.repository.removeBody";
-  const dialog = (
-    <div
-      ref={dialogRef}
-      role="alertdialog"
-      aria-modal="true"
-      aria-label={title}
-      aria-describedby={descriptionId}
-      tabIndex={-1}
-      style={OVERLAY_STYLE}
+  const { body, cancelLabel, confirmLabel } = questionTexts(state, t);
+  return (
+    <ConfirmDialog
+      title={t("codingWorkbench.repository.removeTitle", { name: nameOf(state.target) })}
+      body={body}
+      cancelLabel={cancelLabel}
+      confirmLabel={confirmLabel}
+      tone="danger"
+      confirmBlocked={state.busy || !state.armed}
+      cancelFocusKey={state.stage}
+      announcement={state.stage === "confirm-with-tasks" ? body : ""}
+      onCancel={cancel}
+      onConfirm={(event): void => {
+        // The second question must never be answered by the click that answered the first.
+        if (event.detail > 1) return;
+        confirm();
+      }}
     >
-      <section style={PANEL_STYLE}>
-        <h2 style={{ ...DIALOG_TEXT, fontWeight: "var(--weight-semibold)" }}>{title}</h2>
-        <p id={descriptionId} style={{ ...DIALOG_TEXT, color: "var(--fg-muted)" }}>
-          {t(bodyKey)}
-        </p>
-        {state.failure === undefined ? null : (
-          <p role="alert" style={{ ...DIALOG_TEXT, color: "var(--fg-muted)" }}>
-            {t(FAILURE_TEXT[state.failure])}
-          </p>
-        )}
-        <RemoveDialogActions state={state} removal={removal} t={t} />
-      </section>
-    </div>
+      <RemoveDialogDetails state={state} unavailable={isUnavailable(state.target)} t={t} />
+    </ConfirmDialog>
   );
-  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
 }

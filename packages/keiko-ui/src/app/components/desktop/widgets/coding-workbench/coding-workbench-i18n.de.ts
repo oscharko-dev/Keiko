@@ -573,7 +573,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationUnregistered":
     "Keiko findet diesen Ordner nicht mehr unter den hinzugefügten Ordnern. Füge ihn erneut hinzu und versuche es dann noch einmal.",
   "codingWorkbench.repository.locationRunActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf, bestätige die Wiederherstellung oder beende ihn und wähle dann „Erneut versuchen“.",
+    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst, in diesem oder in einem anderen Repository. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“, dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationUnbound":
     "Verbinde dieses Repository in Git erneut und wähle dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationGitUnreadable":
@@ -583,17 +583,28 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeAction": "Repository entfernen…",
   "codingWorkbench.repository.removeTitle": "{name} aus Keiko entfernen?",
   "codingWorkbench.repository.removeBody":
-    "Keiko vergisst dieses Repository und seine Chats. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+    "Keiko vergisst dieses Repository und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeWithTasksBody":
-    "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie auch aus dem Coding-Verlauf gelöscht. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+    "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus der Coding History gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+  "codingWorkbench.repository.removeUnavailableNote":
+    "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst: Beim Entfernen werden die Chats des Repositorys endgültig gelöscht.",
   "codingWorkbench.repository.removeConfirm": "Entfernen",
   "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
   "codingWorkbench.repository.removeCancel": "Abbrechen",
+  "codingWorkbench.repository.removeClose": "Schließen",
+  "codingWorkbench.repository.removed": "{name} wurde aus Keiko entfernt.",
   "codingWorkbench.repository.removing": "Wird entfernt…",
   "codingWorkbench.repository.removeFailed":
     "Keiko konnte dieses Repository nicht entfernen. Versuche es erneut.",
+  "codingWorkbench.repository.removeTimeout":
+    "Keiko hat nicht rechtzeitig eine Antwort bekommen. Das Repository kann im Hintergrund noch entfernt werden; prüfe die Repository-Liste oder versuche es erneut.",
+  "codingWorkbench.repository.removeMultiRoot":
+    "Dieses Repository ist ein Ordner eines Arbeitsbereichs mit mehreren Ordnern und lässt sich hier nicht entfernen. Entferne es zuerst in Dateien aus diesem Arbeitsbereich.",
+  "codingWorkbench.repository.removeNotPaired":
+    "Zum Löschen der Coding History muss dieses Fenster mit Keiko gekoppelt sein, daher wurde nichts entfernt. Öffne Keiko über den Launcher und entferne das Repository dort.",
   "codingWorkbench.repository.removeRunActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Beende ihn oder bestätige die Wiederherstellung und entferne das Repository dann.",
+    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst, in diesem oder in einem anderen Repository. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
+  "codingWorkbench.repository.removeOptionHint": "{path} · wähle es, um es aus Keiko zu entfernen",
   "codingWorkbench.repository.search": "Repositories suchen",
   "codingWorkbench.repository.searchBranch": "Branches suchen",
   "codingWorkbench.repository.noMatches": "Keine passenden Repositories.",
@@ -605,7 +616,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.chooseFolder": "Ordner wählen",
   "codingWorkbench.repository.unavailable": "nicht verfügbar",
   "codingWorkbench.repository.unavailableHelp":
-    "Dieses Repository ist in Git nicht mehr verfügbar. Wurde der Ordner verschoben, wähle „Ordner öffnen…“ und dann den neuen Ort; sonst wähle ein anderes Repository oder entferne dieses.",
+    "Keiko findet den Ordner dieses Repositorys nicht. Wurde er verschoben, wähle „Ordner öffnen…“ und dann den neuen Ort. Um dieses Repository zu vergessen, wähle es in der Repository-Liste und bestätige.",
+  "codingWorkbench.repository.changedHelp":
+    "Der Ordner hinter diesem Repository hat sich verändert, seit Keiko ihn verbunden hat, zum Beispiel weil er gelöscht und neu geklont wurde. Wähle „Repository erneut verbinden“, um ihn wieder zu nutzen.",
+  "codingWorkbench.repository.unregisteredHelp":
+    "Dieser Ordner gehört nicht mehr zu den Repositories von Keiko. Wähle ein anderes Repository oder „Ordner öffnen…“, um ihn erneut hinzuzufügen.",
   "codingWorkbench.repository.reconnect": "Repository erneut verbinden",
   "codingWorkbench.repository.reconnectFailed":
     "Keiko konnte dieses Repository nicht erneut verbinden. Öffne Git, verbinde es dort erneut und wähle es dann noch einmal.",
@@ -654,8 +669,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Repository-Pfad liegt in keinem lokalen Git-Repository. Gib den Pfad eines vorhandenen Checkouts an.",
   "codingWorkbench.setup.unsafePath":
     "Der Repository-Pfad liegt außerhalb der Ordner, die diese Installation binden darf. Wähle einen Ordner innerhalb eines erlaubten Workspace-Roots.",
-  "codingWorkbench.setup.runActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf, bestätige die Wiederherstellung oder beende ihn und versuche es dann erneut.",
   "codingWorkbench.setup.lockContention":
     "Eine andere Aktion hält diesen Task Workspace gerade. Warte einen Moment und versuche es dann erneut.",
   "codingWorkbench.setup.provisioningFailed":
@@ -1840,7 +1853,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedActiveRun":
     "In dieser Aufgabe läuft noch ein anderer Lauf, deshalb hat Keiko keinen zweiten gestartet ({code}). Warte, bis er beendet ist, oder stoppe ihn, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedRecoveryRequired":
-    "Ein Lauf dieser Aufgabe wurde unterbrochen und braucht noch deine Entscheidung, bevor etwas Neues starten kann ({code}). Öffne diesen Lauf und wähle „Wiederherstellung bestätigen“ oder starte eine neue Aufgabe, und starte dann erneut.",
+    "Ein Lauf dieser Aufgabe wurde unterbrochen und braucht noch deine Entscheidung, bevor etwas Neues starten kann ({code}). Öffne diesen Lauf und wähle „Wiederherstellung bestätigen“, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedIssueContext":
     "Keiko konnte das Issue, an das diese Aufgabe gebunden ist, nicht lesen ({code}). Prüfe, ob du noch im Issue-Tracker angemeldet bist und das Issue noch existiert, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedDrift":

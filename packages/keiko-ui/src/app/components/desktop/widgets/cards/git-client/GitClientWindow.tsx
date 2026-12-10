@@ -1642,7 +1642,8 @@ export function GitClientWindow({
       (res) => {
         if (reposRequestSequenceRef.current !== requestSequence) return;
         // A root the read surface refuses as Keiko's own (its program files, ADR-0121 D9) has no Git
-        // view; an inaccessible repository stays listed so it can be removed (#4667).
+        // view. An inaccessible repository stays listed, so it never vanishes without a word; it is
+        // removed from the Coding Workbench's repository list, which its message names (#4667).
         setRepositories(res.projects.filter(listedRegistration));
         setReposLoading(false);
       },

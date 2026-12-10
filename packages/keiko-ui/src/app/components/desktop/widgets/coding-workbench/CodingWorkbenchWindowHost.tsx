@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   ClientCodingWorkbenchActivationTrigger,
   ClientCodingWorkbenchRepositorySource,
@@ -127,15 +127,20 @@ function shellSeed(context: WindowRenderContext): { readonly root: string | null
   return typeof context.selectedRoot === "string" ? { root: context.selectedRoot } : null;
 }
 
+// What a window that forgot its repository decided: none, and the shell's own is not asked again.
+const FORGOTTEN_SEED = { root: null } as const;
+
 function useShellSeedRoot(
   context: WindowRenderContext,
   cfgRoot: string | undefined,
-): string | null | undefined {
+): { readonly root: string | null | undefined; readonly forget: () => void } {
   const workspace = useOptionalActiveWorkspace();
   const seed = useRef<{ readonly root: string | null } | null>(null);
+  // A removed repository must not come back through the seed that once named it.
+  const [forgotten, setForgotten] = useState(false);
   if (seed.current === null && cfgRoot === undefined && activeBindingKnown(workspace))
     seed.current = shellSeed(context);
-  const decided = seed.current;
+  const decided = forgotten ? FORGOTTEN_SEED : seed.current;
   const reported = useRef(false);
   useEffect((): void => {
     if (decided === null || reported.current) return;
@@ -145,7 +150,7 @@ function useShellSeedRoot(
       newClientCorrelationId(),
     );
   }, [decided]);
-  return decided?.root;
+  return { root: decided?.root, forget: (): void => setForgotten(true) };
 }
 
 function repositorySourceOf(
@@ -183,10 +188,12 @@ function useWindowRepository(
 ): {
   readonly root: string | undefined;
   readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
+  /** Ends the window's repository for good: it returns to its setup, whatever seeded it. */
+  readonly forgetRepository: () => void;
 } {
   const workspace = useOptionalActiveWorkspace();
   const cfgRoot = typeof cfg.repositoryPath === "string" ? cfg.repositoryPath : undefined;
-  const decidedSeed = useShellSeedRoot(context, cfgRoot);
+  const { root: decidedSeed, forget: forgetRepository } = useShellSeedRoot(context, cfgRoot);
   const active = workspace?.activeInstance ?? null;
   // A pinned repository keeps the window's identity while the workspace is gone or unreadable. It
   // is not a selection: once another window moved the active workspace elsewhere, this window
@@ -201,6 +208,7 @@ function useWindowRepository(
   return {
     root: ownRoot ?? seedRoot ?? undefined,
     activationTrigger: activationTriggerOf(source, cfg.repositoryPinned === true),
+    forgetRepository,
   };
 }
 
@@ -222,7 +230,7 @@ export function CodingWorkbenchWindowHost({
   readonly cfg: WindowCfgRecord;
   readonly context: WindowRenderContext;
 }): ReactNode {
-  const { root, activationTrigger } = useWindowRepository(cfg, context);
+  const { root, activationTrigger, forgetRepository } = useWindowRepository(cfg, context);
   const historySelection =
     typeof cfg.historySelection === "string" ? cfg.historySelection : undefined;
   const restoringHistory = isHistoryRestore(historySelection);
@@ -248,8 +256,11 @@ export function CodingWorkbenchWindowHost({
           // diagnostics were removed here (they showed up server-side as warn-level client
           // failures for an ordinary pick). The run-start request already carries the bound
           // repository and target branch for the operation that actually matters.
+          // An empty path is the removal of the window's repository: no repository at all, never a
+          // repository named "" that later runs and branch picks would carry along.
+          if (repositoryPath === "") forgetRepository();
           context.updateCfg({
-            repositoryPath,
+            repositoryPath: repositoryPath === "" ? undefined : repositoryPath,
             targetBranch: undefined,
             targetBranchRoot: undefined,
             executionLocation: undefined,

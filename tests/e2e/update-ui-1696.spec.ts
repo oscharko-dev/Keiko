@@ -36,6 +36,11 @@ const AXE_SOURCE = readFileSync(
   createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
   "utf8",
 );
+// The proof names the axe-core build that actually ran, read from the installed package, so a
+// dependency update can never leave an older version in the evidence.
+const AXE_VERSION = (
+  createRequire(import.meta.url)("axe-core/package.json") as { readonly version: string }
+).version;
 // WCAG 2.0/2.1/2.2 A + AA is the declared evidence standard. `runAxe` returns only rules selected
 // by these tags, so every returned violation is gating regardless of axe impact classification.
 const WCAG_AA_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] as const;
@@ -1772,7 +1777,7 @@ function writeA11yProof(a11yCaptures: readonly A11yCapture[], cssHash: string): 
     issue: 3405,
     epic: 3403,
     verdict: "PASS",
-    tool: "axe-core 4.12.1",
+    tool: `axe-core ${AXE_VERSION}`,
     cssSha256: cssHash,
     sourceProvenanceVersion: 2,
     sourceFiles: updateSourceFiles(),

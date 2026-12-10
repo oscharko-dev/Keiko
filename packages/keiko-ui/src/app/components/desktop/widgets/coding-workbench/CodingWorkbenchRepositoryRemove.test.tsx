@@ -1,17 +1,21 @@
 // A registered repository can be removed from Keiko from the composer's repository menu, after an
 // explicit confirmation; a repository that holds Coding tasks asks a second, explicit question.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-api";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { CodingWorkbenchRepositorySelector } from "./CodingWorkbenchRepositorySelector";
+import { REMOVE_TIMEOUT_MS, SECOND_QUESTION_ARM_MS } from "./CodingWorkbenchRepositoryRemove";
 import {
   ActiveWorkspaceProvider,
   type ActiveWorkspaceApi,
 } from "../../context/ActiveWorkspaceContext";
+import { AnnouncerProvider } from "../../context/AnnouncerContext";
 
 const selectableRepositories = vi.hoisted(() => vi.fn());
 vi.mock("./codingWorkbenchRepositories", () => ({ selectableRepositories }));
@@ -35,6 +39,17 @@ const reportClientDiagnostic = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
   reportClientDiagnostic,
+}));
+
+// The chat session the shell owns: the selector reads which project it shows and opens another one
+// after the shown one was removed.
+const sessionCatalog = vi.hoisted(() => ({ current: null as unknown }));
+const openProject = vi.hoisted(() => vi.fn());
+const cancelSend = vi.hoisted(() => vi.fn());
+vi.mock("../../context/ChatSessionContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../context/ChatSessionContext")>()),
+  useOptionalChatSessionCatalog: (): unknown => sessionCatalog.current,
+  useOptionalChatSessionActions: (): unknown => ({ openProject, cancelSend }),
 }));
 
 function project(path: string): ProjectWithAvailability {
@@ -71,14 +86,40 @@ function activeWorkspace(refresh: () => Promise<boolean>): ActiveWorkspaceApi {
   };
 }
 
-async function openMenu(
-  locked = false,
-  others: readonly ProjectWithAvailability[] = [],
-  onSelect: (root: string) => void = vi.fn(),
-  refresh: () => Promise<boolean> = vi.fn(() => Promise.resolve(true)),
-): Promise<ReturnType<typeof userEvent.setup>> {
-  const user = userEvent.setup();
-  selectableRepositories.mockResolvedValue([project("/work/app"), ...others]);
+interface MenuOptions {
+  readonly locked?: boolean;
+  readonly others?: readonly ProjectWithAvailability[];
+  readonly onSelect?: (root: string) => void;
+  readonly refresh?: () => Promise<boolean>;
+  readonly userOptions?: Parameters<typeof userEvent.setup>[0];
+  readonly wrap?: (children: ReactNode) => ReactNode;
+}
+
+function selector(options: MenuOptions): ReactNode {
+  return (
+    <ActiveWorkspaceProvider
+      value={activeWorkspace(options.refresh ?? vi.fn(() => Promise.resolve(true)))}
+    >
+      <AnnouncerProvider>
+        <CodingWorkbenchRepositorySelector
+          root="/work/app"
+          branch={null}
+          location="local"
+          locked={options.locked ?? false}
+          onSelect={options.onSelect ?? vi.fn()}
+          onSelectBranch={vi.fn()}
+          onSelectLocation={vi.fn()}
+          onOpenGit={vi.fn()}
+          placement="composer"
+        />
+      </AnnouncerProvider>
+    </ActiveWorkspaceProvider>
+  );
+}
+
+async function openMenu(options: MenuOptions = {}): Promise<ReturnType<typeof userEvent.setup>> {
+  const user = userEvent.setup(options.userOptions);
+  selectableRepositories.mockResolvedValue([project("/work/app"), ...(options.others ?? [])]);
   listBranches.mockResolvedValue({
     schemaVersion: "1",
     root: "/work/app",
@@ -87,29 +128,38 @@ async function openMenu(
     branches: [{ name: "main", headRefHash: "a".repeat(40), current: true }],
     truncated: false,
   });
-  render(
-    <ActiveWorkspaceProvider value={activeWorkspace(refresh)}>
-      <CodingWorkbenchRepositorySelector
-        root="/work/app"
-        branch={null}
-        location="local"
-        locked={locked}
-        onSelect={onSelect}
-        onSelectBranch={vi.fn()}
-        onSelectLocation={vi.fn()}
-        onOpenGit={vi.fn()}
-        placement="composer"
-      />
-    </ActiveWorkspaceProvider>,
-  );
+  render(selector(options));
   const repository = screen.getByRole("combobox", { name: "Choose coding repository" });
   await waitFor(() => expect(repository).toBeEnabled());
   await user.click(repository);
   return user;
 }
 
+async function openDialog(options: MenuOptions = {}): Promise<ReturnType<typeof userEvent.setup>> {
+  const user = await openMenu(options);
+  await user.click(screen.getByRole("option", { name: "Remove repository…" }));
+  return user;
+}
+
+const HAS_TASKS = (): ApiError => new ApiError("PROJECT_HAS_CODING_TASKS", "has tasks", 409);
+
+/** The second question's button, once it is armed and no longer inert. */
+async function armedSecondQuestion(): Promise<HTMLElement> {
+  const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
+  await waitFor(() => expect(second).toHaveAttribute("aria-disabled", "false"), {
+    timeout: SECOND_QUESTION_ARM_MS * 4,
+  });
+  return second;
+}
+
+/** The failure the open dialog shows (the shell's own announcer regions are alerts, too). */
+function dialogAlert(): Promise<HTMLElement> {
+  return within(screen.getByRole("alertdialog")).findByRole("alert");
+}
+
 afterEach(() => {
   vi.clearAllMocks();
+  sessionCatalog.current = null;
 });
 
 describe("Coding Workbench removes a repository from Keiko", () => {
@@ -127,6 +177,36 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     expect(selectableRepositories.mock.calls.length).toBeGreaterThan(loads);
   });
 
+  it("names the folder by its full path and says the chats are deleted for good", async () => {
+    await openDialog();
+    const dialog = screen.getByRole("alertdialog", { name: "Remove app from Keiko?" });
+    // Two entries of a moved folder share a name: only the path tells them apart.
+    expect(dialog).toHaveTextContent("/work/app");
+    expect(dialog).toHaveTextContent("permanently deletes its chats");
+    expect(dialog).toHaveTextContent("cannot be undone");
+    expect(dialog).not.toHaveTextContent("cannot find this folder");
+    expect(
+      await axe(document.body, { rules: { region: { enabled: false } } }),
+    ).toHaveNoViolations();
+  });
+
+  it("says why a folder that cannot be found right now is offered for removal", async () => {
+    const gone = { ...project("/work/moved-away"), available: false, workspaceAvailable: false };
+    const user = await openMenu({ others: [gone] });
+    await user.click(await screen.findByRole("option", { name: /moved-away/u }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove moved-away from Keiko?",
+    });
+    expect(dialog).toHaveTextContent("/work/moved-away");
+    expect(dialog).toHaveTextContent("Keiko cannot find this folder right now");
+  });
+
+  it("starts on Cancel and styles the removal as the destructive action", async () => {
+    await openDialog();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Remove" })).toHaveAttribute("data-tone", "danger");
+  });
+
   it("tells an open Coding History that tasks went with the repository", async () => {
     deleteProject.mockResolvedValue(undefined);
     const changed = vi.fn();
@@ -141,8 +221,8 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     }
   });
 
-  it("notifies nothing and records no diagnostic for a cancelled or confirmation-only answer", async () => {
-    deleteProject.mockRejectedValueOnce(new ApiError("PROJECT_HAS_CODING_TASKS", "has tasks", 409));
+  it("notifies nothing and records no diagnostic for the confirmation-only answer", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS());
     const changed = vi.fn();
     window.addEventListener(CODING_HISTORY_CHANGED, changed);
     try {
@@ -170,7 +250,7 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     try {
       const onSelect = vi.fn();
       const refresh = vi.fn(() => Promise.resolve(true));
-      const user = await openMenu(false, [], onSelect, refresh);
+      const user = await openMenu({ onSelect, refresh });
       await user.click(screen.getByRole("option", { name: "Remove repository…" }));
       await user.click(screen.getByRole("button", { name: "Remove" }));
       await waitFor(() => expect(onSelect).toHaveBeenCalledWith(""));
@@ -182,48 +262,332 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     }
   });
 
-  it("removes nothing when the person cancels", async () => {
-    const user = await openMenu();
-    await user.click(screen.getByRole("option", { name: "Remove repository…" }));
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+  it("removes nothing and notifies nothing when the person cancels", async () => {
+    const changed = vi.fn();
+    window.addEventListener(CODING_HISTORY_CHANGED, changed);
+    try {
+      const user = await openDialog();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(deleteProject).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(CODING_HISTORY_CHANGED, changed);
+    }
+  });
+
+  it("closes on Escape", async () => {
+    const user = await openDialog();
+    await user.keyboard("{Escape}");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(deleteProject).not.toHaveBeenCalled();
   });
 
-  it("asks a second question when Coding tasks would go with it, then removes them too", async () => {
-    deleteProject
-      .mockRejectedValueOnce(new ApiError("PROJECT_HAS_CODING_TASKS", "has tasks", 409))
-      .mockResolvedValueOnce(undefined);
-    const user = await openMenu();
+  it("announces the removal to a screen reader and returns focus to the picker", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("app-announcer-polite")).toHaveTextContent(
+        "Removed app from Keiko.",
+      ),
+    );
+  });
+
+  it("opens another project in the session when the removed one was the one it showed", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    const other = project("/work/other");
+    sessionCatalog.current = {
+      activeProject: project("/work/app"),
+      projects: [project("/work/app"), other],
+    };
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(openProject).toHaveBeenCalledWith(other));
+    expect(openProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the answer being written and forgets the chats of the removed repository", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    const chat = (id: string, projectPath: string): { id: string; projectPath: string } => ({
+      id,
+      projectPath,
+    });
+    sessionCatalog.current = {
+      activeProject: project("/work/app"),
+      projects: [project("/work/app"), project("/work/other")],
+      chats: [chat("chat-a", "/work/app"), chat("chat-b", "/work/other")],
+    };
+    const deleted: unknown[] = [];
+    const listener = (event: Event): void => {
+      deleted.push((event as CustomEvent<unknown>).detail);
+    };
+    window.addEventListener("keiko:chat-delete", listener);
+    try {
+      const user = await openDialog();
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(cancelSend).toHaveBeenCalledTimes(1));
+      // Only the removed repository's chats are forgotten, as a deleted chat is.
+      expect(deleted).toEqual([{ chatId: "chat-a" }]);
+    } finally {
+      window.removeEventListener("keiko:chat-delete", listener);
+    }
+  });
+
+  it("leaves the session's project alone when another repository is removed", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    sessionCatalog.current = {
+      activeProject: project("/work/other"),
+      projects: [project("/work/app"), project("/work/other")],
+    };
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(openProject).not.toHaveBeenCalled();
+    expect(cancelSend).not.toHaveBeenCalled();
+  });
+
+  it("moves focus to the repository field the window shows after the removal", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    // The window returns to its setup view: its repository field mounts new.
+    function Window(): ReactNode {
+      const [setup, setSetup] = useState(false);
+      return (
+        <div key={setup ? "setup" : "composer"}>
+          {selector({ onSelect: (root) => root === "" && setSetup(true) })}
+        </div>
+      );
+    }
+    selectableRepositories.mockResolvedValue([project("/work/app")]);
+    listBranches.mockResolvedValue({ schemaVersion: "1", root: "/work/app", branches: [] });
+    const user = userEvent.setup();
+    render(<Window />);
+    const repository = screen.getByRole("combobox", { name: "Choose coding repository" });
+    await waitFor(() => expect(repository).toBeEnabled());
+    await user.click(repository);
     await user.click(screen.getByRole("option", { name: "Remove repository…" }));
     await user.click(screen.getByRole("button", { name: "Remove" }));
-    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveFocus(),
+    );
+  });
+});
+
+describe("the second question for a repository with Coding tasks", () => {
+  it("asks it, then removes the tasks too once the person answers it", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValueOnce(undefined);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    const second = await armedSecondQuestion();
     expect(deleteProject).toHaveBeenCalledTimes(1);
     await user.click(second);
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(deleteProject).toHaveBeenLastCalledWith("/work/app", { removeCodingHistory: true });
   });
 
-  it("names a Coding run that still holds the slot when it refuses the removal", async () => {
-    deleteProject
-      .mockRejectedValueOnce(new ApiError("PROJECT_HAS_CODING_TASKS", "has tasks", 409))
-      .mockRejectedValueOnce(new ApiError("ACTIVE_RUN_CONFLICT", "run active", 409));
-    const user = await openMenu();
-    await user.click(screen.getByRole("option", { name: "Remove repository…" }));
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    await user.click(await screen.findByRole("button", { name: "Remove with Coding tasks" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A Coding run is still active or waits for you to confirm its recovery.",
-    );
-    expect(screen.getByRole("button", { name: "Remove with Coding tasks" })).toBeEnabled();
+  // B2: the answer to the first click arrives under the pointer, on the very button that now
+  // deletes the Coding tasks. The second click of a double click must not answer it.
+  it("is not answered by the second click of a double click", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
+    const user = await openDialog();
+    await user.dblClick(screen.getByRole("button", { name: "Remove" }));
+    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    expect(deleteProject).toHaveBeenCalledWith("/work/app", { removeCodingHistory: false });
+    // Nothing was removed: the question is still there to be read.
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
+    expect(second).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("offers to remove a registration whose folder is gone when it is chosen", async () => {
+  it("ignores a click on the second question before it is armed, and answers one after", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
+    await user.click(second);
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    await armedSecondQuestion();
+    await user.click(second);
+    await waitFor(() => expect(deleteProject).toHaveBeenCalledTimes(2));
+  });
+
+  it("moves focus to Cancel and announces the second question to a screen reader", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS());
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await screen.findByRole("button", { name: "Remove with Coding tasks" });
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
+    expect(within(screen.getByRole("alertdialog")).getByRole("status")).toHaveTextContent(
+      "still has Coding tasks. Removing it also permanently deletes them",
+    );
+  });
+
+  it("names a Coding run that still holds the slot when it refuses the removal", async () => {
+    deleteProject
+      .mockRejectedValueOnce(HAS_TASKS())
+      .mockRejectedValueOnce(new ApiError("ACTIVE_RUN_CONFLICT", "run active", 409));
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(await armedSecondQuestion());
+    const alert = await dialogAlert();
+    expect(alert).toHaveTextContent("A Coding run is still active");
+    // It says where to act, with the buttons' real names.
+    expect(alert).toHaveTextContent("Open that run in the Coding Workbench");
+    expect(alert).toHaveTextContent("“Acknowledge recovery” or “Stop run”");
+    expect(screen.getByRole("button", { name: "Remove with Coding tasks" })).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+  });
+});
+
+describe("a removal that cannot be completed", () => {
+  it("keeps the dialog open and says so when the removal fails", async () => {
+    deleteProject.mockRejectedValue(new ApiError("INTERNAL", "boom", 500));
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(await dialogAlert()).toHaveTextContent("Keiko could not remove this repository.");
+    expect(screen.getByRole("button", { name: "Remove" })).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+    expect(reportClientDiagnostic).toHaveBeenCalledWith(
+      "[keiko] coding workbench repository removal failed",
+      expect.objectContaining({ kind: "other", correlationId: expect.any(String) }),
+    );
+  });
+
+  it("treats a repository another window already removed as removed", async () => {
+    deleteProject.mockRejectedValue(new ApiError("NOT_FOUND", "Project not found.", 404));
+    const onSelect = vi.fn();
+    const user = await openDialog({ onSelect });
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(onSelect).toHaveBeenCalledWith("");
+    expect(reportClientDiagnostic).not.toHaveBeenCalledWith(
+      expect.stringContaining("repository removal failed"),
+      expect.anything(),
+    );
+  });
+
+  // The unpaired refusal is a 404 like a repository that is already gone, but the repository is
+  // still there: the dialog must not report it removed nor deselect it.
+  it("keeps a repository the server refused to remove without the paired session", async () => {
+    deleteProject
+      .mockRejectedValueOnce(HAS_TASKS())
+      .mockRejectedValueOnce(
+        new ApiError("CODING_HISTORY_UNAVAILABLE", "Coding task not available.", 404),
+      );
+    const onSelect = vi.fn();
+    const user = await openDialog({ onSelect });
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(await armedSecondQuestion());
+    expect(await dialogAlert()).toHaveTextContent("needs this window to be paired");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Remove with Coding tasks" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("offers only to close when a refusal can never succeed (a multi-root workspace)", async () => {
+    deleteProject.mockRejectedValue(
+      new ApiError("INVALID_REQUEST", "Project is bound to a multi-root workspace.", 400),
+    );
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(await dialogAlert()).toHaveTextContent("workspace with several folders");
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Try again", { exact: false })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("does not report a failing follow-up as a failed removal", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    const user = await openDialog({
+      onSelect: () => {
+        throw new Error("follow-up broke");
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(reportClientDiagnostic).toHaveBeenCalledWith(
+      "[keiko] coding workbench repository removal follow-up failed",
+      expect.objectContaining({ correlationId: expect.any(String) }),
+    );
+    expect(reportClientDiagnostic).not.toHaveBeenCalledWith(
+      "[keiko] coding workbench repository removal failed",
+      expect.anything(),
+    );
+  });
+
+  it("lets the person out of a request that never answers, by Cancel or Escape", async () => {
+    deleteProject.mockReturnValue(new Promise(() => undefined));
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.getByRole("button", { name: "Removing…" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("closes on Escape while the request runs", async () => {
+    deleteProject.mockReturnValue(new Promise(() => undefined));
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("still tells the catalog and the session when a cancelled request lands later", async () => {
+    let finish: () => void = () => undefined;
+    deleteProject.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    const onSelect = vi.fn();
+    const user = await openDialog({ onSelect });
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onSelect).not.toHaveBeenCalled();
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith(""));
+  });
+
+  it("ends the wait after the deadline with a failure the person can retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      deleteProject.mockReturnValue(new Promise(() => undefined));
+      const user = await openDialog({ userOptions: { advanceTimers: vi.advanceTimersByTime } });
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REMOVE_TIMEOUT_MS);
+      });
+      expect(await dialogAlert()).toHaveTextContent("did not get an answer in time");
+      expect(screen.getByRole("button", { name: "Remove" })).toHaveAttribute(
+        "aria-disabled",
+        "false",
+      );
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a registration whose folder is gone", () => {
+  it("offers to remove it when it is chosen and refreshes the active workspace", async () => {
     deleteProject.mockResolvedValue(undefined);
     const gone = { ...project("/work/moved-away"), available: false, workspaceAvailable: false };
     const onSelect = vi.fn();
     const refresh = vi.fn(() => Promise.resolve(true));
-    const user = await openMenu(false, [gone], onSelect, refresh);
+    const user = await openMenu({ others: [gone], onSelect, refresh });
     await user.click(await screen.findByRole("option", { name: /moved-away/u }));
     expect(
       await screen.findByRole("alertdialog", { name: "Remove moved-away from Keiko?" }),
@@ -231,23 +595,9 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(deleteProject).toHaveBeenCalledWith("/work/moved-away", { removeCodingHistory: false });
-    // The window keeps working in its own repository: only the gone registration left.
+    // The window keeps working in its own repository: only the gone registration left. The server
+    // detaches the active binding whenever it named the removed repository, so it is read again.
     expect(onSelect).not.toHaveBeenCalled();
-    expect(refresh).not.toHaveBeenCalled();
-  });
-
-  it("keeps the dialog open and says so when the removal fails", async () => {
-    deleteProject.mockRejectedValue(new ApiError("INTERNAL", "boom", 500));
-    const user = await openMenu();
-    await user.click(screen.getByRole("option", { name: "Remove repository…" }));
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Keiko could not remove this repository.",
-    );
-    expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
-    expect(reportClientDiagnostic).toHaveBeenCalledWith(
-      "[keiko] coding workbench repository removal failed",
-      expect.objectContaining({ kind: "other", correlationId: expect.any(String) }),
-    );
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
   });
 });

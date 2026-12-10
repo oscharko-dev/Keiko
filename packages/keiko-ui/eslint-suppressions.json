@@ -1039,14 +1039,6 @@
       "count": 1
     }
   },
-  "src/app/components/desktop/widgets/cards/git-client/WorktreeMutationConfirmDialog.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/git-client/git-client-ui.tsx": {
     "complexity": {
       "count": 1
