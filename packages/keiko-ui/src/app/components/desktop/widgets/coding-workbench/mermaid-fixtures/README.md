@@ -1,6 +1,6 @@
 # Mermaid output fixtures
 
-What Mermaid 12.3.0 really draws for seven diagram sources, with the Coding Workbench's own
+What Mermaid 12.4.1 really draws for seven diagram sources, with the Coding Workbench's own
 configuration (`mermaidConfig` in `../codingWorkbenchDiagram.ts`, dark theme), rendered by
 `mermaid.render` in Chromium. `codingWorkbenchDiagram.test.ts` checks the SVG allowlist against these
 files, so the allowlist is proven against real renderer output and not only against hand-written SVG.
@@ -33,3 +33,7 @@ in Chromium (Playwright), numbering the sources from 1 in this order, after
    `B -->|yes| C[Done]`
 
 Each `·` is a line break.
+
+Mermaid 12.4.1 (Dependabot #4668, 2026-12-10) draws all seven sources byte for byte as 12.3.0 did:
+both versions were rendered with this recipe, and the 12.3.0 run reproduced the committed files
+exactly before the folder was renamed.

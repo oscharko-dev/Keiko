@@ -66,6 +66,13 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: jsdom
         update-types: ["version-update:semver-major"]
+      # Next.js 16.5 grows the static export's first-load JavaScript past the ceiling in
+      # scripts/editor-bundle-size.budget.json (+746 B on Linux, #4670). It moves with the margin
+      # that reclaims it; config and framework stay one version.
+      - dependency-name: next
+        versions: [">=16.5.0"]
+      - dependency-name: eslint-config-next
+        versions: [">=16.5.0"]
       - dependency-name: axe-core
         versions: [">4.14.0"]
       # Stryker 10.1.1's instrumenter requires `@babel/core` and `@babel/parser` `~8.0.0`. Taking 8.1
