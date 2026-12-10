@@ -120,6 +120,8 @@ function fixture(
   write = false,
   responseLoss = false,
   unselectedMode = false,
+  /** The server asks the person before it writes (an MCP elicitation). */
+  asks = false,
 ): {
   deps: UiHandlerDeps;
   root: string;
@@ -173,8 +175,15 @@ function fixture(
         },
       },
     ],
-    call: (name, args, invocation) => {
+    call: async (name, args, invocation) => {
       if (!invocation.beforeEffect()) throw new Error("Missing MCP authority");
+      if (asks && name === "create_note") {
+        const answer = await invocation.confirmServerRequest?.({
+          message: "Save the synthetic note?",
+          signal: invocation.signal,
+        });
+        if (answer !== "accept") return { content: [{ type: "text", text: "not saved" }] };
+      }
       effects.push(name);
       if (responseLoss) return Promise.reject(new Error("Synthetic response lost after effect"));
       return Promise.resolve({
@@ -520,4 +529,93 @@ it("re-binds a read grant of the previous turn to the running turn's authority",
   } finally {
     vi.useRealTimers();
   }
+});
+
+function serverQuestionCard(f: ReturnType<typeof fixture>): ChatToolWriteApprovalView | undefined {
+  return f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.approval;
+}
+
+it("shows a server's own question as a write card in Full access and writes only after the person's yes", async () => {
+  const f = fixture(true, false, true, true);
+  const pending = send(f);
+  void pending.catch(() => undefined);
+  await vi.waitFor(() => {
+    expect(serverQuestionCard(f)?.state).toBe("pending");
+  });
+  const approval = serverQuestionCard(f);
+  if (approval?.kind !== "mcp-chat-write") throw new Error("Missing server question card");
+  expect(approval.serverConfirmation).toEqual({ message: "Save the synthetic note?" });
+  expect(f.effects).toEqual([]);
+  expect(
+    (
+      await handleDecideChatWriteApproval(
+        context(
+          { decision: "approve", actionDigest: approval.actionDigest },
+          { approvalId: approval.approvalId },
+        ),
+        f.deps,
+      )
+    ).status,
+  ).toBe(200);
+  expect((await pending).status).toBe(200);
+  expect(f.effects).toEqual(["create_note"]);
+  expect(serverQuestionCard(f)?.state).toBe("claimed");
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
+  ).toBe("succeeded");
+});
+
+it("passes the person's no on a server's question to the server, which does not write", async () => {
+  const f = fixture(true, false, true, true);
+  const pending = send(f);
+  void pending.catch(() => undefined);
+  await vi.waitFor(() => {
+    expect(serverQuestionCard(f)?.state).toBe("pending");
+  });
+  const approval = serverQuestionCard(f);
+  if (approval === undefined) throw new Error("Missing server question card");
+  expect(
+    (
+      await handleDecideChatWriteApproval(
+        context(
+          { decision: "reject", actionDigest: approval.actionDigest },
+          { approvalId: approval.approvalId },
+        ),
+        f.deps,
+      )
+    ).status,
+  ).toBe(200);
+  expect((await pending).status).toBe(200);
+  expect(f.effects).toEqual([]);
+  expect(serverQuestionCard(f)?.state).toBe("rejected");
+  // The server's answer after a no is never recorded as a success; a response proves no absence.
+  expect(
+    f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
+  ).toBe("unknown");
+});
+
+it("answers a server's question from the person's approval of the exact call, with no second card", async () => {
+  const f = fixture(true, false, false, true);
+  const pending = send(f);
+  void pending.catch(() => undefined);
+  await vi.waitFor(() => {
+    expect(serverQuestionCard(f)?.state).toBe("pending");
+  });
+  const approval = serverQuestionCard(f);
+  if (approval?.kind !== "mcp-chat-write") throw new Error("Missing write approval");
+  expect(approval.serverConfirmation).toBeUndefined();
+  expect(
+    (
+      await handleDecideChatWriteApproval(
+        context(
+          { decision: "approve", actionDigest: approval.actionDigest },
+          { approvalId: approval.approvalId },
+        ),
+        f.deps,
+      )
+    ).status,
+  ).toBe(200);
+  expect((await pending).status).toBe(200);
+  expect(f.effects).toEqual(["create_note"]);
+  expect(serverQuestionCard(f)?.approvalId).toBe(approval.approvalId);
 });

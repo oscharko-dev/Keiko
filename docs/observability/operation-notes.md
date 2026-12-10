@@ -1813,6 +1813,16 @@ paths, URLs and credential values are excluded. A known configuration refusal on
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
 
+## External MCP servers in Chat
+
+`mcp.managed.lifecycle` lines of an external server connection record `refusedToolCount`, the
+number of tools Keiko set aside from its listing; names and schemas are excluded. A call line
+records `confirmation` when the server asked the person to confirm during that call: `accepted`
+or `declined` after the Chat card, `cancelled` when the turn or the card ended without an
+answer, and `unsupported` when the request was a read, an unsupported form or a second question
+in one call. The question text is never recorded. The journal settles such a call as `unknown`
+unless the person approved, so a declined question is never counted as a success.
+
 ## Standalone connector lifecycle
 
 `connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio

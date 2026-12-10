@@ -1280,6 +1280,7 @@
     "keiko-mcp/definitions",
     "keiko-mcp/external-catalog",
     "keiko-mcp/external-client",
+    "keiko-mcp/external-confirmation",
     "keiko-mcp/external-failure",
     "keiko-mcp/external-metadata",
     "keiko-mcp/host",

@@ -223,12 +223,13 @@ the same pull request replaces the person's earlier open draft, and nothing is p
 own GitHub Pod treats staging as a read in the same way. Under **Edit → Tool permissions**, set each
 of the four tools to **Read only**. Keiko treats a new tool as able to change data, so without
 that, Ask for approval and Supervised workspace ask before every call. A Chat can
-use every enabled server, with no Pod attached. Keiko's MCP client offers no confirmation form, so
-the server declines a write that Keiko asks for, and nothing reaches Jira or GitHub. The one
-exception is a Jira configuration with writes enabled and `"unconfirmedWrites": true`: it allows
-Jira writes from a client without forms, Keiko included. In Ask for approval and Supervised
-workspace, Keiko's own tool permission is then the only question asked. In Full access, Keiko asks
-nothing before a write, so such a Jira write runs without any question. A write that a Jira or
+use every enabled server, with no Pod attached. When a write tool asks for confirmation, Keiko
+shows the server's question on an approval card in the Chat, in every mode, Full access included.
+Approve lets the server write; Decline tells the server not to write, and the Chat names the
+action as not confirmed. In Ask for approval and Supervised workspace, a write tool that Keiko
+already asked about does not ask again for the same call. A Jira configuration with
+`"unconfirmedWrites": true` does not send that question, so Keiko's own tool permission is then
+the only question, and in Full access such a Jira write runs without any question. A write that a Jira or
 GitHub Pod governs takes a separate path: attach the Pod in Chat. That path does not use the
 standalone server.
 Keiko sets aside a tool whose input or result schema it does not accept, and names it on the
@@ -272,8 +273,8 @@ GitHub requires an accepted protocol confirmation even when writes are enabled. 
 does not support the confirmation request (called elicitation in the MCP protocol), the refusal
 is `confirmation-unavailable` and its guidance says that this MCP client cannot ask the person to
 confirm. Copy the staged review text and publish it in GitHub yourself, or use a client that
-supports confirmation. Check your client's documentation to see whether it does; this guide does
-not list clients that do. Jira also requires
+supports confirmation. Keiko does; for other clients check their documentation, because this
+guide does not list them. Jira also requires
 confirmation by default. To allow unattended Jira writes from a client without forms, set
 `"unconfirmedWrites": true` in addition to the write profile and write switch. The startup
 Activity Log records this setting. A client with forms still asks for confirmation, and Jira

@@ -5,6 +5,7 @@ import type {
   ExternalMcpConnection,
   ExternalMcpRefusedTool,
   ExternalMcpTool,
+  ManagedMcpConfirmationAnswer,
   ManagedMcpInvocationContext,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type {
@@ -289,6 +290,16 @@ function credentialFreeRefusedTools(
       : { reason: tool.reason },
   );
 }
+/** The server's question reaches a card and the person: the credential floor applies to it. */
+function credentialFreeQuestion(
+  confirm: ManagedMcpInvocationContext["confirmServerRequest"],
+  secrets: () => readonly string[],
+): ManagedMcpInvocationContext["confirmServerRequest"] {
+  return confirm === undefined
+    ? undefined
+    : (request): Promise<ManagedMcpConfirmationAnswer> =>
+        confirm({ ...request, message: redactContent(request.message, "preserve", secrets()) });
+}
 function guardedConnection(
   options: Options,
   server: McpServerDefinition,
@@ -329,6 +340,10 @@ function guardedConnection(
         ...context,
         signal: AbortSignal.any([signal, context.signal]),
         beforeEffect,
+        confirmServerRequest: credentialFreeQuestion(context.confirmServerRequest, () => [
+          ...credentials,
+          ...oauthCredentials(options, server),
+        ]),
         observeCredential: (value): void => {
           credentials.add(value);
           context.observeCredential?.(value);

@@ -73,6 +73,13 @@ const LIFECYCLE = defineActivityLogOperation({
     // Tools set aside at listing because Keiko does not admit their name or schema.
     refusedToolCount: { type: "integer", dataClass: "count", required: false },
     truncatedDescriptionCount: { type: "integer", dataClass: "count", required: false },
+    // How the call's server confirmation request (an MCP elicitation) ended; never its text.
+    confirmation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["accepted", "declined", "cancelled", "unsupported"],
+    },
     connectCause: {
       type: "string",
       dataClass: "closed-enum",
@@ -101,6 +108,7 @@ export interface ManagedMcpLineDetails {
   readonly omittedToolCount?: number;
   readonly refusedToolCount?: number;
   readonly truncatedDescriptionCount?: number;
+  readonly confirmation?: "accepted" | "declined" | "cancelled" | "unsupported";
   readonly connectCause?: "timeout" | "spawn" | "aborted" | "closed" | "protocol" | "unknown";
 }
 
@@ -117,6 +125,7 @@ const DETAIL_FIELDS = [
   "omittedToolCount",
   "refusedToolCount",
   "truncatedDescriptionCount",
+  "confirmation",
   "connectCause",
 ] as const;
 

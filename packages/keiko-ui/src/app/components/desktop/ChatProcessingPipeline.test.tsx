@@ -367,6 +367,33 @@ describe("observed Chat processing steps", () => {
     );
   });
 
+  it.each(["rejected", "expired", "revoked"] as const)(
+    "names a %s server question as not confirmed, never as a confirmed or unknown action",
+    (state) => {
+      const exchange: ChatToolExchange = {
+        ...completed(call("mcp_fixture_save")),
+        mutationOutcome: "unknown",
+        approval: {
+          kind: "mcp-chat-write",
+          approvalId: "mcp-approval",
+          chatId: "chat-1",
+          operation: "mcp_fixture_save",
+          configurationDigest: "a".repeat(64),
+          invocationId: "mcp-invocation",
+          actionDigest: "b".repeat(64),
+          requestedAt: 1,
+          expiresAt: 2,
+          state,
+          serverConfirmation: { message: "Save it?" },
+        },
+      };
+      expect(jiraToolState(exchange, "completed")).toBe("chat.mcp.write.serverDeclined");
+      expect(chatProcessingSteps(transcript(exchange), "completed", false)[1]?.state).toBe(
+        "blocked",
+      );
+    },
+  );
+
   it("keeps a failed tool visible when the final response completed", () => {
     const original = completed();
     if (original.result === undefined) throw new Error("Missing fixture result");

@@ -82,6 +82,7 @@ const MUTATION_STATES: Partial<Readonly<Record<WidgetMessageKey, ChatProcessingS
   "chat.mcp.write.notDispatched": "blocked",
   "chat.jira.write.rejected": "blocked",
   "chat.mcp.write.rejected": "blocked",
+  "chat.mcp.write.serverDeclined": "blocked",
   // A connected-folder Git change carries its own closed outcome (#4615).
   "chat.git.state.done": "done",
   "chat.git.state.notChanged": "blocked",

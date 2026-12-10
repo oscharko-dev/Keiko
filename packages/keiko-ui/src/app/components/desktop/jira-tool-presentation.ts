@@ -603,13 +603,25 @@ function managedMutationState(
     ? OUTCOME_KEYS.pending
     : OUTCOME_KEYS.unknown;
 }
+/** The person did not confirm the server's own question, so the server was told not to write. */
+function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
+  const approval = exchange.approval;
+  return (
+    approval?.kind === "mcp-chat-write" &&
+    approval.serverConfirmation !== undefined &&
+    approval.state !== "approved" &&
+    approval.state !== "claimed"
+  );
+}
 /** The state of a write whose owner names it: an MCP write, a Jira mutation or a Git change. */
 function ownedWriteState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): WidgetMessageKey | undefined {
   if (exchange.call.name.startsWith("mcp_") && exchange.mutationOutcome !== undefined)
-    return MCP_OUTCOME_KEYS[exchange.mutationOutcome];
+    return serverQuestionUnconfirmed(exchange)
+      ? "chat.mcp.write.serverDeclined"
+      : MCP_OUTCOME_KEYS[exchange.mutationOutcome];
   if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
   return connectedGitToolState(exchange);
 }

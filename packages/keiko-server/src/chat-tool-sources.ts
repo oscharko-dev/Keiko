@@ -73,6 +73,11 @@ export interface ChatSourcesConsumer extends CatalogConsumer {
       readonly action: SourceAction;
       readonly beforeMutation: (itemRef?: string) => boolean;
       readonly source?: import("./atlassian/jiraChatRequirementBinding.js").PreparedJiraSource;
+      readonly confirmServerRequest?: McpChatCatalogConsumer["guard"]["write"] extends infer W
+        ? W extends { readonly confirmServerRequest?: infer C }
+          ? C
+          : never
+        : never;
     };
   };
 }
@@ -179,7 +184,13 @@ function mcpGuard(guard: ChatSourcesConsumer["guard"]): McpChatCatalogConsumer["
   requireDispatch(!("tool" in write.action), "denied", "authority-invalid");
   return {
     check: guard.check,
-    write: { action: write.action, beforeMutation: write.beforeMutation },
+    write: {
+      action: write.action,
+      beforeMutation: write.beforeMutation,
+      ...(write.confirmServerRequest === undefined
+        ? {}
+        : { confirmServerRequest: write.confirmServerRequest }),
+    },
   };
 }
 function jiraBinding(
@@ -298,6 +309,9 @@ function jointGuard(
           action: write.action,
           ...(write.source === undefined ? {} : { source: write.source }),
           beforeMutation: (itemRef) => check() && write.beforeMutation(itemRef) && check(),
+          ...(write.confirmServerRequest === undefined
+            ? {}
+            : { confirmServerRequest: write.confirmServerRequest }),
         },
       };
 }

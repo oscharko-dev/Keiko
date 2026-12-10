@@ -645,3 +645,53 @@ it("drops a set-aside name of a later listing that carries a configured credenti
   ]);
   expect(JSON.stringify(view)).not.toContain(token);
 });
+
+it("hands the server's question to the person without a configured credential in it", async () => {
+  const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
+  const token = "synthetic-private-mcp-token";
+  const f = fixture(
+    {
+      kind: "remote",
+      url: "https://synthetic.example.test/mcp",
+      headers: { Authorization: { secretEnv: reference, prefix: "Bearer " } },
+    },
+    { [reference]: { server: "notes", value: token } },
+  );
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: () =>
+      Promise.resolve({
+        signal: new AbortController().signal,
+        tools,
+        call: async (_name, _args, invocation) => {
+          const answer = await invocation.confirmServerRequest?.({
+            message: `Write with ${token}?`,
+            signal: invocation.signal,
+          });
+          return { content: [{ type: "text", text: answer ?? "none" }] };
+        },
+        close: () => Promise.resolve(),
+      }),
+  });
+  managers.push(manager);
+  const connection = await manager.connect("notes", "test");
+  const asked: string[] = [];
+  const result = await connection.call(
+    "probe",
+    {},
+    {
+      ...context(),
+      confirmServerRequest: (request) => {
+        asked.push(request.message);
+        return Promise.resolve("accept");
+      },
+    },
+  );
+  expect(result).toEqual({ content: [{ type: "text", text: "accept" }] });
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).not.toContain(token);
+  expect(asked[0]).toMatch(/^Write with .+\?$/u);
+});

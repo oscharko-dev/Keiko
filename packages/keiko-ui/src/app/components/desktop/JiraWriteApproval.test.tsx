@@ -1588,3 +1588,34 @@ it("renders no file facts for an approval that carries no attachment", async () 
   await ready();
   expect(screen.queryByRole("list")).toBeNull();
 });
+
+it("shows an MCP server's own question as plain text on its write card", async () => {
+  const view: ChatToolWriteApprovalView = {
+    kind: "mcp-chat-write",
+    configurationDigest: "c".repeat(64),
+    chatId: "chat",
+    invocationId: "call-1",
+    approvalId: "approval-1",
+    operation: "mcp_notes_save_note",
+    actionDigest: "a".repeat(64),
+    state: "pending",
+    requestedAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+    serverConfirmation: { message: 'Save "<b>note</b>"?\nIt goes to the shared store.' },
+  };
+  const { container } = render(
+    <JiraWriteApproval
+      approval={view}
+      call={{ id: "call-1", name: "mcp_notes_save_note", arguments: { text: "note" } }}
+      turnState="pending"
+      observe={vi.fn().mockResolvedValue(view)}
+      decide={vi.fn().mockResolvedValue({ ...view, state: "approved" })}
+    />,
+  );
+  await ready();
+  expect(screen.getByText("The MCP server asks before it writes")).toBeVisible();
+  const question = screen.getByRole("region", { name: "Question from the server" });
+  expect(question).toHaveTextContent('Save "<b>note</b>"?');
+  expect(question.querySelector("b")).toBeNull();
+  expect(await axe(container)).toHaveNoViolations();
+});

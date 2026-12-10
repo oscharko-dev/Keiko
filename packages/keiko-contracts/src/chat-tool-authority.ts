@@ -21,6 +21,7 @@ import {
 } from "./jira-tool-execution.js";
 import { isChatJiraPodId } from "./bff-wire.js";
 import { exactKeys, isRecord } from "./contract-validation-primitives.js";
+import { containsBidiOrZeroWidth } from "./text-safety.js";
 import { isSafeGitRefName } from "./git-repository.js";
 import { isRootRelativeFileIdentifier } from "./editor-workspace-path.js";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "./coding-runtime-git.js";
@@ -625,6 +626,32 @@ export function isChatGitBranchName(value: unknown): value is string {
   );
 }
 
+/**
+ * The longest server question a card shows, as large as an external call's whole result: a GitHub
+ * review confirmation carries the exact review text and every inline comment. Only a question past
+ * this memory bound is declined before it reaches a card.
+ */
+export const MCP_SERVER_CONFIRMATION_MESSAGE_MAX = 1_048_576;
+/**
+ * The question an external MCP server asked before it writes (an MCP elicitation). Untrusted plain
+ * text, credential floor applied; the card shows it as text, never as markup.
+ */
+export interface McpServerConfirmationPreview {
+  readonly message: string;
+}
+export function isMcpServerConfirmationPreview(
+  value: unknown,
+): value is McpServerConfirmationPreview {
+  if (!isRecord(value)) return false;
+  const message = value.message;
+  return (
+    Object.keys(value).length === 1 &&
+    typeof message === "string" &&
+    message.trim().length > 0 &&
+    message.length <= MCP_SERVER_CONFIRMATION_MESSAGE_MAX &&
+    !containsBidiOrZeroWidth(message)
+  );
+}
 export interface McpChatToolWriteApprovalView {
   readonly kind: "mcp-chat-write";
   readonly approvalId: string;
@@ -642,6 +669,8 @@ export interface McpChatToolWriteApprovalView {
   readonly githubReview?: GitHubReviewConfirmation;
   readonly githubMutation?: GitHubMutationConfirmation;
   readonly gitWrite?: ChatGitWriteApprovalPreview;
+  /** Present only on the card an external server's confirmation request opened in Full access. */
+  readonly serverConfirmation?: McpServerConfirmationPreview;
   /** A GitHub confirmation withdrawn while still pending cannot have dispatched a write. */
   readonly revokedBeforeClaim?: true;
 }
@@ -763,10 +792,26 @@ function validateMcpWriteApprovalKeys(value: Record<string, unknown>, errors: st
   if (value.operation === "github.write")
     errors.push("chatWriteApproval requires a concrete GitHub operation");
   if (!github && !mutation) {
-    validateKeys(value, MCP_WRITE_APPROVAL_KEYS, errors, "chatWriteApproval");
+    validateServerConfirmationKeys(value, errors);
     return;
   }
   validateGitHubWriteApprovalPreview(value, mutation, errors);
+}
+
+/** A configured server's card may carry the server's own question, and nothing else. */
+function validateServerConfirmationKeys(value: Record<string, unknown>, errors: string[]): void {
+  if (!Object.hasOwn(value, "serverConfirmation")) {
+    validateKeys(value, MCP_WRITE_APPROVAL_KEYS, errors, "chatWriteApproval");
+    return;
+  }
+  validateKeys(
+    value,
+    [...MCP_WRITE_APPROVAL_KEYS, "serverConfirmation"],
+    errors,
+    "chatWriteApproval",
+  );
+  if (!isMcpServerConfirmationPreview(value.serverConfirmation))
+    errors.push("chatWriteApproval.serverConfirmation is invalid");
 }
 
 type GitWritePreviewDetailKey =

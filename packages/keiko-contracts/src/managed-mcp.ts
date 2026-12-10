@@ -8,6 +8,13 @@ export {
 
 export const MANAGED_MCP_PROTOCOL_VERSION = "2026-07-28";
 
+/** How the person answered a server's confirmation request (MCP elicitation). */
+export type ManagedMcpConfirmationAnswer = "accept" | "decline" | "cancel";
+/** One confirmation request an external server sent during a call; `message` is untrusted text. */
+export interface ManagedMcpConfirmationRequest {
+  readonly message: string;
+  readonly signal: AbortSignal;
+}
 /** Resolved by server composition; never serialized into MCP arguments or metadata. */
 export interface ManagedMcpInvocationContext {
   /** Private local-provider result capture; never supplied through MCP arguments or metadata. */
@@ -43,6 +50,12 @@ export interface ManagedMcpInvocationContext {
    * after every pre-send check passed. `false` refuses the frame; nothing has left the process.
    */
   readonly beforeDispatch?: (() => boolean) | undefined;
+  /**
+   * Answers an external server's yes/no confirmation request during this call. Only a write call
+   * carries it; without it, Keiko declines every confirmation request the server sends.
+   */
+  readonly confirmServerRequest?:
+    ((request: ManagedMcpConfirmationRequest) => Promise<ManagedMcpConfirmationAnswer>) | undefined;
   readonly invocationId: string;
   readonly correlationId: string;
   readonly signal: AbortSignal;

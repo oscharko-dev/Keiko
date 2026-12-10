@@ -77,9 +77,16 @@ and the handler rejects legacy requests. SDK defaults and linked legacy transpor
 not qualify this protocol. Tests exercise real discovery, listing and invocation and
 assert the modern era and per-request metadata.
 
-Automatic input fulfillment and reconnection retries are disabled. No sampling,
-elicitation, resource, prompt or task integration is registered. Unsolicited protocol
-behavior cannot create additional model calls or retry a handler. Request/result sizes
+Reconnection retries are disabled. No sampling, resource, prompt or task integration is
+registered. The external client answers exactly one kind of server request: a confirmation
+form (elicitation) during a Chat write. It accepts only a flat form with one boolean field,
+at most one question per call and two input rounds, and it routes the question to the person
+as a Chat approval card that shows the server's text (credential floor applied). Approve
+answers `accept`; Decline, expiry or a closed turn answer `decline` or `cancel`, and the
+journal never records that call as a success. The card is shown in every mode, Full access
+included, because the server itself asked for a person; a read, an unsupported form or a
+missing person declines without a card. Unsolicited protocol behavior cannot create
+additional model calls or retry a handler. Request/result sizes
 are bounded. One invocation deadline covers uncached listing and calling together.
 Caller cancellation, host shutdown, request cancellation and the SDK handler signal
 are combined in the provider context and its final before-effect guard; settlement

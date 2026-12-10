@@ -26,7 +26,12 @@ import {
 import {
   isCurrentMcpChatWriteApproval,
   requestMcpChatWriteApproval,
+  requestMcpServerConfirmation,
 } from "./mcpChatWriteApproval.js";
+import type {
+  ManagedMcpConfirmationAnswer,
+  ManagedMcpConfirmationRequest,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type {
   McpChatCatalogAction,
   McpChatCatalogConsumer,
@@ -261,6 +266,56 @@ function keepReadGrantCurrent(options: McpChatAdmissionOptions): void {
       options.context().correlationId,
     );
 }
+/** How the person's decision on a server's question ends the server's confirmation request. */
+function confirmationAnswer(
+  options: McpChatAdmissionOptions,
+  approval: ChatToolWriteApprovalView,
+  identity: ChatToolWriteActionIdentity,
+): ManagedMcpConfirmationAnswer {
+  const context = options.context();
+  const registry = options.deps.atlassianActionApprovalRegistry;
+  const current = currentFacts(options);
+  const retained = registry?.getChatWriteApproval(approval.approvalId, context.correlationId);
+  if (retained?.approval.state === "rejected") return "decline";
+  if (registry === undefined || current === undefined || retained?.approval.state !== "approved")
+    return "cancel";
+  const claimed = registry.claimChatWriteApproval(
+    approval.approvalId,
+    current.envelope.subject,
+    context.authorityReference,
+    identity,
+    context.correlationId,
+  );
+  return claimed.ok ? "accept" : "cancel";
+}
+/**
+ * The server asks the person before it writes. Its question is shown on a write card and only the
+ * person's decision answers it; nothing here answers yes on its own.
+ */
+async function confirmWithPerson(
+  options: McpChatAdmissionOptions,
+  action: McpChatCatalogAction,
+  request: ManagedMcpConfirmationRequest,
+): Promise<ManagedMcpConfirmationAnswer> {
+  const context = options.context();
+  const identity = {
+    ...mcpChatWriteAction(action),
+    serverConfirmation: { message: request.message },
+  };
+  const requested = requestMcpServerConfirmation(
+    options.deps,
+    context.chatId,
+    context.authorityReference,
+    identity,
+    new Date(options.now()).toISOString(),
+    context.correlationId,
+  );
+  if (requested.kind !== "review-required") return "decline";
+  await options.requestWriteConsent(requested.approval, request.signal);
+  return request.signal.aborted
+    ? "cancel"
+    : confirmationAnswer(options, requested.approval, identity);
+}
 function guard(
   options: McpChatAdmissionOptions,
   capability: string | undefined,
@@ -284,6 +339,12 @@ function guard(
             if (!result.ok) return false;
             claim = result.claim;
             return check();
+          },
+          // A person who already approved this exact call on its card answered the server's
+          // question; in Full access the question gets its own card. The client asks once per call.
+          confirmServerRequest: async (request): Promise<ManagedMcpConfirmationAnswer> => {
+            if (!check()) return "decline";
+            return claim === undefined ? confirmWithPerson(options, action, request) : "accept";
           },
         },
       };

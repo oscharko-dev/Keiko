@@ -118,6 +118,7 @@ async function dispatch(
   intent: McpChatToolMutationIntent,
   context: Context,
   execute: () => Promise<CatalogJsonObject>,
+  unconfirmed: () => boolean,
 ): Promise<ManagedMcpToolResult> {
   if (
     !journal.beginDispatch(
@@ -130,7 +131,9 @@ async function dispatch(
   }
   try {
     const data = await execute();
-    const success = data.isError !== true;
+    // The person did not confirm the server's own question: the server's answer is never recorded as
+    // a success, and a response cannot prove that nothing was written.
+    const success = data.isError !== true && !unconfirmed();
     journal.acknowledgeMcp(intent.invocationId, success);
     journal.settle(intent.invocationId, success ? "succeeded" : "unknown");
     return { data, ...(success ? {} : { isError: true }) };
@@ -150,6 +153,7 @@ export async function executeMcpChatMutation(
   args: CatalogJsonObject,
   context: Context,
   execute: () => Promise<CatalogJsonObject>,
+  unconfirmed: () => boolean = () => false,
 ): Promise<ManagedMcpToolResult> {
   try {
     const journal = deps.store.chatToolMutations;
@@ -159,7 +163,7 @@ export async function executeMcpChatMutation(
     if (prepared.kind === "blocked") return denied("not-dispatched");
     if (prepared.kind === "replayed")
       return denied(observedChatToolMutationOutcome(prepared.record), true);
-    return await dispatch(journal, intent, context, execute);
+    return await dispatch(journal, intent, context, execute, unconfirmed);
   } catch (error) {
     reportFailure(context.correlationId, error);
     return denied("unknown");

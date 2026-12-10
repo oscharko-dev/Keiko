@@ -46403,6 +46403,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "confirmation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "connectCause",
               "type": "string",
               "dataClass": "closed-enum",
