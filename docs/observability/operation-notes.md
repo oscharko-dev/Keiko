@@ -1109,9 +1109,13 @@ carries only the `RUN_ACTIVE` code, not which run or why (#4666).
 
 A start or retry that releases an acknowledged recovery names it in `coding-runtime.run.started` as
 `releasedRecoveryRunId`. The recovery is also the run's `predecessorRunId` (reason
-`acknowledged-recovery`) only when both are one task: same task, workspace and issue binding. A start
-of another task or in another repository releases the slot without lineage, and the recovery's issue is
-never re-attached outside its own workspace. Linked across two tasks, the CI-repair lineage refused
+`acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
+recovery's whole predecessor chain is that task. A start of another task or in another repository
+releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
+start naming another issue is neither refused nor bound by it. A start whose first row cannot be
+written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
+under the run's correlation id, and the minted run is released (`manager.stop`, outcome `failed`), so
+the next start is admitted. Linked across two tasks, the CI-repair lineage refused
 every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
 `coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
 

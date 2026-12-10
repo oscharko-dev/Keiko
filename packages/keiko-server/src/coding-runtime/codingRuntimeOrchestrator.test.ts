@@ -346,6 +346,7 @@ function fixtureActiveWorkspace(
   return {
     instance: {
       workspaceId: "workspace-1",
+      taskId: "task-1",
       repositoryId: ACTIVE_REPOSITORY_ID,
       repositoryRoot: ACTIVE_REPOSITORY_ROOT,
       baseBranch: "dev",
@@ -443,20 +444,25 @@ function fixtureFrom({
     ...(verifiedCommits === undefined
       ? {}
       : { getLastSuccessfulVerifiedCommit: (id: string) => verifiedCommits.get(id) }),
-    create: (row) => {
-      if (row.predecessorRunId !== undefined) {
-        const prior = rowFor(rows, row.predecessorRunId);
-        if (prior.terminalAt === undefined) {
-          if (prior.state !== "recovery-required" || prior.recoveryAcknowledgedAt === undefined)
-            throw new Error("acknowledged recovery runtime snapshot was not found");
-          rows.set(prior.runId, {
-            ...prior,
-            terminalAt: row.updatedAt,
-            updatedAt: row.updatedAt,
-            revision: prior.revision + 1,
-          });
-        }
+    // Like the production store: the one active slot admits a single open row, so a replacement
+    // names the acknowledged recovery it releases in the same write (#4667 audit: a fake that took
+    // a second open row hid the unique-slot failure of an unlinked start).
+    create: (row, releasedRecoveryRunId) => {
+      for (const runId of new Set([row.predecessorRunId, releasedRecoveryRunId])) {
+        if (runId === undefined) continue;
+        const prior = rowFor(rows, runId);
+        if (prior.terminalAt !== undefined) continue;
+        if (prior.state !== "recovery-required" || prior.recoveryAcknowledgedAt === undefined)
+          throw new Error("acknowledged recovery runtime snapshot was not found");
+        rows.set(prior.runId, {
+          ...prior,
+          terminalAt: row.updatedAt,
+          updatedAt: row.updatedAt,
+          revision: prior.revision + 1,
+        });
       }
+      if (!row.terminalAt && [...rows.values()].some((open) => !open.terminalAt))
+        throw new Error("UNIQUE constraint failed: uniq_coding_runtime_active_slot");
       rows.set(row.runId, row);
       return row;
     },
@@ -8960,6 +8966,202 @@ describe("history initialization diagnostics", () => {
     } finally {
       store.close();
     }
+  });
+});
+
+// #4667 audit: what an acknowledged recovery may and may not do to the next start, and what a
+// failed first write must release. The first block runs over the real SQLite store because only its
+// one-active-slot index can fail the way a locked database or a full disk does.
+describe("a start after an acknowledged recovery (#4667 audit)", () => {
+  function sequentialRunIds(): () => string {
+    let ordinal = 0;
+    return () => `start-run-${String((ordinal += 1))}`;
+  }
+
+  function realStoreFixture(
+    snapshots: CodingRuntimeSnapshotStore,
+    diagnostics?: ServerDiagnosticSink,
+    intake?: ReturnType<typeof issueIntake>,
+  ) {
+    return fixture(
+      undefined,
+      undefined,
+      [],
+      diagnostics,
+      undefined,
+      intake,
+      undefined,
+      undefined,
+      sequentialRunIds(),
+      snapshots,
+    );
+  }
+
+  it("releases the minted run when its first write fails, so the next start is admitted", async () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const real = createCodingRuntimeSnapshotStore(db);
+    let failNext = true;
+    const snapshots: CodingRuntimeSnapshotStore = {
+      ...real,
+      create: (snapshot, released) => {
+        if (!failNext) return real.create(snapshot, released);
+        failNext = false;
+        throw new Error("PRIVATE_DISK database or disk is full");
+      },
+    };
+    const captured = captureDiagnostics();
+    const f = realStoreFixture(snapshots, captured.diagnostics);
+
+    const refused = await f.orchestrator.start(start);
+
+    expect(refused).toEqual({ ok: false, failureCode: "runtime-failed", runId: "start-run-1" });
+    expect(f.manager.stop).toHaveBeenCalledWith("start-run-1", "failed");
+    expect(captured.records).toContainEqual(
+      expect.objectContaining({
+        correlationId: "start-run-1",
+        operation: "coding-runtime.start",
+        message: "runtime-start-failed",
+        code: "stage=start:reason=snapshot-create",
+      }),
+    );
+    expect(JSON.stringify(captured.records)).not.toContain("PRIVATE_DISK");
+    expect(real.get("start-run-1")).toBeUndefined();
+
+    const next = await f.orchestrator.start({ ...start, requestId: "request-2" });
+
+    expect(next).toMatchObject({ ok: true, snapshot: { runId: "start-run-2", state: "running" } });
+    db.close();
+  });
+
+  it("keeps an acknowledged recovery open when the replacement's first write fails", async () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const real = createCodingRuntimeSnapshotStore(db);
+    let failNext = false;
+    const snapshots: CodingRuntimeSnapshotStore = {
+      ...real,
+      create: (snapshot, released) => {
+        if (!failNext) return real.create(snapshot, released);
+        failNext = false;
+        throw new Error("database is locked");
+      },
+    };
+    const f = realStoreFixture(snapshots);
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("start-run-1", {
+      requestId: "start-run-1",
+      acknowledged: true,
+    });
+    failNext = true;
+
+    const refused = await f.orchestrator.start({ ...start, requestId: "request-2" });
+
+    expect(refused).toMatchObject({
+      ok: false,
+      failureCode: "runtime-failed",
+      runId: "start-run-2",
+    });
+    expect(real.get("start-run-1")?.terminalAt).toBeUndefined();
+    expect(f.manager.stop).toHaveBeenCalledWith("start-run-2", "failed");
+
+    const next = await f.orchestrator.start({ ...start, requestId: "request-3" });
+
+    expect(next).toMatchObject({ ok: true, snapshot: { runId: "start-run-3", state: "running" } });
+    expect(real.get("start-run-1")?.terminalAt).toBeDefined();
+    db.close();
+  });
+
+  it("starts a different task of the same repository without the recovery's issue or lineage", async () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshots = createCodingRuntimeSnapshotStore(db);
+    const intake = issueIntake();
+    const f = realStoreFixture(snapshots, undefined, intake);
+    await f.orchestrator.start({ ...start, issueRef: ISSUE_REF });
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("start-run-1", {
+      requestId: "start-run-1",
+      acknowledged: true,
+    });
+    db.prepare(
+      "UPDATE coding_runtime_snapshots SET task_digest = ? WHERE run_id = 'start-run-1'",
+    ).run("5".repeat(64));
+    intake.buildContext.mockClear();
+
+    const started = successfulSnapshot(
+      await f.orchestrator.start({ ...start, requestId: "request-2" }),
+    );
+
+    expect(started).toMatchObject({ runId: "start-run-2", state: "running" });
+    expect(started.issueBinding).toBeUndefined();
+    expect(intake.buildContext).not.toHaveBeenCalled();
+    expect(snapshots.get("start-run-2")?.predecessorRunId).toBeUndefined();
+    expect(snapshots.get("start-run-1")?.terminalAt).toBeDefined();
+    db.close();
+  });
+
+  it("starts another issue in the recovered task instead of refusing it", async () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshots = createCodingRuntimeSnapshotStore(db);
+    const otherIssue: CodingWorkbenchIssueBinding = {
+      ...ISSUE_BINDING,
+      issueNumber: ISSUE_BINDING.issueNumber + 1,
+      bindingDigest: "8".repeat(64),
+    };
+    const intake = issueIntake({
+      resolve: (input) =>
+        Promise.resolve({
+          ok: true,
+          binding: input.issueRef === "#9999" ? otherIssue : ISSUE_BINDING,
+          preview: ISSUE_PREVIEW,
+        }),
+    });
+    const f = realStoreFixture(snapshots, undefined, intake);
+    await f.orchestrator.start({ ...start, issueRef: ISSUE_REF });
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("start-run-1", {
+      requestId: "start-run-1",
+      acknowledged: true,
+    });
+
+    const started = successfulSnapshot(
+      await f.orchestrator.start({ ...start, requestId: "request-2", issueRef: "#9999" }),
+    );
+
+    expect(started).toMatchObject({
+      runId: "start-run-2",
+      state: "running",
+      issueBinding: otherIssue,
+    });
+    expect(snapshots.get("start-run-2")?.predecessorRunId).toBeUndefined();
+    expect(snapshots.get("start-run-1")?.terminalAt).toBeDefined();
+    db.close();
+  });
+
+  it("does not extend a chain an earlier release linked across two tasks", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    const recovery = rowFor(f.rows, "run-1");
+    f.rows.set("run-0", {
+      ...recovery,
+      runId: "run-0",
+      state: "failed",
+      taskDigest: "5".repeat(64),
+      terminalAt: recovery.createdAt,
+    });
+    f.rows.set("run-1", { ...recovery, predecessorRunId: "run-0" });
+
+    const started = successfulSnapshot(
+      await f.orchestrator.start({ ...start, requestId: "request-2" }),
+    );
+
+    expect(f.rows.get(started.runId)?.predecessorRunId).toBeUndefined();
+    expect(f.rows.get("run-1")?.terminalAt).toBeDefined();
   });
 });
 
