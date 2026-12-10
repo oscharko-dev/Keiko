@@ -354,6 +354,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.context.runBudget": "Run input budget",
   "codingWorkbench.info.context.compactions": "Reported compactions",
   "codingWorkbench.info.notReported": "Not reported by runtime",
+  "codingWorkbench.info.health.healthy": "healthy",
+  "codingWorkbench.info.health.degraded": "degraded",
+  "codingWorkbench.info.health.drifted": "changed outside Keiko",
+  "codingWorkbench.info.health.locked-out": "locked",
+  "codingWorkbench.info.health.missing": "missing",
+  "codingWorkbench.info.health.unknown": "not checked",
   "codingWorkbench.info.none": "None",
   "codingWorkbench.mode.eyebrow": "Autonomy",
   "codingWorkbench.mode.unconfirmed": "Awaiting server confirmation",
@@ -561,7 +567,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeWithTasksBody":
     "This repository still has Coding tasks. Removing it also permanently deletes them from Coding History, together with its chats. This cannot be undone. The folder and its files stay on your disk.",
   "codingWorkbench.repository.removeUnavailableNote":
-    "Keiko cannot find this folder right now. If it is on a drive that is not connected, connect it first: removing the repository deletes its chats for good.",
+    "Keiko cannot find this folder right now. If it is on a drive that is not connected, connect it first. If you moved the folder, add it from its new place with “Open folder…”: its chats stay with this entry, and removing the entry deletes them for good.",
   "codingWorkbench.repository.removeConfirm": "Remove",
   "codingWorkbench.repository.removeWithTasksConfirm": "Remove with Coding tasks",
   "codingWorkbench.repository.removeCancel": "Cancel",
@@ -576,7 +582,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeNotPaired":
     "Deleting Coding History needs this window to be paired with Keiko, so nothing was removed. Open Keiko through the launcher and remove the repository there.",
   "codingWorkbench.repository.removeRunActive":
-    "A Coding run is still active or waits for you to acknowledge its recovery, in this or in another repository. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
+    "A Coding run of this repository is still active or waits for you to acknowledge its recovery. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then remove the repository. If no run is shown, restart Keiko.",
   "codingWorkbench.repository.removeOptionHint": "{path} · choose to remove it from Keiko",
   "codingWorkbench.repository.search": "Search repositories",
   "codingWorkbench.repository.searchBranch": "Search branches",

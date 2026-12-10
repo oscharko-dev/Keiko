@@ -592,11 +592,17 @@ describe("provision success (AC1, AC4)", () => {
       acquireLock: false,
     });
     service.ensureIdentity?.(provisioned.instance);
+    // An operator-approved repair rebuilds the existing workspace; it never registers either.
+    rmSync(provisioned.instance.managedWorktreePath, { recursive: true, force: true });
+    execFileSync("git", ["worktree", "prune"], { cwd: repoRoot });
+    await expect(service.provision(request)).rejects.toMatchObject({ code: "POINTER_DRIFT" });
+    await service.provision({ ...request, operatorApprovedRepair: true });
 
     expect(observed).toEqual([
       ["provisioning", true],
       ["active", false],
       ["active", false],
+      [expect.any(String), false],
     ]);
   });
 

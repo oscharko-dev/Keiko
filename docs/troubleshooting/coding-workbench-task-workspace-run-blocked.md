@@ -96,8 +96,10 @@ Choosing another repository in the Coding Workbench fails, for every repository 
 Releases before #4666 showed the generic "The selected checkout could not be opened. Choose a branch
 in Git, then try again." Since #4666 the notice says that a Coding run is still active or waits for its
 recovery to be confirmed. Confirmed removal of a repository with Coding tasks (the request
-carrying `removeCodingHistory=true`) is refused with `ACTIVE_RUN_CONFLICT` for the same reason; the
-unconfirmed request is answered with `PROJECT_HAS_CODING_TASKS` first.
+carrying `removeCodingHistory=true`) is refused with `ACTIVE_RUN_CONFLICT` when the run that holds
+the slot is a run of that repository, or a run whose repository Keiko cannot tell; a run of another
+repository never refuses it. The unconfirmed request is answered with `PROJECT_HAS_CODING_TASKS`
+first.
 
 **Root Cause**
 
@@ -128,7 +130,13 @@ text pointed at the branch instead.
 
 In the Coding Workbench, check the interrupted run's result where it acted (files, Jira, Git), then
 press "Acknowledge recovery" on the "Reconcile before retrying" card and choose "Retry" on the
-repository notice. Do not delete Keiko's state folder or reinstall to get past this. It clears the
+repository notice.
+
+If the selection is still refused after the acknowledgement and the refusal's `blockedBy` is
+`runtime-slot-held`, Keiko could not prove that the run's processes ended. Neither "Acknowledge
+recovery" nor "Stop run" frees that slot, because Keiko will not hand a repository to a new run while
+an old process might still write into it. Quit Keiko and start it again, then acknowledge the
+recovery as above if the card shows it once more. Do not delete Keiko's state folder or reinstall to get past this. It clears the
 block only because it discards the run's record together with every repository registration, Coding
 History and chat.
 

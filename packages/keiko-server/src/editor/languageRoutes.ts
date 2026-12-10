@@ -76,7 +76,7 @@ export interface EditorLanguageRouteOptions {
   /** Test-only LSP spawn seam for host-provider operation coverage. */
   readonly hostLanguageSpawn?: LspSpawnFn | undefined;
   /** Test-only LSP process timeout/config seam for host-provider operation coverage. */
-  readonly hostLanguageProcessConfig?: HostLanguageOperationOptions["lspProcessConfig"] | undefined;
+  readonly hostLanguageProcessConfig?: HostLanguageOperationOptions["lspProcessConfig"];
   /** Test-only live negotiated-capability seam; production reads the canonical pooled managers. */
   readonly listManagedHealthSnapshots?:
     ((root: string) => readonly ManagedLspProcessHealthSnapshot[]) | undefined;

@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceManifest, WorkspaceRootDispatch } from "@oscharko-dev/keiko-contracts";
 import { buildCspHeader } from "./csp.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
@@ -18,6 +18,7 @@ import { createEditorSettingsStore } from "./editor/settings/editorSettingsStore
 import { createWorkspaceMutexRegistry } from "./task-workspace/mutex.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { WorkspaceManifestService } from "./workspace-manifests.js";
+import { projectLocationUnreadable } from "./store/errors.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
@@ -381,6 +382,28 @@ describe("workspace manifest routes", () => {
       ((await dispatchForOtherWorkspace.json()) as { readonly error: { readonly code: string } })
         .error.code,
     ).toBe("WORKSPACE_REQUEST_INVALID");
+  });
+
+  // #4667: an earlier location of the folder that cannot be read is a conflict the person can
+  // resolve; the route answered "An unexpected error occurred." with a 500 and only the log knew.
+  it("answers an unreadable earlier location of the added root with its own conflict", async () => {
+    const manifest = await alphaManifest();
+    const replace = vi.spyOn(store, "replaceWorkspaceManifest").mockImplementation(() => {
+      throw projectLocationUnreadable("permission-denied");
+    });
+    try {
+      const added = await fetch(requestUrl(`/api/workspaces/${manifest.workspaceId}/roots`), {
+        method: "POST",
+        headers: { ...JSON_HEADERS, "X-Keiko-Correlation-Id": "add-root-unreadable-1" },
+        body: JSON.stringify({ projectPath: rootB, dispatch: dispatch(manifest) }),
+      });
+      expect(added.status).toBe(409);
+      expect(await added.json()).toMatchObject({
+        error: { code: "PROJECT_LOCATION_UNREADABLE", correlationId: "add-root-unreadable-1" },
+      });
+    } finally {
+      replace.mockRestore();
+    }
   });
 
   it("rejects an over-limit body while streaming, before parsing", async () => {

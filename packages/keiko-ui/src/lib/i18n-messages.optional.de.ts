@@ -4203,7 +4203,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.code.identityChanged":
     "Der Ordner an diesem Pfad ist nicht mehr das Repository, das Keiko zuvor hinzugefügt hat. Den Pfad prüfen.",
   "gitClientWindow.addRepository.code.locationUnreadable":
-    "Dieser Ordner ist vielleicht schon von einem früheren Ort aus hinzugefügt, den Keiko gerade nicht lesen kann. Den Zugriff auf diesen Ort wiederherstellen oder seinen Eintrag entfernen, dann den Ordner erneut hinzufügen.",
+    "Dieser Ordner ist vielleicht schon von einem früheren Ort aus hinzugefügt, den Keiko gerade nicht lesen kann. Stelle den Zugriff auf diesen Ort wieder her oder entferne seinen Eintrag mit „Repository entfernen…“ in der Coding Workbench und füge den Ordner dann erneut hinzu.",
   "gitClientWindow.addRepository.code.generic":
     "Keiko konnte dieses Repository nicht hinzufügen. Noch einmal versuchen.",
   "gitClientWindow.addRepository.pickerFailed":

@@ -1669,6 +1669,98 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.messages).toEqual([]);
   });
 
+  // #4667: the session opens another project itself, in every tab, when the shown one is removed;
+  // before, only the Workbench window that removed it did, so another tab kept a removed project.
+  it("opens another available project when the one it shows is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [
+        project("/repo"),
+        project("/repo-gone", { available: false }),
+        project("/repo-other"),
+      ],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo-other"));
+    expect(result.current.projects.map((item) => item.path)).toEqual(["/repo-gone", "/repo-other"]);
+  });
+
+  it("hears a removal another tab of the browser shared, and nothing else on that channel", async () => {
+    const diagnostics = vi.fn();
+    setClientDiagnosticWriter(diagnostics);
+    try {
+      vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+      vi.mocked(fetchProjects).mockResolvedValue({
+        projects: [project("/repo"), project("/repo-other")],
+      });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+      const share = (key: string, newValue: string | null): void => {
+        act(() => {
+          window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
+        });
+      };
+
+      share("keiko:project-removed", null);
+      share("keiko:project-removed", "nonce-without-path");
+      share("keiko.other", "nonce\n/repo-other");
+      expect(result.current.projects.map((item) => item.path)).toEqual(["/repo", "/repo-other"]);
+      const received = (): number =>
+        diagnostics.mock.calls.filter(
+          ([, meta]) =>
+            (meta as { composerActivity?: string } | undefined)?.composerActivity ===
+            "project-removal-received",
+        ).length;
+      expect(received()).toBe(0);
+
+      share("keiko:project-removed", "nonce-1\n/repo-other");
+      expect(result.current.projects.map((item) => item.path)).toEqual(["/repo"]);
+      expect(received()).toBe(1);
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  it("shares a removal with the other tabs, and says so when the browser refuses it", () => {
+    const setItem = vi.spyOn(window.localStorage, "setItem");
+    const removeItem = vi.spyOn(window.localStorage, "removeItem");
+    const diagnostics = vi.fn();
+    setClientDiagnosticWriter(diagnostics);
+    try {
+      notifyProjectRemoved("/work/shared");
+      expect(setItem).toHaveBeenCalledWith(
+        "keiko:project-removed",
+        expect.stringMatching(/^[^\n]+\n\/work\/shared$/u),
+      );
+      // The key holds the removal for an instant only.
+      expect(removeItem).toHaveBeenCalledWith("keiko:project-removed");
+      expect(diagnostics).not.toHaveBeenCalled();
+
+      setItem.mockImplementation(() => {
+        throw new DOMException("Blocked.", "SecurityError");
+      });
+      expect(() => {
+        notifyProjectRemoved("/work/blocked");
+      }).not.toThrow();
+      expect(diagnostics).toHaveBeenCalledWith(
+        "[keiko] project removal not shared with other tabs",
+        expect.objectContaining({ kind: "other", errorKind: "write-failed" }),
+      );
+    } finally {
+      setItem.mockRestore();
+      removeItem.mockRestore();
+      resetClientDiagnosticWriter();
+    }
+  });
+
   // #4667: an answer still arriving for a removed project's chat is stopped by the session that
   // receives it, whichever window shows it; the server already deleted the chat.
   it("stops an answer it is still receiving when its project is removed", async () => {

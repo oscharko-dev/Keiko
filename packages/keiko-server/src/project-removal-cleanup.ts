@@ -55,47 +55,93 @@ function registeredCanonicalRoot(
 }
 
 /**
- * The GitHub reading grants the registration holds. A grant is keyed by the root's canonical path,
- * so the root the registration recorded names it, not whatever the spelling resolves to now: a link
- * that broke or was repointed would revoke nothing, or another folder's grant. The spelling's
- * current target is added only while it is still that same directory (it may differ in letter case
- * on a case-insensitive disk). Without a recorded root the spelling's resolution is all there is.
+ * The repository a removal ends, read while it is still registered: which repository roots are its
+ * own and which GitHub reading grants it holds.
+ *
+ * Normally every spelling of the same directory is its own (a symlinked parent, another letter
+ * case). When another registration names that same directory, as when a moved folder left a link at
+ * its old path and was registered again at its new one, only this registration's own spellings are:
+ * its path and the root it recorded. Matching by directory would end the surviving registration's
+ * grant, workspaces, binding and runs (#4667).
  */
-export function registeredGrantRepositoryIds(
+export interface RemovedRepository {
+  readonly projectPath: string;
+  /** Whether a workspace's or run's repository root is this registration's. */
+  readonly owns: (root: string) => boolean;
+  readonly grantRepositoryIds: readonly string[];
+  /** The repository id the `task-workspace.repository.*` lines name, for the removal's line. */
+  readonly repositoryId: string;
+}
+
+export function removedRepository(
   deps: Pick<UiHandlerDeps, "store">,
   projectPath: string,
+): RemovedRepository {
+  const recorded = registeredCanonicalRoot(deps, projectPath);
+  const ownSpellings = new Set(recorded === undefined ? [projectPath] : [projectPath, recorded]);
+  const shared = deps.store
+    .listProjects()
+    .some((project) => project.path !== projectPath && isSameDirectory(project.path, projectPath));
+  return {
+    projectPath,
+    owns: shared
+      ? (root): boolean => ownSpellings.has(root)
+      : (root): boolean => ownSpellings.has(root) || isSameDirectory(root, projectPath),
+    grantRepositoryIds: grantRepositoryIds(projectPath, recorded, shared),
+    repositoryId: deriveRepositoryId(recorded ?? projectPath),
+  };
+}
+
+/**
+ * A grant is keyed by the root's canonical path, so the root the registration recorded names it,
+ * not whatever the spelling resolves to now: a link that broke or was repointed would revoke
+ * nothing, or another folder's grant. The spelling's current target is added only while it is still
+ * that same directory (it may differ in letter case on a case-insensitive disk) and no other
+ * registration names it. Without a recorded root the spelling's resolution is all there is.
+ */
+function grantRepositoryIds(
+  projectPath: string,
+  recorded: string | undefined,
+  shared: boolean,
 ): readonly string[] {
   const current = githubIssueReaderRepositoryId(projectPath);
-  const registered = registeredCanonicalRoot(deps, projectPath);
-  if (registered === undefined) return [current ?? deriveRepositoryId(projectPath)];
-  const ids = new Set([deriveRepositoryId(registered)]);
-  if (current !== undefined && isSameDirectory(projectPath, registered)) ids.add(current);
+  if (recorded === undefined) return [current ?? deriveRepositoryId(projectPath)];
+  const ids = new Set([deriveRepositoryId(recorded)]);
+  if (current !== undefined && !shared && isSameDirectory(projectPath, recorded)) ids.add(current);
   return [...ids];
 }
 
 /** The Keiko-owned workspaces bound to this repository, read while the repository is registered. */
 export function workspacesOfRepository(
   deps: Pick<UiHandlerDeps, "workspaceLifecycle">,
-  projectPath: string,
+  repository: RemovedRepository,
+  reportFailure: RemovalCleanupReporter,
 ): readonly WorkspaceInstance[] {
-  return (deps.workspaceLifecycle?.listAll() ?? []).filter((instance) =>
-    isSameDirectory(instance.repositoryRoot, projectPath),
-  );
+  try {
+    const instances = deps.workspaceLifecycle?.listAll() ?? [];
+    return instances.filter((instance) => repository.owns(instance.repositoryRoot));
+  } catch (error) {
+    // An inventory that cannot be read names no worktree to remove; the removal still goes ahead.
+    reportFailure(error, "workspace-cleanup");
+    return [];
+  }
 }
 
-/** Whether the active managed workspace is one of this repository's. */
+/**
+ * Whether the stored active pointer names one of this repository's workspaces. The stored pointer
+ * decides, not the proven binding: a Local checkout whose branch or folder drifted reads as unbound
+ * yet would come back once it returns, bound to a repository that is gone (#4667).
+ */
 export function activeWorkspaceBelongsTo(
   deps: Pick<UiHandlerDeps, "workspaceLifecycle">,
-  projectPath: string,
-  correlationId: string | undefined,
+  repository: RemovedRepository,
   reportFailure: RemovalCleanupReporter,
 ): boolean {
   try {
-    const active = deps.workspaceLifecycle?.getActive(correlationId);
-    return active !== undefined && isSameDirectory(active.instance.repositoryRoot, projectPath);
+    const root = deps.workspaceLifecycle?.activeRepositoryRoot();
+    return root !== undefined && repository.owns(root);
   } catch (error) {
-    // A binding that cannot be read is no binding to detach; it can no longer register the
-    // repository again either, because only an explicit provision registers a repository.
+    // A pointer that cannot be read is no binding to detach.
     reportFailure(error, "binding-read");
     return false;
   }

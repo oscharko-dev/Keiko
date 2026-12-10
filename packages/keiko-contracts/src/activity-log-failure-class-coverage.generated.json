@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 435,
-  "completeClassCount": 435,
+  "supportedClassCount": 436,
+  "completeClassCount": 436,
   "completeness": "complete",
   "classes": [
     {
@@ -4987,6 +4987,56 @@
             "causeChain": false
           },
           "proofIds": ["chat.creation.intent.decision"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "chat-deletion",
+      "requirementContract": "chat-deletion",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["end"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": [],
+        "end": ["chat.deletion"],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "chat.deletion",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["chat.deletion"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "chat.deletion",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "attachmentsUnreadable",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.deletion.outcome"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -50963,6 +51013,12 @@
               "required": true
             },
             {
+              "name": "repositoryId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "sessionsBlocked",
               "type": "integer",
               "dataClass": "count",
@@ -50987,7 +51043,13 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

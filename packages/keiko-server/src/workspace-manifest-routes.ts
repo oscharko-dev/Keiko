@@ -14,6 +14,7 @@ import type { RouteContext, RouteDefinition, RouteResult } from "./routes.js";
 // KEIKO-0622: errorStatus lives in ./workspace-manifest-error-status.js so unit tests can import
 // it without triggering the routes.ts <-> workspace-manifest-routes.ts import cycle.
 import { errorStatus } from "./workspace-manifest-error-status.js";
+import { UiStoreError } from "./store/errors.js";
 import { WorkspaceManifestError, WorkspaceManifestService } from "./workspace-manifests.js";
 import type { WorkspaceManifestMutationResult } from "./workspace-manifests.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
@@ -54,6 +55,12 @@ function failure(error: unknown, correlationId: string | undefined): RouteResult
       status: 400,
       body: errorBody("WORKSPACE_REQUEST_INVALID", "Workspace request is invalid.", correlationId),
     };
+  }
+  // A store refusal carries its own code, status and person-safe sentence (ADR-0013): an earlier
+  // location of the folder that cannot be read is a conflict the person can resolve, not an
+  // unexpected error (#4667).
+  if (error instanceof UiStoreError && error.code !== "INTERNAL") {
+    return { status: error.status, body: errorBody(error.code, error.message, correlationId) };
   }
   throw error;
 }

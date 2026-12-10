@@ -170,7 +170,9 @@ class are treated as gate defects, not as occasions for suppression comments.
 
 Required steps that call external services (SonarCloud scanner provisioning and analysis
 submission, npm's shipped-dependency audit endpoint, and the artifact service that hands a release
-tree from one job to the next) wrap the call in bounded retry with backoff. A persistent outage still fails closed — availability of the review product remains a
+tree from one job to the next) wrap the call in bounded retry. The scanner and audit calls wait
+between attempts; the artifact download runs a second bounded attempt at once after the first one
+timed out and its partial download was discarded. A persistent outage still fails closed — availability of the review product remains a
 quality property (ADR-0135 D4) — but a transient network failure or 5xx no longer consumes an
 integration attempt. Audit retries preserve npm's original non-zero advisory verdict and bound
 npm's own fetch timeout so all three permitted attempts fit inside the job timeout. The

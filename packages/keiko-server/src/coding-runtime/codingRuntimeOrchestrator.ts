@@ -104,7 +104,6 @@ import {
 } from "./codingRuntimeDraftDeliverySource.js";
 import { reviewableResearchAsk } from "./researchApprovalIssuance.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
-import { isSameDirectory } from "../task-workspace/canonical-root.js";
 import { isIdentityProofFailure } from "../task-workspace/errors.js";
 import { CodingRuntimeOperationCoordinator } from "./codingRuntimeOperationCoordinator.js";
 import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
@@ -888,8 +887,13 @@ const CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION = defineActivityLogOperatio
 });
 
 /** A repository removal the orchestrator refused, or admitted with what its write committed. */
+/**
+ * `withdrawn`: the caller's own re-check on the lane found the removal no longer applies, and its
+ * write committed nothing; the undo window and the runtime slot stay exactly as they were (#4667).
+ */
 export type RepositoryRemovalOutcome<T> =
-  { readonly admitted: false } | { readonly admitted: true; readonly committed: T };
+  | { readonly admitted: false; readonly withdrawn: boolean }
+  | { readonly admitted: true; readonly committed: T };
 
 /** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
 export interface WorkspaceSelectionBlock {
@@ -2664,27 +2668,29 @@ export class CodingRuntimeOrchestrator {
 
   /**
    * Removes one repository from Keiko on the serial lane, so none of its runs starts or settles while
-   * its rows go. Only a run of THAT repository matters, and a run whose task is unknown counts as
-   * its. Its executing run or unacknowledged recovery refuses the removal before anything is ended.
+   * its rows go. Only a run of THAT repository matters (`owns` says which task roots are its), and a
+   * run whose task is unknown counts as its. Its executing run or unacknowledged recovery refuses the removal before anything is ended.
    * Otherwise `commit`, the synchronous write, runs; only once it committed is the repository's undo
    * window closed (a staged undo is committed as at any close) or the stale runtime slot of its
-   * settled run reaped. A refused or failed removal therefore keeps the undo window open (ADR-0137),
-   * and another repository's run, undo window or runtime slot is left exactly as it is.
+   * settled run reaped. A refused, withdrawn (`commit` returned `undefined`) or failed removal
+   * therefore keeps the undo window open (ADR-0137), and another repository's run, undo window or
+   * runtime slot is left exactly as it is.
    */
   removeRepository<T>(
-    projectPath: string,
-    commit: () => T,
+    owns: (projectPath: string) => boolean,
+    commit: () => T | undefined,
     correlationId?: string,
   ): Promise<RepositoryRemovalOutcome<T>> {
     return this.serial(async () => {
-      const block = this.repositoryRemovalBlock(projectPath);
+      const block = this.repositoryRemovalBlock(owns);
       if (block !== undefined) {
         this.recordWorkspaceSelectionRefusal(block, correlationId);
-        return { admitted: false };
+        return { admitted: false, withdrawn: false };
       }
       // Read while the repository's tasks exist: once they are gone every run of theirs is unknown.
-      const ownsRuntime = this.repositoryOwnsRuntime(projectPath);
+      const ownsRuntime = this.repositoryOwnsRuntime(owns);
       const committed = commit();
+      if (committed === undefined) return { admitted: false, withdrawn: true };
       if (ownsRuntime) await this.closeUndoWindow("repository-removed");
       return { admitted: true, committed };
     });
@@ -2695,22 +2701,22 @@ export class CodingRuntimeOrchestrator {
    * runtime slot one of its runs holds without having settled. A slot its settled run holds, for
    * undo or after a stop that failed, ends with the removal and never keeps the repository.
    */
-  private repositoryRemovalBlock(projectPath: string): WorkspaceSelectionBlock | undefined {
+  private repositoryRemovalBlock(
+    owns: (projectPath: string) => boolean,
+  ): WorkspaceSelectionBlock | undefined {
     const block = this.workspaceSelectionBlock();
-    if (block === undefined || !this.runBelongsToRepository(block.runId, projectPath)) {
+    if (block === undefined || !this.runBelongsToRepository(block.runId, owns)) {
       return undefined;
     }
     return block.cause === "runtime-slot-held" && this.runSettled(block.runId) ? undefined : block;
   }
 
   /** Whether the held undo window, or else the held runtime slot, is this repository's. */
-  private repositoryOwnsRuntime(projectPath: string): boolean {
+  private repositoryOwnsRuntime(owns: (projectPath: string) => boolean): boolean {
     const held = this.undoWindow.heldRunId();
-    if (held !== undefined) return this.runBelongsToRepository(held, projectPath);
+    if (held !== undefined) return this.runBelongsToRepository(held, owns);
     const health = this.deps.manager.health();
-    return (
-      health.status !== "stopped" && this.runBelongsToRepository(health.activeRunId, projectPath)
-    );
+    return health.status !== "stopped" && this.runBelongsToRepository(health.activeRunId, owns);
   }
 
   private runSettled(runId: string): boolean {
@@ -2729,9 +2735,9 @@ export class CodingRuntimeOrchestrator {
     return this.deps.sessionContinuity?.store?.prune().blocked ?? 0;
   }
 
-  private runBelongsToRepository(runId: string, projectPath: string): boolean {
+  private runBelongsToRepository(runId: string, owns: (projectPath: string) => boolean): boolean {
     const task = this.deps.history?.forRun(runId);
-    return task === undefined || isSameDirectory(task.projectPath, projectPath);
+    return task === undefined || owns(task.projectPath);
   }
 
   /**

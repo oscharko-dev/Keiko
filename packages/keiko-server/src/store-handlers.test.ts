@@ -64,6 +64,7 @@ import {
   handleListChats,
   handleCompactChatContext,
 } from "./store-handlers.js";
+import { deriveRepositoryId } from "./task-workspace/naming.js";
 import { MAX_CHAT_TITLE_LEN } from "./store/chats.js";
 import {
   CHAT_TURN_WAIT_CANCELLED,
@@ -89,6 +90,7 @@ import {
   type CreateCapsuleInput,
 } from "@oscharko-dev/keiko-local-knowledge";
 import { createWorkspaceScriptTrustService } from "./workspace-script-trust.js";
+import { WorkspaceManifestService } from "./workspace-manifests.js";
 import {
   createServerLogger,
   createFileServerLogSink,
@@ -1420,6 +1422,56 @@ describe("DELETE /api/projects", () => {
     }
   });
 
+  // #4667: a folder of a workspace with several folders answered a bare 400 the UI could only show
+  // as "try again"; it is a closed refusal the person can act on, and nothing is read or ended.
+  it("refuses removing one folder of a workspace with several folders as its own conflict", async () => {
+    const otherDir = join(tmp, "other-root");
+    mkdirSync(otherDir);
+    store.createProject(projDir);
+    store.createProject(otherDir);
+    const manifests = new WorkspaceManifestService(store);
+    const ownRoot = realpathSync(projDir);
+    const own = manifests.list().find((manifest) => manifest.roots[0]?.canonicalRoot === ownRoot);
+    const root = own?.roots[0];
+    if (own === undefined || root === undefined) throw new Error("missing workspace fixture");
+    manifests.addRoot(
+      {
+        kind: "workspace-root-dispatch",
+        schemaVersion: own.schemaVersion,
+        workspaceId: own.workspaceId,
+        manifestRef: own.manifestRef,
+        manifestRevision: own.revision,
+        manifestDigest: own.manifestDigest,
+        rootRef: root.rootRef,
+        rootIdentityDigest: root.identityDigest,
+        operationClass: "mutating",
+      },
+      otherDir,
+    );
+    const chat = store.createChat(projDir, "kept", "m");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+        method: "DELETE",
+        headers: DELETE_HEADERS,
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        error: { code: "PROJECT_IN_MULTI_ROOT_WORKSPACE" },
+      });
+      expect(store.listProjects().map((project) => project.path)).toContain(projDir);
+      expect(store.listChats(projDir).map((kept) => kept.id)).toEqual([chat.id]);
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        status: 409,
+        outcome: "refused-multi-root",
+        chatCount: 0,
+      });
+    } finally {
+      resetServerLogger();
+    }
+  });
+
   it("refuses the same removal when no app-session channel is composed", async () => {
     store.createProject(projDir);
     const taskId = codingTask("No channel, no authority");
@@ -1478,7 +1530,9 @@ describe("DELETE /api/projects", () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
-      const admit = vi.fn(() => Promise.resolve({ admitted: false as const }));
+      const admit = vi.fn((_owns: (root: string) => boolean) =>
+        Promise.resolve({ admitted: false as const }),
+      );
       const orchestrator = {
         removeRepository: admit,
       } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"];
@@ -1489,7 +1543,14 @@ describe("DELETE /api/projects", () => {
         deps({ codingRuntimeOrchestrator: orchestrator, codingAppSessionChannel: session.channel }),
       );
       // The admission is judged for the removed repository only.
-      expect(admit).toHaveBeenCalledWith(projDir, expect.any(Function), fixture.ctx.correlationId);
+      expect(admit).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.any(Function),
+        fixture.ctx.correlationId,
+      );
+      const owns = admit.mock.calls[0]?.[0];
+      expect(owns?.(projDir)).toBe(true);
+      expect(owns?.(join(tmp, "another-repository"))).toBe(false);
       expect(result).toMatchObject({
         status: 409,
         body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
@@ -1510,7 +1571,7 @@ describe("DELETE /api/projects", () => {
   it("purges every removed chat's sealed attachments once, after the rows, and records the removal", async () => {
     store.createProject(projDir);
     const chat = store.createChat(projDir, "With an image", "m");
-    codingTask("Removed with its repository");
+    const taskChatId = codingTask("Removed with its repository");
     const purged: string[] = [];
     const staged: string[] = [];
     const attachmentStore = {
@@ -1547,13 +1608,16 @@ describe("DELETE /api/projects", () => {
         }),
       );
       expect(result).toMatchObject({ status: 204 });
-      expect(staged).toEqual([`${projDir}|${chat.id}`]);
+      // The Coding task's chat goes with the repository too, images included (#4667).
+      expect(staged).toEqual([`${projDir}|${chat.id},${taskChatId}`]);
       expect(purged).toEqual(staged);
       expect(store.listProjects()).toHaveLength(0);
       const line = removalLine(sink);
       expect(expectActivityLogProof("project.removal.outcome", line)).toMatchObject({
         status: 204,
         outcome: "removed",
+        // The ordinary chat and the Coding task's chat (#4667).
+        chatCount: 2,
         codingHistoryRemoved: true,
         completeness: "complete",
         loss: "none",
@@ -1677,32 +1741,41 @@ describe("DELETE /api/projects", () => {
   ])("detaches the active managed binding only when it belongs to %s", async (_label, removed) => {
     store.createProject(projDir);
     const clearActive = vi.fn();
-    const getActive = vi.fn(() => ({
-      instance: { repositoryRoot: removed ? projDir : join(tmp, "elsewhere") },
-    }));
+    const activeRepositoryRoot = vi.fn(() => (removed ? projDir : join(tmp, "elsewhere")));
     const result = await handleDeleteProject(
       directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
       deps({
         workspaceLifecycle: {
-          getActive,
+          activeRepositoryRoot,
           clearActive,
           listAll: vi.fn(() => []),
         } as unknown as UiHandlerDeps["workspaceLifecycle"],
       }),
     );
     expect(result).toMatchObject({ status: 204 });
-    // The binding is read while the repository is still registered, never after the removal.
-    expect(getActive).toHaveBeenCalledTimes(1);
+    // The stored pointer is read while the repository is still registered, never after the removal.
+    expect(activeRepositoryRoot).toHaveBeenCalledTimes(1);
     expect(clearActive).toHaveBeenCalledTimes(removed ? 1 : 0);
   });
 
   // The runtime's serial lane as the orchestrator runs it: the write first, whatever it throws
   // propagates, and nothing else happens in between.
-  function runtimeLane(beforeWrite: () => void = (): void => undefined): ReturnType<typeof vi.fn> {
-    return vi.fn((_path: string, write: () => unknown) =>
+  type RuntimeLane = (
+    owns: (root: string) => boolean,
+    write: () => unknown,
+  ) => Promise<{ readonly admitted: boolean }>;
+
+  function runtimeLane(
+    beforeWrite: () => void = (): void => undefined,
+  ): ReturnType<typeof vi.fn<RuntimeLane>> {
+    return vi.fn<RuntimeLane>((_owns, write) =>
       Promise.resolve().then(() => {
         beforeWrite();
-        return { admitted: true, committed: write() };
+        // The orchestrator's contract: a write that returns nothing withdrew and committed nothing.
+        const committed = write();
+        return committed === undefined
+          ? { admitted: false, withdrawn: true }
+          : { admitted: true, committed };
       }),
     );
   }
@@ -1724,18 +1797,84 @@ describe("DELETE /api/projects", () => {
       }),
     );
     expect(removeRepository).toHaveBeenCalledWith(
-      projDir,
+      expect.any(Function),
       expect.any(Function),
       fixture.ctx.correlationId,
     );
+    // The lane judges runs by this repository's roots only.
+    const owns = removeRepository.mock.calls[0]?.[0] as (root: string) => boolean;
+    expect(owns(projDir)).toBe(true);
+    expect(owns(join(tmp, "another-repository"))).toBe(false);
     expect(result).toMatchObject({ status: 204 });
     expect(store.listProjects()).toHaveLength(0);
+  });
+
+  // A first run of the repository still being prepared records its task on the lane after the
+  // request was read: the removal must not take that task without consent, nor let the run bring
+  // the removed repository back by recording its task afterwards (#4667).
+  it("withdraws a plain removal when a first run records its task on the lane meanwhile", async () => {
+    store.createProject(projDir);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps({
+          codingRuntimeOrchestrator: {
+            removeRepository: runtimeLane(() => {
+              codingTask("A first run recorded meanwhile");
+            }),
+            pruneRetainedSessions: vi.fn(() => 0),
+          } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+        }),
+      );
+      expect(result).toMatchObject({
+        status: 409,
+        body: { error: { code: "PROJECT_HAS_CODING_TASKS" } },
+      });
+      expect(store.listProjects()).toHaveLength(1);
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "refused-coding-tasks",
+        // The id the task-workspace lines name: theirs is derived from the real repository root.
+        repositoryId: deriveRepositoryId(realpathSync(projDir)),
+      });
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("detaches the active binding on the runtime's lane, before a queued run can read it", async () => {
+    store.createProject(projDir);
+    const clearActive = vi.fn();
+    const lane = runtimeLane();
+    const removeRepository = vi.fn<RuntimeLane>(async (...args) => {
+      const outcome = await lane(...args);
+      // Still on the lane: the next run would start only after this returns.
+      expect(clearActive).toHaveBeenCalledOnce();
+      return outcome;
+    });
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({
+        workspaceLifecycle: {
+          activeRepositoryRoot: vi.fn(() => projDir),
+          clearActive,
+          listAll: vi.fn(() => []),
+        } as unknown as UiHandlerDeps["workspaceLifecycle"],
+        codingRuntimeOrchestrator: {
+          removeRepository,
+          pruneRetainedSessions: vi.fn(() => 0),
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      }),
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(removeRepository).toHaveBeenCalledOnce();
   });
 
   it("purges the images of a chat created while the removal waited for the runtime's lane", async () => {
     store.createProject(projDir);
     const early = store.createChat(projDir, "Before the removal", "m");
-    codingTask("Removed with every chat");
+    const taskChatId = codingTask("Removed with every chat");
     const staged: string[][] = [];
     const attachmentStore = {
       put: (): never => {
@@ -1770,7 +1909,9 @@ describe("DELETE /api/projects", () => {
       }),
     );
     expect(result).toMatchObject({ status: 204 });
-    expect(staged.map((ids) => [...ids].sort())).toEqual([[early.id, late?.id ?? "none"].sort()]);
+    expect(staged.map((ids) => [...ids].sort())).toEqual([
+      [early.id, late?.id ?? "none", taskChatId].sort(),
+    ]);
   });
 
   it("keeps the repository when its images cannot be staged, inside the runtime's lane", async () => {
@@ -1851,8 +1992,8 @@ describe("DELETE /api/projects", () => {
       directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
       deps({
         workspaceLifecycle: {
-          // The active managed workspace reports the repository's REAL path, as the binding does.
-          getActive: vi.fn(() => ({ instance: { repositoryRoot: projDir } })),
+          // The stored pointer names the repository's REAL path, as the workspace recorded it.
+          activeRepositoryRoot: vi.fn(() => projDir),
           clearActive,
           listAll: vi.fn(() => []),
         } as unknown as UiHandlerDeps["workspaceLifecycle"],
@@ -1872,7 +2013,7 @@ describe("DELETE /api/projects", () => {
       directRouteContext(`/api/projects?path=${encodeURIComponent(link)}`).ctx,
       deps({
         workspaceLifecycle: {
-          getActive: vi.fn(() => ({ instance: { repositoryRoot: projDir } })),
+          activeRepositoryRoot: vi.fn(() => projDir),
           clearActive,
           listAll: vi.fn(() => []),
         } as unknown as UiHandlerDeps["workspaceLifecycle"],
@@ -1880,6 +2021,132 @@ describe("DELETE /api/projects", () => {
     );
     expect(result).toMatchObject({ status: 204 });
     expect(clearActive).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the surviving registration of a moved folder alone when its old link is removed", async () => {
+    // Registered, then moved with a link left at the old path, then registered again where it is now.
+    store.createProject(projDir);
+    const moved = join(tmp, "proj-moved");
+    renameSync(projDir, moved);
+    symlinkSync(moved, projDir);
+    store.createProject(moved);
+    const movedId = githubIssueReaderRepositoryId(moved);
+    if (movedId === undefined) throw new Error("expected a repository id");
+    store.updateGitHubIssueReaderAuthorization(movedId, true, 0);
+    const clearActive = vi.fn();
+    const cleanup = vi.fn();
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps({
+          workspaceLifecycle: {
+            activeRepositoryRoot: vi.fn(() => moved),
+            clearActive,
+            listAll: vi.fn(() => [
+              { workspaceId: "ws_moved", repositoryRoot: moved, lifecycleState: "merged" },
+            ]),
+          } as unknown as UiHandlerDeps["workspaceLifecycle"],
+          workspaceCleanup: { cleanup } as unknown as UiHandlerDeps["workspaceCleanup"],
+        }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "removed",
+        githubAccessRevoked: false,
+        workspacesRemoved: 0,
+        workspacesKept: 0,
+      });
+    } finally {
+      resetServerLogger();
+    }
+    // Only the old registration went; the one at the folder's new place keeps all it had.
+    expect(store.listProjects().map((project) => project.path)).toEqual([moved]);
+    expect(store.readGitHubIssueReaderAuthorization(movedId)?.authorized).toBe(true);
+    expect(clearActive).not.toHaveBeenCalled();
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  // Each step the removal takes after it decided to remove names its own failure once, under the
+  // request's correlation, and the removal stands as partial (#4667).
+  function failingCleanupDeps(source: string): Partial<UiHandlerDeps> {
+    const fail = (): never => {
+      throw new Error(`${source} unavailable`);
+    };
+    return {
+      workspaceLifecycle: {
+        activeRepositoryRoot: vi.fn(source === "binding-read" ? fail : () => projDir),
+        clearActive: vi.fn(source === "binding-detach" ? fail : () => undefined),
+        listAll: vi.fn(source === "workspace-cleanup" ? fail : () => []),
+      } as unknown as UiHandlerDeps["workspaceLifecycle"],
+      codingRuntimeOrchestrator: {
+        removeRepository: runtimeLane(),
+        pruneRetainedSessions: vi.fn(source === "session-prune" ? fail : () => 0),
+      } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+    };
+  }
+
+  it.each(["workspace-cleanup", "binding-read", "binding-detach", "session-prune"])(
+    "removes the repository when its %s step fails, and says so",
+    async (source) => {
+      store.createProject(projDir);
+      const records: { readonly source?: unknown; readonly correlationId?: unknown }[] = [];
+      const correlationId = "6c2d8e10-3f4a-4b5c-8d9e-0a1b2c3d4e5f";
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        const result = await handleDeleteProject(
+          {
+            ...directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+            correlationId,
+          },
+          deps({
+            ...failingCleanupDeps(source),
+            diagnostics: {
+              record: (record: (typeof records)[number]): number => records.push(record),
+            },
+          }),
+        );
+        expect(result).toMatchObject({ status: 204 });
+        expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+          outcome: "removed",
+          completeness: "partial",
+        });
+      } finally {
+        resetServerLogger();
+      }
+      expect(store.listProjects()).toHaveLength(0);
+      expect(records).toEqual([
+        expect.objectContaining({ source: `store-handlers.${source}`, correlationId }),
+      ]);
+    },
+  );
+
+  it("records the plain refusal of a repository with Coding tasks under the request's correlation", async () => {
+    store.createProject(projDir);
+    codingTask("Kept: no consent to remove it");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        {
+          ...directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+          correlationId: "removal-refused-tasks-1",
+        },
+        deps(),
+      );
+      expect(result).toMatchObject({ status: 409 });
+      const event = sink.events.find((entry) => entry.op === "project.removal");
+      expect(event).toMatchObject({ correlationId: "removal-refused-tasks-1" });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "refused-coding-tasks",
+        status: 409,
+      });
+    } finally {
+      resetServerLogger();
+    }
+    expect(store.listProjects()).toHaveLength(1);
   });
 
   it("withdraws the GitHub issue-reader grant, so a later folder at the same path does not inherit it", async () => {
@@ -2002,7 +2269,7 @@ describe("DELETE /api/projects", () => {
         directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
         deps({
           workspaceLifecycle: {
-            getActive: vi.fn(() => undefined),
+            activeRepositoryRoot: vi.fn(() => undefined),
             clearActive: vi.fn(),
             listAll: vi.fn(() => [
               instance("ws_merged", "merged"),
@@ -2013,6 +2280,7 @@ describe("DELETE /api/projects", () => {
           } as unknown as UiHandlerDeps["workspaceLifecycle"],
           workspaceCleanup: { cleanup } as unknown as UiHandlerDeps["workspaceCleanup"],
           codingRuntimeOrchestrator: {
+            removeRepository: runtimeLane(),
             pruneRetainedSessions: prune,
           } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
         }),
@@ -2043,7 +2311,7 @@ describe("DELETE /api/projects", () => {
         directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
         deps({
           workspaceLifecycle: {
-            getActive: vi.fn(() => undefined),
+            activeRepositoryRoot: vi.fn(() => undefined),
             clearActive: vi.fn(),
             listAll: vi.fn(() => [
               {
@@ -2090,7 +2358,7 @@ describe("DELETE /api/projects", () => {
           directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
           deps({
             workspaceLifecycle: {
-              getActive: vi.fn(() => undefined),
+              activeRepositoryRoot: vi.fn(() => undefined),
               clearActive: vi.fn(),
               listAll: vi.fn(() => [
                 {
@@ -2128,6 +2396,7 @@ describe("DELETE /api/projects", () => {
         directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
         deps({
           codingRuntimeOrchestrator: {
+            removeRepository: runtimeLane(),
             pruneRetainedSessions: vi.fn(() => 2),
           } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
         }),
@@ -4220,6 +4489,52 @@ describe("DELETE /api/chats", () => {
       handleDeleteChat(fixture.ctx, deps({ conversationAttachmentStore: attachmentStore })),
     ).rejects.toThrow("sealed store unavailable");
     expect(store.findChatById(chat.id)).toBeDefined();
+  });
+
+  it("deletes a chat whose vault holds a record it cannot read, and counts that record", async () => {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "t", "m");
+    const fixture = directRouteContext(
+      `/api/chats?id=${encodeURIComponent(chat.id)}`,
+      JSON.stringify({
+        projectPath: projDir,
+        confirmation: { chatId: chat.id, irreversible: true },
+      }),
+    );
+    const deleteForChat = vi.fn(() => ({ unreadable: 2 }));
+    const attachmentStore = {
+      put: (): never => {
+        throw new Error("not used");
+      },
+      resolve: (): never => {
+        throw new Error("not used");
+      },
+      deleteBound: (): void => undefined,
+      deleteForChat,
+      stageDeleteForChats: (): never => {
+        throw new Error("not used");
+      },
+    };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const correlationId = "5f0d6c1e-7a52-4c1b-9b0e-0d6f2b1c4e11";
+      const result = await handleDeleteChat(
+        { ...fixture.ctx, correlationId },
+        deps({ conversationAttachmentStore: attachmentStore }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      const event = sink.events.find((entry) => entry.op === "chat.deletion");
+      if (event === undefined) throw new Error("expected a chat.deletion line");
+      expect(
+        expectActivityLogProof("chat.deletion.outcome", formatActivityLogProofLine(event)),
+      ).toMatchObject({ attachmentsUnreadable: 2, completeness: "complete" });
+      expect(event.correlationId).toBe(correlationId);
+    } finally {
+      resetServerLogger();
+    }
+    expect(deleteForChat).toHaveBeenCalledWith(projDir, chat.id);
+    expect(store.findChatById(chat.id)).toBeUndefined();
   });
 
   it("clears grounded context indexes when a chat is deleted", async () => {

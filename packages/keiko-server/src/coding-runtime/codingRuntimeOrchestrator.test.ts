@@ -11736,6 +11736,9 @@ describe("post-completion undo window", () => {
     internals.deps.history = { forRun: () => ({ projectPath }) };
   }
 
+  // The removed registration's own task roots, as the store's removal names them.
+  const REMOVED_REPOSITORY = (projectPath: string): boolean => projectPath === "/workspace/removed";
+
   it("leaves another repository's undo window and held runtime alone when removing a repository", async () => {
     const run = heldRun();
     await run.f.orchestrator.start(start);
@@ -11747,9 +11750,10 @@ describe("post-completion undo window", () => {
     bindRunToRepository(run, "/workspace/other-repository");
     const commit = vi.fn(() => "rows-removed");
 
-    await expect(
-      run.f.orchestrator.removeRepository("/workspace/removed", commit),
-    ).resolves.toEqual({ admitted: true, committed: "rows-removed" });
+    await expect(run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit)).resolves.toEqual({
+      admitted: true,
+      committed: "rows-removed",
+    });
 
     expect(commit).toHaveBeenCalledOnce();
     expect(run.commitRevert).not.toHaveBeenCalled();
@@ -11772,10 +11776,10 @@ describe("post-completion undo window", () => {
       expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
     });
     bindRunToRepository(run, "/workspace/removed");
-    const commit = vi.fn();
+    const commit = vi.fn(() => "rows-removed");
 
     await expect(
-      run.f.orchestrator.removeRepository("/workspace/removed", commit),
+      run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit),
     ).resolves.toMatchObject({ admitted: true });
 
     expect(commit).toHaveBeenCalledOnce();
@@ -11801,7 +11805,7 @@ describe("post-completion undo window", () => {
     const locked = new Error("database is locked");
 
     await expect(
-      run.f.orchestrator.removeRepository("/workspace/removed", () => {
+      run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, () => {
         throw locked;
       }),
     ).rejects.toBe(locked);
@@ -11834,10 +11838,10 @@ describe("post-completion undo window", () => {
       cause: "runtime-slot-held",
       runId: "run-1",
     });
-    const commit = vi.fn();
+    const commit = vi.fn(() => "rows-removed");
 
     await expect(
-      run.f.orchestrator.removeRepository("/workspace/removed", commit),
+      run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit),
     ).resolves.toMatchObject({ admitted: true });
 
     expect(commit).toHaveBeenCalledOnce();
@@ -11845,12 +11849,34 @@ describe("post-completion undo window", () => {
     expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
   });
 
+  it("keeps the removed repository's undo window when the write withdraws on the lane", async () => {
+    const run = heldRun();
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    await vi.waitFor(() => {
+      expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
+    });
+    bindRunToRepository(run, "/workspace/removed");
+    const commit = vi.fn((): string | undefined => undefined);
+
+    await expect(run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit)).resolves.toEqual({
+      admitted: false,
+      withdrawn: true,
+    });
+
+    expect(commit).toHaveBeenCalledOnce();
+    expect(run.commitRevert).not.toHaveBeenCalled();
+    expect(run.f.manager.stop).not.toHaveBeenCalled();
+    expect(windowLines(run)).toHaveLength(1);
+  });
+
   it("refuses removing a repository only for its own executing run, under the request's correlation", async () => {
     const run = heldRun();
     await run.f.orchestrator.start(start);
     bindRunToRepository(run, "/workspace/other-repository");
     await expect(
-      run.f.orchestrator.removeRepository("/workspace/removed", () => "rows-removed"),
+      run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, () => "rows-removed"),
     ).resolves.toEqual({ admitted: true, committed: "rows-removed" });
     expect(
       run.log.records.filter((event) => event.op === "coding-runtime.workspace-selection.refused"),
@@ -11860,8 +11886,8 @@ describe("post-completion undo window", () => {
     const correlationId = "5b1f7c46-7f0e-4a52-9c52-3a2b4d6e8f10";
     const commit = vi.fn();
     await expect(
-      run.f.orchestrator.removeRepository("/workspace/removed", commit, correlationId),
-    ).resolves.toEqual({ admitted: false });
+      run.f.orchestrator.removeRepository(REMOVED_REPOSITORY, commit, correlationId),
+    ).resolves.toEqual({ admitted: false, withdrawn: false });
     expect(commit).not.toHaveBeenCalled();
     const refused = run.log.records.filter(
       (event) => event.op === "coding-runtime.workspace-selection.refused",

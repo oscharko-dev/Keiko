@@ -747,7 +747,9 @@ describe("useActiveWorkspaceState", () => {
 
   // #4667: the server refuses a workspace change during a Coding run with English text; its closed
   // code travels beside it, so the surface showing the refusal can say it in the person's language.
-  it("shows a run-active refusal in the catalog's words, not the server's English text", async () => {
+  // The refusal's code travels with it; the surface that shows it localizes it from that code
+  // (TaskWorkspaceManager.test.tsx), so the hook keeps the server's message as it came.
+  it("keeps a run-active refusal's code beside the server's message", async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       const method = (init?.method ?? "GET").toUpperCase();
       if (url.startsWith("/api/task-workspaces/active") && method === "GET") {

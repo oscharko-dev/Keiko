@@ -970,8 +970,19 @@ acknowledgement of its recovery or holds the runtime slot unsettled refuses it w
 known counts as this repository's. A run of another repository never refuses it, and a settled run
 of this repository that still holds the slot after its undo window does not either: the removal
 reaps it. The removed repository's own undo window closes only after the removal committed, so a
-removal that fails leaves it open. A repository that is one root of a multi-root workspace is refused
-with `400`.
+removal that fails leaves it open. The lane reads the repository's Coding tasks again before it
+writes, so a plain removal that a first run's task overtook is withdrawn with `409
+PROJECT_HAS_CODING_TASKS` and deletes nothing. A repository that is one root of a multi-root
+workspace is refused with `409 PROJECT_IN_MULTI_ROOT_WORKSPACE` before anything is read or ended: the
+person removes the folder from that workspace first.
+
+In the same lane step the removal withdraws the repository's GitHub issue reading, and detaches the
+active task-workspace binding when it points into the repository, read from the stored pointer, so a
+drifted Local binding is detached too. After the commit it removes the settled Keiko task worktrees
+the governed cleanup can prove are Keiko's and unchanged, keeps the others, and prunes the retained
+runtime sessions of the removed Coding tasks that no running process holds. Each of these steps
+reports its own failure once and leaves `project.removal` `partial`; none fails the removal, which is
+committed.
 
 The sealed image attachments of the removed chats are enumerated before the rows go and deleted only
 after the commit. A vault that cannot be listed, or a record that cannot be read for another reason,

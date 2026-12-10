@@ -246,16 +246,30 @@ describe("conversation attachment store", () => {
       expect(reported).toEqual([1]);
     });
 
-    it("keeps a single chat's deletion failing closed on a record that does not decrypt", () => {
+    it("deletes a single chat's records past one that does not decrypt, and counts it", () => {
       const { store, entries, mine } = seeded((ref) =>
         ref === UNREADABLE_REF ? "decrypt" : undefined,
       );
-      // The record may be this chat's: the chat stays, and nothing is deleted before a retry.
-      expect(() => {
-        store.deleteForChat(binding().projectPath, binding().chatId);
-      }).toThrow(SecretboxError);
-      expect(entries.has(mine)).toBe(true);
+      // The record names no chat it can be proven to belong to: it stays, and blocks nothing.
+      expect(store.deleteForChat(binding().projectPath, binding().chatId)).toEqual({
+        unreadable: 1,
+      });
+      expect(entries.has(mine)).toBe(false);
       expect(entries.has(UNREADABLE_REF)).toBe(true);
+    });
+
+    it("uploads past a record that does not decrypt and keeps that record", () => {
+      const { store, entries } = seeded((ref) => (ref === UNREADABLE_REF ? "decrypt" : undefined));
+      expect(() => store.put({ ...binding(), chatId: "chat-3", bytes: BYTES })).not.toThrow();
+      expect(entries.has(UNREADABLE_REF)).toBe(true);
+    });
+
+    it("never deletes another chat's record the vault cannot return right now on upload", () => {
+      const { store, entries, other } = seeded((ref) =>
+        ref === attachmentRef(2) ? "unavailable" : undefined,
+      );
+      expect(() => store.put({ ...binding(), chatId: "chat-3", bytes: BYTES })).not.toThrow();
+      expect(entries.has(other)).toBe(true);
     });
 
     it("never deletes a record of another chat that the vault cannot return right now", () => {

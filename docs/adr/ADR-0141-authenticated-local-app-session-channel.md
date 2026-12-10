@@ -543,15 +543,18 @@ size, digest, and expiry. Immediately before the Model Gateway call, the BFF rev
 binding, the current app session, the explicit delivery intent, and the selected model's image-input
 capability. Only the existing Model Gateway content-part contract receives the resulting data URL.
 SQLite chat text, evidence, diagnostics, and delivery projections remain body-free. Hard chat purge
-deletes bound sealed blobs before deleting the chat row and fails closed if custody cleanup fails.
-Removing a repository from Keiko (#4666, #4667) is the only other path that deletes them: the BFF
+deletes bound sealed blobs before deleting the chat row and fails closed when the vault cannot be
+listed or a bound blob cannot be deleted. A record that cannot be decrypted names no chat, so the
+purge counts it in `chat.deletion`, leaves it on disk and does not let it block the deletion (#4667).
+The attachment delete route and the expiry cleanup also delete sealed blobs, each for its own bound
+reference. Removing a repository from Keiko (#4666, #4667) deletes them for a whole repository: the BFF
 enumerates the removed repository's sealed blobs once before its rows go, deletes them only after the
 rows are committed away, and reports a failed deletion once as a body-free diagnostic instead of
 failing the removal (the blob then keeps its time to live). A vault that cannot be listed, or a
 record that cannot be read for another reason, leaves the repository in place for a retry. A record
 that cannot be decrypted names no chat: it is neither deleted nor allowed to block the removal, stays
-on disk and is counted in `project.removal`. Deleting a single chat stays fail-closed on such a
-record. The browser only revokes its previews and empties its staging area for the
+on disk and is counted in `project.removal`, as a single chat deletion counts it in `chat.deletion`.
+The browser only revokes its previews and empties its staging area for the
 removed repository's chats; it never sends a delete request for them.
 
 ## W1.5 finalization (Issue #2478)

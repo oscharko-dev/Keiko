@@ -109,9 +109,9 @@ function failureOf(error: unknown): RemovalFailure {
   // Coding History is read and destroyed only with the paired session: without it the server
   // answers exactly what an unpaired Coding History read gets, and removes nothing.
   if (error.code === "CODING_HISTORY_UNAVAILABLE") return "not-paired";
-  // The server refuses a repository that is one root of a multi-root workspace with a plain
-  // invalid-request answer; the person removes the folder from that workspace first.
-  return error.status === 400 ? "multi-root" : "other";
+  // A repository that is one folder of a workspace with several folders leaves that workspace
+  // first. Only that code says so: any other refused request is a failure to retry (#4667).
+  return error.code === "PROJECT_IN_MULTI_ROOT_WORKSPACE" ? "multi-root" : "other";
 }
 
 /**
@@ -309,6 +309,8 @@ interface QuestionTexts {
   readonly cancelLabel: string;
   /** Absent when only closing is left (a refusal no retry changes). */
   readonly confirmLabel: string | undefined;
+  /** Focus returns to Cancel when this changes: a new question, or a refusal that leaves only it. */
+  readonly focusKey: string;
 }
 
 function questionTexts(state: RemovalState, t: CodingWorkbenchTranslate): QuestionTexts {
@@ -330,6 +332,8 @@ function questionTexts(state: RemovalState, t: CodingWorkbenchTranslate): Questi
         : "codingWorkbench.repository.removeCancel",
     ),
     confirmLabel: permanent ? undefined : t(confirmLabelKey),
+    // The refusal removes the button that had focus; without this it dropped to the page (#4667).
+    focusKey: permanent ? `${state.stage}:closed` : state.stage,
   };
 }
 
@@ -348,7 +352,7 @@ export function RepositoryRemoveDialog({
 }): ReactNode {
   const { state, cancel, confirm } = removal;
   if (state === null) return null;
-  const { body, cancelLabel, confirmLabel } = questionTexts(state, t);
+  const { body, cancelLabel, confirmLabel, focusKey } = questionTexts(state, t);
   return (
     <ConfirmDialog
       title={t("codingWorkbench.repository.removeTitle", { name: nameOf(state.target) })}
@@ -357,7 +361,9 @@ export function RepositoryRemoveDialog({
       confirmLabel={confirmLabel}
       tone="danger"
       confirmBlocked={state.busy || !state.armed}
-      cancelFocusKey={state.stage}
+      cancelFocusKey={focusKey}
+      // The person's second click lands where "Remove" was: there it is Cancel now (#4667).
+      cancelInConfirmPlace={state.stage === "confirm-with-tasks"}
       announcement={state.stage === "confirm-with-tasks" ? body : ""}
       onCancel={cancel}
       onConfirm={(event): void => {

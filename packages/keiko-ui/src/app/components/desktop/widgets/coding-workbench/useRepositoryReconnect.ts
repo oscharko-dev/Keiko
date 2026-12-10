@@ -8,6 +8,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
 import type { ProjectWithAvailability } from "@/lib/types";
+import { subscribeProjectRemoved } from "../../hooks/useChatSession";
 import { DEFAULT_GIT_CLIENT } from "../cards/git-client/git-client-seam";
 import { needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 
@@ -113,6 +114,15 @@ function useReconnectStatus(): {
 } {
   const [failure, setFailure] = useState<{ origin: ReconnectOrigin; path: string } | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  // A repository removed from Keiko, here or in another tab, has nothing left to reconnect: its
+  // notice and its "Remove repository…" button go with it (#4667).
+  useEffect(
+    () =>
+      subscribeProjectRemoved((removed) => {
+        setFailure((current) => (current?.path === removed ? null : current));
+      }),
+    [],
+  );
   return {
     failedFrom: failure?.origin ?? null,
     failedPath: failure?.path ?? null,

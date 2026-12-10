@@ -336,6 +336,7 @@ describe("POST /api/diagnostics/client", () => {
     "skill-connection-unavailable",
     "chat-navigation-superseded",
     "chat-catalog-reconciled",
+    "project-removal-received",
   ])("records %s as correlated body-free composer evidence", async (composerActivity) => {
     const sink = captureServerLog();
     await handleClientDiagnosticIngest(

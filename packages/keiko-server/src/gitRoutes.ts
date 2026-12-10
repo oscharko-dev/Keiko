@@ -164,7 +164,7 @@ export interface GitBranchListResponse {
   readonly repositoryRoot?: string | undefined;
   readonly available: boolean;
   readonly state: "available" | "unavailable" | "unsafe";
-  readonly reason?: GitRepositoryStatusResponse["reason"] | undefined;
+  readonly reason?: GitRepositoryStatusResponse["reason"];
   readonly message?: string | undefined;
   readonly branches: readonly GitBranchListEntry[];
   /** The branch HEAD names when that branch has no commit yet (a fresh `git init`); it is in no list. */

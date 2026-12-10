@@ -37,6 +37,7 @@
   "chat.creation.intent": "bff",
   "chat.creation.opened": "bff",
   "chat.creation.rejected": "bff",
+  "chat.deletion": "bff",
   "chat.draft.operation": "bff",
   "chat.git.read": "editor-delivery",
   "chat.git.write": "editor-delivery",

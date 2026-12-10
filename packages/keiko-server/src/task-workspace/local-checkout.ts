@@ -756,7 +756,14 @@ export function withLocalCheckout(
   };
   return {
     ...managed,
-    hasActivePointer: (): boolean => pointerStore.get() !== undefined,
+    activeWorkspaceId: (): string | undefined => pointerStore.get()?.workspaceId,
+    activeRepositoryRoot: (): string | undefined => {
+      const pointer = pointerStore.get();
+      if (pointer === undefined || !isInPlacePointer(pointer.workspaceId)) {
+        return managed.activeRepositoryRoot();
+      }
+      return instances.getById(pointer.workspaceId)?.repositoryRoot;
+    },
     list: (repositoryRoot): readonly WorkspaceInstance[] =>
       managed.list(repositoryRoot).filter((instance) => instance.executionLocation !== "local"),
     listAll: (): readonly WorkspaceInstance[] =>

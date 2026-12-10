@@ -781,6 +781,12 @@ const PROJECT_REMOVED_EVENT = "keiko:project-removed";
  * is gone.
  */
 export function notifyProjectRemoved(projectPath: string): void {
+  forgetRemovedProject(projectPath);
+  if (typeof window === "undefined") return;
+  shareProjectRemoval(projectPath);
+}
+
+function forgetRemovedProject(projectPath: string): void {
   invalidateSharedBootstrap();
   sharedChatListInflight.delete(projectPath);
   purgeCanonicalVoicePageOutboxProject(projectPath);
@@ -788,14 +794,59 @@ export function notifyProjectRemoved(projectPath: string): void {
   window.dispatchEvent(new CustomEvent(PROJECT_REMOVED_EVENT, { detail: { projectPath } }));
 }
 
+// The other tabs of this browser show the same workspace and the same windows (#4667): a project one
+// tab removes must leave every tab's session, or a window there keeps asking for a chat in it. The
+// key holds one removal for an instant; a storage event reaches only the other tabs, so the tab that
+// removed the project is never told twice. A nonce leads the value, so the same project removed
+// again (after it was added back) is still a change the other tabs hear.
+const PROJECT_REMOVED_STORAGE_KEY = "keiko:project-removed";
+
+function shareProjectRemoval(projectPath: string): void {
+  try {
+    window.localStorage.setItem(
+      PROJECT_REMOVED_STORAGE_KEY,
+      `${newClientCorrelationId()}\n${projectPath}`,
+    );
+    window.localStorage.removeItem(PROJECT_REMOVED_STORAGE_KEY);
+  } catch (error) {
+    // A browser that blocks site data cannot tell the other tabs; each drops the project when it
+    // next reads the project list, and a window there rebinds its new chat then.
+    reportClientDiagnostic("[keiko] project removal not shared with other tabs", {
+      kind: "other",
+      errorKind: "write-failed",
+      errorEvidence: clientErrorEvidence(error),
+    });
+  }
+}
+
+function sharedProjectRemoval(event: StorageEvent): string | undefined {
+  if (event.key !== PROJECT_REMOVED_STORAGE_KEY || event.newValue === null) return undefined;
+  const separator = event.newValue.indexOf("\n");
+  const projectPath = separator < 0 ? "" : event.newValue.slice(separator + 1);
+  return projectPath.length > 0 ? projectPath : undefined;
+}
+
+function onSharedProjectRemoval(event: StorageEvent): void {
+  const projectPath = sharedProjectRemoval(event);
+  if (projectPath === undefined) return;
+  reportClientDiagnostic("Project removal received from another tab.", {
+    correlationId: newClientCorrelationId(),
+    composerActivity: "project-removal-received",
+  });
+  forgetRemovedProject(projectPath);
+}
+
+let projectRemovalSubscriberCount = 0;
+
 function removedProjectPath(event: Event): string | undefined {
   const detail = (event as CustomEvent<{ projectPath?: unknown } | null>).detail;
   return typeof detail?.projectPath === "string" ? detail.projectPath : undefined;
 }
 
 /**
- * Calls `listener` with the path of every project another surface removes, until the returned
- * function is called. A window that lists repositories reads its list again (#4667).
+ * Calls `listener` with the path of every project another surface removes, in this tab or another
+ * tab of the same browser, until the returned function is called. A window that lists repositories
+ * reads its list again (#4667).
  */
 export function subscribeProjectRemoved(listener: (projectPath: string) => void): () => void {
   const onProjectRemoved = (event: Event): void => {
@@ -803,8 +854,14 @@ export function subscribeProjectRemoved(listener: (projectPath: string) => void)
     if (projectPath !== undefined) listener(projectPath);
   };
   window.addEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+  projectRemovalSubscriberCount += 1;
+  if (projectRemovalSubscriberCount === 1)
+    window.addEventListener("storage", onSharedProjectRemoval);
   return (): void => {
     window.removeEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+    projectRemovalSubscriberCount -= 1;
+    if (projectRemovalSubscriberCount === 0)
+      window.removeEventListener("storage", onSharedProjectRemoval);
   };
 }
 
@@ -861,17 +918,25 @@ function supersedeNavigationIntoRemovedProject(
     refs.activeProjectPath.current === projectPath ? undefined : refs.renderedChatId.current;
 }
 
+// When the removed project was the one shown, the session opens another available one, so Chat
+// History does not read as wiped and a new chat has a project to start in. The session does this
+// itself, in every tab, not only the surface that removed it (#4667).
 function useRemovedProjectSync(
   setState: (update: (previous: SessionState) => SessionState) => void,
   refs: Parameters<typeof supersedeNavigationIntoRemovedProject>[1],
+  openProject: { readonly current: (project: ProjectWithAvailability) => Promise<void> },
 ): void {
   useEffect(
     () =>
       subscribeProjectRemoved((projectPath) => {
+        const { activeProject, projects } = refs.sessionState.current;
         supersedeNavigationIntoRemovedProject(projectPath, refs);
         setState((previous) => sessionWithoutProject(previous, projectPath));
+        if (activeProject?.path !== projectPath) return;
+        const next = projects.find((project) => project.path !== projectPath && project.available);
+        if (next !== undefined) void openProject.current(next);
       }),
-    [setState, refs],
+    [setState, refs, openProject],
   );
 }
 
@@ -4412,8 +4477,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }));
     });
   }, [chatDraft.controller]);
-  // cancelSend is defined further down; the removed-project sync reaches it through this ref.
+  // cancelSend and openProject are defined further down; the removed-project sync reaches them
+  // through these refs.
   const cancelSendRef = useRef<() => void>(() => undefined);
+  const openProjectRef = useRef<(project: ProjectWithAvailability) => Promise<void>>(() =>
+    Promise.resolve(),
+  );
   const removedProjectRefs = useMemo(
     () => ({
       navigationOwner: navigationOwnerRef,
@@ -4428,7 +4497,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }),
     [discardPendingAttachmentsLocally],
   );
-  useRemovedProjectSync(setState, removedProjectRefs);
+  useRemovedProjectSync(setState, removedProjectRefs, openProjectRef);
 
   useEffect(() => {
     const reconciliationControllers = reconciliationControllersRef.current;
@@ -5581,6 +5650,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   useChatScopeCancellation(cancelSendForConversation);
   cancelSendRef.current = cancelSend;
+  openProjectRef.current = openProject;
 
   // Issue #185 → #152: cancelGrounded is preserved as a thin alias so existing
   // call sites (ChatWindow.tsx grounded TypingBubble) keep working. New code

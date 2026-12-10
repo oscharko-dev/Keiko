@@ -1089,26 +1089,45 @@ tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a run of
 of an unknown repository) is executing, awaits its recovery acknowledgement or holds the runtime slot
 unsettled, so a run's history never vanishes under it (#4666). The removal is decided and written
 inside the runtime's serial lane; a run of another repository never refuses it, a settled run still
-holding the slot is reaped, and the repository's own undo window closes only after the commit (#4667). A scheduled wake continues only a task that is still active;
+holding the slot is reaped, and the repository's own undo window closes only after the commit (#4667).
+The lane reads the repository's Coding tasks again before it writes: a plain removal that a first
+run's task overtook between the request and the lane is withdrawn as `refused-coding-tasks`, deletes
+nothing and leaves the undo window open (#4667). A scheduled wake continues only a task that is still active;
 for a completed task it keeps waiting (#4491).
 
 `project.removal` records every removal of a repository from Keiko under the request's correlation
 id, never a path or a name: the closed `outcome` (`removed`, `refused-coding-tasks`,
 `refused-run-active`, `refused-not-paired` for a Coding History removal without the paired session,
-`failed` with the envelope's `errorKind`), `chatCount` (the chats removed with it),
+`refused-multi-root` for one folder of a workspace with several folders, answered as 409
+`PROJECT_IN_MULTI_ROOT_WORKSPACE`, `failed` with the envelope's `errorKind`), `repositoryId` (the
+repository's opaque id, the one `task-workspace.repository.*` lines carry, once the repository is
+resolved), `chatCount` (the chats removed with it, its Coding task chats included),
 `codingHistoryRemoved`, `githubAccessRevoked` (the repository's GitHub issue reading was withdrawn in
 the same write), `workspacesRemoved` and `workspacesKept` (settled Keiko task worktrees the governed
 cleanup removed, and those it left: unfinished, holding changes or not provably Keiko's),
 `workspacesRefused` (worktrees whose removal the cleanup refused or could not finish), `sessionsBlocked`
 (retained runtime sessions of removed tasks a running process still held, so they stayed), and
 `attachmentsUnreadable` (image records the vault could not decrypt; they are neither deleted nor
-allowed to block the removal). `completeness` is `partial` when a step after the commit failed, a
-worktree removal was refused or a session stayed; each failed step is reported once as a body-free
-diagnostic from `store-handlers.<source>` (`attachment-purge`, `binding-read`, `binding-detach`,
-`workspace-cleanup`, `session-prune`). The repository's sealed image attachments are enumerated once
+allowed to block the removal). `completeness` is `partial` when a step around the commit failed
+(reading the active binding before it, detaching that binding in the same lane step, or a cleanup
+after it), a worktree removal was refused or a session stayed; each failed step is reported once as a
+body-free diagnostic from `store-handlers.<source>` (`attachment-purge`, `binding-read`,
+`binding-detach`, `workspace-cleanup`, `session-prune`). A removal never fails for such a step: the
+repository is gone, and the line says what stayed. The repository's sealed image attachments are enumerated once
 before its rows go, and only once it is known removable (not one root of a multi-root workspace), so
 a vault that cannot be listed leaves it in place for a retry. They are deleted only after the rows are
 committed away, so a removal that does not happen loses no image (#4666, #4667).
+
+`chat.deletion` records the hard deletion of one chat under the request's correlation id, with
+`attachmentsUnreadable`: the chat's sealed image records the vault could not decrypt. They are
+counted and kept, never deleted blind and never allowed to block the deletion; every record that
+decrypts is deleted with the chat (#4667).
+
+`task-workspace.repository.identity-released` is written when a folder registered again at a new
+location takes over the filesystem identity its old registration held. It carries only the old
+registration's `repositoryId`; the old registration keeps its project and its chats, and only its
+claim on the folder ends, so the line tells an operator why that entry has no folder identity any
+more (#4667).
 
 `store.workspace-manifest.repaired` is written when the UI store opens and removes workspace
 manifests without root rows that an upgrade from a schema below 15 left behind. It carries only
@@ -1120,7 +1139,8 @@ left unfinished holds the runtime slot as `recovery-required`, under that run's 
 when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
 `blockedBy` (`run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
-the slot. Together they name what refuses every repository after a restart: the `activate` line alone
+the slot. A repository removal that the repository's own run refuses writes the same line under the
+removal request's correlation id, beside its `project.removal` line with `refused-run-active` (#4667). Together they name what refuses every repository after a restart: the `activate` line alone
 carries only the `RUN_ACTIVE` code, not which run or why (#4666).
 
 A start or retry that releases an acknowledged recovery names it in `coding-runtime.run.started` as

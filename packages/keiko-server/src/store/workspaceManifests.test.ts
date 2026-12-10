@@ -278,6 +278,33 @@ describe("a folder that moved on disk", () => {
       expect(lines).toBe(1);
     });
 
+    // #4667: a first task that registers its repository puts that registration on the run's
+    // timeline, so a release it causes is found under the run's correlation.
+    it("reports the release under the correlation of the run that created the task", () => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        const store = createNodeUiStore(dbPath, { now: () => 1 });
+        try {
+          store.createProject(project, "Project");
+          const moved = join(tmp, "moved");
+          renameSync(project, moved);
+          store.codingHistory?.create({
+            ...task("Moved", moved),
+            correlationId: "run-first-task-1",
+          });
+        } finally {
+          store.close();
+        }
+      } finally {
+        resetServerLogger();
+      }
+      const released = sink.events.filter(
+        (event) => event.op === "task-workspace.repository.identity-released",
+      );
+      expect(released.map((event) => event.correlationId)).toEqual(["run-first-task-1"]);
+    });
+
     it("reports nothing when the caller rolls the registration back", () => {
       // The blank title is refused after the registration released the stale identity inside the
       // same transaction; the rollback restores it, so no release may have been reported.

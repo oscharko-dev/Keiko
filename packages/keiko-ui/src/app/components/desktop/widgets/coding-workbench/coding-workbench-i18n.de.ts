@@ -382,6 +382,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.context.runBudget": "Run-Input-Budget",
   "codingWorkbench.info.context.compactions": "Gemeldete Kompaktierungen",
   "codingWorkbench.info.notReported": "Von der Runtime nicht gemeldet",
+  "codingWorkbench.info.health.healthy": "in Ordnung",
+  "codingWorkbench.info.health.degraded": "eingeschränkt",
+  "codingWorkbench.info.health.drifted": "außerhalb von Keiko geändert",
+  "codingWorkbench.info.health.locked-out": "gesperrt",
+  "codingWorkbench.info.health.missing": "fehlt",
+  "codingWorkbench.info.health.unknown": "nicht geprüft",
   "codingWorkbench.info.none": "Keine",
   "codingWorkbench.mode.eyebrow": "Autonomie",
   "codingWorkbench.mode.unconfirmed": "Warten auf Serverbestätigung",
@@ -591,7 +597,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeWithTasksBody":
     "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus der Coding History gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
   "codingWorkbench.repository.removeUnavailableNote":
-    "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst: Beim Entfernen werden die Chats des Repositorys endgültig gelöscht.",
+    "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst. Hast du den Ordner verschoben, füge ihn mit „Ordner öffnen…“ an seinem neuen Ort hinzu: Seine Chats bleiben bei diesem Eintrag, und beim Entfernen des Eintrags werden sie endgültig gelöscht.",
   "codingWorkbench.repository.removeConfirm": "Entfernen",
   "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
   "codingWorkbench.repository.removeCancel": "Abbrechen",
@@ -607,7 +613,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeNotPaired":
     "Zum Löschen der Coding History muss dieses Fenster mit Keiko gekoppelt sein, daher wurde nichts entfernt. Öffne Keiko über den Launcher und entferne das Repository dort.",
   "codingWorkbench.repository.removeRunActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst, in diesem oder in einem anderen Repository. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
+    "Ein Coding-Lauf dieses Repositorys ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
   "codingWorkbench.repository.removeOptionHint": "{path} · wähle es, um es aus Keiko zu entfernen",
   "codingWorkbench.repository.search": "Repositories suchen",
   "codingWorkbench.repository.searchBranch": "Branches suchen",

@@ -16,9 +16,11 @@ vi.mock("../cards/git-client/git-client-seam", async (importOriginal) => {
 });
 
 const reconnectProject = vi.hoisted(() => vi.fn());
+const deleteProject = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   reconnectProject,
+  deleteProject,
 }));
 
 const reportClientDiagnostic = vi.hoisted(() => vi.fn());
@@ -119,6 +121,25 @@ describe("CodingWorkbenchRepositorySelector reconnect action", () => {
       "[keiko] coding workbench repository reconnect failed",
       expect.objectContaining({ kind: "other" }),
     );
+  });
+
+  // #4667: removing the repository through the notice's own button left the notice and the button.
+  it("takes the failure notice away once its repository is removed", async () => {
+    const user = userEvent.setup();
+    selectableRepositories.mockResolvedValue([project(true, false)]);
+    listBranches.mockResolvedValue(branchList());
+    reconnectProject.mockRejectedValue(new Error("refused"));
+    deleteProject.mockResolvedValue(undefined);
+    renderSelector();
+    await user.click(await screen.findByRole("button", { name: "Reconnect repository" }));
+    await screen.findByText(/could not reconnect this repository/u);
+    await user.click(screen.getByRole("button", { name: "Remove repository…" }));
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/could not reconnect this repository/u)).toBeNull(),
+    );
+    expect(deleteProject).toHaveBeenCalledWith(ROOT, { removeCodingHistory: false });
+    expect(screen.queryByRole("button", { name: "Remove repository…" })).toBeNull();
   });
 
   it("shows the failure notice when the server answers but the workspace stays unavailable", async () => {

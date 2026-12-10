@@ -8,7 +8,9 @@
 // required gate the discovery mechanism instead of the confirmation of a known answer.
 //
 // Scope matches Sonar's: only files this branch changed against its base. A pre-existing finding in
-// untouched code is not this diff's to answer for, exactly as Sonar's new-code period decides.
+// untouched code is not this diff's to answer for, exactly as Sonar's new-code period decides. The
+// one exception is a change to the rule engine itself, which is checked against every source file
+// (see `ruleEngineChanged`).
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -21,7 +23,11 @@ import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isTestPath } from "./sonar-analysis-scope.mjs";
+import {
+  isTestPath,
+  sonarExclusionMatchers,
+  sonarWildcardMatcher,
+} from "./sonar-analysis-scope.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LINTABLE = /\.(?:ts|tsx|mjs|cjs|js|jsx)$/u;
@@ -43,6 +49,39 @@ export function resolveBaseRef(argv, env) {
 /** A file named as a test (`*.test.*`, `*.spec.*`): SonarCloud runs its test-file rules there. */
 export function isNamedTestFile(path) {
   return /\.(?:test|spec)\.[^/]+$/u.test(path);
+}
+
+// What decides which rules report (#4667): the installed engine packages, the organisation's
+// quality profile and this gate's own engine setup. A change to any of them can turn code nobody
+// touched into a finding. A diff-scoped run meets that finding only in the next pull request that
+// happens to touch the file, after the change has reached `dev`, so that unrelated pull request is
+// the one that turns red. Such a change is therefore checked against every source file, and it
+// lands together with the repair of everything it now reports.
+export const RULE_ENGINE_FILES = Object.freeze([
+  "scripts/check-sonar-rules.mjs",
+  "scripts/sonar-quality-profile.json",
+]);
+export const RULE_ENGINE_PACKAGES = Object.freeze([
+  "eslint",
+  "eslint-plugin-sonarjs",
+  "typescript-eslint",
+]);
+const LOCKFILE = "package-lock.json";
+
+/** The locked version of each rule engine package, read from a lockfile's text. */
+export function ruleEngineVersions(lockText) {
+  const packages = JSON.parse(lockText).packages ?? {};
+  return RULE_ENGINE_PACKAGES.map((name) => packages[`node_modules/${name}`]?.version ?? null);
+}
+
+/** Whether the diff changes what the rules report: an engine file or an engine package version. */
+export function ruleEngineChanged(changedNames, readAt, base) {
+  const changed = new Set(changedNames.split("\n").map((entry) => entry.trim()));
+  if (RULE_ENGINE_FILES.some((file) => changed.has(file))) return true;
+  if (!changed.has(LOCKFILE)) return false;
+  const before = ruleEngineVersions(readAt(base, LOCKFILE));
+  const after = ruleEngineVersions(readAt("HEAD", LOCKFILE));
+  return before.some((version, index) => version !== after[index]);
 }
 
 /**
@@ -124,6 +163,58 @@ const TYPESCRIPT_FILES = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"];
 const UI_ROOT = resolve(repoRoot, "packages/keiko-ui");
 const JAVASCRIPT_FILES = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"];
 
+// SonarCloud reads `sonar-project.properties`: a file its exclusions name is never analysed, and an
+// issue one of its `sonar.issue.ignore.multicriteria` entries names is never raised. This gate reads
+// the same file, so neither a diff that touches such a file nor a whole-tree run reports what
+// SonarCloud does not (#4667).
+const SONAR_PROPERTIES = readFileSync(resolve(repoRoot, "sonar-project.properties"), "utf8");
+
+/** Whether SonarCloud analyses a path at all: its test or main exclusions do not name it. */
+export function analysedBySonar(path, exclusions = sonarExclusionMatchers(SONAR_PROPERTIES)) {
+  const side = isTestPath(path) ? "tests" : "sources";
+  return !exclusions[side].some((matches) => matches(path));
+}
+
+const ISSUE_IGNORE = "sonar.issue.ignore.multicriteria";
+
+/** The project's issue ignores: a rule-key and a resource-key matcher per declared entry. */
+export function sonarIssueIgnores(properties = SONAR_PROPERTIES) {
+  const values = new Map();
+  for (const line of properties.split(/\r\n?|\n/u)) {
+    const separator = line.indexOf("=");
+    const key = separator < 0 ? "" : line.slice(0, separator).trim();
+    if (key === ISSUE_IGNORE || key.startsWith(`${ISSUE_IGNORE}.`)) {
+      values.set(key, line.slice(separator + 1).trim());
+    }
+  }
+  const ids = (values.get(ISSUE_IGNORE) ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0);
+  return ids.map((id) => {
+    const ruleKey = values.get(`${ISSUE_IGNORE}.${id}.ruleKey`);
+    const resourceKey = values.get(`${ISSUE_IGNORE}.${id}.resourceKey`);
+    if (ruleKey === undefined || resourceKey === undefined) {
+      throw new Error(`the Sonar issue ignore "${id}" names no ruleKey or no resourceKey`);
+    }
+    return { rule: sonarWildcardMatcher(ruleKey), resource: sonarWildcardMatcher(resourceKey) };
+  });
+}
+
+/** The Sonar language a path is analysed in. */
+export function sonarLanguageOf(path) {
+  return /\.(?:ts|tsx|mts|cts)$/u.test(path) ? "typescript" : "javascript";
+}
+
+/** Whether one of the project's issue ignores names this finding's rule and file. */
+export function ignoredBySonarProperties(finding, ignores = sonarIssueIgnores(), plugin = sonarjs) {
+  if (!finding.rule.startsWith("sonarjs/")) return false;
+  const key = sonarRuleKey(plugin.rules[finding.rule.slice("sonarjs/".length)]);
+  if (key === undefined) return false;
+  const ruleKey = `${sonarLanguageOf(finding.path)}:${key}`;
+  return ignores.some((ignore) => ignore.rule(ruleKey) && ignore.resource(finding.path));
+}
+
 /** The SonarCloud rule key (`S4782`) a plugin rule implements, read from its documentation link. */
 export function sonarRuleKey(rule) {
   return /\/(S\d+)(?:\/|$)/u.exec(String(rule?.meta?.docs?.url ?? ""))?.[1];
@@ -198,6 +289,13 @@ export function createEngine() {
         rules: testFileRules("javascript"),
       },
       {
+        // No tsconfig includes a JSX file outside the UI (the design-system icon specification), so
+        // the project service cannot open it and the file failed as unparseable. It is parsed like
+        // the repository's `.js` files, without type information, as SonarCloud analyses it (#4667).
+        files: ["**/*.jsx"],
+        ...tseslint.configs.disableTypeChecked,
+      },
+      {
         // A function, not a glob: override globs resolve against the config that owns the file,
         // which for UI files is the UI's own directory.
         files: [isUiTypeScriptFile],
@@ -222,14 +320,28 @@ export function lintGroupOf(path) {
   return parts[0] === "packages" && parts.length > 2 ? `packages/${parts[1]}` : parts[0];
 }
 
-/** The changed files split into analysis groups, in first-seen order. */
-export function groupLintFiles(files) {
+// The most files one analysis process lints. A whole-tree run (a rule engine change) handed the
+// server package's 2,700 files to one process, which ran out of its 8 GB heap (#4667); a diff
+// rarely comes near this bound.
+export const SONAR_RULES_GROUP_MAX_FILES = 400;
+
+/**
+ * The changed files split into analysis groups, in first-seen order: one per package or top-level
+ * folder, and a package larger than `maxFiles` in consecutive parts of at most that many files.
+ */
+export function groupLintFiles(files, maxFiles = SONAR_RULES_GROUP_MAX_FILES) {
   const groups = new Map();
   for (const file of files) {
     const key = lintGroupOf(file);
     groups.set(key, [...(groups.get(key) ?? []), file]);
   }
-  return [...groups.values()];
+  return [...groups.values()].flatMap((group) => {
+    const parts = [];
+    for (let start = 0; start < group.length; start += maxFiles) {
+      parts.push(group.slice(start, start + maxFiles));
+    }
+    return parts;
+  });
 }
 
 export const SONAR_RULES_GROUP_ENV = "KEIKO_SONAR_RULES_GROUP";
@@ -306,6 +418,8 @@ export async function evaluate({
   run = git,
   exists = existsInTree,
   lint = lintChangedFiles,
+  analysed = analysedBySonar,
+  ignored = ignoredBySonarProperties,
 }) {
   const baseRef = resolveBaseRef(argv, env);
   let base;
@@ -320,7 +434,21 @@ export async function evaluate({
       ok: false,
     };
   }
-  const files = changedLintableFiles(run(["diff", "--name-only", `${base}..HEAD`, "--"]), exists);
+  const changedNames = run(["diff", "--name-only", `${base}..HEAD`, "--"]);
+  const whole = ruleEngineChanged(
+    changedNames,
+    (ref, path) => run(["show", `${ref}:${path}`]),
+    base,
+  );
+  // Every file HEAD tracks exists in it, so the whole tree skips the per-file existence check.
+  const files = (
+    whole
+      ? changedLintableFiles(run(["ls-tree", "-r", "--name-only", "HEAD"]), () => true)
+      : changedLintableFiles(changedNames, exists)
+  ).filter((file) => analysed(file));
+  const scope = whole
+    ? `the rule engine changed, so all ${String(files.length)} source file(s) were checked`
+    : `${String(files.length)} changed file(s)`;
   if (files.length === 0) {
     return {
       failures: [],
@@ -328,12 +456,12 @@ export async function evaluate({
       summary: "sonar-rules: PASS — no changed source files in Sonar's main scope.",
     };
   }
-  const findings = summarise(await lint(files));
+  const findings = summarise(await lint(files)).filter((finding) => !ignored(finding));
   if (findings.length === 0) {
     return {
       failures: [],
       ok: true,
-      summary: `sonar-rules: PASS — ${String(files.length)} changed file(s), no SonarCloud rule violations.`,
+      summary: `sonar-rules: PASS — ${scope}, no SonarCloud rule violations.`,
     };
   }
   return {
@@ -342,7 +470,9 @@ export async function evaluate({
         (finding) =>
           `sonar-rules: FAIL - ${finding.path}:${String(finding.line)} ${finding.rule} — ${finding.message}`,
       ),
-      `sonar-rules: ${String(findings.length)} violation(s) SonarCloud would report on new code.`,
+      whole
+        ? `sonar-rules: ${String(findings.length)} violation(s) the changed rule engine reports; repair them in this change.`
+        : `sonar-rules: ${String(findings.length)} violation(s) SonarCloud would report on new code.`,
     ],
     ok: false,
   };

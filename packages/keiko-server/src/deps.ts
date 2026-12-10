@@ -3830,7 +3830,7 @@ function seedInitialProject(
     );
     return undefined;
   }
-  const project = store.createProject(normalizedPath);
+  const project = store.createProject(normalizedPath, undefined, correlationId);
   if (trustSource === "explicit-launcher-selection") {
     workspaceScriptTrust.grant(project.path, correlationId);
   }
@@ -5405,7 +5405,8 @@ function activityAwareWorkspaceLifecycle(
     listAll: lifecycle.listAll,
     selectable: lifecycle.selectable,
     getActive: lifecycle.getActive,
-    hasActivePointer: lifecycle.hasActivePointer,
+    activeWorkspaceId: lifecycle.activeWorkspaceId,
+    activeRepositoryRoot: lifecycle.activeRepositoryRoot,
     selectLocal: purgingSelection(lifecycle.selectLocal, purge),
     selectFolder: purgingSelection(lifecycle.selectFolder, purge),
     setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> => {

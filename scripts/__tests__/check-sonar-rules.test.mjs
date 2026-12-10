@@ -7,11 +7,13 @@ import sonarjs from "eslint-plugin-sonarjs";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  analysedBySonar,
   changedLintableFiles,
   createEngine,
   evaluate,
   existsInTree,
   groupLintFiles,
+  ignoredBySonarProperties,
   isUiTypeScriptFile,
   lintChangedFiles,
   lintGroupInChild,
@@ -22,10 +24,16 @@ import {
   rerunWithLargerHeap,
   serialiseResults,
   SONAR_RULES_GROUP_ENV,
+  SONAR_RULES_GROUP_MAX_FILES,
   SONAR_RULES_HEAP_RERUN_ENV,
   shouldRerunWithLargerHeap,
   resolveBaseRef,
+  RULE_ENGINE_FILES,
+  ruleEngineChanged,
+  ruleEngineVersions,
   SONAR_RULES_HEAP_MB,
+  sonarIssueIgnores,
+  sonarLanguageOf,
   sonarRuleKey,
   summarise,
   TEST_FILE_RULE,
@@ -355,6 +363,103 @@ describe("evaluate", () => {
   });
 });
 
+// #4667: a rule engine change reported findings only in the next pull request that touched an old
+// file, after the change had reached `dev`; it is checked against the whole tree instead.
+describe("a rule engine change", () => {
+  const lock = (versions) =>
+    JSON.stringify({
+      packages: Object.fromEntries(
+        Object.entries(versions).map(([name, version]) => [`node_modules/${name}`, { version }]),
+      ),
+    });
+  const engine = {
+    eslint: "9.0.0",
+    "eslint-plugin-sonarjs": "4.2.2",
+    "typescript-eslint": "8.0.0",
+  };
+  const readLocks = (before, after) => (ref) => (ref === "HEAD" ? lock(after) : lock(before));
+
+  it("reads each engine package's locked version, and null for one that is not locked", () => {
+    expect(ruleEngineVersions(lock({ "eslint-plugin-sonarjs": "4.2.3" }))).toEqual([
+      null,
+      "4.2.3",
+      null,
+    ]);
+  });
+
+  it("is a change when the diff touches an engine file", () => {
+    for (const file of RULE_ENGINE_FILES) {
+      expect(
+        ruleEngineChanged(
+          `src/a.ts\n${file}\n`,
+          () => {
+            throw new Error("no lockfile read for an engine file");
+          },
+          "base",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("is a change when the lockfile moves an engine package to another version", () => {
+    const after = { ...engine, "eslint-plugin-sonarjs": "4.2.3" };
+    expect(ruleEngineChanged("package-lock.json\n", readLocks(engine, after), "base")).toBe(true);
+  });
+
+  it("is no change when the lockfile moves only other packages", () => {
+    expect(ruleEngineChanged("package-lock.json\n", readLocks(engine, engine), "base")).toBe(false);
+  });
+
+  it("is no change, without reading the lockfile, when the diff leaves it alone", () => {
+    const readAt = () => {
+      throw new Error("the lockfile must not be read");
+    };
+    expect(ruleEngineChanged("src/a.ts\nREADME.md\n", readAt, "base")).toBe(false);
+  });
+
+  it("checks every source file in HEAD and says so when the engine changed", async () => {
+    const seen = [];
+    const verdict = await evaluate({
+      exists: () => {
+        throw new Error("a tracked file needs no existence check");
+      },
+      lint: async (files) => {
+        seen.push(...files);
+        return files.map((filePath) => ({ filePath, messages: [] }));
+      },
+      run: (args) => {
+        if (args[0] === "merge-base") return "base\n";
+        if (args[0] === "ls-tree") return "src/untouched.ts\nscripts/x.mjs\nREADME.md\n";
+        return "scripts/sonar-quality-profile.json\n";
+      },
+    });
+    expect(seen).toEqual(["src/untouched.ts", "scripts/x.mjs"]);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.summary).toContain("the rule engine changed, so all 2 source file(s)");
+  });
+
+  it("names a finding in untouched code as this change's to repair", async () => {
+    const verdict = await evaluate({
+      exists: () => true,
+      lint: async () => [
+        {
+          filePath: "src/untouched.ts",
+          messages: [{ line: 2, message: "redundant", ruleId: "sonarjs/no-redundant-optional" }],
+          source: "a\nb\n",
+        },
+      ],
+      run: (args) => {
+        if (args[0] === "merge-base") return "base\n";
+        if (args[0] === "ls-tree") return "src/untouched.ts\n";
+        return "scripts/check-sonar-rules.mjs\n";
+      },
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain("src/untouched.ts:2 sonarjs/no-redundant-optional");
+    expect(verdict.failures[1]).toContain("repair them in this change");
+  });
+});
+
 // Real-git checks in the documentation-only entry point's style: HEAD's own tree is deterministic.
 describe("existsInTree", () => {
   it("sees a file HEAD tracks", () => {
@@ -366,9 +471,133 @@ describe("existsInTree", () => {
   });
 });
 
+// #4667: the whole-tree run reported findings SonarCloud never raises, because the gate did not read
+// the project file SonarCloud reads: an issue it ignores there, and a file it excludes.
+describe("sonar-project.properties", () => {
+  const properties = [
+    "sonar.exclusions=docs/**,**/*.test.*",
+    "sonar.test.exclusions=scripts/__tests__/excluded.test.mjs",
+    "sonar.issue.ignore.multicriteria=fingerprint,anyrule",
+    "sonar.issue.ignore.multicriteria.fingerprint.ruleKey=typescript:S4790",
+    "sonar.issue.ignore.multicriteria.fingerprint.resourceKey=packages/a/src/fingerprint.ts",
+    "sonar.issue.ignore.multicriteria.anyrule.ruleKey=javascript:*",
+    "sonar.issue.ignore.multicriteria.anyrule.resourceKey=design-system/**",
+  ].join("\n");
+  const ignores = sonarIssueIgnores(properties);
+  const finding = (rule, path) => ({ line: 1, message: "m", path, rule });
+
+  it("drops exactly the findings an ignore entry names, by Sonar key, language and file", () => {
+    expect(
+      ignoredBySonarProperties(
+        finding("sonarjs/hashing", "packages/a/src/fingerprint.ts"),
+        ignores,
+      ),
+    ).toBe(true);
+    expect(
+      ignoredBySonarProperties(finding("sonarjs/hashing", "packages/a/src/other.ts"), ignores),
+    ).toBe(false);
+    // The same rule in JavaScript is a different Sonar key.
+    expect(
+      ignoredBySonarProperties(
+        finding("sonarjs/hashing", "packages/a/src/fingerprint.js"),
+        ignores,
+      ),
+    ).toBe(false);
+    expect(
+      ignoredBySonarProperties(finding("sonarjs/no-control-regex", "design-system/x.js"), ignores),
+    ).toBe(true);
+    // A file the engine could not parse was not analysed; no ignore hides it.
+    expect(ignoredBySonarProperties(finding("parse-error", "design-system/x.js"), ignores)).toBe(
+      false,
+    );
+  });
+
+  it("refuses an ignore entry that names no rule or no file", () => {
+    expect(() =>
+      sonarIssueIgnores(
+        "sonar.issue.ignore.multicriteria=half\nsonar.issue.ignore.multicriteria.half.ruleKey=typescript:S1",
+      ),
+    ).toThrow('"half" names no ruleKey or no resourceKey');
+    expect(sonarIssueIgnores("")).toEqual([]);
+  });
+
+  it("analyses a file only where SonarCloud does, by its main or its test exclusions", () => {
+    const exclusions = {
+      sources: [(path) => path.startsWith("docs/")],
+      tests: [(path) => path === "scripts/__tests__/excluded.test.mjs"],
+    };
+    expect(analysedBySonar("packages/a/src/x.ts", exclusions)).toBe(true);
+    expect(analysedBySonar("docs/x.mjs", exclusions)).toBe(false);
+    expect(analysedBySonar("scripts/__tests__/excluded.test.mjs", exclusions)).toBe(false);
+    expect(analysedBySonar("scripts/__tests__/kept.test.mjs", exclusions)).toBe(true);
+  });
+
+  it("names the language Sonar analyses a file in", () => {
+    expect(
+      ["a.ts", "a.tsx", "a.mts", "a.cts", "a.js", "a.jsx", "a.mjs"].map(sonarLanguageOf),
+    ).toEqual([
+      "typescript",
+      "typescript",
+      "typescript",
+      "typescript",
+      "javascript",
+      "javascript",
+      "javascript",
+    ]);
+  });
+
+  it("reads the repository's own file: the ignores it declares and the exclusions it names", () => {
+    expect(sonarIssueIgnores().length).toBeGreaterThan(0);
+    expect(
+      ignoredBySonarProperties(
+        finding("sonarjs/redundant-type-aliases", "packages/keiko-contracts/src/harness.ts"),
+      ),
+    ).toBe(true);
+    expect(analysedBySonar("docs/design-system/evidence/3405/probe.mjs")).toBe(false);
+  });
+
+  it("leaves an excluded file unlinted and an ignored finding unreported", async () => {
+    const linted = [];
+    const verdict = await evaluate({
+      exists: () => true,
+      run: (args) =>
+        args[0] === "merge-base" ? "base\n" : "packages/a/src/kept.ts\ndocs/excluded.mjs\n",
+      analysed: (path) => !path.startsWith("docs/"),
+      ignored: (entry) => entry.rule === "sonarjs/hashing",
+      lint: (files) => {
+        linted.push(...files);
+        return Promise.resolve([
+          {
+            filePath: resolve(repoRoot, "packages/a/src/kept.ts"),
+            messages: [{ line: 3, message: "weak hash", ruleId: "sonarjs/hashing" }],
+            source: "export const a = 1;\n",
+          },
+        ]);
+      },
+    });
+    expect(linted).toEqual(["packages/a/src/kept.ts"]);
+    expect(verdict.ok).toBe(true);
+  });
+});
+
 describe("createEngine", () => {
   it("builds the engine the entry point lints with", () => {
     expect(createEngine()).toBeInstanceOf(ESLint);
+  });
+
+  // #4667: no tsconfig includes the design-system icon specification, so the project service failed
+  // it as unparseable; SonarCloud analyses it as JavaScript.
+  it("parses a JSX file that no tsconfig includes, and still applies the rules to it", async () => {
+    const path = resolve(repoRoot, "design-system/probe-icon.jsx");
+    const parsed = await createEngine().lintText("export const icon = () => <svg />;\n", {
+      filePath: path,
+    });
+    expect(parsed[0]?.messages.filter((message) => message.fatal === true)).toEqual([]);
+    const reported = summarise(
+      await createEngine().lintText("export const pattern = /[\\u0000\\n]/;\n", { filePath: path }),
+      () => "",
+    );
+    expect(reported.map((entry) => entry.rule)).toEqual(["sonarjs/no-control-regex"]);
   });
 
   // #4667: eslint-plugin-sonarjs 4.2.3 switched S2187 off in `recommended`, which silently dropped
@@ -506,6 +735,22 @@ describe("analysis groups", () => {
       ["scripts/b.mjs"],
       ["packages/keiko-ui/src/d.tsx"],
     ]);
+  });
+
+  // #4667: a whole-tree run gave one process a package's 2,700 files and exhausted its heap.
+  it("splits a group larger than the bound into consecutive parts, each file once", () => {
+    const files = Array.from(
+      { length: 5 },
+      (_, index) => `packages/keiko-a/src/f${String(index)}.ts`,
+    );
+    expect(groupLintFiles([...files, "scripts/y.mjs"], 2)).toEqual([
+      [files[0], files[1]],
+      [files[2], files[3]],
+      [files[4]],
+      ["scripts/y.mjs"],
+    ]);
+    expect(groupLintFiles(files).flat()).toEqual(files);
+    expect(SONAR_RULES_GROUP_MAX_FILES).toBeGreaterThan(0);
   });
 
   it("lints each group separately and returns every group's results", async () => {

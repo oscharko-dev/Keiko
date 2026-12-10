@@ -1828,6 +1828,56 @@ describe("CodingWorkbenchWindow", () => {
     expect(within(dialog).queryByText("verified")).not.toBeInTheDocument();
   });
 
+  // #4667: "Ready to start" stood in the panel while the status line said Keiko could not start.
+  it("says not ready, never ready to start, when the Workbench cannot start", () => {
+    renderWorkbench(liveState({ canStart: false }));
+
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).toHaveTextContent(
+      "Not ready to start",
+    );
+    expect(dialog).not.toHaveTextContent("Ready to start");
+  });
+
+  it("says the run status is still being read instead of ready to start", () => {
+    renderWorkbench(liveState({ run: { status: "loading", value: null, error: null } }));
+
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).not.toHaveTextContent(
+      "Ready to start",
+    );
+  });
+
+  // #4667: the workspace health and the run failure stood there as protocol values.
+  it("names the workspace health and the run failure in the catalog's words", () => {
+    const base = liveState();
+    renderWorkbench(
+      liveState({
+        workspace: {
+          status: "ready",
+          value: {
+            ...(base.workspace.value as NonNullable<typeof base.workspace.value>),
+            health: "drifted",
+          },
+          error: null,
+        },
+        run: {
+          status: "ready",
+          value: snapshot({ state: "failed", failureCode: "runtime-failed" }),
+          error: null,
+        },
+      }),
+    );
+
+    const dialog = openWorkbenchInformation();
+    expect(dialog).toHaveTextContent("task-1 · issue/2257 · changed outside Keiko");
+    expect(dialog).not.toHaveTextContent("drifted");
+    expect(within(dialog).getByText("Run failure").nextElementSibling).toHaveTextContent(
+      "because of an internal error",
+    );
+    expect(dialog).not.toHaveTextContent("runtime-failed");
+  });
+
   it("names an unlisted bound repository by its folder instead of the header's project", () => {
     chatCatalogMock.activeProject = {
       path: "/repos/selected-elsewhere",
@@ -2930,7 +2980,7 @@ describe("CodingWorkbenchWindow", () => {
       "Workspace unavailable",
     );
     openWorkbenchInformation();
-    expect(screen.getByText("task-1 · issue/2257 · drifted")).toBeInTheDocument();
+    expect(screen.getByText("task-1 · issue/2257 · changed outside Keiko")).toBeInTheDocument();
   });
 
   it("binds one-time approval controls to live pending permission truth", async () => {

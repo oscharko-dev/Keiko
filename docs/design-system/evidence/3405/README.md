@@ -244,8 +244,7 @@ npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
 - [Fidelity proof](update-experience-fidelity-proof.json): seven canonical modes, responsive/manual,
   progress, critical notice, portable eligibility, reconnect and remediation captures.
 - [Accessibility proof](a11y-proof.json): axe-core reported no violations in its 12 recorded
-  captures (the locked version, 4.14.0, ran them; the record's `tool` label is a literal that still
-  reads 4.12.1 until the Linux evidence is regenerated); the suite also asserts English/German control, focus and polite-live-region parity.
+  captures, run and labelled by the locked axe-core 4.14.0; the suite also asserts English/German control, focus and polite-live-region parity.
 - The ready-marker selector lives in `UpdateWindow.module.css` because it bridges the existing
   desktop-window and startup-notice contracts in compact viewports (≤720px), with 320px browser
   proof. Its scoped `:global()` references are registered in the Design System exception inventory;

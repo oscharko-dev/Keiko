@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0c3556379bd982c688329f303bc5b4ac6fdfcff08f2ba402ae93e91a5da9a581"
+    "catalogDigest": "8bad74a3fb3dea8abde136fa2e0de98348584fb7504a84018f28499a044569b2"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 808,
-    "proofCount": 834,
-    "resolvedProofCount": 834,
-    "failureClassCount": 435,
+    "operationCount": 809,
+    "proofCount": 835,
+    "resolvedProofCount": 835,
+    "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -134,6 +134,7 @@
         "chat.creation.intent",
         "chat.creation.opened",
         "chat.creation.rejected",
+        "chat.deletion",
         "chat.draft.operation",
         "chat.grounded-tool-round.completed",
         "chat.messages.projected",
@@ -1434,6 +1435,7 @@
     "windows-system-root-refused": ["runtime-packages.rejection"],
     "workspace-identity-capability": ["tools-workflows.dependency-failure"],
     "project-removal": ["bff.dependency-failure"],
+    "chat-deletion": ["bff.dependency-failure"],
     "workspace-reconnect": ["bff.dependency-failure"],
     "workspace-root-denial": ["tools-workflows.rejection"],
     "workspace-script-trust": ["tools-workflows.rejection"],
@@ -1576,6 +1578,7 @@
     ],
     "chat.creation.opened.line": ["packages/keiko-server/src/chat-handlers.test.ts"],
     "chat.creation.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
+    "chat.deletion.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "chat.draft.operation.lifecycle": ["packages/keiko-server/src/chat-draft-routes.test.ts"],
     "chat.git.read.observed": ["packages/keiko-server/src/gitDelivery/chatGitRead.test.ts"],
     "chat.git.write.body-free": ["packages/keiko-server/src/connected-folder-chat-turn.test.ts"],

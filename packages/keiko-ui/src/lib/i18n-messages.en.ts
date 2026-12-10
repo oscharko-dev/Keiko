@@ -261,6 +261,8 @@ export const EN_MESSAGES = {
     "The active task workspace failed re-verification. Re-bind it before starting a coding run.",
   "workspace.binding.provisionFailed":
     "The task workspace could not be verified and activated. Review the repository and try again.",
+  "workspace.binding.moduleLoadFailed":
+    "Keiko could not load the task workspace setup. Reload Keiko and try again.",
   "workspace.binding.repairOperatorRequired":
     "This recovery needs an operator first. Inspect the managed worktree, then retry the repair.",
   "workspace.selection.one": "1 workspace window selected",

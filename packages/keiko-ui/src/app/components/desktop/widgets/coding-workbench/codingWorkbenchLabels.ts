@@ -103,6 +103,21 @@ function runStateLabel(
   return t(`codingWorkbench.runState.${state}`);
 }
 
+/**
+ * The information panel's run state (#4667): the verdict the status line gives. A Workbench that
+ * cannot start reads "Not ready to start" there too, and a run status still being read is said to
+ * be, never "Ready to start".
+ */
+export function runStateFact(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
+  const name = state.run.value?.state ?? "idle";
+  if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
+  return runStateLabel(name, t);
+}
+
 // What the person is waiting for when the run's own state does not say it yet. A start waits for
 // its answer from the server (the runtime is launched first) and no run is shown until it arrives:
 // the line says so at once instead of "No active coding run.". A file change held for review
@@ -552,6 +567,14 @@ function runFailureMessageKey(
   if (event.kind === "status" && event.verificationGap !== undefined)
     return VERIFICATION_GAP_MESSAGES[event.verificationGap];
   return RUN_FAILURE_MESSAGES.get(event.failureCode) ?? "codingWorkbench.event.failure.generic";
+}
+
+/** The run's failure in the person's language, as its event names it; never the protocol code. */
+export function runFailureFact(
+  failureCode: CodingWorkbenchRuntimeFailureCode,
+  t: CodingWorkbenchTranslate,
+): string {
+  return t(RUN_FAILURE_MESSAGES.get(failureCode) ?? "codingWorkbench.event.failure.generic");
 }
 
 const identityTranslate: CodingWorkbenchTranslate = (key) => key;

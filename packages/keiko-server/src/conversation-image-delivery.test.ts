@@ -78,7 +78,7 @@ function fixture(revalidate = true): {
       put: () => ({ ref: "", expiresAt: 0 }),
       resolve,
       deleteBound: () => undefined,
-      deleteForChat: () => undefined,
+      deleteForChat: () => ({ unreadable: 0 }),
       stageDeleteForChats: () => () => undefined,
     },
   };

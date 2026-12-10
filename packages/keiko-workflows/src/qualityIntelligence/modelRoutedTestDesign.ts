@@ -163,7 +163,7 @@ export interface QualityIntelligenceModelRoutedTestDesignDeps {
   readonly clock?: QualityIntelligenceClock | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly limits?: QualityIntelligenceWorkflowLimits | undefined;
-  readonly redaction?: QualityIntelligenceRecordOptions["redaction"] | undefined;
+  readonly redaction?: QualityIntelligenceRecordOptions["redaction"];
   readonly modelRouting?: QI.QualityIntelligenceModelRouting | undefined;
   readonly retentionPolicyId?: QI.QualityIntelligenceRetentionPolicyId | undefined;
 }
@@ -909,7 +909,14 @@ async function judgeCandidates(
       if (i >= candidates.length) return;
       const candidate = candidates[i];
       if (candidate === undefined) continue;
-      const outcome = await judgeOneCandidate(ctx, candidate, i, ingestedAtoms, judge);
+      const outcome =
+        await /* NOSONAR typescript:S9382 -- one candidate at a time per pool worker */ judgeOneCandidate(
+          ctx,
+          candidate,
+          i,
+          ingestedAtoms,
+          judge,
+        );
       counts.modelParameters ??= outcome.modelParameters;
       if (outcome.judged) {
         counts.judgedCount += 1;

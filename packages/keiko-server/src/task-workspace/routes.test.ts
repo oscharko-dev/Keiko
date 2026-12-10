@@ -41,7 +41,11 @@ import { createWorkspaceLifecycleService } from "./lifecycle.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
 import { withLocalCheckout } from "./local-checkout.js";
 import { TaskWorkspaceError } from "./errors.js";
-import type { WorkspaceProvisioningService, WorkspaceLifecycleService } from "./types.js";
+import type {
+  WorkspaceProvisioningService,
+  WorkspaceLifecycleService,
+  WorkspaceRepairService,
+} from "./types.js";
 import { createWorkspaceMutexRegistry } from "./mutex.js";
 import {
   createFakeSessionPairingPort,
@@ -1083,3 +1087,105 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+// #4667: pause, handoff and resume took the workspace away from a live run without asking it, so the
+// run failed at its next tool call. Each one that touches the active binding is now a selection.
+describe("lifecycle actions under a live run", () => {
+  interface LiveRunFixture {
+    readonly fixture: LocalRouteFixture;
+    readonly active: string;
+    readonly other: string;
+    readonly setRunning: (running: boolean) => void;
+  }
+
+  async function liveRunFixture(): Promise<LiveRunFixture> {
+    let running = false;
+    const fixture = await localRouteFixture(vi.fn(() => running));
+    const first = (await (await provision("t1")).json()) as ProvisionBody;
+    const second = (await (await provision("t2")).json()) as ProvisionBody;
+    const activated = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({ workspaceId: first.instance.workspaceId, requestedBy: "u" }),
+    });
+    expect(activated.status).toBe(200);
+    fixture.admitWorkspaceSelection.mockClear();
+    return {
+      fixture,
+      active: first.instance.workspaceId,
+      other: second.instance.workspaceId,
+      setRunning: (next): void => {
+        running = next;
+      },
+    };
+  }
+
+  function act(
+    workspaceId: string,
+    action: string,
+    body: unknown = { requestedBy: "u" },
+  ): Promise<Response> {
+    return fetch(`${baseUrl()}/api/task-workspaces/${workspaceId}/${action}`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify(body),
+    });
+  }
+
+  it.each(["pause", "handoff"])("refuses to %s the active workspace", async (action) => {
+    const { fixture, active, setRunning } = await liveRunFixture();
+    setRunning(true);
+    const response = await act(active, action);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+    const read = await fetch(`${baseUrl()}/api/task-workspaces/${active}`);
+    expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
+      "active",
+    );
+  });
+
+  it("refuses to resume another workspace", async () => {
+    const { fixture, active, other, setRunning } = await liveRunFixture();
+    expect((await act(other, "pause")).status).toBe(200);
+    setRunning(true);
+    const response = await act(other, "resume");
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+  });
+
+  it("pauses a workspace that is not the active one without asking the run", async () => {
+    const { fixture, active, other, setRunning } = await liveRunFixture();
+    setRunning(true);
+    expect((await act(other, "pause")).status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+  });
+
+  it("pauses the active workspace once no run is live", async () => {
+    const { fixture, active } = await liveRunFixture();
+    expect((await act(active, "pause")).status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()).toBeUndefined();
+  });
+
+  it("refuses to abandon the active workspace and leaves other repairs alone", async () => {
+    const { fixture, active, other, setRunning } = await liveRunFixture();
+    const repair = vi.fn<WorkspaceRepairService["repair"]>(() =>
+      Promise.reject(new Error("repair stand-in")),
+    );
+    await rebuild({ ...deps, workspaceRepair: { repair } });
+    setRunning(true);
+    const body = { requestedBy: "u", strategy: "abandon-and-cleanup", operatorApproved: true };
+    const refused = await act(active, "repair", body);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(repair).not.toHaveBeenCalled();
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+    await act(other, "repair", body);
+    expect(repair).toHaveBeenCalledOnce();
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+  });
+});

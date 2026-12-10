@@ -25,6 +25,7 @@ import {
   runWithWorkspaceLifecycleFailureLogging,
   type WorkspaceLifecycleFailureInput,
 } from "./activity-log.js";
+import { isRegisteredLocalRoot } from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
 import { assertSafeFieldValue } from "./field-safety.js";
 import { IssueProvisioningError, issueProvisioningBase } from "./issueProvisioning.js";
@@ -454,6 +455,7 @@ export async function handleSetActiveTaskWorkspace(
       }
       const unchanged = alreadyActiveWorkspace(deps, guard, ctx, workspaceId, body.acquireLock);
       if (unchanged !== undefined) return unchanged;
+      assertRepositoryRegistered(deps, workspaceId);
       await admitWorkspaceSelection(deps, ctx.correlationId);
       const result = await guard.setActive({
         workspaceId,
@@ -467,6 +469,18 @@ export async function handleSetActiveTaskWorkspace(
       };
     },
   );
+}
+
+/**
+ * A workspace left behind by a repository that was removed from Keiko is not selected again: only
+ * adding the repository brings it back, exactly as for a Local checkout or a folder. Selected, a run
+ * started in it would register the repository again unasked (#4667).
+ */
+function assertRepositoryRegistered(deps: UiHandlerDeps, workspaceId: string): void {
+  const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
+  if (instance !== undefined && !isRegisteredLocalRoot(deps.store, instance.repositoryRoot)) {
+    throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
+  }
 }
 
 /**
@@ -710,7 +724,7 @@ export function handleClearActiveTaskWorkspace(
       // (a renamed checkout, an unreadable repository) still points at a workspace, and clearing it
       // is the way out of that drift. Left in place, the old binding would come back with its
       // directory (#4667).
-      if (guard.hasActivePointer()) {
+      if (guard.activeWorkspaceId() !== undefined) {
         await admitWorkspaceSelection(deps, ctx.correlationId);
         guard.clearActive();
       }
@@ -742,6 +756,11 @@ async function runLifecycleAction(
     async () => {
       const body = await readJsonObject(ctx.req);
       const request = parseLifecycleActionBody(workspaceId, body, ctx.correlationId);
+      // A resume moves the active binding; a pause or a handoff of the active workspace takes it
+      // away. Each is a selection, so a live run refuses it exactly as it refuses a switch (#4667).
+      if (operation === "resume" || guard.activeWorkspaceId() === request.workspaceId) {
+        await admitWorkspaceSelection(deps, ctx.correlationId);
+      }
       const result = await pick(guard)(request);
       return {
         status: 200,
@@ -861,10 +880,18 @@ export async function handleRepairTaskWorkspace(
     async () => {
       const body = await readJsonObject(ctx.req);
       const requestedBy = requireSafeField(body.requestedBy, "requestedBy");
+      const strategy = parseRepairStrategy(body.strategy);
+      // Abandoning the active workspace clears the active binding: a live run refuses it (#4667).
+      if (
+        strategy === "abandon-and-cleanup" &&
+        deps.workspaceLifecycle?.activeWorkspaceId() === workspaceId
+      ) {
+        await admitWorkspaceSelection(deps, ctx.correlationId);
+      }
       const result = await guard.repair({
         workspaceId,
         requestedBy,
-        strategy: parseRepairStrategy(body.strategy),
+        strategy,
         operatorApproved: body.operatorApproved === true,
         correlationId: ctx.correlationId,
       });

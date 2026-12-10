@@ -142,6 +142,10 @@ interface ProvisioningCtx {
   // Operation-local: an emitted classified failure must not be followed by a duplicate generic
   // rejection line when the same TaskWorkspaceError crosses the public service boundary.
   failureOutcomeRecorded: boolean;
+  // A provision registers the repository it creates a workspace for. An operator-approved repair
+  // rebuilds an existing workspace and never does: a repository removed from Keiko stays removed
+  // (#4667).
+  readonly registerRepository: boolean;
 }
 
 interface RepositoryContext {
@@ -316,19 +320,15 @@ function assertPersistedManagedPath(ctx: ProvisioningCtx, instance: WorkspaceIns
   }
 }
 
-// A provision registers the repository it creates a workspace for; re-verifying an existing one
-// passes `registerRepository: false` (#4667).
-const REGISTER_ON_PROVISION: { readonly registerRepository: boolean } = {
-  registerRepository: true,
-};
-
+// Re-verifying an existing workspace passes `registerRepository: false`; otherwise the operation
+// decides (see `ProvisioningCtx.registerRepository`, #4667).
 function ensureManagedWorkspaceIdentity(
   ctx: ProvisioningCtx,
   instance: WorkspaceInstance,
-  options: { readonly registerRepository: boolean } = REGISTER_ON_PROVISION,
+  registerRepository: boolean = ctx.registerRepository,
 ): void {
   try {
-    ctx.deps.ensureManagedWorkspaceIdentity?.(instance, ctx.correlationId, options);
+    ctx.deps.ensureManagedWorkspaceIdentity?.(instance, ctx.correlationId, { registerRepository });
   } catch (error) {
     throw new TaskWorkspaceError(
       "PROVISIONING_FAILED",
@@ -1199,7 +1199,7 @@ function activateLocked(
   }
   assertActivationIdentityCurrent(ctx, instance, nowMs, request.correlationId);
   // Activating an existing workspace never registers its repository again (see the dep's contract).
-  ensureManagedWorkspaceIdentity(ctx, instance, { registerRepository: false });
+  ensureManagedWorkspaceIdentity(ctx, instance, false);
   const owned = ownActivation(ctx, instance, request, nowMs);
   const { next, type } = activateOrRefuse(ctx, owned, request, nowMs);
   const lock = request.acquireLock ? owned.lock : null;
@@ -1284,16 +1284,23 @@ export function createWorkspaceProvisioningService(
   const lockTtlMs = resolveLockTtl(deps.lockTtlMs);
   // Built PER OPERATION, not once per service: the correlation id belongs to the request, and a
   // service-lifetime ctx is exactly what forced the previous UNKNOWN_CORRELATION_ID here.
-  const ctxFor = (correlationId: string | undefined): ProvisioningCtx => ({
+  const ctxFor = (
+    correlationId: string | undefined,
+    registerRepository = false,
+  ): ProvisioningCtx => ({
     deps,
     lockTtlMs,
     correlationId: correlationIdOrUnknown(correlationId),
     startedAtMs: deps.now(),
     failureOutcomeRecorded: false,
+    registerRepository,
   });
   return {
     provision: (request: WorkspaceProvisionRequest): Promise<WorkspaceProvisionResult> =>
-      runLoggedProvision(ctxFor(request.correlationId), request),
+      runLoggedProvision(
+        ctxFor(request.correlationId, request.operatorApprovedRepair !== true),
+        request,
+      ),
     activate: (request: WorkspaceActivateRequest): Promise<WorkspaceActivateResult> =>
       runLoggedActivation(ctxFor(request.correlationId), request),
     getInstance: (workspaceId: string): WorkspaceInstance | undefined =>
@@ -1302,7 +1309,7 @@ export function createWorkspaceProvisioningService(
     // no child process and therefore emits no termination evidence. UNKNOWN is honest here, and it
     // is the sanctioned fallback rather than an ad-hoc string.
     ensureIdentity: (instance: WorkspaceInstance): void => {
-      ensureManagedWorkspaceIdentity(ctxFor(undefined), instance, { registerRepository: false });
+      ensureManagedWorkspaceIdentity(ctxFor(undefined), instance, false);
     },
     // The #3382 restamp seam. It shares this service's deps bundle (store, managed root, adapter
     // factory, evidence, clock, id) rather than composing a second one, so a caller cannot reach a

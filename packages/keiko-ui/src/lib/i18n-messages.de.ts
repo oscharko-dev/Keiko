@@ -277,6 +277,8 @@ export const DE_MESSAGES = {
     "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binden Sie ihn neu, bevor Sie einen Coding-Lauf starten.",
   "workspace.binding.provisionFailed":
     "Der Task Workspace konnte nicht verifiziert und aktiviert werden. Prüfe das Repository und versuche es erneut.",
+  "workspace.binding.moduleLoadFailed":
+    "Keiko konnte die Einrichtung des Task Workspace nicht laden. Lade Keiko neu und versuche es erneut.",
   "workspace.binding.repairOperatorRequired":
     "Diese Wiederherstellung braucht zuerst einen Operator. Prüfe den verwalteten Worktree und wiederhole dann die Reparatur.",
   "workspace.selection.one": "1 Arbeitsbereichsfenster ausgewählt",

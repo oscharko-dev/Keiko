@@ -59,10 +59,12 @@ export interface ConversationAttachmentStore {
   readonly resolve: (ref: string, binding: ConversationAttachmentBinding) => Buffer;
   readonly deleteBound: (ref: string, binding: ConversationAttachmentBinding) => void;
   /**
-   * Deletes every record bound to one chat (and corrupt custody), failing closed: a record that does
-   * not decrypt may be this chat's, so the deletion throws and the chat stays for a retry.
+   * Deletes every record bound to one chat (and corrupt custody) and returns how many records could
+   * not be read. Such a record names no chat it can be proven to belong to: it stays on disk, never
+   * deleted and never blocking, as in a repository removal (#4667). A vault that cannot be listed
+   * throws, so the chat stays for a retry.
    */
-  readonly deleteForChat: (projectPath: string, chatId: string) => void;
+  readonly deleteForChat: (projectPath: string, chatId: string) => { readonly unreadable: number };
   /**
    * Enumerates the vault once and returns the deletion of every record bound to one of these chats
    * (and of corrupt custody), without deleting anything yet. A listing failure throws here, so a
@@ -212,18 +214,6 @@ function readStoredFromRaw(raw: string | undefined, ref: string): VerifiedStored
   return { stored: parsed, bytes: decodeVerified(parsed) };
 }
 
-function readStoredForScan(
-  vault: LocalSecretVault,
-  ref: string,
-): VerifiedStoredAttachment | undefined {
-  try {
-    return readStored(vault, ref);
-  } catch (error) {
-    if (error instanceof ConversationAttachmentStoreError) return undefined;
-    throw error;
-  }
-}
-
 function sameBinding(stored: StoredAttachment, binding: ConversationAttachmentBinding): boolean {
   const storedMimeType = normalizeAttachmentMime(stored.mimeType);
   return (
@@ -255,6 +245,31 @@ function validatePut(input: ConversationAttachmentPut): string {
   return mimeType;
 }
 
+type PurgeScanOutcome =
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "corrupt" }
+  | { readonly kind: "valid"; readonly stored: StoredAttachment };
+
+// Only a record that was read and then failed validation is corrupt custody. A record that does not
+// decrypt (another key, a damaged file) or that the vault cannot return right now (permission, I/O)
+// is unreadable: nothing proves whose it is, so it is never purged and never blocks (#4667).
+function classifyForPurge(vault: LocalSecretVault, ref: string): PurgeScanOutcome {
+  let raw: string | undefined;
+  try {
+    raw = vault.get(ref);
+  } catch (error) {
+    if (error instanceof SecretboxError) return { kind: "unreadable" };
+    throw error;
+  }
+  if (raw === undefined) return { kind: "unreadable" };
+  try {
+    return { kind: "valid", stored: readStoredFromRaw(raw, ref).stored };
+  } catch (error) {
+    if (error instanceof ConversationAttachmentStoreError) return { kind: "corrupt" };
+    throw error;
+  }
+}
+
 interface LiveAttachmentUsage {
   readonly contentBytes: number;
   readonly entries: number;
@@ -264,14 +279,17 @@ function currentLiveUsage(vault: LocalSecretVault, now: number): LiveAttachmentU
   let contentBytes = 0;
   let entries = 0;
   for (const ref of vault.list()) {
-    const verified = readStoredForScan(vault, ref);
-    if (verified === undefined) {
+    const outcome = classifyForPurge(vault, ref);
+    // A record that cannot be read right now proves nothing about whose it is: an upload neither
+    // deletes it nor fails over it (#4667). It counts toward no quota until it can be read again.
+    if (outcome.kind === "unreadable") continue;
+    if (outcome.kind === "corrupt") {
       // This dedicated vault cannot safely resolve a malformed record. Remove it without logging
       // body-bearing parse context so it can neither consume quota nor block later valid uploads.
       vault.delete(ref);
       continue;
     }
-    const { stored } = verified;
+    const { stored } = outcome;
     if (stored.expiresAt <= now) {
       vault.delete(ref);
     } else {
@@ -363,48 +381,16 @@ function deleteBoundAttachment(
   vault.delete(ref);
 }
 
-type PurgeScanOutcome =
-  | { readonly kind: "unreadable" }
-  | { readonly kind: "corrupt" }
-  | { readonly kind: "valid"; readonly stored: StoredAttachment };
-
-// Only a record that was read and then failed validation is corrupt custody. A record that does not
-// decrypt (another key, a damaged file) or that the vault cannot return right now (permission, I/O)
-// is unreadable: nothing proves whose it is, so it is never purged. Only a repository removal lets a
-// record that does not decrypt pass (`tolerateUndecryptable`); a single chat's deletion keeps failing
-// closed on it, so the chat stays for a retry (#4667).
-function classifyForPurge(
-  vault: LocalSecretVault,
-  ref: string,
-  tolerateUndecryptable: boolean,
-): PurgeScanOutcome {
-  let raw: string | undefined;
-  try {
-    raw = vault.get(ref);
-  } catch (error) {
-    if (tolerateUndecryptable && error instanceof SecretboxError) return { kind: "unreadable" };
-    throw error;
-  }
-  if (raw === undefined) return { kind: "unreadable" };
-  try {
-    return { kind: "valid", stored: readStoredFromRaw(raw, ref).stored };
-  } catch (error) {
-    if (error instanceof ConversationAttachmentStoreError) return { kind: "corrupt" };
-    throw error;
-  }
-}
-
 interface PurgeScope {
   readonly projectPath: string;
   readonly chatIds: readonly string[];
-  /** A repository removal: a record that does not decrypt is counted and kept, never blocking. */
-  readonly tolerateUndecryptable: boolean;
+  /** Receives how many records could not be read; they are kept, never blocking. */
   readonly onUnreadable?: ((count: number) => void) | undefined;
 }
 
 function stageChatsAttachmentDeletion(
   runtime: AttachmentStoreRuntime,
-  { projectPath, chatIds, tolerateUndecryptable, onUnreadable }: PurgeScope,
+  { projectPath, chatIds, onUnreadable }: PurgeScope,
 ): () => void {
   if (chatIds.length === 0) return (): void => undefined;
   const vault = runtime.getVault();
@@ -412,7 +398,7 @@ function stageChatsAttachmentDeletion(
   const refsToDelete: string[] = [];
   let unreadable = 0;
   for (const ref of vault.list()) {
-    const outcome = classifyForPurge(vault, ref, tolerateUndecryptable);
+    const outcome = classifyForPurge(vault, ref);
     if (outcome.kind === "unreadable") {
       unreadable += 1;
     } else if (outcome.kind === "corrupt") {
@@ -468,19 +454,15 @@ export function createConversationAttachmentStore(
     deleteBound: (ref, binding): void => {
       deleteBoundAttachment(runtime, ref, binding);
     },
-    deleteForChat: (projectPath, chatId): void => {
-      stageChatsAttachmentDeletion(runtime, {
-        projectPath,
-        chatIds: [chatId],
-        tolerateUndecryptable: false,
-      })();
+    deleteForChat: (projectPath, chatId): { readonly unreadable: number } => {
+      let unreadable = 0;
+      const onUnreadable = (count: number): void => {
+        unreadable = count;
+      };
+      stageChatsAttachmentDeletion(runtime, { projectPath, chatIds: [chatId], onUnreadable })();
+      return { unreadable };
     },
     stageDeleteForChats: (projectPath, chatIds, onUnreadable): (() => void) =>
-      stageChatsAttachmentDeletion(runtime, {
-        projectPath,
-        chatIds,
-        tolerateUndecryptable: true,
-        onUnreadable,
-      }),
+      stageChatsAttachmentDeletion(runtime, { projectPath, chatIds, onUnreadable }),
   };
 }

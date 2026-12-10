@@ -36,11 +36,14 @@ const PANEL_STYLE: CSSProperties = {
   boxShadow: "var(--shadow-pop)",
 };
 
-// The action that destroys something looks like what it is, not like the main call to action.
+// The action that destroys something looks like what it is, not like the main call to action: the
+// design system's danger outline. A solid danger fill under the inverse ink read 2.85:1 in the light
+// theme, below WCAG AA (#4667); danger-colored text on the card surface passes in both themes.
 const DANGER_BTN: CSSProperties = {
   ...PRIMARY_BTN,
-  background: "var(--danger)",
-  color: "var(--ink-inverse)",
+  border: "1px solid color-mix(in oklch, var(--feedback-danger) 45%, transparent)",
+  background: "var(--card)",
+  color: "var(--feedback-danger)",
 };
 
 const ACTIONS_STYLE: CSSProperties = {
@@ -69,6 +72,11 @@ export interface ConfirmDialogProps {
   readonly confirmBlocked?: boolean;
   /** Focus starts on Cancel and returns to it whenever this key changes (a new question). */
   readonly cancelFocusKey?: string;
+  /**
+   * Cancel takes the place the confirm button had: a second question that answers what the first
+   * one asked must not be answered by a second click on the same spot.
+   */
+  readonly cancelInConfirmPlace?: boolean;
   /** Spoken to a screen reader when it changes, e.g. the second question replacing the first. */
   readonly announcement?: string;
   readonly onCancel: () => void;
@@ -99,7 +107,13 @@ function useFocusCancel(
 
 type ConfirmActionsProps = Pick<
   ConfirmDialogProps,
-  "cancelLabel" | "confirmLabel" | "tone" | "confirmBlocked" | "onCancel" | "onConfirm"
+  | "cancelLabel"
+  | "confirmLabel"
+  | "tone"
+  | "confirmBlocked"
+  | "cancelInConfirmPlace"
+  | "onCancel"
+  | "onConfirm"
 > & { readonly cancelRef: RefObject<HTMLButtonElement | null> };
 
 function ConfirmActions({
@@ -107,15 +121,19 @@ function ConfirmActions({
   confirmLabel,
   tone = "primary",
   confirmBlocked = false,
+  cancelInConfirmPlace = false,
   cancelRef,
   onCancel,
   onConfirm,
 }: ConfirmActionsProps): ReactNode {
+  const cancelButton = (
+    <button ref={cancelRef} type="button" style={SECONDARY_BTN} onClick={onCancel}>
+      {cancelLabel}
+    </button>
+  );
   return (
     <div style={ACTIONS_STYLE}>
-      <button ref={cancelRef} type="button" style={SECONDARY_BTN} onClick={onCancel}>
-        {cancelLabel}
-      </button>
+      {cancelInConfirmPlace ? null : cancelButton}
       {confirmLabel === undefined ? null : (
         <button
           type="button"
@@ -135,6 +153,7 @@ function ConfirmActions({
           {confirmLabel}
         </button>
       )}
+      {cancelInConfirmPlace ? cancelButton : null}
     </div>
   );
 }
@@ -161,13 +180,17 @@ export function ConfirmDialog({
   useFocusCancel(cancelRef, cancelFocusKey);
   useEscapeToCancel(actions.onCancel);
   const descriptionId = useId();
+  const detailsId = useId();
+  // What is affected belongs to the description too: a screen reader names it when the question
+  // opens, not only the question's general text (#4667).
+  const describedBy = children === undefined ? descriptionId : `${descriptionId} ${detailsId}`;
   const dialog = (
     <div
       ref={dialogRef}
       role="alertdialog"
       aria-modal="true"
       aria-label={title}
-      aria-describedby={descriptionId}
+      aria-describedby={describedBy}
       tabIndex={-1}
       style={OVERLAY_STYLE}
     >
@@ -176,7 +199,7 @@ export function ConfirmDialog({
         <p id={descriptionId} style={{ ...TEXT_STYLE, color: "var(--fg-muted)" }}>
           {body}
         </p>
-        {children}
+        {children === undefined ? null : <div id={detailsId}>{children}</div>}
         <output className="sr-only">{announcement}</output>
         <ConfirmActions {...actions} cancelRef={cancelRef} />
       </section>

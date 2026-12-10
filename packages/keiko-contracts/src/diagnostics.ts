@@ -452,6 +452,8 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "skill-connection-unavailable",
   "chat-navigation-superseded",
   "chat-catalog-reconciled",
+  // #4667: a project another tab of the browser removed reached this tab's session.
+  "project-removal-received",
   "equivalent-edit-ignored",
   "stale-draft-echo-ignored",
   "non-text-paste-ignored",
@@ -574,6 +576,7 @@ export const CLIENT_MODULE_LOAD_FAILURES = [
   "widget-locale",
   "browser-approval",
   "update-startup",
+  "task-workspace-binding",
 ] as const;
 export type ClientModuleLoadFailure = (typeof CLIENT_MODULE_LOAD_FAILURES)[number];
 const CLIENT_MODULE_LOAD_FAILURE_SET: ReadonlySet<unknown> = new Set(CLIENT_MODULE_LOAD_FAILURES);

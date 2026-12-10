@@ -38,7 +38,9 @@ import { ApiError } from "@/lib/api-shared-primitives";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import type { ActiveWorkspaceApi } from "../context/ActiveWorkspaceContext";
 
 // The opaque actor identity for this single-operator Studio session. Held constant so lock ownership
@@ -141,6 +143,33 @@ class TaskWorkspaceProvisionError extends Error {
   }
 }
 
+class TaskWorkspaceModuleLoadError extends Error {
+  public constructor() {
+    super("The task workspace setup could not be loaded.");
+    this.name = "TaskWorkspaceModuleLoadError";
+  }
+}
+
+// The bind sequence is fetched at the first provision, so a tab that outlived a Keiko update can
+// fail to load it. That failure is reported and said in the person's language; the loader's own
+// text ("Failed to load chunk …") never reaches the surface (#4667).
+async function loadTaskWorkspaceBinding(): Promise<
+  typeof import("@/lib/verified-task-workspace-binding")
+> {
+  try {
+    return await import("@/lib/verified-task-workspace-binding");
+  } catch (cause) {
+    reportClientDiagnostic("task-workspace:module-load-failed", {
+      kind: "other",
+      errorKind: "unavailable",
+      correlationId: newClientCorrelationId(),
+      moduleLoadFailure: "task-workspace-binding",
+      errorEvidence: clientErrorEvidence(cause),
+    });
+    throw new TaskWorkspaceModuleLoadError();
+  }
+}
+
 class TaskWorkspaceRepairOperatorRequiredError extends Error {
   public constructor() {
     super("The recovery needs an operator before this workspace can be repaired automatically.");
@@ -215,6 +244,9 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   }
   if (error instanceof TaskWorkspaceProvisionError) {
     return t("workspace.binding.provisionFailed");
+  }
+  if (error instanceof TaskWorkspaceModuleLoadError) {
+    return t("workspace.binding.moduleLoadFailed");
   }
   if (error instanceof TaskWorkspaceRepairOperatorRequiredError) {
     return t("workspace.binding.repairOperatorRequired");
@@ -426,9 +458,9 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
   const provision = useCallback(
     (input: { root: string; taskId: string; baseBranch: string }): Promise<boolean> =>
       mutate(async () => {
-        // Only the Coding Workbench provisions, and it has already loaded the bind sequence, so the
-        // shell keeps it out of its first-load bundle and resolves it here (#4667).
-        const { bindVerifiedTaskWorkspace } = await import("@/lib/verified-task-workspace-binding");
+        // Only the Coding Workbench provisions, so the shell keeps the bind sequence out of its
+        // first-load bundle and fetches it at the first provision (#4667).
+        const { bindVerifiedTaskWorkspace } = await loadTaskWorkspaceBinding();
         const result = await bindVerifiedTaskWorkspace({
           ...input,
           requestedBy: STUDIO_OPERATOR,

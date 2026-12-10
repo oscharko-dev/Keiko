@@ -263,3 +263,23 @@ Existing linked decisions and executable gates remain the source to check before
     the 31 failures 1:1. The guard was red on `portable-runtime.test.mjs` before the fix.
   - Retirement trigger: revisit if Vitest stops caching loaded modules across test files, or if a
     suite entry point stops building before Vitest starts.
+
+- **A rule engine change is checked over the whole tree, against the same project file as SonarCloud.**
+  - Scope and symptom: a change that moves `eslint-plugin-sonarjs`, `eslint`, `typescript-eslint`,
+    the profile snapshot or `scripts/check-sonar-rules.mjs` was green on its pull request, because
+    `check:sonar-rules` linted only its changed files. The findings the new engine reports in
+    untouched files then turned the next, unrelated pull request red, and `dev` after it.
+  - Cause and correction: the diff scope cannot see a rule that changed under unchanged code. The
+    gate now checks every tracked source file when the engine changes, in bounded groups so the
+    heap holds, and the change repairs what it reports. The first whole-tree run also showed where
+    the gate and SonarCloud disagreed: it ignored `sonar-project.properties` (exclusions and issue
+    ignores), failed a JSX file no tsconfig includes as unparseable, and could not see issues
+    resolved in SonarCloud itself. The gate reads the project file now; a SonarCloud-side decision
+    belongs on its line as `NOSONAR`, or the code changes.
+  - Evidence and validation: #4667, 2026-12-10. With plugin 4.2.3 a whole-tree run reported 50
+    `no-redundant-optional` findings in untouched files, then 10 more that SonarCloud never raises
+    (two project-file ignores, five issues resolved in SonarCloud, two control-character patterns,
+    one parse failure). `scripts/__tests__/check-sonar-rules.test.mjs` covers the engine-change
+    detection, the bounded groups, the project file and the JSX parse.
+  - Retirement trigger: revisit if SonarCloud's analysis of pull requests stops being limited to
+    changed files, or if the gate moves to the real analyzer.

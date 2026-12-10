@@ -211,6 +211,8 @@ import {
   generatingRunState,
   modeLabel,
   modelSourceLabel,
+  runFailureFact,
+  runStateFact,
   startBlockedReason,
   visibleAlertFailure,
   visibleStatusNotice,
@@ -2680,7 +2682,9 @@ function workspaceContextValue(
   t: CodingWorkbenchTranslate,
 ): string {
   if (workspace === null) return t("codingWorkbench.readiness.workspace.none");
-  return `${workspace.taskId} · ${workspace.taskBranch} · ${workspace.health}`;
+  // The workspace's health in the person's language, never the protocol value (#4667).
+  const health = t(`codingWorkbench.info.health.${workspace.health}`);
+  return `${workspace.taskId} · ${workspace.taskBranch} · ${health}`;
 }
 
 function sessionSourceValue(
@@ -2830,7 +2834,7 @@ function sessionRunFacts(
       // The panel names the run's state and the model's readiness in the person's language; the raw
       // protocol values ("awaiting-approval", "verified") are not words of either catalog (#4667).
       label: t("codingWorkbench.info.runState"),
-      value: t(`codingWorkbench.runState.${state.run.value?.state ?? "idle"}`),
+      value: runStateFact(state, t),
     },
     {
       label: t("codingWorkbench.info.model"),
@@ -2856,7 +2860,7 @@ function sessionRunFacts(
   if (snapshot?.failureCode !== undefined) {
     facts.push({
       label: t("codingWorkbench.info.failure"),
-      value: snapshot.failureCode,
+      value: runFailureFact(snapshot.failureCode, t),
       tone: "warning",
     });
   }

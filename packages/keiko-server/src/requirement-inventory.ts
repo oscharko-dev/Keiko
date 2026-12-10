@@ -47,8 +47,8 @@ export interface RequirementScopeQuery {
 export function chatKnowledgeScopes(
   chat:
     | {
-        readonly localKnowledgeScopes?: Chat["localKnowledgeScopes"] | undefined;
-        readonly localKnowledgeScope?: Chat["localKnowledgeScope"] | undefined;
+        readonly localKnowledgeScopes?: Chat["localKnowledgeScopes"];
+        readonly localKnowledgeScope?: Chat["localKnowledgeScope"];
       }
     | undefined,
 ): readonly RequirementScopeQuery[] {

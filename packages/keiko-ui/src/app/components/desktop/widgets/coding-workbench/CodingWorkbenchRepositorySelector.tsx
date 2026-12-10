@@ -27,9 +27,7 @@ import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
 import { useOptionalActiveWorkspace } from "../../context/ActiveWorkspaceContext";
 import { useOptionalAnnouncer } from "../../context/AnnouncerContext";
 import {
-  useOptionalChatSessionActions,
   useOptionalChatSessionCatalog,
-  type ChatSessionActions,
   type ChatSessionCatalog,
 } from "../../context/ChatSessionContext";
 import {
@@ -253,18 +251,25 @@ function RepositoryMenu({
 
 // Set when the removed repository was the window's own: the window returns to its setup view, whose
 // repository field mounts new, and the person's focus (which sat in the field that is gone) goes
-// there instead of dropping to the page.
+// there instead of dropping to the page. Only focus that did drop moves: a field that mounts later,
+// while the person types somewhere else, never takes it (#4667).
 let focusPickerOnNextMount = false;
+
+function focusDroppedToPage(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body;
+}
 
 // The menu's last two entries clone a repository or open a folder (#4616); what they add is
 // selected at once, and the catalog reloads so it appears with its name.
 function RepositoryChip(props: RepositoryChipProps): ReactNode {
-  const { catalog, onSelect, root, removal, t } = props;
+  const { catalog, onSelect, removal, t } = props;
   const addition = useRepositoryAddition(t);
   const chip = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!focusPickerOnNextMount) return;
     focusPickerOnNextMount = false;
+    if (!focusDroppedToPage()) return;
     // The new field may be locked for a moment while the active binding is read again; a plain
     // focus() on it would leave the person on the page. The restoration waits until it is enabled.
     const field = chip.current?.querySelector<HTMLElement>('[role="combobox"]');
@@ -276,7 +281,8 @@ function RepositoryChip(props: RepositoryChipProps): ReactNode {
         {...props}
         onSelect={(value): void => {
           if (addition.start(value) || removal.start(value)) return;
-          if (value !== root && unavailableRegistration(catalog, value)) removal.startFor(value);
+          // The selected repository too: its help says to choose it in this list to remove it (#4667).
+          if (unavailableRegistration(catalog, value)) removal.startFor(value);
           else onSelect(value);
         }}
       />
@@ -296,32 +302,17 @@ function repositoryNameIn(catalog: CatalogState, path: string): string {
   return listed === undefined || listed === "" ? repositoryName(path) : listed;
 }
 
-// The session after a removal (#4666): the answer still being written and the drafts belong to chats
-// that no longer exist, each chat goes the way a deleted chat goes, the project leaves the session,
-// and, when it was the shown one, another project is opened so Chat History does not read as wiped.
-function endSessionOfRemovedProject(
-  session: ChatSessionCatalog | null,
-  actions: ChatSessionActions | null,
-  removed: string,
-): void {
-  const shown = session?.activeProject?.path === removed;
-  if (shown) actions?.cancelSend();
+// The session after a removal (#4666): each of its chats goes the way a deleted chat goes, and the
+// project leaves the session. The session itself, in this tab and every other one, stops the answer
+// still being written in the project and opens another project when it was the shown one (#4667).
+function endSessionOfRemovedProject(session: ChatSessionCatalog | null, removed: string): void {
   for (const chatId of chatIdsOf(session, removed)) notifyChatDeleted(chatId);
   notifyProjectRemoved(removed);
-  const next = shown ? firstOtherProject(session.projects, removed) : undefined;
-  if (next !== undefined) void actions?.openProject(next);
 }
 
 function chatIdsOf(session: ChatSessionCatalog | null, projectPath: string): readonly string[] {
   const chats = session?.chats ?? [];
   return chats.filter((chat) => chat.projectPath === projectPath).map((chat) => chat.id);
-}
-
-function firstOtherProject(
-  projects: readonly ProjectWithAvailability[],
-  removed: string,
-): ProjectWithAvailability | undefined {
-  return projects.find((project) => project.path !== removed && project.available);
 }
 
 // What removing a repository sets in motion beyond the server's own work: the session forgets it,
@@ -338,10 +329,9 @@ function useSelectorRemoval(
   const activeWorkspace = useOptionalActiveWorkspace();
   const announcer = useOptionalAnnouncer();
   const session = useOptionalChatSessionCatalog();
-  const sessionActions = useOptionalChatSessionActions();
   return useRepositoryRemoval(root, (removed): void => {
     const name = repositoryNameIn(catalog, removed);
-    endSessionOfRemovedProject(session, sessionActions, removed);
+    endSessionOfRemovedProject(session, removed);
     catalog.reload();
     void activeWorkspace?.refresh();
     if (removed === root) {

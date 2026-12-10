@@ -107,6 +107,23 @@ programs in one ESLint engine and needs about 4.7 GB, more than Node's default h
 runner (#4562). The flag lives in the script, not in its npm script line, because design evidence
 pins `package.json` byte for byte.
 
+A change to the rule engine itself checks the whole tree, not only the changed files (#4667). The
+engine is `scripts/check-sonar-rules.mjs`, the profile snapshot `scripts/sonar-quality-profile.json`,
+and the locked versions of `eslint`, `eslint-plugin-sonarjs` and `typescript-eslint` in
+`package-lock.json`. A new rule or a sharper old one reports findings in files the change never
+touched; a changed-files run passes them, and the full analysis on `dev` then turns red after the
+merge, to be repaired by the next, unrelated pull request. The pull request that moves the engine
+repairs every finding it reports instead. Each lint group is split into parts of at most
+`SONAR_RULES_GROUP_MAX_FILES` (400) files, so the whole tree stays inside the 8 GB heap: one
+type-aware program over the server package's files alone ran out of memory.
+
+The gate reads `sonar-project.properties` as SonarCloud does: a file `sonar.exclusions` (or, for a
+test, `sonar.test.exclusions`) names is not linted, and a finding a `sonar.issue.ignore.multicriteria`
+entry names by rule key and file is not reported. A JSX file that no tsconfig includes is parsed
+without type information, as SonarCloud analyses it, instead of failing as unparseable. An issue
+someone resolved in SonarCloud itself lives only there; the gate cannot see it, so such a decision
+belongs on its line as a `NOSONAR` comment that names the rule, or the code is changed instead.
+
 A green `check:sonar-rules` therefore says **nothing** about these. Only a real analyzer does, which
 is what this command runs. The full analysis on `dev` demands **zero** unresolved issues, so a
 single MINOR of this class turns `dev` red after the merge.
@@ -225,9 +242,15 @@ integration ([`local-gates.md`](local-gates.md)). These things differ by constru
 - the quality **profile** is SonarQube's built-in "Sonar way comprehensive", the one SonarCloud
   applies to this project for JavaScript, TypeScript, CSS, JSON and YAML. A fresh SonarQube defaults
   to the smaller "Sonar way core", which leaves `S9381` and `S9382` inactive, so `run-sonar.sh`
-  selects comprehensive on every run and fails closed if the image lacks it. Issues the organisation
-  marked as false positives on `dev` are not imported, so a changed file can show older findings
-  SonarCloud no longer reports on new code;
+  selects comprehensive on every run and fails closed if the image lacks it. A built-in profile
+  changes with its analyzer, so the pinned image's and SonarCloud's can differ: SonarCloud dropped
+  `css:S9423` (`!important`) on 2026-11-19, the image still activates it. The reporter leaves out a
+  finding of a rule in `RULES_SONARCLOUD_DOES_NOT_ACTIVATE` (`scripts/report-local-sonar-findings.mjs`)
+  and prints how many it left out; add a rule there only when SonarCloud's profile API
+  (`api/rules/search?qprofile=<key>&activation=true`) shows it inactive. Issues the organisation
+  marked as false positives on `dev` are not imported either, so a changed file can show older
+  findings SonarCloud no longer reports on new code; such a decision goes on its line as a `NOSONAR`
+  comment that names the rule;
 - an older pinned image keeps its schema in the persisted `sonar-data` volume, and the embedded
   database cannot be migrated. The runner recreates that disposable cache once when the server
   reports `DB_MIGRATION_NEEDED`;

@@ -77,7 +77,7 @@ A `workflow-hygiene` job whose check context is `workflow hygiene`. It runs, on 
 after one checkout: actionlint 1.7.12 downloaded from the same URL and verified against the same
 SHA-256 `8aca8db9…a3d8`, invoked as `./actionlint -color .github/workflows/*.yml`; the pinned-SHA
 grep verbatim, including its `./` and `docker://` exemptions and its 40-hex pattern; zizmor 1.26.1
-through `zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1` (v0.9.2, which since #4667 replaced v0.6.3) with
+through `zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1` (v0.9.2, which since #4667 replaced v0.8.1) with
 `config: .github/zizmor.yml`, `advanced-security: false` and `annotations: true`, and `.github/zizmor.yml`
 itself unchanged; and OSV-Scanner through
 `google/osv-scanner-action/osv-scanner-action@a345acffa64b0eaede81a3d9aae6141214d9c8fc` (v2.6.0)

@@ -2,7 +2,15 @@
 // explicit confirmation; a repository that holds Coding tasks asks a second, explicit question.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { act, render, screen, waitFor, within, type RenderResult } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+  type RenderResult,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -41,15 +49,12 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
   reportClientDiagnostic,
 }));
 
-// The chat session the shell owns: the selector reads which project it shows and opens another one
-// after the shown one was removed.
+// The chat session the shell owns: the selector reads the removed repository's chats from it. The
+// session itself opens another project when the shown one was removed (useChatSession.test.tsx).
 const sessionCatalog = vi.hoisted(() => ({ current: null as unknown }));
-const openProject = vi.hoisted(() => vi.fn());
-const cancelSend = vi.hoisted(() => vi.fn());
 vi.mock("../../context/ChatSessionContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/ChatSessionContext")>()),
   useOptionalChatSessionCatalog: (): unknown => sessionCatalog.current,
-  useOptionalChatSessionActions: (): unknown => ({ openProject, cancelSend }),
 }));
 
 function project(path: string): ProjectWithAvailability {
@@ -219,6 +224,8 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     expect(dialog).toHaveTextContent("permanently deletes its chats");
     expect(dialog).toHaveTextContent("cannot be undone");
     expect(dialog).not.toHaveTextContent("cannot find this folder");
+    // A screen reader names the folder with the question, not only the question (#4667).
+    expect(dialog).toHaveAccessibleDescription(expect.stringContaining("/work/app"));
     expect(
       await axe(document.body, { rules: { region: { enabled: false } } }),
     ).toHaveNoViolations();
@@ -235,10 +242,54 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     expect(dialog).toHaveTextContent("Keiko cannot find this folder right now");
   });
 
+  // #4667: the help of a selected folder that is gone says to choose it in this list to remove it;
+  // choosing the selected row opened nothing.
+  it("opens the removal for the selected folder that cannot be found", async () => {
+    const gone = { ...project("/work/moved-away"), available: false, workspaceAvailable: false };
+    const onSelect = vi.fn();
+    const user = await openMenu({ others: [gone], root: "/work/moved-away", onSelect });
+    await user.click(await screen.findByRole("option", { name: /moved-away/u }));
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove moved-away from Keiko?" }),
+    ).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  // #4667: the request to focus the next repository field outlived the removal and pulled focus out
+  // of a field the person was typing in, when a picker mounted later.
+  it("leaves focus where the person put it when a repository field mounts later", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    const user = await openDialog({ onSelect: vi.fn() });
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    rendered?.unmount();
+    const typing = render(<input aria-label="Notes" />);
+    const notes = typing.getByRole("textbox", { name: "Notes" });
+    notes.focus();
+    rendered = render(selector({}));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toBeEnabled(),
+    );
+    // A focus restoration acts on the next animation frame of an enabled field: two frames later
+    // it has acted, if it was started.
+    await act(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
+    expect(notes).toHaveFocus();
+  });
+
   it("starts on Cancel and styles the removal as the destructive action", async () => {
     await openDialog();
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Remove" })).toHaveAttribute("data-tone", "danger");
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(remove).toHaveAttribute("data-tone", "danger");
+    // #4667: near-black ink on the solid danger fill read 2.85:1 in the light theme; the danger
+    // outline keeps the design system's danger color as text on the card surface.
+    expect(remove.style.color).toBe("var(--feedback-danger)");
+    expect(remove.style.background).toBe("var(--card)");
   });
 
   it("tells an open Coding History that tasks went with the repository", async () => {
@@ -328,20 +379,29 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     );
   });
 
-  it("opens another project in the session when the removed one was the one it showed", async () => {
+  // The session, in this tab and the others, opens another project and stops an answer in the
+  // removed one (useChatSession.test.tsx, #4667); the window only tells it.
+  it("tells the session which repository was removed", async () => {
     deleteProject.mockResolvedValue(undefined);
-    const other = project("/work/other");
     sessionCatalog.current = {
       activeProject: project("/work/app"),
-      projects: [project("/work/app"), other],
+      projects: [project("/work/app"), project("/work/other")],
     };
-    const user = await openDialog();
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(openProject).toHaveBeenCalledWith(other));
-    expect(openProject).toHaveBeenCalledTimes(1);
+    const removed: unknown[] = [];
+    const listener = (event: Event): void => {
+      removed.push((event as CustomEvent<unknown>).detail);
+    };
+    window.addEventListener("keiko:project-removed", listener);
+    try {
+      const user = await openDialog();
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(removed).toEqual([{ projectPath: "/work/app" }]));
+    } finally {
+      window.removeEventListener("keiko:project-removed", listener);
+    }
   });
 
-  it("stops the answer being written and forgets the chats of the removed repository", async () => {
+  it("forgets the chats of the removed repository", async () => {
     deleteProject.mockResolvedValue(undefined);
     const chat = (id: string, projectPath: string): { id: string; projectPath: string } => ({
       id,
@@ -360,25 +420,11 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     try {
       const user = await openDialog();
       await user.click(screen.getByRole("button", { name: "Remove" }));
-      await waitFor(() => expect(cancelSend).toHaveBeenCalledTimes(1));
       // Only the removed repository's chats are forgotten, as a deleted chat is.
-      expect(deleted).toEqual([{ chatId: "chat-a" }]);
+      await waitFor(() => expect(deleted).toEqual([{ chatId: "chat-a" }]));
     } finally {
       window.removeEventListener("keiko:chat-delete", listener);
     }
-  });
-
-  it("leaves the session's project alone when another repository is removed", async () => {
-    deleteProject.mockResolvedValue(undefined);
-    sessionCatalog.current = {
-      activeProject: project("/work/other"),
-      projects: [project("/work/app"), project("/work/other")],
-    };
-    const user = await openDialog();
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-    expect(openProject).not.toHaveBeenCalled();
-    expect(cancelSend).not.toHaveBeenCalled();
   });
 
   it("moves focus to the repository field the window shows after the removal", async () => {
@@ -504,6 +550,36 @@ describe("the second question for a repository with Coding tasks", () => {
     });
   });
 
+  // B2 (#4667): from about 0.6 s on, a second click at the same spot answered the second question,
+  // before anyone could read it. That spot holds Cancel now.
+  it("puts Cancel where Remove was, so a later second click only closes the question", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
+    const user = await openDialog();
+    const firstRow = within(screen.getByRole("alertdialog")).getAllByRole("button");
+    expect(firstRow.map((button) => button.textContent)).toEqual(["Cancel", "Remove"]);
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await armedSecondQuestion();
+    const secondRow = within(screen.getByRole("alertdialog")).getAllByRole("button");
+    expect(secondRow.map((button) => button.textContent)).toEqual([
+      "Remove with Coding tasks",
+      "Cancel",
+    ]);
+    await user.click(secondRow[1] as HTMLElement);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+  });
+
+  // The guard that ignores the second click of a double click, after the pause has passed.
+  it("ignores a double click on the armed second question", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    const second = await armedSecondQuestion();
+    fireEvent.click(second, { detail: 2 });
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
   it("moves focus to Cancel and announces the second question to a screen reader", async () => {
     deleteProject.mockRejectedValueOnce(HAS_TASKS());
     const user = await openDialog();
@@ -524,7 +600,8 @@ describe("the second question for a repository with Coding tasks", () => {
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await user.click(await armedSecondQuestion());
     const alert = await dialogAlert();
-    expect(alert).toHaveTextContent("A Coding run is still active");
+    // Only a run of this repository refuses it (#4667).
+    expect(alert).toHaveTextContent("A Coding run of this repository is still active");
     // It says where to act, with the buttons' real names.
     expect(alert).toHaveTextContent("Open that run in the Coding Workbench");
     expect(alert).toHaveTextContent("“Acknowledge recovery” or “Stop run”");
@@ -588,15 +665,31 @@ describe("a removal that cannot be completed", () => {
 
   it("offers only to close when a refusal can never succeed (a multi-root workspace)", async () => {
     deleteProject.mockRejectedValue(
-      new ApiError("INVALID_REQUEST", "Project is bound to a multi-root workspace.", 400),
+      new ApiError(
+        "PROJECT_IN_MULTI_ROOT_WORKSPACE",
+        "Remove this folder from its workspace with several folders first.",
+        409,
+      ),
     );
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Remove" }));
     expect(await dialogAlert()).toHaveTextContent("workspace with several folders");
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
     expect(screen.queryByText("Try again", { exact: false })).not.toBeInTheDocument();
+    // The refusal took the button that had focus; focus stays in the dialog, on Close (#4667).
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  // #4667: every 400 read as the multi-root refusal and offered only to close.
+  it("offers a retry for another refused request, not the multi-root text", async () => {
+    deleteProject.mockRejectedValue(new ApiError("INVALID_PATH", "Invalid path.", 400));
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(await dialogAlert()).not.toHaveTextContent("workspace with several folders");
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
   it("does not report a failing follow-up as a failed removal", async () => {
@@ -707,8 +800,6 @@ describe("a removal that cannot be completed", () => {
       expect(selectableRepositories.mock.calls.length).toBeGreaterThan(readsBefore);
     });
     expect(onSelect).not.toHaveBeenCalled();
-    expect(cancelSend).not.toHaveBeenCalled();
-    expect(openProject).not.toHaveBeenCalled();
   });
 
   it("ends the wait after the deadline with a failure the person can retry", async () => {
