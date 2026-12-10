@@ -358,6 +358,14 @@ const CODING_RUNTIME_RUN_STARTED_OPERATION = defineActivityLogOperation({
       required: false,
       maxLength: 128,
     },
+    // The acknowledged recovery-required run this start released (#4666). It is also the run's
+    // predecessor only when both are one task; a start of another task releases it without lineage.
+    releasedRecoveryRunId: {
+      type: "string",
+      dataClass: "opaque-id",
+      required: false,
+      maxLength: 128,
+    },
     primaryAgent: {
       type: "string",
       dataClass: "closed-enum",
@@ -1673,13 +1681,13 @@ function runtimeVersionLogFields(runtimeVersion: CodingWorkbenchRuntimeVersion |
 
 function recordRuntimeRunStarted(
   activityLog: ServerLogSink | undefined,
-  snapshot: CodingRuntimeSnapshot,
+  selection: PredecessorSelection,
   effectiveMode: CodingWorkbenchMode,
-  predecessorSelectionReason: PredecessorSelectionReason,
   taskIntent: string,
   identity?: RuntimeRunIdentity,
   runtimeVersion?: CodingWorkbenchRuntimeVersion,
 ): void {
+  const { snapshot, reason: predecessorSelectionReason, releasedRecoveryRunId } = selection;
   activityLog?.write(
     activityLogEvent(
       CODING_RUNTIME_RUN_STARTED_OPERATION,
@@ -1698,6 +1706,7 @@ function recordRuntimeRunStarted(
         ...(snapshot.predecessorRunId === undefined
           ? {}
           : { predecessorRunId: snapshot.predecessorRunId }),
+        ...(releasedRecoveryRunId === undefined ? {} : { releasedRecoveryRunId }),
         ...runIdentityLogFields(identity),
         ...runtimeVersionLogFields(runtimeVersion),
       },
@@ -1756,6 +1765,7 @@ type PredecessorSelectionReason =
 interface PredecessorSelection {
   readonly snapshot: CodingRuntimeSnapshot;
   readonly reason: PredecessorSelectionReason;
+  readonly releasedRecoveryRunId?: string | undefined;
 }
 
 function eligibleFailedLineageCandidate(
@@ -4852,7 +4862,8 @@ export class CodingRuntimeOrchestrator {
     const { active, principal } = scope;
     let { request } = scope;
     const runId = this.newRunId();
-    const issue = await this.admitIssue(request, active, runId, predecessorRunId);
+    const lineage = this.sameWorkspaceRecovery(predecessorRunId, active);
+    const issue = await this.admitIssue(request, active, runId, lineage);
     if (!issue.ok) return { ...issue, runId };
     request = this.requestWithContextPurpose(request, issue.contextBinding);
     const resolved = await this.resolveLaunch(
@@ -4865,16 +4876,14 @@ export class CodingRuntimeOrchestrator {
     );
     if (!resolved.ok) return { ...resolved, runId };
     const launch = resolved.launch;
-    const initialSnapshot = this.buildStartSnapshot(
-      request,
-      active,
-      principal,
-      runId,
-      launch,
-      predecessorRunId,
-      { issueBinding: issue.binding, issueContextBinding: issue.contextBinding },
-    );
-    const selection = this.selectStartPredecessor(initialSnapshot, predecessorRunId);
+    const initialSnapshot = this.buildStartSnapshot(request, active, principal, runId, launch, {
+      issueBinding: issue.binding,
+      issueContextBinding: issue.contextBinding,
+    });
+    const selection = {
+      ...this.selectStartPredecessor(initialSnapshot, lineage),
+      releasedRecoveryRunId: predecessorRunId,
+    };
     const snapshot = selection.snapshot;
     this.deps.snapshots.create(snapshot);
     this.runIdentity = startedRunIdentity(runId, request);
@@ -4953,9 +4962,8 @@ export class CodingRuntimeOrchestrator {
     this.effort.begin(runId);
     recordRuntimeRunStarted(
       this.deps.activityLog,
-      selection.snapshot,
+      selection,
       launch.effectiveMode,
-      selection.reason,
       taskIntent,
       this.runIdentity,
       this.deps.runtimeVersion,
@@ -5116,11 +5124,32 @@ export class CodingRuntimeOrchestrator {
     };
   }
 
+  /**
+   * #4666: an acknowledged recovery releases the slot for any start, but its durable issue and its
+   * lineage belong to its own repository. A start in another workspace takes neither, so the issue
+   * intake never re-attaches that issue here.
+   */
+  private sameWorkspaceRecovery(
+    runId: string | undefined,
+    active: ActiveWorkspaceView,
+  ): string | undefined {
+    if (runId === undefined) return undefined;
+    const recovery = this.deps.snapshots.get(runId);
+    return recovery?.workspaceDigest === DIGEST(active.binding.activeRoot) ? runId : undefined;
+  }
+
+  // The released recovery is the run's predecessor only when both are one task (#4666): every
+  // model call of a run whose chain spans two tasks is refused by the CI-repair lineage.
   private selectStartPredecessor(
     snapshot: CodingRuntimeSnapshot,
-    requested: string | undefined,
+    recovery: string | undefined,
   ): PredecessorSelection {
-    if (requested !== undefined) return { snapshot, reason: "acknowledged-recovery" };
+    const released = recovery === undefined ? undefined : this.deps.snapshots.get(recovery);
+    if (released !== undefined && sameDraftRecoveryTask(snapshot, released))
+      return {
+        snapshot: { ...snapshot, predecessorRunId: released.runId },
+        reason: "acknowledged-recovery",
+      };
     const failed = this.failedSuccessorLineagePredecessor(snapshot);
     if (failed !== undefined)
       return {
@@ -5523,7 +5552,6 @@ export class CodingRuntimeOrchestrator {
     principal: string,
     runId: string,
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
-    predecessorRunId?: string,
     issue: Pick<CodingRuntimeSnapshot, "issueBinding" | "issueContextBinding"> = {},
   ): CodingRuntimeSnapshot {
     const now = this.now().toISOString();
@@ -5545,7 +5573,6 @@ export class CodingRuntimeOrchestrator {
       provenanceDigest: DIGEST(`${launch.adapterKind}:${launch.executablePath}`),
       patchByteCount: 0,
       modelRequestCount: 0,
-      ...(predecessorRunId ? { predecessorRunId } : {}),
       ...(issue.issueBinding === undefined ? {} : { issueBinding: issue.issueBinding }),
       ...(issue.issueContextBinding === undefined
         ? {}

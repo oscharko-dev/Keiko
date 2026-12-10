@@ -17767,6 +17767,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         maxLength: 128,
       },
+      releasedRecoveryRunId: {
+        type: "string",
+        dataClass: "opaque-id",
+        required: false,
+        maxLength: 128,
+      },
       primaryAgent: {
         type: "string",
         dataClass: "closed-enum",

@@ -1127,6 +1127,11 @@ checks before body parsing and immediately before checkout mutation remain; an u
 or a host in any other state still blocks selection. History and shutdown keep the broader live-row
 predicate, and acknowledgement never turns an unproven host into a stopped one.
 
+A replacement start releases an acknowledged recovery row whatever task it starts. The row becomes
+the replacement's predecessor, and its durable issue is re-attached, only when both runs are one task
+in one workspace. A replacement of another task or in another repository starts without that lineage,
+because a chain spanning two tasks fails the CI-repair lineage that admits every model call (#4666).
+
 Supported platform names are not sufficient evidence that confinement exists. Runtime availability
 uses this release-qualified matrix:
 

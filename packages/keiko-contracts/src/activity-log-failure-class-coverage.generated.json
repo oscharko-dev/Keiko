@@ -18330,6 +18330,12 @@
               "required": false
             },
             {
+              "name": "releasedRecoveryRunId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "requestedMode",
               "type": "string",
               "dataClass": "closed-enum",
