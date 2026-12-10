@@ -706,12 +706,12 @@ export async function handleSelectFolderWorkspace(
 // authority is bound to the active workspace, so clearing it is admitted like any selection: a
 // settled run's undo window ends first and a run that still executes refuses it (RUN_ACTIVE),
 // instead of failing closed at its next tool call (#4666). Nothing active means nothing to admit.
-export async function handleClearActiveTaskWorkspace(
+export function handleClearActiveTaskWorkspace(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const guard = requireLifecycle(deps);
-  if (isRouteResult(guard)) return guard;
+  if (isRouteResult(guard)) return Promise.resolve(guard);
   return runLoggedMutationHandler(
     deps,
     {

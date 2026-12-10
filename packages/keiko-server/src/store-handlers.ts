@@ -822,13 +822,13 @@ function detachActiveManagedBinding(
 
 // A removal that destroys Coding tasks is judged against the removed repository's own run only: a
 // run, an undo window or a held runtime slot of another repository is none of its business.
-async function admitProjectRemoval(
+function admitProjectRemoval(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   projectPath: string,
 ): Promise<boolean> {
   const orchestrator = deps.codingRuntimeOrchestrator;
-  if (orchestrator === undefined) return true;
+  if (orchestrator === undefined) return Promise.resolve(true);
   return orchestrator.admitRepositoryRemoval(projectPath, ctx.correlationId);
 }
 

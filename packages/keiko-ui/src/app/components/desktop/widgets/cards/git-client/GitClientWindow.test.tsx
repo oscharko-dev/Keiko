@@ -704,7 +704,7 @@ describe("GitClientWindow — repository list", () => {
       readDenial: "unresolvable-name" as const,
     };
     const client = makeClient({
-      listRepositories: vi.fn(async () => ({ projects: [REPO_A, locked] })),
+      listRepositories: vi.fn(() => Promise.resolve({ projects: [REPO_A, locked] })),
     });
     render(<GitClientWindow client={client} />);
     expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
@@ -738,7 +738,7 @@ describe("GitClientWindow — repository list", () => {
   // instead of staying offered until a later reload.
   it("drops a repository another surface removed from its list", async () => {
     let projects = [REPO_A, REPO_B];
-    const client = makeClient({ listRepositories: vi.fn(async () => ({ projects })) });
+    const client = makeClient({ listRepositories: vi.fn(() => Promise.resolve({ projects })) });
     render(<GitClientWindow client={client} />);
     expect(await screen.findByRole("button", { name: /beta/ })).toBeInTheDocument();
 
