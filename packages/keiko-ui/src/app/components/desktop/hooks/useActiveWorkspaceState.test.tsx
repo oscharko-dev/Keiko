@@ -7,7 +7,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceBinding, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import { useActiveWorkspaceState } from "./useActiveWorkspaceState";
-import { EN_MESSAGES } from "@/lib/i18n-messages.en";
 import { useCodingTaskSession } from "../widgets/coding-workbench/useCodingTaskSession";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionEstablished } from "@/lib/coding-app-session-client";
@@ -746,8 +745,8 @@ describe("useActiveWorkspaceState", () => {
     expect(result.current.switching).toBe(false);
   });
 
-  // #4667: the server refuses a workspace change during a Coding run with English text; the person
-  // reads the catalog sentence of their language instead.
+  // #4667: the server refuses a workspace change during a Coding run with English text; its closed
+  // code travels beside it, so the surface showing the refusal can say it in the person's language.
   it("shows a run-active refusal in the catalog's words, not the server's English text", async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       const method = (init?.method ?? "GET").toUpperCase();
@@ -770,8 +769,10 @@ describe("useActiveWorkspaceState", () => {
       await result.current.pause("ws-1");
     });
     await waitFor(() => {
-      expect(result.current.error).toBe(EN_MESSAGES["workspace.binding.runActive"]);
+      expect(result.current.errorCode).toBe("RUN_ACTIVE");
     });
+    expect(result.current.error).toBe("A coding run is still active.");
+    expect(result.current.readFailed).toBe(false);
   });
 
   // #4666: a refused Clear active during a Coding run said nothing about the binding, yet every
@@ -815,7 +816,7 @@ describe("useActiveWorkspaceState", () => {
     });
 
     expect(cleared).toBe(false);
-    expect(result.current.error).toBe(EN_MESSAGES["workspace.binding.runActive"]);
+    expect(result.current.errorCode).toBe("RUN_ACTIVE");
     expect(result.current.readFailed).toBe(false);
     expect(result.current.activeRoot).toBe("/wt/1");
 
@@ -831,6 +832,7 @@ describe("useActiveWorkspaceState", () => {
     });
     expect(result.current.readFailed).toBe(false);
     expect(result.current.error).toBeNull();
+    expect(result.current.errorCode).toBeNull();
   });
 
   describe("repair", () => {

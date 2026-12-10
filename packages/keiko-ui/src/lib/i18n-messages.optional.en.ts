@@ -5997,6 +5997,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "taskWorkspace.loading": "Loading workspaces…",
   "taskWorkspace.status.updating": "Updating task workspace…",
   "taskWorkspace.status.reconciled": "Task workspaces refreshed.",
+  "taskWorkspace.error.runActive":
+    "A Coding run is still active or waits for you to acknowledge its recovery. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then try again.",
   "taskWorkspace.reason.busy": "Another workspace action is in progress.",
   "taskWorkspace.reason.switchUnavailable":
     "Only active, paused, handoff-ready, or recovery-required workspaces can be switched to.",

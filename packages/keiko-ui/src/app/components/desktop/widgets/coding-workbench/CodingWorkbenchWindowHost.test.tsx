@@ -101,6 +101,7 @@ function workspaceState(
     loading: state.loading ?? false,
     switching: false,
     error: state.error ?? null,
+    errorCode: null,
     readFailed: state.readFailed ?? false,
     inventoryUnavailable: false,
   } as unknown as ActiveWorkspaceApi;

@@ -134,6 +134,7 @@ function workspaceApi(overrides: Partial<ActiveWorkspaceApi> = {}): ActiveWorksp
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    errorCode: null,
     readFailed: false,
     refresh: vi.fn(() => Promise.resolve(true)),
     switchTo: vi.fn(() => Promise.resolve(true)),

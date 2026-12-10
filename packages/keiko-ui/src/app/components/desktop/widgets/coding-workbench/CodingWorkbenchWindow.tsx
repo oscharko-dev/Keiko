@@ -249,6 +249,7 @@ const EMPTY_WORKSPACE = {
   loading: false,
   switching: false,
   error: null,
+  errorCode: null,
   readFailed: false,
   refresh: (): Promise<boolean> => Promise.resolve(true),
 } as const;

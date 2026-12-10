@@ -84,6 +84,7 @@ function activeWorkspace(): ActiveWorkspaceApi {
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    errorCode: null,
     readFailed: false,
     refresh: action,
     switchTo: action,

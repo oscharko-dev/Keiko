@@ -279,8 +279,6 @@ export const DE_MESSAGES = {
     "Der Task Workspace konnte nicht verifiziert und aktiviert werden. Prüfe das Repository und versuche es erneut.",
   "workspace.binding.repairOperatorRequired":
     "Diese Wiederherstellung braucht zuerst einen Operator. Prüfe den verwalteten Worktree und wiederhole dann die Reparatur.",
-  "workspace.binding.runActive":
-    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“, dann versuche es erneut.",
   "workspace.selection.one": "1 Arbeitsbereichsfenster ausgewählt",
   "workspace.selection.many": "{count} Arbeitsbereichsfenster ausgewählt",
   "workspace.clipboard.copied.one": "1 Fenster kopiert",

@@ -52,6 +52,7 @@ interface State {
   readonly loading: boolean;
   readonly switching: boolean;
   readonly error: string | null;
+  readonly errorCode: string | null;
   readonly readFailed: boolean;
   readonly inventoryUnavailable: boolean;
 }
@@ -74,7 +75,11 @@ type Action =
   | { readonly kind: "load-start" }
   | { readonly kind: "mutate-start" }
   | ({ readonly kind: ReloadMode } & ReadCommit)
-  | { readonly kind: "read-failed" | "refused"; readonly error: string };
+  | {
+      readonly kind: "read-failed" | "refused";
+      readonly error: string;
+      readonly errorCode: string | null;
+    };
 
 const INITIAL: State = {
   instances: [],
@@ -82,17 +87,21 @@ const INITIAL: State = {
   loading: true,
   switching: false,
   error: null,
+  errorCode: null,
   readFailed: false,
   inventoryUnavailable: false,
 };
 
-function committed(read: ReadCommit, error: string | null): State {
+function committed(
+  read: ReadCommit,
+  kept: Pick<State, "error" | "errorCode"> = { error: null, errorCode: null },
+): State {
   return {
     instances: read.instances,
     active: read.active,
     loading: false,
     switching: false,
-    error,
+    ...kept,
     readFailed: false,
     inventoryUnavailable: read.inventoryUnavailable,
   };
@@ -101,17 +110,23 @@ function committed(read: ReadCommit, error: string | null): State {
 function reducer(state: State, action: Action): State {
   switch (action.kind) {
     case "load-start":
-      return { ...state, loading: true, error: null };
+      return { ...state, loading: true, error: null, errorCode: null };
     case "mutate-start":
-      return { ...state, switching: true, error: null };
+      return { ...state, switching: true, error: null, errorCode: null };
     case "settle":
-      return committed(action, null);
+      return committed(action);
     case "reconcile":
-      return committed(action, state.error);
+      return committed(action, { error: state.error, errorCode: state.errorCode });
     case "read-failed":
-      return { ...state, loading: false, switching: false, error: action.error, readFailed: true };
     case "refused":
-      return { ...state, loading: false, switching: false, error: action.error };
+      return {
+        ...state,
+        loading: false,
+        switching: false,
+        error: action.error,
+        errorCode: action.errorCode,
+        readFailed: action.kind === "read-failed" || state.readFailed,
+      };
     default:
       return state;
   }
@@ -176,6 +191,16 @@ function errorCodeOf(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
+// The server's closed code travels beside the message, so the surface that shows a refusal can say
+// it in the person's language from its own catalog (#4667).
+function failure(
+  kind: "read-failed" | "refused",
+  error: unknown,
+  t: I18nTranslate,
+): Extract<Action, { readonly kind: "read-failed" | "refused" }> {
+  return { kind, error: messageFor(error, t), errorCode: errorCodeOf(error) ?? null };
+}
+
 function messageFor(error: unknown, t: I18nTranslate): string {
   // The restore-verification sentinel is UI-authored text and must speak the operator's locale;
   // its Error message is only a non-localized safety net (review finding on #2841).
@@ -188,9 +213,6 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   if (error instanceof TaskWorkspaceRepairOperatorRequiredError) {
     return t("workspace.binding.repairOperatorRequired");
   }
-  // The server refuses a workspace change during a Coding run with English text; its code names the
-  // case, so the person reads it in their own language (#4667).
-  if (errorCodeOf(error) === "RUN_ACTIVE") return t("workspace.binding.runActive");
   // ApiError extends Error and already carries the redacted server message, so a single Error check
   // covers it. Avoids importing ApiError here so AppShell's import graph does not require the @/lib/api
   // `ApiError` export to exist on every test mock of that module.
@@ -262,7 +284,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       return operationSeqRef.current === operationSeq;
     } catch (error) {
       if (operationSeqRef.current !== operationSeq) return false;
-      dispatch({ kind: "read-failed", error: messageFor(error, t) });
+      dispatch(failure("read-failed", error, t));
       return false;
     }
   }, [reload, t]);
@@ -277,7 +299,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
         await reload(operationSeq, mode);
       } catch (error) {
         if (operationSeqRef.current === operationSeq) {
-          dispatch({ kind: "read-failed", error: messageFor(error, t) });
+          dispatch(failure("read-failed", error, t));
         }
       }
     },
@@ -308,7 +330,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       inFlightMutationsRef.current -= 1;
       if (!outcome.ok) {
         if (mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq) {
-          dispatch({ kind: "refused", error: messageFor(outcome.error, t) });
+          dispatch(failure("refused", outcome.error, t));
         }
         return false;
       }
@@ -417,6 +439,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       loading: state.loading,
       switching: state.switching,
       error: state.error,
+      errorCode: state.errorCode,
       readFailed: state.readFailed,
       inventoryUnavailable: state.inventoryUnavailable,
       refresh,
@@ -433,6 +456,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       state.loading,
       state.switching,
       state.error,
+      state.errorCode,
       state.readFailed,
       state.inventoryUnavailable,
       activeBinding,

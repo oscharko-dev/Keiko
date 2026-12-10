@@ -75,6 +75,7 @@ function activeWorkspace(refresh: () => Promise<boolean>): ActiveWorkspaceApi {
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    errorCode: null,
     readFailed: false,
     refresh,
     switchTo: settled,

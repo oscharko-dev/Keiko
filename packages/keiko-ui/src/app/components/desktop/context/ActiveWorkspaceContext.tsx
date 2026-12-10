@@ -38,6 +38,8 @@ export interface ActiveWorkspaceApi {
   // The last action error (already redacted server-side), or null: a refused mutation's reason or a
   // failed read's.
   readonly error: string | null;
+  // The server's closed code of `error` (for example `RUN_ACTIVE`), or null when it has none.
+  readonly errorCode: string | null;
   // True when the LAST read of the active binding failed: the binding shown is the last one the
   // server confirmed and proves nothing about where the pointer now points. A refused mutation leaves
   // it as it was — the server changed nothing, so the binding read last still stands (#4666).
