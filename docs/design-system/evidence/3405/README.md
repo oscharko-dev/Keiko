@@ -1287,7 +1287,8 @@ did not change.
 
 `globals.css` gained the wrap rule for long picker option descriptions. The first-load message
 catalogs lost 23 dead copies of Settings strings, and the `workspaceTrust.*` strings moved to the
-optional widget catalogs, so the first-load JavaScript stays under its unchanged ceiling. The nine
-Chromium cases passed in the Linux gates image with Node 26.13.1. The records were renewed from a
-clean export of `911910e55`; the B1, B2 and B3 budgets passed and the Editor bundle record did not
+optional widget catalogs, so the first-load JavaScript stays under its unchanged ceiling. The German
+catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". The nine Chromium cases passed
+in the Linux gates image with Node 26.13.1. The records were renewed from a clean export of
+`afd18b372`; the B1, B2 and B3 budgets passed and the Editor bundle record did not
 change.

@@ -797,8 +797,9 @@ the new run.
 `packages/keiko-ui/src/app/globals.css` gained `overflow-wrap: anywhere` on `.ksel-option-desc`, so a
 long repository path in the Coding Workbench picker wraps inside its option. The first-load message
 catalogs lost 23 dead copies of Settings strings, and the `workspaceTrust.*` strings moved to the
-optional widget catalogs, which keeps the first-load JavaScript under its unchanged ceiling. All four
-original producers passed in the Linux gates image (Node 26.13.1) on a clean export of `911910e55`.
+optional widget catalogs, which keeps the first-load JavaScript under its unchanged ceiling. The
+German catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". All four original
+producers passed in the Linux gates image (Node 26.13.1) on a clean export of `afd18b372`.
 Component fidelity recorded zero gated differences and no missing selectors, the browser replay
 captured all 108 scenarios, the editor recorded zero gated differences over 160 probes and captured
 all 14 reference pages, and the seven accessibility modes reported zero serious or critical
