@@ -303,6 +303,7 @@ function questionTexts(state: RemovalState, t: CodingWorkbenchTranslate): Questi
   const confirmKey = second
     ? "codingWorkbench.repository.removeWithTasksConfirm"
     : "codingWorkbench.repository.removeConfirm";
+  const confirmLabelKey = state.busy ? "codingWorkbench.repository.removing" : confirmKey;
   return {
     body: t(
       second
@@ -314,9 +315,7 @@ function questionTexts(state: RemovalState, t: CodingWorkbenchTranslate): Questi
         ? "codingWorkbench.repository.removeClose"
         : "codingWorkbench.repository.removeCancel",
     ),
-    confirmLabel: permanent
-      ? undefined
-      : t(state.busy ? "codingWorkbench.repository.removing" : confirmKey),
+    confirmLabel: permanent ? undefined : t(confirmLabelKey),
   };
 }
 
