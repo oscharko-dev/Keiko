@@ -1,4 +1,6 @@
 import type { Transport } from "@modelcontextprotocol/client";
+import { fromJsonSchema } from "@modelcontextprotocol/server";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   isBoundedExternalJsonSchema,
   type ExternalMcpRefusedTool,
@@ -219,6 +221,28 @@ export function admitExternalToolList(
   return partition === undefined || partition.refused.length > 0
     ? undefined
     : partition.tools.map(({ name }) => name);
+}
+/**
+ * The tool names Keiko's host admits from one `tools/list` reply, the way it connects: the hook's
+ * listing bounds, then one compiled validator per input and output schema. Undefined when any tool
+ * would be set aside or the listing refused. Servers use it to prove their complete lists.
+ */
+export async function admitExternalToolsLikeHost(
+  value: unknown,
+): Promise<readonly string[] | undefined> {
+  const partition = partitionExternalToolList(value, LIST_LIMITS);
+  if (partition === undefined || partition.refused.length > 0) return undefined;
+  const schemas = partition.tools.flatMap((tool) =>
+    [tool.inputSchema, tool.outputSchema].filter((schema) => schema !== undefined),
+  );
+  await Promise.all(
+    schemas.map(async (schema): Promise<void> => {
+      await fromJsonSchema<CatalogJsonObject>(schema as CatalogJsonObject)["~standard"].validate(
+        {},
+      );
+    }),
+  );
+  return partition.tools.map(({ name }) => name);
 }
 /**
  * Protocol.connect chains this public hook synchronously before its own response parser/cache. A

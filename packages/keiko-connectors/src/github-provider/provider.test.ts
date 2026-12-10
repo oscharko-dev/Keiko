@@ -166,6 +166,23 @@ describe("GitHub managed provider", () => {
     );
   });
 
+  it.each(["../../x", "a b/c", "owner/name/extra"])(
+    "refuses the malformed repository %s as invalid arguments, never as a scope question",
+    async (repository) => {
+      const f = fixture();
+      await expect(f.detail.execute({ number: 42, repository }, context)).resolves.toEqual({
+        isError: true,
+        data: {
+          outcome: "refused",
+          reason: "invalid-arguments",
+          rule: GITHUB_READ_REFUSAL_RULES["invalid-arguments"],
+          operation: "github.pull-request",
+        },
+      });
+      expect(f.request).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["url", "method", "headers", "query", "credential"])(
     "refuses model-supplied %s",
     async (key) => {

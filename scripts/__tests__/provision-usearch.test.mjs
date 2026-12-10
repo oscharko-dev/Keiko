@@ -265,6 +265,8 @@ describe("provisioned USearch runtime trust", () => {
       "/tmp/runtime.tgz",
       "https://example.test/runtime.tgz",
     ]);
+    // Retries never lengthen the download past a single attempt's former bound.
+    expect(calls[0]?.[2]).toMatchObject({ timeout: 300_000, killSignal: "SIGKILL" });
   });
 
   it("deletes and rejects a downloaded archive that exceeds the hard byte limit", () => {

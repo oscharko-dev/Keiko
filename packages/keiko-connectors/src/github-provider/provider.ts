@@ -57,6 +57,7 @@ import {
 } from "./requests.js";
 import {
   resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./repositoryScope.js";
@@ -333,6 +334,8 @@ function outsideScope<Context extends ManagedMcpInvocationContext>(
   requested: unknown,
   context: Context,
 ): ManagedMcpToolResult {
+  if (unresolvedGitHubRepositoryReason(requested) === "invalid-arguments")
+    return refusal("invalid-arguments");
   const scopeAdd = options.scopeAdd?.(requested, context);
   return refusal("repository-outside-scope", scopeAdd === undefined ? {} : { scopeAdd });
 }

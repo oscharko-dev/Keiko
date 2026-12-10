@@ -16,7 +16,7 @@ export type {
 export { ManagedMcpError, MANAGED_MCP_TOOLS_MAX, noEffectError } from "./definitions.js";
 export { connectExternalMcp, MCP_EXTERNAL_CALL_MAX_MS } from "./external-client.js";
 // The tool-list admission Keiko applies to an external server; standalone servers test against it.
-export { admitExternalToolList } from "./external-metadata.js";
+export { admitExternalToolList, admitExternalToolsLikeHost } from "./external-metadata.js";
 export { supportsOwnedMcpStdio, assertMcpNativeStdioOwner } from "./owned-stdio.js";
 export type { McpNativeStdioOwner } from "./owned-stdio.js";
 export { createMcpOAuthClient } from "./oauth-client.js";

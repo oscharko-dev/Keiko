@@ -8,6 +8,7 @@ import { expect, it, vi } from "vitest";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   admitExternalToolList,
+  admitExternalToolsLikeHost,
   CONNECTOR_MCP_PROTOCOL_VERSIONS,
   serveConnectorStdio,
   type ConnectorMcpInvocation,
@@ -671,8 +672,8 @@ it("keeps a GitHub review with a lost response uncertain across a SQLite restart
   }
 });
 
-// Keiko itself is one of the standalone server's clients: its external MCP host refuses a whole tool
-// list when one schema fails its bound, so the server could not be used from Keiko's MCP settings.
+// Keiko itself is one of the standalone server's clients: its external MCP host sets a tool aside
+// when its schema fails the host's bound, so every tool must pass it to be usable from Keiko.
 it.each([false, true])(
   "lists only tools Keiko's external MCP host admits (writes enabled: %s)",
   async (writesEnabled) => {
@@ -695,7 +696,8 @@ it.each([false, true])(
         (tool) => admitExternalToolList({ tools: [tool] }) === undefined,
       );
       expect(refused.map(({ name }) => name)).toEqual([]);
-      expect(admitExternalToolList(listed.result)).toEqual(names);
+      // The host's own listing bounds and one compiled validator per input and output schema.
+      expect(await admitExternalToolsLikeHost(listed.result)).toEqual(names);
     } finally {
       await connection.close();
       f.close();

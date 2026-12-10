@@ -42,12 +42,15 @@ const PATH = { type: "string", maxLength: 512 } as const;
 const RELEASE_ID = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } as const;
 // The repository is validated where it is resolved: `resolveGitHubRepository` accepts only a slug of
 // GitHub's grammar (`isGitHubConnectorRepositorySlug`) that names a repository in the bound scope,
-// as for the write fields below. A schema pattern repeated that check and made an MCP client that
-// admits only linear patterns, Keiko's own external host among them, refuse the whole tool list.
+// as for the write fields below; a value that is not such a slug is refused as invalid arguments.
+// A schema pattern repeated that check, and an MCP client that admits only linear patterns, Keiko's
+// own external host among them, would set the tool aside. The result-side `scopeAdd.repository`
+// shares this schema for the same reason: its producer emits only slugs that pass the grammar.
 export const GITHUB_READ_REPOSITORY = {
   type: "string",
   minLength: 3,
   maxLength: 164,
+  description: "Repository as owner/name.",
 } as const;
 
 export const GITHUB_READ_INPUT_FIELDS = {
