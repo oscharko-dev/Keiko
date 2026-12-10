@@ -3683,6 +3683,7 @@
     "keiko-ui/lib/coding-app-session-channel-api",
     "keiko-ui/lib/coding-app-session-client",
     "keiko-ui/lib/coding-history-api",
+    "keiko-ui/lib/coding-history-events",
     "keiko-ui/lib/coding-schedules-api",
     "keiko-ui/lib/coding-workbench-event-retention",
     "keiko-ui/lib/coding-workbench-interaction",
