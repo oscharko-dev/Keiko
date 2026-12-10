@@ -820,10 +820,10 @@ function supersedeNavigationIntoRemovedProject(
     readonly activeChatId: { current: string | undefined };
     readonly renderedChatId: { readonly current: string | undefined };
     readonly activeProjectPath: { readonly current: string | undefined };
-    readonly clearAttachments: () => void;
+    readonly discardAttachmentsLocally: () => void;
   },
 ): void {
-  if (refs.activeProjectPath.current === projectPath) refs.clearAttachments();
+  if (refs.activeProjectPath.current === projectPath) refs.discardAttachmentsLocally();
   if (refs.navigationTargetProject.current !== projectPath) return;
   invalidateChatNavigation(refs.navigationOwner.current);
   refs.navigationTargetProject.current = undefined;
@@ -3947,6 +3947,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     setPendingAttachments((previous) => (previous.length === 0 ? previous : []));
   }, []);
 
+  // A removed repository took its chat and that chat's staged images with it on the server, so the
+  // composer only forgets them and revokes their previews; a delete would find nothing (#4667).
+  const discardPendingAttachmentsLocally = useCallback(() => {
+    for (const attachment of pendingAttachmentsRef.current) revokeAttachmentPreview(attachment);
+    setPendingAttachments((previous) => (previous.length === 0 ? previous : []));
+  }, []);
+
   // #2843 — releases exactly the attachments a settled send consumed, rather than clearing the whole
   // staging area. The composer stays editable during a send (uiux-fix F041) and a queued canonical
   // Voice turn can settle turns later still, so anything staged AFTER the consumed set must survive
@@ -4399,9 +4406,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       activeChatId: activeChatIdRef,
       renderedChatId: renderedActiveChatIdRef,
       activeProjectPath: activeProjectPathRef,
-      clearAttachments: clearPendingAttachments,
+      discardAttachmentsLocally: discardPendingAttachmentsLocally,
     }),
-    [clearPendingAttachments],
+    [discardPendingAttachmentsLocally],
   );
   useRemovedProjectSync(setState, removedProjectRefs);
 

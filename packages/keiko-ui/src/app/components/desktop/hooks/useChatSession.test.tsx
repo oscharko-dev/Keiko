@@ -2896,6 +2896,37 @@ describe("useChatSession conversation switch — composer isolation", () => {
     expect(result.current.pendingAttachments).toEqual([]);
   });
 
+  it("forgets an uploaded image of the removed project without deleting it again", async () => {
+    const preview = "blob:removed-project-preview";
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue(preview);
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    try {
+      const { result } = await setupTwoChatSession();
+      await act(async () => {
+        expect(
+          await result.current.addPendingAttachment(
+            new File(["image"], "screen.png", { type: "image/png" }),
+          ),
+        ).toEqual({ ok: true });
+      });
+      expect(uploadConversationAttachment).toHaveBeenCalledTimes(1);
+      expect(result.current.pendingAttachments.map(({ kind }) => kind)).toEqual(["image"]);
+
+      act(() => {
+        notifyProjectRemoved("/repo");
+      });
+
+      expect(result.current.pendingAttachments).toEqual([]);
+      expect(revoke).toHaveBeenCalledWith(preview);
+      // The server deleted the chat and its staged images with the repository.
+      expect(deleteConversationAttachment).not.toHaveBeenCalled();
+      expect(result.current.error).toBeUndefined();
+    } finally {
+      create.mockRestore();
+      revoke.mockRestore();
+    }
+  });
+
   it("keeps the composer when the same chat is re-opened", async () => {
     const { result } = await setupTwoChatSession();
     act(() => {
