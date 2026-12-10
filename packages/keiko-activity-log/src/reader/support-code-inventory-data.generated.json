@@ -3356,6 +3356,7 @@
     "keiko-ui/app/components/desktop/widgets/cards/git-client/BranchSelector",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/ChangesPane",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/CommitComposer",
+    "keiko-ui/app/components/desktop/widgets/cards/git-client/ConfirmDialog",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/ConnectPanel",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/ConnectToChatDialog",
     "keiko-ui/app/components/desktop/widgets/cards/git-client/DiffPane",
