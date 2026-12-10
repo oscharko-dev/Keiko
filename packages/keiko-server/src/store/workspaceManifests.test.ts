@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,7 +6,7 @@ import { workspaceTrustRootBindingsMatch } from "@oscharko-dev/keiko-contracts/r
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createNodeUiStore, SCHEMA_VERSION, UiStoreSchemaVersionError } from "./index.js";
 import { restoreV13SchemaFixture } from "./legacySchemaTestFixture.js";
-import { invalidatedRootRefs } from "./workspaceManifests.js";
+import { invalidatedRootRefs, releaseStaleObjectIdentity } from "./workspaceManifests.js";
 
 let tmp: string;
 let project: string;
@@ -96,6 +96,97 @@ describe("workspace manifest registration (#2768)", () => {
     expect(store.listWorkspaceManifestRecords()).toHaveLength(1);
     expect(store.findWorkspaceManifestRecordByProject(reopened.path)).toBeDefined();
     store.close();
+  });
+});
+
+describe("a folder that moved on disk", () => {
+  function objectIdentities(): ReadonlyMap<string, string | null> {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = db
+        .prepare("SELECT project_path, object_identity_digest FROM workspace_manifest_roots")
+        .all() as unknown as readonly {
+        readonly project_path: string;
+        readonly object_identity_digest: string | null;
+      }[];
+      return new Map(rows.map((row) => [row.project_path, row.object_identity_digest] as const));
+    } finally {
+      db.close();
+    }
+  }
+
+  it("registers its new location; the old registration stays listed and loses the object", () => {
+    const store = createNodeUiStore(dbPath, { now: () => 1 });
+    const original = store.createProject(project, "Project");
+    const moved = join(tmp, "moved");
+    renameSync(project, moved);
+    const relocated = store.createProject(moved);
+    expect(relocated.path).toBe(realpathSync(moved));
+    expect(store.listProjects().map((entry) => entry.path)).toEqual(
+      expect.arrayContaining([original.path, relocated.path]),
+    );
+    store.close();
+    const identities = objectIdentities();
+    // The vanished path no longer names the object, so only the new root holds its identity.
+    expect(identities.get(original.path)).toBeNull();
+    expect(identities.get(relocated.path)).toEqual(expect.any(String));
+  });
+
+  it("reconnects the old registration when the folder moves back", () => {
+    const store = createNodeUiStore(dbPath, { now: () => 1 });
+    const original = store.createProject(project, "Project");
+    const moved = join(tmp, "moved");
+    renameSync(project, moved);
+    store.createProject(moved);
+    renameSync(moved, project);
+    expect(store.reconnectProject(original.path).path).toBe(original.path);
+    store.close();
+    expect(objectIdentities().get(original.path)).toEqual(expect.any(String));
+  });
+});
+
+describe("releasing a stale object identity", () => {
+  function holderOf(digest: string): { readonly rootRef: string; readonly db: DatabaseSync } {
+    const store = createNodeUiStore(dbPath, { now: () => 1 });
+    store.createProject(project, "Project");
+    store.close();
+    const db = new DatabaseSync(dbPath);
+    const row = db
+      .prepare("SELECT root_ref FROM workspace_manifest_roots LIMIT 1")
+      .get() as unknown as { readonly root_ref: string };
+    db.prepare("UPDATE workspace_manifest_roots SET object_identity_digest = ?").run(digest);
+    return { rootRef: row.root_ref, db };
+  }
+  const DIGEST = "a".repeat(64);
+  const stored = (db: DatabaseSync): unknown =>
+    (
+      db.prepare("SELECT object_identity_digest AS digest FROM workspace_manifest_roots").get() as {
+        readonly digest: string | null;
+      }
+    ).digest;
+
+  it("clears the holder's identity when its directory no longer is that object", () => {
+    const { db } = holderOf(DIGEST);
+    releaseStaleObjectIdentity(db, DIGEST, "another-root", () => "b".repeat(64));
+    expect(stored(db)).toBeNull();
+    db.close();
+  });
+
+  it("refuses a second registration of an object the holder still is, as a conflict", () => {
+    const { db } = holderOf(DIGEST);
+    expect(() => {
+      releaseStaleObjectIdentity(db, DIGEST, "another-root", () => DIGEST);
+    }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
+    expect(stored(db)).toBe(DIGEST);
+    db.close();
+  });
+
+  it("leaves a root alone that is its own holder, and a root with no durable identity", () => {
+    const { db, rootRef } = holderOf(DIGEST);
+    releaseStaleObjectIdentity(db, DIGEST, rootRef, () => undefined);
+    releaseStaleObjectIdentity(db, undefined, "another-root", () => undefined);
+    expect(stored(db)).toBe(DIGEST);
+    db.close();
   });
 });
 

@@ -548,6 +548,17 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Git could not open this checkout. Check that Git is installed and that you chose the repository's top folder, then try again.",
   "codingWorkbench.repository.cloneAction": "Clone repository…",
   "codingWorkbench.repository.openFolderAction": "Open folder…",
+  "codingWorkbench.repository.removeAction": "Remove repository…",
+  "codingWorkbench.repository.removeTitle": "Remove {name} from Keiko?",
+  "codingWorkbench.repository.removeBody":
+    "Keiko forgets this repository and its chats. The folder and its files stay on your disk.",
+  "codingWorkbench.repository.removeWithTasksBody":
+    "This repository still has Coding tasks. Removing it also deletes them from Coding History. The folder and its files stay on your disk.",
+  "codingWorkbench.repository.removeConfirm": "Remove",
+  "codingWorkbench.repository.removeWithTasksConfirm": "Remove with Coding tasks",
+  "codingWorkbench.repository.removeCancel": "Cancel",
+  "codingWorkbench.repository.removing": "Removing…",
+  "codingWorkbench.repository.removeFailed": "Keiko could not remove this repository. Try again.",
   "codingWorkbench.repository.search": "Search repositories",
   "codingWorkbench.repository.searchBranch": "Search branches",
   "codingWorkbench.repository.noMatches": "No matching repositories.",
@@ -559,7 +570,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.chooseFolder": "Choose folder",
   "codingWorkbench.repository.unavailable": "unavailable",
   "codingWorkbench.repository.unavailableHelp":
-    "This repository is no longer available in Git. Choose another repository or reconnect it in Git.",
+    "This repository is no longer available in Git. If its folder moved, choose Open folder… and select the new location; otherwise choose another repository or remove this one.",
   "codingWorkbench.repository.reconnect": "Reconnect repository",
   "codingWorkbench.repository.reconnectFailed":
     "Keiko could not reconnect this repository. Open Git and reconnect it there, then choose it again.",

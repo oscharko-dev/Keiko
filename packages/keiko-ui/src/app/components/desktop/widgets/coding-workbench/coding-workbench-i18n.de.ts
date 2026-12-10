@@ -578,6 +578,18 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Git konnte diesen Checkout nicht öffnen. Prüfe, ob Git installiert ist und ob du den obersten Ordner des Repositorys gewählt hast, und versuche es dann erneut.",
   "codingWorkbench.repository.cloneAction": "Repository klonen…",
   "codingWorkbench.repository.openFolderAction": "Ordner öffnen…",
+  "codingWorkbench.repository.removeAction": "Repository entfernen…",
+  "codingWorkbench.repository.removeTitle": "{name} aus Keiko entfernen?",
+  "codingWorkbench.repository.removeBody":
+    "Keiko vergisst dieses Repository und seine Chats. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+  "codingWorkbench.repository.removeWithTasksBody":
+    "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie auch aus dem Coding-Verlauf gelöscht. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+  "codingWorkbench.repository.removeConfirm": "Entfernen",
+  "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
+  "codingWorkbench.repository.removeCancel": "Abbrechen",
+  "codingWorkbench.repository.removing": "Wird entfernt…",
+  "codingWorkbench.repository.removeFailed":
+    "Keiko konnte dieses Repository nicht entfernen. Versuche es erneut.",
   "codingWorkbench.repository.search": "Repositories suchen",
   "codingWorkbench.repository.searchBranch": "Branches suchen",
   "codingWorkbench.repository.noMatches": "Keine passenden Repositories.",
@@ -589,7 +601,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.chooseFolder": "Ordner wählen",
   "codingWorkbench.repository.unavailable": "nicht verfügbar",
   "codingWorkbench.repository.unavailableHelp":
-    "Dieses Repository ist in Git nicht mehr verfügbar. Wähle ein anderes Repository oder verbinde es in Git erneut.",
+    "Dieses Repository ist in Git nicht mehr verfügbar. Wurde der Ordner verschoben, wähle „Ordner öffnen…“ und dann den neuen Ort; sonst wähle ein anderes Repository oder entferne dieses.",
   "codingWorkbench.repository.reconnect": "Repository erneut verbinden",
   "codingWorkbench.repository.reconnectFailed":
     "Keiko konnte dieses Repository nicht erneut verbinden. Öffne Git, verbinde es dort erneut und wähle es dann noch einmal.",

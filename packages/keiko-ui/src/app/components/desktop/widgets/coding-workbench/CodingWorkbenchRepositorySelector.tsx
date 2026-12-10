@@ -23,6 +23,11 @@ import { selectableRepositories } from "./codingWorkbenchRepositories";
 import { locallyAvailable, needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 import { useRepositoryReconnect, type ReconnectOrigin } from "./useRepositoryReconnect";
 import {
+  RepositoryRemoveDialog,
+  repositoryRemoveOption,
+  useRepositoryRemoval,
+} from "./CodingWorkbenchRepositoryRemove";
+import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
@@ -188,6 +193,8 @@ function RepositoryMenu({
   placement,
 }: RepositoryChipProps): ReactNode {
   const options = repositoryOptions(catalog, root, t);
+  const removable =
+    root !== null && !locked && catalog.repositories.some((project) => project.path === root);
   const selected = options.find((option) => option.value === root);
   const label =
     selected?.label ??
@@ -195,7 +202,12 @@ function RepositoryMenu({
   return (
     <KeikoSelect
       value={root ?? ""}
-      sections={[{ options }, { options: repositoryAddOptions(t) }]}
+      sections={[
+        { options },
+        {
+          options: [...repositoryAddOptions(t), ...(removable ? [repositoryRemoveOption(t)] : [])],
+        },
+      ]}
       onValueChange={onSelect}
       onOpen={catalog.reload}
       busy={busy}
@@ -217,15 +229,22 @@ function RepositoryMenu({
 // The menu's last two entries clone a repository or open a folder (#4616); what they add is
 // selected at once, and the catalog reloads so it appears with its name.
 function RepositoryChip(props: RepositoryChipProps): ReactNode {
-  const { catalog, onSelect, t } = props;
+  const { catalog, onSelect, root, t } = props;
   const addition = useRepositoryAddition(t);
+  const removal = useRepositoryRemoval(root, catalog.reload);
+  const name = catalog.repositories.find((project) => project.path === root)?.name;
   return (
     <>
       <RepositoryMenu
         {...props}
         onSelect={(value): void => {
-          if (!addition.start(value)) onSelect(value);
+          if (!addition.start(value) && !removal.start(value)) onSelect(value);
         }}
+      />
+      <RepositoryRemoveDialog
+        removal={removal}
+        name={name ?? (root === null ? "" : repositoryName(root))}
+        t={t}
       />
       <RepositoryAddDialog
         addition={addition}

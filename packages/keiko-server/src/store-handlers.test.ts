@@ -1328,6 +1328,48 @@ describe("DELETE /api/projects", () => {
     expect(store.listProjects()).toHaveLength(1);
   });
 
+  it("removes a project with its Coding tasks only when the person confirmed it", async () => {
+    store.createProject(projDir);
+    const task = store.codingHistory?.create({
+      projectPath: projDir,
+      title: "Remove with the repository",
+      modelId: "coding",
+      workspaceId: "ws_gone",
+      taskId: "task_gone",
+      branch: "keiko/task/gone",
+      operatorDigest: "a".repeat(64),
+    });
+    if (task === undefined) throw new Error("Coding History store missing");
+    const res = await fetch(
+      url(`/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=true`),
+      { method: "DELETE", headers: DELETE_HEADERS },
+    );
+    expect(res.status).toBe(204);
+    expect(store.listProjects()).toHaveLength(0);
+    expect(store.codingHistory?.get(task.id)).toBeUndefined();
+  });
+
+  it("rejects a malformed removeCodingHistory flag instead of reading it as consent", async () => {
+    store.createProject(projDir);
+    const res = await fetch(
+      url(`/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=yes`),
+      { method: "DELETE", headers: DELETE_HEADERS },
+    );
+    expect(res.status).toBe(400);
+    expect(store.listProjects()).toHaveLength(1);
+  });
+
+  it("removes a project whose folder moved away", async () => {
+    store.createProject(projDir);
+    renameSync(projDir, join(tmp, "moved-away"));
+    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+      method: "DELETE",
+      headers: DELETE_HEADERS,
+    });
+    expect(res.status).toBe(204);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
   it("returns 404 for unknown project", async () => {
     const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "DELETE",

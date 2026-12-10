@@ -98,7 +98,12 @@ describe("Coding Workbench composer adds a repository (#4616)", () => {
   it("ends the repository menu with Clone repository… and Open folder…", async () => {
     await openMenu();
     const names = screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"));
-    expect(names).toEqual(["app, /work/app", "Clone repository…", "Open folder…"]);
+    expect(names).toEqual([
+      "app, /work/app",
+      "Clone repository…",
+      "Open folder…",
+      "Remove repository…",
+    ]);
   });
 
   it("clones from the composer, selects the clone and reloads the list", async () => {

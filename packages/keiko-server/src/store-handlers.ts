@@ -661,18 +661,28 @@ export async function handleUpdateProject(
 // Route 16 — DELETE /api/projects?path=...
 // ──────────────────────────────────────────────────────────────────────────
 
+function requestedCodingHistoryRemoval(ctx: RouteContext): boolean {
+  const flag = ctx.url.searchParams.get("removeCodingHistory");
+  if (flag === null) return false;
+  if (flag !== "true") throw new InvalidRequest('Query "removeCodingHistory" must be "true".');
+  return true;
+}
+
 export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const targetPath = requireQuery(ctx, "path");
     const normalizedPath = validateProjectPath(targetPath, { mustExist: false });
-    // Coding tasks cascade from their repository's project row; removing the project from the
-    // generic list must never destroy Coding History.
-    if (deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true)
+    // Coding tasks cascade from their repository's project row, so removing it destroys Coding
+    // History: only an explicit `removeCodingHistory=true` from the person's confirmation does it.
+    if (
+      !requestedCodingHistoryRemoval(ctx) &&
+      deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true
+    )
       return {
         status: 409,
         body: errorBody(
           "PROJECT_HAS_CODING_TASKS",
-          "This repository still has Coding tasks and cannot be removed.",
+          "This repository still has Coding tasks. Confirm to remove it together with them.",
           ctx.correlationId,
         ),
       };

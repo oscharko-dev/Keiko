@@ -3425,6 +3425,7 @@
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchProgress",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchQuestions",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryAdd",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryRemove",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositorySelector",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchResearchGrant",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRevert",

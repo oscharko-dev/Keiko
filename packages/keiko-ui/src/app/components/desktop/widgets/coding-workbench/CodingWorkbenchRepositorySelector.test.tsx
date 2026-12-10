@@ -197,6 +197,7 @@ describe("CodingWorkbenchRepositorySelector folders that share a name", () => {
       "app, /home/me/app",
       "Clone repository…",
       "Open folder…",
+      "Remove repository…",
     ]);
     expect(new Set(names).size).toBe(names.length);
 

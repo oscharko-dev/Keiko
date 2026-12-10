@@ -1338,8 +1338,17 @@ export async function reconnectProject(path: string): Promise<ProjectResponse> {
   return updateProject(path, {});
 }
 
-export async function deleteProject(path: string): Promise<void> {
-  await fetchJson<void>(`/api/projects?path=${encodeURIComponent(path)}`, {
+/**
+ * Removes a registered repository from Keiko; the folder on disk is never touched. A repository
+ * that still holds Coding tasks is refused (`PROJECT_HAS_CODING_TASKS`) until the person confirmed
+ * removing those tasks with it (`removeCodingHistory`).
+ */
+export async function deleteProject(
+  path: string,
+  options: { readonly removeCodingHistory?: boolean } = {},
+): Promise<void> {
+  const flag = options.removeCodingHistory === true ? "&removeCodingHistory=true" : "";
+  await fetchJson<void>(`/api/projects?path=${encodeURIComponent(path)}${flag}`, {
     method: "DELETE",
     body: "{}",
   });

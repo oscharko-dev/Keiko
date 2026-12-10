@@ -218,6 +218,7 @@ function insertRootRows(
     if (inspected.rootRef !== root.rootRef || inspected.identityDigest !== root.identityDigest) {
       throw new Error("WORKSPACE_ROOT_IDENTITY_CHANGED");
     }
+    releaseStaleObjectIdentity(db, inspected.objectIdentityDigest, root.rootRef);
     insert.run(
       manifest.workspaceId,
       root.rootRef,
@@ -246,6 +247,34 @@ function liveObjectIdentity(row: LegacyRootIdentityRow): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A folder that moved on disk is still the filesystem object its old registration recorded, and at
+ * most one registered root may hold an object identity. The old registration's path no longer names
+ * that object, so its record is stale: it keeps the project but loses the object identity (NULL is
+ * the fail-closed "no durable identity" state), and the root at the new location takes it. A holder
+ * whose directory still is that very object is a second registration of one directory and stays
+ * refused as a conflict, never as a raw database error.
+ */
+export function releaseStaleObjectIdentity(
+  db: DatabaseSync,
+  objectIdentityDigest: string | undefined,
+  rootRef: string,
+  liveIdentity: (row: LegacyRootIdentityRow) => string | undefined = liveObjectIdentity,
+): void {
+  if (objectIdentityDigest === undefined) return;
+  const holder = db
+    .prepare(
+      `SELECT root_ref, canonical_root, identity_digest FROM workspace_manifest_roots
+       WHERE object_identity_digest = ? AND root_ref <> ?`,
+    )
+    .get(objectIdentityDigest, rootRef) as unknown as LegacyRootIdentityRow | undefined;
+  if (holder === undefined) return;
+  if (liveIdentity(holder) === objectIdentityDigest) throw projectExists();
+  db.prepare(
+    "UPDATE workspace_manifest_roots SET object_identity_digest = NULL WHERE root_ref = ?",
+  ).run(holder.root_ref);
 }
 
 export function migrateWorkspaceRootObjectIdentities(db: DatabaseSync): void {
