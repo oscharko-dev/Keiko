@@ -2,7 +2,7 @@
   "issue": 3405,
   "epic": 3403,
   "verdict": "PASS",
-  "tool": "axe-core 4.12.1",
+  "tool": "axe-core 4.14.0",
   "cssSha256": "aae32d93edad312fe43171e099409dc630776fdaa887362673ca1d73b02e66b5",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
@@ -100,11 +100,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "a7ffa36f3dc98ddf38e7ee3250ae3057d1543b36b9a8e12b7a3afb8e22c763c5"
+      "sha256": "dd00360ccac9a6b24157a2e00d1f9a8215f05b042c1cba0fc6c36fffd0371999"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "6a0b59ab5da606b4da20eeba25741cd7c9b30bb5333dddfab4021e94eacfa8fc"
+      "sha256": "53938088af233d40de936b4a4947f6b514b917b263eec536a5c1178bf9757e21"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
