@@ -321,7 +321,8 @@ describe("releasing a stale object identity", () => {
     store.close();
     const live = inspectWorkspaceRootIdentity(project);
     const before = statSync(project).mode;
-    chmodSync(project, 0o750);
+    // Toggle the others-execute bit of whatever mode the umask produced, so the mode always moves.
+    chmodSync(project, (before & 0o7777) ^ 0o001);
     expect(statSync(project).mode).not.toBe(before);
     const changed = inspectWorkspaceRootIdentity(project);
     // The mode is part of the legacy identity digest, so a permission change moves it; the object

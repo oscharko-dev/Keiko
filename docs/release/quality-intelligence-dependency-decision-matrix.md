@@ -119,8 +119,10 @@ Keiko imports only the `@sigstore/tuf` seeds export and performs no TUF fetch. U
 `@tufjs/models` declared `minimatch ^10`, which no release fixed for GHSA-g3hv-75wg-m249, so
 ADR-0021 D1 staged the three ancestors of that edge with an exact peer on the reviewed pin. Since
 Dependabot #4668, `@tufjs/models` 5.0.3 declares `^11.0.9`, which the lockfile's 11.0.10 satisfies:
-the chain is an unchanged registry dependency, and a consumer resolves the newest 11.x (11.0.10 and
-later close GHSA-3924-r96c-gp9w). None of these packages declares an install lifecycle hook.
+the chain is an unchanged registry dependency. A fresh resolution selects the newest 11.x (11.0.10
+and later close GHSA-3924-r96c-gp9w); a consumer tree that already holds 11.0.9 can keep it, because
+it satisfies `^11.0.9`, the residual ADR-0021 records. None of these packages declares an install
+lifecycle hook.
 
 | Package               | Version | License       | Retained license file | Delivery                      |
 | --------------------- | ------- | ------------- | --------------------- | ----------------------------- |

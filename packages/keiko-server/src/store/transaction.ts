@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 // Effects that must report what really happened: they run after the OUTERMOST commit of the
 // connection and are dropped by its rollback, however many savepoints nested inside it released.
-const afterOutermostCommit = new WeakMap<DatabaseSync, Array<() => void>>();
+const afterOutermostCommit = new WeakMap<DatabaseSync, (() => void)[]>();
 
 /**
  * Runs `effect` once the write in progress is durable. Outside a transaction that is now; inside one
