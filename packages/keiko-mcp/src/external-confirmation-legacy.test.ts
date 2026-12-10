@@ -12,6 +12,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { ManagedMcpError } from "./definitions.js";
 import { connectExternalMcp, MCP_EXTERNAL_CALL_MAX_MS } from "./external-client.js";
+import { formatActivityLogProofLine } from "../../../tests/support/activity-log-proof.js";
 
 /**
  * A legacy server (2025-11-25) asks during its pending `tools/call`. Keiko gives the person as long
@@ -25,13 +26,18 @@ afterEach(async () => {
 });
 
 async function legacyServer(
-  mode: "wait" | "early" | "twice" | "pair",
+  mode: "wait" | "early" | "twice" | "pair" | "overlap",
+  lines: string[] = [],
 ): Promise<ExternalMcpConnection> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-legacy-")));
   const connection = await connectExternalMcp({
     signal: new AbortController().signal,
     correlationId: "legacy-confirmation",
-    log: { write: (): void => undefined },
+    log: {
+      write: (event): void => {
+        lines.push(formatActivityLogProofLine(event));
+      },
+    },
     transport: {
       kind: "local",
       command: [
@@ -57,7 +63,7 @@ interface Person {
   readonly answer: (answer: ManagedMcpConfirmationAnswer) => void;
   readonly unconfirmed: ManagedMcpUnconfirmedOutcome[];
 }
-function person(signal = new AbortController().signal): Person {
+function person(signal = new AbortController().signal, invocationId = "legacy-invocation"): Person {
   let asked: (request: ManagedMcpConfirmationRequest) => void = () => undefined;
   let answer: (value: ManagedMcpConfirmationAnswer) => void = () => undefined;
   let questions = 0;
@@ -73,7 +79,7 @@ function person(signal = new AbortController().signal): Person {
     },
     unconfirmed,
     context: {
-      invocationId: "legacy-invocation",
+      invocationId,
       correlationId: "legacy-confirmation",
       signal,
       beforeEffect: () => true,
@@ -126,6 +132,8 @@ describe("a legacy server's confirmation during its call", () => {
     expect(error).toBeInstanceOf(ManagedMcpError);
     expect((error as ManagedMcpError).reason).toBe("deadline-exceeded");
     expect(request.signal.aborted).toBe(true);
+    // A call that fails while its question is open still tells settlement it got no yes.
+    expect(p.unconfirmed).toEqual(["cancelled"]);
   });
 
   it("never takes a reply that arrives before the person answered as a confirmed write", async () => {
@@ -148,6 +156,25 @@ describe("a legacy server's confirmation during its call", () => {
     p.answer("accept");
     expect(text(await pending)).toBe("saved: twice");
     expect(p.questions()).toBe(1);
+  });
+
+  it("keeps a call unconfirmed in its evidence when a yes follows a question it lost", async () => {
+    const lines: string[] = [];
+    const connection = await legacyServer("overlap", lines);
+    const first = person(undefined, "overlap-first");
+    const second = person(undefined, "overlap-second");
+    const one = connection.call("save_note", { text: "one" }, first.context);
+    await first.asked;
+    // The second call's question belongs to neither call, so the first one loses its confirmation.
+    const two = connection.call("save_note", { text: "two" }, second.context);
+    expect(text(await two)).toBe("saved: two");
+    first.answer("accept");
+    expect(text(await one)).toBe("saved: one");
+    expect(first.unconfirmed).toEqual(["unsupported"]);
+    const completed = lines.find(
+      (line) => line.includes('"completed"') && line.includes("overlap-first"),
+    );
+    expect(completed).toContain('"confirmation":"unsupported"');
   });
 
   it("takes neither reply as confirmed when a question arrives while two calls run", async () => {

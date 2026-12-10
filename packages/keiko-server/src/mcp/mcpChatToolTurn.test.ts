@@ -121,7 +121,8 @@ function model(calls: GatewayCallRequest[], write: boolean): ModelPort {
     },
   };
 }
-type ServerAsks = boolean | "unshowable" | "unanswered" | "declined-then-closed";
+type ServerAsks =
+  boolean | "unshowable" | "unanswered" | "declined-then-closed" | "after-mode-change";
 /** The synthetic server's question: a yes lets it write; a form Keiko cannot show is declined. */
 async function serverQuestionAnswered(
   asks: ServerAsks,
@@ -206,6 +207,9 @@ function fixture(
     ],
     call: async (name, args, invocation) => {
       if (!invocation.beforeEffect()) throw new Error("Missing MCP authority");
+      // The person narrows the Chat's mode after the write began and before the server asks.
+      if (name === "create_note" && asks === "after-mode-change")
+        deps.store.updateChat(chat.id, { toolMode: "governed-assist" });
       if (name === "create_note" && !(await serverQuestionAnswered(asks, invocation)))
         return { content: [{ type: "text", text: "not saved" }] };
       effects.push(name);
@@ -745,6 +749,15 @@ it("never tells the model a person declined when no question card could be creat
   expect(
     f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[0]?.mutationOutcome,
   ).toBe("unknown");
+  const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
+  expect(told).toContain("The server's confirmation question ended without an answer");
+  expect(told).not.toContain("declined");
+});
+
+it("never tells the model a person declined when the call lost its authority before the question", async () => {
+  const f = fixture(true, false, true, "after-mode-change");
+  expect((await send(f)).status).toBe(200);
+  expect(f.effects).toEqual([]);
   const told = f.calls[1]?.messages.find((message) => message.role === "tool")?.content ?? "";
   expect(told).toContain("The server's confirmation question ended without an answer");
   expect(told).not.toContain("declined");

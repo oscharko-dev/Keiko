@@ -351,8 +351,9 @@ function guard(
           // The server's question is the person's to answer in every mode. Approving the call on
           // Keiko's card does not answer it: that card never showed what the server says it is
           // about to write. The client asks once per call.
+          // A call whose authority changed shows no card, and nobody declined: the answer is cancel.
           confirmServerRequest: async (request): Promise<ManagedMcpConfirmationAnswer> =>
-            check() ? confirmWithPerson(options, action, request) : "decline",
+            check() ? confirmWithPerson(options, action, request) : "cancel",
         },
       };
 }

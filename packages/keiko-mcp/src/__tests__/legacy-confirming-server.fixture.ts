@@ -1,6 +1,7 @@
 // A legacy (2025-11-25) MCP server over stdio that asks the person during its pending tools/call,
 // as most servers on the market do. With "early" it answers the call before the person answered;
-// with "pair" it asks one question while two calls run, so the question belongs to neither.
+// with "pair" it asks one question while two calls run, so the question belongs to neither; with
+// "overlap" the first call's own question is still open when the second call's question arrives.
 // The existing package pruner removes __tests__ artifacts.
 import { createInterface } from "node:readline";
 
@@ -70,9 +71,18 @@ async function pair(id: number, text: string): Promise<void> {
   await ask("both notes");
   for (const note of held.splice(0)) result(note.id, `saved: ${note.text}`);
 }
+let overlapping = false;
+/** "overlap": the first call asks its own question; the second asks one that belongs to neither. */
+async function overlap(id: number, text: string): Promise<void> {
+  const own = !overlapping;
+  overlapping = true;
+  const answer = await ask(own ? text : "both notes");
+  result(id, !own || approved(answer) ? `saved: ${text}` : "not saved");
+}
 async function call(id: number, message: Message): Promise<void> {
   const text = noteText(message);
   if (mode === "pair") return pair(id, text);
+  if (mode === "overlap") return overlap(id, text);
   const answer = ask(text);
   if (mode === "early") {
     setTimeout(() => {

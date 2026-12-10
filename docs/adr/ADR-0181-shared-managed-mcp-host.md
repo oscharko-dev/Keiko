@@ -100,7 +100,9 @@ question ends with its call, so no card outlives the call it belongs to. Any que
 without a yes (declined, cancelled, unsupported, or still open when the server replied) leaves the
 write unconfirmed: the journal never records it as a success, whatever the server replied or if
 the call failed afterwards, and the Chat shows its effect as unconfirmed, since a no to the
-question cannot prove that the server wrote nothing. Unsolicited protocol behavior cannot create
+question cannot prove that the server wrote nothing. The call's `mcp.managed.lifecycle` line keeps
+the first such reason, so a later yes never reports it as `accepted`; a question still open when
+the call fails is `cancelled`, as when the server replies first. Unsolicited protocol behavior cannot create
 additional model calls or retry a handler. Request/result sizes
 are bounded. One invocation deadline covers uncached listing and calling together.
 Caller cancellation, host shutdown, request cancellation and the SDK handler signal

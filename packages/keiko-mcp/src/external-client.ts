@@ -193,15 +193,13 @@ interface Flight {
   dispatched: boolean;
   /** `pending` from the moment a question arrives, so a second one is declined even before. */
   confirmation?: ExternalConfirmationOutcome | "pending";
+  /** The first reason this call's write is not confirmed; a later answer never clears it. */
+  unconfirmed?: Exclude<ExternalConfirmationOutcome, "accepted">;
   /** Aborts when the call ends for any reason: a question never outlives its call. */
   readonly ended: AbortController;
   /** The server's idle budget; it rests while the person answers the server's question. */
   idle?: IdleDeadline;
 }
-/**
- * The server's idle budget for one call. Progress restarts it; a question the person is answering
- * pauses it, since the server is waiting for the person, not hanging.
- */
 /**
  * A question this call cannot own alone (a second one, or a legacy one while other calls run):
  * no question can confirm its write any more.
@@ -211,8 +209,17 @@ function declineQuestionFor(
   flight: Flight,
 ): ExternalConfirmationResult {
   if (flight.confirmation !== "pending") flight.confirmation = "declined";
-  invocation.serverRequestUnconfirmed?.("unsupported");
+  noteUnconfirmed(invocation, flight, "unsupported");
   return { action: "decline" };
+}
+/** Settlement and the lifecycle line both keep the first reason the write is not confirmed. */
+function noteUnconfirmed(
+  invocation: ManagedMcpInvocationContext,
+  flight: Flight,
+  outcome: Exclude<ExternalConfirmationOutcome, "accepted">,
+): void {
+  flight.unconfirmed ??= outcome;
+  invocation.serverRequestUnconfirmed?.(outcome);
 }
 /** The person answers the call's one question; Keiko's idle budget rests while they read it. */
 async function askPerson(
@@ -232,32 +239,36 @@ async function askPerson(
     // A call that already ended counted its open question; a late answer changes nothing.
     if (flight.ended.signal.aborted) return answered.result;
     flight.confirmation = answered.outcome;
-    if (answered.outcome !== "accepted") invocation.serverRequestUnconfirmed?.(answered.outcome);
+    if (answered.outcome !== "accepted") noteUnconfirmed(invocation, flight, answered.outcome);
     return answered.result;
   } finally {
     if (!flight.ended.signal.aborted) flight.idle?.restart();
   }
 }
-/** The server replied while the person still had its question: that is no confirmed write. */
+/** The call ended, by a reply or a failure, while the person still had its question: no yes. */
 function settleOpenQuestion(invocation: ManagedMcpInvocationContext, flight: Flight): void {
   if (flight.confirmation !== "pending") return;
   flight.confirmation = "cancelled";
-  invocation.serverRequestUnconfirmed?.("cancelled");
+  noteUnconfirmed(invocation, flight, "cancelled");
 }
 function endedDetails(
   details: ManagedMcpLineDetails,
   started: number,
   flight: Flight,
 ): ManagedMcpLineDetails {
+  // A write that lost its confirmation stays unconfirmed in the evidence, whatever came after.
+  const confirmation = flight.unconfirmed ?? flight.confirmation;
   return {
     ...details,
     durationMs: Date.now() - started,
-    ...(flight.confirmation === undefined
-      ? {}
-      : { confirmation: settledOutcome(flight.confirmation) }),
+    ...(confirmation === undefined ? {} : { confirmation: settledOutcome(confirmation) }),
   };
 }
 
+/**
+ * The server's idle budget for one call. Progress restarts it; a question the person is answering
+ * pauses it, since the server is waiting for the person, not hanging.
+ */
 class IdleDeadline {
   readonly #controller = new AbortController();
   #timer: NodeJS.Timeout | undefined;
@@ -556,6 +567,7 @@ class ExternalClient implements ExternalMcpConnection {
       );
       return data.value;
     } catch (error) {
+      settleOpenQuestion(invocation, flight);
       const reason = failureReason(error, signal);
       const effect = flight.dispatched ? "possible" : "none";
       this.line(

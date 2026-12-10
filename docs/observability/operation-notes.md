@@ -2091,3 +2091,14 @@ approval or a comment. Dates, logins, pull request numbers and cursors are never
 and file names are never logged. `github.release-notes` is a POST that GitHub stores nothing for;
 it is registered as a read, and its body is checked against every supported description like a
 write body.
+
+## Managed MCP call confirmation
+
+A `mcp.managed.lifecycle` `completed` or `failed` line carries `confirmation` when the server asked
+the person during the call (an MCP elicitation): `accepted`, `declined`, `cancelled` or
+`unsupported`. The line keeps the first reason the write lost its confirmation. A legacy question
+that Keiko could not attribute to one call stays `unsupported` on every call then in flight, even
+when the person later accepts a call's own question; a question still open when the call ended, by
+a reply or a failure, is `cancelled`. Settlement hears the same reason, so the line and the Chat's
+mutation outcome agree. The line never carries the question's text
+([ADR-0181](../adr/ADR-0181-shared-managed-mcp-host.md) D2).
