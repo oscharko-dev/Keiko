@@ -17,6 +17,7 @@ import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import {
   CODING_HISTORY_CHANGED,
   fetchCodingTask,
+  removedRepositoryOf,
   updateCodingTask,
 } from "@/lib/coding-history-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -151,6 +152,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const { detail, pending, error, load } = controller;
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
+  useRemovedRepository(latest, controller, ignoredRun, scopeTasks);
   const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
   const { switchTo, syncScope } = useTaskSwitch(latest, controller);
   useSessionSelection(input, { load, switchTo, newTask }, ignoredRun, awaitingRun, scopeTasks);
@@ -734,6 +736,61 @@ function useTaskUpdates(setDetail: TaskLoader["setDetail"]): void {
       window.removeEventListener(CODING_HISTORY_CHANGED, apply);
     };
   }, [setDetail]);
+}
+
+interface RemovedRepositoryRefs {
+  readonly latest: { current: SessionInput };
+  readonly shown: { current: CodingHistoryDetail | null };
+  readonly ignoredRun: { current: string | undefined };
+  readonly scopeTasks: ScopeTasks;
+  readonly controller: TaskLoader;
+}
+
+/** Lets go of the removed repository's tasks: the one shown, the one remembered, the run followed. */
+function forgetRemovedRepository(removed: string, refs: RemovedRepositoryRefs): void {
+  const { latest, shown, ignoredRun, scopeTasks, controller } = refs;
+  const detail = shown.current;
+  const shownGone = detail !== null && detail.task.projectPath === removed;
+  const remembered = scopeTasks.current.get(removed)?.taskId;
+  const gone = new Set([remembered, shownGone ? detail.task.id : undefined]);
+  scopeTasks.current.delete(removed);
+  // The status the window last read may still name the removed task's run; following it again
+  // (after the active workspace changes, say) would read a task that is gone.
+  const snapshot = latest.current.snapshot;
+  if (snapshot?.conversationId !== undefined && gone.has(snapshot.conversationId))
+    ignoredRun.current = snapshot.runId;
+  if (!shownGone) return;
+  controller.sequence.current += 1;
+  controller.retryOperation.current = undefined;
+  controller.setError(false);
+  controller.setDetail(null);
+}
+
+/**
+ * A repository removed with its Coding History takes its tasks with it (#4667): the window stops
+ * showing and following them, so nothing reads a task that no longer exists and no failure is
+ * shown for a removal the person asked for.
+ */
+function useRemovedRepository(
+  latest: { current: SessionInput },
+  controller: TaskLoader,
+  ignoredRun: { current: string | undefined },
+  scopeTasks: ScopeTasks,
+): void {
+  const shown = useRef(controller.detail);
+  shown.current = controller.detail;
+  const refs = useRef<RemovedRepositoryRefs>({ latest, shown, ignoredRun, scopeTasks, controller });
+  refs.current = { latest, shown, ignoredRun, scopeTasks, controller };
+  useEffect(() => {
+    const apply = (event: Event): void => {
+      const removed = removedRepositoryOf(event);
+      if (removed !== undefined) forgetRemovedRepository(removed, refs.current);
+    };
+    window.addEventListener(CODING_HISTORY_CHANGED, apply);
+    return (): void => {
+      window.removeEventListener(CODING_HISTORY_CHANGED, apply);
+    };
+  }, []);
 }
 
 // `updateCodingTask` sends the server's record of the task; a plain history change carries none.

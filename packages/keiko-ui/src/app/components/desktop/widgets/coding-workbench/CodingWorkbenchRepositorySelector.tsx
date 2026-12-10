@@ -23,6 +23,7 @@ import { selectableRepositories } from "./codingWorkbenchRepositories";
 import { locallyAvailable, needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 import { useRepositoryReconnect, type ReconnectOrigin } from "./useRepositoryReconnect";
 import { notifyChatDeleted, notifyProjectRemoved } from "../../hooks/useChatSession";
+import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
 import { useOptionalActiveWorkspace } from "../../context/ActiveWorkspaceContext";
 import { useOptionalAnnouncer } from "../../context/AnnouncerContext";
 import {
@@ -264,7 +265,10 @@ function RepositoryChip(props: RepositoryChipProps): ReactNode {
   useEffect(() => {
     if (!focusPickerOnNextMount) return;
     focusPickerOnNextMount = false;
-    chip.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+    // The new field may be locked for a moment while the active binding is read again; a plain
+    // focus() on it would leave the person on the page. The restoration waits until it is enabled.
+    const field = chip.current?.querySelector<HTMLElement>('[role="combobox"]');
+    if (field !== null && field !== undefined) restoreModalTriggerFocus(field);
   }, []);
   return (
     <span ref={chip} style={{ display: "contents" }}>

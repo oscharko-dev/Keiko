@@ -1,7 +1,7 @@
 // A registered repository can be removed from Keiko from the composer's repository menu, after an
 // explicit confirmation; a repository that holds Coding tasks asks a second, explicit question.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
@@ -371,6 +371,40 @@ describe("Coding Workbench removes a repository from Keiko", () => {
       expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveFocus(),
     );
   });
+  // In the running app the setup's field mounts locked while the active binding is read again; a
+  // focus() at mount left the person on the page body.
+  it("moves focus to the setup's repository field once it is no longer locked", async () => {
+    deleteProject.mockResolvedValue(undefined);
+    function SetupField(): ReactNode {
+      const [locked, setLocked] = useState(true);
+      useEffect(() => {
+        void Promise.resolve().then(() => {
+          setLocked(false);
+        });
+      }, []);
+      return selector({ locked });
+    }
+    function Window(): ReactNode {
+      const [setup, setSetup] = useState(false);
+      return setup ? (
+        <SetupField />
+      ) : (
+        <div>{selector({ onSelect: (root) => root === "" && setSetup(true) })}</div>
+      );
+    }
+    selectableRepositories.mockResolvedValue([project("/work/app")]);
+    listBranches.mockResolvedValue({ schemaVersion: "1", root: "/work/app", branches: [] });
+    const user = userEvent.setup();
+    render(<Window />);
+    const repository = screen.getByRole("combobox", { name: "Choose coding repository" });
+    await waitFor(() => expect(repository).toBeEnabled());
+    await user.click(repository);
+    await user.click(screen.getByRole("option", { name: "Remove repository…" }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveFocus(),
+    );
+  });
 });
 
 describe("the second question for a repository with Coding tasks", () => {
@@ -397,6 +431,18 @@ describe("the second question for a repository with Coding tasks", () => {
     // Nothing was removed: the question is still there to be read.
     expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
     expect(second).toHaveAttribute("aria-disabled", "true");
+  });
+
+  // In a browser the first answer often arrives between the two clicks: the second click then lands
+  // on the inert destructive button and focuses it, where a later Enter would answer it.
+  it("keeps focus on Cancel when a double click lands on the unarmed second question", async () => {
+    deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
+    await user.dblClick(second);
+    expect(deleteProject).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   });
 
   it("ignores a click on the second question before it is armed, and answers one after", async () => {

@@ -7,6 +7,7 @@ import { useCodingTaskSession } from "./useCodingTaskSession";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
+import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-api";
 
 const scopeEffects = vi.hoisted(() => ({ deferred: false }));
 vi.mock("react", async (importOriginal) => {
@@ -22,8 +23,8 @@ vi.mock("react", async (importOriginal) => {
 
 const read = vi.hoisted(() => vi.fn());
 const update = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/coding-history-api", () => ({
-  CODING_HISTORY_CHANGED: "keiko:coding-history-changed",
+vi.mock("@/lib/coding-history-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-history-api")>()),
   fetchCodingTask: read,
   updateCodingTask: update,
 }));
@@ -158,6 +159,55 @@ describe("restoring the run's task after a server restart (#4068 W9)", () => {
     rerender();
     await waitFor(() => expect(result.current.pending).toBe(false));
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a repository removed with its Coding History (#4667)", () => {
+  // The status the window read last still names the removed task's run. Once the server detached
+  // the removed repository's binding, the window must neither show the task nor read it again: the
+  // read can only fail, and a failure card for a removal the person asked for reads as a defect.
+  it("lets go of the removed repository's task and never reads it again", async () => {
+    read.mockResolvedValueOnce(detail).mockRejectedValue(new Error("Coding task not found."));
+    const { result, rerender } = renderHook(
+      ({ root, workspace }: { root: string | undefined; workspace: ActiveWorkspaceApi }) =>
+        useCodingTaskSession({
+          snapshot: snapshot("chat-one"),
+          active: false,
+          root,
+          workspace,
+          selection: undefined,
+        }),
+      { initialProps: { root: "/repo" as string | undefined, workspace: activeWorkspace() } },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    act(() => {
+      notifyCodingHistoryRepositoryRemoved("/repo");
+    });
+    rerender({
+      root: undefined,
+      workspace: { ...activeWorkspace(), activeInstance: null, activeRoot: null },
+    });
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.detail).toBeNull();
+    expect(result.current.error).toBe(false);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the task of another repository", async () => {
+    const { result } = renderHook(() =>
+      useCodingTaskSession({
+        snapshot: snapshot("chat-one"),
+        active: false,
+        root: "/repo",
+        workspace: activeWorkspace(),
+        selection: undefined,
+      }),
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    act(() => {
+      notifyCodingHistoryRepositoryRemoved("/other");
+    });
+    expect(result.current.detail?.task.id).toBe("chat-one");
   });
 });
 

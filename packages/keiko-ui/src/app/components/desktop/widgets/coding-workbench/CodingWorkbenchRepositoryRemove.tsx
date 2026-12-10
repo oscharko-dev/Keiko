@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { ApiError, deleteProject } from "@/lib/api";
-import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-api";
+import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
@@ -168,8 +168,9 @@ function useFinishRemoval(
     (target: string): void => {
       attempt.current += 1;
       setState((current) => (current?.target === target ? null : current));
-      // An open Coding History still lists the tasks that went with the repository.
-      window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
+      // An open Coding History still lists the tasks that went with the repository, and a window
+      // may still show or follow one of them.
+      notifyCodingHistoryRepositoryRemoved(target);
       try {
         onRemoved(target);
       } catch (error) {

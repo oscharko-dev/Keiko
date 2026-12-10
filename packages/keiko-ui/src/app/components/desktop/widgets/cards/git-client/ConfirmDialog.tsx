@@ -126,7 +126,10 @@ function ConfirmActions({
           aria-disabled={confirmBlocked}
           data-tone={tone}
           onClick={(event): void => {
-            if (!confirmBlocked) onConfirm(event);
+            // A click the dialog ignores still focused this button (a browser focuses on press), so
+            // a later Enter would answer the question nobody has read yet: focus goes back to Cancel.
+            if (confirmBlocked) cancelRef.current?.focus();
+            else onConfirm(event);
           }}
         >
           {confirmLabel}
