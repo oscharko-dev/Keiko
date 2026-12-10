@@ -349,6 +349,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile.mapped":
     "Von Keiko abgebildete Tools, keine vollständige native Parität",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",
+  "codingWorkbench.info.modelReadiness.verified": "Geprüft",
+  "codingWorkbench.info.modelReadiness.partial": "Teilweise geprüft",
+  "codingWorkbench.info.modelReadiness.failed": "Prüfung fehlgeschlagen",
+  "codingWorkbench.info.modelReadiness.unverified": "Nicht geprüft",
   "codingWorkbench.info.runtime": "Runtime-Verifikation",
   "codingWorkbench.info.runtimeVersion": "OpenCode-Runtime",
   "codingWorkbench.info.runtimeVersion.value": "{version} · {origin}",

@@ -2692,6 +2692,16 @@ function sessionSourceValue(
   return source.available ? label : `${label} — ${t("codingWorkbench.resourceStatus.unavailable")}`;
 }
 
+function modelReadinessValue(
+  verification:
+    NonNullable<CodingWorkbenchRuntimeState["source"]["value"]>["verification"] | undefined,
+  t: CodingWorkbenchTranslate,
+): string {
+  return verification === undefined
+    ? t("codingWorkbench.info.notReported")
+    : t(`codingWorkbench.info.modelReadiness.${verification}`);
+}
+
 function valueOrNone(value: string | null | undefined, none: string): string {
   return value === undefined || value === null || value.length === 0 ? none : value;
 }
@@ -2817,8 +2827,10 @@ function sessionRunFacts(
   const unstated = identity.source === "run" ? t("codingWorkbench.info.notReported") : none;
   const facts: CodingWorkbenchInfoFact[] = [
     {
+      // The panel names the run's state and the model's readiness in the person's language; the raw
+      // protocol values ("awaiting-approval", "verified") are not words of either catalog (#4667).
       label: t("codingWorkbench.info.runState"),
-      value: valueOrNone(state.run.value?.state, "idle"),
+      value: t(`codingWorkbench.runState.${state.run.value?.state ?? "idle"}`),
     },
     {
       label: t("codingWorkbench.info.model"),
@@ -2827,7 +2839,7 @@ function sessionRunFacts(
     },
     {
       label: t("codingWorkbench.info.modelReadiness"),
-      value: valueOrNone(state.source.value?.verification, t("codingWorkbench.info.notReported")),
+      value: modelReadinessValue(state.source.value?.verification, t),
     },
   ];
   facts.push(...runtimeIdentityFacts(state, identity.agent, unstated, t));

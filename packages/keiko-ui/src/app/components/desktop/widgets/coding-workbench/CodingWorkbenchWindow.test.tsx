@@ -1812,6 +1812,22 @@ describe("CodingWorkbenchWindow", () => {
     expect(dialog).not.toHaveTextContent("Selected elsewhere");
   });
 
+  // #4667: the panel showed the protocol values ("idle", "awaiting-approval", "verified") in either
+  // language instead of the catalog's words for them.
+  it("names the run state and the model readiness in the catalog's words", () => {
+    renderWorkbench(liveState());
+
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).toHaveTextContent(
+      "Ready to start",
+    );
+    expect(within(dialog).getByText("Model readiness").nextElementSibling).toHaveTextContent(
+      "Verified",
+    );
+    expect(within(dialog).queryByText("idle")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("verified")).not.toBeInTheDocument();
+  });
+
   it("names an unlisted bound repository by its folder instead of the header's project", () => {
     chatCatalogMock.activeProject = {
       path: "/repos/selected-elsewhere",
