@@ -1387,6 +1387,19 @@ function shardedVaultAt(storeDir: string): ReturnType<typeof createShardedLocalS
 }
 
 describe("createShardedLocalSecretVault — CRUD parity with the single-file layout", () => {
+  it("leaves the vault unchanged when replaceAll cannot list the stale entries", () => {
+    const storeDir = join(dir, "sharded-replace-all");
+    const vault = shardedVaultAt(storeDir);
+    vault.set("cred:old", "secret-old");
+    rmSync(storeDir, { recursive: true });
+    writeFileSync(storeDir, "not a directory");
+    expect(() => {
+      vault.replaceAll(new Map([["cred:new", "secret-new"]]));
+    }).toThrow();
+    // Nothing was written before the listing failed: the path is still the plain file.
+    expect(readFileSync(storeDir, "utf8")).toBe("not a directory");
+  });
+
   it("lists a never-created directory as empty but refuses to read an unreadable one as empty", () => {
     const storeDir = join(dir, "sharded-listing");
     const vault = shardedVaultAt(storeDir);

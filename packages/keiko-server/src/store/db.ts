@@ -1,7 +1,7 @@
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
 import { createChatToolMutationStore } from "./chatToolMutations.js";
-import { withImmediateTransaction } from "./transaction.js";
+import { afterCommit, withImmediateTransaction } from "./transaction.js";
 import { replayChatCreationIntent, withChatCreationIntent } from "./chatCreationIntents.js";
 import {
   readChatDraft,
@@ -356,8 +356,11 @@ function createTurnAssistantRecord(
   return message;
 }
 
-function logReleasedObjectIdentities(correlationId: string | undefined): void {
-  for (const rootRef of takeReleasedObjectIdentityRoots())
+function logReleasedObjectIdentities(
+  rootRefs: readonly string[],
+  correlationId: string | undefined,
+): void {
+  for (const rootRef of rootRefs)
     logTaskWorkspaceRootIdentityReleased(processServerLogSink(), correlationId, rootRef);
 }
 
@@ -388,7 +391,11 @@ function createProjectRecord(
       ensureProjectWorkspaceManifest(db, project.path, project.name, now);
       return project;
     });
-    logReleasedObjectIdentities(correlationId);
+    // Inside a caller's transaction the release is only real once that caller commits.
+    const released = takeReleasedObjectIdentityRoots();
+    afterCommit(db, () => {
+      logReleasedObjectIdentities(released, correlationId);
+    });
     return created;
   } catch (error) {
     takeReleasedObjectIdentityRoots();
@@ -420,7 +427,7 @@ function reconnectProjectRecord(
     validateProjectPath(project.path, { mustExist: true });
     reconnectProjectWorkspaceManifest(db, project.path, project.name, now);
     db.exec("COMMIT");
-    logReleasedObjectIdentities(correlationId);
+    logReleasedObjectIdentities(takeReleasedObjectIdentityRoots(), correlationId);
     return project;
   } catch (error) {
     db.exec("ROLLBACK");

@@ -5,6 +5,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -185,16 +186,43 @@ describe("a folder that moved on disk", () => {
     ]);
   });
 
-  it("keeps the holder's identity when only its permissions changed", () => {
-    const store = createNodeUiStore(dbPath, { now: () => 1 });
-    const original = store.createProject(project, "Project");
-    // A permission change alters the holder's mode digest but not the directory it names.
-    chmodSync(project, 0o750);
-    const alias = join(tmp, "alias");
-    symlinkSync(project, alias);
-    expect(() => store.createProject(alias)).not.toThrow(/./);
-    store.close();
-    expect(objectIdentities().get(original.path)).toEqual(expect.any(String));
+  describe("inside a caller's transaction", () => {
+    const task = (
+      title: string,
+      projectPath: string,
+    ): Parameters<
+      NonNullable<ReturnType<typeof createNodeUiStore>["codingHistory"]>["create"]
+    >[0] => ({
+      projectPath,
+      title,
+      modelId: "coding",
+      workspaceId: "ws_release",
+      taskId: "task_release",
+      branch: "keiko/task/release",
+      operatorDigest: "a".repeat(64),
+    });
+
+    it("reports a release once, after the caller commits it", () => {
+      const lines = releasedLines((store) => {
+        store.createProject(project, "Project");
+        const moved = join(tmp, "moved");
+        renameSync(project, moved);
+        store.codingHistory?.create(task("Moved", moved));
+      });
+      expect(lines).toBe(1);
+    });
+
+    it("reports nothing when the caller rolls the registration back", () => {
+      // The blank title is refused after the registration released the stale identity inside the
+      // same transaction; the rollback restores it, so no release may have been reported.
+      const lines = releasedLines((store) => {
+        store.createProject(project, "Project");
+        const moved = join(tmp, "moved");
+        renameSync(project, moved);
+        expect(() => store.codingHistory?.create(task("   ", moved))).toThrow();
+      });
+      expect(lines).toBe(0);
+    });
   });
 
   it("logs nothing when the registration is refused and rolled back", () => {
@@ -285,6 +313,41 @@ describe("releasing a stale object identity", () => {
     releaseStaleObjectIdentity(db, DIGEST, "another-root");
     expect(stored(db)).toBeNull();
     db.close();
+  });
+
+  it("keeps the holder's identity when only its permissions changed", () => {
+    const store = createNodeUiStore(dbPath, { now: () => 1 });
+    store.createProject(project, "Project");
+    store.close();
+    const live = inspectWorkspaceRootIdentity(project);
+    const before = statSync(project).mode;
+    chmodSync(project, 0o750);
+    expect(statSync(project).mode).not.toBe(before);
+    const changed = inspectWorkspaceRootIdentity(project);
+    // The mode is part of the legacy identity digest, so a permission change moves it; the object
+    // and the canonical root stay the same.
+    expect(changed.identityDigest).not.toBe(live.identityDigest);
+    expect(changed.objectIdentityDigest).toBe(live.objectIdentityDigest);
+    const db = new DatabaseSync(dbPath);
+    try {
+      const holder = db
+        .prepare("SELECT object_identity_digest AS digest FROM workspace_manifest_roots")
+        .get() as unknown as { readonly digest: string | null };
+      expect(holder.digest).toBe(live.objectIdentityDigest);
+      // Another path claims the same object; the default inspector re-reads the holder for real.
+      expect(() => {
+        releaseStaleObjectIdentity(db, live.objectIdentityDigest, "another-root");
+      }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
+      expect(
+        (
+          db
+            .prepare("SELECT object_identity_digest AS digest FROM workspace_manifest_roots")
+            .get() as unknown as { readonly digest: string | null }
+        ).digest,
+      ).toBe(live.objectIdentityDigest);
+    } finally {
+      db.close();
+    }
   });
 
   it("keeps the identity of a holder its real read still proves, and refuses as a conflict", () => {

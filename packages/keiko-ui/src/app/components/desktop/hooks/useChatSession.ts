@@ -820,8 +820,10 @@ function supersedeNavigationIntoRemovedProject(
     readonly activeChatId: { current: string | undefined };
     readonly renderedChatId: { readonly current: string | undefined };
     readonly activeProjectPath: { readonly current: string | undefined };
+    readonly clearAttachments: () => void;
   },
 ): void {
+  if (refs.activeProjectPath.current === projectPath) refs.clearAttachments();
   if (refs.navigationTargetProject.current !== projectPath) return;
   invalidateChatNavigation(refs.navigationOwner.current);
   refs.navigationTargetProject.current = undefined;
@@ -1634,6 +1636,15 @@ function interpretCanonicalVoiceQueueOutcome(
   if (progress.inProgressPolls < CANONICAL_VOICE_IN_PROGRESS_MAX_POLLS) return undefined;
   runtime.onDeliveryDelayed();
   return { kind: "suspended" };
+}
+
+// A turn purged while its request was awaiting an answer (its project was removed) has nothing
+// left to retry or discard, so it must not hold the whole page's outbox suspended.
+function suspendCanonicalVoiceDeliveryOf(
+  item: CanonicalVoiceQueueItem,
+  queue: readonly CanonicalVoiceQueueItem[],
+): void {
+  if (queue.includes(item)) setCanonicalVoicePageOutboxSuspended(item.target.chat.id);
 }
 
 async function deliverCanonicalVoiceQueueItem(
@@ -4388,8 +4399,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       activeChatId: activeChatIdRef,
       renderedChatId: renderedActiveChatIdRef,
       activeProjectPath: activeProjectPathRef,
+      clearAttachments: clearPendingAttachments,
     }),
-    [],
+    [clearPendingAttachments],
   );
   useRemovedProjectSync(setState, removedProjectRefs);
 
@@ -5889,7 +5901,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ): boolean => {
       if (delivery === undefined) return false;
       if (delivery.kind === "suspended") {
-        setCanonicalVoicePageOutboxSuspended(item.target.chat.id);
+        suspendCanonicalVoiceDeliveryOf(item, canonicalVoiceQueueRef.current);
         return false;
       }
       if (delivery.kind === "aborted") {

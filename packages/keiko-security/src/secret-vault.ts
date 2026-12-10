@@ -1289,6 +1289,9 @@ function replaceAllShards(
   next: ReadonlyMap<string, string>,
   sink?: SecurityLogSink,
 ): void {
+  // Listed before anything is written: a listing that fails must stop the call with the vault
+  // unchanged, never after the new entries are in and the stale ones are not out.
+  const stale = listShardReferences(storeDir).filter((reference) => !next.has(reference));
   mergeShardEntries(
     storeDir,
     (reference) => requiredShardPath(storeDir, reference),
@@ -1296,9 +1299,7 @@ function replaceAllShards(
     next,
     sink,
   );
-  for (const reference of listShardReferences(storeDir)) {
-    if (!next.has(reference)) removeShard(storeDir, reference);
-  }
+  for (const reference of stale) removeShard(storeDir, reference);
 }
 
 /**
@@ -1310,10 +1311,12 @@ function replaceAllShards(
  * entry file, so an append-heavy store stops paying for its own history on every write.
  *
  * Two behaviours deliberately differ, and a caller storing credentials should weigh them:
- *   - a store the layout cannot read reports EMPTY (`list` returns `[]`, `get` returns `undefined`)
- *     where the single-file layout raises `SecretVaultStoreError` rather than treat a damaged store
- *     as empty. Per entry there is nothing to conflate — one unreadable file says nothing about the
- *     others — but a caller that rewrites its own config from `list` must not adopt this layout;
+ *   - an entry the layout cannot read reports ABSENT (`get` returns `undefined`) where the
+ *     single-file layout raises `SecretVaultStoreError` rather than treat a damaged store as empty.
+ *     Per entry there is nothing to conflate — one unreadable file says nothing about the others —
+ *     but a caller that rewrites its own config from `list` must not adopt this layout. A directory
+ *     that was never created lists as `[]`; one that cannot be read raises, because a caller that
+ *     purges by listing must not take an unreadable vault for an empty one;
  *   - a reference no filename can represent is refused by `set`, where the single-file layout
  *     accepts any string as a JSON key.
  *

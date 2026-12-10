@@ -2875,6 +2875,27 @@ describe("useChatSession conversation switch — composer isolation", () => {
     expect(result.current.pendingAttachments).toEqual([]);
   });
 
+  it("drops the staged attachments of the project that was removed, and only of it", async () => {
+    const { result } = await setupTwoChatSession();
+    await act(async () => {
+      await result.current.addPendingAttachment(
+        new File(["staged"], "notes.txt", { type: "text/plain" }),
+      );
+    });
+    expect(result.current.pendingAttachments).toHaveLength(1);
+
+    act(() => {
+      notifyProjectRemoved("/unrelated");
+    });
+    expect(result.current.pendingAttachments).toHaveLength(1);
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+    expect(result.current.activeChat).toBeUndefined();
+    expect(result.current.pendingAttachments).toEqual([]);
+  });
+
   it("keeps the composer when the same chat is re-opened", async () => {
     const { result } = await setupTwoChatSession();
     act(() => {

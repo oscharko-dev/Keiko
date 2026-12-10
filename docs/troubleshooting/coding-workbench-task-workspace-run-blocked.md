@@ -94,8 +94,9 @@ process containment.
 Choosing any repository in the Coding Workbench fails, for every repository and on every retry.
 Releases before #4666 showed the generic "The chosen checkout could not be opened. Choose the branch
 in Git and try again." Since #4666 the notice says that a Coding run is still active or waits for its
-recovery to be confirmed. Removing a repository with Coding tasks is refused with
-`ACTIVE_RUN_CONFLICT` for the same reason.
+recovery to be confirmed. Confirmed removal of a repository with Coding tasks (the request
+carrying `removeCodingHistory=true`) is refused with `ACTIVE_RUN_CONFLICT` for the same reason; the
+unconfirmed request is answered with `PROJECT_HAS_CODING_TASKS` first.
 
 **Root Cause**
 
