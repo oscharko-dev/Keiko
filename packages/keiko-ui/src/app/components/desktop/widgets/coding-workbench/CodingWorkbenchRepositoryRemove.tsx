@@ -268,14 +268,15 @@ const NOTE_STYLE: CSSProperties = {
   color: "var(--fg-muted)",
 };
 
-// Only the box and its words take a click: an empty stretch of the row lies where "Remove" was, and
-// a stray click there must not tick it.
+// Only the box and its words take a click, and they stay out of the right-hand column where the
+// first question's "Remove" sat (the buttons are right-aligned, the box left-aligned): a second
+// click there never ticks it, in any language. Ticking and deleting are never one spot either.
 const CHECK_STYLE: CSSProperties = {
   display: "flex",
   alignItems: "flex-start",
   gap: 8,
   width: "fit-content",
-  maxWidth: "100%",
+  maxWidth: "calc(100% - 12rem)",
   margin: 0,
   font: "var(--text-body) / 1.5 var(--font-ui)",
   color: "var(--fg)",
