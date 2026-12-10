@@ -3773,6 +3773,7 @@
     "keiko-ui/lib/useModelActivation",
     "keiko-ui/lib/useSSE",
     "keiko-ui/lib/verified-task-workspace-binding",
+    "keiko-ui/lib/verified-task-workspace-restore",
     "keiko-ui/lib/visibility-poller",
     "keiko-ui/lib/workspace-error-messages",
     "keiko-ui/lib/workspace-manifest-api",

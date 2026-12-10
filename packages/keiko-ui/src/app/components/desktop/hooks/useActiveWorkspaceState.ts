@@ -31,10 +31,9 @@ import {
   type ActiveWorkspaceView,
 } from "@/lib/task-workspace-api";
 import {
-  bindVerifiedTaskWorkspace,
   restoreVerifiedActiveTaskWorkspace,
   TaskWorkspaceRestoreVerificationError,
-} from "@/lib/verified-task-workspace-binding";
+} from "@/lib/verified-task-workspace-restore";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
@@ -92,10 +91,9 @@ const INITIAL: State = {
   inventoryUnavailable: false,
 };
 
-function committed(
-  read: ReadCommit,
-  kept: Pick<State, "error" | "errorCode"> = { error: null, errorCode: null },
-): State {
+const NO_ERROR: Pick<State, "error" | "errorCode"> = { error: null, errorCode: null };
+
+function committed(read: ReadCommit, kept: Pick<State, "error" | "errorCode">): State {
   return {
     instances: read.instances,
     active: read.active,
@@ -114,7 +112,7 @@ function reducer(state: State, action: Action): State {
     case "mutate-start":
       return { ...state, switching: true, error: null, errorCode: null };
     case "settle":
-      return committed(action);
+      return committed(action, NO_ERROR);
     case "reconcile":
       return committed(action, { error: state.error, errorCode: state.errorCode });
     case "read-failed":
@@ -405,6 +403,9 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
   const provision = useCallback(
     (input: { root: string; taskId: string; baseBranch: string }): Promise<boolean> =>
       mutate(async () => {
+        // Only the Coding Workbench provisions, and it has already loaded the bind sequence, so the
+        // shell keeps it out of its first-load bundle and resolves it here (#4667).
+        const { bindVerifiedTaskWorkspace } = await import("@/lib/verified-task-workspace-binding");
         const result = await bindVerifiedTaskWorkspace({
           ...input,
           requestedBy: STUDIO_OPERATOR,
