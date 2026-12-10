@@ -50,6 +50,7 @@ import type {
   ProjectWithAvailability,
 } from "@/lib/types";
 import type { WindowCfgValue } from "../../../windows/types";
+import { listedRegistration } from "../../../windows/listedRegistration";
 import type { OpenEditorFileRequest } from "../../../hooks/useWorkspace.types";
 import { DEFAULT_GIT_CLIENT, formatGitError, useGitActions } from "./git-client-seam";
 import {
@@ -1640,8 +1641,9 @@ export function GitClientWindow({
     void client.listRepositories().then(
       (res) => {
         if (reposRequestSequenceRef.current !== requestSequence) return;
-        // A root the read surface refuses (Keiko's own program files, ADR-0121 D9) has no Git view.
-        setRepositories(res.projects.filter((project) => project.readable !== false));
+        // A root the read surface refuses as Keiko's own (its program files, ADR-0121 D9) has no Git
+        // view; an inaccessible repository stays listed so it can be removed (#4667).
+        setRepositories(res.projects.filter(listedRegistration));
         setReposLoading(false);
       },
       (err: unknown) => {

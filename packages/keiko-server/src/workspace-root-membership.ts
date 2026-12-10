@@ -6,9 +6,12 @@ import type {
   WorkspaceRootIdentityDigest,
   WorkspaceRootRef,
 } from "@oscharko-dev/keiko-contracts";
-import type { ProjectWithAvailability } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  ProjectReadDenial,
+  ProjectWithAvailability,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { containsPath } from "@oscharko-dev/keiko-git";
-import { pathDeniedAsyncRecorded } from "./files-deny.js";
+import { pathDenialCauseAsyncRecorded } from "./files-deny.js";
 import { isProjectAvailable, type Project, type UiStore } from "./store/index.js";
 import { parseWorkspaceManifestRecord } from "./workspace-manifests.js";
 import { inspectWorkspaceRootIdentity } from "./workspace-root-identity.js";
@@ -165,20 +168,39 @@ export interface ReadabilityScope {
 // One request probes a folder once: the answer, and so the denial line it records, is kept for the
 // request's own scope object and dies with it, so a request that lists projects and then builds an
 // envelope for one of them leaves a single line per denied path.
-const readabilityByScope = new WeakMap<object, Map<string, Promise<boolean>>>();
+const readabilityByScope = new WeakMap<
+  object,
+  Map<string, Promise<ProjectReadDenial | undefined>>
+>();
 
-export function projectReadable(project: Project, scope: ReadabilityScope): Promise<boolean> {
+/** Why the Files and Git routes would refuse this folder, or undefined when they would read it. */
+export function projectReadDenial(
+  project: Project,
+  scope: ReadabilityScope,
+): Promise<ProjectReadDenial | undefined> {
   let probed = readabilityByScope.get(scope);
   if (probed === undefined) {
     probed = new Map();
     readabilityByScope.set(scope, probed);
   }
-  let readable = probed.get(project.path);
-  if (readable === undefined) {
-    readable = pathDeniedAsyncRecorded(project.path, scope.correlationId).then((denied) => !denied);
-    probed.set(project.path, readable);
+  let denial = probed.get(project.path);
+  if (denial === undefined) {
+    denial = pathDenialCauseAsyncRecorded(project.path, scope.correlationId);
+    probed.set(project.path, denial);
   }
-  return readable;
+  return denial;
+}
+
+export async function projectReadable(project: Project, scope: ReadabilityScope): Promise<boolean> {
+  return (await projectReadDenial(project, scope)) === undefined;
+}
+
+// The listing's readability pair: `readable`, and the closed cause when the folder is refused, so a
+// repository list can tell Keiko's own folders from a person's inaccessible one (#4667).
+function readability(
+  denial: ProjectReadDenial | undefined,
+): Pick<ProjectWithAvailability, "readable" | "readDenial"> {
+  return denial === undefined ? { readable: true } : { readable: false, readDenial: denial };
 }
 
 export async function projectWithWorkspaceAvailability(
@@ -189,7 +211,7 @@ export async function projectWithWorkspaceAvailability(
   return {
     ...project,
     available: isProjectAvailable(project),
-    readable: await projectReadable(project, scope),
+    ...readability(await projectReadDenial(project, scope)),
     workspaceAvailable: hasCurrentWorkspaceRootMembership(store, project.path),
   };
 }
@@ -199,28 +221,30 @@ export async function projectsWithWorkspaceAvailability(
   projects: readonly Project[],
   scope: ReadabilityScope,
 ): Promise<readonly ProjectWithAvailability[]> {
-  // A folder whose readability cannot be settled is listed unreadable, never readable.
-  const readable = await Promise.all(projects.map((project) => projectReadable(project, scope)));
+  // A folder whose name cannot be settled is listed unreadable (`unresolvable-name`), never readable.
+  const listed = await Promise.all(
+    projects.map(async (project) => ({
+      project,
+      readability: readability(await projectReadDenial(project, scope)),
+    })),
+  );
   let snapshot: WorkspaceRootMembershipSnapshot;
   try {
     snapshot = membershipSnapshot(store);
   } catch {
-    return projects.map((project, index): ProjectWithAvailability => ({
+    return listed.map(({ project, readability }): ProjectWithAvailability => ({
       ...project,
       available: isProjectAvailable(project),
-      readable: readable[index] ?? false,
+      ...readability,
       workspaceAvailable: false,
     }));
   }
-  return projects.map((project, index): ProjectWithAvailability => {
-    const workspaceAvailable = hasMembershipInSnapshot(project.path, snapshot);
-    return {
-      ...project,
-      available: isProjectAvailable(project),
-      readable: readable[index] ?? false,
-      workspaceAvailable,
-    };
-  });
+  return listed.map(({ project, readability }): ProjectWithAvailability => ({
+    ...project,
+    available: isProjectAvailable(project),
+    ...readability,
+    workspaceAvailable: hasMembershipInSnapshot(project.path, snapshot),
+  }));
 }
 
 /**

@@ -935,6 +935,14 @@ export interface UpdateChatMessagePatch {
 // availability is DERIVED at read time by the server (issue #62 ADR-0013); the wire
 // shape carries it as a plain boolean.
 
+/**
+ * Why the read surface refuses a project folder, as a closed value that names no path: the deny list
+ * (a tool's own state area), Keiko's program folder or any installation's payload (ADR-0121 D9), or
+ * a name the operating system could not give (a parent that became inaccessible).
+ */
+export type ProjectReadDenial =
+  "deny-list" | "program-folder" | "installation-payload" | "unresolvable-name";
+
 export interface ProjectWithAvailability extends Project {
   readonly available: boolean;
   // A project row is not sufficient authority for workspace capabilities. Governed consumers
@@ -944,6 +952,9 @@ export interface ProjectWithAvailability extends Project {
   // stays listed and can be chosen, but the shell never offers it as the starting project (#4371).
   // Absent reads as readable.
   readonly readable?: boolean;
+  // Why `readable` is false; absent when the folder is readable. Only `unresolvable-name` may be a
+  // person's own repository, so repository lists keep that row listed and removable (#4667).
+  readonly readDenial?: ProjectReadDenial;
 }
 
 // ─── Chat status (BFF wire — mirror of UiStore Chat["status"]) ───────────────────

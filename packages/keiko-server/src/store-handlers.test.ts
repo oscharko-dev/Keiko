@@ -15,6 +15,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
+  chmodSync,
   mkdtempSync,
   mkdirSync,
   realpathSync,
@@ -620,10 +621,39 @@ describe("a Keiko installation's program files are never a project (ADR-0121 D9)
     store.createProject(payload);
     store.createProject(projDir);
     const res = await fetch(url("/api/projects"));
-    const body = (await res.json()) as { projects: { path: string; readable: boolean }[] };
+    const body = (await res.json()) as {
+      projects: { path: string; readable: boolean; readDenial?: string }[];
+    };
     const readable = Object.fromEntries(body.projects.map((p) => [p.path, p.readable]));
     expect(readable).toEqual({ [payload]: false, [projDir]: true });
+    expect(body.projects.find((p) => p.path === payload)?.readDenial).toBe("installation-payload");
+    expect(body.projects.find((p) => p.path === projDir)).not.toHaveProperty("readDenial");
   });
+
+  // #4667 review: a person's repository whose parent became inaccessible is refused because its name
+  // cannot be resolved, not because Keiko owns it. The listing names that cause, so the Workbench and
+  // Git keep the row listed and removable instead of hiding it like Keiko's own folders.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "names an inaccessible parent as an unresolvable name, not as Keiko's own folder",
+    async () => {
+      const parent = join(tmp, "locked-parent");
+      const repository = join(parent, "repository");
+      mkdirSync(repository, { recursive: true });
+      store.createProject(repository);
+      chmodSync(parent, 0o000);
+      try {
+        const res = await fetch(url("/api/projects"));
+        const body = (await res.json()) as {
+          projects: { path: string; readable: boolean; available: boolean; readDenial?: string }[];
+        };
+        expect(body.projects).toMatchObject([
+          { path: repository, readable: false, available: false, readDenial: "unresolvable-name" },
+        ]);
+      } finally {
+        chmodSync(parent, 0o700);
+      }
+    },
+  );
 
   it("refuses to register another installation's payload and still registers an ordinary folder", async () => {
     const payload = previousInstallationPayload();

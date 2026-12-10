@@ -693,6 +693,23 @@ describe("GitClientWindow — repository list", () => {
     expect(screen.queryByRole("button", { name: /app/ })).not.toBeInTheDocument();
   });
 
+  // #4667 review: a person's repository whose parent became inaccessible is refused only because its
+  // name cannot be resolved. It stays listed like a gone folder, so it can be removed.
+  it("keeps listing a registration refused only for an unresolvable name", async () => {
+    const locked = {
+      ...makeRepo("/work/locked", "locked"),
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name" as const,
+    };
+    const client = makeClient({
+      listRepositories: vi.fn(async () => ({ projects: [REPO_A, locked] })),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /locked/ })).toBeInTheDocument();
+  });
+
   // #3652: a transient repository-list failure left Recent repositories empty with an error and no
   // way to retry — the list was requested again only after an unrelated re-pair or a successful
   // add-repository flow, stranding the normal selection path.
