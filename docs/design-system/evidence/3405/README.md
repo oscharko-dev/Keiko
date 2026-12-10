@@ -1260,3 +1260,10 @@ The window focus restoration changed with the fix that keeps focus a person plac
 control after a close. The nine Chromium cases passed again in the Linux gates image; the records
 were renewed from a clean export of `6ce0b0589`, the B1, B2 and B3 budgets passed and the Editor
 bundle record did not change.
+
+## Repository removal client — 2026-12-10 (#4666)
+
+`packages/keiko-ui/src/lib/api.ts` changed with the repository removal request that carries the
+explicit Coding History confirmation. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1. The records were renewed from a clean export of `72e9cb3bf` (this branch merged with
+`dev` after #4663); the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
