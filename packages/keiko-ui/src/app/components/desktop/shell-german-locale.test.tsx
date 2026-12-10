@@ -14,6 +14,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchProjects } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages, translate } from "@/lib/i18n";
+import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { I18nTranslate } from "@/lib/i18n";
 import type { WorkspaceUndoStackApi } from "@oscharko-dev/keiko-contracts";
 import { buildAppShellCommands } from "./AppShell";
@@ -175,6 +177,18 @@ describe("Workspace command palette under the German locale", () => {
     expect(labels).not.toContain("New Files");
     expect(labels).not.toContain("Open Settings");
     expect(labels).not.toContain("Tile all windows");
+  });
+});
+
+describe("Workspace Trust window under the German locale", () => {
+  it("names the window as its panel does and describes it without the English mode name", async () => {
+    // The window's title and description sat in English in the German catalog (#4667).
+    await loadLocaleMessages("de");
+    const trust = WIN_TYPES.workspaceTrust;
+    expect(deTranslate(trust.titleKey)).toBe(OPTIONAL_WIDGET_DE_MESSAGES["workspaceTrust.title"]);
+    expect(deTranslate(trust.descKey)).not.toContain(
+      OPTIONAL_WIDGET_EN_MESSAGES["workspaceTrust.restrictedMode"],
+    );
   });
 });
 
