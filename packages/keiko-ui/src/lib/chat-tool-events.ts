@@ -1,5 +1,5 @@
 import type { ChatToolReadGrantView } from "@oscharko-dev/keiko-contracts";
-import { isServerQuestionAfterApprovedCall } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
+import { isServerQuestionAfterApprovedCall } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-server-question";
 import type {
   ChatMessage,
   ChatToolExchange,

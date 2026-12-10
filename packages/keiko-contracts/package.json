@@ -127,6 +127,10 @@
       "types": "./dist/chat-tool-authority.d.ts",
       "import": "./dist/chat-tool-authority.js"
     },
+    "./runtime/chat-tool-server-question": {
+      "types": "./dist/chat-tool-server-question.d.ts",
+      "import": "./dist/chat-tool-server-question.js"
+    },
     "./runtime/desktop-chat-stream-wire": {
       "types": "./dist/desktop-chat-stream-wire.d.ts",
       "import": "./dist/desktop-chat-stream-wire.js"

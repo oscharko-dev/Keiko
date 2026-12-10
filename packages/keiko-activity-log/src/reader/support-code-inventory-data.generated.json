@@ -624,6 +624,7 @@
     "keiko-contracts/bug-investigation-events",
     "keiko-contracts/canonical-json",
     "keiko-contracts/chat-tool-authority",
+    "keiko-contracts/chat-tool-server-question",
     "keiko-contracts/citation-markers",
     "keiko-contracts/client-defect-signature",
     "keiko-contracts/code-task-acceptance",

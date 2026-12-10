@@ -5,7 +5,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { parseJiraDraft, parseJiraDraftReference } from "@oscharko-dev/keiko-connectors";
 import { isJiraDraftRef } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
-import { isServerQuestionAfterApprovedCall } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
+import { isServerQuestionAfterApprovedCall } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-server-question";
 import { canonicalise } from "@oscharko-dev/keiko-security";
 
 const APPROVAL_STATES: Readonly<

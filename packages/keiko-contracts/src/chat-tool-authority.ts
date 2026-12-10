@@ -1,4 +1,3 @@
-import { canonicalise } from "./canonical-json.js";
 import {
   isGitHubEverydayWriteOperation,
   isGitHubMutationConfirmation,
@@ -677,67 +676,6 @@ export interface McpChatToolWriteApprovalView {
 }
 export type ChatToolWriteApprovalView =
   JiraChatToolWriteApprovalView | McpChatToolWriteApprovalView;
-
-const SERVER_QUESTION_AFTER: ReadonlySet<ChatToolWriteApprovalState> = new Set([
-  "approved",
-  "claimed",
-]);
-
-/**
- * ADR-0181 D2: an external MCP server may ask the person during a call the person already approved.
- * The card then moves once from that approved call to the server's pending question about the
- * very same action; approving the call never answers the server, and nothing else replaces a card.
- * The server's transcript and the Chat's live stream apply this one rule.
- */
-export function isServerQuestionAfterApprovedCall(
-  previous: ChatToolWriteApprovalView,
-  next: ChatToolWriteApprovalView,
-): boolean {
-  if (previous.kind !== "mcp-chat-write" || next.kind !== "mcp-chat-write") return false;
-  return (
-    previous.serverConfirmation === undefined &&
-    next.serverConfirmation !== undefined &&
-    // The transcript may still show the decision when the guard has already claimed it.
-    SERVER_QUESTION_AFTER.has(previous.state) &&
-    next.state === "pending" &&
-    isFreshQuestionCard(previous, next) &&
-    isSameCall(previous, next)
-  );
-}
-
-type McpWriteApprovalView = Extract<ChatToolWriteApprovalView, { kind: "mcp-chat-write" }>;
-
-/** The question is a card of its own: its own id, a digest that also covers its text, a later life. */
-function isFreshQuestionCard(previous: McpWriteApprovalView, next: McpWriteApprovalView): boolean {
-  return (
-    next.approvalId !== previous.approvalId &&
-    next.actionDigest !== previous.actionDigest &&
-    next.requestedAt >= previous.requestedAt &&
-    next.expiresAt > next.requestedAt
-  );
-}
-
-/** Everything else the person approved is the same: the server asks about that very action. */
-function isSameCall(previous: McpWriteApprovalView, next: McpWriteApprovalView): boolean {
-  const {
-    serverConfirmation: _question,
-    approvalId: _nextId,
-    actionDigest: _nextDigest,
-    requestedAt: _nextAt,
-    expiresAt: _nextUntil,
-    state: _nextState,
-    ...question
-  } = next;
-  const {
-    approvalId: _id,
-    actionDigest: _digest,
-    requestedAt: _at,
-    expiresAt: _until,
-    state: _state,
-    ...call
-  } = previous;
-  return canonicalise(question) === canonicalise(call);
-}
 
 export interface ChatToolWriteApprovalDecision {
   readonly decision: "approve" | "reject";
