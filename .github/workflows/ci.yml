@@ -1205,7 +1205,9 @@ jobs:
             esac
           fi
           # ADR-0139 D6: transient SonarCloud-side provisioning or network failures retry with
-          # backoff before failing closed; genuine quality-gate failures are never retried.
+          # backoff before failing closed; genuine quality-gate failures are never retried. A 5xx
+          # from any SonarCloud endpoint fails the compute task that follows it (2026-12-04), and a
+          # request timeout is the network class; a heap exhaustion is neither and is not retried.
           for attempt in 1 2 3; do
             set +e
             "$SONAR_SCANNER_HOME/bin/sonar-scanner" \
@@ -1223,7 +1225,7 @@ jobs:
             if [ "$scanner_status" -eq 0 ]; then
               break
             fi
-            if ! grep -qE "Gateway Timeout|Bad Gateway|Service (Temporarily )?Unavailable|Failed to query JRE metadata|connect timed out|Connection reset|Quality Gate check timeout exceeded" "$RUNNER_TEMP/sonar-scanner.log"; then
+            if ! grep -qE "Gateway Timeout|Bad Gateway|Service (Temporarily )?Unavailable|Failed to query JRE metadata|connect timed out|Connection reset|Quality Gate check timeout exceeded|failed with HTTP 5[0-9]{2}|HttpTimeoutException" "$RUNNER_TEMP/sonar-scanner.log"; then
               break
             fi
             if [ "$attempt" -lt 3 ]; then

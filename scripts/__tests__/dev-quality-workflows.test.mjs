@@ -694,10 +694,25 @@ describe("dev quality workflows", () => {
     ).toBe(true);
     expect(retryable.test("503 Service Unavailable")).toBe(true);
     expect(retryable.test("ERROR: Quality Gate check timeout exceeded")).toBe(true);
+    // The two lines that failed dev closed on 2026-11-27 and 2026-12-04 with a clean analysis.
+    expect(
+      retryable.test(
+        "WARN  Failed to send the architecture analysis report: POST https://api.sonarcloud.io/architecture/analysis failed with HTTP 500: Internal Server error",
+      ),
+    ).toBe(true);
+    expect(retryable.test("Caused by: java.net.http.HttpTimeoutException: request timed out")).toBe(
+      true,
+    );
 
     // A genuine verdict must never be retried into a green run.
     expect(retryable.test("QUALITY GATE STATUS: FAILED")).toBe(false);
     expect(retryable.test("You are not authorized to run analysis")).toBe(false);
+    // Running out of heap repeats on every attempt; it is a sizing defect, not a vendor outage.
+    expect(
+      retryable.test(
+        "ERROR The analysis will stop due to the Node.js process running out of memory (heap size limit 10432 MB)",
+      ),
+    ).toBe(false);
   });
 
   // Issue #2704 / ADR-0157 moved the three coverage suites into their own jobs, so `coverage-sonar`

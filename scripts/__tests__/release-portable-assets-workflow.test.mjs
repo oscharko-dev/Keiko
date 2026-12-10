@@ -323,6 +323,33 @@ describe("portable release-trust workflow", () => {
     expect(fresh.steps.some((step) => step.with?.name === "portable-stage-linux-x64")).toBe(false);
   });
 
+  it("bounds each artifact download attempt and makes the second attempt the last", () => {
+    // ADR-0139 D6: actions/download-artifact retries only a stream that stays silent for 30
+    // seconds. On 2026-12-10 a 958 MB tree that normally arrives in under a minute trickled for 23
+    // minutes and the fresh qualification ran out of its budget, which turned dev red.
+    for (const id of ["qualify-linux-production", "assemble"]) {
+      const job = workflowJob(id);
+      const downloads = job.steps.filter((step) =>
+        /^actions\/download-artifact@/u.test(String(step.uses)),
+      );
+      expect(downloads, id).toHaveLength(2);
+      const [first, last] = downloads;
+      const retry = `\${{ steps.${String(first.id)}.outcome != 'success' }}`;
+      expect(typeof first.id, id).toBe("string");
+      expect(first["continue-on-error"], id).toBe(true);
+      expect(first["timeout-minutes"], id).toBeGreaterThan(0);
+      expect(last.if, id).toBe(retry);
+      expect(last["continue-on-error"], id).toBeUndefined();
+      expect(last["timeout-minutes"], id).toBe(first["timeout-minutes"]);
+      expect(last.with, id).toEqual(first.with);
+      const discard = job.steps[job.steps.indexOf(last) - 1];
+      expect(discard?.if, id).toBe(retry);
+      expect(String(discard?.run), id).toMatch(/^rm -rf /u);
+      // Both attempts at their bound still leave the job most of its budget for its own work.
+      expect(2 * first["timeout-minutes"], id).toBeLessThan(job["timeout-minutes"] * 0.75);
+    }
+  });
+
   it("uploads every staged tree with the hidden evidence directory the contract requires", () => {
     // The portable contract keeps its evidence under .portable/ — runtime-activation.json and
     // runtime-qualification.json. upload-artifact excludes hidden files by default
