@@ -1083,9 +1083,26 @@ own (`keiko_git_branch`) moves its task with it, recorded as `updated` with `bra
 run's correlation id and never the branch name; a failure there records `failed` and leaves the
 branch move standing (#4491). The branch name reaches only the authenticated in-memory approval
 review channel (hash-bound to the approval digest), never the Activity Log. Removing a project that still holds Coding
-tasks is refused with `PROJECT_HAS_CODING_TASKS` and deletes nothing, because a removed project
-would take its Coding tasks with it. A scheduled wake continues only a task that is still active;
+tasks is refused with `PROJECT_HAS_CODING_TASKS` and deletes nothing unless the person confirmed
+removing those tasks with it (`removeCodingHistory=true`), because a removed project takes its Coding
+tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a Coding run holds the runtime
+slot, so a run's history never vanishes under it (#4666). A scheduled wake continues only a task that is still active;
 for a completed task it keeps waiting (#4491).
+
+`project.removal` records every removal of a repository from Keiko under the request's correlation
+id: the closed `outcome` (`removed`, `refused-coding-tasks`, `refused-run-active`), `chatCount` (the
+chats removed with it) and `codingHistoryRemoved`, never a path or a name. The repository's sealed
+image attachments are purged before its rows go, and only once it is known removable (not one root of
+a multi-root workspace), so a vault fault leaves it in place for a retry (#4666).
+
+`coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
+left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:
+`runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
+when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
+refused task-workspace selection under the selection request's correlation id, with the closed
+`blockedBy` (`run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
+the slot. Together they name what refuses every repository after a restart: the `activate` line alone
+carries only the `RUN_ACTIVE` code, not which run or why (#4666).
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,

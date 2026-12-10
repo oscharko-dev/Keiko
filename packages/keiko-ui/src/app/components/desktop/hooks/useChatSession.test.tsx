@@ -56,6 +56,7 @@ import {
   sharedFetchChatsWithEvidence,
   isInFlight,
   notifyChatDeleted,
+  notifyProjectRemoved,
   notifyChatUpsert,
   pickChatModelId,
   RUN_SUMMARY_SYNC_INTERVAL_MS,
@@ -1639,6 +1640,33 @@ describe("useChatSession bootstrap", () => {
       expect(result.current.chats.some((item) => item.id === "chat-new")).toBe(false),
     );
     expect(memory.result.current.memoryEnabled).toBe(false);
+  });
+
+  it("drops a project another surface removed, with its conversation when it was active", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [message()] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    window.dispatchEvent(new CustomEvent("keiko:project-removed", { detail: { path: "/repo" } }));
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+    expect(result.current.projects.map((item) => item.path)).toEqual(["/repo"]);
+    expect(result.current.activeProject?.path).toBe("/repo");
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+    expect(result.current.projects).toEqual([]);
+    expect(result.current.activeProject).toBeUndefined();
+    expect(result.current.activeChat).toBeUndefined();
+    expect(result.current.chats).toEqual([]);
+    expect(result.current.messages).toEqual([]);
   });
 
   it("keeps chat mutation broadcasts inside their owning project catalog", async () => {

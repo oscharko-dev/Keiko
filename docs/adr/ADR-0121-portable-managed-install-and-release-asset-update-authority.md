@@ -1225,7 +1225,8 @@ Files, Git, the folder dialog, project registration and a Chat's connected folde
 (`pathIsDenied`), which knows the folder as it was launched, as it resolves and under another
 spelling of the same folder (a link, a Windows short name). A project at that path is therefore
 listed `readable: false`: no window starts in it (#4371), Files does not offer it as a root, and the
-Coding Workbench does not offer it for a run. This also covers an installation that registered its
+Coding Workbench does not list it at all, neither to work in nor to remove (the row only holds a
+folderless Chat), exactly as the Git window leaves it out (#4666). This also covers an installation that registered its
 program folder as a project before this rule existed, and a folder outside the program folder that
 the launcher names explicitly is seeded as before. The program files of a previous installation
 are refused the same way: the gate also recognises an installation's payload by its layout
@@ -1663,6 +1664,11 @@ Security review for implementation under this ADR must cover:
 
 ## Amendment history
 
+- **2026-12-10 — D9, Coding Workbench list (#4666):** The Workbench listed the program-folder row
+  that a folderless Chat registers as an unavailable repository, and once a gone registration became
+  removable from the menu, choosing it offered to remove the row with that Chat's history. The
+  Workbench now lists no folder the read surface refuses, as the Git window already did; the
+  refusal itself stays on the existing `workspace.root.denied` line.
 - **2026-11-19 — Windows setup retired (#4068, ADR-0043 D21):** The one-step Windows gateway setup
   (D5, 2026-11-17) and the `gateway-service-managed-outside` reason of D9 are gone: the runtime
   supervisor confines every Windows Coding run itself as the signed-in user, so an update

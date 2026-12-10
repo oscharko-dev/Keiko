@@ -244,6 +244,18 @@ describe("WorkspaceManifestService", () => {
     expect(store.readWorkspaceTrustRecord(initialRoot.rootRef)).toBeUndefined();
   });
 
+  it("runs nothing before deleting a project that is one root of a multi-root workspace", () => {
+    service.addRoot(dispatch(alphaWorkspace(), 0), rootB);
+    let purged = false;
+    expect(() => {
+      store.deleteProject(rootA, () => {
+        purged = true;
+      });
+    }).toThrow("Project is bound to a multi-root workspace.");
+    expect(purged).toBe(false);
+    expect(store.listProjects().map((project) => project.path)).toContain(rootA);
+  });
+
   it("does not rewrite a multi-root workspace during a project reconnect", () => {
     const combined = service.addRoot(dispatch(alphaWorkspace(), 0), rootB).manifest;
     const before = store.readWorkspaceManifestRecord(combined.workspaceId);

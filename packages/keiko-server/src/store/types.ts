@@ -173,7 +173,12 @@ export interface UiStore {
   readonly createProject: (path: string, name?: string, correlationId?: string) => Project;
   readonly reconnectProject: (path: string) => Project;
   readonly updateProject: (path: string, patch: UpdateProjectPatch) => Project;
-  readonly deleteProject: (path: string) => void;
+  /**
+   * Removes a project and everything that cascades from it. `beforeDelete` runs once the project is
+   * known to be removable (it is not one root of a multi-root workspace) and before any row goes,
+   * so content kept outside SQLite can be purged first and a failure there removes nothing.
+   */
+  readonly deleteProject: (path: string, beforeDelete?: () => void) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
   readonly findChatById: (id: string) => Chat | undefined;

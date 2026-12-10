@@ -454,7 +454,7 @@ export async function handleSetActiveTaskWorkspace(
       }
       const unchanged = alreadyActiveWorkspace(deps, guard, ctx, workspaceId, body.acquireLock);
       if (unchanged !== undefined) return unchanged;
-      await admitWorkspaceSelection(deps);
+      await admitWorkspaceSelection(deps, ctx.correlationId);
       const result = await guard.setActive({
         workspaceId,
         requestedBy,
@@ -473,9 +473,12 @@ export async function handleSetActiveTaskWorkspace(
  * A selection ends a settled run's held undo window first (r4368730403); a run that is still live
  * keeps the workspace bound and the selection is refused.
  */
-async function admitWorkspaceSelection(deps: UiHandlerDeps): Promise<void> {
+async function admitWorkspaceSelection(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): Promise<void> {
   const orchestrator = deps.codingRuntimeOrchestrator;
-  if (orchestrator !== undefined && !(await orchestrator.admitWorkspaceSelection())) {
+  if (orchestrator !== undefined && !(await orchestrator.admitWorkspaceSelection(correlationId))) {
     throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
 }
@@ -583,8 +586,8 @@ async function readInPlaceSelection(
     recordUnchangedSelection(deps, current, ctx.correlationId);
     return { body, realRoot: resolved.realRoot, requestedBy, current };
   }
-  await admitWorkspaceSelection(deps);
-  if (deps.codingRuntimeOrchestrator?.blocksWorkspaceSelection()) {
+  await admitWorkspaceSelection(deps, ctx.correlationId);
+  if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(ctx.correlationId) === true) {
     throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
   return { body, realRoot: resolved.realRoot, requestedBy };

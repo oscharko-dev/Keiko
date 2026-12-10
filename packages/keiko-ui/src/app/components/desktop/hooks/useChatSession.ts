@@ -772,6 +772,58 @@ export function notifyChatUpsert(chat: Chat): void {
   window.dispatchEvent(new CustomEvent(CHAT_UPSERT_EVENT, { detail: chat }));
 }
 
+const PROJECT_REMOVED_EVENT = "keiko:project-removed";
+
+/**
+ * A surface outside the Chat removed a registered project — the Coding Workbench's "Remove
+ * repository…" (#4666). The server has already deleted the project's chats. The session drops the
+ * project and, when it was the active one, its conversation, so no window starts in a project that
+ * is gone.
+ */
+export function notifyProjectRemoved(projectPath: string): void {
+  invalidateSharedBootstrap();
+  sharedChatListInflight.delete(projectPath);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(PROJECT_REMOVED_EVENT, { detail: { projectPath } }));
+}
+
+function removedProjectPath(event: Event): string | undefined {
+  const detail = (event as CustomEvent<unknown>).detail;
+  if (typeof detail !== "object" || detail === null) return undefined;
+  const projectPath = (detail as { projectPath?: unknown }).projectPath;
+  return typeof projectPath === "string" ? projectPath : undefined;
+}
+
+function sessionWithoutProject(previous: SessionState, projectPath: string): SessionState {
+  const projects = previous.projects.filter((project) => project.path !== projectPath);
+  if (previous.activeProject?.path !== projectPath) return { ...previous, projects };
+  return {
+    ...previous,
+    projects,
+    activeProject: undefined,
+    activeChat: undefined,
+    chats: [],
+    messages: [],
+  };
+}
+
+function useRemovedProjectSync(
+  setState: (update: (previous: SessionState) => SessionState) => void,
+): void {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onProjectRemoved = (event: Event): void => {
+      const projectPath = removedProjectPath(event);
+      if (projectPath === undefined) return;
+      setState((previous) => sessionWithoutProject(previous, projectPath));
+    };
+    window.addEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+    return (): void => {
+      window.removeEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+    };
+  }, [setState]);
+}
+
 export function notifyChatDeleted(chatId: string): void {
   clearChatScopeTransitions(chatId);
   invalidateSharedBootstrap();
@@ -4288,6 +4340,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }));
     });
   }, [chatDraft.controller]);
+  useRemovedProjectSync(setState);
 
   useEffect(() => {
     const reconciliationControllers = reconciliationControllersRef.current;

@@ -125,12 +125,26 @@ const MAX_CHAT_LIST_LIMIT = 200;
 const DEFAULT_MESSAGE_LIST_LIMIT = 200;
 const MAX_MESSAGE_LIST_LIMIT = 500;
 
-const PROJECT_WORKSPACE_RECONNECT_OPERATION = defineActivityLogOperation({
+// What every project operation shares: it ends one request, under that request's correlation.
+const PROJECT_OUTCOME_REGISTRATION = {
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "project.workspace.reconnect",
   category: "setup",
   owner: "keiko-server",
+  causal: "correlation",
+  lifecycle: "end",
+  analyzerProjection: "timeline",
+  releaseImpact: "patch",
+} as const;
+
+const PROJECT_OUTCOME_COMPLETENESS_FIELDS = {
+  completeness: { type: "string", dataClass: "completeness-state", required: true },
+  loss: { type: "string", dataClass: "loss-state", required: true },
+} as const;
+
+const PROJECT_WORKSPACE_RECONNECT_OPERATION = defineActivityLogOperation({
+  ...PROJECT_OUTCOME_REGISTRATION,
+  op: "project.workspace.reconnect",
   emitter: "store-handlers.reconnectExistingProject",
   fields: {
     outcome: {
@@ -139,15 +153,34 @@ const PROJECT_WORKSPACE_RECONNECT_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["available", "unavailable"],
     },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    ...PROJECT_OUTCOME_COMPLETENESS_FIELDS,
   },
-  causal: "correlation",
-  lifecycle: "end",
-  analyzerProjection: "timeline",
   failureClasses: ["workspace-reconnect"],
   proofIds: ["project.workspace.reconnect.outcome"],
-  releaseImpact: "patch",
+});
+
+/**
+ * The outcome of removing a repository from Keiko: removed (with how many chats and whether its
+ * Coding History went with it), or refused because it still holds Coding tasks the person did not
+ * confirm, or because a Coding run still holds the runtime slot (#4666).
+ */
+const PROJECT_REMOVAL_OPERATION = defineActivityLogOperation({
+  ...PROJECT_OUTCOME_REGISTRATION,
+  op: "project.removal",
+  emitter: "store-handlers.recordProjectRemoval",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["removed", "refused-coding-tasks", "refused-run-active"],
+    },
+    chatCount: { type: "integer", dataClass: "count", required: true },
+    codingHistoryRemoved: { type: "boolean", dataClass: "closed-enum", required: true },
+    ...PROJECT_OUTCOME_COMPLETENESS_FIELDS,
+  },
+  failureClasses: ["project-removal"],
+  proofIds: ["project.removal.outcome"],
 });
 
 class BodyTooLargeError extends Error {
@@ -668,41 +701,75 @@ function requestedCodingHistoryRemoval(ctx: RouteContext): boolean {
   return true;
 }
 
+type ProjectRemovalRefusal = "refused-coding-tasks" | "refused-run-active";
+
+// Removing a repository with Coding tasks destroys its Coding History, so the person must confirm
+// it. A live run acts on this repository through its Coding task, and removing the task under it
+// would leave the run with no destination for its conversation and its settlement; a run that waits
+// for its recovery to be confirmed still holds the slot, so it counts as live here.
+function projectRemovalRefusal(
+  deps: UiHandlerDeps,
+  projectPath: string,
+  removeCodingHistory: boolean,
+): ProjectRemovalRefusal | undefined {
+  if (deps.store.codingHistory?.hasTasksForProject(projectPath) !== true) return undefined;
+  if (!removeCodingHistory) return "refused-coding-tasks";
+  const block = deps.codingRuntimeOrchestrator?.workspaceSelectionBlock();
+  return block === undefined ? undefined : "refused-run-active";
+}
+
+const PROJECT_REMOVAL_REFUSALS: Readonly<
+  Record<ProjectRemovalRefusal, { readonly code: string; readonly message: string }>
+> = {
+  "refused-coding-tasks": {
+    code: "PROJECT_HAS_CODING_TASKS",
+    message: "This repository still has Coding tasks. Confirm to remove it together with them.",
+  },
+  "refused-run-active": {
+    code: "ACTIVE_RUN_CONFLICT",
+    message: "Stop the active run or confirm its recovery before removing this repository.",
+  },
+};
+
+function recordProjectRemoval(
+  ctx: RouteContext,
+  outcome: ProjectRemovalRefusal | "removed",
+  chatCount: number,
+  codingHistoryRemoved: boolean,
+): void {
+  processServerLogSink().write(
+    activityLogEvent(
+      PROJECT_REMOVAL_OPERATION,
+      {
+        correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+        status: outcome === "removed" ? 204 : 409,
+      },
+      { outcome, chatCount, codingHistoryRemoved, completeness: "complete", loss: "none" },
+    ),
+  );
+}
+
 export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const targetPath = requireQuery(ctx, "path");
     const normalizedPath = validateProjectPath(targetPath, { mustExist: false });
-    // Coding tasks cascade from their repository's project row, so removing it destroys Coding
-    // History: only an explicit `removeCodingHistory=true` from the person's confirmation does it.
-    if (
-      !requestedCodingHistoryRemoval(ctx) &&
-      deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true
-    )
-      return {
-        status: 409,
-        body: errorBody(
-          "PROJECT_HAS_CODING_TASKS",
-          "This repository still has Coding tasks. Confirm to remove it together with them.",
-          ctx.correlationId,
-        ),
-      };
-    // A live run acts on this repository through its Coding task: removing the task under it would
-    // leave the run with no destination for its conversation and its settlement. A run that waits
-    // for its recovery to be confirmed still holds the slot, so it counts as live here.
-    if (
-      deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true &&
-      deps.codingRuntimeOrchestrator?.blocksWorkspaceSelection() === true
-    )
-      return {
-        status: 409,
-        body: errorBody(
-          "ACTIVE_RUN_CONFLICT",
-          "Stop the active run or confirm its recovery before removing this repository.",
-          ctx.correlationId,
-        ),
-      };
+    const removeCodingHistory = requestedCodingHistoryRemoval(ctx);
+    const refusal = projectRemovalRefusal(deps, normalizedPath, removeCodingHistory);
+    if (refusal !== undefined) {
+      recordProjectRemoval(ctx, refusal, 0, false);
+      const { code, message } = PROJECT_REMOVAL_REFUSALS[refusal];
+      return { status: 409, body: errorBody(code, message, ctx.correlationId) };
+    }
+    const codingHistoryRemoved =
+      deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true;
     const deletedChats = deps.store.listChats(normalizedPath);
-    deps.store.deleteProject(normalizedPath);
+    // Fail closed like a single chat's delete: encrypted image custody is purged before the rows,
+    // and only once the repository is known removable, so a vault fault or a refusal leaves it in
+    // place for a retry instead of orphaned blobs or lost images.
+    deps.store.deleteProject(normalizedPath, () => {
+      for (const chat of deletedChats)
+        deps.conversationAttachmentStore?.deleteForChat(normalizedPath, chat.id);
+    });
     for (const chat of deletedChats) {
       revokeJiraChatAccess(deps, chat.id, ctx.correlationId);
       clearGroundedContextIndexesForConversation(chat.id);
@@ -710,6 +777,7 @@ export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Rou
     }
     clearGroundedContextIndexesForWorkspace(normalizedPath);
     clearGroundedTurnsForWorkspace(normalizedPath);
+    recordProjectRemoval(ctx, "removed", deletedChats.length, codingHistoryRemoved);
     return { status: 204, body: null };
   });
 }

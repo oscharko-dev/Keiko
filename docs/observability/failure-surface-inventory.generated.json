@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5f872b04692bc1040f0ab7038e960c48f4d158aca78aa1b0e3afdc5d31365894"
+    "catalogDigest": "742b084552cdc4cc7df5eac25c3558e410cfaaff4f206cad086837d24dd4fe15"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 804,
-    "proofCount": 830,
-    "resolvedProofCount": 830,
-    "failureClassCount": 432,
+    "operationCount": 807,
+    "proofCount": 833,
+    "resolvedProofCount": 833,
+    "failureClassCount": 435,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -225,6 +225,7 @@
         "jira.template.metadata",
         "pr-description.chat.turn.admitted",
         "pr-description.chat.turn.denied",
+        "project.removal",
         "project.workspace.reconnect",
         "reference-id.exhausted",
         "reference-id.issued",
@@ -532,6 +533,7 @@
         "coding-runtime.run.issue-context-attached",
         "coding-runtime.run.operator-decision",
         "coding-runtime.run.recovery-acknowledged",
+        "coding-runtime.run.recovery-pending",
         "coding-runtime.run.refusal-escalated",
         "coding-runtime.run.settled",
         "coding-runtime.run.shutdown",
@@ -557,6 +559,7 @@
         "coding-runtime.websearch.performed",
         "coding-runtime.workspace-discovery",
         "coding-runtime.workspace-read",
+        "coding-runtime.workspace-selection.refused",
         "coding-sidecar.gateway.outcome",
         "coding-sidecar.gateway.readiness-insufficient",
         "coding-sidecar.gateway.rejected",
@@ -1118,6 +1121,8 @@
     "coding-runtime-question-revision-rebound": ["tools-workflows.dependency-failure"],
     "coding-runtime-readiness": ["tools-workflows.dependency-failure"],
     "coding-runtime-recovery-acknowledgement": ["tools-workflows.dependency-failure"],
+    "coding-runtime-startup-recovery": ["tools-workflows.dependency-failure"],
+    "coding-runtime-workspace-selection": ["tools-workflows.rejection"],
     "coding-runtime-repository-rerank": ["tools-workflows.dependency-failure"],
     "coding-runtime-revert": ["tools-workflows.rejection"],
     "coding-runtime-revert-dispatch": ["tools-workflows.dependency-failure"],
@@ -1427,6 +1432,7 @@
     "windows-system-binary-unavailable": ["runtime-packages.dependency-failure"],
     "windows-system-root-refused": ["runtime-packages.rejection"],
     "workspace-identity-capability": ["tools-workflows.dependency-failure"],
+    "project-removal": ["bff.dependency-failure"],
     "workspace-reconnect": ["bff.dependency-failure"],
     "workspace-root-denial": ["tools-workflows.rejection"],
     "workspace-script-trust": ["tools-workflows.rejection"],
@@ -2164,6 +2170,9 @@
     "coding-runtime.run.recovery-acknowledged.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
     ],
+    "coding-runtime.run.recovery-pending.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
+    ],
     "coding-runtime.run.refusal-escalated.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
       "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.test.ts"
@@ -2251,6 +2260,9 @@
       "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts",
       "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.test.ts",
       "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.test.ts"
+    ],
+    "coding-runtime.workspace-selection.refused.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
     ],
     "coding-sidecar.gateway.outcome.line": [
       "packages/keiko-server/src/coding-sidecar-gateway.test.ts"
@@ -3398,6 +3410,7 @@
     "process.heartbeat.event-loop": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.runtime": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.configuration": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
+    "project.removal.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "project.workspace.reconnect.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "reference-id.exhausted.line": ["packages/keiko-server/src/reference-id.test.ts"],
     "reference-id.issued.line": ["packages/keiko-server/src/reference-id.test.ts"],

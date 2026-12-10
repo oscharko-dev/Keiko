@@ -250,6 +250,44 @@ function liveObjectIdentity(row: LegacyRootIdentityRow): string | undefined {
 }
 
 /**
+ * Errors that prove the holder's recorded path no longer names a directory: it is gone, a path
+ * component stopped being a directory, it turned into a link, or it is no longer a directory.
+ */
+const HOLDER_GONE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+const HOLDER_REPLACED_MESSAGES: ReadonlySet<string> = new Set([
+  "WORKSPACE_ROOT_ALIAS_DENIED",
+  "WORKSPACE_ROOT_INVALID",
+]);
+
+export function holderPathNoLongerNamesObject(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return (
+    (code !== undefined && HOLDER_GONE_CODES.has(code)) ||
+    HOLDER_REPLACED_MESSAGES.has(error.message)
+  );
+}
+
+/**
+ * The object the holder's recorded path names now, or `undefined` when the path provably names no
+ * such object any more. A read that fails for any other reason (no permission, an offline volume, an
+ * I/O error) proves nothing, so the holder keeps its identity and the registration is refused as a
+ * conflict rather than taking an identity that may still be held (#4666).
+ */
+function provenHolderIdentity(row: LegacyRootIdentityRow): string | undefined {
+  let live: ReturnType<typeof inspectWorkspaceRootIdentity>;
+  try {
+    live = inspectWorkspaceRootIdentity(row.canonical_root);
+  } catch (error) {
+    if (holderPathNoLongerNamesObject(error)) return undefined;
+    throw projectExists();
+  }
+  if (live.rootRef !== row.root_ref || live.identityDigest !== row.identity_digest)
+    return undefined;
+  return live.objectIdentityDigest;
+}
+
+/**
  * A folder that moved on disk is still the filesystem object its old registration recorded, and at
  * most one registered root may hold an object identity. The old registration's path no longer names
  * that object, so its record is stale: it keeps the project but loses the object identity (NULL is
@@ -261,7 +299,7 @@ export function releaseStaleObjectIdentity(
   db: DatabaseSync,
   objectIdentityDigest: string | undefined,
   rootRef: string,
-  liveIdentity: (row: LegacyRootIdentityRow) => string | undefined = liveObjectIdentity,
+  liveIdentity: (row: LegacyRootIdentityRow) => string | undefined = provenHolderIdentity,
 ): void {
   if (objectIdentityDigest === undefined) return;
   const holder = db

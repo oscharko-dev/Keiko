@@ -6,7 +6,12 @@ import { workspaceTrustRootBindingsMatch } from "@oscharko-dev/keiko-contracts/r
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createNodeUiStore, SCHEMA_VERSION, UiStoreSchemaVersionError } from "./index.js";
 import { restoreV13SchemaFixture } from "./legacySchemaTestFixture.js";
-import { invalidatedRootRefs, releaseStaleObjectIdentity } from "./workspaceManifests.js";
+import { inspectWorkspaceRootIdentity } from "../workspace-root-identity.js";
+import {
+  holderPathNoLongerNamesObject,
+  invalidatedRootRefs,
+  releaseStaleObjectIdentity,
+} from "./workspaceManifests.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
@@ -226,6 +231,65 @@ describe("releasing a stale object identity", () => {
     expect(stored(db)).toBe(DIGEST);
     db.close();
   });
+
+  it("releases the identity of a holder whose recorded directory is gone, through the real read", () => {
+    const { db } = holderOf(DIGEST);
+    rmSync(project, { recursive: true, force: true });
+    releaseStaleObjectIdentity(db, DIGEST, "another-root");
+    expect(stored(db)).toBeNull();
+    db.close();
+  });
+
+  it("keeps the identity of a holder its real read still proves, and refuses as a conflict", () => {
+    const live = inspectWorkspaceRootIdentity(project).objectIdentityDigest;
+    if (live === undefined) throw new Error("this filesystem reports no object identity");
+    const { db } = holderOf(live);
+    expect(() => {
+      releaseStaleObjectIdentity(db, live, "another-root");
+    }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
+    expect(stored(db)).toBe(live);
+    db.close();
+  });
+
+  it("refuses rather than releases when the holder's real read fails without proving it gone", () => {
+    const { db } = holderOf(DIGEST);
+    // A read that fails for a reason other than a vanished or replaced directory (here a name the
+    // filesystem cannot even look up) proves nothing about the holder's object.
+    db.prepare("UPDATE workspace_manifest_roots SET canonical_root = ?").run(
+      join(project, "x".repeat(300)),
+    );
+    expect(() => {
+      releaseStaleObjectIdentity(db, DIGEST, "another-root");
+    }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
+    expect(stored(db)).toBe(DIGEST);
+    db.close();
+  });
+});
+
+describe("a holder path that no longer names its object", () => {
+  const coded = (code: string): Error => Object.assign(new Error(code), { code });
+
+  it.each(["ENOENT", "ENOTDIR"])("is proven by %s", (code) => {
+    expect(holderPathNoLongerNamesObject(coded(code))).toBe(true);
+  });
+
+  it.each(["WORKSPACE_ROOT_ALIAS_DENIED", "WORKSPACE_ROOT_INVALID"])(
+    "is proven when the path now is something else (%s)",
+    (message) => {
+      expect(holderPathNoLongerNamesObject(new Error(message))).toBe(true);
+    },
+  );
+
+  it.each(["EACCES", "EPERM", "EIO", "ETIMEDOUT", "EBUSY"])("is not proven by %s", (code) => {
+    expect(holderPathNoLongerNamesObject(coded(code))).toBe(false);
+  });
+
+  it.each([undefined, "ENOENT", { code: "ENOENT" }, new Error("other")])(
+    "is not proven by a value that is no recognised error (%s)",
+    (value) => {
+      expect(holderPathNoLongerNamesObject(value)).toBe(false);
+    },
+  );
 });
 
 describe("workspace trust identity invalidation (KEIKO-0198)", () => {

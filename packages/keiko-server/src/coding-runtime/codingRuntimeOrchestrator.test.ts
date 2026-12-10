@@ -5538,6 +5538,69 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(JSON.stringify(line)).not.toContain(start.taskIntent);
   });
 
+  // #4666: a run the previous process left unfinished held the slot after every restart and
+  // refused every workspace selection, yet no line named it; the log showed only LOCK_CONTENTION.
+  it("names the interrupted run that holds the slot at startup, and again on the next start", async () => {
+    const captured = captureActivityLog();
+    const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.startupReconcile();
+
+    const lines = captured.records.filter(
+      (event) => event.op === "coding-runtime.run.recovery-pending",
+    );
+    expect(lines.map((line) => line.extra)).toEqual([
+      expect.objectContaining({ runId: "run-1", origin: "interrupted", acknowledged: false }),
+      expect.objectContaining({ runId: "run-1", origin: "carried-over", acknowledged: false }),
+    ]);
+    const first = lines[0];
+    if (first === undefined) throw new Error("expected a recovery-pending line");
+    expect(
+      expectActivityLogProof(
+        "coding-runtime.run.recovery-pending.emitted-line",
+        formatActivityLogProofLine(first),
+      ),
+    ).toMatchObject({ runId: "run-1", origin: "interrupted", acknowledged: false });
+    expect(JSON.stringify(first)).not.toContain(start.taskIntent);
+  });
+
+  it("records the closed cause of every refused workspace selection under the request's correlation", async () => {
+    const captured = captureActivityLog();
+    const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
+    const correlationId = "3f2b8a52-0d6e-4c1a-9a57-2f7f0c1e9b15";
+    await f.orchestrator.start(start);
+    expect(f.orchestrator.workspaceSelectionBlock()).toEqual({
+      cause: "run-executing",
+      runId: "run-1",
+    });
+    await f.orchestrator.startupReconcile();
+    await expect(f.orchestrator.admitWorkspaceSelection(correlationId)).resolves.toBe(false);
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    expect(f.orchestrator.workspaceSelectionRefused(correlationId)).toBe(false);
+    f.manager.health.mockReturnValue({ status: "ready", activeRunId: "run-9" });
+    expect(f.orchestrator.workspaceSelectionRefused(correlationId)).toBe(true);
+
+    const refused = captured.records.filter(
+      (event) => event.op === "coding-runtime.workspace-selection.refused",
+    );
+    expect(refused.map((line) => [line.correlationId, line.extra])).toEqual([
+      [
+        correlationId,
+        expect.objectContaining({ blockedBy: "recovery-unacknowledged", runId: "run-1" }),
+      ],
+      [correlationId, expect.objectContaining({ blockedBy: "runtime-slot-held", runId: "run-9" })],
+    ]);
+    const first = refused[0];
+    if (first === undefined) throw new Error("expected a refused-selection line");
+    expect(
+      expectActivityLogProof(
+        "coding-runtime.workspace-selection.refused.emitted-line",
+        formatActivityLogProofLine(first),
+      ),
+    ).toMatchObject({ blockedBy: "recovery-unacknowledged", runId: "run-1" });
+  });
+
   // #3390: the composer's single "Start coding run" action is the control the operator actually
   // used, not the separate recovery-panel retry button. Once acknowledgement makes the slot
   // startable, a plain `start()` — not only `retry()` — must succeed against the acknowledged

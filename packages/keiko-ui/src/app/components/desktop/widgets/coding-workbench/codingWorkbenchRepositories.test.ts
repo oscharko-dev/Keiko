@@ -36,6 +36,21 @@ describe("coding workbench Git repository catalog", () => {
     expect(fetchGitSummary).not.toHaveBeenCalled();
   });
 
+  it("never offers Keiko's own program folder or any other folder the read surface refuses", async () => {
+    fetchProjects.mockResolvedValue({
+      projects: [
+        project("/repos/ready"),
+        { ...project("/opt/keiko/app"), readable: false },
+        { ...project("/repos/gone", false), readable: true },
+      ],
+    });
+
+    expect((await selectableRepositories()).map((entry) => entry.path)).toEqual([
+      "/repos/ready",
+      "/repos/gone",
+    ]);
+  });
+
   it("refuses a path that is absent from Git's registered project catalog", async () => {
     expect(await repositorySelectable("/repos/unregistered")).toBe(false);
     expect(fetchGitSummary).not.toHaveBeenCalled();

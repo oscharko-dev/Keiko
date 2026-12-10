@@ -20,6 +20,7 @@ import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../hooks/useModalInteractionLock";
 import { PRIMARY_BTN, SECONDARY_BTN } from "../cards/git-client/git-client-styles";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 
 // The repository menu's entry that removes the chosen repository from Keiko. Like the add actions,
 // its value can never name a folder: no path holds a NUL character.
@@ -43,70 +44,91 @@ function reportRemovalFailure(error: unknown): void {
 
 type RemovalStage = "confirm" | "confirm-with-tasks";
 
+/**
+ * Why the last attempt failed: a Coding run still holds the runtime slot (its history must not
+ * vanish under it), or any other failure, which only offers a retry.
+ */
+type RemovalFailure = "run-active" | "other";
+
 interface RemovalState {
+  /** The registered repository the dialog removes. */
+  readonly target: string;
   readonly stage: RemovalStage;
   readonly busy: boolean;
-  readonly failed: boolean;
+  readonly failure?: RemovalFailure;
 }
 
 export interface RepositoryRemoval {
   readonly open: boolean;
-  readonly state: RemovalState;
-  /** Opens the confirmation when `value` is the remove action and answers true, else false. */
+  readonly state: RemovalState | null;
+  /** Opens the confirmation for the chosen repository when `value` is the remove action. */
   readonly start: (value: string) => boolean;
+  /** Opens the confirmation for a registration that can no longer be chosen (its folder is gone). */
+  readonly startFor: (path: string) => void;
   readonly cancel: () => void;
   readonly confirm: () => void;
 }
 
-const FIRST_CONFIRMATION: RemovalState = { stage: "confirm", busy: false, failed: false };
+const firstConfirmation = (target: string): RemovalState => ({
+  target,
+  stage: "confirm",
+  busy: false,
+});
+
+const FAILURE_TEXT: Readonly<Record<RemovalFailure, CodingWorkbenchMessageKey>> = {
+  "run-active": "codingWorkbench.repository.removeRunActive",
+  other: "codingWorkbench.repository.removeFailed",
+};
+
+function removalAnswer(error: unknown, state: RemovalState): RemovalState {
+  const { target, stage } = state;
+  const code = error instanceof ApiError ? error.code : undefined;
+  if (code === "PROJECT_HAS_CODING_TASKS")
+    return { target, stage: "confirm-with-tasks", busy: false };
+  const failure = code === "ACTIVE_RUN_CONFLICT" ? "run-active" : "other";
+  return { target, stage, busy: false, failure };
+}
 
 // The server refuses a repository that still holds Coding tasks until the person confirmed removing
 // them too, so that answer asks the second, explicit question instead of failing.
 export function useRepositoryRemoval(
   root: string | null,
-  onRemoved: () => void,
+  onRemoved: (path: string) => void,
 ): RepositoryRemoval {
   const [state, setState] = useState<RemovalState | null>(null);
   const start = useCallback(
     (value: string): boolean => {
       if (value !== REMOVE_REPOSITORY_ACTION) return false;
-      if (root !== null) setState(FIRST_CONFIRMATION);
+      if (root !== null) setState(firstConfirmation(root));
       return true;
     },
     [root],
   );
+  const startFor = useCallback((path: string): void => {
+    setState(firstConfirmation(path));
+  }, []);
   const cancel = useCallback((): void => {
     setState(null);
   }, []);
   const confirm = useCallback((): void => {
-    if (root === null || state === null || state.busy) return;
-    setState({ ...state, busy: true, failed: false });
+    if (state === null || state.busy) return;
+    setState({ target: state.target, stage: state.stage, busy: true });
     const removeCodingHistory = state.stage === "confirm-with-tasks";
-    deleteProject(root, { removeCodingHistory })
+    deleteProject(state.target, { removeCodingHistory })
       .then(() => {
         setState(null);
         // An open Coding History still lists the tasks that went with the repository.
         window.dispatchEvent(new Event(CODING_HISTORY_CHANGED));
-        onRemoved();
+        onRemoved(state.target);
       })
       .catch((error: unknown) => {
-        const hasTasks = error instanceof ApiError && error.code === "PROJECT_HAS_CODING_TASKS";
+        const answer = removalAnswer(error, state);
         // The confirmation question is the expected answer; any other failure leaves its cause.
-        if (!hasTasks) reportRemovalFailure(error);
-        setState(
-          hasTasks
-            ? { stage: "confirm-with-tasks", busy: false, failed: false }
-            : { stage: state.stage, busy: false, failed: true },
-        );
+        if (answer.failure !== undefined) reportRemovalFailure(error);
+        setState(answer);
       });
-  }, [onRemoved, root, state]);
-  return {
-    open: state !== null,
-    state: state ?? FIRST_CONFIRMATION,
-    start,
-    cancel,
-    confirm,
-  };
+  }, [onRemoved, state]);
+  return { open: state !== null, state, start, startFor, cancel, confirm };
 }
 
 const OVERLAY_STYLE: CSSProperties = {
@@ -131,13 +153,15 @@ const PANEL_STYLE: CSSProperties = {
 };
 
 function RemoveDialogActions({
+  state,
   removal,
   t,
 }: {
+  readonly state: RemovalState;
   readonly removal: RepositoryRemoval;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const { state, cancel, confirm } = removal;
+  const { cancel, confirm } = removal;
   const confirmKey =
     state.stage === "confirm-with-tasks"
       ? "codingWorkbench.repository.removeWithTasksConfirm"
@@ -167,23 +191,27 @@ function useEscapeToCancel(open: boolean, busy: boolean, cancel: () => void): vo
   }, [open, busy, cancel]);
 }
 
+// The title and the body share one size, so the question never reads smaller than its explanation.
+const DIALOG_TEXT: CSSProperties = { margin: 0, font: "var(--text-body) / 1.5 var(--font-ui)" };
+
 export function RepositoryRemoveDialog({
   removal,
-  name,
+  nameOf,
   t,
 }: {
   readonly removal: RepositoryRemoval;
-  readonly name: string;
+  /** The name the dialog shows for the repository at a path. */
+  readonly nameOf: (path: string) => string;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const { open, state, cancel } = removal;
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: dialogRef, active: open });
-  useEscapeToCancel(open, state.busy, cancel);
+  useEscapeToCancel(open, state?.busy === true, cancel);
   const descriptionId = useId();
-  if (!open) return null;
-  const title = t("codingWorkbench.repository.removeTitle", { name });
+  if (state === null) return null;
+  const title = t("codingWorkbench.repository.removeTitle", { name: nameOf(state.target) });
   const bodyKey =
     state.stage === "confirm-with-tasks"
       ? "codingWorkbench.repository.removeWithTasksBody"
@@ -199,18 +227,16 @@ export function RepositoryRemoveDialog({
       style={OVERLAY_STYLE}
     >
       <section style={PANEL_STYLE}>
-        <h2 style={{ margin: 0, font: "var(--weight-semibold) var(--text-body) var(--font-ui)" }}>
-          {title}
-        </h2>
-        <p id={descriptionId} style={{ margin: 0, color: "var(--fg-muted)" }}>
+        <h2 style={{ ...DIALOG_TEXT, fontWeight: "var(--weight-semibold)" }}>{title}</h2>
+        <p id={descriptionId} style={{ ...DIALOG_TEXT, color: "var(--fg-muted)" }}>
           {t(bodyKey)}
         </p>
-        {state.failed ? (
-          <p role="alert" style={{ margin: 0, color: "var(--fg-muted)" }}>
-            {t("codingWorkbench.repository.removeFailed")}
+        {state.failure === undefined ? null : (
+          <p role="alert" style={{ ...DIALOG_TEXT, color: "var(--fg-muted)" }}>
+            {t(FAILURE_TEXT[state.failure])}
           </p>
-        ) : null}
-        <RemoveDialogActions removal={removal} t={t} />
+        )}
+        <RemoveDialogActions state={state} removal={removal} t={t} />
       </section>
     </div>
   );

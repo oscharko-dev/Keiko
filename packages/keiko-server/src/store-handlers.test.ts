@@ -1350,34 +1350,126 @@ describe("DELETE /api/projects", () => {
     expect(store.codingHistory?.get(task.id)).toBeUndefined();
   });
 
-  it("refuses to remove a repository with Coding tasks while a run still holds the slot", () => {
-    store.createProject(projDir);
+  function codingTask(title: string): string {
     const task = store.codingHistory?.create({
       projectPath: projDir,
-      title: "Live run",
+      title,
       modelId: "coding",
-      workspaceId: "ws_live",
-      taskId: "task_live",
-      branch: "keiko/task/live",
+      workspaceId: `ws_${String(title.length)}`,
+      taskId: `task_${String(title.length)}`,
+      branch: `keiko/task/${String(title.length)}`,
       operatorDigest: "a".repeat(64),
     });
     if (task === undefined) throw new Error("Coding History store missing");
-    const blocks = vi.fn(() => true);
-    const result = handleDeleteProject(
-      directRouteContext(
-        `/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=true`,
-      ).ctx,
-      deps({
-        codingRuntimeOrchestrator: {
-          blocksWorkspaceSelection: blocks,
-        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
-      }),
+    return task.id;
+  }
+
+  function removalLine(sink: ReturnType<typeof createBufferedServerLogSink>): string {
+    const event = sink.events.find((entry) => entry.op === "project.removal");
+    if (event === undefined) throw new Error("expected a project.removal line");
+    return formatActivityLogProofLine(event);
+  }
+
+  const removeWithHistory = (): ReturnType<typeof directRouteContext> =>
+    directRouteContext(
+      `/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=true`,
     );
-    expect(result.status).toBe(409);
-    expect(result.body).toMatchObject({ error: { code: "ACTIVE_RUN_CONFLICT" } });
-    expect(blocks).toHaveBeenCalledTimes(1);
+
+  it("refuses removing a repository with Coding tasks while a run holds the runtime slot", () => {
+    store.createProject(projDir);
+    const taskId = codingTask("Keep while the run is unsettled");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const orchestrator = {
+        workspaceSelectionBlock: () => ({ cause: "recovery-unacknowledged", runId: "run-1" }),
+      } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"];
+      const result = handleDeleteProject(
+        removeWithHistory().ctx,
+        deps({ codingRuntimeOrchestrator: orchestrator }),
+      );
+      expect(result).toMatchObject({
+        status: 409,
+        body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+      });
+      expect(store.codingHistory?.get(taskId)?.title).toBe("Keep while the run is unsettled");
+      expect(store.listProjects()).toHaveLength(1);
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        status: 409,
+        outcome: "refused-run-active",
+        chatCount: 0,
+        codingHistoryRemoved: false,
+      });
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("purges every removed chat's sealed attachments before the rows and records the removal", () => {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "With an image", "m");
+    codingTask("Removed with its repository");
+    const purged: string[] = [];
+    const attachmentStore = {
+      put: (): never => {
+        throw new Error("not used");
+      },
+      resolve: (): never => {
+        throw new Error("not used");
+      },
+      deleteBound: (): void => undefined,
+      deleteForChat: (projectPath: string, chatId: string): void => {
+        expect(store.listProjects()).toHaveLength(1);
+        purged.push(`${projectPath}|${chatId}`);
+      },
+    };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = handleDeleteProject(
+        removeWithHistory().ctx,
+        deps({ conversationAttachmentStore: attachmentStore }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(purged.filter((entry) => entry.endsWith(`|${chat.id}`))).toHaveLength(1);
+      expect(store.listProjects()).toHaveLength(0);
+      const line = removalLine(sink);
+      expect(expectActivityLogProof("project.removal.outcome", line)).toMatchObject({
+        status: 204,
+        outcome: "removed",
+        codingHistoryRemoved: true,
+        completeness: "complete",
+        loss: "none",
+      });
+      expect(line).not.toContain(projDir);
+      expect(line).not.toContain("With an image");
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("keeps the repository when its attachment purge fails", () => {
+    store.createProject(projDir);
+    store.createChat(projDir, "t", "m");
+    const attachmentStore = {
+      put: (): never => {
+        throw new Error("not used");
+      },
+      resolve: (): never => {
+        throw new Error("not used");
+      },
+      deleteBound: (): void => undefined,
+      deleteForChat: (): never => {
+        throw new Error("sealed store unavailable");
+      },
+    };
+    expect(() =>
+      handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps({ conversationAttachmentStore: attachmentStore }),
+      ),
+    ).toThrow("sealed store unavailable");
     expect(store.listProjects()).toHaveLength(1);
-    expect(store.codingHistory?.get(task.id)?.title).toBe("Live run");
   });
 
   it("rejects a malformed removeCodingHistory flag instead of reading it as consent", async () => {

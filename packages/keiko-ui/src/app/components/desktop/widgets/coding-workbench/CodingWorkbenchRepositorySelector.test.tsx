@@ -166,10 +166,14 @@ describe("CodingWorkbenchRepositorySelector folders the read surface refuses", (
     await user.click(repository);
 
     const refused = screen.getByRole("option", { name: "Keiko, /opt/Keiko, unavailable" });
-    expect(refused).toBeDisabled();
     expect(screen.getByRole("option", { name: "app, /work/app" })).toBeEnabled();
     await user.click(refused);
+    // Choosing it never makes it the working repository: it only offers to remove the
+    // registration, the one thing that can be done with it (#4666).
     expect(onSelect).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove Keiko from Keiko?" }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -445,13 +449,17 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     expect(reconnectRepository).not.toHaveBeenCalled();
   });
 
-  it("keeps a missing folder disabled as unavailable, without a reconnect", async () => {
+  it("never chooses or reconnects a missing folder, and only offers its removal", async () => {
     selectableRepositories.mockResolvedValue([project("/work/app"), project("/work/gone", false)]);
-    const user = await openPicker();
+    const onSelect = vi.fn();
+    const user = await openPicker({ onSelect });
     const option = screen.getByRole("option", { name: "gone, /work/gone, unavailable" });
-    expect(option).toBeDisabled();
     await user.click(option);
     expect(reconnectRepository).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove gone from Keiko?" }),
+    ).toBeInTheDocument();
   });
 
   it("reconnects once on choosing it, then reloads the catalog, then selects it", async () => {
@@ -711,16 +719,20 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     errors.mockRestore();
   });
 
-  it("keeps a refused folder disabled even when its workspace is not current", async () => {
+  it("never reconnects a refused folder even when its workspace is not current", async () => {
     selectableRepositories.mockResolvedValue([
       project("/work/app"),
       { ...drifted, path: "/opt/Keiko", name: "Keiko", readable: false },
     ]);
-    const user = await openPicker();
+    const onSelect = vi.fn();
+    const user = await openPicker({ onSelect });
     const option = screen.getByRole("option", { name: "Keiko, /opt/Keiko, unavailable" });
-    expect(option).toBeDisabled();
     await user.click(option);
     expect(reconnectRepository).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove Keiko from Keiko?" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a visible error and a body-free diagnostic when the reconnect fails", async () => {

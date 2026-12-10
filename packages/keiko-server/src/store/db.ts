@@ -438,12 +438,13 @@ function updateProjectRecord(
   return sqlUpdateProject(db, normalized, patch, options.now());
 }
 
-function deleteProjectRecord(db: DatabaseSync, path: string): void {
+function deleteProjectRecord(db: DatabaseSync, path: string, beforeDelete?: () => void): void {
   const normalized = validateProjectPath(path, { mustExist: false });
   const rootCount = workspaceManifestRootCountForProject(db, normalized);
   if (rootCount !== undefined && rootCount > 1) {
     throw invalidRequest("Project is bound to a multi-root workspace.");
   }
+  beforeDelete?.();
   db.exec("BEGIN IMMEDIATE");
   try {
     deleteSingletonWorkspaceManifestForProject(db, normalized);
@@ -771,8 +772,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     reconnectProject: (path: string): Project => reconnectProjectRecord(db, options, path),
     updateProject: (path: string, patch: UpdateProjectPatch): Project =>
       updateProjectRecord(db, options, path, patch),
-    deleteProject: (path: string): void => {
-      deleteProjectRecord(db, path);
+    deleteProject: (path: string, beforeDelete?: () => void): void => {
+      deleteProjectRecord(db, path, beforeDelete);
     },
     listChats: (projectPath: string, limit?: number) =>
       limit === undefined

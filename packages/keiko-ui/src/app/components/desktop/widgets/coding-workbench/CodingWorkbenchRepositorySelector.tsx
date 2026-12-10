@@ -22,6 +22,8 @@ import {
 import { selectableRepositories } from "./codingWorkbenchRepositories";
 import { locallyAvailable, needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 import { useRepositoryReconnect, type ReconnectOrigin } from "./useRepositoryReconnect";
+import { notifyProjectRemoved } from "../../hooks/useChatSession";
+import { useOptionalActiveWorkspace } from "../../context/ActiveWorkspaceContext";
 import {
   RepositoryRemoveDialog,
   repositoryRemoveOption,
@@ -119,7 +121,9 @@ interface RepositoryOption {
 }
 
 // U-16: a folder that exists but changed since it was added stays enabled — choosing it reconnects
-// it. A folder that is gone, or that the read surface refuses, is disabled with its plain badge.
+// it. A folder that is gone, or that the read surface refuses, carries its plain badge, and choosing
+// it offers to remove the registration: nothing else can be done with it, and a moved folder's old
+// entry would otherwise stay in the list for good (#4666).
 function registeredOption(
   project: ProjectWithAvailability,
   t: CodingWorkbenchTranslate,
@@ -133,7 +137,13 @@ function registeredOption(
   if (needsReconnect(project)) {
     return { ...base, description: t("codingWorkbench.repository.changedReason") };
   }
-  return { ...base, disabled: true, badge: t("codingWorkbench.repository.unavailable") };
+  return { ...base, badge: t("codingWorkbench.repository.unavailable") };
+}
+
+/** A registered repository that cannot be worked in because its folder is gone. */
+function unavailableRegistration(catalog: CatalogState, path: string): boolean {
+  const project = catalog.repositories.find((candidate) => candidate.path === path);
+  return project !== undefined && !locallyAvailable(project) && !needsReconnect(project);
 }
 
 function repositoryOptions(
@@ -231,21 +241,31 @@ function RepositoryMenu({
 function RepositoryChip(props: RepositoryChipProps): ReactNode {
   const { catalog, onSelect, root, t } = props;
   const addition = useRepositoryAddition(t);
-  const removal = useRepositoryRemoval(root, catalog.reload);
-  const name = catalog.repositories.find((project) => project.path === root)?.name;
+  // Removing the chosen repository also ends the window's choice of it: an empty choice and a fresh
+  // read of the server's binding (which no longer names it) return the Workbench to its setup
+  // instead of a removed repository that reads as moved away. The shell's session forgets it too, so
+  // no window starts in it again (#4666).
+  const activeWorkspace = useOptionalActiveWorkspace();
+  const removal = useRepositoryRemoval(root, (removed): void => {
+    notifyProjectRemoved(removed);
+    catalog.reload();
+    if (removed !== root) return;
+    onSelect("");
+    void activeWorkspace?.refresh();
+  });
+  const nameOf = (path: string): string =>
+    catalog.repositories.find((project) => project.path === path)?.name ?? repositoryName(path);
   return (
     <>
       <RepositoryMenu
         {...props}
         onSelect={(value): void => {
-          if (!addition.start(value) && !removal.start(value)) onSelect(value);
+          if (addition.start(value) || removal.start(value)) return;
+          if (value !== root && unavailableRegistration(catalog, value)) removal.startFor(value);
+          else onSelect(value);
         }}
       />
-      <RepositoryRemoveDialog
-        removal={removal}
-        name={name ?? (root === null ? "" : repositoryName(root))}
-        t={t}
-      />
+      <RepositoryRemoveDialog removal={removal} nameOf={nameOf} t={t} />
       <RepositoryAddDialog
         addition={addition}
         onAdded={(path): void => {

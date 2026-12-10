@@ -508,7 +508,7 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
     store,
     workspaceLifecycle: { ...lifecycle, selectLocal },
     codingRuntimeOrchestrator: {
-      blocksWorkspaceSelection: hasLiveRun,
+      workspaceSelectionRefused: hasLiveRun,
       admitWorkspaceSelection,
       hasLiveRun: vi.fn(() => true),
     } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],

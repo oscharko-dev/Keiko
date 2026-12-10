@@ -878,6 +878,73 @@ const CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION = defineActivityLogOperatio
   releaseImpact: "patch",
 });
 
+/** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
+export interface WorkspaceSelectionBlock {
+  readonly cause: "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
+  readonly runId?: string;
+}
+
+/**
+ * A run the previous process left unfinished holds the runtime slot as `recovery-required` at
+ * startup: `interrupted` when this start moved it there, `carried-over` when an earlier start did
+ * and nobody started anew since. While it is unacknowledged every workspace selection is refused,
+ * so a customer log must name it before the first refusal (#4666).
+ */
+const CODING_RUNTIME_RECOVERY_PENDING_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.run.recovery-pending",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRuntimeOrchestrator.startupReconcileNow",
+  fields: {
+    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    revision: { type: "integer", dataClass: "count", required: true },
+    origin: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["interrupted", "carried-over"],
+    },
+    acknowledged: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-startup-recovery"],
+  proofIds: ["coding-runtime.run.recovery-pending.emitted-line"],
+  releaseImpact: "patch",
+});
+
+/**
+ * A workspace selection the runtime refused, under the selection request's own correlation, with
+ * the closed cause: a run still executes, an interrupted run awaits its recovery acknowledgement,
+ * or the runtime manager still holds its slot (#4666).
+ */
+const CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.workspace-selection.refused",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRuntimeOrchestrator.workspaceSelectionRefused",
+  fields: {
+    blockedBy: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["run-executing", "recovery-unacknowledged", "runtime-slot-held"],
+    },
+    runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-workspace-selection"],
+  proofIds: ["coding-runtime.workspace-selection.refused.emitted-line"],
+  releaseImpact: "patch",
+});
+
 const CODING_RUNTIME_DELIVERY_EVIDENCE_UNREADABLE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -2557,10 +2624,10 @@ export class CodingRuntimeOrchestrator {
    * and refuse every switch. A staged undo is committed as at any close. A running run or an
    * unacknowledged recovery still blocks the selection.
    */
-  admitWorkspaceSelection(): Promise<boolean> {
+  admitWorkspaceSelection(correlationId?: string): Promise<boolean> {
     return this.serial(async () => {
       await this.closeUndoWindow("workspace-selected");
-      return !this.blocksWorkspaceSelection();
+      return !this.workspaceSelectionRefused(correlationId);
     });
   }
 
@@ -2597,10 +2664,41 @@ export class CodingRuntimeOrchestrator {
   }
 
   blocksWorkspaceSelection(): boolean {
+    return this.workspaceSelectionBlock() !== undefined;
+  }
+
+  /**
+   * Whether a workspace selection is refused right now; a refusal is recorded with its closed cause
+   * under the selection request's correlation, so the log names what holds the slot (#4666).
+   */
+  workspaceSelectionRefused(correlationId?: string): boolean {
+    const block = this.workspaceSelectionBlock();
+    if (block === undefined) return false;
+    this.deps.activityLog?.write(
+      activityLogEvent(
+        CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION,
+        { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
+        { blockedBy: block.cause, ...(block.runId === undefined ? {} : { runId: block.runId }) },
+      ),
+    );
+    return true;
+  }
+
+  /**
+   * What refuses a workspace selection: a run that still executes, an interrupted run whose
+   * recovery is not acknowledged, or a runtime slot the manager still holds without one.
+   */
+  workspaceSelectionBlock(): WorkspaceSelectionBlock | undefined {
     const current = this.current();
-    if (this.deps.manager.health().status !== "stopped") return true;
-    if (current === undefined) return false;
-    return current.state !== "recovery-required" || current.recoveryAcknowledgedAt === undefined;
+    if (current !== undefined) {
+      if (current.state !== "recovery-required")
+        return { cause: "run-executing", runId: current.runId };
+      if (current.recoveryAcknowledgedAt === undefined)
+        return { cause: "recovery-unacknowledged", runId: current.runId };
+    }
+    const health = this.deps.manager.health();
+    if (health.status === "stopped") return undefined;
+    return { cause: "runtime-slot-held", runId: health.activeRunId };
   }
   snapshot(): PublicSnapshot {
     const visibleRunId = this.activeRunId ?? this.settledRunId;
@@ -4487,7 +4585,9 @@ export class CodingRuntimeOrchestrator {
 
   /** Synchronous bootstrap boundary used before the HTTP dependency graph becomes observable. */
   startupReconcileNow(): void {
-    this.deps.snapshots.markNonterminalRecoveryRequired(this.now().toISOString());
+    const interrupted = new Set(
+      this.deps.snapshots.markNonterminalRecoveryRequired(this.now().toISOString()),
+    );
     // #3401: a description attempt still `dispatched` from a prior process has no live promise to
     // resume — it is reconciled to a closed blocked status, never silently re-run or lost.
     this.reconcileInterruptedDescriptionJobs(this.description);
@@ -4513,6 +4613,18 @@ export class CodingRuntimeOrchestrator {
         provenanceDigest: snapshot.provenanceDigest,
       });
       this.deps.safeActivityProjection?.markUnavailable(snapshot.runId);
+      this.deps.activityLog?.write(
+        activityLogEvent(
+          CODING_RUNTIME_RECOVERY_PENDING_OPERATION,
+          { correlationId: runtimeDiagnosticCorrelationId(snapshot.runId) },
+          {
+            runId: snapshot.runId,
+            revision: snapshot.revision,
+            origin: interrupted.has(snapshot.runId) ? "interrupted" : "carried-over",
+            acknowledged: snapshot.recoveryAcknowledgedAt !== undefined,
+          },
+        ),
+      );
     }
     this.pruneSettled();
     this.activeRunId = this.deps.snapshots.listRecentActive(1)[0]?.runId;

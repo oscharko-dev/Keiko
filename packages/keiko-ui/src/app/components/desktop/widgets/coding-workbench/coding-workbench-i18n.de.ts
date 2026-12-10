@@ -592,6 +592,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removing": "Wird entfernt…",
   "codingWorkbench.repository.removeFailed":
     "Keiko konnte dieses Repository nicht entfernen. Versuche es erneut.",
+  "codingWorkbench.repository.removeRunActive":
+    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Beende ihn oder bestätige die Wiederherstellung und entferne das Repository dann.",
   "codingWorkbench.repository.search": "Repositories suchen",
   "codingWorkbench.repository.searchBranch": "Branches suchen",
   "codingWorkbench.repository.noMatches": "Keine passenden Repositories.",
