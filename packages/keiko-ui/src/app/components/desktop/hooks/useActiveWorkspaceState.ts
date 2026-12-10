@@ -34,6 +34,7 @@ import {
   restoreVerifiedActiveTaskWorkspace,
   TaskWorkspaceRestoreVerificationError,
 } from "@/lib/verified-task-workspace-restore";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
@@ -184,6 +185,13 @@ async function runMutation(action: () => Promise<unknown>): Promise<MutationOutc
   }
 }
 
+// Only the server's own answer that it refused a request proves the mutation changed nothing. A
+// request that failed in transport, a response that could not be read, a server failure or a step
+// after the request may have applied it, so the binding shown is no longer confirmed (#4667).
+function provenRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
 function errorCodeOf(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
   return typeof error.code === "string" ? error.code : undefined;
@@ -318,6 +326,22 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
   // newer operation owns the state commit while any request is still executing, and the last one to
   // answer owns the final one. A reload that itself fails after an applied mutation surfaces as
   // `error` without denying that the mutation happened.
+  // A failed mutation is `false` either way. A proven refusal leaves the binding read last standing;
+  // an uncertain outcome marks it unconfirmed and reads it again, so the surface ends on what the
+  // server holds instead of a binding the failed request may already have replaced.
+  const settleFailedMutation = useCallback(
+    async (error: unknown, latest: boolean): Promise<false> => {
+      if (provenRefusal(error)) {
+        if (latest) dispatch(failure("refused", error, t));
+        return false;
+      }
+      if (latest) dispatch(failure("read-failed", error, t));
+      if (latest || inFlightMutationsRef.current === 0) await commitServerTruth("reconcile");
+      return false;
+    },
+    [commitServerTruth, t],
+  );
+
   const mutate = useCallback(
     async (action: () => Promise<unknown>): Promise<boolean> => {
       const mutationSeq = (mutationSeqRef.current += 1);
@@ -327,10 +351,9 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       const outcome = await runMutation(action);
       inFlightMutationsRef.current -= 1;
       if (!outcome.ok) {
-        if (mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq) {
-          dispatch(failure("refused", outcome.error, t));
-        }
-        return false;
+        const latest =
+          mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq;
+        return settleFailedMutation(outcome.error, latest);
       }
       // `mutationSeqRef` orders the CLIENT's commits; it cannot un-apply a request the server is
       // already executing. Two switches in flight settle in whatever order the server answers, so
@@ -344,7 +367,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       await commitServerTruth(superseded ? "reconcile" : "settle");
       return true;
     },
-    [commitServerTruth, t],
+    [commitServerTruth, settleFailedMutation],
   );
 
   const switchTo = useCallback(

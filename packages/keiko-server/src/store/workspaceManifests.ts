@@ -12,6 +12,11 @@ import {
   inspectWorkspaceRootDescriptor,
   reviseWorkspaceManifest,
 } from "../workspace-manifest-identity.js";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { ServerLogSink } from "../observability/index.js";
 import { inspectWorkspaceRootIdentity } from "../workspace-root-identity.js";
 import { projectExists, projectLocationUnreadable } from "./errors.js";
 import type {
@@ -358,6 +363,27 @@ export function takeReleasedObjectIdentityRoots(): readonly string[] {
   return releasedRootRefs.splice(0);
 }
 
+/**
+ * One part of a write in its own savepoint, with the release record kept in step with the rows: a
+ * rolled-back part also undid the identities it released, so they are forgotten with it, while what
+ * earlier parts released stays to be logged once the write commits (#4667). `open` returns the mark
+ * `rollBack` returns the record to.
+ */
+export function openReleaseSavepoint(db: DatabaseSync): number {
+  db.exec("SAVEPOINT keiko_release_scope");
+  return releasedRootRefs.length;
+}
+
+export function closeReleaseSavepoint(db: DatabaseSync): void {
+  db.exec("RELEASE keiko_release_scope");
+}
+
+export function rollBackReleaseSavepoint(db: DatabaseSync, mark: number): void {
+  db.exec("ROLLBACK TO keiko_release_scope");
+  db.exec("RELEASE keiko_release_scope");
+  releasedRootRefs.length = mark;
+}
+
 export function migrateWorkspaceRootObjectIdentities(db: DatabaseSync): void {
   const rows = db
     .prepare("SELECT root_ref, canonical_root, identity_digest FROM workspace_manifest_roots")
@@ -564,16 +590,46 @@ export function migrateLegacyProjectManifests(db: DatabaseSync): void {
   }
 }
 
+const STORE_WORKSPACE_MANIFEST_REPAIR_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "store.workspace-manifest.repaired",
+  category: "setup",
+  owner: "keiko-server",
+  emitter: "store.workspaceManifests.repairOrphanWorkspaceManifests",
+  fields: {
+    removedCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "none",
+  lifecycle: "end",
+  analyzerProjection: "capability",
+  failureClasses: ["ui-store-migration"],
+  proofIds: ["store.workspace-manifest.repaired.count"],
+  releaseImpact: "patch",
+});
+
 /**
  * A manifest that has no root rows serves nothing and makes every workspace read as unavailable. An
  * upgrade from a schema below 15 used to leave one behind (the backfill wrote the manifest, then its
  * root insert failed); a store that already took that upgrade is repaired here on open. Idempotent.
+ * A repair that removed anything says how many manifests it removed (#4667).
  */
-export function repairOrphanWorkspaceManifests(db: DatabaseSync): void {
-  db.prepare(
-    `DELETE FROM workspace_manifests WHERE NOT EXISTS (
-       SELECT 1 FROM workspace_manifest_roots r WHERE r.workspace_id = workspace_manifests.workspace_id)`,
-  ).run();
+export function repairOrphanWorkspaceManifests(
+  db: DatabaseSync,
+  activityLog?: ServerLogSink,
+): void {
+  const removed = db
+    .prepare(
+      `DELETE FROM workspace_manifests WHERE NOT EXISTS (
+         SELECT 1 FROM workspace_manifest_roots r
+         WHERE r.workspace_id = workspace_manifests.workspace_id)`,
+    )
+    .run();
+  const removedCount = Number(removed.changes);
+  if (removedCount === 0) return;
+  activityLog?.write(
+    activityLogEvent(STORE_WORKSPACE_MANIFEST_REPAIR_OPERATION, {}, { removedCount }),
+  );
 }
 
 /**
@@ -594,22 +650,21 @@ function restoreReleasedProjects(
   const read = db.prepare("SELECT path, name FROM projects WHERE path = ?");
   for (const projectPath of input.releasedProjectPaths) {
     // A savepoint keeps a failed restore from committing a half-written manifest (the row inserted
-    // without its root rows) while leaving the membership change itself intact.
-    db.exec("SAVEPOINT keiko_restore_released_root");
+    // without its root rows), or an identity release it made, while leaving the membership change
+    // itself intact. The same per-row tolerance the D9 migration documents: a root whose directory
+    // no longer exists cannot be re-inspected, and a root that is already gone from disk must stay
+    // removable. That project then stays pre-manifest, which downstream code already fails closed
+    // on (#2613). The failure is not swallowed — it is handed to the caller's sink, which turns it
+    // into a redacted operator diagnostic carrying the reason, not just a count.
+    const mark = openReleaseSavepoint(db);
     try {
       const project = read.get(projectPath) as unknown as ProjectRow | undefined;
       if (project !== undefined) {
         ensureProjectWorkspaceManifest(db, project.path, project.name, now);
       }
-      db.exec("RELEASE keiko_restore_released_root");
+      closeReleaseSavepoint(db);
     } catch (error) {
-      // The same per-row tolerance the D9 migration documents: a root whose directory no longer
-      // exists cannot be re-inspected, and a root that is already gone from disk must stay
-      // removable. That project then stays pre-manifest, which downstream code already fails closed
-      // on (#2613). The failure is not swallowed — it is handed to the caller's sink, which turns
-      // it into a redacted operator diagnostic carrying the reason, not just a count.
-      db.exec("ROLLBACK TO keiko_restore_released_root");
-      db.exec("RELEASE keiko_restore_released_root");
+      rollBackReleaseSavepoint(db, mark);
       input.onReleasedRestoreFailure?.(projectPath, error);
     }
   }

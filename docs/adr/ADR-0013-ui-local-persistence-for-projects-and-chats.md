@@ -961,15 +961,31 @@ retain those decisions. The registered Activity Log records only identity digest
 `DELETE /api/projects` removes a repository together with its chats, its messages and its single-root
 workspace manifest in one transaction. A repository that still holds Coding tasks is refused with
 `409 PROJECT_HAS_CODING_TASKS` unless the person confirmed with `removeCodingHistory=true`, which
-deletes the tasks with it; a Coding run that holds the runtime slot, including one whose recovery has
-not been confirmed, refuses even a confirmed removal with `409 ACTIVE_RUN_CONFLICT`, so a run's
-history never vanishes under it. A repository that is one root of a multi-root workspace is refused
-with `400`. The sealed image attachments of the removed chats are enumerated before the rows go (a
-vault fault leaves the repository in place for a retry) and deleted only after the commit; a failed
-deletion is reported once as a body-free diagnostic and never fails the removal. The route records
-`project.removal`.
+deletes the tasks with it. That confirmation needs the paired app session that reading Coding History
+needs: without it the route answers `404 CODING_HISTORY_UNAVAILABLE` before it looks for tasks
+(ADR-0141 D6). A confirmed removal is then decided and written inside the Coding runtime's serial
+lane, so no run can start in between. A run of this repository that is executing, awaits the
+acknowledgement of its recovery or holds the runtime slot unsettled refuses it with
+`409 ACTIVE_RUN_CONFLICT`, so a run's history never vanishes under it; a run whose repository is not
+known counts as this repository's. A run of another repository never refuses it, and a settled run
+of this repository that still holds the slot after its undo window does not either: the removal
+reaps it. The removed repository's own undo window closes only after the removal committed, so a
+removal that fails leaves it open. A repository that is one root of a multi-root workspace is refused
+with `400`.
 
-A folder that moved on disk registers at its new location without a conflict: the stale registration
-that still holds the folder's object identity keeps its project but loses that identity (ADR-0147 D1),
-while a holder whose directory still is that object stays a `409` conflict. A registration the
-operating system can no longer name stays listed as unavailable and removable.
+The sealed image attachments of the removed chats are enumerated before the rows go and deleted only
+after the commit. A vault that cannot be listed, or a record that cannot be read for another reason,
+leaves the repository in place for a retry. A record that cannot be decrypted names no chat, so it
+is neither deleted nor allowed to block the removal: it stays on disk and is counted as
+`attachmentsUnreadable`. A failed deletion after the commit is reported once as a body-free
+diagnostic and never fails the removal. The route records `project.removal`.
+
+A folder that moved on disk registers at its new location without a conflict once its old location
+is proven not to be it any more: the old path is gone, is no directory, or names another object. The
+stale registration that still holds the folder's object identity then keeps its project but loses
+that identity (ADR-0147 D1). A holder whose directory still is that object stays a
+`409 PROJECT_EXISTS` conflict. A holder whose old path cannot be read at all (an inaccessible parent)
+proves neither, so the registration is refused with `409 PROJECT_LOCATION_UNREADABLE` and the identity
+stays where it is: restore access to the old location or remove its registration, then register the
+folder again. A registration the operating system can no longer name stays listed as unavailable and
+removable.

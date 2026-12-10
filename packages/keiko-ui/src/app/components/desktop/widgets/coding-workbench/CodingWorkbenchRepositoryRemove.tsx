@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -158,21 +159,30 @@ type SetRemovalState = (
 // shows, but a removal that did happen is always told to the catalog and the session.
 type AttemptCounter = { current: number };
 
-/** What a removal that happened sets in motion; a failing follow-up never reads as a failed removal. */
+type FinishRemoval = (target: string, attemptId: number) => void;
+
+/**
+ * What a removal that happened sets in motion; a failing follow-up never reads as a failed removal.
+ * Only the attempt the dialog still waits for closes it: an earlier, cancelled attempt that lands
+ * later leaves a newer one in charge (#4667). The follow-up is the window's latest, so it reads the
+ * selection and the session as they are when the removal lands, not as they were when it was sent.
+ */
 function useFinishRemoval(
   attempt: AttemptCounter,
   setState: SetRemovalState,
-  onRemoved: (path: string) => void,
-): (target: string) => void {
+  onRemoved: { readonly current: (path: string) => void },
+): FinishRemoval {
   return useCallback(
-    (target: string): void => {
-      attempt.current += 1;
-      setState((current) => (current?.target === target ? null : current));
+    (target: string, attemptId: number): void => {
+      if (attempt.current === attemptId) {
+        attempt.current += 1;
+        setState((current) => (current?.target === target ? null : current));
+      }
       // An open Coding History still lists the tasks that went with the repository, and a window
       // may still show or follow one of them.
       notifyCodingHistoryRepositoryRemoved(target);
       try {
-        onRemoved(target);
+        onRemoved.current(target);
       } catch (error) {
         reportClientDiagnostic("[keiko] coding workbench repository removal follow-up failed", {
           kind: "other",
@@ -191,7 +201,7 @@ function submitRemoval(
   state: RemovalState,
   attempt: AttemptCounter,
   setState: SetRemovalState,
-  finish: (target: string) => void,
+  finish: FinishRemoval,
 ): void {
   const mine = ++attempt.current;
   const { target, stage } = state;
@@ -204,12 +214,12 @@ function submitRemoval(
   deleteProject(target, { removeCodingHistory: stage === "confirm-with-tasks" }).then(
     () => {
       clearTimeout(deadline);
-      finish(target);
+      finish(target, mine);
     },
     (error: unknown) => {
       clearTimeout(deadline);
       if (alreadyRemoved(error)) {
-        finish(target);
+        finish(target, mine);
         return;
       }
       if (attempt.current !== mine) return;
@@ -245,7 +255,11 @@ export function useRepositoryRemoval(
     setState(null);
   }, []);
   useArmSecondQuestion(state, setState);
-  const finish = useFinishRemoval(attempt, setState, onRemoved);
+  const latestOnRemoved = useRef(onRemoved);
+  useLayoutEffect(() => {
+    latestOnRemoved.current = onRemoved;
+  });
+  const finish = useFinishRemoval(attempt, setState, latestOnRemoved);
   const confirm = useCallback((): void => {
     if (state === null || state.busy || !state.armed) return;
     submitRemoval(state, attempt, setState, finish);

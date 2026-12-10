@@ -13,6 +13,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
 } from "@/lib/optional-widget-i18n";
 import type { ProjectWithAvailability } from "@/lib/types";
+import { unreadableLocation } from "../../../windows/listedRegistration";
 import { Icons } from "../../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import {
@@ -82,50 +83,98 @@ export function RepositoryErrorNotice({ error, onRetry }: RepositoryErrorNoticeP
   );
 }
 
+const UNAVAILABLE_BADGE_STYLE = {
+  flex: "none",
+  fontSize: 11,
+  fontWeight: 600,
+  color: "var(--fg-muted)",
+  border: "1px solid var(--line-soft)",
+  borderRadius: 999,
+  padding: "1px 8px",
+} as const;
+
+/**
+ * A repository whose location Keiko cannot read right now. It cannot be opened, so it reads as
+ * unavailable and says where it is removed instead of failing when chosen (#4667).
+ */
+function UnavailableRepositoryRow({ repo }: { readonly repo: ProjectWithAvailability }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const noteId = `git-unavailable-${repo.path}`;
+  return (
+    <button
+      type="button"
+      aria-disabled="true"
+      aria-describedby={noteId}
+      style={{ ...recentRowStyle(false), cursor: "default" }}
+      title={repo.path}
+    >
+      <span aria-hidden="true" style={{ ...RECENT_MEDALLION_STYLE, opacity: 0.6 }}>
+        <FolderIcon size={16} />
+      </span>
+      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
+        <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--fg-muted)" }}>
+          {repo.name}
+        </span>
+        <span style={MONO_PATH_STYLE}>{repo.path}</span>
+        <span id={noteId} style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12 }}>
+          {t("gitClientWindow.ui.repositoryUnreadableNote")}
+        </span>
+      </span>
+      <span style={UNAVAILABLE_BADGE_STYLE}>{t("gitClientWindow.ui.repositoryUnavailable")}</span>
+    </button>
+  );
+}
+
+function AvailableRepositoryRow({
+  repo,
+  onSelect,
+}: {
+  readonly repo: ProjectWithAvailability;
+  readonly onSelect: (path: string) => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      style={recentRowStyle(false)}
+      title={repo.path}
+      onClick={() => onSelect(repo.path)}
+    >
+      <span aria-hidden="true" style={RECENT_MEDALLION_STYLE}>
+        <FolderIcon size={16} />
+      </span>
+      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
+        <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--fg)" }}>{repo.name}</span>
+        <span style={MONO_PATH_STYLE}>{repo.path}</span>
+      </span>
+      <span aria-hidden="true" style={{ color: "var(--fg-faint)" }}>
+        <ChevronRIcon size={15} />
+      </span>
+    </button>
+  );
+}
+
+const REPOSITORY_LIST_STYLE = {
+  listStyle: "none",
+  margin: 0,
+  padding: 0,
+  display: "flex",
+  flexDirection: "column",
+  gap: 8,
+} as const;
+
 function RepositoryList({
   repositories,
   onSelect,
 }: Pick<RecentRepositoriesProps, "repositories" | "onSelect">): ReactNode {
   return (
-    <ul
-      style={{
-        listStyle: "none",
-        margin: 0,
-        padding: 0,
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-      }}
-    >
+    <ul style={REPOSITORY_LIST_STYLE}>
       {repositories.map((repo) => (
         <li key={repo.path}>
-          <button
-            type="button"
-            style={recentRowStyle(false)}
-            title={repo.path}
-            onClick={() => onSelect(repo.path)}
-          >
-            <span aria-hidden="true" style={RECENT_MEDALLION_STYLE}>
-              <FolderIcon size={16} />
-            </span>
-            <span
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 2,
-                minWidth: 0,
-                flex: 1,
-              }}
-            >
-              <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--fg)" }}>
-                {repo.name}
-              </span>
-              <span style={MONO_PATH_STYLE}>{repo.path}</span>
-            </span>
-            <span aria-hidden="true" style={{ color: "var(--fg-faint)" }}>
-              <ChevronRIcon size={15} />
-            </span>
-          </button>
+          {unreadableLocation(repo) ? (
+            <UnavailableRepositoryRow repo={repo} />
+          ) : (
+            <AvailableRepositoryRow repo={repo} onSelect={onSelect} />
+          )}
         </li>
       ))}
     </ul>

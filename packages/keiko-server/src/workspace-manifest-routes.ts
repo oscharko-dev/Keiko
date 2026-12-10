@@ -168,7 +168,7 @@ function reportRootBindingFailure(
  */
 function reportRestoreFailureClasses(
   deps: UiHandlerDeps,
-  workspaceId: string,
+  correlationId: string,
   restoreFailureClasses: readonly string[],
 ): void {
   const occurrencesByClass = new Map<string, number>();
@@ -177,7 +177,7 @@ function reportRestoreFailureClasses(
   }
   for (const [errorClass, occurrenceCount] of occurrencesByClass) {
     emitServerDiagnostic(deps.diagnostics, {
-      correlationId: workspaceId,
+      correlationId,
       timestamp: new Date().toISOString(),
       operation: "workspace.root.restore.reason",
       source: "workspace-manifest-routes",
@@ -197,12 +197,15 @@ function reportRestoreFailureClasses(
  * changing membership changes every member's composed authority. `invalidatedRoots` is only the
  * roots that left or were replaced — dropping a surviving root's per-root settings because a
  * sibling was removed would destroy state the human never touched.
+ *
+ * Every post-commit diagnostic carries the request's correlation id, so a degradation behind a 200
+ * joins the timeline of the request that caused it (#4667).
  */
 async function applyRootBindingChanges(
   deps: UiHandlerDeps,
   result: WorkspaceManifestMutationResult,
+  correlationId: string,
 ): Promise<void> {
-  const workspaceId = result.manifest.workspaceId;
   deps.workspaceScriptTrust?.recomputeForRoots?.(result.affectedRoots);
   // A root that left with no workspace of its own stays registered and undispatchable. The
   // membership change is already committed and must not be undone for it, but the loss is a real
@@ -212,13 +215,13 @@ async function applyRootBindingChanges(
   if (result.unrestoredProjectPaths.length > 0) {
     reportRootBindingFailure(
       deps,
-      workspaceId,
+      correlationId,
       "workspace.root.restore",
       new WorkspaceRootNotRestoredError(),
       result.unrestoredProjectPaths.length,
     );
   }
-  reportRestoreFailureClasses(deps, workspaceId, result.restoreFailureClasses);
+  reportRestoreFailureClasses(deps, correlationId, result.restoreFailureClasses);
   const invalidate = deps.editorSettingsControl?.invalidateRoot;
   if (invalidate === undefined) return;
   // The membership change is already committed, so a propagation failure must not be reported as
@@ -231,7 +234,7 @@ async function applyRootBindingChanges(
   await Promise.all(
     result.invalidatedRoots.map((root) =>
       invalidate(root).catch((error: unknown): void => {
-        reportRootBindingFailure(deps, workspaceId, "workspace.root.settings.invalidate", error);
+        reportRootBindingFailure(deps, correlationId, "workspace.root.settings.invalidate", error);
       }),
     ),
   );
@@ -310,7 +313,7 @@ async function handleRootMutation(
     const service = new WorkspaceManifestService(deps.store, ctx.correlationId);
     const dispatch = dispatchForWorkspace(body, ctx.params.workspaceId ?? "");
     const result = mutate(service, dispatch, body, ctx);
-    await applyRootBindingChanges(deps, result);
+    await applyRootBindingChanges(deps, result, correlationIdOrUnknown(ctx.correlationId));
     return { status: 200, body: { manifest: result.manifest } };
   } catch (error) {
     reportRootBindingFailure(deps, correlationIdOrUnknown(ctx.correlationId), operation, error);

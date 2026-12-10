@@ -275,6 +275,9 @@ export interface WorkspaceLifecycleService {
   readonly getActive: (correlationId?: string) => ActiveWorkspaceView | undefined;
   // ATOMIC SWITCH: activate/resume the target via the #445 service, then persist it as the pointer.
   readonly setActive: (request: SetActiveWorkspaceRequest) => Promise<ActiveWorkspaceView>;
+  // Whether a pointer is stored, proven or not: a pointer whose binding cannot be proven right now (a
+  // renamed checkout, an unreadable repository) reads as no active workspace yet still points at one.
+  readonly hasActivePointer: () => boolean;
   // Clear the pointer → unbound mode. Does not change any instance lifecycle state. Idempotent.
   readonly clearActive: () => void;
   // active → paused. Clears the pointer iff the paused workspace was the active one.

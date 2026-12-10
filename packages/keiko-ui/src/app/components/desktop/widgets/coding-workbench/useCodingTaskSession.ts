@@ -131,6 +131,13 @@ interface TaskLoader {
   readonly load: LoadTask;
   /** What `retry` repeats: the last foreground operation that failed. */
   readonly retryOperation: { current: (() => void) | undefined };
+  /** The task read still under way, and the repository it reads in; none once it settled. */
+  readonly reading: { current: PendingTaskRead | undefined };
+}
+
+interface PendingTaskRead {
+  readonly taskId: string;
+  readonly root: string | undefined;
 }
 
 export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
@@ -440,12 +447,24 @@ function continuesInto(
   );
 }
 
-function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
+type TaskLoaderState = Pick<
+  TaskLoader,
+  "detail" | "setDetail" | "pending" | "setPending" | "error" | "setError"
+>;
+
+function useTaskLoaderState(): TaskLoaderState {
   const [detail, setDetail] = useState<CodingHistoryDetail | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
+  return { detail, setDetail, pending, setPending, error, setError };
+}
+
+function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
+  const state = useTaskLoaderState();
+  const { detail, setDetail, setPending, setError } = state;
   const sequence = useRef(0);
   const retryOperation = useRef<(() => void) | undefined>(undefined);
+  const reading = useRef<PendingTaskRead | undefined>(undefined);
   const shown = useRef(detail);
   shown.current = detail;
   const scopeRevision = useHistoryScope(latest, detail, setDetail, sequence);
@@ -453,6 +472,7 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
     async (id: string, activate: boolean, followed?: "initial" | "refresh"): Promise<void> => {
       const seq = ++sequence.current;
       const operation = historyLoad(id, scopeRevision.current.scope);
+      reading.current = { taskId: id, root: operation.scope.root };
       const background = followed === "refresh";
       // A failed read for another task must never leave the previous task's conversation id
       // attached to the composer. A refresh of the same task may retain its visible history.
@@ -475,22 +495,15 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
         if (seq === sequence.current)
           reportLoadFailure(cause, operation, scopeRevision.current.scope, background, setError);
       } finally {
-        if (seq === sequence.current) setPending(false);
+        if (seq === sequence.current) {
+          setPending(false);
+          reading.current = undefined;
+        }
       }
     },
-    [latest, scopeRevision],
+    [latest, scopeRevision, setDetail, setPending, setError],
   );
-  return {
-    detail,
-    setDetail,
-    pending,
-    setPending,
-    error,
-    setError,
-    load,
-    sequence,
-    retryOperation,
-  };
+  return { ...state, load, sequence, retryOperation, reading };
 }
 
 interface TaskReadContext {
@@ -742,7 +755,12 @@ interface RemovedRepositoryRefs {
   readonly controller: TaskLoader;
 }
 
-/** Lets go of the removed repository's tasks: the one shown, the one remembered, the run followed. */
+/**
+ * Lets go of the removed repository's tasks: the one shown, the one remembered, the one still being
+ * read, the run followed. A read under way for the removed repository is retired even while no task
+ * is shown (the first read of a window), so its late "not found" neither fails the window nor leaves
+ * a Retry that reads the deleted task again, and it no longer holds the window busy (#4667).
+ */
 function forgetRemovedRepository(removed: string, refs: RemovedRepositoryRefs): void {
   const { latest, shown, ignoredRun, scopeTasks, controller } = refs;
   const detail = shown.current;
@@ -755,11 +773,27 @@ function forgetRemovedRepository(removed: string, refs: RemovedRepositoryRefs): 
   const snapshot = latest.current.snapshot;
   if (snapshot?.conversationId !== undefined && gone.has(snapshot.conversationId))
     ignoredRun.current = snapshot.runId;
-  if (!shownGone) return;
+  if (shownGone || readsRemovedTask(controller.reading.current, removed, gone))
+    retireTaskRead(controller, shownGone);
+}
+
+function readsRemovedTask(
+  read: PendingTaskRead | undefined,
+  removed: string,
+  gone: ReadonlySet<string | undefined>,
+): boolean {
+  return read !== undefined && (read.root === removed || gone.has(read.taskId));
+}
+
+// The read under way ends without a result: no failure, no Retry, nothing pending; the task shown
+// goes only when it was the removed repository's.
+function retireTaskRead(controller: TaskLoader, clearShown: boolean): void {
   controller.sequence.current += 1;
+  controller.reading.current = undefined;
   controller.retryOperation.current = undefined;
   controller.setError(false);
-  controller.setDetail(null);
+  controller.setPending(false);
+  if (clearShown) controller.setDetail(null);
 }
 
 /**

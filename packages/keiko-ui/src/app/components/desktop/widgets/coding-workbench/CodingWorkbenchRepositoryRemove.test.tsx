@@ -2,7 +2,7 @@
 // explicit confirmation; a repository that holds Coding tasks asks a second, explicit question.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within, type RenderResult } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -89,6 +89,7 @@ function activeWorkspace(refresh: () => Promise<boolean>): ActiveWorkspaceApi {
 }
 
 interface MenuOptions {
+  readonly root?: string;
   readonly locked?: boolean;
   readonly others?: readonly ProjectWithAvailability[];
   readonly onSelect?: (root: string) => void;
@@ -104,7 +105,7 @@ function selector(options: MenuOptions): ReactNode {
     >
       <AnnouncerProvider>
         <CodingWorkbenchRepositorySelector
-          root="/work/app"
+          root={options.root ?? "/work/app"}
           branch={null}
           location="local"
           locked={options.locked ?? false}
@@ -119,6 +120,9 @@ function selector(options: MenuOptions): ReactNode {
   );
 }
 
+// The last rendered selector, so a test can show the window's later state (another repository).
+let rendered: RenderResult | undefined;
+
 async function openMenu(options: MenuOptions = {}): Promise<ReturnType<typeof userEvent.setup>> {
   const user = userEvent.setup(options.userOptions);
   selectableRepositories.mockResolvedValue([project("/work/app"), ...(options.others ?? [])]);
@@ -130,7 +134,7 @@ async function openMenu(options: MenuOptions = {}): Promise<ReturnType<typeof us
     branches: [{ name: "main", headRefHash: "a".repeat(40), current: true }],
     truncated: false,
   });
-  render(selector(options));
+  rendered = render(selector(options));
   const repository = screen.getByRole("combobox", { name: "Choose coding repository" });
   await waitFor(() => expect(repository).toBeEnabled());
   await user.click(repository);
@@ -153,6 +157,34 @@ async function armedSecondQuestion(): Promise<HTMLElement> {
   });
   return second;
 }
+
+/**
+ * Holds the second question's arming clock still until the test moves it, so a slow runner cannot
+ * arm it while the pointer acts (#4667). Testing Library drives a faked clock only through `jest`'s
+ * timer API, which the stub lends it; the user acts without delays, so nothing else waits on it.
+ */
+async function withHeldArmingClock(run: () => Promise<void>): Promise<void> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal("jest", {
+    advanceTimersByTime: (ms: number): void => {
+      vi.advanceTimersByTime(ms);
+    },
+  });
+  try {
+    await run();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+}
+
+async function advanceClock(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+const UNHURRIED = { userOptions: { delay: null } } as const;
 
 /** The failure the open dialog shows (the shell's own announcer regions are alerts, too). */
 function dialogAlert(): Promise<HTMLElement> {
@@ -425,38 +457,51 @@ describe("the second question for a repository with Coding tasks", () => {
   // deletes the Coding tasks. The second click of a double click must not answer it.
   it("is not answered by the second click of a double click", async () => {
     deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
-    const user = await openDialog();
-    await user.dblClick(screen.getByRole("button", { name: "Remove" }));
-    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
-    expect(deleteProject).toHaveBeenCalledTimes(1);
-    expect(deleteProject).toHaveBeenCalledWith("/work/app", { removeCodingHistory: false });
-    // Nothing was removed: the question is still there to be read.
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
-    expect(second).toHaveAttribute("aria-disabled", "true");
+    const user = await openDialog(UNHURRIED);
+    await withHeldArmingClock(async () => {
+      await user.dblClick(screen.getByRole("button", { name: "Remove" }));
+      await advanceClock(0);
+      const second = screen.getByRole("button", { name: "Remove with Coding tasks" });
+      expect(deleteProject).toHaveBeenCalledTimes(1);
+      expect(deleteProject).toHaveBeenCalledWith("/work/app", { removeCodingHistory: false });
+      // Nothing was removed: the question is still there to be read.
+      expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
+      expect(second).toHaveAttribute("aria-disabled", "true");
+    });
   });
 
   // In a browser the first answer often arrives between the two clicks: the second click then lands
   // on the inert destructive button and focuses it, where a later Enter would answer it.
   it("keeps focus on Cancel when a double click lands on the unarmed second question", async () => {
     deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
-    const user = await openDialog();
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
-    await user.dblClick(second);
-    expect(deleteProject).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    const user = await openDialog(UNHURRIED);
+    await withHeldArmingClock(async () => {
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      await advanceClock(0);
+      const second = screen.getByRole("button", { name: "Remove with Coding tasks" });
+      await advanceClock(SECOND_QUESTION_ARM_MS - 1);
+      await user.dblClick(second);
+      expect(deleteProject).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    });
   });
 
   it("ignores a click on the second question before it is armed, and answers one after", async () => {
     deleteProject.mockRejectedValueOnce(HAS_TASKS()).mockResolvedValue(undefined);
-    const user = await openDialog();
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    const second = await screen.findByRole("button", { name: "Remove with Coding tasks" });
-    await user.click(second);
-    expect(deleteProject).toHaveBeenCalledTimes(1);
-    await armedSecondQuestion();
-    await user.click(second);
-    await waitFor(() => expect(deleteProject).toHaveBeenCalledTimes(2));
+    const user = await openDialog(UNHURRIED);
+    await withHeldArmingClock(async () => {
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      await advanceClock(0);
+      const second = screen.getByRole("button", { name: "Remove with Coding tasks" });
+      await advanceClock(SECOND_QUESTION_ARM_MS - 1);
+      await user.click(second);
+      expect(deleteProject).toHaveBeenCalledTimes(1);
+      await advanceClock(1);
+      expect(second).toHaveAttribute("aria-disabled", "false");
+      await user.click(second);
+      await advanceClock(0);
+      expect(deleteProject).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("moves focus to Cancel and announces the second question to a screen reader", async () => {
@@ -606,6 +651,64 @@ describe("a removal that cannot be completed", () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith(""));
+  });
+
+  it("leaves a newer removal in charge when a cancelled one lands later", async () => {
+    let finishFirst: () => void = () => undefined;
+    let failSecond: (error: unknown) => void = () => undefined;
+    deleteProject
+      .mockReturnValueOnce(new Promise<void>((resolve) => (finishFirst = resolve)))
+      .mockReturnValueOnce(new Promise<void>((_resolve, reject) => (failSecond = reject)));
+    const onSelect = vi.fn();
+    const user = await openDialog({ onSelect });
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+    await user.click(screen.getByRole("option", { name: "Remove repository…" }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await act(async () => {
+      finishFirst();
+      await Promise.resolve();
+    });
+    // The first removal happened and is told; the dialog still waits for the second attempt.
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith(""));
+    expect(screen.getByRole("button", { name: "Removing…" })).toBeInTheDocument();
+    await act(async () => {
+      failSecond(new ApiError("INTERNAL", "failed", 500));
+      await Promise.resolve();
+    });
+    expect(await dialogAlert()).toBeInTheDocument();
+  });
+
+  it("reads the window's current repository and session when a cancelled removal lands", async () => {
+    let finish: () => void = () => undefined;
+    deleteProject.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    sessionCatalog.current = {
+      activeProject: project("/work/app"),
+      projects: [project("/work/app"), project("/work/other")],
+    };
+    const onSelect = vi.fn();
+    const user = await openDialog({ onSelect, others: [project("/work/other")] });
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    // Meanwhile the window and the session moved on to another repository.
+    sessionCatalog.current = {
+      activeProject: project("/work/other"),
+      projects: [project("/work/app"), project("/work/other")],
+    };
+    rendered?.rerender(selector({ onSelect, root: "/work/other" }));
+    const readsBefore = selectableRepositories.mock.calls.length;
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    // The removal reloads the catalog: it landed and was told.
+    await waitFor(() => {
+      expect(selectableRepositories.mock.calls.length).toBeGreaterThan(readsBefore);
+    });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(cancelSend).not.toHaveBeenCalled();
+    expect(openProject).not.toHaveBeenCalled();
   });
 
   it("ends the wait after the deadline with a failure the person can retry", async () => {

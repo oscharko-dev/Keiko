@@ -7027,6 +7027,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "runtimeHub.ui.containers": "Containers",
   "gitClientWindow.ui.new": "New",
   "gitClientWindow.ui.recent": "Recent",
+  "gitClientWindow.ui.repositoryUnavailable": "Unavailable",
+  "gitClientWindow.ui.repositoryUnreadableNote":
+    "Keiko cannot read where this folder is right now. Restore access to it, or remove the repository in the Coding Workbench.",
   "gitClientWindow.ui.error": "Error",
   "gitClientWindow.ui.commitLateError":
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",

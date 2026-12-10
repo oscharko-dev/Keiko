@@ -1733,6 +1733,46 @@ describe("useChatSession bootstrap", () => {
     expect(activeSignal?.aborted).toBe(false);
   });
 
+  // The answer belongs to the project it was started in. Opening another project moves the
+  // navigation target there while the answer still arrives; removing that other project must not
+  // stop it (#4667).
+  it("keeps an answer started in one project when the project being opened is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    const otherChats = deferred<Awaited<ReturnType<typeof fetchChats>>>();
+    vi.mocked(fetchChats).mockImplementation((projectPath: string) =>
+      projectPath === "/repo-other"
+        ? otherChats.promise
+        : Promise.resolve({ chats: [chat({ id: "chat-live-id" })] }),
+    );
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let activeSignal: AbortSignal | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal) => {
+      activeSignal = signal;
+      return new Promise(() => undefined);
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => {
+      void result.current.sendMessage({ text: "Summarize the repository." });
+    });
+    await waitFor(() => expect(activeSignal).toBeDefined());
+    act(() => {
+      void result.current.openProject(project("/repo-other"));
+    });
+    await waitFor(() =>
+      expect(vi.mocked(fetchChats).mock.calls.some(([path]) => path === "/repo-other")).toBe(true),
+    );
+
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+
+    expect(activeSignal?.aborted).toBe(false);
+  });
+
   it("supersedes a chat navigation into the removed project", async () => {
     const opened = chat({ id: "chat-opened", projectPath: "/repo", updatedAt: 5 });
     const pending = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();
@@ -6259,40 +6299,78 @@ describe("useChatSession canonical Voice FIFO", () => {
   // page's outbox, because nothing is left for the person to retry or discard and every other
   // chat's spoken turn would wait behind it. (The purge aborts the delivery, which turns the late
   // answer into a cancellation, so no separate guard around the suspension is needed.)
-  it("does not suspend the outbox when a purged turn's request answers late", async () => {
-    // The shown chat belongs to another project, so removing this one leaves the session alone and
-    // only the outbox has to let go of the turn.
-    const shown = chat({ id: "chat-a", updatedAt: 2 });
-    const target = chat({ id: "chat-b", updatedAt: 1, projectPath: "/repo-b" });
-    const rendered = await setupVoiceQueueSession([shown, target]);
-    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
-    const answer = deferred<never>();
-    vi.mocked(sendDesktopChat).mockReturnValueOnce(answer.promise);
-    vi.useFakeTimers();
-    try {
-      let delivery: Promise<SendMessageOutcome> | undefined;
-      act(() => {
-        delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
-          canonicalVoiceTurn("awaiting its answer", "voice-late", target),
-        );
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1);
-      });
-      expect(sendDesktopChat).toHaveBeenCalledOnce();
-      act(() => {
-        notifyProjectRemoved("/repo-b");
-      });
-      await act(async () => {
-        answer.reject(new ApiError("CHAT_CLOSED", "Chat is closed", 409));
-        await vi.advanceTimersByTimeAsync(5_000);
-      });
-      await expect(delivery).resolves.toEqual({ status: "failed", retryable: false });
-      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  // The removal can land before the request answers or while the failed send is being reconciled
+  // against the server. Either way a surviving chat's spoken turn must still reach the server (#4667).
+  it.each(["before its request answers", "while its failed send is reconciled"] as const)(
+    "does not suspend the outbox when a purged turn's project is removed %s",
+    async (moment) => {
+      // The shown chat belongs to another project, so removing this one leaves the session alone and
+      // only the outbox has to let go of the turn.
+      const shown = chat({ id: "chat-a", updatedAt: 2 });
+      const target = chat({ id: "chat-b", updatedAt: 1, projectPath: "/repo-b" });
+      const rendered = await setupVoiceQueueSession([shown, target]);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+      const answer = deferred<never>();
+      const reconciliation = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();
+      vi.mocked(sendDesktopChat)
+        .mockReturnValueOnce(answer.promise)
+        .mockResolvedValue(completedTurn("after the removal", "voice-a-answer", "chat-a"));
+      vi.useFakeTimers();
+      try {
+        let delivery: Promise<SendMessageOutcome> | undefined;
+        act(() => {
+          delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+            canonicalVoiceTurn("awaiting its answer", "voice-late", target),
+          );
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(sendDesktopChat).toHaveBeenCalledOnce();
+        if (moment === "while its failed send is reconciled") {
+          const reads = vi.mocked(fetchChatMessages).mock.calls.length;
+          vi.mocked(fetchChatMessages).mockReturnValueOnce(reconciliation.promise);
+          await act(async () => {
+            answer.reject(new TypeError("network unavailable"));
+            await vi.advanceTimersByTimeAsync(1);
+          });
+          expect(vi.mocked(fetchChatMessages).mock.calls.length).toBe(reads + 1);
+          act(() => {
+            notifyProjectRemoved("/repo-b");
+          });
+          await act(async () => {
+            reconciliation.resolve({ messages: [] });
+            await vi.advanceTimersByTimeAsync(5_000);
+          });
+        } else {
+          act(() => {
+            notifyProjectRemoved("/repo-b");
+          });
+          await act(async () => {
+            answer.reject(new ApiError("CHAT_CLOSED", "Chat is closed", 409));
+            await vi.advanceTimersByTimeAsync(5_000);
+          });
+        }
+        await expect(delivery).resolves.toMatchObject({ status: "failed", retryable: false });
+        expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
+        // The surviving chat's spoken turn is not held behind the purged one.
+        let survivor: Promise<SendMessageOutcome> | undefined;
+        act(() => {
+          survivor = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+            canonicalVoiceTurn("after the removal", "voice-a", shown),
+          );
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5_000);
+        });
+        expect(sendDesktopChat).toHaveBeenCalledTimes(2);
+        expect(vi.mocked(sendDesktopChat).mock.calls[1]?.[0]).toMatchObject({ chatId: "chat-a" });
+        await expect(survivor).resolves.toMatchObject({ status: "completed" });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("projects one final transcript immediately while a composer turn owns the send slot", async () => {
     const composer = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();

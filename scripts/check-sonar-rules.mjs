@@ -40,12 +40,23 @@ export function resolveBaseRef(argv, env) {
   return env.KEIKO_NEW_CODE_BASE_REF ?? "origin/dev";
 }
 
-/** Changed, still-present, lintable files — the set Sonar would treat as new code. */
+/** A file named as a test (`*.test.*`, `*.spec.*`): SonarCloud runs its test-file rules there. */
+export function isNamedTestFile(path) {
+  return /\.(?:test|spec)\.[^/]+$/u.test(path);
+}
+
+/**
+ * Changed, still-present, lintable files — the set Sonar would treat as new code: its main scope,
+ * plus the files named as tests, which the engine checks only with the test-file rules.
+ */
 export function changedLintableFiles(names, exists) {
   return names
     .split("\n")
     .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0 && LINTABLE.test(entry) && !isTestPath(entry))
+    .filter(
+      (entry) =>
+        entry.length > 0 && LINTABLE.test(entry) && (!isTestPath(entry) || isNamedTestFile(entry)),
+    )
     .filter((entry) => exists(entry));
 }
 
@@ -136,6 +147,8 @@ export function profileRules(language, plugin = sonarjs, profile = QUALITY_PROFI
 // layered on for files that name themselves tests. A rule the plugin no longer ships fails closed.
 export const TEST_FILE_RULE = "sonarjs/no-empty-test-file";
 const testFilesOf = (extensions) => ["test", "spec"].map((kind) => `**/*.${kind}.{${extensions}}`);
+// Sonar analyses a test only with its test-file rules, so the main profile never reaches one.
+const NAMED_TEST_FILES = [...testFilesOf("ts,tsx,mts,cts"), ...testFilesOf("js,jsx,mjs,cjs")];
 
 /** The test-file-only rules the given profile language activates. */
 export function testFileRules(language, plugin = sonarjs, profile = QUALITY_PROFILE) {
@@ -162,8 +175,18 @@ export function createEngine() {
   return new ESLint({
     cwd: repoRoot,
     overrideConfig: [
-      { files: TYPESCRIPT_FILES, plugins: { sonarjs }, rules: profileRules("typescript") },
-      { files: JAVASCRIPT_FILES, plugins: { sonarjs }, rules: profileRules("javascript") },
+      {
+        files: TYPESCRIPT_FILES,
+        ignores: NAMED_TEST_FILES,
+        plugins: { sonarjs },
+        rules: profileRules("typescript"),
+      },
+      {
+        files: JAVASCRIPT_FILES,
+        ignores: NAMED_TEST_FILES,
+        plugins: { sonarjs },
+        rules: profileRules("javascript"),
+      },
       {
         files: testFilesOf("ts,tsx,mts,cts"),
         plugins: { sonarjs },

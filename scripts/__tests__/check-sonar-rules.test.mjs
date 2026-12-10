@@ -76,11 +76,22 @@ describe("changedLintableFiles", () => {
     expect(changedLintableFiles(names.join("\n"), all)).toEqual([]);
   });
 
-  // Sonar puts tests in its test scope, not its main scope, so a rule violation there does not move
-  // the ratings the quality gate blocks on.
-  it("drops test files, matching Sonar's main scope", () => {
-    const names = ["src/a.test.ts", "scripts/__tests__/b.test.mjs", "src/keep.ts"].join("\n");
-    expect(changedLintableFiles(names, all)).toEqual(["src/keep.ts"]);
+  // Sonar puts tests in its test scope, not its main scope, so a main rule violation there does not
+  // move the ratings the quality gate blocks on. A file named as a test still reaches the engine,
+  // which checks it with the test-file rules only (#4667).
+  it("drops test-scope files except those named as tests", () => {
+    const names = [
+      "src/a.test.ts",
+      "scripts/__tests__/b.spec.mjs",
+      "scripts/__tests__/helper.mjs",
+      "src/test-support/fixture.ts",
+      "src/keep.ts",
+    ].join("\n");
+    expect(changedLintableFiles(names, all)).toEqual([
+      "src/a.test.ts",
+      "scripts/__tests__/b.spec.mjs",
+      "src/keep.ts",
+    ]);
   });
 
   // A file the diff deleted still appears in --name-only; linting it would crash the run.
@@ -310,6 +321,24 @@ describe("evaluate", () => {
     expect(verdict.failures[1]).toContain("1 violation(s)");
   });
 
+  // #4667: the diff filter used to drop every test, so a changed test file without a test passed
+  // without ever reaching the test-file rule.
+  it("fails a changed test file that holds no test", async () => {
+    const path = "scripts/__tests__/probe.test.mjs";
+    const verdict = await evaluate({
+      exists: anyFile,
+      lint: (files) => {
+        expect(files).toEqual([path]);
+        return createEngine().lintText("export const value = 1;\n", {
+          filePath: resolve(repoRoot, path),
+        });
+      },
+      run: (args) => (args[0] === "merge-base" ? "base\n" : `${path}\n`),
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain(TEST_FILE_RULE);
+  }, 120_000);
+
   it("honours an explicit --base over the environment", async () => {
     const seen = [];
     await evaluate({
@@ -363,6 +392,12 @@ describe("createEngine", () => {
       ),
     ).toEqual([]);
     expect(await lint("scripts/probe.mjs", empty)).toEqual([]);
+    // A main-profile rule (S1481, an unused local) stays out of a test file, as in SonarCloud.
+    const unusedLocal = 'it("runs", () => { const unused = 1; expect(2).toBe(2); });\n';
+    expect(await lint("scripts/__tests__/probe.test.mjs", unusedLocal)).toEqual([]);
+    expect(await lint("scripts/probe.mjs", "export function f() { const unused = 1; }\n")).toEqual([
+      "sonarjs/no-unused-vars",
+    ]);
   }, 120_000);
 
   it("scopes the rule to test files and the profile's languages", () => {

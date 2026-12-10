@@ -745,6 +745,7 @@
   "store.grounded-memory.purged": "bff",
   "store.journey-outcomes.migration": "bff",
   "store.opened": "bff",
+  "store.workspace-manifest.repaired": "bff",
   "support.incident.created": "lifecycle-crash",
   "support.incident.deduplicated": "lifecycle-crash",
   "support.incident.dismissed": "lifecycle-crash",

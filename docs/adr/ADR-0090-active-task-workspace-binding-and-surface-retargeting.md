@@ -361,6 +361,13 @@ task_workspace_active_pointer`. No new index (single row). PRAGMA `foreign_keys`
 must be ON for the cascade — confirm it is enabled where the handle is opened;
 if not, the lifecycle service must clear the pointer explicitly on instance delete.
 
+Clearing decides by the stored pointer, not by whether its binding still proves (#4667). A pointer
+whose Local checkout was renamed on disk, or whose repository cannot be read, reads as no active
+workspace, yet `DELETE /api/task-workspaces/active` still removes it under the same run admission, so
+the old binding cannot come back with its directory. In the UI only the server's own `4xx` refusal
+proves that a selection change left the binding as it was; a transport failure, an unreadable
+response or a server failure marks the binding shown as unconfirmed and reads it again.
+
 ### (b) New active-pointer store — `task-workspace/active-store.ts` (dev/server)
 
 ```ts

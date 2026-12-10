@@ -11396,17 +11396,26 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLifecycleOperations: {
       start: [],
       state: [],
-      end: ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
+      end: [
+        "store.grounded-memory.purged",
+        "store.journey-outcomes.migration",
+        "store.workspace-manifest.repaired",
+      ],
       failure: [],
       loss: [],
     },
     requiredCausalOperations: [],
     requiredLossOperations: [],
-    requiredProofOperations: ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
+    requiredProofOperations: [
+      "store.grounded-memory.purged",
+      "store.journey-outcomes.migration",
+      "store.workspace-manifest.repaired",
+    ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
       "store.grounded-memory.purged",
       "store.journey-outcomes.migration",
+      "store.workspace-manifest.repaired",
     ],
     requiredEvidenceClasses: [
       "closed-enum",

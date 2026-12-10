@@ -246,6 +246,18 @@ describe("conversation attachment store", () => {
       expect(reported).toEqual([1]);
     });
 
+    it("keeps a single chat's deletion failing closed on a record that does not decrypt", () => {
+      const { store, entries, mine } = seeded((ref) =>
+        ref === UNREADABLE_REF ? "decrypt" : undefined,
+      );
+      // The record may be this chat's: the chat stays, and nothing is deleted before a retry.
+      expect(() => {
+        store.deleteForChat(binding().projectPath, binding().chatId);
+      }).toThrow(SecretboxError);
+      expect(entries.has(mine)).toBe(true);
+      expect(entries.has(UNREADABLE_REF)).toBe(true);
+    });
+
     it("never deletes a record of another chat that the vault cannot return right now", () => {
       const { store, entries, mine, other } = seeded((ref) =>
         ref === attachmentRef(2) ? "unavailable" : undefined,

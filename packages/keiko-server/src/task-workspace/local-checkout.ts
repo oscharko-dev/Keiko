@@ -756,6 +756,7 @@ export function withLocalCheckout(
   };
   return {
     ...managed,
+    hasActivePointer: (): boolean => pointerStore.get() !== undefined,
     list: (repositoryRoot): readonly WorkspaceInstance[] =>
       managed.list(repositoryRoot).filter((instance) => instance.executionLocation !== "local"),
     listAll: (): readonly WorkspaceInstance[] =>

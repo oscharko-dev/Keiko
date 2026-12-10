@@ -105,8 +105,8 @@ export interface GitHubIssueReaderAuthorizationRecord {
 
 /** What a repository's removal ends in the same write as its rows. */
 export interface ProjectRemovalCleanup {
-  /** The grant to withdraw: `deriveRepositoryId` of the repository's canonical root. */
-  readonly githubIssueReaderRepositoryId?: string | undefined;
+  /** The grants to withdraw: `deriveRepositoryId` of each canonical root the registration names. */
+  readonly githubIssueReaderRepositoryIds?: readonly string[] | undefined;
 }
 
 export type ChatTurnAdmission =

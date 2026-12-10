@@ -1195,8 +1195,7 @@ export interface UiHandlerDeps
   readonly redactionSecrets?: readonly string[] | undefined;
   // Optional deployment replacement for the default mode-independent memory category denylist.
   // Category names and matched bodies remain inside the capture policy boundary.
-  readonly memoryDeniedCategoryMatchers?:
-    CapturePolicyOptions["deniedCategoryMatchers"] | undefined;
+  readonly memoryDeniedCategoryMatchers?: CapturePolicyOptions["deniedCategoryMatchers"];
   // UI-local persistence (ADR-0013). Holds projects, chats, and chat messages. Tests inject the
   // in-memory store via createInMemoryUiStore; production wiring resolves a node:sqlite file path.
   readonly store: UiStore;
@@ -1495,8 +1494,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
   readonly closeActivityLogOnDispose?: boolean | undefined;
   // Optional deployment replacement for the default memory category denylist. Production leaves
   // this unset unless an operator supplies a reviewed, ReDoS-safe policy at composition time.
-  readonly memoryDeniedCategoryMatchers?:
-    CapturePolicyOptions["deniedCategoryMatchers"] | undefined;
+  readonly memoryDeniedCategoryMatchers?: CapturePolicyOptions["deniedCategoryMatchers"];
   readonly workspaceScriptTrust?: WorkspaceScriptTrustService | undefined;
   // Optional injected registry (tests); a fresh bounded registry is created otherwise.
   readonly registry?: RunRegistry | undefined;
@@ -1588,7 +1586,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
   // Test-only dynamic updater facts/runner seams. Production always derives facts from the
   // executing package and uses the governed command runner.
   readonly updateRuntimeFacts?: (() => UpdateRuntimeFacts) | undefined;
-  readonly updateRunCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"] | undefined;
+  readonly updateRunCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
   readonly updatePreflightCatalog?: ReleaseImpactCatalog | undefined;
   readonly updateStartupRecovery?: UpdateStartupRecoveryPort | undefined;
   readonly portableHandoffShutdown?:
@@ -2916,7 +2914,7 @@ function buildUpdateSession(options: {
   readonly portableHandoffRuntime: ProductionPortableHandoffRuntime;
   readonly updateSessionLock: UpdateSessionLock;
   readonly runtimeFacts?: (() => UpdateRuntimeFacts) | undefined;
-  readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"] | undefined;
+  readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
   return createUpdateSessionManager({
@@ -5407,6 +5405,7 @@ function activityAwareWorkspaceLifecycle(
     listAll: lifecycle.listAll,
     selectable: lifecycle.selectable,
     getActive: lifecycle.getActive,
+    hasActivePointer: lifecycle.hasActivePointer,
     selectLocal: purgingSelection(lifecycle.selectLocal, purge),
     selectFolder: purgingSelection(lifecycle.selectFolder, purge),
     setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> => {

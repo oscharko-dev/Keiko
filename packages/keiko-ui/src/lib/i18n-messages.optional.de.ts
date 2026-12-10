@@ -7377,6 +7377,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "runtimeHub.ui.containers": "Container",
   "gitClientWindow.ui.new": "Neu",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
+  "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
+  "gitClientWindow.ui.repositoryUnreadableNote":
+    "Keiko kann den Ort dieses Ordners gerade nicht lesen. Den Zugriff wiederherstellen oder das Repository in der Coding Workbench entfernen.",
   "gitClientWindow.ui.error": "Fehler",
   "gitClientWindow.ui.commitLateError":
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",

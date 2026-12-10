@@ -102,8 +102,13 @@ class InvalidFieldTypeError extends Error {
   }
 }
 
-async function readJsonObject(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const raw = await readBoundedRequestBody(req, MAX_BODY_BYTES);
+// The route's correlation id travels to the bounded reader, so an oversized clone body's rejection
+// line joins the timeline of the request that answered 413 (#4667).
+async function readJsonObject(
+  req: IncomingMessage,
+  correlationId: string | undefined,
+): Promise<Record<string, unknown>> {
+  const raw = await readBoundedRequestBody(req, MAX_BODY_BYTES, undefined, correlationId);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
@@ -805,7 +810,7 @@ async function validatedCloneRequest(
   deps: UiHandlerDeps,
   lookup: RepositoryDnsLookup,
 ): Promise<CloneRequest | RouteResult> {
-  const body = await readJsonObject(ctx.req);
+  const body = await readJsonObject(ctx.req, ctx.correlationId);
   const repositoryUrl = requireString(body, "repositoryUrl");
   const destinationInput = requireString(body, "destinationPath");
   const name = optionalString(body, "name");

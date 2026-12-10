@@ -447,22 +447,29 @@ function fixtureFrom({
     // Like the production store: the one active slot admits a single open row, so a replacement
     // names the acknowledged recovery it releases in the same write (#4667 audit: a fake that took
     // a second open row hid the unique-slot failure of an unlinked start).
+    // Like its one transaction, every change is staged and checked first, so a refused create
+    // leaves every row as it was; an unlinked release that names no row is no change, while the
+    // predecessor must exist.
     create: (row, releasedRecoveryRunId) => {
-      for (const runId of new Set([row.predecessorRunId, releasedRecoveryRunId])) {
-        if (runId === undefined) continue;
-        const prior = rowFor(rows, runId);
-        if (prior.terminalAt !== undefined) continue;
+      const staged = new Map<string, CodingRuntimeSnapshot>();
+      const release = (prior: CodingRuntimeSnapshot | undefined): void => {
+        if (prior === undefined || prior.terminalAt !== undefined) return;
         if (prior.state !== "recovery-required" || prior.recoveryAcknowledgedAt === undefined)
           throw new Error("acknowledged recovery runtime snapshot was not found");
-        rows.set(prior.runId, {
+        staged.set(prior.runId, {
           ...prior,
           terminalAt: row.updatedAt,
           updatedAt: row.updatedAt,
           revision: prior.revision + 1,
         });
-      }
-      if (!row.terminalAt && [...rows.values()].some((open) => !open.terminalAt))
+      };
+      if (releasedRecoveryRunId !== row.predecessorRunId && releasedRecoveryRunId !== undefined)
+        release(rows.get(releasedRecoveryRunId));
+      if (row.predecessorRunId !== undefined) release(rowFor(rows, row.predecessorRunId));
+      const after = new Map([...rows, ...staged]);
+      if (!row.terminalAt && [...after.values()].some((open) => !open.terminalAt))
         throw new Error("UNIQUE constraint failed: uniq_coding_runtime_active_slot");
+      for (const [runId, next] of staged) rows.set(runId, next);
       rows.set(row.runId, row);
       return row;
     },
@@ -5626,6 +5633,39 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.rows.get("run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
+  // A Local checkout gives every task the same workspace task id: Coding History, not the workspace,
+  // says whether a start continues the recovered task (#4667).
+  it.each([
+    ["a new task started in the same checkout", "start", undefined],
+    ["a retry of the recovered run", "retry", "run-1"],
+  ] as const)(
+    "links %s to the acknowledged recovery only when it continues that task",
+    async (_label, entry, predecessor) => {
+      const f = fixture();
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      const internals = f.orchestrator as unknown as { deps: { history: unknown } };
+      internals.deps.history = {
+        forRun: (runId: string) =>
+          runId === "run-1" ? { id: "task-recovered", projectPath: "/workspace" } : undefined,
+        begin: vi.fn(),
+        capture: vi.fn(),
+        initialContext: (): undefined => undefined,
+      };
+      const next = { ...start, requestId: "request-2" };
+
+      successfulSnapshot(
+        entry === "start"
+          ? await f.orchestrator.start(next)
+          : await f.orchestrator.retry("run-1", next),
+      );
+
+      expect(f.rows.get("run-2")?.predecessorRunId).toBe(predecessor);
+      expect(f.rows.get("run-1")?.terminalAt).toBeDefined();
+    },
+  );
+
   // #4666: an acknowledged recovery of another task or repository releases the slot, but it is not
   // the new run's lineage. Linked as its predecessor, it failed every model call of the new run
   // closed, because the CI-repair lineage admits a run only when one task spans its whole chain.
@@ -5723,6 +5763,24 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(started.find((event) => event.extra?.runId === "run-1")?.extra).not.toHaveProperty(
       "releasedRecoveryRunId",
     );
+  });
+
+  it("names no released recovery when a retry's recovery row was already settled by an earlier start", async () => {
+    const captured = captureActivityLog();
+    const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    // An earlier start settled the acknowledged row; a retry still names it.
+    f.rows.set("run-1", { ...rowFor(f.rows, "run-1"), terminalAt: "2026-01-01T00:00:00.000Z" });
+
+    successfulSnapshot(await f.orchestrator.retry("run-1", { ...start, requestId: "request-2" }));
+
+    const line = captured.records.find(
+      (event) => event.op === "coding-runtime.run.started" && event.extra?.runId === "run-2",
+    );
+    expect(line?.extra).toMatchObject({ predecessorRunId: "run-1" });
+    expect(line?.extra).not.toHaveProperty("releasedRecoveryRunId");
   });
 
   it("retains a bounded draft lineage when its first linked successor fails before adoption", async () => {
@@ -11687,18 +11745,20 @@ describe("post-completion undo window", () => {
       expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
     });
     bindRunToRepository(run, "/workspace/other-repository");
+    const commit = vi.fn(() => "rows-removed");
 
-    await expect(run.f.orchestrator.admitRepositoryRemoval("/workspace/removed")).resolves.toBe(
-      true,
-    );
+    await expect(
+      run.f.orchestrator.removeRepository("/workspace/removed", commit),
+    ).resolves.toEqual({ admitted: true, committed: "rows-removed" });
 
+    expect(commit).toHaveBeenCalledOnce();
     expect(run.commitRevert).not.toHaveBeenCalled();
     expect(run.f.manager.stop).not.toHaveBeenCalled();
     expect(windowLines(run)).toHaveLength(1);
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
   });
 
-  it("ends the undo window of the removed repository's own run before the removal", async () => {
+  it("ends the removed repository's own undo window only once the removal committed", async () => {
     const run = heldRun();
     run.f.manager.health.mockImplementation(() =>
       run.f.manager.stop.mock.calls.length > 0
@@ -11712,12 +11772,16 @@ describe("post-completion undo window", () => {
       expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
     });
     bindRunToRepository(run, "/workspace/removed");
+    const commit = vi.fn();
 
-    await expect(run.f.orchestrator.admitRepositoryRemoval("/workspace/removed")).resolves.toBe(
-      true,
+    await expect(
+      run.f.orchestrator.removeRepository("/workspace/removed", commit),
+    ).resolves.toMatchObject({ admitted: true });
+
+    expect(commit).toHaveBeenCalledOnce();
+    expect(run.commitRevert.mock.invocationCallOrder[0] ?? 0).toBeGreaterThan(
+      commit.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );
-
-    expect(run.commitRevert).toHaveBeenCalledWith("run-1");
     expect(windowLines(run).at(-1)).toMatchObject({
       event: "closed",
       reason: "repository-removed",
@@ -11725,22 +11789,80 @@ describe("post-completion undo window", () => {
     });
   });
 
+  it("keeps the removed repository's undo window open when the removal's write fails", async () => {
+    const run = heldRun();
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    await vi.waitFor(() => {
+      expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
+    });
+    bindRunToRepository(run, "/workspace/removed");
+    const locked = new Error("database is locked");
+
+    await expect(
+      run.f.orchestrator.removeRepository("/workspace/removed", () => {
+        throw locked;
+      }),
+    ).rejects.toBe(locked);
+
+    // The repository stays registered, so its settled turn can still be undone.
+    expect(run.commitRevert).not.toHaveBeenCalled();
+    expect(run.f.manager.stop).not.toHaveBeenCalled();
+    expect(windowLines(run)).toHaveLength(1);
+    await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
+  });
+
+  it("removes a repository whose settled run still holds the slot after its window, and reaps it", async () => {
+    // Nothing to undo: the settled run's runtime is stopped at once, and that stop left the slot held.
+    const run = heldRun(0);
+    const reaped = { done: false };
+    run.f.manager.health.mockImplementation(() =>
+      reaped.done ? { status: "stopped" } : { status: "ready", activeRunId: "run-1" },
+    );
+    run.f.manager.reconcile.mockImplementation(() => {
+      reaped.done = true;
+      return Promise.resolve({ ok: true } as Awaited<
+        ReturnType<CodingRuntimeManager["reconcile"]>
+      >);
+    });
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    bindRunToRepository(run, "/workspace/removed");
+    expect(run.f.orchestrator.workspaceSelectionBlock()).toMatchObject({
+      cause: "runtime-slot-held",
+      runId: "run-1",
+    });
+    const commit = vi.fn();
+
+    await expect(
+      run.f.orchestrator.removeRepository("/workspace/removed", commit),
+    ).resolves.toMatchObject({ admitted: true });
+
+    expect(commit).toHaveBeenCalledOnce();
+    expect(run.f.manager.reconcile).toHaveBeenCalledWith("run-1");
+    expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+  });
+
   it("refuses removing a repository only for its own executing run, under the request's correlation", async () => {
     const run = heldRun();
     await run.f.orchestrator.start(start);
     bindRunToRepository(run, "/workspace/other-repository");
-    await expect(run.f.orchestrator.admitRepositoryRemoval("/workspace/removed")).resolves.toBe(
-      true,
-    );
+    await expect(
+      run.f.orchestrator.removeRepository("/workspace/removed", () => "rows-removed"),
+    ).resolves.toEqual({ admitted: true, committed: "rows-removed" });
     expect(
       run.log.records.filter((event) => event.op === "coding-runtime.workspace-selection.refused"),
     ).toEqual([]);
 
     bindRunToRepository(run, "/workspace/removed");
     const correlationId = "5b1f7c46-7f0e-4a52-9c52-3a2b4d6e8f10";
+    const commit = vi.fn();
     await expect(
-      run.f.orchestrator.admitRepositoryRemoval("/workspace/removed", correlationId),
-    ).resolves.toBe(false);
+      run.f.orchestrator.removeRepository("/workspace/removed", commit, correlationId),
+    ).resolves.toEqual({ admitted: false });
+    expect(commit).not.toHaveBeenCalled();
     const refused = run.log.records.filter(
       (event) => event.op === "coding-runtime.workspace-selection.refused",
     );

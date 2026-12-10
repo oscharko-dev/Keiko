@@ -8,8 +8,11 @@
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import { isCleanupEligibleLifecycleState } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 
+import { githubIssueReaderRepositoryId } from "./coding-context/githubIssueReaderAuthorization.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { isSameDirectory } from "./task-workspace/canonical-root.js";
+import { deriveRepositoryId } from "./task-workspace/naming.js";
+import { parseWorkspaceManifestRecord, WorkspaceManifestError } from "./workspace-manifests.js";
 
 /** Where a cleanup step failed; each is reported once, body-free, and never fails the removal. */
 export type RemovalCleanupSource =
@@ -32,6 +35,42 @@ export function registeredProjectPathFor(
   const registered = deps.store.listProjects().map((project) => project.path);
   if (registered.includes(requestedPath)) return requestedPath;
   return registered.find((path) => isSameDirectory(path, requestedPath)) ?? requestedPath;
+}
+
+/** The canonical root the registration recorded, or undefined when it has no readable manifest. */
+function registeredCanonicalRoot(
+  deps: Pick<UiHandlerDeps, "store">,
+  projectPath: string,
+): string | undefined {
+  const row = deps.store.findWorkspaceManifestRecordByProject(projectPath);
+  if (row === undefined) return undefined;
+  try {
+    const index = row.rootProjects.findIndex((root) => root.projectPath === projectPath);
+    return parseWorkspaceManifestRecord(row).roots[index]?.canonicalRoot;
+  } catch (error) {
+    // An unreadable manifest names no root; the spelling's own resolution is the fallback.
+    if (error instanceof WorkspaceManifestError) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The GitHub reading grants the registration holds. A grant is keyed by the root's canonical path,
+ * so the root the registration recorded names it, not whatever the spelling resolves to now: a link
+ * that broke or was repointed would revoke nothing, or another folder's grant. The spelling's
+ * current target is added only while it is still that same directory (it may differ in letter case
+ * on a case-insensitive disk). Without a recorded root the spelling's resolution is all there is.
+ */
+export function registeredGrantRepositoryIds(
+  deps: Pick<UiHandlerDeps, "store">,
+  projectPath: string,
+): readonly string[] {
+  const current = githubIssueReaderRepositoryId(projectPath);
+  const registered = registeredCanonicalRoot(deps, projectPath);
+  if (registered === undefined) return [current ?? deriveRepositoryId(projectPath)];
+  const ids = new Set([deriveRepositoryId(registered)]);
+  if (current !== undefined && isSameDirectory(projectPath, registered)) ids.add(current);
+  return [...ids];
 }
 
 /** The Keiko-owned workspaces bound to this repository, read while the repository is registered. */
@@ -67,6 +106,11 @@ export interface RemovedWorkspaceCounts {
   readonly removed: number;
   /** Worktrees left in place: unfinished, holding changes, or not provably Keiko's own. */
   readonly kept: number;
+  /**
+   * The kept worktrees whose removal was attempted and refused or failed (holding changes, locked,
+   * outside the managed root). An unfinished worktree is skipped on purpose and is not counted here.
+   */
+  readonly refused: number;
 }
 
 async function removeManagedWorkspace(
@@ -101,8 +145,9 @@ export async function removeManagedWorkspaces(
 ): Promise<RemovedWorkspaceCounts> {
   const cleanup = deps.workspaceCleanup;
   const managed = instances.filter((instance) => instance.executionLocation === "worktree");
-  if (cleanup === undefined) return { removed: 0, kept: managed.length };
+  if (cleanup === undefined) return { removed: 0, kept: managed.length, refused: 0 };
   let removed = 0;
+  let refused = 0;
   for (const instance of managed) {
     if (!isCleanupEligibleLifecycleState(instance.lifecycleState)) continue;
     try {
@@ -110,24 +155,28 @@ export async function removeManagedWorkspaces(
       // governed removal takes the lifecycle lock, so they run in turn.
       const done = await removeManagedWorkspace(cleanup, instance, correlationId); // NOSONAR typescript:S9382 -- shared .git/worktrees, removed in turn
       if (done) removed += 1;
+      else refused += 1;
     } catch (error) {
+      refused += 1;
       reportFailure(error, "workspace-cleanup");
     }
   }
-  return { removed, kept: managed.length - removed };
+  return { removed, kept: managed.length - removed, refused };
 }
 
 /**
  * Drops the retained runtime sessions of tasks that no longer exist, at once rather than at the
  * next retention or restart, so the removed repository's conversation history does not outlive it.
+ * Returns how many entries a process still holds open; the next pruning retries them.
  */
 export function pruneRetainedSessions(
   deps: Pick<UiHandlerDeps, "codingRuntimeOrchestrator">,
   reportFailure: RemovalCleanupReporter,
-): void {
+): number {
   try {
-    deps.codingRuntimeOrchestrator?.pruneRetainedSessions();
+    return deps.codingRuntimeOrchestrator?.pruneRetainedSessions() ?? 0;
   } catch (error) {
     reportFailure(error, "session-prune");
+    return 0;
   }
 }

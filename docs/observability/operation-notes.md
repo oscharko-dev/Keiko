@@ -1085,8 +1085,11 @@ branch move standing (#4491). The branch name reaches only the authenticated in-
 review channel (hash-bound to the approval digest), never the Activity Log. Removing a project that still holds Coding
 tasks is refused with `PROJECT_HAS_CODING_TASKS` and deletes nothing unless the person confirmed
 removing those tasks with it (`removeCodingHistory=true`), because a removed project takes its Coding
-tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a Coding run holds the runtime
-slot, so a run's history never vanishes under it (#4666). A scheduled wake continues only a task that is still active;
+tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a run of that repository (or
+of an unknown repository) is executing, awaits its recovery acknowledgement or holds the runtime slot
+unsettled, so a run's history never vanishes under it (#4666). The removal is decided and written
+inside the runtime's serial lane; a run of another repository never refuses it, a settled run still
+holding the slot is reaped, and the repository's own undo window closes only after the commit (#4667). A scheduled wake continues only a task that is still active;
 for a completed task it keeps waiting (#4491).
 
 `project.removal` records every removal of a repository from Keiko under the request's correlation
@@ -1095,15 +1098,21 @@ id, never a path or a name: the closed `outcome` (`removed`, `refused-coding-tas
 `failed` with the envelope's `errorKind`), `chatCount` (the chats removed with it),
 `codingHistoryRemoved`, `githubAccessRevoked` (the repository's GitHub issue reading was withdrawn in
 the same write), `workspacesRemoved` and `workspacesKept` (settled Keiko task worktrees the governed
-cleanup removed, and those it left: unfinished, holding changes or not provably Keiko's), and
-`attachmentsUnreadable` (image records the vault could not read; they are neither deleted nor allowed
-to block the removal). `completeness` is `partial` when a step after the commit failed; each such step
-is reported once as a body-free diagnostic from `store-handlers.<source>` (`attachment-purge`,
-`binding-read`, `binding-detach`, `workspace-cleanup`, `session-prune`). The repository's sealed
-image attachments are enumerated once before its rows go, and only once it is known removable (not
-one root of a multi-root workspace), so a vault fault leaves it in place for a retry. They are
-deleted only after the rows are committed away, so a removal that does not happen loses no image
-(#4666, #4667).
+cleanup removed, and those it left: unfinished, holding changes or not provably Keiko's),
+`workspacesRefused` (worktrees whose removal the cleanup refused or could not finish), `sessionsBlocked`
+(retained runtime sessions of removed tasks a running process still held, so they stayed), and
+`attachmentsUnreadable` (image records the vault could not decrypt; they are neither deleted nor
+allowed to block the removal). `completeness` is `partial` when a step after the commit failed, a
+worktree removal was refused or a session stayed; each failed step is reported once as a body-free
+diagnostic from `store-handlers.<source>` (`attachment-purge`, `binding-read`, `binding-detach`,
+`workspace-cleanup`, `session-prune`). The repository's sealed image attachments are enumerated once
+before its rows go, and only once it is known removable (not one root of a multi-root workspace), so
+a vault that cannot be listed leaves it in place for a retry. They are deleted only after the rows are
+committed away, so a removal that does not happen loses no image (#4666, #4667).
+
+`store.workspace-manifest.repaired` is written when the UI store opens and removes workspace
+manifests without root rows that an upgrade from a schema below 15 left behind. It carries only
+`removedCount`; an open with nothing to repair writes nothing (#4667).
 
 `coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
 left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:

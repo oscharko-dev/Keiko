@@ -10,3 +10,12 @@ import type { ProjectWithAvailability } from "@oscharko-dev/keiko-contracts/bff-
 export function listedRegistration(project: ProjectWithAvailability): boolean {
   return project.readable !== false || project.readDenial === "unresolvable-name";
 }
+
+/**
+ * A listed registration whose location the operating system cannot name right now: it is shown as
+ * unavailable, never as a repository a window can open, and removed from the Coding Workbench's
+ * repository list (#4667).
+ */
+export function unreadableLocation(project: ProjectWithAvailability): boolean {
+  return project.readable === false && project.readDenial === "unresolvable-name";
+}

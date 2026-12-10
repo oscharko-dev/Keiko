@@ -580,20 +580,6 @@ function activeForRepeatCheck(
   }
 }
 
-// A pointer whose re-proof fails still points at a workspace: clearing it is the way out of that
-// drift, so it counts as active and the clear goes ahead.
-function hasActivePointer(
-  guard: WorkspaceLifecycleService,
-  correlationId: string | undefined,
-): boolean {
-  try {
-    return guard.getActive(correlationId) !== undefined;
-  } catch (error) {
-    if (error instanceof TaskWorkspaceError) return true;
-    throw error;
-  }
-}
-
 // Reads an in-place selection (Local checkout, folder) and admits it against the coding runtime.
 // Body parsing and root resolution yield to other requests, so the run check repeats immediately
 // before the caller's synchronous mutation: a run started meanwhile cannot lose its bound workspace.
@@ -720,7 +706,11 @@ export function handleClearActiveTaskWorkspace(
       correlationId: ctx.correlationId,
     },
     async () => {
-      if (hasActivePointer(guard, ctx.correlationId)) {
+      // The stored pointer decides, not its proof: a pointer whose binding cannot be proven right now
+      // (a renamed checkout, an unreadable repository) still points at a workspace, and clearing it
+      // is the way out of that drift. Left in place, the old binding would come back with its
+      // directory (#4667).
+      if (guard.hasActivePointer()) {
         await admitWorkspaceSelection(deps, ctx.correlationId);
         guard.clearActive();
       }

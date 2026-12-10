@@ -3817,7 +3817,7 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
           },
         };
   if (pending.length > 0) applyPending(db, pending, safeLog);
-  if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db);
+  if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db, safeLog);
   // The open that migrates to the purge version scrubs the store files itself. Every later open
   // finishes a scrub that one still owes.
   if (start >= GROUNDED_MEMORY_PURGE_SCHEMA_VERSION) resumeGroundedMemoryScrub(db, safeLog);

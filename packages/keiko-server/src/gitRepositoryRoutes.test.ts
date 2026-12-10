@@ -1,4 +1,6 @@
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
   chmodSync,
   existsSync,
@@ -28,6 +30,7 @@ import { createCodingAppSessionChannel } from "./coding-app-session/sessionChann
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
 import { writeNodeExecutableFixture } from "./editor/lsp/testing/executableFixture.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 function createCloneRepositoryHandler(
   ...args: Parameters<typeof createCloneHandler>
@@ -843,6 +846,30 @@ describe("clone route activity log (AGENTS.md §8 Rule 1)", () => {
   function ctxWithCorrelation(body: unknown, correlationId: string): RouteContext {
     return { ...ctx(body), correlationId };
   }
+
+  it("logs an oversized clone body's rejection under the request's correlation id", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const cloneRunner = vi.fn<CloneRepositoryRunner>();
+      const handler = createCloneRepositoryHandler(cloneRunner);
+      const result = await handler(
+        ctxWithCorrelation({ repositoryUrl: "x".repeat(40_000) }, "corr-clone-oversized-01"),
+        deps(),
+      );
+      expect(result).toMatchObject({ status: 413, body: { error: { code: "PAYLOAD_TOO_LARGE" } } });
+      expect(cloneRunner).not.toHaveBeenCalled();
+      // The rejection line joins the request that answered 413, not the unknown correlation.
+      expect(sink.events).toContainEqual(
+        expect.objectContaining({
+          op: "http.request.body.rejected",
+          correlationId: "corr-clone-oversized-01",
+        }),
+      );
+    } finally {
+      resetServerLogger();
+    }
+  });
 
   it("reports a failed clone under the request's correlation id, with no git output in the line", async () => {
     const activity = captureActivityLog();

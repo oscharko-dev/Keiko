@@ -1380,6 +1380,13 @@ interface RepositoryRetryActions {
   readonly reloadList: () => void;
 }
 
+// A list read after another surface removed a repository says nothing about a failed switch to, or
+// hand-off of, a different repository: that failure and its Retry stay. One about the removed
+// repository goes with it, and a list failure goes because the list is read again (#4667).
+function survivesRemoval(failure: RepositoryFailure, removedPath: string): boolean {
+  return failure.retry.kind !== "reload-list" && failure.retry.path !== removedPath;
+}
+
 function repositoryFailureMessage(failure: RepositoryFailure | null): string | null {
   return failure === null ? null : failure.message;
 }
@@ -1633,37 +1640,49 @@ export function GitClientWindow({
   // A re-pair without a page load reads every Git view again (F65): the reads of a managed task
   // workspace are answered only for a paired browser (PR #3452 review).
 
+  const readRepositoryList = useCallback(
+    (keep: (failure: RepositoryFailure) => boolean): void => {
+      reposRequestSequenceRef.current += 1;
+      const requestSequence = reposRequestSequenceRef.current;
+      setReposLoading(true);
+      setReposFailure((current) => (current !== null && keep(current) ? current : null));
+      setReposListFailed(false);
+      void client.listRepositories().then(
+        (res) => {
+          if (reposRequestSequenceRef.current !== requestSequence) return;
+          // A root the read surface refuses as Keiko's own (its program files, ADR-0121 D9) has no Git
+          // view. An inaccessible repository stays listed, so it never vanishes without a word: it
+          // reads as unavailable and names the Coding Workbench's list it is removed from (#4667).
+          setRepositories(res.projects.filter(listedRegistration));
+          setReposLoading(false);
+        },
+        (err: unknown) => {
+          if (reposRequestSequenceRef.current !== requestSequence) return;
+          setRepositories([]);
+          setReposLoading(false);
+          setReposListFailed(true);
+          setReposFailure(repositoryFailure(formatGitError(err)));
+        },
+      );
+    },
+    [client],
+  );
   const loadRepositories = useCallback((): void => {
-    reposRequestSequenceRef.current += 1;
-    const requestSequence = reposRequestSequenceRef.current;
-    setReposLoading(true);
-    setReposFailure(null);
-    setReposListFailed(false);
-    void client.listRepositories().then(
-      (res) => {
-        if (reposRequestSequenceRef.current !== requestSequence) return;
-        // A root the read surface refuses as Keiko's own (its program files, ADR-0121 D9) has no Git
-        // view. An inaccessible repository stays listed, so it never vanishes without a word; it is
-        // removed from the Coding Workbench's repository list, which its message names (#4667).
-        setRepositories(res.projects.filter(listedRegistration));
-        setReposLoading(false);
-      },
-      (err: unknown) => {
-        if (reposRequestSequenceRef.current !== requestSequence) return;
-        setRepositories([]);
-        setReposLoading(false);
-        setReposListFailed(true);
-        setReposFailure(repositoryFailure(formatGitError(err)));
-      },
-    );
-  }, [client]);
+    readRepositoryList(() => false);
+  }, [readRepositoryList]);
 
   useEffect(() => {
     loadRepositories();
   }, [loadRepositories, redemptions]);
   // A repository removed elsewhere (the Coding Workbench) leaves this window's list at once instead
   // of staying offered until the next reload; a window showing it then says it is unavailable.
-  useEffect(() => subscribeProjectRemoved(loadRepositories), [loadRepositories]);
+  useEffect(
+    () =>
+      subscribeProjectRemoved((removedPath) => {
+        readRepositoryList((failure) => survivesRemoval(failure, removedPath));
+      }),
+    [readRepositoryList],
+  );
 
   useRightPaneFocus(rightPaneMode, rightPaneRef);
 

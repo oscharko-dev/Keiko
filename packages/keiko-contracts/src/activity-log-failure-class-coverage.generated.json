@@ -50963,7 +50963,19 @@
               "required": true
             },
             {
+              "name": "sessionsBlocked",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "workspacesKept",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "workspacesRefused",
               "type": "integer",
               "dataClass": "count",
               "required": true
@@ -58246,7 +58258,11 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
+        "end": [
+          "store.grounded-memory.purged",
+          "store.journey-outcomes.migration",
+          "store.workspace-manifest.repaired"
+        ],
         "failure": [],
         "loss": []
       },
@@ -58258,10 +58274,18 @@
         {
           "op": "store.journey-outcomes.migration",
           "mode": "none"
+        },
+        {
+          "op": "store.workspace-manifest.repaired",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["store.grounded-memory.purged", "store.journey-outcomes.migration"],
+      "resourceSignals": [
+        "store.grounded-memory.purged",
+        "store.journey-outcomes.migration",
+        "store.workspace-manifest.repaired"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -58357,6 +58381,30 @@
             "causeChain": false
           },
           "proofIds": ["store.journey-outcomes.migration.count"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "store.workspace-manifest.repaired",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "none",
+          "analyzerProjection": "capability",
+          "safeContextFields": [
+            {
+              "name": "removedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.workspace-manifest.repaired.count"],
           "replayReferences": [],
           "missingObligations": []
         }

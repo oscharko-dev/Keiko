@@ -14,14 +14,23 @@ import { DatabaseSync } from "node:sqlite";
 import { workspaceTrustRootBindingsMatch } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createNodeUiStore, SCHEMA_VERSION, UiStoreSchemaVersionError } from "./index.js";
+import { buildUiStoreOverDatabase, openNodeUiDatabase } from "./db.js";
 import { restoreV13SchemaFixture } from "./legacySchemaTestFixture.js";
 import { inspectWorkspaceRootIdentity } from "../workspace-root-identity.js";
 import {
   holderPathNoLongerNamesObject,
   invalidatedRootRefs,
   releaseStaleObjectIdentity,
+  closeReleaseSavepoint,
+  openReleaseSavepoint,
+  rollBackReleaseSavepoint,
+  takeReleasedObjectIdentityRoots,
 } from "./workspaceManifests.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 
@@ -113,13 +122,31 @@ describe("workspace manifest migration", () => {
       )
       .run("d".repeat(64));
     raw.close();
-    const reopened = createNodeUiStore(dbPath, { now: () => 43 });
+    const sink = createBufferedServerLogSink();
+    const reopened = buildUiStoreOverDatabase(openNodeUiDatabase(dbPath, sink), { now: () => 43 });
     try {
       expect(reopened.listWorkspaceManifestRecords()).toHaveLength(1);
       expect(reopened.findWorkspaceManifestRecordByProject(realpathSync(project))).toBeDefined();
+      // The repair says what it removed, body-free, through the store's own open log.
+      const repaired = sink.events.find(
+        (event) => event.op === "store.workspace-manifest.repaired",
+      );
+      if (repaired === undefined) throw new Error("expected a repair line");
+      expect(
+        expectActivityLogProof(
+          "store.workspace-manifest.repaired.count",
+          formatActivityLogProofLine(repaired),
+        ),
+      ).toMatchObject({ removedCount: 1 });
     } finally {
       reopened.close();
     }
+    // A store with nothing to repair says nothing.
+    const quiet = createBufferedServerLogSink();
+    openNodeUiDatabase(dbPath, quiet).close();
+    expect(quiet.events.some((event) => event.op === "store.workspace-manifest.repaired")).toBe(
+      false,
+    );
   });
 
   it("rejects a future schema with a typed downgrade reason and no reinterpretation", () => {
@@ -470,6 +497,47 @@ describe("releasing a stale object identity", () => {
       releaseStaleObjectIdentity(db, live, "another-root");
     }).toThrow(expect.objectContaining({ code: "PROJECT_EXISTS", status: 409 }));
     expect(stored(db)).toBe(live);
+    db.close();
+  });
+
+  // The restore's own savepoint sequence, as `restoreReleasedProjects` runs it per project.
+  function inReleaseSavepoint(db: DatabaseSync, work: () => void, failures: unknown[]): void {
+    const mark = openReleaseSavepoint(db);
+    try {
+      work();
+      closeReleaseSavepoint(db);
+    } catch (error) {
+      rollBackReleaseSavepoint(db, mark);
+      failures.push(error);
+    }
+  }
+
+  it("forgets an identity release whose savepoint rolled back, and logs the ones that stayed", () => {
+    const { db, rootRef } = holderOf(DIGEST);
+    takeReleasedObjectIdentityRoots();
+    const failures: unknown[] = [];
+    db.exec("BEGIN IMMEDIATE");
+    // A restore that released the stale holder, then failed to insert its own root row.
+    inReleaseSavepoint(
+      db,
+      () => {
+        releaseStaleObjectIdentity(db, DIGEST, "another-root", () => "b".repeat(64));
+        throw new Error("root insert failed");
+      },
+      failures,
+    );
+    expect(stored(db)).toBe(DIGEST);
+    expect(failures).toHaveLength(1);
+    inReleaseSavepoint(
+      db,
+      () => {
+        releaseStaleObjectIdentity(db, DIGEST, "another-root", () => "b".repeat(64));
+      },
+      failures,
+    );
+    db.exec("COMMIT");
+    expect(stored(db)).toBeNull();
+    expect(takeReleasedObjectIdentityRoots()).toEqual([rootRef]);
     db.close();
   });
 

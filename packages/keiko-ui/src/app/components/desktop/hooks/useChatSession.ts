@@ -821,11 +821,21 @@ function sessionWithoutProject(previous: SessionState, projectPath: string): Ses
   };
 }
 
+// The send in flight and the chat and project it was started in. The project is the send's own, not
+// the navigation target, which may already name another project while this answer still arrives.
+interface SendControllerOwner {
+  readonly kind: "composer" | "canonical-voice";
+  readonly conversationId: string;
+  readonly projectPath: string;
+}
+
 // A navigation still waiting for its messages when its project is removed would restore a
 // conversation that no longer exists. It is superseded here, and the active chat identity returns to
 // what is rendered (nothing, when the rendered chat belonged to the removed project); a navigation
-// into any other project keeps running. An answer this session is still receiving for the removed
-// project is stopped as well: the server has deleted its chat, so nothing it writes can land (#4667).
+// into any other project keeps running. An answer this session is still receiving in the removed
+// project is stopped as well: the server has deleted its chat, so nothing it writes can land. Only
+// that answer: one started in another project keeps running while the person opens the removed one
+// (#4667). An answer without a controller (a restored pending tool turn) is the rendered chat's.
 function supersedeNavigationIntoRemovedProject(
   projectPath: string,
   refs: {
@@ -834,14 +844,16 @@ function supersedeNavigationIntoRemovedProject(
     readonly activeChatId: { current: string | undefined };
     readonly renderedChatId: { readonly current: string | undefined };
     readonly activeProjectPath: { readonly current: string | undefined };
+    readonly sendOwner: { readonly current: SendControllerOwner | null };
+    readonly sessionState: { readonly current: SessionState };
     readonly discardAttachmentsLocally: () => void;
     readonly cancelSend: { readonly current: () => void };
   },
 ): void {
-  if (refs.activeProjectPath.current === projectPath) {
-    refs.cancelSend.current();
-    refs.discardAttachmentsLocally();
-  }
+  const sendProject =
+    refs.sendOwner.current?.projectPath ?? refs.sessionState.current.activeProject?.path;
+  if (sendProject === projectPath) refs.cancelSend.current();
+  if (refs.activeProjectPath.current === projectPath) refs.discardAttachmentsLocally();
   if (refs.navigationTargetProject.current !== projectPath) return;
   invalidateChatNavigation(refs.navigationOwner.current);
   refs.navigationTargetProject.current = undefined;
@@ -3753,10 +3765,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     readonly chatId: string;
     readonly clientTurnId: string;
   } | null>(null);
-  const sendControllerOwnerRef = useRef<{
-    readonly kind: "composer" | "canonical-voice";
-    readonly conversationId: string;
-  } | null>(null);
+  const sendControllerOwnerRef = useRef<SendControllerOwner | null>(null);
   // Set only by the deliberate Voice interrupt, and read once by the attempt that owns this exact
   // signal. It is the proof of intent that makes the resulting cancellation terminal for the queue;
   // any other abort (chat switch, unmount, replacement) leaves it untouched and stays retryable.
@@ -4412,6 +4421,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       activeChatId: activeChatIdRef,
       renderedChatId: renderedActiveChatIdRef,
       activeProjectPath: activeProjectPathRef,
+      sendOwner: sendControllerOwnerRef,
+      sessionState: sessionStateRef,
       discardAttachmentsLocally: discardPendingAttachmentsLocally,
       cancelSend: cancelSendRef,
     }),
@@ -5703,6 +5714,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sendControllerOwnerRef.current = {
         kind: canonicalTarget === undefined ? "composer" : "canonical-voice",
         conversationId: chat.id,
+        projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
       setLatestMemory(undefined);
@@ -6211,7 +6223,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sendCanonicalIdentityRef.current = null;
       unconfirmedStopTargetRef.current = null;
       pendingToolStopOwnerRef.current = {};
-      sendControllerOwnerRef.current = { kind: "composer", conversationId: chat.id };
+      sendControllerOwnerRef.current = {
+        kind: "composer",
+        conversationId: chat.id,
+        projectPath: chat.projectPath,
+      };
       latestSendSignalRef.current = controller.signal;
       try {
         updateOwnedSendStatus(controller.signal, "contacting");

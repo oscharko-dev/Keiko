@@ -569,7 +569,8 @@ describe("workspace manifest routes", () => {
     // diagnostic sink never reads (#2768): occurrenceCount is a real field on the record, unlike
     // the discarded `WORKSPACE_ROOT_NOT_RESTORED count=…` message the pre-fix code only built.
     expect(restoreDiagnostic).toMatchObject({
-      correlationId: manifest.workspaceId,
+      // The request's own correlation id, so the degradation joins its 200 in the timeline.
+      correlationId: TEST_CORRELATION_ID,
       source: "workspace-manifest-routes",
       errorClass: "WorkspaceRootNotRestoredError",
       occurrenceCount: 1,
@@ -584,7 +585,8 @@ describe("workspace manifest routes", () => {
       (record) => record.operation === "workspace.root.restore.reason",
     );
     expect(reasonDiagnostic).toMatchObject({
-      correlationId: manifest.workspaceId,
+      // The request's own correlation id, so the degradation joins its 200 in the timeline.
+      correlationId: TEST_CORRELATION_ID,
       source: "workspace-manifest-routes",
       occurrenceCount: 1,
     });
@@ -628,7 +630,8 @@ describe("workspace manifest routes", () => {
       (record) => record.operation === "workspace.root.settings.invalidate",
     );
     expect(entry).toMatchObject({
-      correlationId: manifest.workspaceId,
+      // The request's own correlation id, so the degradation joins its 200 in the timeline.
+      correlationId: TEST_CORRELATION_ID,
       source: "workspace-manifest-routes",
     });
     // Body-free: no canonical path and no foreign error text reach the diagnostic.

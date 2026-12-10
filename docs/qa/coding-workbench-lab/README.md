@@ -230,9 +230,13 @@ selection (what the Workbench's folder pickers send) is granted package-script t
 registration, which would silently consume the trust pause that the runs of this guide measure.
 `wb-trust.mjs grant` registers too, so on a state directory that has never seen the copy trust can be
 granted before the first run. When the server refuses, the driver stops and prints its own code and
-message, not only the status. The usual ones are `RUN_ACTIVE` ("A coding run is still active.":
-wait for that run or stop it with `wb-stop.mjs`) and `INVALID_BASE_BRANCH` ("Select an existing
-local branch.": the copy has no local branch `main`; create it or pass `--branch`).
+message, not only the status. The usual ones are `RUN_ACTIVE` ("A coding run is still active.")
+and `INVALID_BASE_BRANCH` ("Select an existing local branch.": the copy has no local branch `main`;
+create it or pass `--branch`). `RUN_ACTIVE` has two causes. A run that is still executing: wait for it
+or stop it with `wb-stop.mjs`. A run an earlier server process left unfinished, which waits for the
+acknowledgement of its recovery after a restart: neither waiting nor `wb-stop.mjs` clears it. Open that run in the Coding Workbench, read what it left, and choose **Acknowledge
+recovery**; then run the driver again. `coding-runtime.workspace-selection.refused` names which run
+holds the slot and why (`blockedBy`).
 
 ### 6. Run a task and read the run
 

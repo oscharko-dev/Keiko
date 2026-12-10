@@ -58,6 +58,10 @@ export interface ConversationAttachmentStore {
   };
   readonly resolve: (ref: string, binding: ConversationAttachmentBinding) => Buffer;
   readonly deleteBound: (ref: string, binding: ConversationAttachmentBinding) => void;
+  /**
+   * Deletes every record bound to one chat (and corrupt custody), failing closed: a record that does
+   * not decrypt may be this chat's, so the deletion throws and the chat stays for a retry.
+   */
   readonly deleteForChat: (projectPath: string, chatId: string) => void;
   /**
    * Enumerates the vault once and returns the deletion of every record bound to one of these chats
@@ -366,13 +370,19 @@ type PurgeScanOutcome =
 
 // Only a record that was read and then failed validation is corrupt custody. A record that does not
 // decrypt (another key, a damaged file) or that the vault cannot return right now (permission, I/O)
-// is unreadable: nothing proves whose it is, so it is neither purged nor allowed to block the scan.
-function classifyForPurge(vault: LocalSecretVault, ref: string): PurgeScanOutcome {
+// is unreadable: nothing proves whose it is, so it is never purged. Only a repository removal lets a
+// record that does not decrypt pass (`tolerateUndecryptable`); a single chat's deletion keeps failing
+// closed on it, so the chat stays for a retry (#4667).
+function classifyForPurge(
+  vault: LocalSecretVault,
+  ref: string,
+  tolerateUndecryptable: boolean,
+): PurgeScanOutcome {
   let raw: string | undefined;
   try {
     raw = vault.get(ref);
   } catch (error) {
-    if (error instanceof SecretboxError) return { kind: "unreadable" };
+    if (tolerateUndecryptable && error instanceof SecretboxError) return { kind: "unreadable" };
     throw error;
   }
   if (raw === undefined) return { kind: "unreadable" };
@@ -384,11 +394,17 @@ function classifyForPurge(vault: LocalSecretVault, ref: string): PurgeScanOutcom
   }
 }
 
+interface PurgeScope {
+  readonly projectPath: string;
+  readonly chatIds: readonly string[];
+  /** A repository removal: a record that does not decrypt is counted and kept, never blocking. */
+  readonly tolerateUndecryptable: boolean;
+  readonly onUnreadable?: ((count: number) => void) | undefined;
+}
+
 function stageChatsAttachmentDeletion(
   runtime: AttachmentStoreRuntime,
-  projectPath: string,
-  chatIds: readonly string[],
-  onUnreadable?: (count: number) => void,
+  { projectPath, chatIds, tolerateUndecryptable, onUnreadable }: PurgeScope,
 ): () => void {
   if (chatIds.length === 0) return (): void => undefined;
   const vault = runtime.getVault();
@@ -396,7 +412,7 @@ function stageChatsAttachmentDeletion(
   const refsToDelete: string[] = [];
   let unreadable = 0;
   for (const ref of vault.list()) {
-    const outcome = classifyForPurge(vault, ref);
+    const outcome = classifyForPurge(vault, ref, tolerateUndecryptable);
     if (outcome.kind === "unreadable") {
       unreadable += 1;
     } else if (outcome.kind === "corrupt") {
@@ -415,25 +431,26 @@ function stageChatsAttachmentDeletion(
   };
 }
 
+function openAttachmentVault(options: CreateConversationAttachmentStoreOptions): LocalSecretVault {
+  return createShardedLocalSecretVault({
+    key: resolveLocalVaultKey({
+      env: options.env,
+      vaultDir: join(options.runtimeStateDir, STORE_DIR),
+      envVarName: KEY_ENV,
+      keychainService: KEY_SERVICE,
+      keyfileName: KEY_FILE,
+      sink: options.securityLogSink,
+    }).key,
+    storeDir: join(options.runtimeStateDir, STORE_DIR),
+    sink: options.securityLogSink,
+  });
+}
+
 export function createConversationAttachmentStore(
   options: CreateConversationAttachmentStoreOptions,
 ): ConversationAttachmentStore {
   let cachedVault = options.vault;
-  const getVault = (): LocalSecretVault => {
-    cachedVault ??= createShardedLocalSecretVault({
-      key: resolveLocalVaultKey({
-        env: options.env,
-        vaultDir: join(options.runtimeStateDir, STORE_DIR),
-        envVarName: KEY_ENV,
-        keychainService: KEY_SERVICE,
-        keyfileName: KEY_FILE,
-        sink: options.securityLogSink,
-      }).key,
-      storeDir: join(options.runtimeStateDir, STORE_DIR),
-      sink: options.securityLogSink,
-    });
-    return cachedVault;
-  };
+  const getVault = (): LocalSecretVault => (cachedVault ??= openAttachmentVault(options));
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const totalContentBytes = options.totalContentBytes ?? DEFAULT_TOTAL_CONTENT_BYTES;
@@ -452,9 +469,18 @@ export function createConversationAttachmentStore(
       deleteBoundAttachment(runtime, ref, binding);
     },
     deleteForChat: (projectPath, chatId): void => {
-      stageChatsAttachmentDeletion(runtime, projectPath, [chatId])();
+      stageChatsAttachmentDeletion(runtime, {
+        projectPath,
+        chatIds: [chatId],
+        tolerateUndecryptable: false,
+      })();
     },
     stageDeleteForChats: (projectPath, chatIds, onUnreadable): (() => void) =>
-      stageChatsAttachmentDeletion(runtime, projectPath, chatIds, onUnreadable),
+      stageChatsAttachmentDeletion(runtime, {
+        projectPath,
+        chatIds,
+        tolerateUndecryptable: true,
+        onUnreadable,
+      }),
   };
 }

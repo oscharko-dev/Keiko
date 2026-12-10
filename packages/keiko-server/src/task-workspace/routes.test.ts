@@ -6,7 +6,16 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest, type Server } from "node:http";
@@ -886,6 +895,31 @@ describe("DELETE /api/task-workspaces/active", () => {
     expect(fixture.pointer.get()).toBeUndefined();
   });
 
+  // A Local checkout renamed on disk reads as no active workspace, but its pointer stays stored; the
+  // clear must still remove it, or the old binding returns with the directory (#4667).
+  it("clears the pointer of a Local checkout that was renamed on disk", async () => {
+    const fixture = await localRouteFixture();
+    expect((await postLocal()).status).toBe(200);
+    const moved = `${repoRoot}-moved`;
+    renameSync(repoRoot, moved);
+    try {
+      // The binding no longer proves, while its pointer is still stored.
+      expect(fixture.getActive("renamed-checkout")).toBeUndefined();
+      expect(fixture.pointer.get()).toBeDefined();
+      fixture.admitWorkspaceSelection.mockClear();
+
+      const response = await deleteActive();
+
+      expect(response.status).toBe(200);
+      expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+      expect(fixture.pointer.get()).toBeUndefined();
+    } finally {
+      renameSync(moved, repoRoot);
+    }
+    // With the directory back, the cleared selection stays cleared.
+    expect(fixture.getActive("renamed-checkout")).toBeUndefined();
+  });
+
   it("keeps a held undo window when nothing is active to clear", async () => {
     const fixture = await localRouteFixture();
 
@@ -995,7 +1029,18 @@ describe.skipIf(process.platform === "win32")(
       git("commit", "-q", "-m", "initial");
     }
 
-    it("fails closed for the unreadable repository and never for another one", async () => {
+    // A process that may override file permissions (root, CAP_DAC_OVERRIDE) still reads a mode-000
+    // directory, so the fixture proves the denial it relies on before the test goes on.
+    function deniesAccess(directory: string): boolean {
+      try {
+        readdirSync(directory);
+        return false;
+      } catch {
+        return true;
+      }
+    }
+
+    it("fails closed for the unreadable repository and never for another one", async (context) => {
       const parent = realpathSync(mkdtempSync(join(tmpdir(), "keiko-locked-")));
       const repoA = join(parent, "repo-a");
       initRepository(repoA);
@@ -1020,6 +1065,8 @@ describe.skipIf(process.platform === "win32")(
       expect(activated.status).toBe(200);
       try {
         chmodSync(parent, 0o000);
+        if (!deniesAccess(parent))
+          context.skip("this process reads a mode-000 directory, so no denial can be produced");
         expect((await fetch(`${baseUrl()}/api/task-workspaces/active`)).status).toBe(503);
         const selectB = await postLocal();
         expect(selectB.status).toBe(200);

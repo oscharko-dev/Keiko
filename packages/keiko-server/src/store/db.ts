@@ -519,12 +519,9 @@ function deleteProjectRecord(
     sqlDeleteProject(db, normalized);
     // The grant belongs to the registration: it ends in the same write, so a later folder at this
     // path never inherits GitHub reading from the one that was removed.
-    if (cleanup?.githubIssueReaderRepositoryId !== undefined) {
-      revokeGitHubIssueReaderAuthorizationInTransaction(
-        db,
-        cleanup.githubIssueReaderRepositoryId,
-        new Date(options.now()).toISOString(),
-      );
+    const revokedAt = new Date(options.now()).toISOString();
+    for (const repositoryId of cleanup?.githubIssueReaderRepositoryIds ?? []) {
+      revokeGitHubIssueReaderAuthorizationInTransaction(db, repositoryId, revokedAt);
     }
     db.exec("COMMIT");
   } catch (error) {

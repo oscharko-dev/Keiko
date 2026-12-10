@@ -49475,6 +49475,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      workspacesRefused: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      sessionsBlocked: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
       attachmentsUnreadable: {
         type: "integer",
         dataClass: "count",
@@ -55765,6 +55775,37 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     analyzerProjection: "capability",
     failureClasses: ["ui-store-open"],
     proofIds: ["store.opened.identity"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
+    op: "store.workspace-manifest.repaired",
+    category: "setup",
+    owner: "keiko-server",
+    emitter: "store.workspaceManifests.repairOrphanWorkspaceManifests",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      removedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "none",
+    lifecycle: "end",
+    analyzerProjection: "capability",
+    failureClasses: ["ui-store-migration"],
+    proofIds: ["store.workspace-manifest.repaired.count"],
     releaseImpact: "patch",
   },
   {
