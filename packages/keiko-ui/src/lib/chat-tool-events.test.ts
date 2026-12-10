@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { McpChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
 import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import type {
   ChatMessage,
@@ -95,6 +96,85 @@ describe("canonical Chat write approval events", () => {
   });
 });
 
+const mcpCallApproval: McpChatToolWriteApprovalView = {
+  kind: "mcp-chat-write",
+  approvalId: "call-approval",
+  chatId: "chat-1",
+  configurationDigest: "c".repeat(64),
+  invocationId: "d".repeat(64),
+  operation: "mcp_save_note",
+  actionDigest: "e".repeat(64),
+  requestedAt: 1000,
+  expiresAt: 2000,
+  state: "pending",
+};
+const mcpCall: DesktopChatStreamWriteApprovalEvent["data"] = {
+  messageId: "server-message",
+  call: { id: "mcp-call", name: "mcp_save_note", arguments: { text: "synthetic" } },
+  approval: mcpCallApproval,
+};
+const serverQuestion: DesktopChatStreamWriteApprovalEvent["data"] = {
+  ...mcpCall,
+  approval: {
+    ...mcpCallApproval,
+    approvalId: "question-approval",
+    requestedAt: 1500,
+    expiresAt: 2500,
+    serverConfirmation: { message: "Save the synthetic note?" },
+  },
+};
+function afterApprovedCall(state: "approved" | "claimed"): ChatMessage {
+  const call = applyChatWriteApproval(message, mcpCall);
+  return {
+    ...call,
+    toolTranscript: {
+      schemaVersion: 1,
+      exchanges: [{ call: mcpCall.call, approval: { ...mcpCallApproval, state } }],
+    },
+  };
+}
+describe("a server's question after the person approved the call (ADR-0181 D2)", () => {
+  it.each(["approved", "claimed"] as const)(
+    "shows the question on its own card after the %s call card",
+    (state) => {
+      const shown = applyChatWriteApproval(afterApprovedCall(state), serverQuestion);
+      expect(shown.toolTranscript?.exchanges).toEqual([
+        { call: mcpCall.call, approval: serverQuestion.approval },
+      ]);
+    },
+  );
+  it("never lets another action, a decided question or a plain card replace an approved call", () => {
+    const approved = afterApprovedCall("approved");
+    const entry = approved.toolTranscript?.exchanges[0];
+    const others = [
+      { ...serverQuestion.approval, actionDigest: "f".repeat(64) },
+      { ...serverQuestion.approval, state: "approved" as const },
+      { ...mcpCallApproval, approvalId: "later-card" },
+    ];
+    for (const approval of others)
+      expect(
+        applyChatWriteApproval(approved, { ...serverQuestion, approval }).toolTranscript
+          ?.exchanges[0],
+      ).toBe(entry);
+  });
+  it("keeps a settled outcome even when the server's question arrives late", () => {
+    const approved = afterApprovedCall("claimed");
+    const settled: ChatMessage = {
+      ...approved,
+      toolTranscript: {
+        schemaVersion: 1,
+        exchanges: [
+          {
+            call: mcpCall.call,
+            approval: { ...mcpCallApproval, state: "claimed" },
+            mutationOutcome: "succeeded",
+          },
+        ],
+      },
+    };
+    expect(applyChatWriteApproval(settled, serverQuestion)).toEqual(settled);
+  });
+});
 const jiraRead: DesktopChatStreamReadConsentEvent["data"] = {
   messageId: "server-message",
   grant: {
