@@ -791,3 +791,16 @@ notices or unavailable workspace trust, the editor captured all 14 reference pag
 accessibility modes reported zero serious or critical violations and zero unresolved incomplete
 findings. The checked-in PNGs retain their original capture provenance. The generated JSON records
 the new run.
+
+## Repository removal review rounds — 2026-12-10 (#4667)
+
+`packages/keiko-ui/src/app/globals.css` gained `overflow-wrap: anywhere` on `.ksel-option-desc`, so a
+long repository path in the Coding Workbench picker wraps inside its option. The first-load message
+catalogs lost 23 dead copies of Settings strings, and the `workspaceTrust.*` strings moved to the
+optional widget catalogs, which keeps the first-load JavaScript under its unchanged ceiling. All four
+original producers passed in the Linux gates image (Node 26.13.1) on a clean export of `911910e55`.
+Component fidelity recorded zero gated differences and no missing selectors, the browser replay
+captured all 108 scenarios, the editor recorded zero gated differences over 160 probes and captured
+all 14 reference pages, and the seven accessibility modes reported zero serious or critical
+violations and zero unresolved incomplete findings. The checked-in PNGs retain their original capture
+provenance. The generated JSON records the new run.
