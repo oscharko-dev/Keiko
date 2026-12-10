@@ -9160,7 +9160,7 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
       await f.orchestrator.start({ ...start, requestId: "request-2" }),
     );
 
-    expect(f.rows.get(started.runId)?.predecessorRunId).toBeUndefined();
+    expect(rowFor(f.rows, started.runId ?? "").predecessorRunId).toBeUndefined();
     expect(f.rows.get("run-1")?.terminalAt).toBeDefined();
   });
 });
