@@ -103,9 +103,22 @@ import { isLegacyEmptyAssistantPlaceholder } from "./assistant-response.js";
 import {
   CHAT_TURN_WAIT_CANCELLED,
   interruptChangedChatGenerations,
+  interruptChatGenerations,
   hasChatGenerations,
   runSerializedChatTurn,
 } from "./chat-turn-serializer.js";
+import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
+import { githubIssueReaderRepositoryId } from "./coding-context/githubIssueReaderAuthorization.js";
+import {
+  activeWorkspaceBelongsTo,
+  pruneRetainedSessions,
+  registeredProjectPathFor,
+  removeManagedWorkspaces,
+  workspacesOfRepository,
+  type RemovalCleanupReporter,
+  type RemovalCleanupSource,
+} from "./project-removal-cleanup.js";
+import { deriveRepositoryId } from "./task-workspace/naming.js";
 import { createRequestCancellation } from "./request-cancellation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -160,9 +173,11 @@ const PROJECT_WORKSPACE_RECONNECT_OPERATION = defineActivityLogOperation({
 });
 
 /**
- * The outcome of removing a repository from Keiko: removed (with how many chats and whether its
- * Coding History went with it), or refused because it still holds Coding tasks the person did not
- * confirm, or because a Coding run still holds the runtime slot (#4666).
+ * The outcome of removing a repository from Keiko, one line per request: removed (with how many
+ * chats, whether its Coding History and its GitHub reading went with it, and which Keiko-owned
+ * workspaces were removed or kept), refused with a closed reason (Coding tasks the person did not
+ * confirm, a Coding run that still holds the runtime slot, no paired app session for a removal that
+ * destroys Coding History), or failed with the envelope's closed `errorKind` (#4666).
  */
 const PROJECT_REMOVAL_OPERATION = defineActivityLogOperation({
   ...PROJECT_OUTCOME_REGISTRATION,
@@ -173,10 +188,21 @@ const PROJECT_REMOVAL_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["removed", "refused-coding-tasks", "refused-run-active"],
+      values: [
+        "removed",
+        "refused-coding-tasks",
+        "refused-run-active",
+        "refused-not-paired",
+        "failed",
+      ],
     },
     chatCount: { type: "integer", dataClass: "count", required: true },
     codingHistoryRemoved: { type: "boolean", dataClass: "closed-enum", required: true },
+    githubAccessRevoked: { type: "boolean", dataClass: "closed-enum", required: true },
+    workspacesRemoved: { type: "integer", dataClass: "count", required: true },
+    workspacesKept: { type: "integer", dataClass: "count", required: true },
+    // Image records of the vault that could not be read: never deleted, never blocking (#4667).
+    attachmentsUnreadable: { type: "integer", dataClass: "count", required: true },
     ...PROJECT_OUTCOME_COMPLETENESS_FIELDS,
   },
   failureClasses: ["project-removal"],
@@ -701,70 +727,95 @@ function requestedCodingHistoryRemoval(ctx: RouteContext): boolean {
   return true;
 }
 
-type ProjectRemovalRefusal = "refused-coding-tasks" | "refused-run-active";
-
-// Removing a repository with Coding tasks destroys its Coding History, so the person must confirm
-// it. A live run acts on this repository through its Coding task, and removing the task under it
-// would leave the run with no destination for its conversation and its settlement; a run that waits
-// for its recovery to be confirmed still holds the slot, so it counts as live here. A settled run
-// only keeps its runtime for the undo window, which ends first, exactly as a workspace selection
-// ends it, so a finished run never refuses the removal.
-async function projectRemovalRefusal(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-  projectPath: string,
-  removeCodingHistory: boolean,
-): Promise<ProjectRemovalRefusal | undefined> {
-  if (deps.store.codingHistory?.hasTasksForProject(projectPath) !== true) return undefined;
-  if (!removeCodingHistory) return "refused-coding-tasks";
-  const orchestrator = deps.codingRuntimeOrchestrator;
-  if (orchestrator === undefined) return undefined;
-  return (await orchestrator.admitWorkspaceSelection(ctx.correlationId))
-    ? undefined
-    : "refused-run-active";
-}
+type ProjectRemovalRefusal = "refused-coding-tasks" | "refused-run-active" | "refused-not-paired";
 
 const PROJECT_REMOVAL_REFUSALS: Readonly<
-  Record<ProjectRemovalRefusal, { readonly code: string; readonly message: string }>
+  Record<
+    ProjectRemovalRefusal,
+    { readonly status: number; readonly code: string; readonly message: string }
+  >
 > = {
   "refused-coding-tasks": {
+    status: 409,
     code: "PROJECT_HAS_CODING_TASKS",
     message: "This repository still has Coding tasks. Confirm to remove it together with them.",
   },
   "refused-run-active": {
+    status: 409,
     code: "ACTIVE_RUN_CONFLICT",
     message: "Stop the active run or confirm its recovery before removing this repository.",
   },
+  // The refusal an unpaired Coding History read gets, so the caller learns nothing about whether
+  // the repository holds tasks (ADR-0141 D6): destroying history needs the pairing reading it needs.
+  "refused-not-paired": {
+    status: 404,
+    code: "CODING_HISTORY_UNAVAILABLE",
+    message: "Coding task not available.",
+  },
 };
 
-function recordProjectRemoval(
-  ctx: RouteContext,
-  outcome: ProjectRemovalRefusal | "removed",
-  chatCount: number,
-  codingHistoryRemoved: boolean,
-): void {
+interface ProjectRemovalRecord {
+  readonly outcome: ProjectRemovalRefusal | "removed" | "failed";
+  readonly status: number;
+  readonly chatCount?: number;
+  readonly codingHistoryRemoved?: boolean;
+  readonly githubAccessRevoked?: boolean;
+  readonly workspacesRemoved?: number;
+  readonly workspacesKept?: number;
+  readonly attachmentsUnreadable?: number;
+  /** A cleanup step failed after the rows were gone: the removal stands, the line says partial. */
+  readonly partial?: boolean;
+  readonly errorKind?: "invalid-request" | "validation-failed" | "internal";
+}
+
+function recordProjectRemoval(ctx: RouteContext, record: ProjectRemovalRecord): void {
   processServerLogSink().write(
     activityLogEvent(
       PROJECT_REMOVAL_OPERATION,
       {
         correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
-        status: outcome === "removed" ? 204 : 409,
+        status: record.status,
+        ...(record.errorKind === undefined ? {} : { level: "warn", errorKind: record.errorKind }),
       },
-      { outcome, chatCount, codingHistoryRemoved, completeness: "complete", loss: "none" },
+      {
+        outcome: record.outcome,
+        chatCount: record.chatCount ?? 0,
+        codingHistoryRemoved: record.codingHistoryRemoved ?? false,
+        githubAccessRevoked: record.githubAccessRevoked ?? false,
+        workspacesRemoved: record.workspacesRemoved ?? 0,
+        workspacesKept: record.workspacesKept ?? 0,
+        attachmentsUnreadable: record.attachmentsUnreadable ?? 0,
+        completeness: record.partial === true ? "partial" : "complete",
+        loss: "none",
+      },
     ),
   );
 }
 
-// The repository the active managed workspace belongs to, read while that repository is still
-// registered (reading the binding repairs a missing registration, so it must not wait until after
-// the removal). A binding that cannot be read is no binding to detach.
-function activeManagedRepositoryRoot(ctx: RouteContext, deps: UiHandlerDeps): string | undefined {
-  try {
-    return deps.workspaceLifecycle?.getActive(ctx.correlationId)?.instance.repositoryRoot;
-  } catch (error) {
-    reportRemovalCleanupFailure(ctx, deps, error, "binding-read");
-    return undefined;
-  }
+function refuseProjectRemoval(ctx: RouteContext, refusal: ProjectRemovalRefusal): RouteResult {
+  const { status, code, message } = PROJECT_REMOVAL_REFUSALS[refusal];
+  recordProjectRemoval(ctx, { outcome: refusal, status });
+  return { status, body: errorBody(code, message, ctx.correlationId) };
+}
+
+type ProjectRemovalErrorKind = NonNullable<ProjectRemovalRecord["errorKind"]>;
+
+function projectRemovalFailureStatus(error: unknown): number {
+  if (error instanceof UiStoreError) return error.status;
+  return error instanceof InvalidRequest ? 400 : 500;
+}
+
+function projectRemovalErrorKind(error: unknown): ProjectRemovalErrorKind {
+  if (error instanceof InvalidRequest) return "invalid-request";
+  return error instanceof UiStoreError ? "validation-failed" : "internal";
+}
+
+function recordProjectRemovalFailure(ctx: RouteContext, error: unknown): void {
+  recordProjectRemoval(ctx, {
+    outcome: "failed",
+    status: projectRemovalFailureStatus(error),
+    errorKind: projectRemovalErrorKind(error),
+  });
 }
 
 // The rows are gone when this runs, so a failure cannot fail the removal; it is named once, body-free,
@@ -774,7 +825,7 @@ function reportRemovalCleanupFailure(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   error: unknown,
-  source: "attachment-purge" | "binding-detach" | "binding-read",
+  source: RemovalCleanupSource,
 ): void {
   emitServerDiagnostic(
     deps.diagnostics,
@@ -789,58 +840,186 @@ function reportRemovalCleanupFailure(
   );
 }
 
-function detachActiveManagedBinding(ctx: RouteContext, deps: UiHandlerDeps): void {
+function detachActiveManagedBinding(
+  reportFailure: RemovalCleanupReporter,
+  deps: UiHandlerDeps,
+): void {
   try {
     deps.workspaceLifecycle?.clearActive();
   } catch (error) {
-    reportRemovalCleanupFailure(ctx, deps, error, "binding-detach");
+    reportFailure(error, "binding-detach");
   }
 }
 
-export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
-  return runHandler(async () => {
-    const targetPath = requireQuery(ctx, "path");
-    const normalizedPath = validateProjectPath(targetPath, { mustExist: false });
-    const removeCodingHistory = requestedCodingHistoryRemoval(ctx);
-    const refusal = await projectRemovalRefusal(ctx, deps, normalizedPath, removeCodingHistory);
-    if (refusal !== undefined) {
-      recordProjectRemoval(ctx, refusal, 0, false);
-      const { code, message } = PROJECT_REMOVAL_REFUSALS[refusal];
-      return { status: 409, body: errorBody(code, message, ctx.correlationId) };
-    }
-    const codingHistoryRemoved =
-      deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true;
-    const deletedChats = deps.store.listChats(normalizedPath);
-    const detachActiveBinding = activeManagedRepositoryRoot(ctx, deps) === normalizedPath;
-    // Fail closed like a single chat's delete, without losing images to a removal that then does
-    // not happen: the vault is enumerated once before the rows (a vault fault leaves the repository
-    // in place for a retry) and the images are deleted only after the rows are committed away.
-    deps.store.deleteProject(normalizedPath, () => {
-      const purge = deps.conversationAttachmentStore?.stageDeleteForChats(
-        normalizedPath,
-        deletedChats.map((chat) => chat.id),
-      );
+// A removal that destroys Coding tasks is judged against the removed repository's own run only: a
+// run, an undo window or a held runtime slot of another repository is none of its business.
+async function admitProjectRemoval(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  projectPath: string,
+): Promise<boolean> {
+  const orchestrator = deps.codingRuntimeOrchestrator;
+  if (orchestrator === undefined) return true;
+  return orchestrator.admitRepositoryRemoval(projectPath, ctx.correlationId);
+}
+
+// The registration a removal ends is a single-root one; a multi-root workspace is dissolved in the
+// workspace editor, and is refused before anything the removal would end is touched.
+function assertSingleRootRepository(deps: UiHandlerDeps, projectPath: string): void {
+  const record = deps.store.findWorkspaceManifestRecordByProject(projectPath);
+  if (record !== undefined && record.rootProjects.length > 1) {
+    throw new InvalidRequest("Project is bound to a multi-root workspace.");
+  }
+}
+
+interface RemovedRepositoryScope {
+  readonly projectPath: string;
+  readonly workspaces: ReturnType<typeof workspacesOfRepository>;
+  readonly activeWorkspaceBound: boolean;
+  readonly githubRepositoryId: string;
+  readonly githubAccessGranted: boolean;
+}
+
+// What the removal must end besides the rows, read while the repository is still registered
+// (reading the active binding repairs a missing registration, so it must not wait until after).
+function removedRepositoryScope(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  projectPath: string,
+  reportFailure: RemovalCleanupReporter,
+): RemovedRepositoryScope {
+  const githubRepositoryId =
+    githubIssueReaderRepositoryId(projectPath) ?? deriveRepositoryId(projectPath);
+  return {
+    projectPath,
+    workspaces: workspacesOfRepository(deps, projectPath),
+    activeWorkspaceBound: activeWorkspaceBelongsTo(
+      deps,
+      projectPath,
+      ctx.correlationId,
+      reportFailure,
+    ),
+    githubRepositoryId,
+    githubAccessGranted:
+      deps.store.readGitHubIssueReaderAuthorization(githubRepositoryId)?.authorized === true,
+  };
+}
+
+// The one write that ends the registration, its rows and the repository's GitHub reading together.
+function commitProjectRemoval(
+  deps: UiHandlerDeps,
+  scope: RemovedRepositoryScope,
+  deletedChats: readonly Chat[],
+  purge: (() => void) | undefined,
+  reportFailure: RemovalCleanupReporter,
+): void {
+  deps.store.deleteProject(
+    scope.projectPath,
+    () => {
+      // Answers still being generated for the removed chats end before their rows go.
+      for (const chat of deletedChats) interruptChatGenerations(deps, chat.id);
       return (): void => {
         try {
           purge?.();
         } catch (error) {
-          reportRemovalCleanupFailure(ctx, deps, error, "attachment-purge");
+          reportFailure(error, "attachment-purge");
         }
       };
-    });
-    // A managed workspace of the removed repository must not stay the active binding: reading it
-    // would register the repository again and keep it selected. Only the pointer is cleared; the
-    // worktree's files and every other binding stay.
-    if (detachActiveBinding) detachActiveManagedBinding(ctx, deps);
-    for (const chat of deletedChats) {
-      revokeJiraChatAccess(deps, chat.id, ctx.correlationId);
-      clearGroundedContextIndexesForConversation(chat.id);
-      clearGroundedTurnsForConversation(chat.id);
+    },
+    { githubIssueReaderRepositoryId: scope.githubRepositoryId },
+  );
+}
+
+async function removeProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
+  const requestedPath = validateProjectPath(requireQuery(ctx, "path"), { mustExist: false });
+  const removeCodingHistory = requestedCodingHistoryRemoval(ctx);
+  // Reading Coding History needs the paired app session; destroying it needs nothing less.
+  if (removeCodingHistory && resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
+    return refuseProjectRemoval(ctx, "refused-not-paired");
+  }
+  const projectPath = registeredProjectPathFor(deps, requestedPath);
+  const codingHistoryRemoved = deps.store.codingHistory?.hasTasksForProject(projectPath) === true;
+  if (codingHistoryRemoved && !removeCodingHistory) {
+    return refuseProjectRemoval(ctx, "refused-coding-tasks");
+  }
+  assertSingleRootRepository(deps, projectPath);
+  const deletedChats = deps.store.listChats(projectPath);
+  // Fail closed like a single chat's delete, without losing images to a removal that then does not
+  // happen: the vault is enumerated once before anything is ended (a vault fault leaves the
+  // repository in place for a retry) and the images are deleted only after the rows are committed.
+  const unreadable = { count: 0 };
+  const purge = deps.conversationAttachmentStore?.stageDeleteForChats(
+    projectPath,
+    deletedChats.map((chat) => chat.id),
+    (count) => {
+      unreadable.count = count;
+    },
+  );
+  // Every refusal and fault that can be known beforehand is behind us; only now is the run's undo
+  // window of THIS repository ended.
+  if (codingHistoryRemoved && !(await admitProjectRemoval(ctx, deps, projectPath))) {
+    return refuseProjectRemoval(ctx, "refused-run-active");
+  }
+  const leftovers = { count: 0 };
+  const reportFailure: RemovalCleanupReporter = (error, source): void => {
+    leftovers.count += 1;
+    reportRemovalCleanupFailure(ctx, deps, error, source);
+  };
+  const scope = removedRepositoryScope(ctx, deps, projectPath, reportFailure);
+  commitProjectRemoval(deps, scope, deletedChats, purge, reportFailure);
+  const workspaces = await cleanUpRemovedRepository(ctx, deps, scope, deletedChats, reportFailure);
+  recordProjectRemoval(ctx, {
+    outcome: "removed",
+    status: 204,
+    chatCount: deletedChats.length,
+    codingHistoryRemoved,
+    githubAccessRevoked: scope.githubAccessGranted,
+    workspacesRemoved: workspaces.removed,
+    workspacesKept: workspaces.kept,
+    attachmentsUnreadable: unreadable.count,
+    partial: leftovers.count > 0,
+  });
+  return { status: 204, body: null };
+}
+
+// Everything the removal ends once the registration is gone, in the order that keeps a failure from
+// stranding the next step: the pointer to a managed workspace first (reading it would otherwise
+// bring the repository back), then the settled worktrees, then the retained sessions of the deleted
+// tasks, then each removed chat's in-memory grants and indexes.
+async function cleanUpRemovedRepository(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  scope: RemovedRepositoryScope,
+  deletedChats: readonly Chat[],
+  reportFailure: RemovalCleanupReporter,
+): Promise<Awaited<ReturnType<typeof removeManagedWorkspaces>>> {
+  // Only the pointer is cleared; the worktree's files and every other binding stay.
+  if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
+  const workspaces = await removeManagedWorkspaces(
+    deps,
+    scope.workspaces,
+    ctx.correlationId,
+    reportFailure,
+  );
+  pruneRetainedSessions(deps, reportFailure);
+  for (const chat of deletedChats) {
+    revokeJiraChatAccess(deps, chat.id, ctx.correlationId);
+    clearGroundedContextIndexesForConversation(chat.id);
+    clearGroundedTurnsForConversation(chat.id);
+  }
+  clearGroundedContextIndexesForWorkspace(scope.projectPath);
+  clearGroundedTurnsForWorkspace(scope.projectPath);
+  return workspaces;
+}
+
+export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
+  return runHandler(async () => {
+    try {
+      return await removeProject(ctx, deps);
+    } catch (error) {
+      recordProjectRemovalFailure(ctx, error);
+      throw error;
     }
-    clearGroundedContextIndexesForWorkspace(normalizedPath);
-    clearGroundedTurnsForWorkspace(normalizedPath);
-    recordProjectRemoval(ctx, "removed", deletedChats.length, codingHistoryRemoved);
-    return { status: 204, body: null };
   });
 }
 

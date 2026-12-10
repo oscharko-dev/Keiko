@@ -244,6 +244,22 @@ describe("WorkspaceManifestService", () => {
     expect(store.readWorkspaceTrustRecord(initialRoot.rootRef)).toBeUndefined();
   });
 
+  it("writes a revision under the correlation of the request that made it", () => {
+    const seen: (string | undefined)[] = [];
+    const traced: UiStore = {
+      ...store,
+      replaceWorkspaceManifest: (input, correlationId) => {
+        seen.push(correlationId);
+        return store.replaceWorkspaceManifest(input, correlationId);
+      },
+    };
+    new WorkspaceManifestService(traced, "manifest-request-1").addRoot(
+      dispatch(alphaWorkspace(), 0),
+      rootB,
+    );
+    expect(seen).toEqual(["manifest-request-1"]);
+  });
+
   it("runs nothing before deleting a project that is one root of a multi-root workspace", () => {
     service.addRoot(dispatch(alphaWorkspace(), 0), rootB);
     let purged = false;

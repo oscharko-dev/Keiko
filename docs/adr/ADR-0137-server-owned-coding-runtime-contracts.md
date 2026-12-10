@@ -3120,7 +3120,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   `session.revert.commit` (the run is settled and its history captured by then, so no live
   projection depends on the rewound messages), then the runtime is stopped and its session retained
   like any settled run. Evidence is `coding-runtime.undo-window` (`opened`, `closed` with
-  `next-run`, `workspace-selected`, `expired`, `shutdown` or `not-succeeded`, the staged-undo outcome and whether the stop
+  `next-run`, `workspace-selected`, `repository-removed` (only for a run of the removed repository,
+  and only once nothing can refuse the removal any more), `expired`, `shutdown` or `not-succeeded`,
+  the staged-undo outcome and whether the stop
   succeeded) beside the existing `coding-runtime.revert.*` lines (`commit` for the final commit).
   The original executable proves the undo, restore and closing commit of a settled turn and that
   the committed session passes the retention audit (`opencodeNativeRevert.real.test.ts`).

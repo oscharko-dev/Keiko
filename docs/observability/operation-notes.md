@@ -1090,13 +1090,20 @@ slot, so a run's history never vanishes under it (#4666). A scheduled wake conti
 for a completed task it keeps waiting (#4491).
 
 `project.removal` records every removal of a repository from Keiko under the request's correlation
-id: the closed `outcome` (`removed`, `refused-coding-tasks`, `refused-run-active`), `chatCount` (the
-chats removed with it) and `codingHistoryRemoved`, never a path or a name. The repository's sealed
+id, never a path or a name: the closed `outcome` (`removed`, `refused-coding-tasks`,
+`refused-run-active`, `refused-not-paired` for a Coding History removal without the paired session,
+`failed` with the envelope's `errorKind`), `chatCount` (the chats removed with it),
+`codingHistoryRemoved`, `githubAccessRevoked` (the repository's GitHub issue reading was withdrawn in
+the same write), `workspacesRemoved` and `workspacesKept` (settled Keiko task worktrees the governed
+cleanup removed, and those it left: unfinished, holding changes or not provably Keiko's), and
+`attachmentsUnreadable` (image records the vault could not read; they are neither deleted nor allowed
+to block the removal). `completeness` is `partial` when a step after the commit failed; each such step
+is reported once as a body-free diagnostic from `store-handlers.<source>` (`attachment-purge`,
+`binding-read`, `binding-detach`, `workspace-cleanup`, `session-prune`). The repository's sealed
 image attachments are enumerated once before its rows go, and only once it is known removable (not
-one root of a multi-root workspace), so a vault fault leaves it in place for a retry. They are deleted
-only after the rows are committed away, so a removal that does not happen loses no image; a failed
-deletion cannot fail the removal and is reported once as a body-free diagnostic from
-`store-handlers.attachment-purge` (the image then keeps its time to live) (#4666).
+one root of a multi-root workspace), so a vault fault leaves it in place for a retry. They are
+deleted only after the rows are committed away, so a removal that does not happen loses no image
+(#4666, #4667).
 
 `coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
 left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:

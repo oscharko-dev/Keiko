@@ -220,17 +220,20 @@ async function applyRootBindingChanges(
   reportRestoreFailureClasses(deps, workspaceId, result.restoreFailureClasses);
   const invalidate = deps.editorSettingsControl?.invalidateRoot;
   if (invalidate === undefined) return;
-  for (const root of result.invalidatedRoots) {
-    // The membership change is already committed, so a propagation failure must not be reported as
-    // a failed mutation: the caller would see a 500 for a removal that did happen, and retrying it
-    // would then fail as a non-member. It is reported as a redacted operator diagnostic instead,
-    // the same shape managed-LSP restriction propagation uses. This stays defence in depth — the
-    // record binds the root's filesystem identity, so a replaced root cannot inherit it even when
-    // this rewrite never lands.
-    await invalidate(root).catch((error: unknown): void => {
-      reportRootBindingFailure(deps, workspaceId, "workspace.root.settings.invalidate", error);
-    });
-  }
+  // The membership change is already committed, so a propagation failure must not be reported as
+  // a failed mutation: the caller would see a 500 for a removal that did happen, and retrying it
+  // would then fail as a non-member. It is reported as a redacted operator diagnostic instead,
+  // the same shape managed-LSP restriction propagation uses. This stays defence in depth — the
+  // record binds the root's filesystem identity, so a replaced root cannot inherit it even when
+  // this rewrite never lands. Each root's records live under that root's own locks, so the roots
+  // are invalidated together.
+  await Promise.all(
+    result.invalidatedRoots.map((root) =>
+      invalidate(root).catch((error: unknown): void => {
+        reportRootBindingFailure(deps, workspaceId, "workspace.root.settings.invalidate", error);
+      }),
+    ),
+  );
 }
 
 export function handleListWorkspaceManifests(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
@@ -245,7 +248,7 @@ export function handleListWorkspaceManifests(ctx: RouteContext, deps: UiHandlerD
       status: 200,
       body: workspaceManifestAccessResponse(
         "paired",
-        new WorkspaceManifestService(deps.store).list(),
+        new WorkspaceManifestService(deps.store, ctx.correlationId).list(),
       ),
     };
   } catch (error) {
@@ -258,7 +261,7 @@ export function handleGetWorkspaceManifest(ctx: RouteContext, deps: UiHandlerDep
     return unpairedWorkspaceRequest(ctx.correlationId);
   }
   try {
-    const service = new WorkspaceManifestService(deps.store);
+    const service = new WorkspaceManifestService(deps.store, ctx.correlationId);
     const manifest = service.get(ctx.params.workspaceId ?? "");
     // KEIKO-0538: the previous `binding` field repurposed WorkspaceBindingV2.taskId to hold the
     // plain workspaceId (via WorkspaceManifestService.binding), a latent trap for any future
@@ -280,7 +283,7 @@ export async function handleAddWorkspaceRoot(
   try {
     const body = await readBody(ctx.req, ["dispatch", "projectPath"]);
     const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).addRoot(
+    const result = new WorkspaceManifestService(deps.store, ctx.correlationId).addRoot(
       dispatchForWorkspace(body, workspaceId),
       requiredString(body, "projectPath"),
     );
@@ -301,7 +304,7 @@ export async function handleRemoveWorkspaceRoot(
   try {
     const body = await readBody(ctx.req, ["dispatch"]);
     const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).removeRoot(
+    const result = new WorkspaceManifestService(deps.store, ctx.correlationId).removeRoot(
       dispatchForWorkspace(body, workspaceId),
       ctx.params.rootRef ?? "",
     );
@@ -322,7 +325,7 @@ export async function handleReorderWorkspaceRoots(
   try {
     const body = await readBody(ctx.req, ["dispatch", "orderedRootRefs"]);
     const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).reorderRoots(
+    const result = new WorkspaceManifestService(deps.store, ctx.correlationId).reorderRoots(
       dispatchForWorkspace(body, workspaceId),
       requiredStringArray(body, "orderedRootRefs"),
     );
@@ -343,7 +346,7 @@ export async function handleFocusWorkspaceRoot(
   try {
     const body = await readBody(ctx.req, ["dispatch", "focusedRootRef"]);
     const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).focusRoot(
+    const result = new WorkspaceManifestService(deps.store, ctx.correlationId).focusRoot(
       dispatchForWorkspace(body, workspaceId),
       requiredString(body, "focusedRootRef"),
     );

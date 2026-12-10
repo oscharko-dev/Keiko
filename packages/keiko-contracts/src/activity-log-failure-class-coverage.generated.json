@@ -50933,6 +50933,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "attachmentsUnreadable",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "chatCount",
               "type": "integer",
               "dataClass": "count",
@@ -50945,9 +50951,27 @@
               "required": true
             },
             {
+              "name": "githubAccessRevoked",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "workspacesKept",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "workspacesRemoved",
+              "type": "integer",
+              "dataClass": "count",
               "required": true
             }
           ],

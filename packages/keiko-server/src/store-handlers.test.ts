@@ -73,6 +73,14 @@ import {
 import type { RouteContext } from "./routes.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
 import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "./coding-app-session/_support.js";
+import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
+import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
+import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
+import { githubIssueReaderRepositoryId } from "./coding-context/githubIssueReaderAuthorization.js";
+import {
   createCapsule,
   createCapsuleSet,
   openKnowledgeStore,
@@ -1371,13 +1379,54 @@ describe("DELETE /api/projects", () => {
       operatorDigest: "a".repeat(64),
     });
     if (task === undefined) throw new Error("Coding History store missing");
-    const res = await fetch(
-      url(`/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=true`),
-      { method: "DELETE", headers: DELETE_HEADERS },
+    const session = pairedSession();
+    const result = await handleDeleteProject(
+      removeWithHistory(session).ctx,
+      deps({ codingAppSessionChannel: session.channel }),
     );
-    expect(res.status).toBe(204);
+    expect(result).toMatchObject({ status: 204 });
     expect(store.listProjects()).toHaveLength(0);
     expect(store.codingHistory?.get(task.id)).toBeUndefined();
+  });
+
+  it("refuses destroying Coding History without the paired app session and deletes nothing", async () => {
+    store.createProject(projDir);
+    const taskId = codingTask("Readable only through the pairing");
+    const session = pairedSession();
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const unpaired = removeWithHistory();
+      const result = await handleDeleteProject(
+        { ...unpaired.ctx, correlationId: "removal-unpaired-1" },
+        deps({ codingAppSessionChannel: session.channel }),
+      );
+      // The refusal an unpaired Coding History read gets: nothing about the tasks is revealed.
+      expect(result).toMatchObject({
+        status: 404,
+        body: { error: { code: "CODING_HISTORY_UNAVAILABLE" } },
+      });
+      expect(store.codingHistory?.get(taskId)?.title).toBe("Readable only through the pairing");
+      expect(store.listProjects()).toHaveLength(1);
+      const event = sink.events.find((entry) => entry.op === "project.removal");
+      expect(event).toMatchObject({ correlationId: "removal-unpaired-1" });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        status: 404,
+        outcome: "refused-not-paired",
+        codingHistoryRemoved: false,
+      });
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("refuses the same removal when no app-session channel is composed", async () => {
+    store.createProject(projDir);
+    const taskId = codingTask("No channel, no authority");
+    const result = await handleDeleteProject(removeWithHistory(pairedSession()).ctx, deps());
+    expect(result).toMatchObject({ status: 404 });
+    expect(store.codingHistory?.get(taskId)).toBeDefined();
+    expect(store.listProjects()).toHaveLength(1);
   });
 
   function codingTask(title: string): string {
@@ -1400,10 +1449,28 @@ describe("DELETE /api/projects", () => {
     return formatActivityLogProofLine(event);
   }
 
-  const removeWithHistory = (): ReturnType<typeof directRouteContext> =>
-    directRouteContext(
+  interface PairedSession {
+    readonly channel: NonNullable<UiHandlerDeps["codingAppSessionChannel"]>;
+    readonly cookie: string;
+  }
+
+  function pairedSession(): PairedSession {
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry(),
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const paired = channel.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new Error("Pairing failed");
+    return { channel, cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}` };
+  }
+
+  const removeWithHistory = (session?: PairedSession): ReturnType<typeof directRouteContext> => {
+    const fixture = directRouteContext(
       `/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=true`,
     );
+    fixture.req.headers = session === undefined ? {} : { cookie: session.cookie };
+    return fixture;
+  };
 
   it("refuses removing a repository with Coding tasks while a run holds the runtime slot", async () => {
     store.createProject(projDir);
@@ -1413,14 +1480,16 @@ describe("DELETE /api/projects", () => {
     try {
       const admit = vi.fn(() => Promise.resolve(false));
       const orchestrator = {
-        admitWorkspaceSelection: admit,
+        admitRepositoryRemoval: admit,
       } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"];
-      const fixture = removeWithHistory();
+      const session = pairedSession();
+      const fixture = removeWithHistory(session);
       const result = await handleDeleteProject(
         fixture.ctx,
-        deps({ codingRuntimeOrchestrator: orchestrator }),
+        deps({ codingRuntimeOrchestrator: orchestrator, codingAppSessionChannel: session.channel }),
       );
-      expect(admit).toHaveBeenCalledWith(fixture.ctx.correlationId);
+      // The admission is judged for the removed repository only.
+      expect(admit).toHaveBeenCalledWith(projDir, fixture.ctx.correlationId);
       expect(result).toMatchObject({
         status: 409,
         body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
@@ -1469,9 +1538,13 @@ describe("DELETE /api/projects", () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
+      const session = pairedSession();
       const result = await handleDeleteProject(
-        removeWithHistory().ctx,
-        deps({ conversationAttachmentStore: attachmentStore }),
+        removeWithHistory(session).ctx,
+        deps({
+          conversationAttachmentStore: attachmentStore,
+          codingAppSessionChannel: session.channel,
+        }),
       );
       expect(result).toMatchObject({ status: 204 });
       expect(staged).toEqual([`${projDir}|${chat.id}`]);
@@ -1487,6 +1560,53 @@ describe("DELETE /api/projects", () => {
       });
       expect(line).not.toContain(projDir);
       expect(line).not.toContain("With an image");
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("removes the repository past image records it cannot read and counts them in the line", async () => {
+    store.createProject(projDir);
+    store.createChat(projDir, "With unreadable images", "m");
+    const attachmentStore = {
+      put: (): never => {
+        throw new Error("not used");
+      },
+      resolve: (): never => {
+        throw new Error("not used");
+      },
+      deleteBound: (): void => undefined,
+      deleteForChat: (): never => {
+        throw new Error("not used");
+      },
+      stageDeleteForChats: (
+        _projectPath: string,
+        _chatIds: readonly string[],
+        onUnreadable?: (count: number) => void,
+      ): (() => void) => {
+        // The vault held two records it could not read: they stay, and the removal goes on.
+        onUnreadable?.(2);
+        return (): void => undefined;
+      },
+    };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const session = pairedSession();
+      const result = await handleDeleteProject(
+        removeWithHistory(session).ctx,
+        deps({
+          conversationAttachmentStore: attachmentStore,
+          codingAppSessionChannel: session.channel,
+        }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(store.listProjects()).toHaveLength(0);
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "removed",
+        attachmentsUnreadable: 2,
+        completeness: "complete",
+      });
     } finally {
       resetServerLogger();
     }
@@ -1566,6 +1686,7 @@ describe("DELETE /api/projects", () => {
         workspaceLifecycle: {
           getActive,
           clearActive,
+          listAll: vi.fn(() => []),
         } as unknown as UiHandlerDeps["workspaceLifecycle"],
       }),
     );
@@ -1579,18 +1700,298 @@ describe("DELETE /api/projects", () => {
     store.createProject(projDir);
     codingTask("Removed once the undo window closed");
     const admit = vi.fn(() => Promise.resolve(true));
-    const fixture = removeWithHistory();
+    const session = pairedSession();
+    const fixture = removeWithHistory(session);
     const result = await handleDeleteProject(
       fixture.ctx,
       deps({
         codingRuntimeOrchestrator: {
-          admitWorkspaceSelection: admit,
+          admitRepositoryRemoval: admit,
+          pruneRetainedSessions: vi.fn(),
         } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+        codingAppSessionChannel: session.channel,
       }),
     );
-    expect(admit).toHaveBeenCalledWith(fixture.ctx.correlationId);
+    expect(admit).toHaveBeenCalledWith(projDir, fixture.ctx.correlationId);
     expect(result).toMatchObject({ status: 204 });
     expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("ends no undo window when the removal is going to fail anyway", async () => {
+    store.createProject(projDir);
+    store.createChat(projDir, "t", "m");
+    codingTask("Kept: the vault cannot be enumerated");
+    const admit = vi.fn(() => Promise.resolve(true));
+    const session = pairedSession();
+    const attachmentStore = {
+      put: (): never => {
+        throw new Error("not used");
+      },
+      resolve: (): never => {
+        throw new Error("not used");
+      },
+      deleteBound: (): void => undefined,
+      deleteForChat: (): never => {
+        throw new Error("not used");
+      },
+      stageDeleteForChats: (): never => {
+        throw new Error("sealed store unavailable");
+      },
+    };
+    await expect(
+      handleDeleteProject(
+        removeWithHistory(session).ctx,
+        deps({
+          conversationAttachmentStore: attachmentStore,
+          codingAppSessionChannel: session.channel,
+          codingRuntimeOrchestrator: {
+            admitRepositoryRemoval: admit,
+          } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+        }),
+      ),
+    ).rejects.toThrow("sealed store unavailable");
+    expect(admit).not.toHaveBeenCalled();
+    expect(store.listProjects()).toHaveLength(1);
+  });
+
+  it("interrupts the answers still being generated for the removed chats, once the removal is certain", async () => {
+    store.createProject(projDir);
+    const chat = store.createChat(projDir, "Streaming", "m");
+    const serializer = createChatTurnSerializer();
+    const interrupt = vi.spyOn(serializer, "interruptGenerations");
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({ chatTurnSerializer: serializer }),
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(interrupt).toHaveBeenCalledWith(chat.id);
+  });
+
+  it("matches the registration by directory identity, not by spelling: a symlinked path", async () => {
+    const link = join(tmp, "link-to-proj");
+    symlinkSync(projDir, link);
+    store.createProject(link);
+    const clearActive = vi.fn();
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({
+        workspaceLifecycle: {
+          // The active managed workspace reports the repository's REAL path, as the binding does.
+          getActive: vi.fn(() => ({ instance: { repositoryRoot: projDir } })),
+          clearActive,
+          listAll: vi.fn(() => []),
+        } as unknown as UiHandlerDeps["workspaceLifecycle"],
+      }),
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(store.listProjects()).toHaveLength(0);
+    expect(clearActive).toHaveBeenCalledOnce();
+  });
+
+  it("detaches the active binding of a repository registered through a symlinked path", async () => {
+    const link = join(tmp, "link-to-proj");
+    symlinkSync(projDir, link);
+    store.createProject(link);
+    const clearActive = vi.fn();
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(link)}`).ctx,
+      deps({
+        workspaceLifecycle: {
+          getActive: vi.fn(() => ({ instance: { repositoryRoot: projDir } })),
+          clearActive,
+          listAll: vi.fn(() => []),
+        } as unknown as UiHandlerDeps["workspaceLifecycle"],
+      }),
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(clearActive).toHaveBeenCalledOnce();
+  });
+
+  it("withdraws the GitHub issue-reader grant, so a later folder at the same path does not inherit it", async () => {
+    store.createProject(projDir);
+    const repositoryId = githubIssueReaderRepositoryId(projDir);
+    if (repositoryId === undefined) throw new Error("expected a repository id");
+    expect(store.updateGitHubIssueReaderAuthorization(repositoryId, true, 0)).toMatchObject({
+      authorized: true,
+    });
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps(),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "removed",
+        githubAccessRevoked: true,
+      });
+    } finally {
+      resetServerLogger();
+    }
+    expect(store.readGitHubIssueReaderAuthorization(repositoryId)).toMatchObject({
+      authorized: false,
+      revision: 2,
+    });
+    // The next folder registered at this path starts without GitHub reading.
+    store.createProject(projDir);
+    expect(store.readGitHubIssueReaderAuthorization(repositoryId)?.authorized).toBe(false);
+  });
+
+  it("keeps a failed removal's grant: nothing is withdrawn when the repository stays registered", async () => {
+    store.createProject(projDir);
+    const repositoryId = githubIssueReaderRepositoryId(projDir);
+    if (repositoryId === undefined) throw new Error("expected a repository id");
+    store.updateGitHubIssueReaderAuthorization(repositoryId, true, 0);
+    store.createChat(projDir, "t", "m");
+    const attachmentStore = {
+      put: (): never => {
+        throw new Error("not used");
+      },
+      resolve: (): never => {
+        throw new Error("not used");
+      },
+      deleteBound: (): void => undefined,
+      deleteForChat: (): never => {
+        throw new Error("not used");
+      },
+      stageDeleteForChats: (): never => {
+        throw new Error("sealed store unavailable");
+      },
+    };
+    await expect(
+      handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps({ conversationAttachmentStore: attachmentStore }),
+      ),
+    ).rejects.toThrow("sealed store unavailable");
+    expect(store.readGitHubIssueReaderAuthorization(repositoryId)?.authorized).toBe(true);
+  });
+
+  it("removes the settled managed worktrees of the repository through the governed cleanup and keeps unfinished ones", async () => {
+    store.createProject(projDir);
+    const instance = (
+      workspaceId: string,
+      lifecycleState: string,
+      executionLocation = "worktree",
+    ): unknown => ({
+      workspaceId,
+      repositoryRoot: projDir,
+      lifecycleState,
+      executionLocation,
+    });
+    const cleanup = vi.fn((request: { readonly mode: string; readonly workspaceId: string }) =>
+      Promise.resolve(
+        request.mode === "request"
+          ? { outcome: "requested", workspaceId: request.workspaceId }
+          : { outcome: "completed", workspaceId: request.workspaceId },
+      ),
+    );
+    const prune = vi.fn(() => {
+      // The retained sessions go once the task rows are gone.
+      expect(store.listProjects()).toHaveLength(0);
+    });
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps({
+          workspaceLifecycle: {
+            getActive: vi.fn(() => undefined),
+            clearActive: vi.fn(),
+            listAll: vi.fn(() => [
+              instance("ws_merged", "merged"),
+              instance("ws_active", "active"),
+              instance("ws_local", "merged", "local"),
+              { ...(instance("ws_other", "merged") as object), repositoryRoot: join(tmp, "other") },
+            ]),
+          } as unknown as UiHandlerDeps["workspaceLifecycle"],
+          workspaceCleanup: { cleanup } as unknown as UiHandlerDeps["workspaceCleanup"],
+          codingRuntimeOrchestrator: {
+            pruneRetainedSessions: prune,
+          } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+        }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(cleanup.mock.calls.map(([request]) => [request.workspaceId, request.mode])).toEqual([
+        ["ws_merged", "request"],
+        ["ws_merged", "complete"],
+      ]);
+      expect(prune).toHaveBeenCalledOnce();
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "removed",
+        workspacesRemoved: 1,
+        workspacesKept: 1,
+        completeness: "complete",
+      });
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("reports a refused worktree cleanup as kept and the removal as partial, never as a failure", async () => {
+    store.createProject(projDir);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        deps({
+          workspaceLifecycle: {
+            getActive: vi.fn(() => undefined),
+            clearActive: vi.fn(),
+            listAll: vi.fn(() => [
+              {
+                workspaceId: "ws_dirty",
+                repositoryRoot: projDir,
+                lifecycleState: "archived",
+                executionLocation: "worktree",
+              },
+            ]),
+          } as unknown as UiHandlerDeps["workspaceLifecycle"],
+          workspaceCleanup: {
+            cleanup: vi.fn(() => Promise.reject(new Error("git refused"))),
+          } as unknown as UiHandlerDeps["workspaceCleanup"],
+          diagnostics: { record: (): number => 1 },
+        }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "removed",
+        workspacesRemoved: 0,
+        workspacesKept: 1,
+        completeness: "partial",
+      });
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("records a failed removal with its closed error kind under the request's correlation", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const fixture = directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`);
+      const result = await handleDeleteProject(
+        { ...fixture.ctx, correlationId: "removal-unknown-1" },
+        deps(),
+      );
+      expect(result).toMatchObject({ status: 404 });
+      const event = sink.events.find((entry) => entry.op === "project.removal");
+      expect(event).toMatchObject({
+        correlationId: "removal-unknown-1",
+        errorKind: "validation-failed",
+      });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        status: 404,
+        outcome: "failed",
+        chatCount: 0,
+        completeness: "complete",
+      });
+    } finally {
+      resetServerLogger();
+    }
   });
 
   it("rejects a malformed removeCodingHistory flag instead of reading it as consent", async () => {

@@ -19290,7 +19290,14 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["next-run", "workspace-selected", "expired", "shutdown", "not-succeeded"],
+        values: [
+          "next-run",
+          "workspace-selected",
+          "repository-removed",
+          "expired",
+          "shutdown",
+          "not-succeeded",
+        ],
       },
       stagedRevert: {
         type: "string",
@@ -49435,7 +49442,13 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["removed", "refused-coding-tasks", "refused-run-active"],
+        values: [
+          "removed",
+          "refused-coding-tasks",
+          "refused-run-active",
+          "refused-not-paired",
+          "failed",
+        ],
       },
       chatCount: {
         type: "integer",
@@ -49445,6 +49458,26 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
       codingHistoryRemoved: {
         type: "boolean",
         dataClass: "closed-enum",
+        required: true,
+      },
+      githubAccessRevoked: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
+      workspacesRemoved: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      workspacesKept: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      attachmentsUnreadable: {
+        type: "integer",
+        dataClass: "count",
         required: true,
       },
     },

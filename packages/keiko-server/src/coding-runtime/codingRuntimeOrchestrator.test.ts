@@ -1919,7 +1919,7 @@ describe("CodingRuntimeOrchestrator", () => {
       );
 
       expect(f.orchestrator.hasLiveRun()).toBe(true);
-      expect(f.orchestrator.blocksWorkspaceSelection()).toBe(blocked);
+      expect(f.orchestrator.workspaceSelectionBlock() !== undefined).toBe(blocked);
       expect(f.orchestrator.snapshot().state).toBe("recovery-required");
     },
   );
@@ -11653,7 +11653,10 @@ describe("post-completion undo window", () => {
     await vi.waitFor(() => {
       expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
     });
-    expect(run.f.orchestrator.blocksWorkspaceSelection()).toBe(true);
+    expect(run.f.orchestrator.workspaceSelectionBlock()).toMatchObject({
+      cause: "runtime-slot-held",
+      runId: "run-1",
+    });
 
     await expect(run.f.orchestrator.admitWorkspaceSelection()).resolves.toBe(true);
     expect(run.commitRevert).toHaveBeenCalledWith("run-1");
@@ -11663,9 +11666,87 @@ describe("post-completion undo window", () => {
       reason: "workspace-selected",
       stopped: true,
     });
-    expect(run.f.orchestrator.blocksWorkspaceSelection()).toBe(false);
+    expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
     // The prior run's undo ended with its runtime: nothing it holds can touch the next workspace.
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toBeUndefined();
+  });
+
+  // The orchestrator reads a run's repository through Coding History; the fixture has none, so the
+  // run is bound to a repository here, after it settled.
+  function bindRunToRepository(run: HeldRun, projectPath: string): void {
+    const internals = run.f.orchestrator as unknown as { deps: { history: unknown } };
+    internals.deps.history = { forRun: () => ({ projectPath }) };
+  }
+
+  it("leaves another repository's undo window and held runtime alone when removing a repository", async () => {
+    const run = heldRun();
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    await vi.waitFor(() => {
+      expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
+    });
+    bindRunToRepository(run, "/workspace/other-repository");
+
+    await expect(run.f.orchestrator.admitRepositoryRemoval("/workspace/removed")).resolves.toBe(
+      true,
+    );
+
+    expect(run.commitRevert).not.toHaveBeenCalled();
+    expect(run.f.manager.stop).not.toHaveBeenCalled();
+    expect(windowLines(run)).toHaveLength(1);
+    await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject(COUNTS);
+  });
+
+  it("ends the undo window of the removed repository's own run before the removal", async () => {
+    const run = heldRun();
+    run.f.manager.health.mockImplementation(() =>
+      run.f.manager.stop.mock.calls.length > 0
+        ? { status: "stopped" }
+        : { status: "ready", activeRunId: "run-1" },
+    );
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    await vi.waitFor(() => {
+      expect(windowLines(run)).toMatchObject([{ event: "opened" }]);
+    });
+    bindRunToRepository(run, "/workspace/removed");
+
+    await expect(run.f.orchestrator.admitRepositoryRemoval("/workspace/removed")).resolves.toBe(
+      true,
+    );
+
+    expect(run.commitRevert).toHaveBeenCalledWith("run-1");
+    expect(windowLines(run).at(-1)).toMatchObject({
+      event: "closed",
+      reason: "repository-removed",
+      stopped: true,
+    });
+  });
+
+  it("refuses removing a repository only for its own executing run, under the request's correlation", async () => {
+    const run = heldRun();
+    await run.f.orchestrator.start(start);
+    bindRunToRepository(run, "/workspace/other-repository");
+    await expect(run.f.orchestrator.admitRepositoryRemoval("/workspace/removed")).resolves.toBe(
+      true,
+    );
+    expect(
+      run.log.records.filter((event) => event.op === "coding-runtime.workspace-selection.refused"),
+    ).toEqual([]);
+
+    bindRunToRepository(run, "/workspace/removed");
+    const correlationId = "5b1f7c46-7f0e-4a52-9c52-3a2b4d6e8f10";
+    await expect(
+      run.f.orchestrator.admitRepositoryRemoval("/workspace/removed", correlationId),
+    ).resolves.toBe(false);
+    const refused = run.log.records.filter(
+      (event) => event.op === "coding-runtime.workspace-selection.refused",
+    );
+    expect(refused.map((line) => [line.correlationId, line.extra])).toEqual([
+      [correlationId, expect.objectContaining({ blockedBy: "run-executing", runId: "run-1" })],
+    ]);
   });
 
   it("closes the window before the next run starts: commits a staged undo, then stops the held runtime", async () => {

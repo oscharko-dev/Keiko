@@ -42,6 +42,11 @@ export const APP_SESSION_MCP_COOKIE_PATH = "/api/mcp";
 /** GitHub Settings and Pod management use the paired browser's authority. */
 export const APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH = "/api/github-connectors";
 /**
+ * Removing a repository together with its Coding History destroys content that only the paired
+ * session may read, so the destructive request proves the same pairing.
+ */
+export const APP_SESSION_PROJECTS_COOKIE_PATH = "/api/projects";
+/**
  * Chat review observation (GET) and decision (POST) revalidate the original paired app session.
  * The route carries the approval id as its last segment, so this prefix contains exactly those two
  * routes (pinned by `chatWriteApprovalCookieScope.test.ts`); the generic connector approval routes
@@ -69,6 +74,7 @@ const APP_SESSION_ACTIVE_COOKIE_PATHS = [
   APP_SESSION_CHATS_COOKIE_PATH,
   APP_SESSION_MCP_COOKIE_PATH,
   APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH,
+  APP_SESSION_PROJECTS_COOKIE_PATH,
   APP_SESSION_CHAT_APPROVAL_COOKIE_PATH,
 ] as const;
 

@@ -12,6 +12,7 @@ export type {
   CreateChatOptions,
   GroundedAnswer,
   GitHubIssueReaderAuthorizationRecord,
+  ProjectRemovalCleanup,
   MemoryAutonomyPolicyRecord,
   NewChatMessage,
   Project,

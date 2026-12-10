@@ -104,6 +104,7 @@ import {
 } from "./codingRuntimeDraftDeliverySource.js";
 import { reviewableResearchAsk } from "./researchApprovalIssuance.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
+import { isSameDirectory } from "../task-workspace/canonical-root.js";
 import { isIdentityProofFailure } from "../task-workspace/errors.js";
 import { CodingRuntimeOperationCoordinator } from "./codingRuntimeOperationCoordinator.js";
 import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
@@ -889,7 +890,7 @@ const CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION = defineActivityLogOperatio
 /** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
 export interface WorkspaceSelectionBlock {
   readonly cause: "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
-  readonly runId?: string;
+  readonly runId: string;
 }
 
 /**
@@ -2644,6 +2645,41 @@ export class CodingRuntimeOrchestrator {
   }
 
   /**
+   * Admits removing one repository from Keiko. Only a run of THAT repository matters: its settled
+   * run's undo window ends first, on the serial lane (a staged undo is committed as at any close),
+   * and its executing run or unacknowledged recovery refuses the removal. A run, an undo window or a
+   * held runtime slot of another repository is left exactly as it is, so removing one repository
+   * never ends the undo of another. A run whose task is unknown counts as this repository's.
+   */
+  admitRepositoryRemoval(projectPath: string, correlationId?: string): Promise<boolean> {
+    return this.serial(async () => {
+      const held = this.undoWindow.heldRunId();
+      if (held !== undefined && this.runBelongsToRepository(held, projectPath)) {
+        await this.closeUndoWindow("repository-removed");
+      }
+      const block = this.workspaceSelectionBlock();
+      if (block === undefined || !this.runBelongsToRepository(block.runId, projectPath)) {
+        return true;
+      }
+      this.recordWorkspaceSelectionRefusal(block, correlationId);
+      return false;
+    });
+  }
+
+  /**
+   * Drops the retained runtime sessions whose Coding task no longer exists, so a removed repository's
+   * conversation history does not wait for the next retention or restart. A no-op without retention.
+   */
+  pruneRetainedSessions(): void {
+    this.deps.sessionContinuity?.store?.prune();
+  }
+
+  private runBelongsToRepository(runId: string, projectPath: string): boolean {
+    const task = this.deps.history?.forRun(runId);
+    return task === undefined || isSameDirectory(task.projectPath, projectPath);
+  }
+
+  /**
    * Ends the settled run's undo window, then frees the runtime slot it may have left taken: a stop
    * that failed at the close leaves the manager in recovery-required with the slot held, and every
    * later start would be refused as already running until the server restarted (audit 2026-10,
@@ -2675,10 +2711,6 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
-  blocksWorkspaceSelection(): boolean {
-    return this.workspaceSelectionBlock() !== undefined;
-  }
-
   /**
    * Whether a workspace selection is refused right now; a refusal is recorded with its closed cause
    * under the selection request's correlation, so the log names what holds the slot (#4666).
@@ -2686,14 +2718,21 @@ export class CodingRuntimeOrchestrator {
   workspaceSelectionRefused(correlationId?: string): boolean {
     const block = this.workspaceSelectionBlock();
     if (block === undefined) return false;
+    this.recordWorkspaceSelectionRefusal(block, correlationId);
+    return true;
+  }
+
+  private recordWorkspaceSelectionRefusal(
+    block: WorkspaceSelectionBlock,
+    correlationId: string | undefined,
+  ): void {
     this.deps.activityLog?.write(
       activityLogEvent(
         CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION,
         { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
-        { blockedBy: block.cause, ...(block.runId === undefined ? {} : { runId: block.runId }) },
+        { blockedBy: block.cause, runId: block.runId },
       ),
     );
-    return true;
   }
 
   /**

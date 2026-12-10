@@ -103,6 +103,12 @@ export interface GitHubIssueReaderAuthorizationRecord {
   readonly revision: number;
 }
 
+/** What a repository's removal ends in the same write as its rows. */
+export interface ProjectRemovalCleanup {
+  /** The grant to withdraw: `deriveRepositoryId` of the repository's canonical root. */
+  readonly githubIssueReaderRepositoryId?: string | undefined;
+}
+
 export type ChatTurnAdmission =
   | { readonly kind: "admitted"; readonly userMessage: ChatMessage }
   | {
@@ -180,7 +186,11 @@ export interface UiStore {
    * function it returns runs only after the rows are committed away: an irreversible deletion never
    * happens for a removal that then fails to commit.
    */
-  readonly deleteProject: (path: string, beforeDelete?: () => (() => void) | undefined) => void;
+  readonly deleteProject: (
+    path: string,
+    beforeDelete?: () => (() => void) | undefined,
+    cleanup?: ProjectRemovalCleanup,
+  ) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
   readonly findChatById: (id: string) => Chat | undefined;
@@ -338,7 +348,10 @@ export interface UiStore {
   readonly findWorkspaceManifestRecordByProject: (
     projectPath: string,
   ) => WorkspaceManifestRecordRow | undefined;
-  readonly replaceWorkspaceManifest: (input: WorkspaceManifestMutationInput) => boolean;
+  readonly replaceWorkspaceManifest: (
+    input: WorkspaceManifestMutationInput,
+    correlationId?: string,
+  ) => boolean;
 
   readonly close: () => void;
 }

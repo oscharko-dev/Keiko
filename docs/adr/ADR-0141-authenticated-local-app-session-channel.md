@@ -672,7 +672,10 @@ existing-session activity on admitted normal grounded sends. Plaintext `/api/des
 their existing projection. Neither path grants new authority or requires pairing for ordinary Chat;
 image attachment authority remains separately enforced. Central MCP configuration and discovery
 (#4081) add `/api/mcp` and validate the same paired session before accessing settings or starting a
-connection. Private Markdown skills (#4022) add
+connection. Removing a repository together with its Coding History (#4667) adds `/api/projects`:
+`DELETE /api/projects?removeCodingHistory=true` destroys content that only the paired session may
+read, so it validates the same session and, without it, answers exactly what an unpaired Coding
+History read gets and deletes nothing. A removal without that flag keeps its existing contract. Private Markdown skills (#4022) add
 `/api/skills` for the private library and `/api/chats` for revision-pinned selections at
 `/api/chats/:id/skill`. The private document-to-skill variant of the existing Prompt Enhancer
 adds `/api/prompt-enhancement` for its authenticated model request (#4027). The ordinary enhancer

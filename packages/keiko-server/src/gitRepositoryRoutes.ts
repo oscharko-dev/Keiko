@@ -1135,7 +1135,7 @@ async function registerClone(
   const normalizedPath = validateProjectPath(request.destination, { mustExist: true });
   // Registration owns the paired project + single-root manifest transaction. Only after that
   // durable membership exists do we return the cloned repository to the Git client.
-  const project = deps.store.createProject(normalizedPath, request.name);
+  const project = deps.store.createProject(normalizedPath, request.name, ctx.correlationId);
   return {
     status: 201,
     body: {

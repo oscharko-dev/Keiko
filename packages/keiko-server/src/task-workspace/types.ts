@@ -163,8 +163,18 @@ export interface WorkspaceProvisioningServiceDeps extends WorkspaceActivityLogSe
   // none, so the registration line landed under UNKNOWN_CORRELATION_ID while the lifecycle line 4 ms
   // later carried the real id (run 9 setup, 2026-09-10). Optional so every existing test double
   // keeps compiling.
+  //
+  // `registerRepository` is false for an existing instance that is only being activated or
+  // re-verified: that path may repair the worktree's own identity, but it must never register the
+  // repository it was bound from, or a repository the person removed would come back through a
+  // leftover worktree, a "Switch", or a second window. Only an explicit provision registers it.
   readonly ensureManagedWorkspaceIdentity?:
-    ((instance: WorkspaceInstance, correlationId?: string) => void) | undefined;
+    | ((
+        instance: WorkspaceInstance,
+        correlationId?: string,
+        options?: { readonly registerRepository?: boolean },
+      ) => void)
+    | undefined;
   // Optional: how long a provisioning/activation lock stays valid before it is treated as stale.
   readonly lockTtlMs?: number | undefined;
   // In-process serializer shared across all mutating workspace services (#449, ADR-0093 D1): provision

@@ -3380,8 +3380,10 @@ export function ensureManagedTaskWorkspaceIdentity(input: {
   /** The UI database path, so the repository registration asks the canonical containment rule. */
   readonly uiDbPath?: string | undefined;
   readonly activityLog?: ServerLogSink | undefined;
+  /** False for an existing workspace: the repository it was bound from is never registered again. */
+  readonly registerRepository?: boolean | undefined;
 }): void {
-  ensureBoundRepositoryProject(input);
+  if (input.registerRepository !== false) ensureBoundRepositoryProject(input);
   ensureManagedProjectIdentity(input);
   if (input.workspaceScriptTrust.trustLevelForRoot(input.instance.repositoryRoot) !== "trusted") {
     return;
@@ -3407,6 +3409,7 @@ function ensureManagedProjectIdentity(input: {
     input.uiStore.createProject(
       path,
       `${basename(input.instance.repositoryRoot)} · Coding Workbench`,
+      input.correlationId,
     );
     return;
   }
@@ -3414,7 +3417,7 @@ function ensureManagedProjectIdentity(input: {
   if (managedManifestMatchesLiveRoot(manifest, path, liveRoot)) return;
   // A recreated managed worktree may reuse its path. Reconnect revokes its old trust before the
   // new identity can serve editor actions; a current repository grant is reconsidered afterward.
-  input.uiStore.reconnectProject(path);
+  input.uiStore.reconnectProject(path, input.correlationId);
   const refreshed = input.uiStore.findWorkspaceManifestRecordByProject(path);
   if (refreshed === undefined || !managedManifestMatchesLiveRoot(refreshed, path, liveRoot)) {
     throw new Error("Managed workspace manifest identity could not be refreshed.");
@@ -3478,7 +3481,7 @@ function ensureBoundRepositoryProject(input: {
     );
     return;
   }
-  input.uiStore.createProject(repositoryRoot, basename(repositoryRoot));
+  input.uiStore.createProject(repositoryRoot, basename(repositoryRoot), input.correlationId);
   logTaskWorkspaceRepositoryRegistration(
     input.activityLog ?? processServerLogSink(),
     input.correlationId,
@@ -3507,6 +3510,7 @@ function withManagedWorkspaceIdentity(
     activate: async (request): ReturnType<WorkspaceProvisioningService["activate"]> => {
       const result = await provisioning.activate(request);
       ensureManagedTaskWorkspaceIdentity({
+        registerRepository: false,
         uiStore,
         workspaceScriptTrust,
         instance: result.instance,
@@ -3520,6 +3524,7 @@ function withManagedWorkspaceIdentity(
     ensureIdentity: (instance): void => {
       provisioning.ensureIdentity?.(instance);
       ensureManagedTaskWorkspaceIdentity({
+        registerRepository: false,
         uiStore,
         workspaceScriptTrust,
         instance,
@@ -3569,8 +3574,9 @@ function buildWorkspaceProvisioning(
     redactString: args.redactString,
     now: () => Date.now(),
     newId: randomUUID,
-    ensureManagedWorkspaceIdentity: (instance, correlationId): void => {
+    ensureManagedWorkspaceIdentity: (instance, correlationId, identityOptions): void => {
       ensureManagedTaskWorkspaceIdentity({
+        ...(identityOptions?.registerRepository === false ? { registerRepository: false } : {}),
         uiStore,
         workspaceScriptTrust,
         instance,

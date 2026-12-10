@@ -316,9 +316,19 @@ function assertPersistedManagedPath(ctx: ProvisioningCtx, instance: WorkspaceIns
   }
 }
 
-function ensureManagedWorkspaceIdentity(ctx: ProvisioningCtx, instance: WorkspaceInstance): void {
+// A provision registers the repository it creates a workspace for; re-verifying an existing one
+// passes `registerRepository: false` (#4667).
+const REGISTER_ON_PROVISION: { readonly registerRepository: boolean } = {
+  registerRepository: true,
+};
+
+function ensureManagedWorkspaceIdentity(
+  ctx: ProvisioningCtx,
+  instance: WorkspaceInstance,
+  options: { readonly registerRepository: boolean } = REGISTER_ON_PROVISION,
+): void {
   try {
-    ctx.deps.ensureManagedWorkspaceIdentity?.(instance, ctx.correlationId);
+    ctx.deps.ensureManagedWorkspaceIdentity?.(instance, ctx.correlationId, options);
   } catch (error) {
     throw new TaskWorkspaceError(
       "PROVISIONING_FAILED",
@@ -1188,7 +1198,8 @@ function activateLocked(
     flagDrift(ctx, "activate", instance, nowMs, request.correlationId);
   }
   assertActivationIdentityCurrent(ctx, instance, nowMs, request.correlationId);
-  ensureManagedWorkspaceIdentity(ctx, instance);
+  // Activating an existing workspace never registers its repository again (see the dep's contract).
+  ensureManagedWorkspaceIdentity(ctx, instance, { registerRepository: false });
   const owned = ownActivation(ctx, instance, request, nowMs);
   const { next, type } = activateOrRefuse(ctx, owned, request, nowMs);
   const lock = request.acquireLock ? owned.lock : null;
@@ -1291,7 +1302,7 @@ export function createWorkspaceProvisioningService(
     // no child process and therefore emits no termination evidence. UNKNOWN is honest here, and it
     // is the sanctioned fallback rather than an ad-hoc string.
     ensureIdentity: (instance: WorkspaceInstance): void => {
-      ensureManagedWorkspaceIdentity(ctxFor(undefined), instance);
+      ensureManagedWorkspaceIdentity(ctxFor(undefined), instance, { registerRepository: false });
     },
     // The #3382 restamp seam. It shares this service's deps bundle (store, managed root, adapter
     // factory, evidence, clock, id) rather than composing a second one, so a caller cannot reach a
