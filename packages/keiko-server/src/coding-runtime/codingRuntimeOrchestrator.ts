@@ -4885,7 +4885,7 @@ export class CodingRuntimeOrchestrator {
       releasedRecoveryRunId: predecessorRunId,
     };
     const snapshot = selection.snapshot;
-    this.deps.snapshots.create(snapshot);
+    this.deps.snapshots.create(snapshot, predecessorRunId);
     this.runIdentity = startedRunIdentity(runId, request);
     this.activateStartedRun(runId, launch, selection, request.taskIntent);
     // The task's last change still has no passing check (#4492): a follow-up that only reruns the

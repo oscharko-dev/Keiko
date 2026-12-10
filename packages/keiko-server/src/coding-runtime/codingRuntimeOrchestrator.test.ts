@@ -5657,6 +5657,45 @@ describe("CodingRuntimeOrchestrator", () => {
     },
   );
 
+  // The Map fixture cannot see the one-active-slot index: only the real store proves that a recovery
+  // without lineage is released in the same write that inserts its replacement.
+  it.each(["task_digest", "workspace_digest"])(
+    "releases an unlinked recovery with a different %s through the real SQLite store",
+    async (column) => {
+      const db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const snapshots = createCodingRuntimeSnapshotStore(db);
+      let runOrdinal = 0;
+      const f = fixture(
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        () => `run-${String((runOrdinal += 1))}`,
+        snapshots,
+      );
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+      db.prepare(`UPDATE coding_runtime_snapshots SET ${column} = ? WHERE run_id = 'run-1'`).run(
+        "5".repeat(64),
+      );
+
+      const restarted = successfulSnapshot(
+        await f.orchestrator.start({ ...start, requestId: "request-2" }),
+      );
+
+      expect(restarted).toMatchObject({ runId: "run-2", state: "running" });
+      expect(snapshots.get("run-2")?.predecessorRunId).toBeUndefined();
+      expect(snapshots.get("run-1")?.terminalAt).toBeDefined();
+      db.close();
+    },
+  );
+
   it("names the released recovery and links it on the start line of its same-task successor", async () => {
     const captured = captureActivityLog();
     const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
