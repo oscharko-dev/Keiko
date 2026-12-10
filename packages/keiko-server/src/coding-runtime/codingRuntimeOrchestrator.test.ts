@@ -11857,6 +11857,8 @@ describe("post-completion undo window", () => {
     run.f.manager.health.mockImplementation(() => ({
       status: "recovery-required",
       activeRunId: "run-1",
+      failureCode: "runtime-reap-unproven",
+      restartDenied: true,
     }));
     run.f.manager.reconcile.mockImplementation(() =>
       Promise.resolve({ ok: false } as Awaited<ReturnType<CodingRuntimeManager["reconcile"]>>),

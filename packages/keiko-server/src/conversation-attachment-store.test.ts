@@ -223,6 +223,45 @@ describe("conversation attachment store", () => {
     expect(entries.has(third.ref)).toBe(false);
   });
 
+  it("raises the first failure when several deletions of a removal fail, after trying the rest", () => {
+    const { vault, entries } = memoryVault();
+    const refs = [attachmentRef(1), attachmentRef(2), attachmentRef(3)];
+    const seed = createConversationAttachmentStore({
+      runtimeStateDir: "/unused",
+      env: {},
+      vault,
+      now: () => 1_000,
+      mintRef: () => refs.shift() ?? "missing-ref",
+    });
+    const first = seed.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const second = seed.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const third = seed.put({ ...binding(), chatId: "chat-2", bytes: BYTES });
+    const firstRefusal = new InjectedVaultError("first delete refused");
+    const laterRefusal = new InjectedVaultError("later delete refused");
+    const attempted: string[] = [];
+    const failing: LocalSecretVault = {
+      ...vault,
+      delete: (reference): void => {
+        attempted.push(reference);
+        if (reference === first.ref) throw firstRefusal;
+        if (reference === third.ref) throw laterRefusal;
+        vault.delete(reference);
+      },
+    };
+    const store = createConversationAttachmentStore({
+      runtimeStateDir: "/unused",
+      env: {},
+      vault: failing,
+      now: () => 1_000,
+    });
+    const run = store.stageDeleteForChats(binding().projectPath, ["chat-1", "chat-2"]);
+    expect(run).toThrow(firstRefusal);
+    expect(new Set(attempted)).toEqual(new Set([first.ref, second.ref, third.ref]));
+    expect(entries.has(second.ref)).toBe(false);
+    expect(entries.has(first.ref)).toBe(true);
+    expect(entries.has(third.ref)).toBe(true);
+  });
+
   describe("staging a repository removal over records the vault cannot read", () => {
     const UNREADABLE_REF = attachmentRef(0x77);
     function seeded(

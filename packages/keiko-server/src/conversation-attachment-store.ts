@@ -420,15 +420,27 @@ function stageChatsAttachmentDeletion(
 // A removal deletes its images after its rows, so an image skipped here could not be found again
 // by retrying it: every image is attempted, and the first failure is raised once all were (#4667).
 function deleteEvery(vault: LocalSecretVault, refs: readonly string[]): void {
-  const failures: unknown[] = [];
-  for (const ref of refs) {
+  for (const [index, ref] of refs.entries()) {
     try {
       vault.delete(ref);
     } catch (error) {
-      failures.push(error);
+      deleteRestKeepingFirst(vault, refs.slice(index + 1), error);
+      throw error;
     }
   }
-  if (failures.length > 0) throw failures[0];
+}
+
+// The images after a failed one are still deleted; a later failure gives way to the first.
+function deleteRestKeepingFirst(
+  vault: LocalSecretVault,
+  refs: readonly string[],
+  first: unknown,
+): void {
+  try {
+    deleteEvery(vault, refs);
+  } catch {
+    throw first;
+  }
 }
 
 function openAttachmentVault(options: CreateConversationAttachmentStoreOptions): LocalSecretVault {
