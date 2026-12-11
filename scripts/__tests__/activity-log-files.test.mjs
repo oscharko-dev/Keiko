@@ -24,6 +24,7 @@ import {
   activityLogSnapshot,
   activityLogRecordSnapshot,
   activityLogSegmentTextsSince,
+  readActivityLogSegmentSample,
   readActivityLogSegmentsSince,
   readActivityLogSince,
   readActivityLogText,
@@ -116,6 +117,32 @@ describe("activity-log-files (repository tooling reader)", () => {
 
     expect(readActivityLogSince(dir, snapshot)).toBe(`${line("appended")}${line("next-segment")}`);
     expect(readActivityLogText(dir)).toBe(`${prefix}${line("appended")}${line("next-segment")}`);
+  });
+
+  it("counts a listed segment sealed between the listing and its read as missing", () => {
+    writeFileSync(join(dir, segment({}, "sealed")), line("pair"));
+    const active = join(dir, segment({ index: 2 }, "active"));
+    writeFileSync(active, line("marker"));
+
+    const sample = readActivityLogSegmentSample(dir, {
+      afterList: () => renameSync(active, join(dir, segment({ index: 2 }, "sealed"))),
+    });
+
+    expect(sample.missing).toBe(1);
+    expect(sample.segments).toHaveLength(1);
+    const again = readActivityLogSegmentSample(dir);
+    expect(again.missing).toBe(0);
+    expect(activityLogSegmentTextsSince(again.segments, new Map())).toEqual([
+      line("pair"),
+      line("marker"),
+    ]);
+  });
+
+  it("does not count a non-regular entry as missing", () => {
+    writeFileSync(join(dir, "target"), line("elsewhere"));
+    symlinkSync(join(dir, "target"), join(dir, segment({}, "active")));
+
+    expect(readActivityLogSegmentSample(dir)).toEqual({ segments: [], missing: 0 });
   });
 
   it("keeps each segment's own termination when read as segments", () => {

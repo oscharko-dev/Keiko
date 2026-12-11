@@ -125,7 +125,7 @@ describe("terminatedSegmentRecords", () => {
 describe("settleCiReceiptEvidence", () => {
   const pair = `${JSON.stringify(observation())}\n${JSON.stringify(display())}\n`;
   function sample(text: string): CiReceiptSample {
-    return { segments: [text], window: [text] };
+    return { complete: true, segments: [text], window: [text] };
   }
   // A scripted clock: each sleep advances it, so the deadline is reached without wall time.
   function scripted(samples: readonly CiReceiptSample[]): {
@@ -160,11 +160,22 @@ describe("settleCiReceiptEvidence", () => {
   });
 
   it("reads again when a sample taken across a segment seal misses the pair", async () => {
-    const run = scripted([{ segments: [], window: [] }, sample(pair)]);
+    const run = scripted([{ complete: true, segments: [], window: [] }, sample(pair)]);
     await expect(settleCiReceiptEvidence(run.read, SUBJECT, run.options)).resolves.toMatchObject({
       observations: 1,
       displayed: 1,
     });
+    expect(run.reads()).toBe(2);
+  });
+
+  it("reads again when a listed segment vanished, so a later segment's content is not lost", async () => {
+    const marker = `${JSON.stringify({ op: "unrelated", note: "FORBIDDEN_MARKER" })}\n`;
+    const run = scripted([
+      { complete: false, segments: [pair], window: [pair] },
+      { complete: true, segments: [pair, marker], window: [pair, marker] },
+    ]);
+    const evidence = await settleCiReceiptEvidence(run.read, SUBJECT, run.options);
+    expect(evidence.log).toContain("FORBIDDEN_MARKER");
     expect(run.reads()).toBe(2);
   });
 

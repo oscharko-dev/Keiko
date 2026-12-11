@@ -28,6 +28,17 @@ export interface ActivityLogSegmentBytes {
   readonly bytes: Uint8Array;
 }
 
+export interface ActivityLogSegmentSample {
+  readonly segments: readonly ActivityLogSegmentBytes[];
+  /** Listed files that vanished before they were read; a sample with any is incomplete. */
+  readonly missing: number;
+}
+
+export function readActivityLogSegmentSample(
+  logsDir: string,
+  hooks?: { readonly afterList?: () => void },
+): ActivityLogSegmentSample;
+
 export function readActivityLogSegments(logsDir: string): readonly ActivityLogSegmentBytes[];
 
 export function activityLogSegmentTextsSince(

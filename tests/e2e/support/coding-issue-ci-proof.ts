@@ -94,6 +94,8 @@ export function ciReadinessProof(
 
 /** One read of the live Activity Log: every segment whole, and the same bytes after the cursor. */
 export interface CiReceiptSample {
+  /** False when a listed segment vanished before it was read (a seal between listing and read). */
+  readonly complete: boolean;
   readonly segments: readonly string[];
   readonly window: readonly string[];
 }
@@ -112,6 +114,8 @@ type SampleVerdict =
   | { readonly settled: false; readonly reason: string };
 
 function judgeSample(sample: CiReceiptSample, display: CiReadinessDisplay): SampleVerdict {
+  if (!sample.complete)
+    return { settled: false, reason: "a listed segment vanished during the read" };
   if (sample.segments.some((text) => text !== "" && !text.endsWith("\n")))
     return { settled: false, reason: "a record is still being written" };
   // Strict: a malformed newline-terminated record throws here and is never retried.
@@ -123,7 +127,8 @@ function judgeSample(sample: CiReceiptSample, display: CiReadinessDisplay): Samp
 
 /**
  * Samples the live log until one read is complete and holds the causal pair: an unterminated tail
- * (a short write) and a sample taken across a segment seal are transient and read again, bounded by
+ * (a short write) and a sample taken across a segment seal (a listed segment missing, or the pair
+ * not yet visible) are transient and read again, bounded by
  * `timeoutMs`. The returned evidence comes from that single accepted sample.
  */
 export async function settleCiReceiptEvidence(

@@ -47,19 +47,38 @@ function regularFileSize(path) {
   }
 }
 
+// The listing plus how many listed names vanished before their lstat (a seal's rename, retention).
+function listActivityLogFiles(logsDir) {
+  const files = [];
+  let missing = 0;
+  for (const file of readableActivityLogFileNames(orderActivityLogFileNames(listNames(logsDir)))) {
+    const path = join(logsDir, file.name);
+    const sizeBytes = regularFileSize(path);
+    if (sizeBytes === undefined) {
+      if (!existsAsAnyEntry(path)) missing += 1;
+      continue;
+    }
+    files.push({ name: file.name, path, key: file.segmentId ?? file.name, sizeBytes });
+  }
+  return { files, missing };
+}
+
+function existsAsAnyEntry(path) {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
 /**
  * The regular Activity Log files in `logsDir`, oldest first, one name per segment. `key` is the
  * segment id for a segment (it survives the seal's rename) and the file name for a legacy file.
  */
 export function activityLogFiles(logsDir) {
-  const files = [];
-  for (const file of readableActivityLogFileNames(orderActivityLogFileNames(listNames(logsDir)))) {
-    const path = join(logsDir, file.name);
-    const sizeBytes = regularFileSize(path);
-    if (sizeBytes === undefined) continue;
-    files.push({ name: file.name, path, key: file.segmentId ?? file.name, sizeBytes });
-  }
-  return files;
+  return listActivityLogFiles(logsDir).files;
 }
 
 function readBytesOrUndefined(path) {
@@ -103,14 +122,28 @@ export function readActivityLogSegmentsSince(logsDir, snapshot) {
   return activityLogSegmentTextsSince(readActivityLogSegments(logsDir), snapshot);
 }
 
-/** One read of every file's bytes with its stable key, oldest first. */
-export function readActivityLogSegments(logsDir) {
+/**
+ * One read of every file's bytes with its stable key, oldest first, and how many listed files
+ * vanished before they were read. A live reader that must not miss a record treats `missing > 0`
+ * as an incomplete sample and reads again. `hooks.afterList` is a test seam that runs between the
+ * listing and the reads.
+ */
+export function readActivityLogSegmentSample(logsDir, hooks = {}) {
+  const { files, missing } = listActivityLogFiles(logsDir);
+  hooks.afterList?.();
   const segments = [];
-  for (const file of activityLogFiles(logsDir)) {
+  let vanished = missing;
+  for (const file of files) {
     const bytes = readBytesOrUndefined(file.path);
-    if (bytes !== undefined) segments.push({ key: file.key, bytes });
+    if (bytes === undefined) vanished += 1;
+    else segments.push({ key: file.key, bytes });
   }
-  return segments;
+  return { segments, missing: vanished };
+}
+
+/** One read of every file's bytes with its stable key, oldest first; vanished files are skipped. */
+export function readActivityLogSegments(logsDir) {
+  return readActivityLogSegmentSample(logsDir).segments;
 }
 
 const UTF8 = new TextDecoder("utf-8", { ignoreBOM: true });

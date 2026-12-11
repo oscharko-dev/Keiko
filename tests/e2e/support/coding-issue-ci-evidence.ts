@@ -18,7 +18,7 @@ import {
 import {
   activityLogRecordSnapshot,
   activityLogSegmentTextsSince,
-  readActivityLogSegments,
+  readActivityLogSegmentSample,
   readActivityLogSegmentsSince,
 } from "../../../scripts/lib/activity-log-files.mjs";
 
@@ -160,8 +160,9 @@ export async function writeCiJourneyReceipt(
   // take the content check and the counts from that same sample.
   const { log, observations, displayed } = await settleCiReceiptEvidence(
     () => {
-      const segments = readActivityLogSegments(logsDir(stateDir));
+      const { segments, missing } = readActivityLogSegmentSample(logsDir(stateDir));
       return {
+        complete: missing === 0,
         segments: activityLogSegmentTextsSince(segments, new Map()),
         window: activityLogSegmentTextsSince(segments, display.logCursor),
       };
