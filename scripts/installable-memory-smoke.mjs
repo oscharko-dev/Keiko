@@ -3,14 +3,21 @@
 // generic install smoke stays fast and focused on the root artifact contract.
 
 import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
 import { SALIENCE_SYSTEM_PROMPT } from "../packages/keiko-memory-capture/dist/salience.js";
+import {
+  LAUNCHER_SECRET_CHANNEL_ENV,
+  LAUNCHER_SECRET_STDIN_CHANNEL,
+  writeLauncherSecret,
+} from "./lib/dev-launcher-secret.mjs";
+import { pairSmokeBrowser, unpairedRefusalProblem } from "./lib/smoke-browser-pairing.mjs";
 
 const NPM_INSTALL_TIMEOUT_MS = 90_000;
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -190,6 +197,16 @@ async function startFakeProvider() {
   };
 }
 
+// Each installed process is paired once, the way the launcher pairs a browser (ADR-0141); product
+// requests present that process's session, while health and the HTML shell stay public.
+const pairedFetchByOrigin = new Map();
+
+function uiFetch(url, init) {
+  const paired = pairedFetchByOrigin.get(new URL(url).origin);
+  assert(paired !== undefined, `no paired session for ${new URL(url).origin}`);
+  return paired(url, init);
+}
+
 async function readHealthProblem(baseUrl) {
   try {
     const res = await globalThis.fetch(`${baseUrl}/api/health`);
@@ -245,10 +262,13 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
           KEIKO_MEMORY_DIR: memoryDir,
           KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
           KEIKO_OS_KEYCHAIN: "off",
+          [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
         },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       },
     );
+    const pairingSecret = randomBytes(32).toString("hex");
+    writeLauncherSecret(child, pairingSecret);
     const stdout = [];
     const stderr = [];
     child.stdout.on("data", (chunk) => stdout.push(chunk));
@@ -279,9 +299,18 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
           `stderr:\n${exited.stderr}`,
       );
     }
+    const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
+    assert(unpaired === undefined, `installed UI ${String(unpaired)}`);
+    try {
+      pairedFetchByOrigin.set(baseUrl, await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot));
+    } catch (error) {
+      child.kill("SIGTERM");
+      fail(error instanceof Error ? error.message : String(error));
+    }
     return {
       baseUrl,
       stop: async () => {
+        pairedFetchByOrigin.delete(baseUrl);
         child.kill("SIGTERM");
         const exited = await exitPromise;
         if (exited.code !== 0 && exited.signal !== "SIGTERM") {
@@ -310,7 +339,7 @@ async function api(baseUrl, path, options = {}) {
     ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
     ...options.headers,
   };
-  const res = await globalThis.fetch(`${baseUrl}${path}`, {
+  const res = await uiFetch(`${baseUrl}${path}`, {
     ...options,
     method,
     headers,
@@ -441,7 +470,7 @@ async function memoryContext(baseUrl, projectPath, chatId, queryText) {
 }
 
 async function fetchMemory(baseUrl, memoryId) {
-  const res = await globalThis.fetch(`${baseUrl}/api/memory/${encodeURIComponent(memoryId)}`, {
+  const res = await uiFetch(`${baseUrl}/api/memory/${encodeURIComponent(memoryId)}`, {
     headers: { Accept: "application/json" },
   });
   const text = await res.text();

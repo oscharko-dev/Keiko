@@ -56,6 +56,7 @@ import {
   LAUNCHER_SECRET_STDIN_CHANNEL,
   writeLauncherSecret,
 } from "./lib/dev-launcher-secret.mjs";
+import { pairSmokeBrowser, unpairedRefusalProblem } from "./lib/smoke-browser-pairing.mjs";
 import {
   PINNED_YARN,
   PINNED_YARN_NAME,
@@ -2867,31 +2868,15 @@ async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
   }
 }
 
-/** Pair like the launcher and return a fetch that presents the paired session. */
-async function pairSmokeBrowser(baseUrl, secret) {
-  const { mintLauncherPairingAttestation } = await import(
-    pathToFileURL(join(repoRoot, "packages", "keiko-server", "dist", "index.js")).href
-  );
-  const paired = await globalThis.fetch(`${baseUrl}/api/coding-workbench/app-session/pair`, {
-    method: "POST",
-    headers: { Origin: baseUrl, "X-Keiko-CSRF": "1", "Content-Type": "application/json" },
-    body: JSON.stringify(
-      mintLauncherPairingAttestation({
-        secret,
-        requestId: `installable-smoke-${randomBytes(8).toString("hex")}`,
-        issuedAtMs: Date.now(),
-      }),
-    ),
-  });
-  const cookie = paired.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .find((value) => /^keiko_coding_app_session=.+/u.test(value));
-  if (!paired.ok || cookie === undefined) {
-    fail(`keiko ui did not pair the smoke browser (HTTP ${String(paired.status)})`);
+/** Proves the product API refuses an unpaired request, then pairs like the launcher. */
+async function pairedSmokeFetch(baseUrl, pairingSecret) {
+  const unpaired = await unpairedRefusalProblem(baseUrl, "/api/projects");
+  if (unpaired !== undefined) fail(`keiko ui ${unpaired}`);
+  try {
+    return await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
   }
-  return (input, init = {}) =>
-    globalThis.fetch(input, { ...init, headers: { ...init.headers, Cookie: cookie } });
 }
 
 export async function assertPackagedUi(tmp) {
@@ -2929,7 +2914,7 @@ export async function assertPackagedUi(tmp) {
   child.stderr?.on("data", (chunk) => stderrChunks.push(String(chunk)));
   try {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
-    const uiFetch = await pairSmokeBrowser(baseUrl, pairingSecret);
+    const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret);
     await assertUiLaunchProject(baseUrl, tmp, uiFetch);
     await assertQiRouteReachable(baseUrl, uiFetch);
     await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
