@@ -1661,17 +1661,56 @@ async function listenScenario(server, input) {
   await listen(httpServer, input.port);
   const url = `http://${HOST}:${String(input.port)}`;
   writeScenarioReceipt(input.root, input, url);
-  if (input.open) {
-    openBrowserIfRequested(
-      await pairedReviewHandoff(url, pairingSecret, input.env.KEIKO_STATE_DIR),
-      true,
-    );
+  let handoffPage;
+  try {
+    handoffPage = input.open
+      ? await openPairedReview(url, pairingSecret, input.env.KEIKO_STATE_DIR)
+      : undefined;
+  } catch (error) {
+    await closeScenarioServer(httpServer, deps);
+    throw error;
   }
   console.log(`portable-manual-review: ${input.target}/${input.scenario}`);
   console.log(`URL: ${url}`);
   console.log(`Scenario root: ${input.root}`);
   console.log("Press Ctrl-C to stop this scenario.");
   await waitForShutdown(httpServer, deps);
+  retireHandoffPage(handoffPage);
+}
+
+/**
+ * Writes the one-shot handoff page and opens it. When the opener cannot start or reports a
+ * failure, the page is retired at once and the failure is raised, so no ready instructions are
+ * printed for a browser that never opened. Returns the page's path for retirement on shutdown.
+ */
+export async function openPairedReview(
+  url,
+  pairingSecret,
+  stateDir,
+  opener = openBrowserIfRequested,
+) {
+  const handoffUrl = await pairedReviewHandoff(url, pairingSecret, stateDir);
+  const handoffPage = fileURLToPath(handoffUrl);
+  try {
+    opener(handoffUrl, true);
+  } catch (error) {
+    retireHandoffPage(handoffPage);
+    throw error;
+  }
+  return handoffPage;
+}
+
+export function retireHandoffPage(handoffPage) {
+  if (handoffPage !== undefined) rmSync(handoffPage, { force: true });
+}
+
+function closeScenarioServer(server, deps) {
+  return new Promise((resolveClose) => {
+    server.close(() => {
+      deps.dispose?.();
+      resolveClose();
+    });
+  });
 }
 
 function listen(server, port) {
@@ -1687,10 +1726,7 @@ function listen(server, port) {
 function waitForShutdown(server, deps) {
   return new Promise((resolveShutdown) => {
     const stop = () => {
-      server.close(() => {
-        deps.dispose?.();
-        resolveShutdown();
-      });
+      void closeScenarioServer(server, deps).then(resolveShutdown);
     };
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
@@ -1734,7 +1770,16 @@ export function openBrowserIfRequested(url, open) {
   if (!open) return;
   const command = browserOpenCommand(process.platform);
   const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  spawnSync(command, args, { stdio: "ignore", detached: true });
+  const result = spawnSync(command, args, { stdio: "ignore", detached: true });
+  if (result.error !== undefined) {
+    throw new Error(`portable-manual-review: the browser opener could not start (${command})`, {
+      cause: result.error,
+    });
+  }
+  if (result.status !== 0) {
+    const outcome = result.signal ?? `exit ${String(result.status)}`;
+    throw new Error(`portable-manual-review: the browser opener failed (${command}, ${outcome})`);
+  }
 }
 
 export function browserOpenCommand(platform) {

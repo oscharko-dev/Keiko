@@ -23,10 +23,12 @@ import {
   latestManualArtifactRoot,
   manualReviewPlan,
   openBrowserIfRequested,
+  openPairedReview,
   pairedReviewHandoff,
   portableModeStatus,
   prepareManualReview,
   prepareScenarioFixture,
+  retireHandoffPage,
   targetRoot,
 } from "../portable-manual-review.mjs";
 import {
@@ -387,6 +389,61 @@ describe("openBrowserIfRequested", () => {
     const [command, args] = vi.mocked(spawnSync).mock.calls[0];
     expect(command).toBe(browserOpenCommand(process.platform));
     expect(args).toContain("http://127.0.0.1:19830");
+  });
+
+  it("raises a clear failure when the opener exits nonzero", () => {
+    vi.mocked(spawnSync).mockImplementationOnce(() => ({ status: 3, signal: null }));
+
+    expect(() => {
+      openBrowserIfRequested("http://127.0.0.1:19830", true);
+    }).toThrow(/browser opener failed \(.+, exit 3\)/u);
+  });
+
+  it("raises a clear failure when the opener cannot start", () => {
+    vi.mocked(spawnSync).mockImplementationOnce(() => ({
+      status: null,
+      signal: null,
+      error: new Error("ENOENT"),
+    }));
+
+    expect(() => {
+      openBrowserIfRequested("http://127.0.0.1:19830", true);
+    }).toThrow(/browser opener could not start/u);
+  });
+});
+
+describe("openPairedReview", () => {
+  it("retires the handoff page and raises when the opener fails", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-open-"));
+    tmpRoots.push(stateDir);
+    let opened;
+    const failingOpener = (url) => {
+      opened = fileURLToPath(url);
+      throw new Error("opener failed");
+    };
+
+    await expect(
+      openPairedReview("http://127.0.0.1:4173", "f".repeat(64), stateDir, failingOpener),
+    ).rejects.toThrow("opener failed");
+
+    expect(opened).toBeDefined();
+    expect(existsSync(opened)).toBe(false);
+  });
+
+  it("keeps the handoff page for the browser and returns it for retirement on shutdown", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-open-"));
+    tmpRoots.push(stateDir);
+
+    const page = await openPairedReview(
+      "http://127.0.0.1:4173",
+      "f".repeat(64),
+      stateDir,
+      () => undefined,
+    );
+
+    expect(existsSync(page)).toBe(true);
+    retireHandoffPage(page);
+    expect(existsSync(page)).toBe(false);
   });
 });
 
