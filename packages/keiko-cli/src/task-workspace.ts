@@ -228,22 +228,15 @@ function parseRequest(args: readonly string[]): TaskWorkspaceRequest | "help" | 
 
 async function readBoundedResponseBody(response: Response): Promise<string> {
   if (response.body === null) return "";
-  const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let totalBytes = 0;
-  try {
-    let chunk = await reader.read();
-    while (!chunk.done) {
-      totalBytes += chunk.value.byteLength;
-      if (totalBytes > RESPONSE_MAX_BYTES) {
-        await reader.cancel();
-        throw new RangeError("task-workspace response exceeds the size limit");
-      }
-      chunks.push(Buffer.from(chunk.value));
-      chunk = await reader.read();
+  // Leaving the iteration early (the size limit) cancels the stream.
+  for await (const chunk of response.body) {
+    totalBytes += chunk.byteLength;
+    if (totalBytes > RESPONSE_MAX_BYTES) {
+      throw new RangeError("task-workspace response exceeds the size limit");
     }
-  } finally {
-    reader.releaseLock();
+    chunks.push(Buffer.from(chunk));
   }
   return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
