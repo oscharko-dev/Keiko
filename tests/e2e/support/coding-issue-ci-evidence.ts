@@ -8,7 +8,12 @@ import {
 } from "./coding-issue-commit-evidence.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./evidence.js";
 import { runAxe, seriousOrCritical, formatViolations } from "./axe.js";
-import { CI_WINDOW_ID } from "./coding-issue-ci-journey.js";
+import { CI_WINDOW_ID, ciControl } from "./coding-issue-ci-journey.js";
+import {
+  ciReadinessProof,
+  parseActivityLogLines,
+  type CiReadinessDisplay,
+} from "./coding-issue-ci-proof.js";
 import { readActivityLogText } from "../../../scripts/lib/activity-log-files.mjs";
 
 function sourceHashes(): Readonly<Record<string, string>> {
@@ -75,62 +80,55 @@ export async function captureCiModes(page: Page): Promise<void> {
   );
   await applyCodingWorkbenchEvidenceMode(page, selector, { name: "01-dark", theme: "dark" });
 }
-/**
- * The "technical-ready" render this receipt looks for: `CodingWorkbenchCiReadiness.tsx` reports the
- * closed `delivery-step-shown` interaction with the readiness snapshot's own `state` (#4271). The
- * `headSha` is the draft delivery's bound head the journey's own `observe(page, "technical-ready")`
- * call already read, so this restates nothing the test does not already know first-hand.
- */
-export interface CiReadinessDisplay {
-  readonly state: "technical-ready";
-  readonly headSha: string;
-}
+export type { CiReadinessDisplay } from "./coding-issue-ci-proof.js";
 
-type ActivityLogLine = Readonly<Record<string, unknown>>;
 function activityLogText(stateDir: string): string {
   return readActivityLogText(join(stateDir, "bff-state", "state", "logs"));
 }
-function activityLogLines(log: string): readonly ActivityLogLine[] {
-  return log
-    .trim()
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as ActivityLogLine);
-}
-// The component reports the closed `delivery-step-shown` interaction (#4271): the step and the
-// readiness state, never the head; the head is proven by the journey's own snapshot reads.
-function isCiReadinessShown(line: ActivityLogLine, state: CiReadinessDisplay["state"]): boolean {
-  return (
-    line.op === "client.coding-workbench.interaction" &&
-    line.interaction === "delivery-step-shown" &&
-    line.deliveryStep === "ci-readiness" &&
-    line.deliveryState === state
-  );
+// Long enough for a just-rendered report to reach the log, short enough that several fresh
+// renders fit inside one 60-second diagnostic window.
+const RENDER_AGAIN_AFTER_MS = 15_000;
+/**
+ * Renders the CI readiness step afresh: a forced observation (so the snapshot is never past its
+ * 60-second expiry) and a reload (so the component reports again and the page's own diagnostic
+ * limiter starts over).
+ */
+async function renderFreshReadiness(page: Page): Promise<void> {
+  const forced = await ciControl("ci-force-fresh");
+  expect(forced).toHaveProperty("ci.status", "observed");
+  expect(forced).toHaveProperty("ci.snapshot.state", "technical-ready");
+  await page.reload();
+  await expect(
+    page
+      .getByRole("region", { name: "CI readiness", exact: true })
+      .getByText("Technical checks ready", { exact: true }),
+  ).toBeVisible();
 }
 /**
- * Waits until the browser's `delivery-step-shown` report for `state` is persisted, not merely
- * acknowledged: the ingest route answers 204 for a report it dropped on the shared routine
- * diagnostic budget (60 a minute). While the log records such a routine drop and no matching line,
- * the step is rendered again by a reload, so the component reports its real interaction again once
- * the budget's window admits it. The budget itself stays as production configures it.
+ * Waits until the browser's `delivery-step-shown` report for the subject run is persisted, not
+ * merely sent: the browser and the server each drop routine diagnostics past 60 a minute, the
+ * browser before any request and the server behind a 204. While the line is missing, the step is
+ * rendered afresh every {@link RENDER_AGAIN_AFTER_MS}, so a later render reports the real
+ * interaction once a window admits it. Both production budgets stay unchanged.
  */
 export async function awaitPersistedCiReadinessShown(
   page: Page,
   stateDir: string,
-  state: CiReadinessDisplay["state"],
+  display: CiReadinessDisplay,
 ): Promise<void> {
+  let renderedAt = Date.now();
   await expect
     .poll(
       async () => {
-        const lines = activityLogLines(activityLogText(stateDir));
-        if (lines.some((line) => isCiReadinessShown(line, state))) return "persisted";
-        const routineDropped = lines.some(
-          (line) => line.op === "client.diagnostic.rate-limited" && line.budget === "routine",
-        );
-        if (routineDropped) await page.reload();
-        return routineDropped ? "dropped-rendered-again" : "pending";
+        const lines = parseActivityLogLines(activityLogText(stateDir), { deferTail: true });
+        if (ciReadinessProof(lines, display).displayed > 0) return "persisted";
+        if (Date.now() - renderedAt >= RENDER_AGAIN_AFTER_MS) {
+          await renderFreshReadiness(page);
+          renderedAt = Date.now();
+        }
+        return "pending";
       },
-      { timeout: 150_000, intervals: [1_000, 2_000, 5_000, 10_000] },
+      { timeout: 150_000, intervals: [1_000, 2_000, 5_000] },
     )
     .toBe("persisted");
 }
@@ -142,14 +140,12 @@ export function writeCiJourneyReceipt(
 ): void {
   const log = activityLogText(stateDir);
   expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
-  const lines = activityLogLines(log);
-  const observations = lines.filter((line) => line.op === "git.ci-observation");
-  const displayed = lines.filter((line) => isCiReadinessShown(line, display.state));
-  expect(observations.length).toBeGreaterThan(0);
-  expect(displayed.length).toBeGreaterThan(0);
-  expect(
-    [...observations, ...displayed].every((line) => typeof line.correlationId === "string"),
-  ).toBe(true);
+  const { observations, displayed } = ciReadinessProof(
+    parseActivityLogLines(log, { deferTail: false }),
+    display,
+  );
+  expect(observations).toBeGreaterThan(0);
+  expect(displayed).toBeGreaterThan(0);
   writeFileSync(
     evidenceArtifactPath("docs/design-system/evidence/3388/journey-proof.json"),
     JSON.stringify(
@@ -162,8 +158,8 @@ export function writeCiJourneyReceipt(
         modelQualification: false,
         liveAuthenticationQualification: false,
         cases,
-        correlatedObservationCount: observations.length,
-        correlatedDisplayCount: displayed.length,
+        correlatedObservationCount: observations,
+        correlatedDisplayCount: displayed,
         sourceHashes: sourceHashes(),
         rawContentRecorded: false,
       },

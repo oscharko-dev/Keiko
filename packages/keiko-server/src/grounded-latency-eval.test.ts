@@ -15,7 +15,14 @@ import { FIXTURE_ANSWER_CLAIMS, runGroundedRetrievalLatencyEval } from "./ground
 // idle. A sample then measures exactly the injected delays, so a scheduling pause on a loaded
 // runner cannot move the verdict. The real wall-clock budget stays with
 // `check:grounded-retrieval-latency`, which owns the performance decision.
-async function underControlledTime<T>(run: () => Promise<T>): Promise<T> {
+// The driver's own bound, on the real clock (`Date` stays real): a run that can never settle
+// fails here and restores real timers, instead of looping after its test has timed out.
+const CONTROLLED_TIME_REAL_LIMIT_MS = 20_000;
+async function underControlledTime<T>(
+  run: () => Promise<T>,
+  realLimitMs = CONTROLLED_TIME_REAL_LIMIT_MS,
+): Promise<T> {
+  const deadline = Date.now() + realLimitMs;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     const progress = { settled: false };
@@ -29,6 +36,8 @@ async function underControlledTime<T>(run: () => Promise<T>): Promise<T> {
       progress.settled = true;
     });
     while (!progress.settled) {
+      if (Date.now() > deadline)
+        throw new Error(`controlled-time run did not settle within ${String(realLimitMs)} ms`);
       await new Promise<void>((resolve) => {
         setImmediate(resolve);
       });
@@ -47,6 +56,14 @@ describe("runGroundedRetrievalLatencyEval", () => {
     await expect(
       underControlledTime(() => Promise.reject(new Error("controlled-time-rejection"))),
     ).rejects.toThrow("controlled-time-rejection");
+    expect(vi.isFakeTimers()).toBe(false);
+  });
+
+  it("bounds a run that never settles and restores real timers", async () => {
+    await expect(
+      underControlledTime(() => new Promise<never>(() => undefined), 50),
+    ).rejects.toThrow("controlled-time run did not settle within 50 ms");
+    expect(vi.isFakeTimers()).toBe(false);
   });
 
   it("measures both stages and reports their sum", async () => {

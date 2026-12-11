@@ -34,3 +34,4 @@ export interface CiProviderState {
 const ciModeFile = fixtureModeFile<CiFixtureMode>("ci-mode.json");
 export const readCiMode = ciModeFile.read;
 export const writeCiMode = ciModeFile.write;
+export const ciModePath = ciModeFile.path;

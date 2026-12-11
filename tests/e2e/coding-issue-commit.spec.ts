@@ -282,30 +282,39 @@ async function stopRun(page: Page, runId: string | undefined): Promise<void> {
 }
 
 async function runSnapshot(page: Page, runId: string): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`);
+  const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`, {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
 }
 
 // A Full access run whose commit the journey refused must settle by itself, without an operator
 // stop, as `failed` with `delivery-not-evidenced` (ADR-0137): it never reports a success it did not
-// deliver. Only after that assertion does teardown cancel a run that is somehow still live, so the
-// cleanup can never satisfy the behaviour the journey proves.
+// deliver. Only when that assertion did not hold does teardown cancel a run that is still live, so
+// the cleanup can never satisfy the behaviour the journey proves nor mask its verdict.
 async function finishUndelivered(page: Page): Promise<void> {
-  const runId = (await snapshot(page)).runId;
-  expect(runId, "the journey's run id").toBeTruthy();
+  const { runId } = await snapshot(page);
+  if (runId === undefined) throw new Error("Expected the journey's run id");
   await control("finish");
+  const outcome = { settled: false };
   try {
     await expect
       .poll(async () => {
-        const current = await runSnapshot(page, runId ?? "");
+        const current = await runSnapshot(page, runId);
         return `${current.state}:${current.failureCode ?? "none"}`;
       })
       .toBe("failed:delivery-not-evidenced");
+    outcome.settled = true;
   } finally {
-    const current = await runSnapshot(page, runId ?? "");
-    if (!/^(?:succeeded|failed|cancelled)$/u.test(current.state)) await stopRun(page, runId);
+    if (!outcome.settled) await stopIfLive(page, runId);
   }
+}
+async function stopIfLive(page: Page, runId: string): Promise<void> {
+  const current = await runSnapshot(page, runId);
+  if (!/^(?:succeeded|failed|cancelled)$/u.test(current.state)) await stopRun(page, runId);
 }
 
 async function finish(page: Page, expected: "succeeded" | "revoked" = "succeeded"): Promise<void> {
