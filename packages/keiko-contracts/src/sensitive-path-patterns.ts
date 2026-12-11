@@ -11,6 +11,19 @@
 // the toolchain itself reads and writes (`.git`, `node_modules`, caches), which the kernel boundary
 // cannot deny without breaking the work it exists to allow.
 
+/**
+ * The local authority of the running Keiko (#4673): the operator capability of `keiko
+ * task-workspace`, a launch's pairing secret file and the browser handoff pages, which carry a
+ * single-use pairing attestation. They sit in the state directory, which a Local checkout may
+ * contain, so every subprocess profile that can read a checkout denies them by name: the native
+ * Coding run as part of the credential names, the repository verification runner on its own.
+ */
+export const LOCAL_AUTHORITY_PATH_DENY_PATTERNS: readonly string[] = Object.freeze([
+  "operator-capability-*.json",
+  "launcher-secret-*",
+  "browser-handoff",
+]);
+
 /** Names whose content is a credential by convention. Kernel-enforced for the native runtime. */
 export const CREDENTIAL_PATH_DENY_PATTERNS: readonly string[] = Object.freeze([
   // secrets
@@ -88,13 +101,7 @@ export const CREDENTIAL_PATH_DENY_PATTERNS: readonly string[] = Object.freeze([
   // the read tool is, so they are kernel-enforced like every other credential name.
   "keiko.config.json",
   "*.vault",
-  // The local authority of the running Keiko (#4673): the operator capability of `keiko
-  // task-workspace`, a launch's pairing secret file and the browser handoff pages, which carry a
-  // single-use pairing attestation. They sit in the state directory, which a Local checkout may
-  // contain, so the kernel denies them by name after the workspace is re-allowed.
-  "operator-capability-*.json",
-  "launcher-secret-*",
-  "browser-handoff",
+  ...LOCAL_AUTHORITY_PATH_DENY_PATTERNS,
 ]);
 
 /**

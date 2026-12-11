@@ -1,6 +1,7 @@
 import {
   CREDENTIAL_PATH_DENY_PATTERNS,
   ENV_EXAMPLE_BASENAME,
+  LOCAL_AUTHORITY_PATH_DENY_PATTERNS,
 } from "@oscharko-dev/keiko-contracts/sensitive-path-patterns";
 import { sbplString } from "./seatbelt-string.js";
 
@@ -124,6 +125,16 @@ function buildCredentialPathRule(certificateFiles: readonly string[]): string {
 
 /** The rule without operator-named certificate files. */
 export const CREDENTIAL_PATH_SEATBELT_RULE: string = buildCredentialPathRule([]);
+
+/**
+ * Last rule of the repository verification runner's profile: the running Keiko's local authority
+ * files are unreadable and unwritable wherever they sit, including inside the checkout it reads,
+ * which may hold the state directory. The native profile denies the same names through the
+ * credential rule above.
+ */
+export const LOCAL_AUTHORITY_SEATBELT_RULE: string =
+  "(deny file-read* file-write* file-link file-clone " +
+  `(regex ${pathRegexArguments(LOCAL_AUTHORITY_PATH_DENY_PATTERNS.map(segmentRegex))}))`;
 
 /**
  * Last rule of the native profile: a credential-named path is unreadable and unwritable wherever

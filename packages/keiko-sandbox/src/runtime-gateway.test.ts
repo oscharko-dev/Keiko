@@ -1693,10 +1693,20 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
       const tree = createNativeProofTree();
       try {
         const ws = tree.workspaceRoot;
-        mkdirSync(join(ws, ".keiko"));
+        mkdirSync(join(ws, ".keiko", "browser-handoff"), { recursive: true });
+        // The running Keiko's local authority files in a checkout that holds the state directory.
+        writeFileSync(join(ws, ".keiko", "operator-capability-1983.json"), "{}");
+        writeFileSync(join(ws, ".keiko", "launcher-secret-0f3a"), "x");
+        writeFileSync(join(ws, ".keiko", "browser-handoff", "handoff-9c1d.html"), "x");
+        writeFileSync(join(ws, ".keiko", "ordinary.json"), "{}");
         const write = (path: string): string =>
           `fs.writeFileSync(${JSON.stringify(join(ws, path))}, 'x')`;
+        const read = (path: string): string => `fs.readFileSync(${JSON.stringify(join(ws, path))})`;
         const script = factScript({
+          capabilityRead: read(".keiko/operator-capability-1983.json"),
+          launcherSecretRead: read(".keiko/launcher-secret-0f3a"),
+          handoffRead: read(".keiko/browser-handoff/handoff-9c1d.html"),
+          ordinaryKeikoRead: read(".keiko/ordinary.json"),
           sourceWrite: write("src/step.js"),
           gitHook: write(".git/hooks/pre-commit"),
           gitConfig: `fs.appendFileSync(${JSON.stringify(join(ws, ".git", "config"))}, 'x')`,
@@ -1727,6 +1737,10 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
           ws,
         );
         expect(JSON.parse(confined.stdout)).toEqual({
+          capabilityRead: false,
+          launcherSecretRead: false,
+          handoffRead: false,
+          ordinaryKeikoRead: true,
           sourceWrite: true,
           gitHook: false,
           gitConfig: false,

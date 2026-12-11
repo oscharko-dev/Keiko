@@ -8,6 +8,7 @@ import {
   SEATBELT_DENY_EGRESS_PROFILE,
   type WrappedCommand,
 } from "./backends.js";
+import { LOCAL_AUTHORITY_SEATBELT_RULE } from "./seatbelt-credential-paths.js";
 import {
   executionRootSeatbeltProfile,
   OWN_PROCESS_TARGETS_SEATBELT_RULE,
@@ -285,7 +286,9 @@ describe("buildWrappedCommand", () => {
       '(deny file-write* (subpath "/work/my root.v2/.git") (subpath "/work/my root.v2/.keiko") ' +
         '(regex "^/work/my.root[.]v2/[.]env[^/]*$"))',
     );
-    expect(profile.endsWith("))")).toBe(true);
+    // The running Keiko's local authority files stay unreadable inside the checkout (#4673).
+    expect(profile.endsWith(LOCAL_AUTHORITY_SEATBELT_RULE)).toBe(true);
+    expect(LOCAL_AUTHORITY_SEATBELT_RULE).toMatch(/^\(deny file-read\* file-write\* /u);
   });
 
   it("does not import broad Linux install roots or mutable System volumes into macOS", () => {

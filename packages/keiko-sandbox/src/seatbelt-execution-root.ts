@@ -1,6 +1,9 @@
 import { posix } from "node:path";
 import { NATIVE_LINKED_FILES_MAX } from "./native-linked-files.js";
-import { credentialPathSeatbeltRule } from "./seatbelt-credential-paths.js";
+import {
+  credentialPathSeatbeltRule,
+  LOCAL_AUTHORITY_SEATBELT_RULE,
+} from "./seatbelt-credential-paths.js";
 import type { IsolatedRunPlan, RuntimeGatewayFilesystem } from "./types.js";
 import { isSbplSafe, sbplString } from "./seatbelt-string.js";
 
@@ -619,6 +622,7 @@ export function executionRootSeatbeltProfile(
     `(allow file-read-metadata ${pathFilters("literal", reads.flatMap(ancestors))})` +
     `(allow file-write* (subpath ${sbplString(plan.cwd)}) (literal "/dev/null"))` +
     hostEscapeSeatbeltRules([plan.cwd]) +
-    stepProtectedWriteRules(plan.cwd)
+    stepProtectedWriteRules(plan.cwd) +
+    LOCAL_AUTHORITY_SEATBELT_RULE
   );
 }
