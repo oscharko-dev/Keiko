@@ -14,7 +14,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { WebSocket } from "ws";
 import { createUiServer, UI_HOST } from "./server.js";
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { CORRELATION_HEADER } from "./correlation.js";
 import { MAX_VOICE_CONTROL_FRAME_BYTES } from "./voice-realtime.js";

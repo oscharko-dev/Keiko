@@ -10,7 +10,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import { createRunRegistry } from "./runs.js";
 import { UI_HOST } from "./server.js";

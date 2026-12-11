@@ -11,7 +11,7 @@ import { createInMemoryUiStore, buildRedactor } from "../../../keiko-server/dist
 import type { UiHandlerDeps } from "../../../keiko-server/dist/deps.js";
 import { createRunRegistry } from "../../../keiko-server/dist/runs.js";
 import { createUiServer, UI_HOST } from "../../../keiko-server/dist/server.js";
-import { createPairedBrowserFixture } from "../../../keiko-server/src/coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "../../../keiko-server/src/test-support/paired-browser.js";
 import { buildAtlassianConnectorCredentialDeps } from "../../../keiko-server/dist/atlassian/wiring.js";
 import { atlassianCredentialMetadataPath } from "../../../keiko-server/dist/atlassian/credentialMetadataStore.js";
 import { atlassianCredentialStorePath } from "../../../keiko-server/dist/atlassian/credentialVault.js";

@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

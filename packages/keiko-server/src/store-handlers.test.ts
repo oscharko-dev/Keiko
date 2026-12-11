@@ -73,10 +73,10 @@ import {
 } from "./chat-turn-serializer.js";
 import type { RouteContext } from "./routes.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
-  createPairedBrowserFixture,
 } from "./coding-app-session/_support.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";

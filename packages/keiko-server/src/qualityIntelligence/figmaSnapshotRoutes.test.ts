@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "../coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 // Integration tests for the Figma Snapshot BFF routes (Epic #750, Issue #756).
 //
 // Drives the REAL HTTP boundary via createUiServer so CSRF guard, content-type

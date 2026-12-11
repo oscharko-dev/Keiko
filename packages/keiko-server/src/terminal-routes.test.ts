@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 // ADR-0018 D8 — /api/terminal/* route integration tests. A FakeTerminalExecutionManager replaces

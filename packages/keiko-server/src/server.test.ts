@@ -43,7 +43,7 @@ import {
   type RequestLogContext,
   type UiServerDeps,
 } from "./server.js";
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { matchRoute } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { buildCspHeader } from "./csp.js";

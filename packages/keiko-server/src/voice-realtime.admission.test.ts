@@ -26,7 +26,7 @@ import {
   createBufferedServerLogSink,
   type BufferedServerLogSink,
 } from "../../../tests/support/buffered-server-log.js";
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";

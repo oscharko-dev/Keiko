@@ -18,11 +18,7 @@ import { createInMemoryUiStore } from "../store/index.js";
 import { startUiTestServer } from "../ui-test-server/_support.js";
 import type { CodingAppSessionChannelContent } from "./channelContract.js";
 import { APP_SESSION_COOKIE_NAME } from "./sessionCookie.js";
-import {
-  createCodingAppSessionChannel,
-  type CodingAppSessionContentSource,
-  type CodingAppSessionChannel,
-} from "./sessionChannel.js";
+import type { CodingAppSessionContentSource } from "./sessionChannel.js";
 import {
   SESSION_PAIRING_DENIED,
   isWellFormedSessionPairingAttestation,
@@ -31,11 +27,7 @@ import {
   type SessionPairingPort,
 } from "./sessionPairingPort.js";
 import type { LauncherBrowser } from "./launcherBrowser.js";
-import {
-  createSessionRegistry,
-  type AppSession,
-  type SessionRegistryDeps,
-} from "./sessionRegistry.js";
+import type { AppSession } from "./sessionRegistry.js";
 
 export interface FakeSessionPairingPortOptions {
   readonly principalLabel?: string;
@@ -75,34 +67,6 @@ export function fakePairingRequestBody(
     requestId: overrides.requestId ?? "req_fake_pairing",
     issuedAtMs: overrides.issuedAtMs ?? 1,
     claim: overrides.claim ?? FAKE_PAIRING_CLAIM,
-  };
-}
-
-/** An in-memory paired session for tests exercising an already connected browser. */
-export function createPairedBrowserFixture(registryDeps?: SessionRegistryDeps): {
-  readonly channel: CodingAppSessionChannel;
-  readonly cookie: string;
-  readonly fetch: (input: string | URL, init?: RequestInit) => Promise<Response>;
-} {
-  const channel = createCodingAppSessionChannel({
-    registry: createSessionRegistry(registryDeps),
-    pairingPort: createFakeSessionPairingPort(),
-  });
-  const pairing = channel.pair(fakePairingRequestBody());
-  if (!pairing.paired) throw new Error("Could not pair test browser");
-  const cookie = `${APP_SESSION_COOKIE_NAME}=${pairing.cookieToken}`;
-  const platformFetch = globalThis.fetch;
-  return {
-    channel,
-    cookie,
-    fetch: (input, init): Promise<Response> => {
-      const url = new URL(input);
-      if (url.protocol !== "http:" || url.hostname !== UI_HOST)
-        throw new Error("The paired browser fixture only sends cookies to the local UI server.");
-      const headers = new Headers(init?.headers);
-      if (!headers.has("Cookie")) headers.set("Cookie", cookie);
-      return platformFetch(url, { ...init, headers });
-    },
   };
 }
 

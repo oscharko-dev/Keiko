@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "../coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 // Route integration tests for the #446 active-binding routes. Drives the live createUiServer (CSRF +

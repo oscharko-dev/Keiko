@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "../coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 // Issue #1388 — /api/containers/* route integration tests. A FakeContainerRunnerManager replaces the
 // real spawn-backed manager so these tests never run a real container. The createUiServer fixture
 // mirrors command-runner-routes.test.ts so the CSRF guard, host-check, and SSE framer run live.

@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 // Issue #1387 — /api/commands/* route integration tests. A FakeCommandRunnerManager replaces the
 // real spawn-backed manager so these tests never spawn a real child. The createUiServer fixture
 // mirrors terminal-routes.test.ts so the CSRF guard, host-check, and SSE framer run live.

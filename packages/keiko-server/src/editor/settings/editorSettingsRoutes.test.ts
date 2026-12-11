@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "../../coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "../../test-support/paired-browser.js";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";

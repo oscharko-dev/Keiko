@@ -1,4 +1,4 @@
-import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 // #204 — semantic memory retrieval, end-to-end through the desktop chat route.
 //
 // Proves the live-verified gap is closed: a memory with ZERO lexical overlap with the query is
