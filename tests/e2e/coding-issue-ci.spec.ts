@@ -1,4 +1,5 @@
 import {
+  awaitPersistedCiReadinessShown,
   captureCiModes,
   writeCiJourneyReceipt,
   type CiReadinessDisplay,
@@ -6,11 +7,11 @@ import {
 import { createCiFixtureReader } from "./servers/coding-issue-ci-fixture.mjs";
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { writeJsonFileAtomically } from "./support/atomic-json-file.js";
 import type { ReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import {
   ciStateDir,
   ciProviderPath,
+  writeCiMode,
   type CiFixtureMode,
   type CiProviderState,
 } from "./support/coding-issue-ci.js";
@@ -42,7 +43,7 @@ function provider(): CiProviderState {
   return JSON.parse(readFileSync(ciProviderPath(stateDir), "utf8")) as CiProviderState;
 }
 function mode(value: CiFixtureMode): void {
-  writeJsonFileAtomically(ciProviderPath(stateDir), { ...provider(), mode: value });
+  writeCiMode(stateDir, value);
 }
 async function observe(
   page: Page,
@@ -98,6 +99,8 @@ test("#3388 @coding-issue-ci pending failure approved repair new head and techni
   expect(ready.requiredChecks).toMatchObject({ total: 1, passed: 1, failed: 0 });
   expect(ready.advisoryChecks.failed).toBe(1);
   expect(ready.humanReview).toMatchObject({ requiredCount: 1, approvedCount: 0 });
+  await expect(page.getByText("Technical checks ready", { exact: true })).toBeVisible();
+  await awaitPersistedCiReadinessShown(page, stateDir, "technical-ready");
   await expect(page.getByText("Technical checks ready", { exact: true })).toBeVisible();
   technicalReadyDisplay = { state: "technical-ready", headSha: ready.headSha };
   const ci = page.getByRole("region", { name: "CI readiness", exact: true });

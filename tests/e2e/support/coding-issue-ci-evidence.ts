@@ -86,27 +86,65 @@ export interface CiReadinessDisplay {
   readonly headSha: string;
 }
 
+type ActivityLogLine = Readonly<Record<string, unknown>>;
+function activityLogText(stateDir: string): string {
+  return readActivityLogText(join(stateDir, "bff-state", "state", "logs"));
+}
+function activityLogLines(log: string): readonly ActivityLogLine[] {
+  return log
+    .trim()
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as ActivityLogLine);
+}
+// The component reports the closed `delivery-step-shown` interaction (#4271): the step and the
+// readiness state, never the head; the head is proven by the journey's own snapshot reads.
+function isCiReadinessShown(line: ActivityLogLine, state: CiReadinessDisplay["state"]): boolean {
+  return (
+    line.op === "client.coding-workbench.interaction" &&
+    line.interaction === "delivery-step-shown" &&
+    line.deliveryStep === "ci-readiness" &&
+    line.deliveryState === state
+  );
+}
+/**
+ * Waits until the browser's `delivery-step-shown` report for `state` is persisted, not merely
+ * acknowledged: the ingest route answers 204 for a report it dropped on the shared routine
+ * diagnostic budget (60 a minute). While the log records such a routine drop and no matching line,
+ * the step is rendered again by a reload, so the component reports its real interaction again once
+ * the budget's window admits it. The budget itself stays as production configures it.
+ */
+export async function awaitPersistedCiReadinessShown(
+  page: Page,
+  stateDir: string,
+  state: CiReadinessDisplay["state"],
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const lines = activityLogLines(activityLogText(stateDir));
+        if (lines.some((line) => isCiReadinessShown(line, state))) return "persisted";
+        const routineDropped = lines.some(
+          (line) => line.op === "client.diagnostic.rate-limited" && line.budget === "routine",
+        );
+        if (routineDropped) await page.reload();
+        return routineDropped ? "dropped-rendered-again" : "pending";
+      },
+      { timeout: 150_000, intervals: [1_000, 2_000, 5_000, 10_000] },
+    )
+    .toBe("persisted");
+}
+
 export function writeCiJourneyReceipt(
   stateDir: string,
   cases: readonly string[],
   display: CiReadinessDisplay,
 ): void {
-  const log = readActivityLogText(join(stateDir, "bff-state", "state", "logs"));
+  const log = activityLogText(stateDir);
   expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
-  const lines = log
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const lines = activityLogLines(log);
   const observations = lines.filter((line) => line.op === "git.ci-observation");
-  // The component reports the closed `delivery-step-shown` interaction (#4271): the step and the
-  // readiness state, never the head; the head is proven by the journey's own snapshot reads.
-  const displayed = lines.filter(
-    (line) =>
-      line.op === "client.coding-workbench.interaction" &&
-      line.interaction === "delivery-step-shown" &&
-      line.deliveryStep === "ci-readiness" &&
-      line.deliveryState === display.state,
-  );
+  const displayed = lines.filter((line) => isCiReadinessShown(line, display.state));
   expect(observations.length).toBeGreaterThan(0);
   expect(displayed.length).toBeGreaterThan(0);
   expect(

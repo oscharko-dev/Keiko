@@ -11,7 +11,12 @@ import type {
 } from "../../../packages/keiko-tools/src/git-ci-read-operation.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
-import { ciProviderPath, type CiProviderState } from "../support/coding-issue-ci.js";
+import {
+  ciProviderPath,
+  readCiMode,
+  type CiFixtureMode,
+  type CiProviderState,
+} from "../support/coding-issue-ci.js";
 import { deliveryProviderState, DELIVERY_REPOSITORY } from "../support/coding-issue-delivery.js";
 import type { DeliveryProviderState } from "./coding-issue-delivery-transport.mjs";
 
@@ -28,10 +33,19 @@ function response(value: unknown, exitCode = 0, stderr = ""): CommandResult {
     truncated: false,
   };
 }
-function readState(stateDir: string): CiProviderState {
-  return JSON.parse(readFileSync(ciProviderPath(stateDir), "utf8")) as CiProviderState;
+// The server-owned counters with the spec-owned mode read beside them.
+type CiFixtureState = CiProviderState & { readonly mode: CiFixtureMode };
+function readState(stateDir: string): CiFixtureState {
+  const counters = JSON.parse(readFileSync(ciProviderPath(stateDir), "utf8")) as CiProviderState;
+  return { ...counters, mode: readCiMode(stateDir) };
 }
-function checks(pr: GitPullRequestIdentity, state: CiProviderState): unknown {
+function writeCounters(stateDir: string, state: CiProviderState): void {
+  writeJsonFileAtomically(ciProviderPath(stateDir), {
+    reads: state.reads,
+    rejectedTargets: state.rejectedTargets,
+  });
+}
+function checks(pr: GitPullRequestIdentity, state: CiFixtureState): unknown {
   const common = {
     headSha: pr.headSha,
     appId: 7,
@@ -53,7 +67,7 @@ function checks(pr: GitPullRequestIdentity, state: CiProviderState): unknown {
     ],
   };
 }
-function checkOutcome(mode: CiProviderState["mode"]): {
+function checkOutcome(mode: CiFixtureMode): {
   readonly status: string;
   readonly conclusion: string | null;
 } {
@@ -61,10 +75,7 @@ function checkOutcome(mode: CiProviderState["mode"]): {
   return { status: "completed", conclusion: mode === "failed" ? "failure" : "success" };
 }
 
-function values(
-  pr: GitPullRequestIdentity,
-  state: CiProviderState,
-): Record<GitCiReadKind, unknown> {
+function values(pr: GitPullRequestIdentity, state: CiFixtureState): Record<GitCiReadKind, unknown> {
   const identity = {
     ...pr,
     ...(state.mode === "wrong-pr" ? { number: pr.number + 1 } : {}),
@@ -111,13 +122,10 @@ export function createCiFixtureReader(stateDir: string): GitCiProviderReader {
         (candidate) => String(candidate.number) === target.prExternalId,
       );
       if (pr === undefined || !exactTarget(pr, target)) {
-        writeJsonFileAtomically(ciProviderPath(stateDir), {
-          ...state,
-          rejectedTargets: state.rejectedTargets + 1,
-        });
+        writeCounters(stateDir, { ...state, rejectedTargets: state.rejectedTargets + 1 });
         throw new Error("ci-fixture-target-denied");
       }
-      writeJsonFileAtomically(ciProviderPath(stateDir), { ...state, reads: state.reads + 1 });
+      writeCounters(stateDir, { ...state, reads: state.reads + 1 });
       const payloads = values(pr, state);
       return readGitCiFacts({
         target,

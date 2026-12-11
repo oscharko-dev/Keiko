@@ -15,13 +15,10 @@
 // endpoint — there is none to call, and this proves the observation path never attempts one.
 
 import { expect, test, type Page, type APIResponse } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { writeJsonFileAtomically } from "./support/atomic-json-file.js";
 import {
-  handoffProviderPath,
   handoffStateDir,
+  writeHandoffMode,
   type HandoffFixtureMode,
-  type HandoffProviderState,
 } from "./support/coding-issue-handoff.js";
 import { startHandoffDraft, handoffControl } from "./support/coding-issue-handoff-journey.js";
 import { assessGitCiFacts } from "../../packages/keiko-tools/src/git-ci-assessment.js";
@@ -61,11 +58,8 @@ test.afterAll(() => {
   );
 });
 
-function provider(): HandoffProviderState {
-  return JSON.parse(readFileSync(handoffProviderPath(stateDir), "utf8")) as HandoffProviderState;
-}
 function mode(value: HandoffFixtureMode): void {
-  writeJsonFileAtomically(handoffProviderPath(stateDir), { ...provider(), mode: value });
+  writeHandoffMode(stateDir, value);
 }
 
 interface JourneyRefreshResponse {

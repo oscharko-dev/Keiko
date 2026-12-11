@@ -19,6 +19,7 @@ import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
 import { DELIVERY_REPOSITORY } from "../support/coding-issue-delivery.js";
 import {
   handoffProviderPath,
+  readHandoffMode,
   type HandoffFixtureMode,
   type HandoffProviderState,
 } from "../support/coding-issue-handoff.js";
@@ -118,7 +119,7 @@ function answerJourneyQuery(
     return deny(stateDir);
   }
   writeHandoffState(stateDir, { ...handoff, reads: handoff.reads + 1 });
-  return response(journeyResponse(handoff.mode, pr, issueNumber));
+  return response(journeyResponse(readHandoffMode(stateDir), pr, issueNumber));
 }
 
 // The connector's preceding read and following verification see the same synthetic pull request.
