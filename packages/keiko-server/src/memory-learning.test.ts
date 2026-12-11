@@ -432,6 +432,27 @@ describe("memory learning passes", () => {
     expect(bodies(deps, chat)).toEqual(["I live in Hamburg.", "I write Atlas in Rust."]);
   });
 
+  // A mistyped operator value is nobody's decision either, but memory is shown as off while it
+  // lasts: what waited before it is kept, and a turn written under it is never learned.
+  it("keeps waiting learning and notes nothing new under an invalid operator value", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    const invalid: UiHandlerDeps = { ...deps, memoryOperatorSwitch: "invalid" };
+    const runtime = memoryLearningRuntime(invalid);
+    runtime.start();
+    writeTurn(invalid, chat, "I live in Hamburg.");
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
+    expect(learner.calls()).toBe(0);
+
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+  });
+
   it("learns nothing at message time and the stated fact after the pause", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const learner = fakeLearner();

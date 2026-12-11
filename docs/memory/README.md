@@ -278,7 +278,9 @@ including the minimum semantic score of the embedding model.
 Set `KEIKO_MEMORY=off` in the server's environment and restart Keiko to stop memory recall and
 learning deployment-wide. Keiko accepts `on` and `off` with optional surrounding whitespace and
 case differences. An empty or invalid value disables memory and logs a warning without the input
-value. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
+value; it is no decision to switch memory off, so learning that waits keeps waiting until the value
+is corrected, and only `off` suppresses it. What you write while the value is invalid is not
+learned. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
 setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
 own setting still apply. New Chats continue to start with memory off.
 

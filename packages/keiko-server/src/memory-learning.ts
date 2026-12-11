@@ -32,7 +32,7 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
-import { memoryLearningState } from "./memory-enablement.js";
+import { memoryLearningState, memoryTurnMayBeNoted } from "./memory-enablement.js";
 import { replayPendingForget } from "./memory-learning-forget.js";
 import {
   emptyLearningPassTally,
@@ -264,7 +264,9 @@ export class MemoryLearningRuntime {
   noteTurn(mark: MemoryLearningMarkRequest, correlationId: string): void {
     const store = this.deps.store.memoryLearning;
     // An unreadable setting still marks the turn: the pass learns it once the setting is readable.
-    if (store === undefined || this.disposed || memoryLearningState(this.deps) === "off") return;
+    // An operator value that is not on (off, or invalid) marks nothing new: the person was told that
+    // memory is off for this turn. What waited before an invalid value keeps waiting.
+    if (store === undefined || this.disposed || !memoryTurnMayBeNoted(this.deps)) return;
     const { messageId, ...source } = mark;
     store.markMessage(messageId, source);
     this.notedTurnCorrelation = correlationId;
