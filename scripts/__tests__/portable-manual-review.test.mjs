@@ -10,6 +10,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import yauzl from "yauzl";
@@ -22,6 +23,7 @@ import {
   latestManualArtifactRoot,
   manualReviewPlan,
   openBrowserIfRequested,
+  pairedReviewHandoff,
   portableModeStatus,
   prepareManualReview,
   prepareScenarioFixture,
@@ -322,6 +324,32 @@ describe("portableModeStatus", () => {
 
   it("reports managed for every other scenario", () => {
     expect(portableModeStatus("happy-update")).toBe("managed");
+  });
+});
+
+describe("pairedReviewHandoff", () => {
+  it("opens a handoff page whose single-use attestation pairs with the review server's secret", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
+    tmpRoots.push(stateDir);
+    const secret = "f".repeat(64);
+    const page = await pairedReviewHandoff("http://127.0.0.1:4173", secret, stateDir);
+    const html = readFileSync(fileURLToPath(page), "utf8");
+    const target = new URL(/href="([^"]+)"/u.exec(html)?.[1]?.replaceAll("&amp;", "&") ?? "");
+    expect(target.origin).toBe("http://127.0.0.1:4173");
+    const { decodeCodingAppSessionPairingFragment } =
+      await import("../../packages/keiko-contracts/dist/coding-app-session.js");
+    const { createLauncherSessionPairingPort } =
+      await import("../../packages/keiko-server/dist/coding-app-session/launcherSessionPairingPort.js");
+    const attestation = decodeCodingAppSessionPairingFragment(
+      target.pathname.slice(1) + target.hash,
+    );
+    expect(attestation).toBeDefined();
+    const port = createLauncherSessionPairingPort({ secret });
+    expect(port.attest(attestation).outcome).toBe("approved");
+    expect(port.attest(attestation).outcome).toBe("denied");
+    expect(
+      createLauncherSessionPairingPort({ secret: "e".repeat(64) }).attest(attestation).outcome,
+    ).toBe("denied");
   });
 });
 

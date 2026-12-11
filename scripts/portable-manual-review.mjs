@@ -1,6 +1,6 @@
 /* global Response */
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -1633,10 +1633,17 @@ async function listenScenario(server, input) {
     bundledCatalog: fakeCatalog(input.scenario === "remediation-required"),
     installMode: () => resolveScenarioMode(input),
   });
+  // ADR-0141: like `keiko ui`, the review server holds a one-process pairing secret, and the
+  // browser it opens is paired through one single-use attestation.
+  const pairingSecret = randomBytes(32).toString("hex");
+  const { CODING_APP_SESSION_LAUNCHER_SECRET_ENV } = await import(
+    pathToFileURL(join(repoRoot, "packages", "keiko-contracts", "dist", "coding-app-session.js"))
+      .href
+  );
   const deps = server.buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: join(input.root, "evidence"),
-    env: input.env,
+    env: { ...input.env, [CODING_APP_SESSION_LAUNCHER_SECRET_ENV]: pairingSecret },
     uiDbPath: join(input.root, "ui.db"),
     modelPortFactory: () => undefined,
     updateLocalState: input.localState,
@@ -1654,7 +1661,12 @@ async function listenScenario(server, input) {
   await listen(httpServer, input.port);
   const url = `http://${HOST}:${String(input.port)}`;
   writeScenarioReceipt(input.root, input, url);
-  openBrowserIfRequested(url, input.open);
+  if (input.open) {
+    openBrowserIfRequested(
+      await pairedReviewHandoff(url, pairingSecret, input.env.KEIKO_STATE_DIR),
+      true,
+    );
+  }
   console.log(`portable-manual-review: ${input.target}/${input.scenario}`);
   console.log(`URL: ${url}`);
   console.log(`Scenario root: ${input.root}`);
@@ -1694,6 +1706,27 @@ function writeScenarioReceipt(root, input, url) {
     url,
     managedRoot: "<scenario-managed-root>",
     stateDir: "<scenario-state-dir>",
+  });
+}
+
+/**
+ * The pairing URL travels only inside a one-shot owner-only handoff page, never in the opener's
+ * argument list, as the installed launcher and `dev:start` do (ADR-0141); returns the page's URL.
+ */
+export async function pairedReviewHandoff(url, pairingSecret, stateDir) {
+  const dist = (pkg, file) =>
+    import(pathToFileURL(join(repoRoot, "packages", pkg, "dist", file)).href);
+  const server = await dist("keiko-server", "coding-app-session/launcherSessionPairingPort.js");
+  const contracts = await dist("keiko-contracts", "coding-app-session.js");
+  const security = await dist("keiko-security", "index.js");
+  const attestation = server.mintLauncherPairingAttestation({
+    secret: pairingSecret,
+    requestId: `req_review-${randomUUID()}`,
+    issuedAtMs: Date.now(),
+  });
+  const pairingUrl = `${url}/${contracts.encodeCodingAppSessionPairingFragment(attestation)}`;
+  return security.writeBrowserHandoffPage(join(stateDir, "browser-handoff"), pairingUrl, {
+    securityLogSink: security.unwiredSecurityLogSink(),
   });
 }
 
