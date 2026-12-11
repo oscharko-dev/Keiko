@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getServerLogger } from "@oscharko-dev/keiko-activity-log";
 
+import { listenRuntimeLoopback } from "../../packages/keiko-server/dist/runtime-loopback.js";
 import { startLabProduct } from "../testing/github-chat-lab/settings-browser.mjs";
+
+const CSP = "default-src 'none'";
 
 const roots = [];
 
@@ -38,11 +41,12 @@ async function failedStart(options, port = 1) {
   const dispose = vi.fn();
   let runtimePort;
   const failure = await startLabProduct(labDirectory(), port, {
+    csp: CSP,
     ...options,
     compose: (env, activityLog) => {
       expect(activityLog).toBeDefined();
       runtimePort = Number(env.KEIKO_RUNTIME_PORT);
-      return { dispose, store: {} };
+      return { dispose: options.dispose ?? dispose, store: {} };
     },
   }).catch((error) => error);
   return { failure, dispose, runtimePort, loggerRestored: getServerLogger() === logger };
@@ -71,7 +75,7 @@ describe("lab product start", () => {
         { nativeCoding: true },
         blocker.address().port,
       );
-      expect(failure).toBeInstanceOf(Error);
+      expect(failure.code).toBe("EADDRINUSE");
       await expect(accepts(runtimePort)).resolves.toBe(false);
       expect(dispose).toHaveBeenCalledOnce();
       expect(loggerRestored).toBe(true);
@@ -88,6 +92,45 @@ describe("lab product start", () => {
       },
     });
     expect(Number.isNaN(runtimePort)).toBe(true);
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
+  // #4673: a cleanup failure never replaces the fault that stopped the start, and the logger is
+  // always released.
+  it("keeps the starting fault and releases the logger when disposal also fails", async () => {
+    const { failure, runtimePort, loggerRestored } = await failedStart({
+      nativeCoding: true,
+      dispose: () => Promise.reject(new Error("dispose failed")),
+      prepare: () => {
+        throw Object.assign(new Error("workspace is a file"), { code: "EEXIST" });
+      },
+    });
+    expect(failure.code).toBe("EEXIST");
+    await expect(accepts(runtimePort)).resolves.toBe(false);
+    expect(loggerRestored).toBe(true);
+  });
+
+  // #4673: a runtime listener fault after the start stops the whole lab, and stopping it reports
+  // that fault instead of hiding it.
+  it("stops both listeners on a runtime fault after the start and rejects its stop with it", async () => {
+    const logger = getServerLogger();
+    let runtime;
+    const dispose = vi.fn();
+    const stop = await startLabProduct(labDirectory(), 0, {
+      nativeCoding: true,
+      csp: CSP,
+      listenRuntime: async () => {
+        runtime = await listenRuntimeLoopback();
+        return runtime;
+      },
+      compose: () => ({ dispose, store: {}, env: {} }),
+    });
+    const fault = Object.assign(new Error("runtime listener fault"), { code: "ECONNRESET" });
+    runtime.server.emit("error", fault);
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+    await expect(accepts(runtime.port)).resolves.toBe(false);
+    expect(getServerLogger()).toBe(logger);
+    await expect(stop()).rejects.toBe(fault);
     expect(dispose).toHaveBeenCalledOnce();
   });
 });

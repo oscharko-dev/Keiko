@@ -76,53 +76,95 @@ export function labActivityLog(directory) {
  * native Coding runtime reaches only its own runtime listener (ADR-0141), reserved before the
  * handler dependencies are composed because they name its port; `compose` receives that
  * environment entry and the log sink, and `prepare` seeds the composed product. Any failure on the
- * way closes the runtime listener, disposes what was composed and releases the process logger.
+ * way closes the runtime listener, disposes what was composed and releases the process logger, and
+ * the start rejects with the fault that stopped it, never with a cleanup failure. `csp` defaults to
+ * the built UI's own policy and `listenRuntime` to the product's runtime listener.
  */
-export async function startLabProduct(directory, port, { nativeCoding, compose, prepare }) {
+export async function startLabProduct(
+  directory,
+  port,
+  { nativeCoding, compose, prepare, csp, listenRuntime = listenRuntimeLoopback },
+) {
   const { activityLog, closeLog } = labActivityLog(directory);
   let runtimeLoopback;
   let deps;
   try {
-    runtimeLoopback = nativeCoding ? await listenRuntimeLoopback() : undefined;
+    runtimeLoopback = nativeCoding ? await listenRuntime() : undefined;
     const runtimeEnv =
       runtimeLoopback === undefined
         ? {}
         : { [KEIKO_RUNTIME_PORT_ENV]: String(runtimeLoopback.port) };
     deps = compose(runtimeEnv, activityLog);
     await prepare?.(deps);
-    return await serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback });
+    return await serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback, csp });
   } catch (error) {
-    await runtimeLoopback?.close();
-    await deps?.dispose?.();
-    closeLog();
+    await releaseLab({ runtimeLoopback, deps, closeLog });
     throw error;
   }
+}
+
+// Releases every part of a lab, each even when another part fails, and the process logger last. A
+// cleanup failure is reported, never thrown, so it cannot replace the fault that ended the lab.
+async function releaseLab({ server, runtimeLoopback, deps, closeLog }) {
+  try {
+    const results = await Promise.allSettled([
+      server === undefined ? undefined : closeServer(server),
+      runtimeLoopback?.close(),
+      deps?.dispose?.(),
+    ]);
+    for (const result of results)
+      if (result.status === "rejected") reportCleanupFailure(result.reason);
+  } finally {
+    closeLog();
+  }
+}
+
+function reportCleanupFailure(reason) {
+  console.error(`[lab] cleanup failed (${String(reason?.code ?? reason?.name ?? "error")}).`);
+}
+
+function closeServer(server) {
+  if (!server.listening) return Promise.resolve();
+  server.closeAllConnections();
+  return new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
 }
 
 /**
  * Serves the built UI and the product's handlers on one loopback port, and the runtime routes on
  * the runtime listener when one is given; returns the function that stops them. A failed start is
- * cleaned up by its owner, `startLabProduct`.
+ * cleaned up by its owner, `startLabProduct`. A fault after the start stops the whole lab at once,
+ * and the stop function then rejects with that fault.
  */
-async function serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback }) {
-  const csp = buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8")));
+async function serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback, csp }) {
   const server = createUiServer({
     port,
     handlerDeps: deps,
     staticRoot: STATIC,
-    csp,
+    csp: csp ?? buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8"))),
     activityLog,
     runtimeLoopback,
   });
-  await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
+  await new Promise((ready, fail) => {
+    server.once("error", fail).listen(port, "127.0.0.1", () => {
+      server.off("error", fail);
+      ready();
+    });
+  });
+  let fault;
+  let stopping;
+  const stop = () => {
+    stopping ??= releaseLab({ server, runtimeLoopback, deps, closeLog });
+    return stopping;
+  };
+  server.on("error", (error) => {
+    if (fault !== undefined) return;
+    fault = error;
+    console.error(`[lab] product listener failed (${String(error?.code ?? error?.name)}).`);
+    void stop();
+  });
   return async () => {
-    try {
-      server.closeAllConnections();
-      await new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
-    } finally {
-      await deps.dispose?.();
-      closeLog();
-    }
+    await stop();
+    if (fault !== undefined) throw fault;
   };
 }
 
