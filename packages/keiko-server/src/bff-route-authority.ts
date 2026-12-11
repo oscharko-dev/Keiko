@@ -42,6 +42,40 @@ const ROUTE_AUTHORITY_REFUSED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const INTERNAL_DISPATCH_METHODS = ["GET", "POST"] as const;
+
+// An admitted call of the BFF's own Editor agent client: recorded apart from paired browser
+// traffic, body-free, so a reader of the log can tell who exercised a human route.
+const ROUTE_AUTHORITY_INTERNAL_DISPATCH = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "bff.route-authority.internal-dispatch",
+  category: "security",
+  owner: "keiko-server",
+  emitter: "bff-route-authority.recordInternalDispatch",
+  fields: {
+    routeTemplate: { type: "string", dataClass: "opaque-id", maxLength: 8192, required: true },
+    method: {
+      type: "string",
+      dataClass: "closed-enum",
+      values: INTERNAL_DISPATCH_METHODS,
+      required: true,
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-app-session-pairing"],
+  proofIds: ["bff.route-authority.internal-dispatch.line"],
+  releaseImpact: "patch",
+});
+
+type InternalDispatchMethod = (typeof INTERNAL_DISPATCH_METHODS)[number];
+
+function isInternalDispatchMethod(method: string): method is InternalDispatchMethod {
+  return (INTERNAL_DISPATCH_METHODS as readonly string[]).includes(method);
+}
+
 interface RouteIdentity {
   readonly authority?: RouteAuthority | undefined;
   readonly pattern: string;
@@ -49,46 +83,30 @@ interface RouteIdentity {
 
 type AuthorityDeps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "activityLog" | "diagnostics">;
 
-function refusalReason(
-  deps: AuthorityDeps,
-  req: IncomingMessage,
-  route: RouteIdentity,
-): RefusalReason | undefined {
+type Admission = RefusalReason | "admitted" | "internal-dispatch";
+
+function admission(deps: AuthorityDeps, req: IncomingMessage, route: RouteIdentity): Admission {
   switch (route.authority) {
     // Bootstrap routes have their own proof protocol. Runtime handlers verify a run capability.
     case "public":
     case "runtime":
-      return undefined;
+      return "admitted";
     case "human":
       if (req.headers.authorization !== undefined) return "authorization-header-on-human-route";
-      if (isBffInternalDispatch(req, route.pattern)) return undefined;
+      if (isBffInternalDispatch(req, route.pattern)) return "internal-dispatch";
       return resolveAppSessionReadAuthority(deps, req, { refreshInactivity: false }) === undefined
         ? "missing-human-authority"
-        : undefined;
+        : "admitted";
     default:
       return "unclassified-route";
   }
 }
 
-/** Check a classified ingress before it dispatches to a browser handler. */
-export function checkBffRouteAuthority(
+function writeAuthorityEvent(
   deps: AuthorityDeps,
-  req: IncomingMessage,
-  route: RouteIdentity,
-): boolean {
-  const reason = refusalReason(deps, req, route);
-  if (reason === undefined) return true;
-  const correlationId = resolveCorrelationId(req);
-  const event = activityLogEvent(
-    ROUTE_AUTHORITY_REFUSED,
-    {
-      correlationId,
-      level: "warn",
-      status: 401,
-      errorKind: "authority-denied",
-    },
-    { routeTemplate: route.pattern, reason },
-  );
+  correlationId: string,
+  event: ReturnType<typeof activityLogEvent>,
+): void {
   const fallback = processServerLogSink();
   try {
     (deps.activityLog ?? fallback).write(event);
@@ -97,7 +115,7 @@ export function checkBffRouteAuthority(
       deps.diagnostics,
       serverDiagnosticFromError({
         correlationId,
-        operation: ROUTE_AUTHORITY_REFUSED.op,
+        operation: event.op,
         source: "bff-route-authority.activity-log",
         error,
         redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
@@ -105,5 +123,53 @@ export function checkBffRouteAuthority(
     );
     fallback.write(event);
   }
+}
+
+function recordInternalDispatch(
+  deps: AuthorityDeps,
+  req: IncomingMessage,
+  route: RouteIdentity,
+): void {
+  const method = (req.method ?? "GET").toUpperCase();
+  if (!isInternalDispatchMethod(method)) return;
+  const correlationId = resolveCorrelationId(req);
+  writeAuthorityEvent(
+    deps,
+    correlationId,
+    activityLogEvent(
+      ROUTE_AUTHORITY_INTERNAL_DISPATCH,
+      { correlationId, level: "info" },
+      { routeTemplate: route.pattern, method },
+    ),
+  );
+}
+
+/** Check a classified ingress before it dispatches to a browser handler. */
+export function checkBffRouteAuthority(
+  deps: AuthorityDeps,
+  req: IncomingMessage,
+  route: RouteIdentity,
+): boolean {
+  const reason = admission(deps, req, route);
+  if (reason === "admitted") return true;
+  if (reason === "internal-dispatch") {
+    recordInternalDispatch(deps, req, route);
+    return true;
+  }
+  const correlationId = resolveCorrelationId(req);
+  writeAuthorityEvent(
+    deps,
+    correlationId,
+    activityLogEvent(
+      ROUTE_AUTHORITY_REFUSED,
+      {
+        correlationId,
+        level: "warn",
+        status: 401,
+        errorKind: "authority-denied",
+      },
+      { routeTemplate: route.pattern, reason },
+    ),
+  );
   return false;
 }

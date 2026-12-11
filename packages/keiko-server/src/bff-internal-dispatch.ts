@@ -37,17 +37,49 @@ export function isBffInternalDispatch(req: IncomingMessage, routePattern: string
   );
 }
 
-function withDispatchHeader(headers: HeadersInit | undefined): Headers {
-  const merged = new Headers(headers);
-  merged.set(BFF_INTERNAL_DISPATCH_HEADER, credential);
-  return merged;
+const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["127.0.0.1", "[::1]", "localhost"]);
+
+function requestMethod(input: RequestInfo | URL, init: RequestInit | undefined): string {
+  if (init?.method !== undefined) return init.method.toUpperCase();
+  return input instanceof Request ? input.method.toUpperCase() : "GET";
+}
+
+function requestUrl(input: RequestInfo | URL): URL {
+  if (input instanceof URL) return input;
+  return new URL(typeof input === "string" ? input : input.url);
 }
 
 /**
- * A `fetch` for the BFF's own Editor agent client: every request carries the dispatch credential.
- * Only a loopback client built on the BFF's own origin may use it; the Editor agent client already
- * refuses any non-loopback origin and never follows a redirect.
+ * True only for an allowed method and route on the BFF's own loopback origin. The credential never
+ * leaves for any other listener, path or method, whatever URL a caller builds.
  */
-export function bffInternalDispatchFetch(fetchFn: typeof fetch = fetch): typeof fetch {
-  return (input, init) => fetchFn(input, { ...init, headers: withDispatchHeader(init?.headers) });
+export function isBffInternalDispatchTarget(origin: string, method: string, url: URL): boolean {
+  return (
+    url.protocol === "http:" &&
+    LOOPBACK_HOSTNAMES.has(url.hostname) &&
+    url.origin === new URL(origin).origin &&
+    url.username === "" &&
+    url.password === "" &&
+    BFF_INTERNAL_DISPATCH_ROUTES.has(`${method} ${url.pathname}`)
+  );
+}
+
+/**
+ * A `fetch` for the BFF's own Editor agent client, bound to the BFF's loopback `origin`. It attaches
+ * the dispatch credential only to an allowed method and route on that exact origin, never follows a
+ * redirect, and refuses every other request before anything is sent.
+ */
+export function bffInternalDispatchFetch(
+  origin: string,
+  fetchFn: typeof fetch = fetch,
+): typeof fetch {
+  return (input, init) => {
+    const method = requestMethod(input, init);
+    if (!isBffInternalDispatchTarget(origin, method, requestUrl(input))) {
+      return Promise.reject(new TypeError("bff-internal-dispatch-target-refused"));
+    }
+    const headers = new Headers(init?.headers);
+    headers.set(BFF_INTERNAL_DISPATCH_HEADER, credential);
+    return fetchFn(input, { ...init, method, headers, redirect: "manual" });
+  };
 }

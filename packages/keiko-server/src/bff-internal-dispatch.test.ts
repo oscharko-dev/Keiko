@@ -1,6 +1,10 @@
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import { describe, expect, it } from "vitest";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
   BFF_INTERNAL_DISPATCH_HEADER,
@@ -11,13 +15,16 @@ import {
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 
+const ORIGIN = "http://127.0.0.1:1";
+
 async function presentedCredential(): Promise<string> {
   let seen: Headers | undefined;
   const fetchFn: typeof fetch = (_input, init) => {
     seen = new Headers(init?.headers);
     return Promise.resolve(new Response("{}"));
   };
-  await bffInternalDispatchFetch(fetchFn)("http://127.0.0.1:1/api/editor/agent/snapshot", {
+  await bffInternalDispatchFetch(ORIGIN, fetchFn)(`${ORIGIN}/api/editor/agent/snapshot`, {
+    method: "POST",
     headers: { accept: "application/json" },
   });
   expect(seen?.get("accept")).toBe("application/json");
@@ -99,5 +106,67 @@ describe("BFF internal dispatch", () => {
         pattern: "/api/editor/agent/actions",
       }),
     ).toBe(false);
+  });
+
+  it.each([
+    { name: "another port", url: "http://127.0.0.1:2/api/editor/agent/actions", method: "POST" },
+    { name: "another host", url: "http://192.0.2.1:1/api/editor/agent/actions", method: "POST" },
+    { name: "HTTPS", url: "https://127.0.0.1:1/api/editor/agent/actions", method: "POST" },
+    { name: "user info", url: "http://u:p@127.0.0.1:1/api/editor/agent/actions", method: "POST" },
+    { name: "another route", url: `${ORIGIN}/api/files/tree`, method: "GET" },
+    { name: "another method", url: `${ORIGIN}/api/editor/agent/actions`, method: "DELETE" },
+    { name: "a default GET", url: `${ORIGIN}/api/editor/agent/actions`, method: undefined },
+  ])("never sends the credential to $name", async ({ url, method }) => {
+    let sent = 0;
+    const fetchFn: typeof fetch = () => {
+      sent += 1;
+      return Promise.resolve(new Response("{}"));
+    };
+    await expect(
+      bffInternalDispatchFetch(ORIGIN, fetchFn)(url, method === undefined ? {} : { method }),
+    ).rejects.toThrow("bff-internal-dispatch-target-refused");
+    expect(sent).toBe(0);
+  });
+
+  it("sends an allowed request on the bound origin without following a redirect", async () => {
+    let seen: RequestInit | undefined;
+    const fetchFn: typeof fetch = (_input, init) => {
+      seen = init;
+      return Promise.resolve(new Response("{}"));
+    };
+    await bffInternalDispatchFetch(
+      ORIGIN,
+      fetchFn,
+    )(new Request(`${ORIGIN}/api/editor/agent/sessions?limit=1`));
+    expect(seen?.method).toBe("GET");
+    expect(seen?.redirect).toBe("manual");
+    expect(new Headers(seen?.headers).has(BFF_INTERNAL_DISPATCH_HEADER)).toBe(true);
+  });
+
+  it("records an admitted internal dispatch apart from paired browser traffic", async () => {
+    const credential = await presentedCredential();
+    const activityLog = createBufferedServerLogSink();
+    const { channel } = createPairedBrowserFixture();
+    const req = request({ [BFF_INTERNAL_DISPATCH_HEADER]: credential }, "POST");
+    expect(
+      checkBffRouteAuthority({ codingAppSessionChannel: channel, activityLog }, req, {
+        authority: "human",
+        pattern: "/api/editor/agent/actions",
+      }),
+    ).toBe(true);
+    const line = activityLog.events.find(
+      (event) => event.op === "bff.route-authority.internal-dispatch",
+    );
+    expect(
+      expectActivityLogProof(
+        "bff.route-authority.internal-dispatch.line",
+        formatActivityLogProofLine(line ?? {}),
+      ),
+    ).toMatchObject({
+      op: "bff.route-authority.internal-dispatch",
+      routeTemplate: "/api/editor/agent/actions",
+      method: "POST",
+    });
+    expect(JSON.stringify(activityLog.events)).not.toContain(credential);
   });
 });

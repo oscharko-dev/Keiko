@@ -2208,6 +2208,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredLifecycleOperations: {
       start: [],
       state: [
+        "bff.route-authority.internal-dispatch",
         "coding-app-session.browser-approval.state",
         "coding-app-session.expired",
         "coding-app-session.operation.state",
@@ -2227,6 +2228,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       loss: [],
     },
     requiredCausalOperations: [
+      "bff.route-authority.internal-dispatch",
       "bff.route-authority.refused",
       "coding-app-session.browser-approval.state",
       "coding-app-session.browser-open",
@@ -2241,6 +2243,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
+      "bff.route-authority.internal-dispatch",
       "bff.route-authority.refused",
       "coding-app-session.browser-approval.state",
       "coding-app-session.browser-open",
@@ -2255,6 +2258,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [
+      "bff.route-authority.internal-dispatch",
       "coding-app-session.browser-approval.state",
       "coding-app-session.browser-open",
       "coding-app-session.expired",

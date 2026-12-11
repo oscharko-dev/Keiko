@@ -10257,6 +10257,7 @@
       "lifecycleOperations": {
         "start": [],
         "state": [
+          "bff.route-authority.internal-dispatch",
           "coding-app-session.browser-approval.state",
           "coding-app-session.expired",
           "coding-app-session.operation.state"
@@ -10276,6 +10277,10 @@
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "bff.route-authority.internal-dispatch",
+          "mode": "correlation"
+        },
         {
           "op": "bff.route-authority.refused",
           "mode": "correlation"
@@ -10323,6 +10328,7 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
+        "bff.route-authority.internal-dispatch",
         "coding-app-session.browser-approval.state",
         "coding-app-session.browser-open",
         "coding-app-session.expired",
@@ -10333,6 +10339,36 @@
       ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "bff.route-authority.internal-dispatch",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "method",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "routeTemplate",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["bff.route-authority.internal-dispatch.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "bff.route-authority.refused",
           "owner": "keiko-server",

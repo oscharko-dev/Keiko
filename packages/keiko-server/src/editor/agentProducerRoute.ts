@@ -389,7 +389,7 @@ function buildProducerToolHost(
         client: new EditorAgentHttpClient({
           baseUrl: origin,
           // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
-          transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
+          transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch(origin)),
         }),
         authorityRef,
         rootBinding,

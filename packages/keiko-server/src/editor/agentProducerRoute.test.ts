@@ -989,7 +989,9 @@ describe("editor_search_workspace wholeWord/regex parity (#2489 Finding 3)", () 
     const host = new EditorAgentToolHost({
       client: new EditorAgentHttpClient({
         baseUrl: `http://${UI_HOST}:${String(current.port)}`,
-        transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
+        transport: createFetchEditorAgentHttpTransport(
+          bffInternalDispatchFetch(`http://${UI_HOST}:${String(current.port)}`),
+        ),
       }),
       authorityRef: current.authorityRef,
       nextActionId: (): string => "action-parity-1",
@@ -1024,7 +1026,9 @@ describe("editor_search_workspace wholeWord/regex parity (#2489 Finding 3)", () 
     const host = new EditorAgentToolHost({
       client: new EditorAgentHttpClient({
         baseUrl: `http://${UI_HOST}:${String(current.port)}`,
-        transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
+        transport: createFetchEditorAgentHttpTransport(
+          bffInternalDispatchFetch(`http://${UI_HOST}:${String(current.port)}`),
+        ),
       }),
       authorityRef: current.authorityRef,
       nextActionId: (): string => "action-parity-2",
@@ -1060,7 +1064,9 @@ describe("editor_search_workspace wholeWord/regex parity (#2489 Finding 3)", () 
     const host = new EditorAgentToolHost({
       client: new EditorAgentHttpClient({
         baseUrl: `http://${UI_HOST}:${String(current.port)}`,
-        transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
+        transport: createFetchEditorAgentHttpTransport(
+          bffInternalDispatchFetch(`http://${UI_HOST}:${String(current.port)}`),
+        ),
       }),
       authorityRef: current.authorityRef,
       nextActionId: (): string => "action-parity-3",

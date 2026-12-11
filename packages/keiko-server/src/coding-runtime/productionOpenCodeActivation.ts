@@ -455,7 +455,7 @@ function activatedPorts(
         baseUrl: endpoints.bffOrigin,
         // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
         transport: createFetchEditorAgentHttpTransport(
-          bffInternalDispatchFetch(input.fetch ?? fetch),
+          bffInternalDispatchFetch(endpoints.bffOrigin, input.fetch ?? fetch),
         ),
       }),
   };

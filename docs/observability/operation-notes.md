@@ -1847,6 +1847,12 @@ reason is `missing-human-authority`, `authorization-header-on-human-route`, or
 `unclassified-route`. The operation carries no request target, object identifier, headers, or
 body.
 
+`bff.route-authority.internal-dispatch` records each human route the BFF's own Editor agent client
+(the Editor producer turn and the OpenCode Editor bridge) reached with its in-memory dispatch
+credential instead of a paired browser: the route template and the closed `method` (`GET` or
+`POST`), never the credential, target or body. The client sends that credential only to the listed
+method and route on the BFF's own loopback origin and never follows a redirect.
+
 ## Voice WebSocket admission
 
 Both voice WebSocket transports (dialogue control and live dictation) share one admission contract,
