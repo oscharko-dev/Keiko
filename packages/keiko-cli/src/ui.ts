@@ -1994,12 +1994,16 @@ export async function runUiCli(
   const parsed = parseUiArgsOrExit(args, io);
   if (typeof parsed === "number") return parsed;
   if (!prepareUiProcessScope(parsed, io)) return 1;
-  const effectiveEnv = loadLocalKeikoEnv(cwd, env);
-  const reExec = await maybeReExecForSqlite(effectiveEnv, deps, cwd, parsed.runtimeOwner === true);
+  const localEnv = loadLocalKeikoEnv(cwd, env);
+  const reExec = await maybeReExecForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true);
   if (reExec !== undefined) {
     if (parsed.runtimeOwner === true) io.err("Native runtime requires built-in SQLite support.\n");
     return reExec;
   }
+  // Only after a re-exec decision: the re-executed child inherits standard input and reads the
+  // launcher's pairing secret itself (ADR-0141 D2). The secret then lives in this in-memory view,
+  // never in `process.env`, so no process this one starts inherits it.
+  const effectiveEnv = (await loadServerModule()).resolveLauncherSecretEnv(localEnv);
   prepareUiInstallLayoutEvidence(cwd, effectiveEnv, deps);
   await beginStartupProgress(cwd, effectiveEnv, parsed, deps);
   advanceStartupProgress();

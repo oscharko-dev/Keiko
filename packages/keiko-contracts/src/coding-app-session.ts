@@ -97,6 +97,25 @@ export const CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES = 64 * 1_024;
 export const CODING_APP_SESSION_LAUNCHER_SECRET_ENV = "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET";
 /** Minimum launcher-secret length before the server-side pairing port resolves (fail-closed). */
 export const CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS = 32;
+/** Maximum launcher-secret length a process accepts from its launcher channel. */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_MAX_CHARS = 512;
+/**
+ * Names how a launcher hands the pairing secret to the process it starts. Production launchers set
+ * it to `stdin` and write the secret to the child's standard input instead of its environment:
+ * macOS lets any process of the same account read another process's exec environment
+ * (`KERN_PROCARGS2`), the shell of a native Coding run included, so the secret never enters one.
+ */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV =
+  "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL";
+/** The one channel value: the secret arrives on standard input, which the launcher then closes. */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL = "stdin";
+/**
+ * For a launcher that cannot hand over standard input (the native UI supervisor): the absolute path
+ * of an owner-only file in Keiko's state directory, which a native run cannot read. The started
+ * process reads the secret once and deletes the file.
+ */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV =
+  "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET_FILE";
 
 /**
  * One bounded content item served over the authenticated channel to a paired session. `body` is

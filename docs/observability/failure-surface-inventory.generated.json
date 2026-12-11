@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f9561d4381d171718fd02d9c92b949d7ae20edd677f6b128a58c89fd0ec2522e"
+    "catalogDigest": "25687de070d5b5bc44e37689dc326840bee3e45eb4e22e051f72e51804dd028b"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 810,
-    "proofCount": 836,
-    "resolvedProofCount": 836,
+    "operationCount": 811,
+    "proofCount": 837,
+    "resolvedProofCount": 837,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -435,6 +435,7 @@
         "coding-app-session.channel.closed",
         "coding-app-session.channel.opened",
         "coding-app-session.expired",
+        "coding-app-session.launcher-secret.resolved",
         "coding-app-session.local-session.confirmed",
         "coding-app-session.local-session.denied",
         "coding-app-session.local-session.refused",
@@ -1858,6 +1859,9 @@
     ],
     "coding-app-session.expired.observation": [
       "packages/keiko-server/src/coding-app-session/browserApproval.expiry-observation.test.ts"
+    ],
+    "coding-app-session.launcher-secret.resolved.line": [
+      "packages/keiko-server/src/coding-app-session/launcherSecretChannel.test.ts"
     ],
     "coding-app-session.local-session.confirmed.request": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"

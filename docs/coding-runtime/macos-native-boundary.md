@@ -110,6 +110,7 @@ read-only to the shell (F, #3902).
   Keiko's own included: a provider key given to Keiko as a variable when it starts can be read
   this way (Q: "pins the KERN_PROCARGS2 limit: a run's shell reads another same-user process's
   exec environment, in every mode"; ADR-0137 D10). Keiko keeps its own launch secrets out of the
-  runtime's exec environment.
+  runtime's exec environment, and the BFF's browser-pairing secret reaches it on standard input or
+  in a one-time owner-only file, never in its start environment (ADR-0141 F3).
 - **The boundary protects the computer and its secrets, not the project's own files.** A bad edit
   is still a bad edit; Git and undo are the remedy.

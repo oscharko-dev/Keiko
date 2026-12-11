@@ -17,6 +17,7 @@ import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
   decodeCodingAppSessionPairingFragment,
@@ -110,10 +111,12 @@ function makeRoot(): string {
   return root;
 }
 
-// #3532: the detached UI child inherits no descriptor at all. Its raw stdout/stderr is never
-// persisted (`ui.log` is retired); every diagnostic it produces is an Activity Log line.
+// #3532: the detached UI child inherits no descriptor of the launcher. Its raw stdout/stderr is
+// never persisted (`ui.log` is retired); every diagnostic it produces is an Activity Log line. Its
+// standard input is a fresh pipe that carries only the pairing secret and is then closed
+// (ADR-0141 D2), never the launcher's own input.
 function expectNoPersistedChildOutput(opts: SpawnOptions): void {
-  expect(opts.stdio).toBe("ignore");
+  expect(opts.stdio).toStrictEqual(["pipe", "ignore", "ignore"]);
 }
 
 async function withHealthServer<T>(
@@ -985,10 +988,34 @@ describe("runLifecycleCli", () => {
   });
 
   // #2478 (ADR-0141 W1.5): `keiko start --open` is the launcher-automatic pairing flow — the
-  // spawned BFF inherits a process-scoped pairing secret, and the opened URL carries one
+  // spawned BFF receives a process-scoped pairing secret, and the opened URL carries one
   // single-use attestation in the fragment whose HMAC claim verifies against that same secret.
-  function expectPairedOpen(spawnedEnv: NodeJS.ProcessEnv | undefined, opened: string): void {
-    const provisionedSecret = spawnedEnv?.[CODING_APP_SESSION_LAUNCHER_SECRET_ENV] ?? "";
+  // The secret reaches the BFF on its standard input; its exec environment, which any process of
+  // the same account can read on macOS (KERN_PROCARGS2), names only the channel.
+  function stdinCapturingChild(): { readonly child: ChildProcess; readonly written: string[] } {
+    const written: string[] = [];
+    const stdin = {
+      once: vi.fn(),
+      end: (chunk: string): number => written.push(chunk),
+      destroy: vi.fn(),
+    };
+    const child = { pid: 12345, unref: vi.fn(), once: vi.fn(), stdin } as unknown as ChildProcess;
+    return { child, written };
+  }
+
+  function expectSecretOnlyOnStdin(
+    spawnedEnv: NodeJS.ProcessEnv | undefined,
+    written: readonly string[],
+  ): string {
+    expect(spawnedEnv?.[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
+    expect(spawnedEnv?.[CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV]).toBe("stdin");
+    expect(written).toHaveLength(1);
+    const secret = written[0] ?? "";
+    expect(Object.values(spawnedEnv ?? {})).not.toContain(secret);
+    return secret;
+  }
+
+  function expectPairedOpen(provisionedSecret: string, opened: string): void {
     expect(provisionedSecret.length).toBeGreaterThanOrEqual(
       CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
     );
@@ -1005,7 +1032,7 @@ describe("runLifecycleCli", () => {
   it("accepts --open, provisions the pairing secret, and opens a paired boot URL", async () => {
     const root = makeRoot();
     const c = makeIo();
-    const child = { pid: 12345, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
+    const { child, written } = stdinCapturingChild();
     const openExternal = vi.fn();
     const spawnedEnvs: (NodeJS.ProcessEnv | undefined)[] = [];
 
@@ -1038,7 +1065,10 @@ describe("runLifecycleCli", () => {
     expect(code).toBe(0);
     expect(c.err()).toBe("");
     expect(openExternal).toHaveBeenCalledTimes(1);
-    expectPairedOpen(spawnedEnvs[0], String(openExternal.mock.calls[0]?.[0]));
+    expectPairedOpen(
+      expectSecretOnlyOnStdin(spawnedEnvs[0], written),
+      String(openExternal.mock.calls[0]?.[0]),
+    );
   });
 
   // #2478 (Qodo #2514 finding 1): a percent-encoded pairing fragment must never pass through
@@ -1072,7 +1102,7 @@ describe("runLifecycleCli", () => {
   it("honors an operator-provisioned launcher secret for the spawned BFF", async () => {
     const root = makeRoot();
     const c = makeIo();
-    const child = { pid: 12345, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
+    const { child, written } = stdinCapturingChild();
     const provided = "operator".padEnd(CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS, "x");
     const spawnedEnvs: (NodeJS.ProcessEnv | undefined)[] = [];
 
@@ -1103,7 +1133,7 @@ describe("runLifecycleCli", () => {
     );
 
     expect(code).toBe(0);
-    expect(spawnedEnvs[0]?.[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBe(provided);
+    expect(expectSecretOnlyOnStdin(spawnedEnvs[0], written)).toBe(provided);
   });
 
   it("delegates browser pairing to the running launcher without exposing its secret", async () => {

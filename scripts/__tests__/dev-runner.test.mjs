@@ -7,6 +7,7 @@
 // The tests spin up a real in-process TCP server so the port-in-use path is
 // fully exercised without mocking. All servers are closed in afterEach.
 
+import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { EventEmitter, once } from "node:events";
@@ -974,6 +975,27 @@ describe("child supervision", () => {
       timeout: 10_000,
     });
     expect(respawned).toEqual([]);
+  });
+
+  // ADR-0141 D2: the BFF's pairing secret reaches it on a fresh pipe, never in its environment.
+  it("hands a child its input on standard input and never in its environment", async () => {
+    const secret = "p".repeat(64);
+    let spawnedEnv;
+    const { supervisor } = supervised((command, args, options) => {
+      spawnedEnv = options.env;
+      expect(options.stdio).toEqual(["pipe", "inherit", "inherit"]);
+      expect(options).not.toHaveProperty("input");
+      return spawn(command, args, { ...options, stdio: ["pipe", "pipe", "inherit"] });
+    });
+    const echo = ["-e", "process.stdin.pipe(process.stdout)"];
+    const child = supervisor.spawn("bff", process.execPath, echo, { input: secret });
+    let received = "";
+    child.stdout.on("data", (chunk) => {
+      received += String(chunk);
+    });
+    await once(child, "exit");
+    expect(received).toBe(secret);
+    expect(JSON.stringify(spawnedEnv)).not.toContain(secret);
   });
 
   it("leaves a child that is not running alone", () => {

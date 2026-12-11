@@ -597,8 +597,10 @@ bearer-protection properties, and the BFF is the only receiver on every covered 
 
 The trusted launcher (`keiko start`, `keiko restart`, and `npm run dev:start` by default;
 `--no-open` is the explicit headless opt-out, and `--open` remains compatible)
-generates the process-scoped secret, provisions it to the BFF exclusively through the child's
-inherited environment, and hands the browser exactly one single-use, freshness-bounded attestation
+generates the process-scoped secret, provisions it to the BFF on the child's standard input (or,
+where the launcher cannot write it — the managed native UI supervisor — in an owner-only,
+exclusively created file in Keiko's state directory that the BFF reads once and deletes), and hands
+the browser exactly one single-use, freshness-bounded attestation
 in the boot URL **fragment** (`#keiko-app-session=…`). The fragment never travels over HTTP; the
 desktop shell redeems it against the pair endpoint on boot and immediately strips it from the
 address bar and history entry, whether or not it was well-formed. Accepted residual risk, named
@@ -607,13 +609,18 @@ arguments (`open`/`xdg-open`), so a same-user process racing the browser could r
 attestation first. The exposure is bounded by single-use redemption, the ±30 s freshness window,
 and — decisively — the honest re-pair state: a stolen redemption leaves the legitimate window
 visibly unpaired instead of silently compromised. Relatedly, and made explicit here: the
-launcher secret itself lives in the BFF process environment for the process lifetime, and
-process environments are same-user-readable on common platforms (`/proc/<pid>/environ`,
-`ps -E`). This is inside the threat model's standing assumption — "cannot read another process's
-private OS-owned launcher state" — which this ADR treats as trusted OS same-user isolation, on
-par with the browser's cookie store; the asymmetry (a read secret mints unlimited silent
-sessions, whereas a stolen attestation is one visible, time-bounded redemption) is why the
-assumption is load-bearing and why the native shell's direct injection remains the target
+launcher secret never enters an exec environment. Process environments are same-user-readable on
+common platforms (`/proc/<pid>/environ`, `ps -E`), and on macOS `sysctl(KERN_PROCARGS2)` answers
+for any process of the account with no Seatbelt rule gating it (ADR-0137 D10), so a native Coding
+run's shell could otherwise read the secret the BFF was started with and mint its own attestation.
+The BFF keeps the secret in an in-memory environment view only and removes every launcher name from
+its `process.env`, so no child inherits it; `coding-app-session.launcher-secret.resolved` records
+which channel answered and whether the secret was provisioned, absent or rejected, never the secret.
+The development lane follows the same rule: `dev:start` writes the secret to the runner's standard
+input and the runner to each BFF it starts. A lab or test harness may still provision it in the
+environment, which the BFF honours and then strips. The asymmetry (a read secret mints unlimited
+silent sessions, whereas a stolen attestation is one visible, time-bounded redemption) is why the
+secret's confinement is load-bearing and why the native shell's direct injection remains the target
 posture. The Keiko Native shell replaces this hop with direct cookie injection and retires the
 residual risk. Another start against a running BFF writes an owner-private, single-use
 `ui.browser-open` request bound to its PID and launch identity. The running trusted launcher

@@ -28,8 +28,10 @@ import {
 // the ADR-0141 app-session pairing hand-off (#2478); the claim-minting keiko-server import stays
 // dynamic inside the `--open` path.
 import {
+  CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
+  CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL,
   encodeCodingAppSessionPairingFragment,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
@@ -53,6 +55,7 @@ import {
 } from "./launch-order.js";
 import { emitLifecycleHealth, type LifecycleHealthOutcome } from "./lifecycle-health-activity.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
+import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-secret-file.js";
 import {
   nativeUiGenerationReaped,
   nativeUiGenerationOwned,
@@ -898,20 +901,30 @@ function spawnUiProcess(
   launchId: string,
 ): ChildProcess {
   mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
-  return deps.spawnFn(process.execPath, uiProcessArguments(options, cwd, env, launchId), {
+  const child = deps.spawnFn(process.execPath, uiProcessArguments(options, cwd, env, launchId), {
     argv0: KEIKO_PROCESS_TITLE,
     cwd,
     detached: true,
-    env: uiProcessEnvironment(options, env, cwd, pairingSecret, launchId),
-    stdio: "ignore",
+    env: uiProcessEnvironment(options, env, cwd, launchId),
+    stdio: ["pipe", "ignore", "ignore"],
   });
+  handPairingSecretToChild(child, pairingSecret);
+  return child;
+}
+
+// ADR-0141 D2: the pairing secret travels over the child's standard input, which is closed after
+// this one write. A child that exits first breaks the pipe; its start then fails the health poll.
+function handPairingSecretToChild(child: ChildProcess, pairingSecret: string): void {
+  child.stdin?.once("error", () => {
+    child.stdin?.destroy();
+  });
+  child.stdin?.end(pairingSecret);
 }
 
 function uiProcessEnvironment(
   options: LifecycleOptions,
   env: EnvSource,
   cwd: string,
-  pairingSecret: string,
   launchId: string,
 ): NodeJS.ProcessEnv {
   const preferredLayout = resolvePreferredInstallLayout(cwd);
@@ -919,9 +932,10 @@ function uiProcessEnvironment(
     ...env,
     KEIKO_STATE_DIR: options.stateDir,
     [KEIKO_UI_LAUNCH_ID_ENV]: launchId,
-    // ADR-0141 D2 / #2478: the launcher-provisioned pairing secret travels only through the
-    // inherited environment of the spawned BFF.
-    [CODING_APP_SESSION_LAUNCHER_SECRET_ENV]: pairingSecret,
+    // ADR-0141 D2: the pairing secret never enters the BFF's exec environment, which any process
+    // of the same account can read on macOS (KERN_PROCARGS2); it arrives on standard input.
+    [CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV]:
+      CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL,
     ...(preferredLayout === undefined
       ? {}
       : {
@@ -932,6 +946,27 @@ function uiProcessEnvironment(
   // The launcher's failure note belongs to the `portable launch` process it started (#4358): the
   // long-running UI process must neither inherit the path nor write a note of its own later.
   Reflect.deleteProperty(environment, LAUNCH_FAILURE_NOTE_ENV);
+  Reflect.deleteProperty(environment, CODING_APP_SESSION_LAUNCHER_SECRET_ENV);
+  return environment;
+}
+
+// The native supervisor passes an environment packet but no standard input, so the secret goes
+// through the owner-only file channel (ADR-0141 D2); the environment names only the file.
+function nativeUiProcessEnvironment(
+  options: LifecycleOptions,
+  env: EnvSource,
+  cwd: string,
+  launchId: string,
+  runtime: { readonly cliBinPath: string; readonly staticRoot: string },
+  secretFile: LauncherSecretFile,
+): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = {
+    ...uiProcessEnvironment(options, env, cwd, launchId),
+    ...secretFile.environment,
+    KEIKO_CLI_BIN_PATH: runtime.cliBinPath,
+    KEIKO_UI_STATIC_ROOT: runtime.staticRoot,
+  };
+  Reflect.deleteProperty(environment, CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV);
   return environment;
 }
 
@@ -1760,16 +1795,14 @@ async function startOwnedUi(
   if (!ensureStartStateDir(options, io, deps.securityLogSink))
     return startFailed(deps, "state-dir");
   let launch: NativeUiLaunch;
+  let secretFile: LauncherSecretFile | undefined;
   try {
+    secretFile = writeLauncherSecretFile(options.stateDir, launchId, pairingSecret);
     launch = await startNativeUiProcess({
       runtime,
       args: [runtime.cliBinPath, ...uiProcessArguments(options, cwd, env, launchId).slice(1)],
       cwd,
-      env: {
-        ...uiProcessEnvironment(options, env, cwd, pairingSecret, launchId),
-        KEIKO_CLI_BIN_PATH: runtime.cliBinPath,
-        KEIKO_UI_STATIC_ROOT: runtime.staticRoot,
-      },
+      env: nativeUiProcessEnvironment(options, env, cwd, launchId, runtime, secretFile),
       launchId,
       startTimeoutMs: options.startTimeoutMs,
       deadline,
@@ -1781,6 +1814,7 @@ async function startOwnedUi(
       spawnFn: deps.spawnFn,
     });
   } catch (error) {
+    secretFile?.discard();
     return reportOwnedAdmissionFailure(context, error);
   }
 
@@ -1788,6 +1822,8 @@ async function startOwnedUi(
   if (!(await publishOwnedUiPid(context, launch))) return startFailed(deps, "pid-publication");
   io.out(`Starting Keiko UI on ${lifecycleBaseUrl(options)} ...\n`);
   const started = await waitForHealth(options, launch.pid, launchId, deps, io, deadline);
+  // A healthy UI deleted the file when it read it; one that never got that far leaves none behind.
+  secretFile.discard();
   const outcome = started.outcome;
   emitLifecycleHealth(deps.securityLogSink, "start", outcome, outcome === "healthy", started.signs);
   if (outcome === "healthy") return commitOwnedUi(context, launch, deadline);

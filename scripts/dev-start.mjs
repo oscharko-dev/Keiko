@@ -24,6 +24,12 @@ import {
   stageDevCodingRuntime,
 } from "./stage-dev-coding-runtime.mjs";
 import { probePortFree } from "./lib/port-probe.mjs";
+import {
+  LAUNCHER_SECRET_CHANNEL_ENV,
+  LAUNCHER_SECRET_ENV,
+  LAUNCHER_SECRET_STDIN_CHANNEL,
+  writeLauncherSecret,
+} from "./lib/dev-launcher-secret.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
@@ -66,12 +72,12 @@ function publicBrowserUrl(port) {
 }
 
 // #2478 (ADR-0141 W1.5): `dev:start` is the trusted launcher of the dev BFF. It provisions a
-// process-scoped app-session pairing secret through the runner's inherited environment (never a
-// disk file, never a URL), and opens the browser with one single-use pairing attestation in the
+// process-scoped app-session pairing secret on the runner's standard input (never its exec
+// environment, never a disk file, never a URL), and opens the browser with one single-use pairing attestation in the
 // boot URL fragment so runtime question content is readable in the dev lane. `--no-open` is the
 // explicit headless opt-out; CI never opens a browser. An operator-provisioned secret in the
 // environment is respected.
-const APP_SESSION_SECRET_ENV = "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET";
+const APP_SESSION_SECRET_ENV = LAUNCHER_SECRET_ENV;
 
 export function resolveOpenBrowserRequested(argv = process.argv, env = process.env) {
   if (argv.includes("--no-open")) return false;
@@ -588,20 +594,23 @@ function spawnDevelopmentRunner(bffPort, nextPort, pairingSecret) {
     // First run in this state dir — nothing to rotate.
   }
   const logFd = openSync(logFile, "w", 0o600);
+  const { [APP_SESSION_SECRET_ENV]: _withheld, ...inherited } = process.env;
+  // ADR-0141 D2: the secret goes to the runner on standard input, never in its exec environment.
   const child = spawn(process.execPath, [runnerScript], {
     cwd: repoRoot,
     detached: true,
-    stdio: ["ignore", logFd, logFd],
+    stdio: ["pipe", logFd, logFd],
     env: {
-      ...process.env,
+      ...inherited,
       KEIKO_DEV_UI_PORT: String(publicPort),
       KEIKO_DEV_BFF_PORT: String(bffPort),
       KEIKO_DEV_NEXT_PORT: String(nextPort),
       KEIKO_DEV_PID_FILE: pidFile,
       KEIKO_STATE_DIR: stateDir,
-      [APP_SESSION_SECRET_ENV]: pairingSecret,
+      [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
     },
   });
+  writeLauncherSecret(child, pairingSecret);
   closeSync(logFd);
   child.unref();
   if (child.pid === undefined) throw new Error("failed to spawn development runner");

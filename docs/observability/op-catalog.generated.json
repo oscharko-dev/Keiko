@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f9561d4381d171718fd02d9c92b949d7ae20edd677f6b128a58c89fd0ec2522e",
+    "catalogDigest": "25687de070d5b5bc44e37689dc326840bee3e45eb4e22e051f72e51804dd028b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -9733,6 +9733,48 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:192",
         "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:336"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "coding-app-session.launcher-secret.resolved",
+        "category": "security",
+        "owner": "keiko-server",
+        "emitter": "coding-app-session.launcherSecretChannel.resolveLauncherSecretEnv",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "channel": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "values": ["stdin", "file", "environment", "none"],
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "values": ["provisioned", "absent", "rejected"],
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["coding-app-session-pairing"],
+        "proofIds": ["coding-app-session.launcher-secret.resolved.line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:39",
+        "emitterSites": [
+          "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:144"
+        ]
       },
       {
         "contractKind": "activity-log-operation",
@@ -64778,6 +64820,7 @@
           ],
           "end": [
             "coding-app-session.browser-open",
+            "coding-app-session.launcher-secret.resolved",
             "coding-app-session.local-session.confirmed",
             "coding-app-session.paired"
           ],
@@ -64794,6 +64837,7 @@
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
           "coding-app-session.expired",
+          "coding-app-session.launcher-secret.resolved",
           "coding-app-session.local-session.confirmed",
           "coding-app-session.local-session.denied",
           "coding-app-session.local-session.refused",
@@ -64807,6 +64851,7 @@
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
           "coding-app-session.expired",
+          "coding-app-session.launcher-secret.resolved",
           "coding-app-session.local-session.confirmed",
           "coding-app-session.local-session.denied",
           "coding-app-session.local-session.refused",
@@ -64819,6 +64864,7 @@
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
           "coding-app-session.expired",
+          "coding-app-session.launcher-secret.resolved",
           "coding-app-session.local-session.confirmed",
           "coding-app-session.operation.state",
           "coding-app-session.paired"
@@ -85612,6 +85658,7 @@
             ],
             "end": [
               "coding-app-session.browser-open",
+              "coding-app-session.launcher-secret.resolved",
               "coding-app-session.local-session.confirmed",
               "coding-app-session.paired"
             ],
@@ -85638,6 +85685,10 @@
             },
             {
               "op": "coding-app-session.expired",
+              "mode": "correlation"
+            },
+            {
+              "op": "coding-app-session.launcher-secret.resolved",
               "mode": "correlation"
             },
             {
@@ -85670,6 +85721,7 @@
             "coding-app-session.browser-approval.state",
             "coding-app-session.browser-open",
             "coding-app-session.expired",
+            "coding-app-session.launcher-secret.resolved",
             "coding-app-session.local-session.confirmed",
             "coding-app-session.operation.state",
             "coding-app-session.paired"
@@ -85829,6 +85881,36 @@
                 "causeChain": false
               },
               "proofIds": ["coding-app-session.expired.observation"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "coding-app-session.launcher-secret.resolved",
+              "owner": "keiko-server",
+              "category": "security",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "channel",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["coding-app-session.launcher-secret.resolved.line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -137608,7 +137690,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 111,
+    "dynamicCount": 112,
     "unknownCategoryCount": 89,
     "authoritative": false
   },
@@ -139905,6 +139987,13 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
+      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:187",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
       "site": "packages/keiko-server/src/coding-runtime/codingRuntimeManager.ts:2155",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
@@ -141209,6 +141298,12 @@
       "op": "coding-app-session.expired",
       "category": "http",
       "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:195",
+      "package": "keiko-server"
+    },
+    {
+      "op": "coding-app-session.launcher-secret.resolved",
+      "category": "security",
+      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:42",
       "package": "keiko-server"
     },
     {
@@ -145823,6 +145918,7 @@
     "coding-app-session.channel.opened",
     "coding-app-session.channel.subscribe",
     "coding-app-session.expired",
+    "coding-app-session.launcher-secret.resolved",
     "coding-app-session.local-session.confirmed",
     "coding-app-session.local-session.denied",
     "coding-app-session.local-session.refused",

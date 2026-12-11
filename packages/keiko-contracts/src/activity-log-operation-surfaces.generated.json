@@ -128,6 +128,7 @@
   "coding-app-session.channel.closed": "tools-workflows",
   "coding-app-session.channel.opened": "tools-workflows",
   "coding-app-session.expired": "tools-workflows",
+  "coding-app-session.launcher-secret.resolved": "tools-workflows",
   "coding-app-session.local-session.confirmed": "tools-workflows",
   "coding-app-session.local-session.denied": "tools-workflows",
   "coding-app-session.local-session.refused": "tools-workflows",

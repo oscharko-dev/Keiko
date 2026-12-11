@@ -176,17 +176,21 @@ function launchFixture(): {
   readonly root: string;
   readonly deps: LifecycleCliDeps;
   readonly spawned: SpawnOptions[];
+  /** What each spawned BFF received on standard input: the launcher's pairing secret. */
+  readonly secrets: string[];
   readonly events: SecurityLogEvent[];
   readonly openExternal: ReturnType<typeof vi.fn<(url: string) => void>>;
 } {
   const root = mkdtempSync(join(tmpdir(), "keiko-browser-default-"));
   directories.push(root);
   const spawned: SpawnOptions[] = [];
+  const secrets: string[] = [];
   const events: SecurityLogEvent[] = [];
   const openExternal = vi.fn<(url: string) => void>();
   return {
     root,
     spawned,
+    secrets,
     events,
     openExternal,
     deps: {
@@ -194,7 +198,12 @@ function launchFixture(): {
       homedir: () => root,
       spawnFn: (_command, _args, options): ChildProcess => {
         spawned.push(options);
-        return { pid: 424_242, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
+        const stdin = {
+          once: vi.fn(),
+          destroy: vi.fn(),
+          end: (chunk: string): void => void secrets.push(chunk),
+        };
+        return { pid: 424_242, unref: vi.fn(), once: vi.fn(), stdin } as unknown as ChildProcess;
       },
       fetchImpl: () =>
         Promise.resolve(
@@ -213,6 +222,14 @@ function launchFixture(): {
 
 const io = { out: vi.fn(), err: vi.fn() };
 
+// The BFF's own view: the spawned environment plus the secret it read from standard input.
+function bffEnvironment(fixture: ReturnType<typeof launchFixture>): NodeJS.ProcessEnv {
+  return {
+    ...fixture.spawned[0]?.env,
+    [CODING_APP_SESSION_LAUNCHER_SECRET_ENV]: fixture.secrets[0],
+  };
+}
+
 it.each(["start", "restart"] as const)(
   "%s opens an authenticated browser by default for existing project scripts",
   async (command) => {
@@ -228,7 +245,8 @@ it.each(["start", "restart"] as const)(
     const attestation = decodeCodingAppSessionPairingFragment(new URL(opened).hash);
     expect(attestation).toBeDefined();
     if (attestation === undefined) throw new TypeError("Expected launcher attestation");
-    const secret = fixture.spawned[0]?.env?.[CODING_APP_SESSION_LAUNCHER_SECRET_ENV];
+    const secret = fixture.secrets[0];
+    expect(fixture.spawned[0]?.env?.[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
     expect(attestation.claim).toBe(
       computeLauncherPairingClaim(String(secret), attestation.requestId, attestation.issuedAtMs),
     );
@@ -243,7 +261,8 @@ it("supports an explicit headless start without opening a browser", async () => 
   const fixture = launchFixture();
   expect(await runLifecycleCli("start", ["--no-open"], io, {}, fixture.deps)).toBe(0);
   expect(fixture.spawned).toHaveLength(1);
-  expect(fixture.spawned[0]?.env?.[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeDefined();
+  expect(fixture.spawned[0]?.env?.[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
+  expect(fixture.secrets[0]?.length).toBeGreaterThanOrEqual(32);
   expect(fixture.openExternal).not.toHaveBeenCalled();
   expectHandoff(fixture.events, "headless", false);
 });
@@ -280,7 +299,7 @@ it("asks the running launch to open a fresh paired browser without restarting it
   const poll = createBrowserHandoffPoll({
     stateDir: join(fixture.root, ".keiko"),
     pid: 424_242,
-    env: fixture.spawned[0]?.env ?? {},
+    env: bffEnvironment(fixture),
     baseUrl: "http://127.0.0.1:1983",
     io,
     sink: { write: (event): void => void fixture.events.push(event) },
@@ -302,7 +321,7 @@ it("asks the running launch to open a fresh paired browser without restarting it
 it("the running launcher consumes only a private request for its own launch and mints a fresh attestation", async () => {
   const fixture = launchFixture();
   await runLifecycleCli("start", ["--no-open"], io, {}, fixture.deps);
-  const env = fixture.spawned[0]?.env ?? {};
+  const env = bffEnvironment(fixture);
   const stateDir = join(fixture.root, ".keiko");
   const launchId = String(env[KEIKO_UI_LAUNCH_ID_ENV]);
   const poll = createBrowserHandoffPoll({

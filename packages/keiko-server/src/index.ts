@@ -404,6 +404,10 @@ export {
   computeLauncherPairingClaim,
   mintLauncherPairingAttestation,
 } from "./coding-app-session/launcherSessionPairingPort.js";
+export {
+  resolveLauncherSecretEnv,
+  type LauncherSecretChannelPorts,
+} from "./coding-app-session/launcherSecretChannel.js";
 
 // ADR-0173 (server activity log v2): file-backed activity log sink for the BFF. The CLI wires it
 // into createUiServer so every HTTP request produces one JSON line in `<stateDir>/logs/server.log`,

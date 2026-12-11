@@ -10263,6 +10263,7 @@
         ],
         "end": [
           "coding-app-session.browser-open",
+          "coding-app-session.launcher-secret.resolved",
           "coding-app-session.local-session.confirmed",
           "coding-app-session.paired"
         ],
@@ -10289,6 +10290,10 @@
         },
         {
           "op": "coding-app-session.expired",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-app-session.launcher-secret.resolved",
           "mode": "correlation"
         },
         {
@@ -10321,6 +10326,7 @@
         "coding-app-session.browser-approval.state",
         "coding-app-session.browser-open",
         "coding-app-session.expired",
+        "coding-app-session.launcher-secret.resolved",
         "coding-app-session.local-session.confirmed",
         "coding-app-session.operation.state",
         "coding-app-session.paired"
@@ -10480,6 +10486,36 @@
             "causeChain": false
           },
           "proofIds": ["coding-app-session.expired.observation"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-app-session.launcher-secret.resolved",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "channel",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-app-session.launcher-secret.resolved.line"],
           "replayReferences": [],
           "missingObligations": []
         },
