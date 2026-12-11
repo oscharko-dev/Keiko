@@ -612,9 +612,9 @@ jobs:
   # turn untouched code into findings, so such a pull request is checked over every source file
   # (#4667). That analysis outlasted Core quality's bound behind lint (27 minutes when cancelled at
   # 60), so it runs here, beside it. Without an engine change it answers once the packages are built.
-  # The groups run one after another: one group's analysis peaked at 7.8 GB, so two at once would
-  # exhaust a 16 GB runner. The whole tree took 13 minutes on a workstation, about 40 expected
-  # here, and the bound leaves close to twice that.
+  # The groups run one after another, each in a process with a 12 GB heap, so only one holds
+  # memory at a time on the 16 GB runner; a nested TypeScript project is a group of its own. The
+  # whole tree took 23 minutes here up to its last group; the bound leaves more than twice that.
   sonar-rules-engine:
     name: SonarJS rules after a rule engine change
     needs: verified-tree

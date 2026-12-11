@@ -790,7 +790,7 @@ describe("rerunWithLargerHeap", () => {
 });
 
 // #4573: one engine kept every type-aware program of a wide diff resident and ran out of the hosted
-// runner's 8 GB heap, so each analysis group runs in a process of its own.
+// runner's heap, so each analysis group runs in a process of its own.
 describe("analysis groups", () => {
   it("groups a file by its workspace package, else by its top-level folder", () => {
     expect(lintGroupOf("packages/keiko-server/src/a.ts")).toBe("packages/keiko-server");
@@ -799,6 +799,23 @@ describe("analysis groups", () => {
     expect(lintGroupOf("eslint.config.mjs")).toBe(".");
     expect(lintGroupOf("vitest.config.ts")).toBe(".");
     expect(lintGroupOf("packages/x.mjs")).toBe("packages");
+  });
+
+  // #4667: the four files beside tests/e2e/servers' own project opened it beside the root program,
+  // and with the rest of tests/ in one process they needed 10 GB on Linux, past the 8 GB heap.
+  it("gives the files of a nested TypeScript project their own group", () => {
+    expect(lintGroupOf("tests/e2e/servers/coding-runtime-server-shared.test.ts")).toBe(
+      "tests/e2e/servers",
+    );
+    expect(lintGroupOf("tests/e2e/support/a.ts")).toBe("tests");
+    const nested = (dir) => dir === "packages/keiko-a/fixtures/app";
+    expect(lintGroupOf("packages/keiko-a/fixtures/app/src/x.ts", nested)).toBe(
+      "packages/keiko-a/fixtures/app",
+    );
+    expect(lintGroupOf("packages/keiko-a/src/x.ts", nested)).toBe("packages/keiko-a");
+    expect(lintGroupOf("packages/keiko-a/src/x.ts", () => true)).toBe("packages/keiko-a/src");
+    // The package's own tsconfig is the package group, never a group of its own.
+    expect(lintGroupOf("packages/keiko-a/x.ts", () => true)).toBe("packages/keiko-a");
   });
 
   it("keeps every file exactly once, grouped in first-seen order", () => {
@@ -829,6 +846,24 @@ describe("analysis groups", () => {
     ]);
     expect(groupLintFiles(files).flat()).toEqual(files);
     expect(SONAR_RULES_GROUP_MAX_FILES).toBeGreaterThan(0);
+  });
+
+  // #4667: a part of 400 beside one of 10 keeps nearly the whole package's memory in one process.
+  it("splits a group into even parts, none above the bound", () => {
+    const tests = Array.from({ length: 220 }, (_, index) => `tests/t${String(index)}.test.ts`);
+    expect(groupLintFiles(tests, 200).map((part) => part.length)).toEqual([110, 110]);
+    const many = Array.from(
+      { length: 2746 },
+      (_, index) => `packages/keiko-b/src/f${String(index)}.ts`,
+    );
+    const parts = groupLintFiles(many);
+    expect(parts.flat()).toEqual(many);
+    expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(
+      SONAR_RULES_GROUP_MAX_FILES,
+    );
+    expect(
+      Math.max(...parts.map((part) => part.length)) - Math.min(...parts.map((part) => part.length)),
+    ).toBeLessThanOrEqual(1);
   });
 
   it("lints each group separately and returns every group's results", async () => {

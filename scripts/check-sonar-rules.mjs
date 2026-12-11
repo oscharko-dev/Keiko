@@ -13,7 +13,7 @@
 // (see `ruleEngineChanged`).
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getHeapStatistics } from "node:v8";
@@ -324,14 +324,25 @@ export function createEngine() {
   });
 }
 
+const ownsTypeScriptProject = (dir) => existsSync(resolve(repoRoot, dir, "tsconfig.json"));
+
 /**
- * The analysis group of a changed file: its workspace package, else its top-level folder; the files
- * at the repository root share one group.
+ * The analysis group of a changed file: the folder of the nearest TypeScript project nested inside
+ * its workspace package or top-level folder, else that package or folder; the files at the
+ * repository root share one group. A nested project opens its own program beside the folder's, so
+ * its files analysed with the folder's held both: the root tests' 216 files needed 4.7 GB on Linux,
+ * the four beside `tests/e2e/servers`' project 5.8 GB, and all of them in one process 10 GB, past
+ * the hosted runner's 8 GB heap (#4667).
  */
-export function lintGroupOf(path) {
+export function lintGroupOf(path, hasProject = ownsTypeScriptProject) {
   const parts = path.split("/");
   if (parts.length === 1) return ".";
-  return parts[0] === "packages" && parts.length > 2 ? `packages/${parts[1]}` : parts[0];
+  const folder = parts[0] === "packages" && parts.length > 2 ? `packages/${parts[1]}` : parts[0];
+  for (let end = parts.length - 1; end > folder.split("/").length; end -= 1) {
+    const dir = parts.slice(0, end).join("/");
+    if (hasProject(dir)) return dir;
+  }
+  return folder;
 }
 
 // The most files one analysis process lints. A whole-tree run (a rule engine change) handed the
@@ -342,6 +353,8 @@ export const SONAR_RULES_GROUP_MAX_FILES = 400;
 /**
  * The changed files split into analysis groups, in first-seen order: one per package or top-level
  * folder, and a package larger than `maxFiles` in consecutive parts of at most that many files.
+ * The parts of one package are as even as possible, so 410 files make two parts of 205, not one
+ * of 400 that needs nearly the whole package's memory and one of 10.
  */
 export function groupLintFiles(files, maxFiles = SONAR_RULES_GROUP_MAX_FILES) {
   const groups = new Map();
@@ -350,11 +363,11 @@ export function groupLintFiles(files, maxFiles = SONAR_RULES_GROUP_MAX_FILES) {
     groups.set(key, [...(groups.get(key) ?? []), file]);
   }
   return [...groups.values()].flatMap((group) => {
-    const parts = [];
-    for (let start = 0; start < group.length; start += maxFiles) {
-      parts.push(group.slice(start, start + maxFiles));
-    }
-    return parts;
+    const count = Math.ceil(group.length / maxFiles);
+    const boundary = (index) => Math.ceil((index * group.length) / count);
+    return Array.from({ length: count }, (_, index) =>
+      group.slice(boundary(index), boundary(index + 1)),
+    );
   });
 }
 
@@ -539,7 +552,10 @@ export function existsInTree(path) {
 // One analysis group's type-aware programs can need more than Node's default heap on a hosted
 // runner (#4562), so the parent and every group process run with this heap. The script
 // raises its own heap instead of its npm script line, which design evidence pins byte for byte.
-export const SONAR_RULES_HEAP_MB = 8192;
+// A whole-tree group peaked at 7.8 GB on a workstation, close to the former 8 GB (#4667). The
+// groups run one after another, so one process at a time holds this heap on the 16 GB runner, as
+// Core quality's lint step holds the same 12 GB.
+export const SONAR_RULES_HEAP_MB = 12288;
 
 export function needsLargerHeap(heapLimitBytes = getHeapStatistics().heap_size_limit) {
   return heapLimitBytes < SONAR_RULES_HEAP_MB * 1024 * 1024 * 0.9;

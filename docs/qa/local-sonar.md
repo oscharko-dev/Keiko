@@ -101,8 +101,8 @@ passing unanalysed. When the organisation changes its profile, refresh the snaps
 `api/qualityprofiles/search?project=oscharko-dev_Keiko&organization=oscharko-dev` and
 `api/rules/search?qprofile=<key>&activation=true`, keeping each language's own rule keys.
 
-`check:sonar-rules` raises its own heap to 8 GB: it re-runs itself with `--max-old-space-size=8192`
-when Node's limit is lower. A diff that touches packages and `keiko-ui` builds two type-aware
+`check:sonar-rules` raises its own heap to 12 GB: it re-runs itself with
+`--max-old-space-size=12288` when Node's limit is lower. A diff that touches packages and `keiko-ui` builds two type-aware
 programs in one ESLint engine and needs about 4.7 GB, more than Node's default heap on a hosted
 runner (#4562). The flag lives in the script, not in its npm script line, because design evidence
 pins `package.json` byte for byte.
@@ -116,9 +116,12 @@ merge, to be repaired by the next, unrelated pull request. The pull request that
 repairs every finding it reports instead. A local run gives both answers at once; CI splits them
 with `--scope`: Core quality runs `--scope=changed` (the diff alone), and the required
 `sonar-rules-engine` job runs `--scope=engine` (the whole tree, only after an engine change), since
-the whole-tree analysis behind lint outlasted Core quality's 60-minute bound. Each lint group is split into parts of at most
-`SONAR_RULES_GROUP_MAX_FILES` (400) files, so the whole tree stays inside the 8 GB heap: one
-type-aware program over the server package's files alone ran out of memory.
+the whole-tree analysis behind lint outlasted Core quality's 60-minute bound. Each lint group is split into even parts of at most
+`SONAR_RULES_GROUP_MAX_FILES` (400) files, analysed one after another, each in its own process with
+the 12 GB heap: one type-aware program over the server package's files alone ran out of memory. A
+TypeScript project nested in a package or folder (`tests/e2e/servers`) is a group of its own: its
+files opened its program beside the folder's, and with the rest of `tests/` in one process they
+needed 10 GB on Linux, where each group alone needs under 6 GB.
 
 The gate reads `sonar-project.properties` as SonarCloud does: a file `sonar.exclusions` (or, for a
 test, `sonar.test.exclusions`) names is not linted, and a finding a `sonar.issue.ignore.multicriteria`
