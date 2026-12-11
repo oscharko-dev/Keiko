@@ -88,6 +88,13 @@ export const CREDENTIAL_PATH_DENY_PATTERNS: readonly string[] = Object.freeze([
   // the read tool is, so they are kernel-enforced like every other credential name.
   "keiko.config.json",
   "*.vault",
+  // The local authority of the running Keiko (#4673): the operator capability of `keiko
+  // task-workspace`, a launch's pairing secret file and the browser handoff pages, which carry a
+  // single-use pairing attestation. They sit in the state directory, which a Local checkout may
+  // contain, so the kernel denies them by name after the workspace is re-allowed.
+  "operator-capability-*.json",
+  "launcher-secret-*",
+  "browser-handoff",
 ]);
 
 /**

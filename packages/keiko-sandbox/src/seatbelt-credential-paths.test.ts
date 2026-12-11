@@ -84,6 +84,19 @@ describe("native credential path rule", () => {
     expect(denied("/work/ws/.ssh/.env.example")).toBe(true);
   });
 
+  it("denies Keiko's local authority files in a checkout that holds the state directory", () => {
+    // Local checkout with KEIKO_STATE_DIR inside it: the workspace re-allow covers the state
+    // directory, so only this last rule keeps these files from a run.
+    for (const path of [
+      "/work/repo/.keiko/operator-capability-1983.json",
+      "/work/repo/.keiko/launcher-secret-0f3a",
+      "/work/repo/.keiko/browser-handoff/handoff-9c1d.html",
+    ])
+      expect(denied(path)).toBe(true);
+    expect(denied("/work/repo/src/operator-capability.ts")).toBe(false);
+    expect(denied("/work/repo/docs/browser-handoff.md")).toBe(false);
+  });
+
   it("never denies the tool state the toolchain itself needs", () => {
     for (const pattern of TOOL_STATE_PATH_DENY_PATTERNS)
       expect(denied(`/work/ws/${sampleName(pattern)}/file`)).toBe(false);
