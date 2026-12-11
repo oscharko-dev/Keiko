@@ -166,14 +166,17 @@ async function boot(root, modules, observed) {
       routed.emit("upgrade", request, socket, head),
     );
     listener.on("close", () => routed.emit("close"));
-    // The routed server never listens itself, so it owns no default 'error' handling: a fault the
-    // runtime listener raises on it fails the measurement and closes both listeners.
+    // The routed server never listens itself, so it owns no default 'error' handling: the first
+    // fault the runtime listener raises on it fails the measurement with that fault, also during
+    // cleanup, and starts the one shutdown the sample's own close then joins.
+    const fault = runtimeFault();
     routed.on("error", (error) => {
+      if (!fault.record(error)) return;
       console.error(`[perf] runtime listener failed (${String(error?.code ?? error?.name)}).`);
       process.exitCode = 1;
-      void closeListener(listener);
+      closeListener(listener).catch(() => undefined);
     });
-    return { listener, runtimeLoopback, deps, base: `http://127.0.0.1:${String(port)}` };
+    return { listener, runtimeLoopback, deps, fault, base: `http://127.0.0.1:${String(port)}` };
   } catch (error) {
     try {
       await deps?.dispose?.();
@@ -399,11 +402,41 @@ async function outputCount(context) {
   return delivered.length;
 }
 
-function closeListener(listener) {
-  return new Promise((resolve, reject) => {
-    listener.close((error) => (error === undefined ? resolve() : reject(error)));
-    listener.closeAllConnections();
+// One shutdown per listener: a second caller joins the first close instead of closing a stopped
+// listener again (Node answers that with ERR_SERVER_NOT_RUNNING).
+const listenerClosures = new WeakMap();
+
+export function closeListener(listener) {
+  let closing = listenerClosures.get(listener);
+  if (closing === undefined) {
+    closing = new Promise((resolve, reject) => {
+      listener.close((error) => (error === undefined ? resolve() : reject(error)));
+      listener.closeAllConnections();
+    });
+    listenerClosures.set(listener, closing);
+  }
+  return closing;
+}
+
+// The first runtime-listener fault: `failed` rejects with it, so a measurement in progress ends at
+// once, and `error` keeps it for the sample's own rejection after cleanup.
+export function runtimeFault() {
+  let error;
+  let reject;
+  const failed = new Promise((_resolve, rejectFailed) => {
+    reject = rejectFailed;
   });
+  failed.catch(() => undefined);
+  return {
+    failed,
+    error: () => error,
+    record(cause) {
+      if (error !== undefined) return false;
+      error = cause ?? new Error("runtime listener failed");
+      reject(error);
+      return true;
+    },
+  };
 }
 
 async function close(context) {
@@ -427,13 +460,32 @@ export async function measureCodingRuntimeSample() {
   try {
     const repository = initialize(root, modules.functionalGatewayConfig());
     context = await boot(root, modules, observed);
-    await prepare(context, repository, modules);
-    return await measure(context, observed);
+    const booted = context;
+    const sample = (async () => {
+      await prepare(booted, repository, modules);
+      return measure(booted, observed);
+    })();
+    sample.catch(() => undefined);
+    return await Promise.race([sample, booted.fault.failed]);
   } finally {
     try {
-      if (context !== undefined) await close(context);
+      if (context !== undefined) await closeSampleContext(context);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   }
+}
+
+// Cleanup never replaces the listener fault: the sample rejects with that fault, also when the
+// fault arrives during cleanup or cleanup itself fails after it.
+export async function closeSampleContext(context) {
+  let cleanupError;
+  try {
+    await close(context);
+  } catch (error) {
+    cleanupError = error;
+  }
+  const fault = context.fault.error();
+  if (fault !== undefined) throw fault;
+  if (cleanupError !== undefined) throw cleanupError;
 }
