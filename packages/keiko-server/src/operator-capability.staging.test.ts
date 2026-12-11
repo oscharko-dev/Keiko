@@ -2,7 +2,11 @@
 // denies, so its token is never readable under an unmatched name before the rename.
 import { describe, expect, it, vi } from "vitest";
 import { LOCAL_AUTHORITY_PATH_DENY_PATTERNS } from "@oscharko-dev/keiko-contracts/sensitive-path-patterns";
-import { isOperatorCapabilityStagingFileName } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import {
+  isOperatorCapabilityStagingFileName,
+  OPERATOR_CAPABILITY_STAGING_DIRECTORY,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import { basename, dirname } from "node:path";
 import { createOperatorCapability } from "./operator-capability.js";
 import { privateJsonStagingStem, savePrivateJson } from "./private-json.js";
 
@@ -25,7 +29,10 @@ describe("operator capability staging (#4673)", () => {
 
     const tempName = vi.mocked(savePrivateJson).mock.calls[0]?.[2];
     expect(tempName).toBeDefined();
-    const staged = tempName?.(privateJsonStagingStem()) ?? "";
+    const stagedPath = tempName?.(privateJsonStagingStem()) ?? "";
+    // In the owner-only staging directory, whose protection each new staging file inherits.
+    expect(dirname(stagedPath)).toBe(OPERATOR_CAPABILITY_STAGING_DIRECTORY);
+    const staged = basename(stagedPath);
     expect(staged).not.toBe("operator-capability-41234.json");
     expect(LOCAL_AUTHORITY_PATH_DENY_PATTERNS.some((pattern) => globMatches(pattern, staged))).toBe(
       true,

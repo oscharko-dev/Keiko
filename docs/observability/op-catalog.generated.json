@@ -140871,7 +140871,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/operator-capability.ts:54",
+      "site": "packages/keiko-server/src/operator-capability.ts:55",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

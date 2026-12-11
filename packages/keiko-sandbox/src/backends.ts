@@ -271,18 +271,15 @@ export function buildGatewaySeatbeltCommand(
 // Gateway and tool facade are loopback, and so are the dev servers a test starts. Every other
 // destination, unix-socket peer included (ssh-agent, container daemons, the resolver), is denied
 // by the kernel before any traffic. `inherited` (Full access) adds no network rule at all.
-// The rules are deny-only on top of the profile's `(allow default)`: no explicit network allow
-// exists, so the BFF's human-port deny that follows (ADR-0141) never competes with an allow that
-// also matches the port. The macOS qualification measured both overlapping forms, a later deny
-// after a loopback allow and a carve-out inside the allow, admitting the port in restricted modes
-// on some runs, while the same deny without a competing allow held at Full access (#4673).
-function nativeLoopbackOnlyNetworkRules(): string {
-  return (
-    '(deny network-outbound (require-not (remote ip "localhost:*")))' +
-    '(deny network-inbound (require-not (local ip "localhost:*")))' +
-    '(deny network-bind (require-not (local ip "localhost:*")))'
-  );
-}
+// The runtime endpoints have their own loopback listener; the BFF's human ports are denied after
+// this allow (ADR-0141). Seatbelt resolves that deny against the `localhost:*` allow
+// nondeterministically, and `require-not` does not apply to network filters (ADR-0137, #4271), so
+// below Full access the human routes' own refusal of every unpaired request is the boundary.
+const NATIVE_LOOPBACK_ONLY_NETWORK_RULES =
+  "(deny network*)" +
+  '(allow network-outbound (remote ip "localhost:*"))' +
+  '(allow network-inbound (local ip "localhost:*"))' +
+  '(allow network-bind (local ip "localhost:*"))';
 
 // The host services that answer with the person's data whatever the file rules say: the clipboard,
 // its legacy name, and the keychain, whose daemons read the files the rules deny and answer a tool an
@@ -333,8 +330,9 @@ function nativeFullAccessUnixSocketRules(filesystem: RuntimeGatewayFilesystem): 
 }
 
 /**
- * ADR-0141: the ports that serve the BFF's human routes are closed to the run in every mode. In
- * neither disposition does an explicit network allow also match them, so these denies decide alone.
+ * ADR-0141: the ports that serve the BFF's human routes. At Full access no network allow matches
+ * them and these denies close them in the kernel; below Full access the loopback allow competes
+ * with them and the kernel does not decide reliably, so they are defence in depth there only.
  */
 function nativeDeniedLoopbackPortRules(ports: readonly number[]): string {
   return ports
@@ -370,7 +368,7 @@ function buildNativeSeatbeltCommand(
     nativeWorkspaceSeatbeltRules(filesystem) +
     (egress === "inherited"
       ? nativeFullAccessUnixSocketRules(filesystem)
-      : nativeLoopbackOnlyNetworkRules()) +
+      : NATIVE_LOOPBACK_ONLY_NETWORK_RULES) +
     nativeDeniedLoopbackPortRules(filesystem.deniedLoopbackPorts ?? []);
   return { command: SEATBELT_EXECUTABLE, args: ["-p", profile, command, ...args] };
 }

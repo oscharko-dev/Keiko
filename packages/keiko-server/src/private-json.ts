@@ -104,6 +104,8 @@ export function savePrivateJson(
     chmodSync(dir, 0o700);
   }
   const tempPath = join(dir, tempName(privateJsonStagingStem()));
+  const stagingDir = dirname(tempPath);
+  if (stagingDir !== dir) ensurePrivateStagingDirectory(stagingDir, resolvedPath);
   try {
     writeDurableTextFile(tempPath, serializePrivateJson(raw), 0o600, protectOwnerPrivate);
     atomicPublishRename(tempPath, resolvedPath, { rename: renameSync });
@@ -116,6 +118,30 @@ export function savePrivateJson(
         // Best-effort cleanup only.
       }
     }
+  }
+}
+
+/**
+ * A staging directory of its own, below the target's directory, made owner-only before any staging
+ * file exists in it: on Windows its protected DACL is inherited by every file created inside, so a
+ * staging file is owner-only from the moment it is created, not only once `protect` has run (#4673).
+ */
+function ensurePrivateStagingDirectory(stagingDir: string, resolvedPath: string): void {
+  if (dirname(stagingDir) !== dirname(resolvedPath)) {
+    throw new Error("refusing a staging directory outside the target's directory");
+  }
+  mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
+  assertNoSymlinkedPathSegments(stagingDir);
+  if (!lstatSync(stagingDir).isDirectory()) {
+    throw new Error("refusing a staging path that is not a directory");
+  }
+  if (process.platform === "win32") {
+    protectWindowsOwnerPrivateFile(stagingDir, {
+      inheritToChildren: true,
+      securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID),
+    });
+  } else {
+    chmodSync(stagingDir, 0o700);
   }
 }
 

@@ -137,12 +137,16 @@ loopback port before it composes the handler dependencies and names it in `KEIKO
 the runtime activation builds the gateway, tool facade, repository relay and MCP relay origins
 from that port only. The listener serves the routes whose authority is `runtime` and answers 404
 for everything else, the shell, the health probe and the app-session bootstrap included. The
-macOS native profile closes the ports that serve the human routes (the BFF's own and, in the dev
-lane, the runner's public proxy) in every mode with a plain deny that no explicit network allow
-also matches: below Full access the loopback confinement is itself deny-only (everything that is
-not loopback is denied), and at Full access the network is inherited. A deny that competed with a
-matching loopback allow, whether placed after it or carved into it, admitted the port on some
-macOS runs. The macOS qualification measures the refusal in all three modes.
+macOS native profile names the ports that serve the human routes (the BFF's own and, in the dev
+lane, the runner's public proxy) with a plain deny in every mode. At Full access the network is
+inherited, no explicit allow competes with that deny, and the kernel refuses the connection.
+Below Full access the profile must allow loopback, and Seatbelt resolves a loopback allow against
+a port deny nondeterministically, whether the deny follows the allow or is carved into it
+(ADR-0137); there the boundary is the human routes' own refusal: without a paired browser session
+the ingress answers 401 before any handler runs. The macOS qualification runs a shell against the
+real BFF in all three modes and requires the kernel refusal at Full access and the kernel refusal
+or that 401 below it. Moving the human routes off the TCP port a restricted run can reach (a
+Unix-domain socket or a host the profile can deny) is follow-up hardening.
 On Windows the supervisor relays a run only to the port the run's open names, which is this one.
 A run therefore reaches no human or public route, whatever a route's classification says.
 

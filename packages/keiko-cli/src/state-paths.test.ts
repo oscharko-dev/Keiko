@@ -441,15 +441,19 @@ describe("scanRuntimeState — runtime-state manifest", () => {
   it("owns the operator capability file and only its exact name", () => {
     const stateDir = join(makeRoot(), ".keiko");
     mkdirSync(stateDir, { recursive: true });
+    const staging = "operator-capability-staging";
+    mkdirSync(join(stateDir, staging));
     const owned = [
       "operator-capability-1983.json",
       "operator-capability-65535.json",
-      // The staging file of a publication interrupted before its rename.
-      "operator-capability-4242.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c.json",
+      // The staging file of a publication interrupted before its rename, in its own directory.
+      `${staging}/operator-capability-4242.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c.json`,
     ];
     const foreign = [
-      "operator-capability-4242.mj2k9x1a.not-a-uuid.json",
-      "operator-capability-4242.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c.json.bak",
+      `${staging}/operator-capability-4242.mj2k9x1a.not-a-uuid.json`,
+      `${staging}/operator-capability-4242.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c.json.bak`,
+      // A staging name outside the staging directory is not one Keiko writes.
+      "operator-capability-4242.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c.json",
       "operator-capability-0.json",
       "operator-capability-65536.json",
       "operator-capability-01983.json",

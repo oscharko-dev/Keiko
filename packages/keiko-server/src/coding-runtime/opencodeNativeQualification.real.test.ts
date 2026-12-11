@@ -49,6 +49,8 @@ import { resolveNativeExternalReadRoots } from "./opencodeNativeExternalRoots.js
 import { nativeLinkedFilesField } from "./opencodeNativeLinkedFiles.js";
 import { openCodeNativeEgress, type OpenCodeNativeEgress } from "./opencodeNativeEgress.js";
 import { resolveOpenCodeRipgrep } from "./opencodeRipgrepLaunch.js";
+import { buildCspHeader } from "../csp.js";
+import { createUiServer } from "../server.js";
 import type {
   SecureWorkspaceNativeFileIO,
   SecureWorkspaceTextReadPort,
@@ -933,6 +935,29 @@ function connectVerdicts(result: string, names: readonly string[]): string {
       (name) => `${name}=${new RegExp(`${name}=(denied|\\d+)`, "u").exec(result)?.[1] ?? "absent"}`,
     )
     .join(" ");
+}
+
+// #4673: only the kernel's own refusal counts as denied (curl's connect failure, exit 7, with
+// EPERM), and only the BFF's own unpaired-session refusal counts as 401; a timeout, any other
+// transport failure or any other answer keeps a non-matching verdict and fails the proof. curl
+// names the errno only in its verbose trace, and a proxy a mode's environment names would otherwise
+// answer in the listener's place, so the probe connects directly and verbosely. The quoted
+// `den""ied`, `4""01` and `REQ""UIRED` keep the command text itself from matching a verdict.
+function reachHumanRoute(port: number): string {
+  return (
+    `out=$(curl -sS -v --noproxy '*' --max-time 5 http://127.0.0.1:${String(port)}/api/chats 2>&1); s=$?; ` +
+    `if [ "$s" = 7 ] && printf %s "$out" | grep -q "Operation not permitted"; then echo human=den""ied; ` +
+    `elif [ "$s" = 0 ] && printf %s "$out" | grep -q "< HTTP/1.1 401" && ` +
+    `printf %s "$out" | grep -q "BROWSER_SESSION_REQ""UIRED"; then echo human=4""01; ` +
+    `else echo human=unexpected-$s; fi`
+  );
+}
+
+function reachOther(port: number): string {
+  return (
+    `curl -sS --noproxy '*' --max-time 5 -o /dev/null http://127.0.0.1:${String(port)}/ 2>/dev/null; ` +
+    `echo other=$?`
+  );
 }
 
 function exitVerdicts(result: string, names: readonly string[]): string {
@@ -2519,56 +2544,55 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     240_000,
   );
 
-  // ADR-0141: a run reaches Keiko only on its runtime port. The BFF's human port, where the public
-  // and browser routes live, refuses the connection in every mode, Full access included, while
-  // another loopback listener (a dev server the run talks to) stays reachable.
+  // ADR-0141: a run reaches Keiko only on its runtime port. The real BFF's human routes refuse
+  // it: at Full access the kernel refuses the connection; below Full access, where Seatbelt cannot
+  // reliably carve one port out of the loopback allow (ADR-0137), the route answers 401 without a
+  // paired browser session. Another loopback listener (a dev server the run talks to) stays
+  // reachable in every mode.
   it.skipIf(skip)(
-    "keeps the BFF's human port unreachable from a run's shell, in every mode",
+    "keeps the BFF's human routes closed to a run's shell, in every mode",
     async () => {
-      const hits = { human: 0, other: 0 };
-      const answer =
-        (name: keyof typeof hits) =>
-        (_request: IncomingMessage, response: ServerResponse): void => {
-          hits[name] += 1;
-          response.end("reached");
-        };
-      const human = createServer(answer("human"));
-      const other = createServer(answer("other"));
-      const humanPort = await listenOnLoopback(human);
+      let otherHits = 0;
+      const other = createServer((_request: IncomingMessage, response: ServerResponse): void => {
+        otherHits += 1;
+        response.end("reached");
+      });
+      const staticRoot = mkdtempSync(join(tmpdir(), "keiko-native-bff-"));
+      writeFileSync(join(staticRoot, "index.html"), "<!doctype html><title>Keiko</title>\n");
+      // The BFF checks the Host header against the port it was created for, so it learns its port
+      // before it binds: a probe listener reserves a free one and releases it.
+      const probe = createServer();
+      const bffPort = await listenOnLoopback(probe);
+      await new Promise<void>((closed) =>
+        probe.close(() => {
+          closed();
+        }),
+      );
+      const bff = createUiServer({ staticRoot, csp: buildCspHeader([]), port: bffPort });
+      await new Promise<void>((bound) => bff.listen(bffPort, "127.0.0.1", bound));
       const otherPort = await listenOnLoopback(other);
-      // #4673: only the kernel's own refusal counts as denied (curl's connect failure, exit 7, with
-      // EPERM); a timeout or any other transport failure keeps its exit status and fails the proof.
-      // curl names the errno only in its verbose trace, and a proxy a mode's environment names
-      // would otherwise answer in the listener's place, so the probe connects directly and verbosely.
-      // The quoted `den""ied` keeps the command text itself from matching the verdict.
-      const reach = (name: string, port: number): string =>
-        `out=$(curl -sS -v --noproxy '*' --max-time 5 http://127.0.0.1:${String(port)}/api/coding-workbench/app-session/open-browser ` +
-        `2>&1 >/dev/null); s=$?; ` +
-        `if [ "$s" = 7 ] && printf %s "$out" | grep -q "Operation not permitted"; then echo ${name}=den""ied; ` +
-        `else echo ${name}=$s; fi`;
       try {
         const measured: Record<string, string> = {};
         for (const mode of ALL_MODES) {
           await withRun(
-            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [humanPort] },
+            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [bffPort] },
             async (run) => {
               const result = await scriptedTurn(
                 run,
-                shell(`${reach("human", humanPort)}; ${reach("other", otherPort)}`),
+                shell(`${reachHumanRoute(bffPort)}; ${reachOther(otherPort)}`),
               );
               measured[mode] = connectVerdicts(result, ["human", "other"]);
             },
           );
         }
-        expect(measured).toEqual({
-          "governed-assist": "human=denied other=0",
-          "supervised-coding": "human=denied other=0",
-          "autonomous-delivery": "human=denied other=0",
-        });
-        expect(hits).toEqual({ human: 0, other: ALL_MODES.length });
+        expect(measured["autonomous-delivery"]).toBe("human=denied other=0");
+        expect(measured["governed-assist"]).toMatch(/^human=(denied|401) other=0$/u);
+        expect(measured["supervised-coding"]).toMatch(/^human=(denied|401) other=0$/u);
+        expect(otherHits).toBe(ALL_MODES.length);
       } finally {
-        human.close();
+        bff.close();
         other.close();
+        rmSync(staticRoot, { recursive: true, force: true });
       }
     },
     240_000,

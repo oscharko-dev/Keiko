@@ -131,11 +131,13 @@ export function operatorCapabilityFileName(port: number): string {
 }
 const OPERATOR_CAPABILITY_FILE_NAME = /^operator-capability-([1-9]\d{0,4})\.json$/u;
 /**
- * The capability's staging file, `operator-capability-<pid>.<base-36 time>.<uuid>.json`: written
- * before the atomic rename and left behind only by a process that ended in between. It keeps the
- * capability's own name prefix, so every subprocess profile denies it, and repair and uninstall
- * own exactly this shape.
+ * The capability's staging file, `operator-capability-<pid>.<base-36 time>.<uuid>.json`, in the
+ * owner-only directory `operator-capability-staging/` of the state directory: written before the
+ * atomic rename and left behind only by a process that ended in between. It keeps the capability's
+ * own name prefix, so every subprocess profile denies it, and repair and uninstall own exactly this
+ * shape inside that directory.
  */
+export const OPERATOR_CAPABILITY_STAGING_DIRECTORY = "operator-capability-staging";
 export function operatorCapabilityStagingFileName(stem: string): string {
   return `operator-capability-${stem}.json`;
 }

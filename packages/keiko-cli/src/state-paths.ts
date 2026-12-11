@@ -17,6 +17,7 @@ import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-laun
 import {
   isOperatorCapabilityFileName,
   isOperatorCapabilityStagingFileName,
+  OPERATOR_CAPABILITY_STAGING_DIRECTORY,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 export {
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -1296,13 +1297,9 @@ const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set([
 
 function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
   // The UI's per-port operator capability (#4673) is a lifecycle record too: an ungraceful exit
-  // leaves it behind, and repair and uninstall must recognize it as Keiko's own, together with the
-  // staging file of a publication that was interrupted before its rename.
-  if (
-    LIFECYCLE_STATE_FILES.has(name) ||
-    isOperatorCapabilityFileName(name) ||
-    isOperatorCapabilityStagingFileName(name)
-  ) {
+  // leaves it behind, and repair and uninstall must recognize it as Keiko's own. The staging file
+  // of a publication interrupted before its rename lives in its own directory (see below).
+  if (LIFECYCLE_STATE_FILES.has(name) || isOperatorCapabilityFileName(name)) {
     return "lifecycle";
   }
   if (
@@ -1321,6 +1318,15 @@ function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
 // already at the cyclomatic-complexity ceiling before `logs/` (#2902); adding a ninth top-level
 // child directory here would keep pushing straight-line lookups over that budget instead of
 // growing this data table by one row.
+// #4673: the operator capability's owner-only staging directory owns exactly the staging files a
+// publication interrupted before its rename leaves behind, never a look-alike.
+const operatorCapabilityStagingSubtree: OwnedSubtree = {
+  category: "lifecycle",
+  whole: false,
+  ownsFile: isOperatorCapabilityStagingFileName,
+  childSubtree: NO_CHILD,
+};
+
 const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
   [DEFAULT_UI_STATE_SUBDIR, uiDataSubtree],
   [CREDENTIALS_SUBDIR, credentialsSubtree],
@@ -1333,6 +1339,7 @@ const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
   [SUPPORT_INCIDENT_DIRECTORY_NAME, supportIncidentsSubtree],
   [SUPPORT_REPORT_DIRECTORY_NAME, supportReportsSubtree],
   [ACTIVITY_LOG_MANIFEST_DIRECTORY_NAME, activityLogManifestsSubtree],
+  [OPERATOR_CAPABILITY_STAGING_DIRECTORY, operatorCapabilityStagingSubtree],
 ]);
 
 function topLevelChildSubtree(name: string, absPath: string): OwnedSubtree | undefined {

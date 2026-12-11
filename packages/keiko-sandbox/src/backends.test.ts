@@ -568,11 +568,10 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
 
   it("confines network to loopback below Full access and fails closed without a disposition", () => {
     const loopback =
-      '(deny network-outbound (require-not (remote ip "localhost:*")))' +
-      '(deny network-inbound (require-not (local ip "localhost:*")))' +
-      '(deny network-bind (require-not (local ip "localhost:*")))';
+      '(deny network*)(allow network-outbound (remote ip "localhost:*"))' +
+      '(allow network-inbound (local ip "localhost:*"))' +
+      '(allow network-bind (local ip "localhost:*"))';
     expect(nativeProfile("loopback-only").endsWith(loopback)).toBe(true);
-    expect(nativeProfile("loopback-only")).not.toContain("(allow network");
     // An absent disposition is the restrictive one; only an explicit `inherited` opens egress.
     expect(nativeProfile()).toBe(nativeProfile("loopback-only"));
     expect(nativeProfile("inherited")).not.toContain("(deny network*)");
@@ -600,21 +599,19 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
         profile.lastIndexOf("(allow network"),
       );
     }
-    // #4673: no explicit network allow matches a human port in either disposition, so its deny
-    // never competes with an allow; macOS admitted the port in restricted modes when one did.
-    for (const egress of ["inherited", "loopback-only"] as const) {
-      const profile =
-        buildGatewaySeatbeltCommand(
-          gateway,
-          "/trusted/opencode",
-          ["serve"],
-          "/qualified/apple/git",
-          { ...nativeFilesystem, deniedLoopbackPorts: [1983] },
-          "keiko-native",
-          egress,
-        ).args[1] ?? "";
-      expect(profile).not.toMatch(/\(allow network[^()]*\((?:require-all )?\(?remote ip/u);
-    }
+    // #4673: a `require-not` carve-out does not apply to network filters (ADR-0137), so none is
+    // emitted; the human routes' own refusal is the boundary below Full access.
+    expect(
+      buildGatewaySeatbeltCommand(
+        gateway,
+        "/trusted/opencode",
+        ["serve"],
+        "/qualified/apple/git",
+        { ...nativeFilesystem, deniedLoopbackPorts: [1983] },
+        "keiko-native",
+        "loopback-only",
+      ).args[1],
+    ).not.toContain("require-not (remote ip");
     expect(nativeProfile("inherited")).not.toContain("(deny network-outbound (remote ip");
   });
 
