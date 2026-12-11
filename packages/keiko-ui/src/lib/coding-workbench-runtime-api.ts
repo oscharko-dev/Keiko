@@ -397,17 +397,17 @@ function postSnapshot<T>(
   );
 }
 
-// The start route rejects a stale app session before reading the request body. Its distinct error
-// code makes this one POST safe to repeat after the launcher-backed session has been repaired.
+// The BFF ingress (401 BROWSER_SESSION_REQUIRED) and the start route (403) both reject a stale app
+// session before reading the request body and say so with an explicit marker. Only that marked
+// refusal makes this one POST safe to repeat after the launcher-backed session has been repaired.
 // Other mutation failures may have applied work and must never be replayed here.
 function isPreBodyStartDenial(error: unknown): error is ApiError {
-  return (
-    error instanceof ApiError &&
-    error.status === 403 &&
-    error.code === "CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED" &&
-    "preBodySessionDenied" in error &&
-    error.preBodySessionDenied === true
-  );
+  if (!(error instanceof ApiError)) return false;
+  const preBody = "preBodySessionDenied" in error && error.preBodySessionDenied === true;
+  const ingress = error.status === 401 && error.code === "BROWSER_SESSION_REQUIRED";
+  const startRoute =
+    error.status === 403 && error.code === "CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED";
+  return preBody && (ingress || startRoute);
 }
 
 async function retryStartAfterSessionRepair(

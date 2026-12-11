@@ -291,6 +291,12 @@ describe("production coding runtime BFF", () => {
       },
     );
     expect(unpaired.status).toBe(401);
+    // The ingress states that it refused before any handler or body read, which is what lets the
+    // browser replay this one start after repairing its session (#4673).
+    expect(await unpaired.json()).toMatchObject({
+      error: { code: "BROWSER_SESSION_REQUIRED" },
+      preBodySessionDenied: true,
+    });
     expect(order).toEqual([]);
 
     const forged = await post(

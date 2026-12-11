@@ -123,6 +123,73 @@ describe("Coding Workbench runtime API", () => {
     ]);
   });
 
+  it("replays a start the ingress refused before any handler ran exactly once after repair", async () => {
+    const denied = jsonResponse(
+      {
+        error: {
+          code: "BROWSER_SESSION_REQUIRED",
+          message: "Connect a browser to use this route.",
+        },
+        preBodySessionDenied: true,
+      },
+      401,
+    );
+    const fetchMock = vi.fn((path: string) =>
+      Promise.resolve(
+        path === "/api/coding-workbench/runtime/runs"
+          ? fetchMock.mock.calls.filter(([called]) => called === path).length === 1
+            ? denied
+            : jsonResponse(snapshot())
+          : jsonResponse({}),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      startCodingWorkbenchRuntime({
+        requestId: "start-after-ingress-refusal",
+        taskIntent: "add a bounded test",
+        requestedMode: "supervised-coding",
+        expectedWorkspace: { root: EXPECTED_ROOT },
+      }),
+    ).resolves.toMatchObject({ runId: "run-1" });
+
+    const starts = (fetchMock.mock.calls as unknown as [string, RequestInit][]).filter(
+      ([path]) => path === "/api/coding-workbench/runtime/runs",
+    );
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.[1].body).toBe(starts[0]?.[1].body);
+    expect(new Headers(starts[1]?.[1].headers).get("X-Keiko-Correlation-Id")).toBe(
+      new Headers(starts[0]?.[1].headers).get("X-Keiko-Correlation-Id"),
+    );
+  });
+
+  it("never replays a start refused by the ingress without its pre-body marker", async () => {
+    const fetchMock = vi.fn((path: string) =>
+      Promise.resolve(
+        path === "/api/coding-workbench/runtime/runs"
+          ? jsonResponse(
+              { error: { code: "BROWSER_SESSION_REQUIRED", message: "Connect a browser." } },
+              401,
+            )
+          : jsonResponse({}),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      startCodingWorkbenchRuntime({
+        requestId: "unmarked-ingress-refusal",
+        taskIntent: "implement",
+        requestedMode: "supervised-coding",
+        expectedWorkspace: { root: EXPECTED_ROOT },
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(
+      fetchMock.mock.calls.filter(([path]) => path === "/api/coding-workbench/runtime/runs"),
+    ).toHaveLength(1);
+  });
+
   it("does not replay a start refused after the server read its body", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse(

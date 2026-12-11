@@ -318,12 +318,15 @@ async function dispatchApi(
     return;
   }
   if (!checkBffRouteAuthority(handlerDeps, req, match.definition)) {
-    writeJson(
-      req,
-      res,
-      401,
-      errorBody("BROWSER_SESSION_REQUIRED", "Connect a browser to use this route.", correlationId),
-    );
+    writeJson(req, res, 401, {
+      ...errorBody(
+        "BROWSER_SESSION_REQUIRED",
+        "Connect a browser to use this route.",
+        correlationId,
+      ),
+      // The ingress refuses before any handler runs or any request body is read.
+      preBodySessionDenied: true,
+    });
     return;
   }
   const ctx: RouteContext = { req, res, params: match.params, url, correlationId };
