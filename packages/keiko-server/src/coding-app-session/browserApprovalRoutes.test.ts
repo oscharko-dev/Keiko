@@ -218,7 +218,8 @@ describe("browser approval on the real mounted BFF", () => {
     if (cookie === undefined) throw new Error("Missing near-expiry session");
     expect((await fetch(draft, { headers: { cookie } })).status).toBe(200);
     now = body.approval.expiresAtMs;
-    expect((await fetch(draft, { headers: { cookie } })).status).toBe(404);
+    // An expired session is refused at BFF ingress before the draft route runs (ADR-0141 D2).
+    expect((await fetch(draft, { headers: { cookie } })).status).toBe(401);
     now = body.approval.expiresAtMs - 1_000;
     const challengeReply = await post(server, "challenge", {
       purpose: "renew",
@@ -344,7 +345,8 @@ describe("browser approval on the real mounted BFF", () => {
     expect(approval.remembered).toBe(false);
     const revoked = await post(server, "revoke", approval.approvalId, owner);
     expect(await revoked.json()).toEqual({ state: "accepted" });
-    expect((await fetch(draft, { headers: { cookie } })).status).toBe(404);
+    // A revoked session is refused at BFF ingress before the draft route runs (ADR-0141 D2).
+    expect((await fetch(draft, { headers: { cookie } })).status).toBe(401);
   });
   it("saves authenticated drafts after approval and refuses the same cookie after revocation", async () => {
     const { server, owner } = await fixture();
@@ -355,7 +357,7 @@ describe("browser approval on the real mounted BFF", () => {
       "fixture-model",
     );
     const draftPath = `/api/chats/${chat.id}/draft`;
-    expect((await fetch(`${server.baseUrl}${draftPath}`)).status).toBe(404);
+    expect((await fetch(`${server.baseUrl}${draftPath}`)).status).toBe(401);
     const response = await approveBrowser(server, owner);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const cookie = extractSessionCookie(response);
@@ -377,7 +379,7 @@ describe("browser approval on the real mounted BFF", () => {
     const revoked = await post(server, "revoke", body.approval.approvalId, owner);
     expect(await revoked.json()).toEqual({ state: "accepted" });
     expect((await fetch(`${server.baseUrl}${draftPath}`, { headers: { cookie } })).status).toBe(
-      404,
+      401,
     );
   });
 
@@ -399,7 +401,9 @@ describe("browser approval on the real mounted BFF", () => {
         },
         cookie,
       );
-      expect(await response.json()).toEqual({ state: "unavailable" });
+      // Approval is a human route: an unpaired browser is refused at ingress (ADR-0141 D2).
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
       expect(extractSessionCookie(response)).toBeUndefined();
       expect(server.deps.codingAppSessionChannel?.sessionCount()).toBe(1);
     },

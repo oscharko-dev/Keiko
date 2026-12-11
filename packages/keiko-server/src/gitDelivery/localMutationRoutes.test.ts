@@ -48,6 +48,10 @@ import {
 } from "../task-workspace/naming.js";
 import { assertManagedRootOwned } from "../task-workspace/managed-root.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const POST_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 
@@ -319,7 +323,7 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(overrides),
+    handlerDeps: { ...deps(overrides), codingAppSessionChannel: pairedBrowser.channel },
   });
   server = started.server;
   port = started.port;
@@ -330,7 +334,7 @@ function post(
   body: unknown,
   headers: Record<string, string> = POST_HEADERS,
 ): Promise<Response> {
-  return fetch(url(path), {
+  return pairedBrowser.fetch(url(path), {
     method: "POST",
     headers,
     body: typeof body === "string" ? body : JSON.stringify(body),

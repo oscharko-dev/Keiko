@@ -1631,6 +1631,8 @@ function serverActionContext(body: unknown, path: string, actionId: string): Rou
     Buffer.from(JSON.stringify(body), "utf8"),
   ]) as unknown as IncomingMessage;
   (req as { method?: string }).method = "POST";
+  // No browser session of its own; see gitReadContext.
+  (req as { headers?: IncomingMessage["headers"] }).headers = {};
   const res = {
     writableEnded: false,
     on: (): typeof res => res,
@@ -2886,6 +2888,10 @@ function gitReadContext(
   for (const [key, value] of entries) url.searchParams.set(key, value);
   const req = Readable.from([]) as unknown as IncomingMessage;
   (req as { method?: string }).method = "GET";
+  // A server-resolved read carries no browser session of its own: the Editor action authority
+  // already admitted it. Session-aware Git root resolution must see an empty header set, never an
+  // absent one (ADR-0141 D2).
+  (req as { headers?: IncomingMessage["headers"] }).headers = {};
   const res = {
     writableEnded: false,
     on: (): typeof res => res,

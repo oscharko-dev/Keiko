@@ -1,7 +1,7 @@
 // Issue #2489 (Findings 1/2/3) — failure-first reachability tests. Each test in the first describe
 // block drives the NEW producer route (`POST /api/editor/agent/producer/turn`) through a REAL
 // listening HTTP server: a scripted ModelPort decides to call one governed editor-agent tool, and
-// EditorAgentToolHost dispatches it over a REAL loopback fetch() back into this SAME server's
+// EditorAgentToolHost dispatches it over a REAL loopback pairedBrowser.fetch() back into this SAME server's
 // already-production agentRoutes.ts / agentVerificationRoute.ts handlers. Nothing about the tool
 // host, the HTTP client, or the target route is mocked — only the model (no real model API in a
 // unit test) and, for requestVerification only, the sandboxed script execution (mirroring
@@ -75,6 +75,11 @@ import {
 import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import { _resetEditorAgentAuditForTests, listEditorAgentActionAudit } from "./agentActionAudit.js";
 import { _producerToolOutcomeForTests } from "./agentProducerRoute.js";
+import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const SESSION_ID = "session-2489";
 const HASH = "a".repeat(64);
@@ -389,10 +394,20 @@ async function createFixture(): Promise<Fixture> {
   // validates the request Host header against its OWN configured `port`, so the port must be known
   // before the real server is constructed. Learn the OS-assigned ephemeral port on a throwaway
   // server, close it, then rebuild with that exact port bound into config and listen for real.
-  let server = createUiServer({ staticRoot: root, csp: "", port: 0, handlerDeps: deps });
+  let server = createUiServer({
+    staticRoot: root,
+    csp: "",
+    port: 0,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   const port = await listen(server);
   await closeServer(server);
-  server = createUiServer({ staticRoot: root, csp: "", port, handlerDeps: deps });
+  server = createUiServer({
+    staticRoot: root,
+    csp: "",
+    port,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   await new Promise<void>((resolve) => server.listen(port, UI_HOST, resolve));
   return {
     root,
@@ -447,18 +462,21 @@ async function postProducerTurn(
   port: number,
   overrides: Record<string, unknown> = {},
 ): Promise<ProducerTurnResponse> {
-  const response = await fetch(`http://${UI_HOST}:${String(port)}/api/editor/agent/producer/turn`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "X-Keiko-CSRF": "1" },
-    body: JSON.stringify({
-      schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-      sessionId: SESSION_ID,
-      modelId: "producer-test-model",
-      goal: "reachability probe",
-      authorityRef: fixture?.authorityRef,
-      ...overrides,
-    }),
-  });
+  const response = await pairedBrowser.fetch(
+    `http://${UI_HOST}:${String(port)}/api/editor/agent/producer/turn`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Keiko-CSRF": "1" },
+      body: JSON.stringify({
+        schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+        sessionId: SESSION_ID,
+        modelId: "producer-test-model",
+        goal: "reachability probe",
+        authorityRef: fixture?.authorityRef,
+        ...overrides,
+      }),
+    },
+  );
   const body = (await response.json()) as ProducerTurnResponse["body"];
   return { status: response.status, body };
 }
@@ -719,7 +737,7 @@ describe("editor-agent producer turn reachability (#2489 Findings 1/2)", () => {
   it("404s before/without the producer route for an unknown pattern (route existence sanity)", async () => {
     const current = fixture;
     if (current === undefined) throw new Error("fixture missing");
-    const response = await fetch(
+    const response = await pairedBrowser.fetch(
       `http://${UI_HOST}:${String(current.port)}/api/editor/agent/producer/does-not-exist`,
       { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
     );
@@ -971,7 +989,7 @@ describe("editor_search_workspace wholeWord/regex parity (#2489 Finding 3)", () 
     const host = new EditorAgentToolHost({
       client: new EditorAgentHttpClient({
         baseUrl: `http://${UI_HOST}:${String(current.port)}`,
-        transport: createFetchEditorAgentHttpTransport(),
+        transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
       }),
       authorityRef: current.authorityRef,
       nextActionId: (): string => "action-parity-1",
@@ -1006,7 +1024,7 @@ describe("editor_search_workspace wholeWord/regex parity (#2489 Finding 3)", () 
     const host = new EditorAgentToolHost({
       client: new EditorAgentHttpClient({
         baseUrl: `http://${UI_HOST}:${String(current.port)}`,
-        transport: createFetchEditorAgentHttpTransport(),
+        transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
       }),
       authorityRef: current.authorityRef,
       nextActionId: (): string => "action-parity-2",
@@ -1042,7 +1060,7 @@ describe("editor_search_workspace wholeWord/regex parity (#2489 Finding 3)", () 
     const host = new EditorAgentToolHost({
       client: new EditorAgentHttpClient({
         baseUrl: `http://${UI_HOST}:${String(current.port)}`,
-        transport: createFetchEditorAgentHttpTransport(),
+        transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
       }),
       authorityRef: current.authorityRef,
       nextActionId: (): string => "action-parity-3",
