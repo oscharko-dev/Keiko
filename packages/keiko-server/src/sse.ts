@@ -9,7 +9,12 @@ import type { ServerResponse } from "node:http";
 import type { StreamEvent } from "./sink.js";
 import type { Redactor } from "./deps.js";
 import { redactedEventJson } from "./sse-frame-cache.js";
-import { watchSseStreamAuthority, writeSseFrame, type SseBackpressureSignal } from "./sse-write.js";
+import {
+  trackSseStreamOpen,
+  watchSseStreamAuthority,
+  writeSseFrame,
+  type SseBackpressureSignal,
+} from "./sse-write.js";
 
 /**
  * Optional stalled-reader wiring for the heartbeat. A heartbeat can be the first frame written to an
@@ -68,6 +73,7 @@ export interface OpenSseStreamOptions {
  */
 export function openSseResponse(res: ServerResponse, options: OpenSseStreamOptions = {}): boolean {
   res.writeHead(200, SSE_HEADERS);
+  trackSseStreamOpen(res, options.correlationId);
   watchSseStreamAuthority(res);
   // Response doubles in unit tests carry no socket-level flush.
   if (typeof res.flushHeaders === "function") res.flushHeaders();

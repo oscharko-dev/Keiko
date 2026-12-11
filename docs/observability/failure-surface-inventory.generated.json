@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f4c2b29a62c1fc22ddfc71b3ad02a225940904329540cbab8aad8f7d497c66dd"
+    "catalogDigest": "8b1cc128100c8aff7733678e29f3d23788dd7e6852ed754243fd23b3873eff03"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 817,
-    "proofCount": 843,
-    "resolvedProofCount": 843,
+    "operationCount": 818,
+    "proofCount": 844,
+    "resolvedProofCount": 844,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -202,6 +202,7 @@
         "github.transport.write",
         "github.update-issue",
         "github.update-pull-request",
+        "http.byte-stream.authority-ended",
         "http.request.body.cancelled",
         "http.request.body.failed",
         "http.request.body.received",
@@ -3083,6 +3084,9 @@
     ],
     "harness.context.compacted.line": [
       "packages/keiko-server/src/harness-context-compactor.test.ts"
+    ],
+    "http.byte-stream.authority-ended.line": [
+      "packages/keiko-server/src/voice-handlers.speak.test.ts"
     ],
     "http.gateway.egress.planned.emitted-line": [
       "packages/keiko-model-gateway/src/http.logging.test.ts"

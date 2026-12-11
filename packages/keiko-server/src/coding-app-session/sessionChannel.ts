@@ -192,8 +192,11 @@ export interface CodingAppSessionChannel {
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
   ) => number | undefined;
-  /** Non-touching: whether an issued session id still names a live session; never refreshes it. */
-  readonly isSessionLive?: (sessionId: string) => boolean;
+  /**
+   * Non-touching: whether an issued session id still names a live session, and, given its proof
+   * generation, whether that proof was not rotated since; never refreshes it.
+   */
+  readonly isSessionLive?: (sessionId: string, rotationCount?: number) => boolean;
   readonly subscribe: (
     cookieToken: string | undefined,
     listener: (snapshot: CodingAppSessionChannelSnapshot) => boolean,
@@ -672,7 +675,13 @@ export function createCodingAppSessionChannel(
         : registry.verify(cookieToken, observation),
     inspectOperationCount: (cookieToken, observation): number | undefined =>
       registry.inspectOperationCount(cookieToken, observation),
-    isSessionLive: (sessionId: string): boolean => registry.inspectSession(sessionId) !== undefined,
+    isSessionLive: (sessionId: string, rotationCount?: number): boolean => {
+      const session = registry.inspectSession(sessionId);
+      return (
+        session !== undefined &&
+        (rotationCount === undefined || session.rotationCount === rotationCount)
+      );
+    },
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
       registry.beginOperation(cookieToken, observation),
     subscribe: (cookieToken, listener, options) =>

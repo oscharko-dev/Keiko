@@ -10274,7 +10274,8 @@
           "coding-app-session.local-session.denied",
           "coding-app-session.local-session.refused",
           "coding-app-session.pairing.failure-reported",
-          "coding-app-session.proof.refused"
+          "coding-app-session.proof.refused",
+          "http.byte-stream.authority-ended"
         ],
         "loss": []
       },
@@ -10333,6 +10334,10 @@
         },
         {
           "op": "coding-app-session.proof.refused",
+          "mode": "correlation"
+        },
+        {
+          "op": "http.byte-stream.authority-ended",
           "mode": "correlation"
         }
       ],
@@ -10941,6 +10946,30 @@
             "causeChain": false
           },
           "proofIds": ["coding-app-session.proof.refused.reason"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "http.byte-stream.authority-ended",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["http.byte-stream.authority-ended.line"],
           "replayReferences": [],
           "missingObligations": []
         }

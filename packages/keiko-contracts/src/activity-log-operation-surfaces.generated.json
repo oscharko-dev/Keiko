@@ -534,6 +534,7 @@
   "github.update-issue": "bff",
   "github.update-pull-request": "bff",
   "harness.context.compacted": "tools-workflows",
+  "http.byte-stream.authority-ended": "bff",
   "http.gateway.egress.planned": "model-gateway",
   "http.gateway.fetch.completed": "model-gateway",
   "http.gateway.fetch.failed": "model-gateway",

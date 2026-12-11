@@ -20,7 +20,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { CORRELATION_RESPONSE_HEADER, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -80,6 +80,35 @@ const SSE_STREAM_CLOSED_OPERATION = defineActivityLogOperation({
   analyzerProjection: "timeline",
   failureClasses: ["sse-stream"],
   proofIds: ["sse.stream.closed.line"],
+  releaseImpact: "patch",
+});
+
+const BYTE_STREAM_SURFACES = ["speech-audio", "pdf-preview"] as const;
+
+/** A human byte stream (not SSE) that observes its admitted browser session. */
+export type ByteStreamSurface = (typeof BYTE_STREAM_SURFACES)[number];
+
+// A streamed human response that its browser session's end (sign-out, expiry, rotation) stopped.
+const BYTE_STREAM_AUTHORITY_ENDED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "http.byte-stream.authority-ended",
+  category: "http",
+  owner: "keiko-server",
+  emitter: "sse-write.endByteStreamOnAuthorityLoss",
+  fields: {
+    surface: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: BYTE_STREAM_SURFACES,
+    },
+  },
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["coding-app-session-pairing"],
+  proofIds: ["http.byte-stream.authority-ended.line"],
   releaseImpact: "patch",
 });
 
@@ -203,6 +232,20 @@ function sseStreamState(res: ServerResponse): SseStreamCounterState | undefined 
 }
 
 /**
+ * Starts `res`'s stream accounting at open with the admitted request's correlation (the one given,
+ * else the one ingress stamped on the response), so a stream that ends before its first frame, for
+ * example when its browser session ends, still joins its request in the terminal line.
+ */
+export function trackSseStreamOpen(res: ServerResponse, correlationId?: string): void {
+  const state = sseStreamState(res);
+  if (state === undefined || state.correlationId !== undefined) return;
+  const stamped =
+    typeof res.getHeader === "function" ? res.getHeader(CORRELATION_RESPONSE_HEADER) : undefined;
+  const resolved = correlationId ?? (typeof stamped === "string" ? stamped : undefined);
+  if (resolved !== undefined) state.correlationId = resolved;
+}
+
+/**
  * Records one SSE frame write against `res`'s per-stream counter (#2902 w5-sse-counters). Closed
  * over the SAME write path every SSE route already funnels through — `writeSseFrame` below, plus
  * `sse.ts`'s legacy write path, `writeEvent`, `writeMessageEvent` and the heartbeat — so no route
@@ -275,6 +318,60 @@ export function endSseStreamIfAuthorityEnded(res: ServerResponse): boolean {
   if (state !== undefined) state.authorityEnded = true;
   res.destroy();
   return true;
+}
+
+/** Whether ingress bound `req` to a browser session that is no longer live (or rotated). */
+export function isRequestAuthorityEnded(req: IncomingMessage): boolean {
+  const live = streamAuthorities.get(req);
+  return live !== undefined && !live();
+}
+
+function endByteStreamOnAuthorityLoss(
+  res: ServerResponse,
+  surface: ByteStreamSurface,
+  correlationId: string | undefined,
+): void {
+  if (res.destroyed) return;
+  getServerLogger().info(
+    activityLogEvent(
+      BYTE_STREAM_AUTHORITY_ENDED_OPERATION,
+      { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID, errorKind: "authority-denied" },
+      { surface },
+    ),
+  );
+  // Destroyed, never ended: the reader must not take a cut stream for a complete one, and the
+  // response's close releases the producer (provider audio, file reader) through its owner.
+  res.destroy();
+}
+
+/**
+ * Keeps a human byte stream (speech audio, a PDF preview) bound to its admitted browser session:
+ * `check` ends it before a write once the session ended, and a one-second watch ends it while the
+ * producer or the reader is quiet. The returned `stop` releases the watch; a request ingress did
+ * not bind is never ended.
+ */
+export function watchByteStreamAuthority(
+  req: IncomingMessage,
+  res: ServerResponse,
+  surface: ByteStreamSurface,
+  correlationId: string | undefined,
+): { readonly check: () => boolean; readonly stop: () => void } {
+  const check = (): boolean => {
+    if (!isRequestAuthorityEnded(req)) return false;
+    endByteStreamOnAuthorityLoss(res, surface, correlationId);
+    return true;
+  };
+  if (!streamAuthorities.has(req)) return { check, stop: () => undefined };
+  const timer = setInterval(() => {
+    if (res.destroyed || res.writableEnded || check()) clearInterval(timer);
+  }, SSE_AUTHORITY_WATCH_INTERVAL_MS);
+  timer.unref();
+  return {
+    check,
+    stop: (): void => {
+      clearInterval(timer);
+    },
+  };
 }
 
 /** Ends an open bound stream within one watch interval of its session's end, without a frame. */

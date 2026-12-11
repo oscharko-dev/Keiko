@@ -3,6 +3,14 @@ import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import type { IncomingMessage } from "node:http";
 import { handleVoiceSpeak, handleVoiceSpeakStream } from "./voice-handlers.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { bindRequestStreamAuthority } from "./sse-write.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { STREAMING, type RouteContext, type RouteResult } from "./routes.js";
@@ -666,5 +674,96 @@ describe("POST /api/voice/speak/stream", () => {
     );
     expect((outcome as RouteResult).status).toBe(503);
     expect(res.statusCode).toBeUndefined();
+  });
+});
+
+describe("POST /api/voice/speak/stream bound to its browser session (ADR-0141)", () => {
+  class ClosingRes extends FakeRes {
+    override destroy(): void {
+      super.destroy();
+      this.emit("close");
+    }
+  }
+
+  function endless(onCancel: () => void, first: Uint8Array): ReadableStream<Uint8Array> {
+    let sent = false;
+    return new ReadableStream<Uint8Array>({
+      pull(controller): Promise<void> | undefined {
+        if (!sent) {
+          sent = true;
+          controller.enqueue(first);
+          return undefined;
+        }
+        return new Promise<void>(() => undefined);
+      },
+      cancel(): void {
+        onCancel();
+      },
+    });
+  }
+
+  it("stops the audio and releases the provider once the session ends", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      let live = true;
+      let cancelled = 0;
+      const res = new ClosingRes();
+      const context = streamCtx({ text: "spoken answer" }, res);
+      bindRequestStreamAuthority(context.req, () => live);
+      const originalWrite = res.write.bind(res);
+      res.write = (chunk: Uint8Array): boolean => {
+        live = false; // the session ends after the first audio chunk went out
+        return originalWrite(chunk);
+      };
+      const deps = depsWith({
+        config: SPEECH_OUTPUT_CONFIG,
+        configPresent: true,
+        voiceSpeechStreamRequest: (): Promise<TextToSpeechStreamOutcome> =>
+          Promise.resolve(
+            streamOk(
+              endless(
+                () => {
+                  cancelled += 1;
+                },
+                new Uint8Array([1, 2]),
+              ),
+            ),
+          ),
+      });
+
+      const outcome = await handleVoiceSpeakStream(context, deps);
+
+      expect(outcome).toBe(STREAMING);
+      expect(res.chunks).toHaveLength(1);
+      expect(res.destroyed).toBe(true);
+      expect(res.ended).toBe(false);
+      expect(cancelled).toBe(1);
+      const lines = sink.events.filter((event) => event.op === "http.byte-stream.authority-ended");
+      expect(lines).toHaveLength(1);
+      const persisted = expectActivityLogProof(
+        "http.byte-stream.authority-ended.line",
+        formatActivityLogProofLine(lines[0] ?? {}),
+      );
+      expect(persisted).toMatchObject({ surface: "speech-audio" });
+      expect(lines[0]?.correlationId).toBe("voice-stream-test");
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("keeps streaming while the session stays live", async () => {
+    const res = new FakeRes();
+    const context = streamCtx({ text: "spoken answer" }, res);
+    bindRequestStreamAuthority(context.req, () => true);
+    const deps = depsWith({
+      config: SPEECH_OUTPUT_CONFIG,
+      configPresent: true,
+      voiceSpeechStreamRequest: (): Promise<TextToSpeechStreamOutcome> =>
+        Promise.resolve(streamOk(streamOf([new Uint8Array([1]), new Uint8Array([2])]))),
+    });
+    await handleVoiceSpeakStream(context, deps);
+    expect(res.chunks).toHaveLength(2);
+    expect(res.ended).toBe(true);
   });
 });

@@ -2226,6 +2226,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
         "coding-app-session.local-session.refused",
         "coding-app-session.pairing.failure-reported",
         "coding-app-session.proof.refused",
+        "http.byte-stream.authority-ended",
       ],
       loss: [],
     },
@@ -2244,6 +2245,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "coding-app-session.paired",
       "coding-app-session.pairing.failure-reported",
       "coding-app-session.proof.refused",
+      "http.byte-stream.authority-ended",
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
@@ -2261,6 +2263,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "coding-app-session.paired",
       "coding-app-session.pairing.failure-reported",
       "coding-app-session.proof.refused",
+      "http.byte-stream.authority-ended",
     ],
     requiredReplayProofIds: [],
     requiredResourceOperations: [

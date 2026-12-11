@@ -40,6 +40,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import { currentGatewayConfig, currentGatewayEgressConfig } from "./deps.js";
 import { isVoiceDisabledByPolicy } from "./read-handlers.js";
 import { createRequestCancellation } from "./request-cancellation.js";
+import { watchByteStreamAuthority } from "./sse-write.js";
 import { toSpeakableText } from "./voice-speech-text.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -930,6 +931,20 @@ function waitForResponseDrain(ctx: RouteContext, signal: AbortSignal): Promise<b
   });
 }
 
+// Copies provider chunks until the provider ends, the response closes or the session ends.
+async function copyAudio(
+  ctx: RouteContext,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  authorityEnded: () => boolean,
+): Promise<void> {
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done || signal.aborted || authorityEnded()) return;
+    if (!ctx.res.write(value) && !(await waitForResponseDrain(ctx, signal))) return;
+  }
+}
+
 // Pipes provider audio while honoring ordinary Node response backpressure. A false write means
 // "wait for drain", not "disconnect"; only the response close signal aborts synthesis.
 async function pipeAudioStream(
@@ -939,16 +954,15 @@ async function pipeAudioStream(
   deps: UiHandlerDeps,
 ): Promise<void> {
   const reader = body.getReader();
+  // ADR-0141: the audio stops once the browser session that asked for it ends.
+  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "speech-audio", ctx.correlationId);
+  // A pending provider read ends with the response, whether or not the provider honors the signal.
+  const releaseReader = (): void => {
+    reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", releaseReader, { once: true });
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done || signal.aborted) {
-        break;
-      }
-      if (!ctx.res.write(value) && !(await waitForResponseDrain(ctx, signal))) {
-        break;
-      }
-    }
+    await copyAudio(ctx, reader, signal, authority.check);
   } catch (error) {
     if (!signal.aborted) {
       emitServerDiagnostic(
@@ -963,12 +977,14 @@ async function pipeAudioStream(
       );
     }
   } finally {
+    authority.stop();
+    signal.removeEventListener("abort", releaseReader);
     try {
       await reader.cancel();
     } catch {
       // already released
     }
-    ctx.res.end();
+    if (!ctx.res.destroyed) ctx.res.end();
   }
 }
 

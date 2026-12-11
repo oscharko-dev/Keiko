@@ -34,6 +34,7 @@ import { previewSessionManagerFor } from "./local-knowledge-preview-session-mana
 import { resolveKnowledgeCitationEditorTarget } from "./local-knowledge-editor-target.js";
 import { logKnowledgeCitationEditorTarget } from "./knowledge-citation-editor-activity.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { watchByteStreamAuthority } from "./sse-write.js";
 
 const MAX_BODY_BYTES = 16_000;
 const PDF_PREVIEW_DRAIN_TIMEOUT_MS = 15_000;
@@ -719,6 +720,19 @@ async function readExpectedChunk(
   }
 }
 
+// ADR-0141: the preview stops once the browser session that opened it ends, also mid-drain.
+async function writePreviewChunks(ctx: RouteContext, chunks: readonly Uint8Array[]): Promise<void> {
+  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "pdf-preview", ctx.correlationId);
+  try {
+    for (const chunk of chunks) {
+      if (authority.check() || !(await writeResponseChunk(ctx, chunk))) return;
+    }
+    ctx.res.end();
+  } finally {
+    authority.stop();
+  }
+}
+
 async function streamPdfPreview(
   deps: UiHandlerDeps,
   ctx: RouteContext,
@@ -745,11 +759,7 @@ async function streamPdfPreview(
       chunks.push(chunk);
     }
     ctx.res.writeHead(range.status, previewResponseHeaders(source, range, contentLength));
-    for (const chunk of chunks) {
-      const keepGoing = await writeResponseChunk(ctx, chunk);
-      if (!keepGoing) return STREAMING;
-    }
-    ctx.res.end();
+    await writePreviewChunks(ctx, chunks);
     return STREAMING;
   } finally {
     try {

@@ -125,6 +125,7 @@ function harness(planeCase: PlaneCase): {
   readonly sink: BufferedServerLogSink;
   readonly socket: FakeVoiceUpgradeSocket;
   readonly signOut: () => void;
+  readonly rotate: () => string;
   readonly setNow: (value: number) => void;
 } {
   const sink = createBufferedServerLogSink();
@@ -150,6 +151,11 @@ function harness(planeCase: PlaneCase): {
     socket,
     signOut: (): void => {
       paired.channel.signOut(paired.cookie.slice(paired.cookie.indexOf("=") + 1));
+    },
+    rotate: (): string => {
+      const rotated = paired.channel.rotate(paired.cookie.slice(paired.cookie.indexOf("=") + 1));
+      if (!rotated.rotated) throw new Error("expected the idle proof to rotate");
+      return `${paired.cookie.slice(0, paired.cookie.indexOf("="))}=${rotated.cookieToken}`;
     },
     setNow: (value): void => {
       now = value;
@@ -199,6 +205,16 @@ describe.each(PLANES)("$transport socket bound to its browser session (ADR-0141)
     expect(socket.closeCodes()).toEqual([]);
 
     setNow(IDLE_TTL_MS);
+    vi.advanceTimersByTime(SSE_AUTHORITY_WATCH_INTERVAL_MS);
+
+    expect(socket.closeCodes()).toEqual([VOICE_SESSION_ENDED_CLOSE_CODE]);
+    expect(ops(sink, "voice.transport.session-authority-ended")).toHaveLength(1);
+  });
+
+  it("closes a socket admitted on a rotated proof", () => {
+    vi.useFakeTimers();
+    const { sink, socket, rotate } = harness(planeCase);
+    rotate();
     vi.advanceTimersByTime(SSE_AUTHORITY_WATCH_INTERVAL_MS);
 
     expect(socket.closeCodes()).toEqual([VOICE_SESSION_ENDED_CLOSE_CODE]);

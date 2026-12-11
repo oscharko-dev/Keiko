@@ -38,6 +38,10 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type { UiHandlerDeps } from "./deps.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
 import type { RouteContext } from "./routes.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { bindRequestStreamAuthority } from "./sse-write.js";
 import { STREAMING } from "./routes.js";
 import {
   handleClosePdfCitationPreviewSession,
@@ -1008,6 +1012,52 @@ describe("local-knowledge preview session handlers", () => {
       "citation-preview-authorized",
       "citation-preview-document-accessed",
     ]);
+  });
+
+  it("sends no PDF bytes once the browser session that opened the preview ended", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const fixture = await seedPreviewFixture();
+      const sessionManager = createPdfCitationPreviewSessionManager();
+      const opened = await handleOpenPdfCitationPreviewSession(
+        ctx("/api/local-knowledge/citation-preview/open", {
+          chatId: fixture.chatId,
+          assistantMessageId: fixture.assistantMessageId,
+          marker: "[1]",
+          stableId: fixture.previewCitation.stableId,
+        }),
+        deps(sessionManager),
+      );
+      const handle = (opened.body as { readonly session: { readonly handle: string } }).session
+        .handle;
+      const captured = captureResponse();
+      const req = emptyRequest();
+      bindRequestStreamAuthority(req, () => false);
+      const outcome = await handleGetPdfCitationPreviewDocument(
+        {
+          correlationId: "pdf-preview-4673",
+          req,
+          res: captured.res,
+          params: { sessionHandle: handle },
+          url: new URL(
+            `http://127.0.0.1/api/local-knowledge/citation-preview/sessions/${handle}/document`,
+          ),
+        },
+        deps(sessionManager),
+      );
+      expect(outcome).toBe(STREAMING);
+      expect(captured.res.destroyed).toBe(true);
+      expect(captured.res.writableEnded).toBe(false);
+      const lines = sink.events.filter((event) => event.op === "http.byte-stream.authority-ended");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        correlationId: "pdf-preview-4673",
+        extra: { surface: "pdf-preview" },
+      });
+    } finally {
+      resetServerLogger();
+    }
   });
 
   it("opens and streams from a stored blob when the original PDF path is gone", async () => {

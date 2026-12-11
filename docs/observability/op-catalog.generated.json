@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f4c2b29a62c1fc22ddfc71b3ad02a225940904329540cbab8aad8f7d497c66dd",
+    "catalogDigest": "8b1cc128100c8aff7733678e29f3d23788dd7e6852ed754243fd23b3873eff03",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2180,7 +2180,7 @@
         "proofIds": ["bff.route-authority.internal-dispatch.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:51",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:182"]
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:183"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -2220,7 +2220,7 @@
         "proofIds": ["bff.route-authority.operator-capability.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:77",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:201"]
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:202"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -2264,7 +2264,7 @@
         "proofIds": ["bff.route-authority.refused.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:28",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:229"]
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:230"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -10270,7 +10270,7 @@
         "proofIds": ["coding-app-session.pairing.failure-reported.kind"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/pairingFailureRoute.ts:25",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/pairingFailureRoute.ts:90"]
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/pairingFailureRoute.ts:93"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -42899,6 +42899,40 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "http.byte-stream.authority-ended",
+        "category": "http",
+        "owner": "keiko-server",
+        "emitter": "sse-write.endByteStreamOnAuthorityLoss",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "surface": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["speech-audio", "pdf-preview"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["coding-app-session-pairing"],
+        "proofIds": ["http.byte-stream.authority-ended.line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/sse-write.ts:92",
+        "emitterSites": ["packages/keiko-server/src/sse-write.ts:336"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "http.gateway.egress.planned",
         "category": "http",
         "owner": "keiko-model-gateway",
@@ -57926,7 +57960,7 @@
         "proofIds": ["sse.stream.closed.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/sse-write.ts:51",
-        "emitterSites": ["packages/keiko-server/src/sse-write.ts:158"]
+        "emitterSites": ["packages/keiko-server/src/sse-write.ts:187"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65080,7 +65114,8 @@
             "coding-app-session.local-session.denied",
             "coding-app-session.local-session.refused",
             "coding-app-session.pairing.failure-reported",
-            "coding-app-session.proof.refused"
+            "coding-app-session.proof.refused",
+            "http.byte-stream.authority-ended"
           ],
           "loss": []
         },
@@ -65098,7 +65133,8 @@
           "coding-app-session.operation.state",
           "coding-app-session.paired",
           "coding-app-session.pairing.failure-reported",
-          "coding-app-session.proof.refused"
+          "coding-app-session.proof.refused",
+          "http.byte-stream.authority-ended"
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
@@ -65115,7 +65151,8 @@
           "coding-app-session.operation.state",
           "coding-app-session.paired",
           "coding-app-session.pairing.failure-reported",
-          "coding-app-session.proof.refused"
+          "coding-app-session.proof.refused",
+          "http.byte-stream.authority-ended"
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
@@ -85943,7 +85980,8 @@
               "coding-app-session.local-session.denied",
               "coding-app-session.local-session.refused",
               "coding-app-session.pairing.failure-reported",
-              "coding-app-session.proof.refused"
+              "coding-app-session.proof.refused",
+              "http.byte-stream.authority-ended"
             ],
             "loss": []
           },
@@ -86002,6 +86040,10 @@
             },
             {
               "op": "coding-app-session.proof.refused",
+              "mode": "correlation"
+            },
+            {
+              "op": "http.byte-stream.authority-ended",
               "mode": "correlation"
             }
           ],
@@ -86610,6 +86652,30 @@
                 "causeChain": false
               },
               "proofIds": ["coding-app-session.proof.refused.reason"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "http.byte-stream.authority-ended",
+              "owner": "keiko-server",
+              "category": "http",
+              "lifecycle": "failure",
+              "causal": "correlation",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "surface",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["http.byte-stream.authority-ended.line"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -140418,7 +140484,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/bff-route-authority.ts:161",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:162",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140805,7 +140871,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/operator-capability.ts:44",
+      "site": "packages/keiko-server/src/operator-capability.ts:48",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140819,7 +140885,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/sse-write.ts:450",
+      "site": "packages/keiko-server/src/sse-write.ts:547",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141022,7 +141088,7 @@
     {
       "op": "POST /api/voice/transcribe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-handlers.ts:363",
+      "site": "packages/keiko-server/src/voice-handlers.ts:364",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141789,14 +141855,14 @@
     {
       "op": "coding-app-session.channel.subscribe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:351",
+      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:354",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.channel.subscribe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/sessionStreamWriter.ts:102",
+      "site": "packages/keiko-server/src/coding-app-session/sessionStreamWriter.ts:103",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144550,6 +144616,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "http.byte-stream.authority-ended",
+      "category": "http",
+      "site": "packages/keiko-server/src/sse-write.ts:95",
+      "package": "keiko-server"
+    },
+    {
       "op": "http.request.body.cancelled",
       "category": "http",
       "site": "packages/keiko-server/src/bounded-request-body.ts:114",
@@ -145626,7 +145698,7 @@
     {
       "op": "sse.stream.stalled-reader",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/sse-write.ts:384",
+      "site": "packages/keiko-server/src/sse-write.ts:481",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146184,7 +146256,7 @@
     {
       "op": "voice.speech.stream",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-handlers.ts:958",
+      "site": "packages/keiko-server/src/voice-handlers.ts:972",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146917,6 +146989,7 @@
     "grounded.entailment",
     "grounded.memory",
     "harness.context.compacted",
+    "http.byte-stream.authority-ended",
     "http.gateway.egress.planned",
     "http.gateway.fetch.completed",
     "http.gateway.fetch.failed",

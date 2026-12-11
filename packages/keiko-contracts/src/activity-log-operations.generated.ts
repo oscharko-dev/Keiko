@@ -41369,6 +41369,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "http.byte-stream.authority-ended",
+    category: "http",
+    owner: "keiko-server",
+    emitter: "sse-write.endByteStreamOnAuthorityLoss",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      surface: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["speech-audio", "pdf-preview"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "failure",
+    analyzerProjection: "failure-cluster",
+    failureClasses: ["coding-app-session-pairing"],
+    proofIds: ["http.byte-stream.authority-ended.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "http.gateway.egress.planned",
     category: "http",
     owner: "keiko-model-gateway",

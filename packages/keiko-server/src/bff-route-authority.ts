@@ -134,13 +134,14 @@ function admission(deps: AuthorityDeps, req: IncomingMessage, route: RouteIdenti
 }
 
 // A human request is admitted on its live browser session, and anything long-lived it opens stays
-// bound to that exact session (sse-write.ts), never to the admission moment alone.
+// bound to that exact session and proof generation (sse-write.ts): a sign-out, an expiry or a
+// rotation of the admitted proof ends it, never only the admission moment.
 function admitHumanSession(deps: AuthorityDeps, req: IncomingMessage): Admission {
   const session = resolveAppSessionReadAuthority(deps, req, { refreshInactivity: false });
   if (session === undefined) return "missing-human-authority";
   const isSessionLive = deps.codingAppSessionChannel?.isSessionLive;
   if (isSessionLive !== undefined) {
-    bindRequestStreamAuthority(req, () => isSessionLive(session.sessionId));
+    bindRequestStreamAuthority(req, () => isSessionLive(session.sessionId, session.rotationCount));
   }
   return "admitted";
 }
