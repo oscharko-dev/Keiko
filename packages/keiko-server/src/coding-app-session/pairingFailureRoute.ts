@@ -10,7 +10,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
-import { readJsonObject } from "../files.js";
+import { readJsonRequestBodyOutcome } from "../bounded-request-body.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { errorBody } from "../route-error.js";
 import type { RouteContext, RouteResult } from "../routes.js";
@@ -74,17 +74,22 @@ export async function handleCodingAppSessionPairingFailure(
 ): Promise<RouteResult> {
   // A body above the cap keeps the bounded parser's 413; a malformed or wider body is one plain 400.
   // Nothing of either is echoed or logged.
-  const body = await readJsonObject(ctx.req, MAX_PAIRING_FAILURE_BODY_BYTES);
-  const fields = Object.entries(body);
+  // The tagged outcome keeps a parsed `status` field from impersonating the parser's refusal.
+  const outcome = await readJsonRequestBodyOutcome(ctx.req, MAX_PAIRING_FAILURE_BODY_BYTES);
+  if (outcome.kind === "rejected" && outcome.response.status === 413) {
+    return {
+      status: 413,
+      body: errorBody("PAYLOAD_TOO_LARGE", "Request body exceeds the size limit."),
+    };
+  }
+  const fields = outcome.kind === "parsed" ? Object.entries(outcome.value) : [];
   const errorKind: unknown =
     fields.length === 1 && fields[0]?.[0] === "errorKind" ? fields[0][1] : undefined;
   if (!isErrorKind(errorKind)) {
-    return body.status === 413
-      ? {
-          status: 413,
-          body: errorBody("PAYLOAD_TOO_LARGE", "Request body exceeds the size limit."),
-        }
-      : { status: 400, body: errorBody("BAD_REQUEST", "Exactly one known errorKind is required.") };
+    return {
+      status: 400,
+      body: errorBody("BAD_REQUEST", "Exactly one known errorKind is required."),
+    };
   }
   if (!admitReport(deps, Date.now())) {
     return { status: 429, body: errorBody("RATE_LIMITED", "Too many pairing failure reports.") };

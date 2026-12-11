@@ -89,7 +89,13 @@ describe("failed first pairing evidence (ADR-0141)", () => {
       });
 
       // Anything wider than one closed kind is refused and records nothing.
-      for (const body of [{}, { errorKind: "free text" }, { errorKind: "timeout", detail: "x" }]) {
+      // A parsed `status` field never impersonates the parser's own 413 (#4673).
+      for (const body of [
+        {},
+        { errorKind: "free text" },
+        { errorKind: "timeout", detail: "x" },
+        { status: 413 },
+      ]) {
         expect((await post(CODING_APP_SESSION_PAIRING_FAILURE_PATH, body)).status).toBe(400);
       }
       // The bounded parser's own refusals stay distinct: malformed JSON 400, a body over the cap 413.

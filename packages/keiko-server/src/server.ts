@@ -318,15 +318,12 @@ async function dispatchApi(
     return;
   }
   if (!checkBffRouteAuthority(handlerDeps, req, match.definition)) {
-    writeJson(req, res, 401, {
-      ...errorBody(
-        "BROWSER_SESSION_REQUIRED",
-        "Connect a browser to use this route.",
-        correlationId,
-      ),
-      // The ingress refuses before any handler runs or any request body is read.
-      preBodySessionDenied: true,
-    });
+    writeJson(
+      req,
+      res,
+      401,
+      browserSessionRequiredBody(method, match.definition.pattern, correlationId),
+    );
     return;
   }
   const ctx: RouteContext = { req, res, params: match.params, url, correlationId };
@@ -335,6 +332,28 @@ async function dispatchApi(
     return;
   }
   writeJson(req, res, outcome.status, outcome.body, outcome.headers);
+}
+
+// The ingress refuses before any handler runs or any request body is read. Only Coding Start replays
+// its one request after a session repair (#4673), so only its refusal says so; every other route keeps
+// the shared refusal envelope.
+const PRE_BODY_REPLAY_ROUTES: ReadonlySet<string> = new Set([
+  "POST /api/coding-workbench/runtime/runs",
+]);
+
+function browserSessionRequiredBody(
+  method: string,
+  pattern: string,
+  correlationId: string,
+): ReturnType<typeof errorBody> & { readonly preBodySessionDenied?: true } {
+  const body = errorBody(
+    "BROWSER_SESSION_REQUIRED",
+    "Connect a browser to use this route.",
+    correlationId,
+  );
+  return PRE_BODY_REPLAY_ROUTES.has(`${method} ${pattern}`)
+    ? { ...body, preBodySessionDenied: true }
+    : body;
 }
 
 // The Next.js build namespace holds content-hashed assets only, never a client route. A miss there
