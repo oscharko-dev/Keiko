@@ -231,6 +231,22 @@ async function waitForHealth(
   return waitForHealth(baseUrl, deadline, problem);
 }
 
+const UI_STOP_GRACE_MS = 10_000;
+
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// The one owner of a failed startup: stop the child, wait until it has exited (SIGKILL after a
+// grace period), then fail with the original cause and the child's output.
+async function abortStartedUi(child, exitPromise, cause) {
+  child.kill("SIGTERM");
+  const escalation = globalThis.setTimeout(() => child.kill("SIGKILL"), UI_STOP_GRACE_MS);
+  const exited = await exitPromise;
+  globalThis.clearTimeout(escalation);
+  fail(`${cause}\nstdout:\n${exited.stdout}\nstderr:\n${exited.stderr}`);
+}
+
 // eslint-disable-next-line max-lines-per-function
 function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
   const bin = join(tmp, "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js");
@@ -291,21 +307,18 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
     try {
       await Promise.race([healthPromise, timeoutPromise]);
     } catch (error) {
-      child.kill("SIGTERM");
-      const exited = await exitPromise;
-      fail(
-        `installed UI did not become healthy: ${error instanceof Error ? error.message : String(error)}\n` +
-          `stdout:\n${exited.stdout}\n` +
-          `stderr:\n${exited.stderr}`,
+      await abortStartedUi(
+        child,
+        exitPromise,
+        `installed UI did not become healthy: ${errorText(error)}`,
       );
     }
-    const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
-    assert(unpaired === undefined, `installed UI ${String(unpaired)}`);
     try {
+      const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
+      if (unpaired !== undefined) throw new Error(`installed UI ${unpaired}`);
       pairedFetchByOrigin.set(baseUrl, await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot));
     } catch (error) {
-      child.kill("SIGTERM");
-      fail(error instanceof Error ? error.message : String(error));
+      await abortStartedUi(child, exitPromise, errorText(error));
     }
     return {
       baseUrl,
