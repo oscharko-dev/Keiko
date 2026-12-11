@@ -23,7 +23,10 @@ vi.mock("node:child_process", () => ({ execFile: vi.fn(), spawn: vi.fn() }));
 // The handoff page is written for real; only Windows' DACL tool, which needs the host's System32,
 // is a recorded seam.
 const protectHandoffDirectory = vi.hoisted(() =>
-  vi.fn((_path: string, _options: { readonly inheritToChildren?: boolean }) => undefined),
+  vi.fn(
+    (_path: string, _options: { readonly inheritToChildren?: boolean | undefined }): void =>
+      undefined,
+  ),
 );
 vi.mock("@oscharko-dev/keiko-security", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@oscharko-dev/keiko-security")>();

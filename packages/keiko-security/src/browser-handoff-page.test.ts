@@ -21,6 +21,7 @@ import {
   type BrowserHandoffPageOptions,
 } from "./browser-handoff-page.js";
 import { nullSecurityLogSink } from "./log-port.js";
+import type { WindowsOwnerPrivateProtectOptions } from "./windows-owner-private.js";
 
 // Every production caller passes its security sink; Windows requires it for the DACL tool.
 function writeBrowserHandoffPage(
@@ -99,11 +100,9 @@ describe("browser handoff page", () => {
   });
 
   it("gives the directory Keiko's owner-private DACL on Windows before any page is written", () => {
-    const protect = vi.fn(
-      (path: string, _options: { inheritToChildren?: boolean; securityLogSink?: unknown }) => {
-        expect(readdirSync(path)).toEqual([]);
-      },
-    );
+    const protect = vi.fn((path: string, _options: WindowsOwnerPrivateProtectOptions): void => {
+      expect(readdirSync(path)).toEqual([]);
+    });
     const page = fileURLToPath(
       writeBrowserHandoffPage(directory, PAIRING_URL, {
         platform: "win32",

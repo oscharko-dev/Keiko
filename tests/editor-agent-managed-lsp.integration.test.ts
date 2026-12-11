@@ -415,7 +415,9 @@ async function createFixture(
     baseUrl: `http://${UI_HOST}:${String(port)}`,
     transport: recordingTransport(
       // The BFF's own Editor agent client (OpenCode bridge) authority (ADR-0141).
-      createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
+      createFetchEditorAgentHttpTransport(
+        bffInternalDispatchFetch(`http://${UI_HOST}:${String(port)}`),
+      ),
       queuedRequests,
     ),
     // The default 2 000 ms client budget matches the LSP request deadline exactly, so a
