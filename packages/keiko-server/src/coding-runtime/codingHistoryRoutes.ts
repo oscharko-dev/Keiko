@@ -356,11 +356,32 @@ function validTitle(value: unknown): boolean {
 }
 
 export const CODING_HISTORY_ROUTES: readonly RouteDefinition[] = [
-  { method: "GET", pattern: "/api/coding-workbench/history", handler: listCodingHistory },
-  { method: "POST", pattern: "/api/coding-workbench/history/import", handler: importCodingHistory },
-  { method: "GET", pattern: "/api/coding-workbench/history/:id", handler: readCodingHistory },
-  { method: "PATCH", pattern: "/api/coding-workbench/history/:id", handler: updateCodingHistory },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/coding-workbench/history",
+    handler: listCodingHistory,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/coding-workbench/history/import",
+    handler: importCodingHistory,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/coding-workbench/history/:id",
+    handler: readCodingHistory,
+  },
+  {
+    authority: "human",
+    method: "PATCH",
+    pattern: "/api/coding-workbench/history/:id",
+    handler: updateCodingHistory,
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/history/:id/export",
     handler: exportCodingHistory,

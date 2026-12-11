@@ -1181,26 +1181,31 @@ export const createGitDeliveryPrDescriptionRouteGroup = (
   options: PrDescriptionRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/preview",
     handler: createHandlePrDescriptionPreview(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/review",
     handler: createHandlePrDescriptionReview(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/approve",
     handler: createHandlePrDescriptionApprove(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/apply",
     handler: createHandlePrDescriptionApply(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/status",
     handler: createHandlePrDescriptionStatus(options),

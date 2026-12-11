@@ -648,16 +648,19 @@ export const createGitDeliveryPrRouteGroup = (
   options: GitDeliveryPrRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/preview",
     handler: createHandlePrPreview(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/approve",
     handler: createHandlePrApprove(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/execute",
     handler: createHandlePrExecute(options),

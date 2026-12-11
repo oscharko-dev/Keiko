@@ -599,31 +599,37 @@ export const createGitDeliverySyncRouteGroup = (
   options: GitDeliverySyncRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/fetch/preview",
     handler: createHandleSyncPreview("fetch", options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/fetch/approve",
     handler: createHandleSyncApprove("fetch", options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/fetch/execute",
     handler: createHandleSyncExecute("fetch", options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pull/preview",
     handler: createHandleSyncPreview("pull", options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pull/approve",
     handler: createHandleSyncApprove("pull", options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pull/execute",
     handler: createHandleSyncExecute("pull", options),

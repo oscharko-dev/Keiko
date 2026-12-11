@@ -430,6 +430,7 @@ export const createGitDeliveryLocalMutationRouteGroup = (
   options: GitDeliveryLocalRouteOptions = {},
 ): readonly RouteDefinition[] =>
   [BRANCH_CREATE_SPEC, BRANCH_SWITCH_SPEC, STAGE_SPEC, UNSTAGE_SPEC].map((spec) => ({
+    authority: "human",
     method: "POST",
     pattern: spec.pattern,
     handler: createHandleLocalMutation(spec, options),

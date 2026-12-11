@@ -756,28 +756,47 @@ function mutation(action: Action): (ctx: RouteContext, deps: Deps) => Promise<Ro
 }
 
 export const githubPodRoutes = [
-  { method: "GET", pattern: `${BASE}/pods`, handler: listPods },
-  { method: "POST", pattern: `${BASE}/pods`, handler: mutation("create") },
-  { method: "PATCH", pattern: `${BASE}/pods/:id`, handler: mutation("update") },
-  { method: "DELETE", pattern: `${BASE}/pods/:id`, handler: mutation("delete") },
-  { method: "POST", pattern: `${BASE}/pods/:id/repositories`, handler: mutation("add-repository") },
+  { authority: "human", method: "GET", pattern: `${BASE}/pods`, handler: listPods },
+  { authority: "human", method: "POST", pattern: `${BASE}/pods`, handler: mutation("create") },
+  { authority: "human", method: "PATCH", pattern: `${BASE}/pods/:id`, handler: mutation("update") },
   {
+    authority: "human",
+    method: "DELETE",
+    pattern: `${BASE}/pods/:id`,
+    handler: mutation("delete"),
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: `${BASE}/pods/:id/repositories`,
+    handler: mutation("add-repository"),
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: `${BASE}/connections/:id/repositories`,
     handler: listRepositories,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: `${BASE}/connections/:id/repository`,
     handler: findRepository,
   },
-  { method: "POST", pattern: `${BASE}/connections/:id/rotate`, handler: rotateToken },
   {
+    authority: "human",
+    method: "POST",
+    pattern: `${BASE}/connections/:id/rotate`,
+    handler: rotateToken,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: `${BASE}/connections/:id/rotation/resume`,
     handler: resumeRotation,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: `${BASE}/connections/:id/rotation/end`,
     handler: endRotation,

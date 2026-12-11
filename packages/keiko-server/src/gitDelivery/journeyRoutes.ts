@@ -998,6 +998,7 @@ export const createGitDeliveryJourneyRouteGroup = (
   options: GitDeliveryJourneyRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/journey/refresh",
     handler: createHandleJourneyRefresh(options),

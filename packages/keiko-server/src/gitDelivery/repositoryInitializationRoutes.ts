@@ -354,6 +354,7 @@ export function createHandleGitRepositoryInitialize(
 
 export const GIT_REPOSITORY_INITIALIZATION_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: ROUTE,
     handler: createHandleGitRepositoryInitialize(),

@@ -45,6 +45,36 @@ const stubDeps: UiHandlerDeps = {
 };
 
 describe("API route contract", () => {
+  it("classifies every route and limits the routes without browser authority", () => {
+    const byAuthority = (authority: string): string[] =>
+      API_ROUTES.filter((route) => route.authority === authority)
+        .map((route) => `${route.method} ${route.pattern}`)
+        .sort();
+    expect(
+      API_ROUTES.every(({ authority }) => ["human", "runtime", "public"].includes(authority)),
+    ).toBe(true);
+    expect(byAuthority("public")).toEqual([
+      "GET /api/coding-workbench/app-session/browser",
+      "GET /api/health",
+      "POST /api/coding-workbench/app-session/browser/challenge",
+      "POST /api/coding-workbench/app-session/browser/prove",
+      "POST /api/coding-workbench/app-session/browser/request",
+      "POST /api/coding-workbench/app-session/local-session",
+      "POST /api/coding-workbench/app-session/open-browser",
+      "POST /api/coding-workbench/app-session/pair",
+      "POST /api/coding-workbench/app-session/sign-out",
+    ]);
+    expect(byAuthority("runtime")).toEqual([
+      "DELETE /api/coding-sidecar/mcp/:relayId",
+      "GET /api/coding-sidecar/mcp/:relayId",
+      "GET /api/coding-sidecar/repository/:relayId/*path",
+      "HEAD /api/coding-sidecar/repository/:relayId/*path",
+      "POST /api/coding-sidecar/gateway/chat/completions",
+      "POST /api/coding-sidecar/mcp/:relayId",
+      "POST /api/coding-sidecar/tool",
+    ]);
+  });
+
   it("does not mount provider-native realtime assistant tool routes", () => {
     for (const pattern of [
       "/api/voice/realtime/grounded-tool",

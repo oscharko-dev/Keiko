@@ -966,11 +966,13 @@ export const createGitDeliveryPrMarkReadyRouteGroup = (
   options: GitDeliveryPrMarkReadyRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/mark-ready/approve",
     handler: createHandlePrMarkReadyApprove(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/mark-ready/execute",
     handler: createHandlePrMarkReadyExecute(options),

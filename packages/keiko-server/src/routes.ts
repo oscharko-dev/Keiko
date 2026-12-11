@@ -490,7 +490,10 @@ export type RouteHandler = (
   deps: UiHandlerDeps,
 ) => HandlerOutcome | Promise<HandlerOutcome>;
 
+export type RouteAuthority = "human" | "runtime" | "public";
+
 export interface RouteDefinition {
+  readonly authority: RouteAuthority;
   readonly method: string;
   // Path template with `:name` segments captured into `RouteContext.params`.
   readonly pattern: string;
@@ -562,88 +565,136 @@ function dispatchGitChangeApplyDescription(
 // Terminal byte I/O uses a token-scoped WebSocket upgrade path.
 export const API_ROUTES: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization",
     handler: handleStartMcpAuthorization,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization/status",
     handler: handleMcpAuthorizationStatus,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization/cancel",
     handler: handleCancelMcpAuthorization,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization/revoke",
     handler: handleRevokeMcpAuthorization,
   },
-  { method: "GET", pattern: "/api/mcp/servers", handler: handleGetMcpSettings },
-  { method: "PUT", pattern: "/api/mcp/servers", handler: handlePutMcpSettings },
-  { method: "POST", pattern: "/api/mcp/servers/import", handler: handleImportMcpSettings },
+  { authority: "human", method: "GET", pattern: "/api/mcp/servers", handler: handleGetMcpSettings },
+  { authority: "human", method: "PUT", pattern: "/api/mcp/servers", handler: handlePutMcpSettings },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/mcp/servers/import",
+    handler: handleImportMcpSettings,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/connect",
     handler: handleConnectMcpServer,
   },
-  { method: "GET", pattern: "/api/health", handler: health },
+  { authority: "public", method: "GET", pattern: "/api/health", handler: health },
   ...WORKSPACE_MANIFEST_ROUTE_GROUP,
   ...EDITOR_LOCAL_HISTORY_ROUTE_GROUP,
   ...DAP_DEBUG_ROUTE_GROUP,
-  { method: "GET", pattern: "/api/config", handler: handleConfig },
-  { method: "GET", pattern: "/api/models", handler: handleModelsAfterStartupCatalog },
-  { method: "GET", pattern: "/api/voice/capability", handler: handleVoiceCapability },
+  { authority: "human", method: "GET", pattern: "/api/config", handler: handleConfig },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/models",
+    handler: handleModelsAfterStartupCatalog,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/voice/capability",
+    handler: handleVoiceCapability,
+  },
   // Issue #494 (Epic #491) — optional, capability-gated STT composer dictation (ADR-0100 D1/D2/D4).
   // POST a short audio clip (base64 inside the JSON + CSRF envelope) and receive its transcript;
   // answers VOICE_UNAVAILABLE when no speech-to-text capability is configured/enabled.
-  { method: "POST", pattern: "/api/voice/transcribe", handler: handleVoiceTranscribe },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/voice/transcribe",
+    handler: handleVoiceTranscribe,
+  },
   // Issue #1558 (Epic #1556) — optional, capability-gated assistant speech output (ADR-0095). POST
   // the visible assistant answer text (inside the JSON + CSRF envelope) and receive synthesized audio
   // as base64; answers VOICE_UNAVAILABLE when no speech-output capability is configured/enabled.
-  { method: "POST", pattern: "/api/voice/speak", handler: handleVoiceSpeak },
-  { method: "POST", pattern: "/api/voice/speak/stream", handler: handleVoiceSpeakStream },
-  { method: "POST", pattern: "/api/gateway/readiness", handler: handleGatewayReadiness },
-  { method: "POST", pattern: "/api/gateway/setup", handler: handleGatewaySetup },
+  { authority: "human", method: "POST", pattern: "/api/voice/speak", handler: handleVoiceSpeak },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/voice/speak/stream",
+    handler: handleVoiceSpeakStream,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/gateway/readiness",
+    handler: handleGatewayReadiness,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/gateway/setup",
+    handler: handleGatewaySetup,
+  },
+  {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/gateway/capabilities/:modelId",
     handler: handleApplyGatewayVerifiedCapabilities,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-sidecar/gateway/profile",
     handler: handleCodingSidecarGatewayProfile,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/verification/trust",
     handler: handleGetWorkspaceScriptTrust,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-change/approve-description",
     handler: dispatchGitChangeApproveDescription,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-change/review-description",
     handler: dispatchGitChangeReviewDescription,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/language/semantic-tokens",
     handler: (ctx, deps) =>
       handleEditorLanguageSemanticTokens(ctx, deps, deps.editorLanguageRouteOptions),
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/gateway/chat/completions",
     handler: handleCodingSidecarGatewayChatCompletions,
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/tool",
     handler: handleCodingSidecarToolFacade,
@@ -652,182 +703,395 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // repository path, which the relay validates segment by segment against its ecosystem's grammar.
   // The method set is the whole surface: a repository is read through the relay, never written.
   {
+    authority: "runtime",
     method: "GET",
     pattern: REPOSITORY_RELAY_ROUTE,
     handler: handleCodingSidecarRepositoryRelay,
   },
   {
+    authority: "runtime",
     method: "HEAD",
     pattern: REPOSITORY_RELAY_ROUTE,
     handler: handleCodingSidecarRepositoryRelay,
   },
   // #3903 AC3: the MCP Streamable HTTP transport of a relayed remote server, per method.
   {
+    authority: "runtime",
     method: "GET",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
   },
   {
+    authority: "runtime",
     method: "DELETE",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/codex-subscription/profile",
     handler: handleCodingCodexSubscriptionProfile,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/codex-subscription/setup",
     handler: handleCodingCodexSubscriptionSetup,
   },
-  { method: "GET", pattern: "/api/update/preflight", handler: handleGetUpdatePreflight },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/update/preflight",
+    handler: handleGetUpdatePreflight,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/update/preflight/check",
     handler: handlePostUpdatePreflightCheck,
   },
-  { method: "GET", pattern: "/api/update/session", handler: handleGetUpdateSession },
-  { method: "POST", pattern: "/api/update/session", handler: handleCreateUpdateSession },
-  { method: "POST", pattern: "/api/update/session/retry", handler: handleRetryUpdateSession },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/update/session",
+    handler: handleGetUpdateSession,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/update/session",
+    handler: handleCreateUpdateSession,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/update/session/retry",
+    handler: handleRetryUpdateSession,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/update/session/verify-restart",
     handler: handleVerifyUpdateRestart,
   },
-  { method: "DELETE", pattern: "/api/update/session", handler: handleCancelUpdateSession },
-  { method: "GET", pattern: "/api/update/remediation", handler: handleGetUpdateRemediation },
   {
+    authority: "human",
+    method: "DELETE",
+    pattern: "/api/update/session",
+    handler: handleCancelUpdateSession,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/update/remediation",
+    handler: handleGetUpdateRemediation,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/update/remediation/status",
     handler: handlePostUpdateRemediationStatus,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/update/remediation/actions",
     handler: handleRunUpdateRemediationAction,
   },
-  { method: "GET", pattern: "/api/workflows", handler: handleWorkflows },
-  { method: "POST", pattern: "/api/runs", handler: handleCreateRun },
-  { method: "GET", pattern: "/api/runs/events", handler: handleAllRunEvents },
-  { method: "GET", pattern: "/api/runs/:runId/events", handler: handleRunEvents },
-  { method: "POST", pattern: "/api/runs/:runId/cancel", handler: handleCancelRun },
-  { method: "GET", pattern: "/api/runs/:runId", handler: handleGetRun },
-  { method: "POST", pattern: "/api/runs/:runId/apply", handler: handleApplyRun },
-  { method: "GET", pattern: "/api/evidence", handler: handleEvidenceList },
-  { method: "GET", pattern: "/api/evidence/:runId", handler: handleEvidenceDetail },
-  { method: "GET", pattern: "/api/workspace", handler: handleWorkspace },
-  { method: "GET", pattern: "/api/workspace/state", handler: handleGetWorkspaceState },
-  { method: "PUT", pattern: "/api/workspace/state", handler: handlePutWorkspaceState },
-  // ADR-0013 D7 — UI-local persistence routes (additive).
-  { method: "GET", pattern: "/api/projects", handler: handleListProjects },
-  { method: "POST", pattern: "/api/projects", handler: handleCreateProject },
-  { method: "PATCH", pattern: "/api/projects", handler: handleUpdateProject },
-  { method: "DELETE", pattern: "/api/projects", handler: handleDeleteProject },
-  { method: "POST", pattern: "/api/repositories/clone", handler: handleCloneRepository },
-  { method: "GET", pattern: "/api/chats", handler: handleListChats },
-  { method: "GET", pattern: "/api/chats/:id/draft", handler: handleReadChatDraft },
-  { method: "PUT", pattern: "/api/chats/:id/draft", handler: handleSaveChatDraft },
+  { authority: "human", method: "GET", pattern: "/api/workflows", handler: handleWorkflows },
+  { authority: "human", method: "POST", pattern: "/api/runs", handler: handleCreateRun },
+  { authority: "human", method: "GET", pattern: "/api/runs/events", handler: handleAllRunEvents },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/runs/:runId/events",
+    handler: handleRunEvents,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/runs/:runId/cancel",
+    handler: handleCancelRun,
+  },
+  { authority: "human", method: "GET", pattern: "/api/runs/:runId", handler: handleGetRun },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/runs/:runId/apply",
+    handler: handleApplyRun,
+  },
+  { authority: "human", method: "GET", pattern: "/api/evidence", handler: handleEvidenceList },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/evidence/:runId",
+    handler: handleEvidenceDetail,
+  },
+  { authority: "human", method: "GET", pattern: "/api/workspace", handler: handleWorkspace },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/workspace/state",
+    handler: handleGetWorkspaceState,
+  },
+  {
+    authority: "human",
+    method: "PUT",
+    pattern: "/api/workspace/state",
+    handler: handlePutWorkspaceState,
+  },
+  // ADR-0013 D7 — UI-local persistence routes (additive).
+  { authority: "human", method: "GET", pattern: "/api/projects", handler: handleListProjects },
+  { authority: "human", method: "POST", pattern: "/api/projects", handler: handleCreateProject },
+  { authority: "human", method: "PATCH", pattern: "/api/projects", handler: handleUpdateProject },
+  { authority: "human", method: "DELETE", pattern: "/api/projects", handler: handleDeleteProject },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/repositories/clone",
+    handler: handleCloneRepository,
+  },
+  { authority: "human", method: "GET", pattern: "/api/chats", handler: handleListChats },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/chats/:id/draft",
+    handler: handleReadChatDraft,
+  },
+  {
+    authority: "human",
+    method: "PUT",
+    pattern: "/api/chats/:id/draft",
+    handler: handleSaveChatDraft,
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/drafts/:id",
     handler: handleReadCodingWorkbenchDraft,
   },
   {
+    authority: "human",
     method: "PUT",
     pattern: "/api/coding-workbench/drafts/:id",
     handler: handleSaveCodingWorkbenchDraft,
   },
-  { method: "POST", pattern: "/api/chats", handler: handleCreateChat },
-  { method: "PATCH", pattern: "/api/chats", handler: handleUpdateChat },
-  { method: "DELETE", pattern: "/api/chats", handler: handleDeleteChat },
-  { method: "GET", pattern: "/api/chats/context", handler: handleChatContextStatus },
-  { method: "GET", pattern: "/api/skills", handler: handleListMarkdownSkills },
-  { method: "POST", pattern: "/api/skills", handler: handleImportMarkdownSkill },
+  { authority: "human", method: "POST", pattern: "/api/chats", handler: handleCreateChat },
+  { authority: "human", method: "PATCH", pattern: "/api/chats", handler: handleUpdateChat },
+  { authority: "human", method: "DELETE", pattern: "/api/chats", handler: handleDeleteChat },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/chats/context",
+    handler: handleChatContextStatus,
+  },
+  { authority: "human", method: "GET", pattern: "/api/skills", handler: handleListMarkdownSkills },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/skills",
+    handler: handleImportMarkdownSkill,
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: "/api/skills/jira-templates",
     handler: handleListJiraTemplates,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/skills/jira-templates/options",
     handler: handleJiraTemplateOptions,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/skills/jira-templates/validate",
     handler: handleValidateJiraTemplate,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/skills/jira-templates/propose",
     handler: handleProposeJiraTemplates,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/skills/jira-templates/bind",
     handler: handleBindJiraTemplate,
   },
-  { method: "GET", pattern: "/api/skills/:id", handler: handleReadMarkdownSkill },
-  { method: "PUT", pattern: "/api/skills/:id", handler: handleReplaceMarkdownSkill },
-  { method: "DELETE", pattern: "/api/skills/:id", handler: handleDeleteMarkdownSkill },
-  { method: "GET", pattern: "/api/skills/:id/export", handler: handleExportMarkdownSkill },
-  { method: "GET", pattern: "/api/chats/:id/skill", handler: handleReadMarkdownSkillSelection },
-  { method: "PUT", pattern: "/api/chats/:id/skill", handler: handleSelectMarkdownSkill },
-  { method: "POST", pattern: "/api/chats/context/compact", handler: handleCompactChatContext },
-  { method: "GET", pattern: "/api/chats/messages", handler: handleListMessages },
-  { method: "POST", pattern: "/api/chats/messages", handler: handleCreateMessage },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/skills/:id",
+    handler: handleReadMarkdownSkill,
+  },
+  {
+    authority: "human",
+    method: "PUT",
+    pattern: "/api/skills/:id",
+    handler: handleReplaceMarkdownSkill,
+  },
+  {
+    authority: "human",
+    method: "DELETE",
+    pattern: "/api/skills/:id",
+    handler: handleDeleteMarkdownSkill,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/skills/:id/export",
+    handler: handleExportMarkdownSkill,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/chats/:id/skill",
+    handler: handleReadMarkdownSkillSelection,
+  },
+  {
+    authority: "human",
+    method: "PUT",
+    pattern: "/api/chats/:id/skill",
+    handler: handleSelectMarkdownSkill,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/chats/context/compact",
+    handler: handleCompactChatContext,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/chats/messages",
+    handler: handleListMessages,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/chats/messages",
+    handler: handleCreateMessage,
+  },
   // Issue #66 — PATCH a run-summary message (status/shortResult/taskType).
-  { method: "PATCH", pattern: "/api/chats/messages", handler: handleUpdateMessage },
+  {
+    authority: "human",
+    method: "PATCH",
+    pattern: "/api/chats/messages",
+    handler: handleUpdateMessage,
+  },
   // Issue #185 — grounded repository-aware Q&A. Composes #179-#183 behind the chat-scope binding.
-  { method: "POST", pattern: "/api/chats/messages/grounded", handler: handleGroundedAsk },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/chats/messages/grounded",
+    handler: handleGroundedAsk,
+  },
   // User-triggered voice session recap: committed spoken transcript → proposed memory candidates.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/voice/recap/build",
     handler: handleBuildVoiceRecap,
   },
   // Desktop canvas V1 — real chat against the configured gateway model without new agent scope.
-  { method: "POST", pattern: "/api/desktop/chats", handler: handleCreateDesktopChat },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/desktop/chats",
+    handler: handleCreateDesktopChat,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/desktop/chat/attachments",
     handler: handleUploadConversationAttachment,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/desktop/chat/attachments/delete",
     handler: handleDeleteConversationAttachment,
   },
   // Owner decision 2026-11-29: Chat and the Coding Workbench accept every format; this reads the
   // text of a file the browser cannot read itself.
-  { method: "POST", pattern: "/api/desktop/chat/attachments/text", handler: handleAttachmentText },
-  { method: "POST", pattern: "/api/desktop/chat", handler: handleSendDesktopChat },
-  { method: "POST", pattern: "/api/desktop/chat/regenerate", handler: handleRegenerateDesktopChat },
-  { method: "POST", pattern: "/api/desktop/chat/stream", handler: handleSendDesktopChatStream },
-  { method: "POST", pattern: "/api/desktop/chat/cancel", handler: handleCancelDesktopChat },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/desktop/chat/attachments/text",
+    handler: handleAttachmentText,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/desktop/chat",
+    handler: handleSendDesktopChat,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/desktop/chat/regenerate",
+    handler: handleRegenerateDesktopChat,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/desktop/chat/stream",
+    handler: handleSendDesktopChatStream,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/desktop/chat/cancel",
+    handler: handleCancelDesktopChat,
+  },
   // ADR-0018 — bounded permitted-command execution. PTY routes (shells/sessions/WS upgrade) and
   // the WebSocket upgrade handler in server.ts are removed; commands run via synchronous POST.
-  { method: "GET", pattern: "/api/terminal/policy", handler: handleTerminalPolicy },
-  { method: "GET", pattern: "/api/terminal/directories", handler: handleTerminalDirectories },
-  { method: "POST", pattern: "/api/terminal/executions", handler: handleCreateTerminalExecution },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/terminal/policy",
+    handler: handleTerminalPolicy,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/terminal/directories",
+    handler: handleTerminalDirectories,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/terminal/executions",
+    handler: handleCreateTerminalExecution,
+  },
+  {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/terminal/executions/:executionId",
     handler: handleDeleteTerminalExecution,
   },
-  { method: "GET", pattern: "/api/terminal/events", handler: handleTerminalEvents },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/terminal/events",
+    handler: handleTerminalEvents,
+  },
   // Issue #1385 — read-only local runtime inventory. Metadata-only detection: no package manager,
   // Git, language, or container command is executed; root-scoped command sources use contained
   // manifest reads on a registered project.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/runtime/capabilities",
     handler: (ctx, deps) =>
@@ -836,26 +1100,31 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // Issue #1386 — read-only Git repository status/diff BFF. Git execution stays server-side with
   // fixed args/env, selected-root containment, unsafe-owner surfacing, and bounded diff output.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/git/status",
     handler: (ctx, deps) => handleGitStatus(ctx, deps, deps.gitRouteOptions),
   },
   {
+    authority: "human",
     method: "GET",
     pattern: GIT_DIFF_ROUTE_TEMPLATE,
     handler: (ctx, deps) => handleGitDiff(ctx, deps, deps.gitRouteOptions),
   },
   {
+    authority: "human",
     method: "GET",
     pattern: GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,
     handler: (ctx, deps) => handleGitStructuredDiff(ctx, deps, deps.gitRouteOptions),
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/git/blame",
     handler: (ctx, deps) => handleGitBlame(ctx, deps, deps.gitRouteOptions),
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/git/branches",
     handler: (ctx, deps) => handleGitBranches(ctx, deps, deps.gitRouteOptions),
@@ -864,16 +1133,19 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // runner + selected-root containment from the #1386 reads; responses are content-free (counts,
   // typed codes, branch/remote names, ISO dates) and pass through the live-payload redactor.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/git/summary",
     handler: (ctx, deps) => handleGitSummary(ctx, deps, deps.gitRouteOptions),
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/git/history",
     handler: (ctx, deps) => handleGitHistory(ctx, deps, deps.gitRouteOptions),
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/git/remotes",
     handler: (ctx, deps) => handleGitRemotes(ctx, deps, deps.gitRouteOptions),
@@ -883,17 +1155,25 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // task ids only (never free-form argv), workspace-contained cwd, output cap, timeout, cancellation,
   // and content-free evidence. Literal `catalog`/`events` paths register before the `:runId` route.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/commands/catalog",
     handler: handleCommandCatalog,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/commands/events",
     handler: handleCommandEvents,
   },
-  { method: "POST", pattern: "/api/commands/runs", handler: handleCreateCommandRun },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/commands/runs",
+    handler: handleCreateCommandRun,
+  },
+  {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/commands/runs/:runId",
     handler: handleDeleteCommandRun,
@@ -903,32 +1183,66 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // through the narrow worktree adapter (single governed spawn boundary; no generic git runner) and
   // persists a WorkspaceInstance; activate yields the WorkspaceBinding surfaces bind to. CSRF is
   // enforced by the server's state-changing gate for the POST routes.
-  { method: "POST", pattern: "/api/task-workspaces", handler: handleProvisionTaskWorkspace },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/task-workspaces",
+    handler: handleProvisionTaskWorkspace,
+  },
   // Issue #446 (Epic #443, ADR-0090) — the shared ACTIVE task-workspace binding the Studio/editor/
   // runtime/Git-Delivery surfaces consume. `matchRoute` resolves by literal specificity, so the
   // literal `active` and the `?root` collection paths win over the `:workspaceId` param route
   // regardless of registration order. CSRF is enforced by the state-changing gate for POST/DELETE.
-  { method: "GET", pattern: "/api/task-workspaces", handler: handleListTaskWorkspaces },
-  { method: "GET", pattern: "/api/task-workspaces/active", handler: handleGetActiveTaskWorkspace },
-  { method: "POST", pattern: "/api/task-workspaces/active", handler: handleSetActiveTaskWorkspace },
-  { method: "POST", pattern: "/api/task-workspaces/local", handler: handleSelectLocalCheckout },
-  { method: "POST", pattern: "/api/task-workspaces/folder", handler: handleSelectFolderWorkspace },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/task-workspaces",
+    handler: handleListTaskWorkspaces,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/task-workspaces/active",
+    handler: handleGetActiveTaskWorkspace,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/task-workspaces/active",
+    handler: handleSetActiveTaskWorkspace,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/task-workspaces/local",
+    handler: handleSelectLocalCheckout,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/task-workspaces/folder",
+    handler: handleSelectFolderWorkspace,
+  },
+  {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/task-workspaces/active",
     handler: handleClearActiveTaskWorkspace,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/task-workspaces/:workspaceId/pause",
     handler: handlePauseTaskWorkspace,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/task-workspaces/:workspaceId/resume",
     handler: handleResumeTaskWorkspace,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/task-workspaces/:workspaceId/handoff",
     handler: handleHandoffTaskWorkspace,
@@ -938,16 +1252,19 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // controlled, operator-approval-gated repair. The literal `reconciliation` path wins over the
   // `:workspaceId` GET by `matchRoute` specificity.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/task-workspaces/reconciliation",
     handler: handleGetTaskWorkspaceReconciliation,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/task-workspaces/reconciliation",
     handler: handleReconcileTaskWorkspaces,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/task-workspaces/:workspaceId/repair",
     handler: handleRepairTaskWorkspace,
@@ -955,18 +1272,30 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // Issue #448 (Epic #443, ADR-0092) — operational health/drift/orphan report (read-only) plus the
   // governed, operator-approval-gated cleanup controls. The literal `health` and `cleanup/orphans`
   // paths win over the `:workspaceId` routes by `matchRoute` specificity.
-  { method: "GET", pattern: "/api/task-workspaces/health", handler: handleGetTaskWorkspaceHealth },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/task-workspaces/health",
+    handler: handleGetTaskWorkspaceHealth,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/task-workspaces/cleanup/orphans",
     handler: handleCleanupOrphanTaskWorkspaces,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/task-workspaces/:workspaceId/cleanup",
     handler: handleCleanupTaskWorkspace,
   },
-  { method: "GET", pattern: "/api/task-workspaces/:workspaceId", handler: handleGetTaskWorkspace },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/task-workspaces/:workspaceId",
+    handler: handleGetTaskWorkspace,
+  },
   // Issue #1388 (ADR-0070) — governed container engine detection + execution pilot. The capability
   // route runs an opt-in ACTIVE daemon probe (distinct from the metadata-only #1385 detector); the
   // catalog/run routes degrade to 503 CONTAINER_ENGINE_UNAVAILABLE when no engine is present. A run
@@ -974,22 +1303,31 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // hardened `docker run` argv through the single runCommand boundary, and writes content-free
   // evidence. Literal `capability`/`catalog`/`events` paths register before the `:runId` route.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/containers/capability",
     handler: handleContainerCapability,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/containers/catalog",
     handler: handleContainerCatalog,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/containers/events",
     handler: handleContainerEvents,
   },
-  { method: "POST", pattern: "/api/containers/runs", handler: handleCreateContainerRun },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/containers/runs",
+    handler: handleCreateContainerRun,
+  },
+  {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/containers/runs/:runId",
     handler: handleDeleteContainerRun,
@@ -998,34 +1336,52 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // (409 on concurrency) and validates every returned path through the Files policy before it
   // reaches the browser; the GET reports whether the BFF host platform has an adapter.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/native-file-dialog/capability",
     handler: handleNativeFileDialogCapability,
   },
-  { method: "POST", pattern: "/api/native-file-dialog/open", handler: handleNativeFileDialogOpen },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/native-file-dialog/open",
+    handler: handleNativeFileDialogOpen,
+  },
   // Desktop files — selected-root browser, preview, and editor control plane.
-  { method: "GET", pattern: "/api/files/tree", handler: handleFilesTree },
-  { method: "GET", pattern: "/api/files/search", handler: handleFilesSearch },
-  { method: "GET", pattern: "/api/files/preview", handler: handleFilesPreview },
-  { method: "GET", pattern: "/api/files/preview/image", handler: handleFilesPreviewImage },
-  { method: "GET", pattern: "/api/files/content", handler: handleFilesContent },
-  { method: "PATCH", pattern: "/api/files/content", handler: handleFilesContent },
+  { authority: "human", method: "GET", pattern: "/api/files/tree", handler: handleFilesTree },
+  { authority: "human", method: "GET", pattern: "/api/files/search", handler: handleFilesSearch },
+  { authority: "human", method: "GET", pattern: "/api/files/preview", handler: handleFilesPreview },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/files/preview/image",
+    handler: handleFilesPreviewImage,
+  },
+  { authority: "human", method: "GET", pattern: "/api/files/content", handler: handleFilesContent },
+  {
+    authority: "human",
+    method: "PATCH",
+    pattern: "/api/files/content",
+    handler: handleFilesContent,
+  },
   // File-tree mutations (create / rename / delete). State-changing methods inherit the server CSRF +
   // JSON gate; each handler re-resolves containment + deny inside the selected root and is
   // non-destructive by default (atomic no-overwrite create, no-clobber rename, symlinks rejected).
-  { method: "POST", pattern: "/api/files/create", handler: handleFilesCreate },
-  { method: "POST", pattern: "/api/files/rename", handler: handleFilesRename },
-  { method: "POST", pattern: "/api/files/delete", handler: handleFilesDelete },
-  { method: "POST", pattern: "/api/files/copy", handler: handleFilesCopy },
+  { authority: "human", method: "POST", pattern: "/api/files/create", handler: handleFilesCreate },
+  { authority: "human", method: "POST", pattern: "/api/files/rename", handler: handleFilesRename },
+  { authority: "human", method: "POST", pattern: "/api/files/delete", handler: handleFilesDelete },
+  { authority: "human", method: "POST", pattern: "/api/files/copy", handler: handleFilesCopy },
   // Issue #1198 — deterministic, model-free language intelligence (completion, diagnostics, hover,
   // symbols) over an editor overlay (ADR-0042 D4). Capabilities advertises the registered providers.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/language/capabilities",
     handler: (ctx, deps) =>
       handleEditorLanguageCapabilitiesForRoute(ctx, deps, deps.editorLanguageRouteOptions),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/language",
     handler: (ctx, deps) => handleEditorLanguage(ctx, deps, deps.editorLanguageRouteOptions),
@@ -1034,46 +1390,77 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // bounded, redacted pack (repository context always; Local Knowledge + memory only for explicit,
   // embedding-eligible purposes) and returns the content-free wire pack. The Local Knowledge route
   // exposes query-only retrieval references. No browser-side retrieval, embedding, or model access.
-  { method: "POST", pattern: "/api/editor/context", handler: handleEditorContext },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/editor/context",
+    handler: handleEditorContext,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/workspace-search",
     handler: handleEditorWorkspaceSearch,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/workspace-symbols",
     handler: handleEditorWorkspaceSymbols,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/workspace-search/replace-preview",
     handler: handleEditorWorkspaceReplacePreview,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/workspace-search/replace-apply",
     handler: handleEditorWorkspaceReplaceApply,
   },
   // Editor hot-exit recovery: content is persisted only in the server-owned encrypted local store.
   // Browser IndexedDB keeps metadata and an opaque ref, never raw file contents or workspace paths.
-  { method: "POST", pattern: "/api/editor/hot-exit/write", handler: handleEditorHotExitWrite },
-  { method: "POST", pattern: "/api/editor/hot-exit/read", handler: handleEditorHotExitRead },
-  { method: "POST", pattern: "/api/editor/hot-exit/delete", handler: handleEditorHotExitDelete },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/editor/hot-exit/write",
+    handler: handleEditorHotExitWrite,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/editor/hot-exit/read",
+    handler: handleEditorHotExitRead,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/editor/hot-exit/delete",
+    handler: handleEditorHotExitDelete,
+  },
   // Issue #1199 — governed completion gateway (ADR-0042 D4/D5/D6). Deterministic language-service
   // completion (#1198) always, plus gated model-assisted completion (#1210) over coding context
   // (#1211). Content-free response apart from reviewable insertText; the browser never reaches a model.
-  { method: "POST", pattern: "/api/editor/completion", handler: handleEditorCompletion },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/editor/completion",
+    handler: handleEditorCompletion,
+  },
   // Issue #1200 — governed inline completion (ghost text, ADR-0042 D5/D6). Model-only, gated on an
   // aligned FIM model (#1210) over coding context (#1211, purpose:inline); degrades to zero items
   // (falling back to #1199) when unavailable, disabled by policy, or rate-limited. The telemetry
   // route records content-free acceptance/rejection counts. The browser never reaches a model.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/inline-completion",
     handler: handleEditorInlineCompletion,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/inline-completion/telemetry",
     handler: handleEditorInlineCompletionTelemetry,
@@ -1083,6 +1470,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // #1211 discovery for provenance, but NO model call) until an enforced egress boundary unlocks
   // candidate generation. No v1 flow executes model-generated code; the browser never reaches a model.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/test-generation",
     handler: handleEditorTestGeneration,
@@ -1094,26 +1482,31 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // re-confirms the applied test under an enforced, deny-by-default egress boundary (keiko-sandbox), and
   // a failed verification surfaces a guarded revert proposal (never a silent rollback).
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/patch-apply",
     handler: handleEditorPatchApply,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/agent/sessions",
     handler: handleEditorAgentSessions,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/agent/sessions",
     handler: handleEditorAgentScopedSessions,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/agent/snapshot",
     handler: handleEditorAgentSnapshot,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/agent/actions",
     handler: handleEditorAgentActions,
@@ -1123,17 +1516,20 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // above, scoped to the four retrofit tools (navigateSymbol/searchWorkspace/queryGit/
   // requestVerification). EditorAgentToolHost's first production consumer.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/agent/producer/turn",
     handler: handleEditorAgentProducerTurn,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/agent/events",
     handler: handleEditorAgentEvents,
   },
   // Issue #1395 (ADR-0062) — read-only bounded audit feed of recent agent editor actions.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/agent/audit",
     handler: handleEditorAgentAudit,
@@ -1141,71 +1537,85 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // Issue #1381 (ADR-0069) — read-only, content-free LSP process lifecycle status feed. Env-gated
   // default-OFF via KEIKO_EDITOR_LSP_STATUS (404 until an operator opts in). No CSP change needed.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/lsp/status",
     handler: (ctx, deps) => handleEditorLspStatus(ctx, { env: deps.env }),
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/lsp/settings",
     handler: handleGetManagedLspControl,
   },
   {
+    authority: "human",
     method: "PUT",
     pattern: "/api/editor/lsp/settings",
     handler: handlePutManagedLspControl,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/workspace-watch/snapshot",
     handler: handleEditorWorkspaceWatchSnapshot,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/workspace-watch/health",
     handler: handleEditorWorkspaceWatchHealth,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/workspace-watch/events",
     handler: handleEditorWorkspaceWatchEvents,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/settings/events",
     handler: handleEditorSettingsEvents,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/settings",
     handler: handleGetEditorSettings,
   },
   {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/editor/settings",
     handler: handlePatchEditorSettings,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/settings/profiles",
     handler: handleGetEditorProfiles,
   },
   {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/editor/settings/profiles",
     handler: handlePatchEditorProfiles,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/settings/profiles/export",
     handler: handleExportEditorProfile,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/settings/profiles/import/preview",
     handler: handlePreviewEditorProfileImport,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/settings/profiles/import/apply",
     handler: handleApplyEditorProfileImport,
@@ -1213,41 +1623,49 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // ADR-0136 D7 — the only dedicated activation routes. They mutate the canonical M7
   // debuggingEnabled setting and synchronously revoke a live session when it narrows.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/settings/debug/activate",
     handler: handleActivateDebugActivation,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/settings/debug/deactivate",
     handler: handleDeactivateDebugActivation,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/snippets/events",
     handler: handleWorkspaceSnippetsEvents,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/snippets",
     handler: handleGetWorkspaceSnippets,
   },
   {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/editor/snippets",
     handler: handleMutateWorkspaceSnippets,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/snippets/validate",
     handler: handleValidateWorkspaceSnippets,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/snippets/preview",
     handler: handlePreviewWorkspaceSnippet,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/local-knowledge/retrieve",
     handler: handleEditorLocalKnowledgeRetrieve,
@@ -1257,31 +1675,37 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // shared enforce-or-fail-closed primitive, streaming content-free lifecycle events over SSE. Literal
   // catalog/events paths register before the `:runId` route.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/verification/catalog",
     handler: handleVerificationCatalog,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/verification/events",
     handler: handleVerificationEvents,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/verification/trust",
     handler: handleGrantWorkspaceScriptTrust,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/editor/verification/trust",
     handler: handleRevokeWorkspaceScriptTrust,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/verification/runs",
     handler: handleCreateVerificationRun,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/editor/verification/runs/:runId",
     handler: handleDeleteVerificationRun,
@@ -1291,217 +1715,310 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // reuses the SAME keiko-verification execution path as the human run affordance; returns a redacted
   // report. A distinct literal path — never captured by the `runs/:runId` matcher above.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/editor/verification/agent-runs",
     handler: handleEditorAgentVerificationRun,
   },
   // Issue #198 audit fix — live capsule detail/health routes for the Local Knowledge UI.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/local-knowledge/capsules",
     handler: handleListLocalKnowledgeCapsules,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/capsules",
     handler: handleCreateLocalKnowledgeCapsule,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/local-knowledge/capsule-sets",
     handler: handleListLocalKnowledgeCapsuleSets,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/capsule-sets",
     handler: handleCreateLocalKnowledgeCapsuleSet,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/local-knowledge/capsule-sets/:capsuleSetId",
     handler: handleDeleteLocalKnowledgeCapsuleSet,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/local-knowledge/capsules/:capsuleId",
     handler: handleGetLocalKnowledgeCapsule,
   },
   {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/local-knowledge/capsules/:capsuleId",
     handler: handleUpdateLocalKnowledgeCapsule,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/capsules/:capsuleId/index",
     handler: handleStartLocalKnowledgeCapsuleIndexing,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/local-knowledge/capsules/:capsuleId/index",
     handler: handleCancelLocalKnowledgeCapsuleIndexing,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/capsules/:capsuleId/connection",
     handler: handleConnectLocalKnowledgeCapsule,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/local-knowledge/capsules/:capsuleId/connection",
     handler: handleDisconnectLocalKnowledgeCapsule,
   },
   {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/local-knowledge/capsules/:capsuleId/sources/:sourceId/root",
     handler: handleRebindLocalKnowledgeCapsuleSource,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/local-knowledge/capsules/:capsuleId",
     handler: handleDeleteLocalKnowledgeCapsule,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/capsules/:capsuleId/reindex",
     handler: handleReindexLocalKnowledgeCapsule,
   },
   // Retained HTML manual refresh and job status for existing pods.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/manual-pods/refresh",
     handler: handleRefreshHtmlManualPod,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/local-knowledge/manual-pods/jobs/:jobId",
     handler: handleGetHtmlManualPodJob,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/manual-citation/check",
     handler: handleCheckHtmlManualCitation,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/citation-preview/status",
     handler: handleGetPdfCitationPreviewStatus,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/citation-preview/authorize",
     handler: handleAuthorizePdfCitationPreview,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/citation-preview/open",
     handler: handleOpenPdfCitationPreviewSession,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/local-knowledge/citation-preview/sessions/:sessionHandle/document",
     handler: handleGetPdfCitationPreviewDocument,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/local-knowledge/citation-preview/sessions/:sessionHandle",
     handler: handleClosePdfCitationPreviewSession,
   },
   // Issues #209/#211 — MemoriaViva governance routes (Epic #204).
-  { method: "GET", pattern: "/api/memory", handler: handleListMemories },
+  { authority: "human", method: "GET", pattern: "/api/memory", handler: handleListMemories },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/memory/autonomy-policy",
     handler: handleGetMemoryAutonomyPolicy,
   },
   {
+    authority: "human",
     method: "PUT",
     pattern: "/api/memory/autonomy-policy",
     handler: handlePutMemoryAutonomyPolicy,
   },
-  { method: "GET", pattern: "/api/memory/enablement", handler: handleGetMemoryEnablement },
-  { method: "PUT", pattern: "/api/memory/enablement", handler: handlePutMemoryEnablement },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/memory/enablement",
+    handler: handleGetMemoryEnablement,
+  },
+  {
+    authority: "human",
+    method: "PUT",
+    pattern: "/api/memory/enablement",
+    handler: handlePutMemoryEnablement,
+  },
   // #3385: the in-product grant/revoke surface for the GitHub issue reader, scoped to one local
   // checkout (not to the remote whose issues it reads — see githubIssueReaderAuthorization.ts). The
   // caller names a registered project; the server refuses an unregistered path and derives the
   // content-free identity itself.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/issue/preview",
     handler: handleCodingWorkbenchIssuePreview,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/github-authorization",
     handler: handleGetGitHubIssueReaderAuthorization,
   },
   {
+    authority: "human",
     method: "PUT",
     pattern: "/api/coding-workbench/github-authorization",
     handler: handlePutGitHubIssueReaderAuthorization,
   },
-  { method: "GET", pattern: "/api/memory/tombstones", handler: handleListMemoryTombstones },
-  { method: "POST", pattern: "/api/memory/forget", handler: handleForgetMemories },
-  { method: "GET", pattern: "/api/memory/:id", handler: handleGetMemory },
-  { method: "PATCH", pattern: "/api/memory/:id", handler: handleEditMemory },
-  { method: "POST", pattern: "/api/memory/:id/correct", handler: handleCorrectMemory },
-  { method: "POST", pattern: "/api/memory/:id/pin", handler: handlePinMemory },
-  { method: "POST", pattern: "/api/memory/:id/unpin", handler: handleUnpinMemory },
-  { method: "POST", pattern: "/api/memory/:id/forget", handler: handleForgetMemory },
-  { method: "DELETE", pattern: "/api/memory/:id", handler: handleDeleteMemory },
-  // Issue #212 — Conversation Center memory wiring.
-  { method: "POST", pattern: "/api/memory/context", handler: handleMemoryRetrieveContext },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/memory/tombstones",
+    handler: handleListMemoryTombstones,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/memory/forget",
+    handler: handleForgetMemories,
+  },
+  { authority: "human", method: "GET", pattern: "/api/memory/:id", handler: handleGetMemory },
+  { authority: "human", method: "PATCH", pattern: "/api/memory/:id", handler: handleEditMemory },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/memory/:id/correct",
+    handler: handleCorrectMemory,
+  },
+  { authority: "human", method: "POST", pattern: "/api/memory/:id/pin", handler: handlePinMemory },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/memory/:id/unpin",
+    handler: handleUnpinMemory,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/memory/:id/forget",
+    handler: handleForgetMemory,
+  },
+  { authority: "human", method: "DELETE", pattern: "/api/memory/:id", handler: handleDeleteMemory },
+  // Issue #212 — Conversation Center memory wiring.
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/memory/context",
+    handler: handleMemoryRetrieveContext,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/memory/capture-from-conversation",
     handler: handleMemoryCaptureFromConversation,
   },
   // Issue #204 — bounded, user-triggerable memory maintenance (consolidate + decay + forget).
-  { method: "POST", pattern: "/api/memory/maintenance", handler: handleRunMaintenance },
-  // ADR-0017 — browser tool (BYO Chrome over CDP).
-  { method: "GET", pattern: "/api/browser/status", handler: handleBrowserStatus },
-  { method: "POST", pattern: "/api/browser/sessions", handler: handleCreateBrowserSession },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/memory/maintenance",
+    handler: handleRunMaintenance,
+  },
+  // ADR-0017 — browser tool (BYO Chrome over CDP).
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/browser/status",
+    handler: handleBrowserStatus,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/browser/sessions",
+    handler: handleCreateBrowserSession,
+  },
+  {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/browser/sessions/:sessionId",
     handler: handleDeleteBrowserSession,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/browser/sessions/:sessionId/navigate",
     handler: handleBrowserNavigate,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/browser/sessions/:sessionId/screenshot",
     handler: handleBrowserScreenshot,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/browser/sessions/:sessionId/apply",
     handler: handleBrowserApplyScreenshot,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/browser/sessions/:sessionId/content",
     handler: handleBrowserContent,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/browser/sessions/:sessionId/events",
     handler: handleBrowserEvents,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/human-inputs/:requestId",
     handler: handleGetJiraHumanInput,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/human-inputs/:requestId",
     handler: handleSubmitJiraHumanInput,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/atlassian-connectors/human-inputs/:requestId",
     handler: handleCancelJiraHumanInput,
@@ -1512,26 +2029,31 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // probe against the configured base URL returning the closed status union. POST/PATCH/DELETE inherit
   // the server CSRF + JSON content-type gate.
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/credentials",
     handler: handleListAtlassianConnectorCredentials,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/credentials",
     handler: handleCreateAtlassianConnectorCredential,
   },
   {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/atlassian-connectors/credentials/:authRef",
     handler: handleUpdateAtlassianConnectorCredential,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/atlassian-connectors/credentials/:authRef",
     handler: handleDeleteAtlassianConnectorCredential,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/credentials/:authRef/verify",
     handler: handleVerifyAtlassianConnectorCredential,
@@ -1541,46 +2063,55 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // approved scope), poll status/progress, cancel, and the content-free connector activity trail.
   // A poll-with-cancel job model: start, poll status and progress, cancel.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/credentials/:authRef/sync-jobs",
     handler: handleStartAtlassianConnectorSync,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/sync-jobs/:jobId",
     handler: handleGetAtlassianConnectorSyncJob,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/sync-jobs/:jobId/cancel",
     handler: handleCancelAtlassianConnectorSyncJob,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/credentials/:authRef/activity",
     handler: handleListAtlassianConnectorActivity,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/credentials/:authRef/actions",
     handler: handleExecuteAtlassianConnectorAction,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/action-approvals",
     handler: handleListAtlassianConnectorActionApprovals,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/action-approvals/:approvalId",
     handler: handleGetAtlassianConnectorActionApproval,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/action-approvals/:approvalId/approve",
     handler: handleApproveAtlassianConnectorActionApproval,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/action-approvals/:approvalId/reject",
     handler: handleRejectAtlassianConnectorActionApproval,
@@ -1589,37 +2120,57 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // Authorisation defaults to FALSE; only flips on explicit gateway-config flags.
   // No outbound network call; no provider SDK import.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/sources/select",
     handler: handleQiSourceSelect,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/sources/dryrun-figma",
     handler: handleQiDryRunFigma,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/sources/dryrun-jira",
     handler: handleQiDryRunJira,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/quality-intelligence/sources/capabilities",
     handler: handleQiCapabilities,
   },
   // Epic #1307 / Issue #1314 — Prompt Enhancer governed BFF route (additive). Composes the
   // deterministic enhancer core (#1309–#1313) through the Model Gateway; never dispatches a model.
-  { method: "POST", pattern: "/api/prompt-enhancement", handler: handlePromptEnhancement },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/prompt-enhancement",
+    handler: handlePromptEnhancement,
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: "/api/prompt-enhancement/evidence/:runId",
     handler: handlePromptEnhancementEvidence,
   },
   // Issue #280 (Epic #270) — Quality Intelligence UI read routes (additive). Composed from
   // keiko-evidence UNCHANGED (ADR-0023 D8).
-  { method: "GET", pattern: "/api/quality-intelligence/runs", handler: handleListQiRuns },
-  { method: "GET", pattern: "/api/quality-intelligence/runs/:id", handler: handleGetQiRun },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/quality-intelligence/runs",
+    handler: handleListQiRuns,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/quality-intelligence/runs/:id",
+    handler: handleGetQiRun,
+  },
   // QI model orchestration policy: local persisted defaults + preflight.
   ...QI_MODEL_POLICY_ROUTE_GROUP,
   // Issue #273/#280 (Epic #270) — Quality Intelligence run execution: start (SSE progress stream)
@@ -1646,47 +2197,131 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // `:id`-templated routes so matchRoute returns the literal handler instead of binding
   // "validate" / "impact" / "health" / "events" to the `:id` param. Internal route #11
   // (events) returns the STREAMING sentinel from `handleRelationshipEvents`.
-  { method: "POST", pattern: "/api/relationships/validate", handler: handleRelationshipValidate },
-  { method: "GET", pattern: "/api/relationships/impact", handler: handleRelationshipImpact },
-  { method: "GET", pattern: "/api/relationships/health", handler: handleRelationshipHealth },
-  { method: "GET", pattern: "/api/relationships/events", handler: handleRelationshipEvents },
-  { method: "POST", pattern: "/api/relationships", handler: handleRelationshipCreate },
-  { method: "GET", pattern: "/api/relationships", handler: handleRelationshipList },
-  { method: "GET", pattern: "/api/relationships/:id", handler: handleRelationshipGet },
-  { method: "PATCH", pattern: "/api/relationships/:id", handler: handleRelationshipPatch },
-  { method: "DELETE", pattern: "/api/relationships/:id", handler: handleRelationshipDelete },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/relationships/validate",
+    handler: handleRelationshipValidate,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/relationships/impact",
+    handler: handleRelationshipImpact,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/relationships/health",
+    handler: handleRelationshipHealth,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/relationships/events",
+    handler: handleRelationshipEvents,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/relationships",
+    handler: handleRelationshipCreate,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/relationships",
+    handler: handleRelationshipList,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/relationships/:id",
+    handler: handleRelationshipGet,
+  },
+  {
+    authority: "human",
+    method: "PATCH",
+    pattern: "/api/relationships/:id",
+    handler: handleRelationshipPatch,
+  },
+  {
+    authority: "human",
+    method: "DELETE",
+    pattern: "/api/relationships/:id",
+    handler: handleRelationshipDelete,
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: "/api/relationships/:id/dependencies",
     handler: handleRelationshipDependencies,
   },
-  { method: "GET", pattern: "/api/relationships/:id/explain", handler: handleRelationshipExplain },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/relationships/:id/explain",
+    handler: handleRelationshipExplain,
+  },
   // Epic #750, Issue #756 — Figma Snapshot UI routes. PAT stays server-side; UI-safe projection only.
   // POST triggers a bounded snapshot-build from a board link; GET loads the stored summary.
   // Token: resolved server-side from vault, config, or FIGMA_ACCESS_TOKEN env; never in response.
-  { method: "POST", pattern: "/api/figma/snapshots", handler: handleFigmaTriggerSnapshot },
-  { method: "GET", pattern: "/api/figma/snapshots", handler: handleFigmaListSnapshots },
-  { method: "GET", pattern: "/api/figma/snapshots/:runId", handler: handleFigmaLoadSnapshot },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/figma/snapshots",
+    handler: handleFigmaTriggerSnapshot,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/figma/snapshots",
+    handler: handleFigmaListSnapshots,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/figma/snapshots/:runId",
+    handler: handleFigmaLoadSnapshot,
+  },
+  {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/figma/snapshots/:runId",
     handler: handleFigmaUpdateSnapshotMetadata,
   },
-  { method: "DELETE", pattern: "/api/figma/snapshots/:runId", handler: handleFigmaDeleteSnapshot },
   {
+    authority: "human",
+    method: "DELETE",
+    pattern: "/api/figma/snapshots/:runId",
+    handler: handleFigmaDeleteSnapshot,
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: "/api/figma/snapshots/:runId/screens/:screenId/json",
     handler: handleFigmaInspectSnapshotScreenJson,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/figma/snapshots/:runId/screens/:screenIndex/image",
     handler: handleFigmaLoadSnapshotImage,
   },
   // Epic #750 #758/#760 — operator revokes the stored encrypted PAT (audited key removal).
-  { method: "DELETE", pattern: "/api/figma/token", handler: handleFigmaRevokeToken },
+  {
+    authority: "human",
+    method: "DELETE",
+    pattern: "/api/figma/token",
+    handler: handleFigmaRevokeToken,
+  },
   // Epic #750 #755 — design-to-code: emit reviewable HTML/CSS from a stored snapshot.
-  { method: "POST", pattern: "/api/figma/snapshots/:runId/code", handler: handleFigmaGenerateCode },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/figma/snapshots/:runId/code",
+    handler: handleFigmaGenerateCode,
+  },
   // Issue #281 (Epic #270) — Conversation Center → QI workflow handoff route group.
   // Single POST seam; the body is a typed `QualityIntelligenceConversationCenterHandoff`
   // envelope (refs only, no chat content). Registered as a sibling group so concurrent
@@ -1747,6 +2382,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // approval and executes through the existing governed body-only PATCH. CSRF + JSON content-type
   // enforced centrally for POST, same posture as connect/refresh above.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-change/apply-description",
     handler: dispatchGitChangeApplyDescription,
@@ -1765,6 +2401,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // union above; content-bearing reads fail closed to a content-free projection without a session.
   ...CODING_APP_SESSION_ROUTE_GROUP,
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/open-browser",
     handler: handleLauncherBrowserOpen,
@@ -1777,9 +2414,20 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // Browser-side diagnostic ingest (Wave 5 of epic #3233): a bounded, redaction-checked crash/error
   // report from the UI's client-diagnostics sink, joined to the server request it describes via
   // `correlationId`. See client-diagnostics-routes.ts for the trust boundary this route enforces.
-  { method: "POST", pattern: "/api/diagnostics/client", handler: handleClientDiagnosticIngest },
-  { method: "POST", pattern: "/api/diagnostics/report", handler: handleCreateSupportReport },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/diagnostics/client",
+    handler: handleClientDiagnosticIngest,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/diagnostics/report",
+    handler: handleCreateSupportReport,
+  },
+  {
+    authority: "human",
     method: "GET",
     pattern: "/api/diagnostics/report/download/:downloadId",
     handler: handleDownloadSupportReport,
@@ -1789,18 +2437,21 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   ...JIRA_DRAFT_ROUTE_GROUP,
   // #4351: a person's explicit pick of a chat model starts the one check of that model.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/gateway/readiness/selection",
     handler: handleGatewaySelectionCheck,
   },
   // ADR-0171 D2 (amended 2026-11-16): a person takes an activated chat model out of use again.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/gateway/readiness/deactivation",
     handler: handleGatewayDeactivation,
   },
   // #4443: an explicit saved text citation can resolve an ordinary Editor target.
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/local-knowledge/citation-preview/editor-target",
     handler: handleKnowledgeCitationEditorTarget,

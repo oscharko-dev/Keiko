@@ -986,6 +986,16 @@ export async function handleGitChangeRefresh(
 // ─── Route group ────────────────────────────────────────────────────────────────────────────────
 
 export const GIT_CHANGE_ROUTE_GROUP: readonly RouteDefinition[] = [
-  { method: "POST", pattern: "/api/git-change/connect", handler: handleGitChangeConnect },
-  { method: "POST", pattern: "/api/git-change/refresh", handler: handleGitChangeRefresh },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/git-change/connect",
+    handler: handleGitChangeConnect,
+  },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/git-change/refresh",
+    handler: handleGitChangeRefresh,
+  },
 ];

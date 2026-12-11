@@ -85,6 +85,7 @@ export function exportJiraReportRoute(ctx: RouteContext, deps: UiHandlerDeps): R
 
 export const JIRA_REPORT_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/jira-reports/:reportId/export",
     handler: exportJiraReportRoute,

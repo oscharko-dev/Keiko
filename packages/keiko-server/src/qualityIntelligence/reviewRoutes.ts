@@ -258,5 +258,10 @@ export async function handleQiReview(ctx: RouteContext, deps: UiHandlerDeps): Pr
 }
 
 export const QI_REVIEW_ROUTE_GROUP: readonly RouteDefinition[] = [
-  { method: "POST", pattern: "/api/quality-intelligence/runs/:id/review", handler: handleQiReview },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/quality-intelligence/runs/:id/review",
+    handler: handleQiReview,
+  },
 ];

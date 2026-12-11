@@ -473,6 +473,7 @@ export const handleGitDeliveryActionSheet = createHandleGitDeliveryActionSheet()
 // QI_HANDOFF_ROUTE_GROUP, so concurrent #470 epic merges stay merge-safe.
 export const GIT_DELIVERY_ACTION_SHEET_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/action-sheet",
     handler: handleGitDeliveryActionSheet,

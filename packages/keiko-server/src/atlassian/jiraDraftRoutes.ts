@@ -74,6 +74,7 @@ export function readJiraDraftRoute(ctx: RouteContext, deps: UiHandlerDeps): Rout
 
 export const JIRA_DRAFT_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/jira-drafts/:draftId",
     handler: readJiraDraftRoute,

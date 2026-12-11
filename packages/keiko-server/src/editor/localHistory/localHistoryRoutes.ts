@@ -256,21 +256,25 @@ export async function handleDeleteEditorLocalHistory(
 
 export const EDITOR_LOCAL_HISTORY_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/local-history",
     handler: handleListEditorLocalHistory,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/editor/local-history/:entryRef",
     handler: handleReadEditorLocalHistory,
   },
   {
+    authority: "human",
     method: "PATCH",
     pattern: "/api/editor/local-history/:entryRef",
     handler: handlePinEditorLocalHistory,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/editor/local-history/:entryRef",
     handler: handleDeleteEditorLocalHistory,

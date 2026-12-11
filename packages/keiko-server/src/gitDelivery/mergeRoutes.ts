@@ -477,16 +477,19 @@ export const createGitDeliveryMergeRouteGroup = (
   options: GitDeliveryMergeRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/merge/preview",
     handler: createHandleMergePreview(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/merge/approve",
     handler: createHandleMergeApprove(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/merge/execute",
     handler: createHandleMergeExecute(options),

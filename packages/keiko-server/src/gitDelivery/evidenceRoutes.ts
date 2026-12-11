@@ -134,6 +134,7 @@ export const handleGitDeliveryEvidenceExport = createHandleGitDeliveryEvidenceEx
 // GIT_DELIVERY_ACTION_SHEET_ROUTE_GROUP so concurrent #470 epic merges stay merge-safe.
 export const GIT_DELIVERY_EVIDENCE_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/git-delivery/evidence",
     handler: handleGitDeliveryEvidenceExport,

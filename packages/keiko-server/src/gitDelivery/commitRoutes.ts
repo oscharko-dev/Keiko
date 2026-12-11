@@ -1927,21 +1927,25 @@ export const createGitDeliveryCommitRouteGroup = (
   options: GitDeliveryCommitRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/preview",
     handler: createHandleCommitPreview(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/draft",
     handler: createHandleCommitDraft(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/approve",
     handler: createHandleCommitApprove(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/execute",
     handler: createHandleCommitExecute(options),

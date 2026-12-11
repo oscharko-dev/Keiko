@@ -459,6 +459,7 @@ export async function handleQiTraceabilityExport(
 
 export const QI_TRACEABILITY_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/traceability",
     handler: handleQiTraceabilityExport,

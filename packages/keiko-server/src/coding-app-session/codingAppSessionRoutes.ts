@@ -1042,41 +1042,49 @@ export function handleCodingAppSessionSignOut(ctx: RouteContext, deps: UiHandler
 
 export const CODING_APP_SESSION_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/pair",
     handler: handleCodingAppSessionPair,
   },
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/local-session",
     handler: handleCodingAppSessionLocalSession,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel",
     handler: handleCodingAppSessionChannelSnapshot,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/stream",
     handler: handleCodingAppSessionChannelStream,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/answer",
     handler: handleCodingAppSessionAnswerPage,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/tool-detail",
     handler: handleCodingAppSessionToolDetail,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/rotate",
     handler: handleCodingAppSessionRotate,
   },
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/sign-out",
     handler: handleCodingAppSessionSignOut,

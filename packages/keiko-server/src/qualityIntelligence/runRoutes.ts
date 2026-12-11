@@ -729,8 +729,14 @@ export function handleCancelQiRun(ctx: RouteContext, _deps: UiHandlerDeps): Rout
 }
 
 export const QI_RUN_EXECUTION_ROUTE_GROUP: readonly RouteDefinition[] = [
-  { method: "POST", pattern: "/api/quality-intelligence/runs", handler: handleStartQiRun },
   {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/quality-intelligence/runs",
+    handler: handleStartQiRun,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/cancel",
     handler: handleCancelQiRun,

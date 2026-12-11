@@ -86,11 +86,13 @@ export const handleDecideChatWriteApproval = decideChatConsent(
 // The cookie projection in `sessionCookie.ts` is exactly the prefix of these two routes.
 export const CHAT_WRITE_APPROVAL_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/chat-write-approval/:approvalId",
     handler: handleGetChatWriteApproval,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/atlassian-connectors/chat-write-approval/:approvalId",
     handler: handleDecideChatWriteApproval,

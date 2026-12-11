@@ -407,6 +407,7 @@ export async function handleCodingContextPack(
 
 export const CODING_CONTEXT_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/context/packs",
     handler: handleCodingContextPack,

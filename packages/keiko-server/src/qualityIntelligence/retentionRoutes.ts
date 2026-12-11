@@ -88,5 +88,10 @@ export function handleQiDeleteRun(ctx: RouteContext, deps: UiHandlerDeps): Route
 }
 
 export const QI_RETENTION_ROUTE_GROUP: readonly RouteDefinition[] = [
-  { method: "DELETE", pattern: "/api/quality-intelligence/runs/:id", handler: handleQiDeleteRun },
+  {
+    authority: "human",
+    method: "DELETE",
+    pattern: "/api/quality-intelligence/runs/:id",
+    handler: handleQiDeleteRun,
+  },
 ];

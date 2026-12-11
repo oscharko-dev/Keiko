@@ -482,6 +482,7 @@ export const handleQiHandoff = createHandleQiHandoff();
 // route table, so the merge surface here is a single array literal.
 export const QI_HANDOFF_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/handoff",
     handler: handleQiHandoff,

@@ -553,16 +553,19 @@ export const createGitDeliveryPushRouteGroup = (
   options: GitDeliveryPushRouteOptions = {},
 ): readonly RouteDefinition[] => [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/push/preview",
     handler: createHandlePushPreview(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/push/approve",
     handler: createHandlePushApprove(options),
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/push/execute",
     handler: createHandlePushExecute(options),

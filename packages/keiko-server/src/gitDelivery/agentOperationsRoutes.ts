@@ -636,6 +636,7 @@ export async function handleGitAgentOperation(
 
 export const GIT_AGENT_OPERATION_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/git/agent/operations",
     handler: handleGitAgentOperation,

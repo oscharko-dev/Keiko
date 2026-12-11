@@ -379,6 +379,7 @@ export async function handleQiEditCandidate(
 
 export const QI_EDIT_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/edit",
     handler: handleQiEditCandidate,

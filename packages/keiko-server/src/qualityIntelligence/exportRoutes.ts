@@ -822,5 +822,10 @@ function serialiseExport(
 }
 
 export const QI_EXPORT_ROUTE_GROUP: readonly RouteDefinition[] = [
-  { method: "POST", pattern: "/api/quality-intelligence/runs/:id/export", handler: handleQiExport },
+  {
+    authority: "human",
+    method: "POST",
+    pattern: "/api/quality-intelligence/runs/:id/export",
+    handler: handleQiExport,
+  },
 ];

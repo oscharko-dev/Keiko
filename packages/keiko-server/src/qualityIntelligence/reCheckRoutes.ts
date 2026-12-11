@@ -1809,11 +1809,13 @@ export async function handleQiRegenerateStale(
 
 export const QI_RECHECK_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/re-check",
     handler: handleQiReCheck,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/regenerate-stale",
     handler: handleQiRegenerateStale,

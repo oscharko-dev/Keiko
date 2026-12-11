@@ -621,16 +621,19 @@ export async function handlePreflightQiModelPolicy(
 
 export const QI_MODEL_POLICY_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/quality-intelligence/model-policy",
     handler: handleGetQiModelPolicy,
   },
   {
+    authority: "human",
     method: "PUT",
     pattern: "/api/quality-intelligence/model-policy",
     handler: handlePutQiModelPolicy,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/model-policy/preflight",
     handler: handlePreflightQiModelPolicy,

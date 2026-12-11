@@ -384,24 +384,38 @@ export function handleFocusWorkspaceRoot(
 }
 
 export const WORKSPACE_MANIFEST_ROUTE_GROUP: readonly RouteDefinition[] = [
-  { method: "GET", pattern: "/api/workspaces", handler: handleListWorkspaceManifests },
-  { method: "GET", pattern: "/api/workspaces/:workspaceId", handler: handleGetWorkspaceManifest },
   {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/workspaces",
+    handler: handleListWorkspaceManifests,
+  },
+  {
+    authority: "human",
+    method: "GET",
+    pattern: "/api/workspaces/:workspaceId",
+    handler: handleGetWorkspaceManifest,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/workspaces/:workspaceId/roots",
     handler: handleAddWorkspaceRoot,
   },
   {
+    authority: "human",
     method: "DELETE",
     pattern: "/api/workspaces/:workspaceId/roots/:rootRef",
     handler: handleRemoveWorkspaceRoot,
   },
   {
+    authority: "human",
     method: "PUT",
     pattern: "/api/workspaces/:workspaceId/roots/order",
     handler: handleReorderWorkspaceRoots,
   },
   {
+    authority: "human",
     method: "PUT",
     pattern: "/api/workspaces/:workspaceId/focus",
     handler: handleFocusWorkspaceRoot,
