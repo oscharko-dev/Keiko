@@ -59,8 +59,11 @@ function holdsToken(path: string, token: string): boolean {
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as { readonly token?: unknown };
     return raw.token === token;
-  } catch {
-    // Absent or unreadable: nothing of this instance's is left to remove.
+  } catch (error) {
+    // Absent: nothing of this instance's is left to remove. Anything else is recorded and the
+    // file is left alone, because it cannot be shown to be this instance's.
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : "";
+    if (code !== "ENOENT") reportFailure("operator-capability.dispose", error);
     return false;
   }
 }
