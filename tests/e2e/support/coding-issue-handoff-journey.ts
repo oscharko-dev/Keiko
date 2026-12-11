@@ -154,10 +154,10 @@ async function pushCandidate(page: Page): Promise<void> {
   expect(await handoffSnapshot(page)).not.toHaveProperty("pendingPermission");
   await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
   const proposalId = requireDeliveryProposalId(proposal, "push");
-  expect(await handoffControl("push-execute", proposalId)).toHaveProperty(
-    "draftDelivery.status",
-    "recorded",
-  );
+  const pushed = await handoffControl("push-execute", proposalId);
+  expect(pushed).toHaveProperty("draftDelivery.status", "recorded");
+  // A recorded outcome includes recovery; report a failed first push at its source.
+  expect(pushed).toHaveProperty("draftDelivery.record.phase", "pushed");
 }
 async function createPullRequestCandidate(page: Page): Promise<void> {
   const proposal = await handoffControl("pr-propose");

@@ -1,6 +1,6 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,15 +13,22 @@ test.afterAll(() => {
   }
 });
 
+// The server reports canonical paths (macOS resolves `/var/…` to `/private/var/…`), and the mocked
+// BFF compares roots exactly, so the fixtures live under the canonical temp directory, as
+// `e2eStateDir` does.
+function canonicalTempDir(): string {
+  return realpathSync(tmpdir());
+}
+
 function createProject(): string {
-  const root = mkdtempSync(join(tmpdir(), "keiko-e2e-git-"));
+  const root = mkdtempSync(join(canonicalTempDir(), "keiko-e2e-git-"));
   tempProjects.push(root);
   writeFileSync(join(root, "package.json"), '{"name":"old"}\n', "utf8");
   return root;
 }
 
 function createNestedProject(): { readonly parent: string; readonly nested: string } {
-  const parent = mkdtempSync(join(tmpdir(), "keiko-e2e-git-parent-"));
+  const parent = mkdtempSync(join(canonicalTempDir(), "keiko-e2e-git-parent-"));
   const nested = join(parent, "SpringAI Showcase");
   tempProjects.push(parent);
   mkdirSync(nested);

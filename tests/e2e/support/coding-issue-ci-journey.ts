@@ -139,6 +139,8 @@ export async function pushCiCandidate(page: Page): Promise<void> {
   const proposalId = requireDeliveryProposalId(proposal, "push");
   const pushed = await ciControl("push-execute", proposalId);
   expect(pushed).toHaveProperty("draftDelivery.status", "recorded");
+  // A recorded outcome includes recovery; report a failed first push at its source.
+  expect(pushed).toHaveProperty("draftDelivery.record.phase", "pushed");
   expect(await ciSnapshot(page)).not.toHaveProperty("ciReadiness");
 }
 export async function startCiDraft(page: Page, issue: number): Promise<void> {

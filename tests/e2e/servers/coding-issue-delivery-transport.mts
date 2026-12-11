@@ -258,7 +258,7 @@ function pinnedCredentialHost(
     return config.some((arg) => arg.startsWith(`credential.${target.origin}.helper=`));
   const result = spawnSync(input.realGit, [...config, "credential", "fill"], {
     input: `protocol=${target.protocol.slice(0, -1)}\nhost=${target.host}\npath=${target.pathname.slice(1)}\n\n`,
-    stdio: ["pipe", "pipe", "pipe", 3],
+    stdio: ["pipe", "pipe", "pipe"],
     encoding: "utf8",
     timeout: 1_000,
   });
