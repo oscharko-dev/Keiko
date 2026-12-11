@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../coding-app-session/_support.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 // Route integration tests for the #447 reconciliation + repair endpoints. Drives the live
@@ -47,6 +48,7 @@ let repoRoot: string;
 let managedRoot: string;
 let db: DatabaseSync;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let store: WorkspaceInstanceStore;
 let provisioning: WorkspaceProvisioningService;
@@ -78,7 +80,7 @@ async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server
   return startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
   });
 }
 
@@ -137,7 +139,7 @@ async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
 }
 
 async function provision(taskId: string): Promise<WorkspaceInstance> {
-  const res = await fetch(`${baseUrl()}/api/task-workspaces`, {
+  const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
     method: "POST",
     headers: csrfHeaders(),
     body: JSON.stringify({ root: repoRoot, taskId, baseBranch: "main", requestedBy: "u" }),
@@ -147,6 +149,7 @@ async function provision(taskId: string): Promise<WorkspaceInstance> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-recon-static-"));
   repoRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-recon-repo-")));
   managedRoot = join(
@@ -182,7 +185,7 @@ afterEach(async () => {
 describe("GET /api/task-workspaces/reconciliation", () => {
   it("returns a read-only stored-derived report", async () => {
     await provision("t1");
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/task-workspaces/reconciliation?root=${encodeURIComponent(repoRoot)}`,
     );
     expect(res.status).toBe(200);
@@ -193,7 +196,7 @@ describe("GET /api/task-workspaces/reconciliation", () => {
 
   it("returns 503 when reconciliation is not configured", async () => {
     await rebuild({ workspaceReconciliation: undefined });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/reconciliation`);
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/reconciliation`);
     expect(res.status).toBe(503);
   });
 });
@@ -202,7 +205,7 @@ describe("POST /api/task-workspaces/reconciliation", () => {
   it("runs a live reconcile and surfaces a deleted worktree as missing", async () => {
     const instance = await provision("t1");
     rmSync(instance.managedWorktreePath, { recursive: true, force: true });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/reconciliation`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/reconciliation`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ root: repoRoot }),
@@ -214,7 +217,7 @@ describe("POST /api/task-workspaces/reconciliation", () => {
   });
 
   it("rejects the live reconcile without the CSRF guard (403)", async () => {
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/reconciliation`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/reconciliation`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ root: repoRoot }),
@@ -227,7 +230,7 @@ describe("POST /api/task-workspaces/reconciliation", () => {
     setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
     const root = `Patient Jane private root${String.fromCodePoint(0x200b)}`;
     const correlationId = "route-reconcile-invalid-1";
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/reconciliation`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/reconciliation`, {
       method: "POST",
       headers: {
         ...csrfHeaders(),
@@ -253,15 +256,18 @@ describe("POST /api/task-workspaces/:workspaceId/repair", () => {
   it("repairs a missing worktree when operator-approved", async () => {
     const instance = await provision("t1");
     rmSync(instance.managedWorktreePath, { recursive: true, force: true });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/${instance.workspaceId}/repair`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: JSON.stringify({
-        requestedBy: "u",
-        strategy: "recreate-worktree",
-        operatorApproved: true,
-      }),
-    });
+    const res = await browser.fetch(
+      `${baseUrl()}/api/task-workspaces/${instance.workspaceId}/repair`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({
+          requestedBy: "u",
+          strategy: "recreate-worktree",
+          operatorApproved: true,
+        }),
+      },
+    );
     expect(res.status).toBe(200);
     const body = (await res.json()) as { applied: boolean; status: string };
     expect(body.applied).toBe(true);
@@ -271,15 +277,18 @@ describe("POST /api/task-workspaces/:workspaceId/repair", () => {
   it("returns 403 OPERATOR_APPROVAL_REQUIRED without approval", async () => {
     const instance = await provision("t1");
     rmSync(instance.managedWorktreePath, { recursive: true, force: true });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/${instance.workspaceId}/repair`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: JSON.stringify({
-        requestedBy: "u",
-        strategy: "recreate-worktree",
-        operatorApproved: false,
-      }),
-    });
+    const res = await browser.fetch(
+      `${baseUrl()}/api/task-workspaces/${instance.workspaceId}/repair`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({
+          requestedBy: "u",
+          strategy: "recreate-worktree",
+          operatorApproved: false,
+        }),
+      },
+    );
     expect(res.status).toBe(403);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("OPERATOR_APPROVAL_REQUIRED");
@@ -287,15 +296,18 @@ describe("POST /api/task-workspaces/:workspaceId/repair", () => {
 
   it("rejects repair without the CSRF guard (403)", async () => {
     const instance = await provision("t1");
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/${instance.workspaceId}/repair`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        requestedBy: "u",
-        strategy: "recreate-worktree",
-        operatorApproved: true,
-      }),
-    });
+    const res = await browser.fetch(
+      `${baseUrl()}/api/task-workspaces/${instance.workspaceId}/repair`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestedBy: "u",
+          strategy: "recreate-worktree",
+          operatorApproved: true,
+        }),
+      },
+    );
     expect(res.status).toBe(403);
   });
 
@@ -304,7 +316,7 @@ describe("POST /api/task-workspaces/:workspaceId/repair", () => {
     setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
     const workspaceId = "Patient Jane private workspace";
     const correlationId = "route-repair-invalid-1";
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/task-workspaces/${encodeURIComponent(workspaceId)}/repair`,
       {
         method: "POST",
@@ -329,7 +341,7 @@ describe("POST /api/task-workspaces/:workspaceId/repair", () => {
 
   it("returns 503 when repair is not configured", async () => {
     await rebuild({ workspaceRepair: undefined });
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/ws_x/repair`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/ws_x/repair`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({
