@@ -3337,6 +3337,9 @@ async function writeFilesContentRoute(
     correlationId: ctx.correlationId,
   });
   notifyHostLspWorkspaceFileChanged(target.realRoot, target.path);
+  // ADR-0141: a person's successful save is explicit activity and renews the browser session's
+  // inactivity deadline; passive reads and polling never do, and the absolute deadline is unchanged.
+  resolveAppSessionReadAuthority(deps, ctx.req);
   const localHistoryProtection = captureNormalFileSave(deps, target, fields, ctx.correlationId);
   return {
     status: 200,
