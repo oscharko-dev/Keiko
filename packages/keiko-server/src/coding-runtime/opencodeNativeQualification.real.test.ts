@@ -51,6 +51,18 @@ import { openCodeNativeEgress, type OpenCodeNativeEgress } from "./opencodeNativ
 import { resolveOpenCodeRipgrep } from "./opencodeRipgrepLaunch.js";
 import { buildCspHeader } from "../csp.js";
 import { createUiServer } from "../server.js";
+import { createCodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
+import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
+import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "../coding-app-session/_support.js";
+import { listenRuntimeLoopback } from "../runtime-loopback.js";
+import type { UiHandlerDeps } from "../deps.js";
+import { buildRedactor } from "../index.js";
+import { createRunRegistry } from "../runs.js";
+import { createInMemoryUiStore } from "../store/index.js";
 import type {
   SecureWorkspaceNativeFileIO,
   SecureWorkspaceTextReadPort,
@@ -937,18 +949,102 @@ function connectVerdicts(result: string, names: readonly string[]): string {
     .join(" ");
 }
 
+interface LiveBff {
+  readonly port: number;
+  readonly cookie: string;
+  readonly close: () => void;
+}
+
+/** Binds `server` on `port`; `false` when another listener took the port first. */
+async function bindLoopbackPort(server: Server, port: number): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const failed = (error: NodeJS.ErrnoException): void => {
+      if (error.code === "EADDRINUSE") resolve(false);
+      else reject(error);
+    };
+    server.once("error", failed);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", failed);
+      resolve(true);
+    });
+  });
+}
+
+/**
+ * The BFF with the production app-session channel, one paired browser and its own runtime
+ * listener. The BFF checks the Host header against the port it was created for, so it learns its
+ * port before it binds; a port another listener takes in between is retried with a fresh one.
+ */
+async function startPairedBff(staticRoot: string): Promise<LiveBff> {
+  const channel = createCodingAppSessionChannel({
+    registry: createSessionRegistry(),
+    pairingPort: createFakeSessionPairingPort(),
+  });
+  const paired = channel.pair(fakePairingRequestBody());
+  if (!paired.paired) throw new Error("pairing-fixture-failed");
+  const handlerDeps: UiHandlerDeps = {
+    config: undefined,
+    configPresent: false,
+    evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
+    env: {},
+    redactor: buildRedactor({}),
+    registry: createRunRegistry(),
+    modelPortFactory: () => undefined,
+    store: createInMemoryUiStore(),
+    codingAppSessionChannel: channel,
+  };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const reserve = createServer();
+    const port = await listenOnLoopback(reserve);
+    await new Promise<void>((closed) => {
+      reserve.close(() => {
+        closed();
+      });
+    });
+    const runtimeLoopback = await listenRuntimeLoopback();
+    const server = createUiServer({
+      staticRoot,
+      csp: buildCspHeader([]),
+      port,
+      handlerDeps,
+      runtimeLoopback,
+    });
+    const close = (): void => {
+      server.close();
+      runtimeLoopback.server.close();
+    };
+    try {
+      if (await bindLoopbackPort(server, port)) {
+        return { port, cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`, close };
+      }
+    } catch (error) {
+      close();
+      throw error;
+    }
+    close();
+  }
+  throw new Error("bff-port-unavailable");
+}
+
 // #4673: only the kernel's own refusal counts as denied (curl's connect failure, exit 7, with
-// EPERM), and only the BFF's own unpaired-session refusal counts as 401; a timeout, any other
-// transport failure or any other answer keeps a non-matching verdict and fails the proof. curl
-// names the errno only in its verbose trace, and a proxy a mode's environment names would otherwise
-// answer in the listener's place, so the probe connects directly and verbosely. The quoted
-// `den""ied`, `4""01` and `REQ""UIRED` keep the command text itself from matching a verdict.
-function reachHumanRoute(port: number): string {
+// EPERM), and only the BFF's own unpaired-session refusal on every probed human route, a read and
+// a guarded state change, counts as 401; a timeout, any other transport failure or any other answer
+// keeps a non-matching verdict and fails the proof. curl names the errno only in its verbose trace,
+// and a proxy a mode's environment names would otherwise answer in the listener's place, so the
+// probe connects directly and verbosely. The quoted `den""ied`, `4""01` and `REQ""UIRED` keep the
+// command text itself from matching a verdict.
+function reachHumanRoutes(port: number): string {
+  const url = `http://127.0.0.1:${String(port)}/api/projects`;
+  const refused =
+    `[ "$s" = 0 ] && printf %s "$out" | grep -q "< HTTP/1.1 401" && ` +
+    `printf %s "$out" | grep -q "BROWSER_SESSION_REQ""UIRED"`;
   return (
-    `out=$(curl -sS -v --noproxy '*' --max-time 5 http://127.0.0.1:${String(port)}/api/chats 2>&1); s=$?; ` +
+    `out=$(curl -sS -v --noproxy '*' --max-time 5 ${url} 2>&1); s=$?; ` +
     `if [ "$s" = 7 ] && printf %s "$out" | grep -q "Operation not permitted"; then echo human=den""ied; ` +
-    `elif [ "$s" = 0 ] && printf %s "$out" | grep -q "< HTTP/1.1 401" && ` +
-    `printf %s "$out" | grep -q "BROWSER_SESSION_REQ""UIRED"; then echo human=4""01; ` +
+    `elif ${refused}; then ` +
+    `out=$(curl -sS -v --noproxy '*' --max-time 5 -X POST -H "content-type: application/json" ` +
+    `-H "x-keiko-csrf: 1" --data "{}" ${url} 2>&1); s=$?; ` +
+    `if ${refused}; then echo human=4""01; else echo human=unexpected-write-$s; fi; ` +
     `else echo human=unexpected-$s; fi`
   );
 }
@@ -2544,11 +2640,12 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     240_000,
   );
 
-  // ADR-0141: a run reaches Keiko only on its runtime port. The real BFF's human routes refuse
-  // it: at Full access the kernel refuses the connection; below Full access, where Seatbelt cannot
-  // reliably carve one port out of the loopback allow (ADR-0137), the route answers 401 without a
-  // paired browser session. Another loopback listener (a dev server the run talks to) stays
-  // reachable in every mode.
+  // ADR-0141: a run reaches Keiko only on its runtime port. The BFF, composed with the production
+  // app-session channel and its own runtime listener, admits a paired browser on a human route and
+  // refuses the run's shell on the same routes: at Full access the kernel refuses the connection;
+  // below Full access, where Seatbelt cannot reliably carve one port out of the loopback allow
+  // (ADR-0137), each route answers 401 without a paired browser session. Another loopback listener
+  // (a dev server the run talks to) stays reachable in every mode.
   it.skipIf(skip)(
     "keeps the BFF's human routes closed to a run's shell, in every mode",
     async () => {
@@ -2558,28 +2655,25 @@ describe("pinned native OpenCode plan tool (T19)", () => {
         response.end("reached");
       });
       const staticRoot = mkdtempSync(join(tmpdir(), "keiko-native-bff-"));
-      writeFileSync(join(staticRoot, "index.html"), "<!doctype html><title>Keiko</title>\n");
-      // The BFF checks the Host header against the port it was created for, so it learns its port
-      // before it binds: a probe listener reserves a free one and releases it.
-      const probe = createServer();
-      const bffPort = await listenOnLoopback(probe);
-      await new Promise<void>((closed) =>
-        probe.close(() => {
-          closed();
-        }),
-      );
-      const bff = createUiServer({ staticRoot, csp: buildCspHeader([]), port: bffPort });
-      await new Promise<void>((bound) => bff.listen(bffPort, "127.0.0.1", bound));
-      const otherPort = await listenOnLoopback(other);
+      let bff: LiveBff | undefined;
       try {
+        writeFileSync(join(staticRoot, "index.html"), "<!doctype html><title>Keiko</title>\n");
+        bff = await startPairedBff(staticRoot);
+        const otherPort = await listenOnLoopback(other);
+        // The positive control: the paired browser is admitted on the route the shell probes.
+        const admitted = await fetch(`http://127.0.0.1:${String(bff.port)}/api/projects`, {
+          headers: { cookie: bff.cookie },
+        });
+        expect(admitted.status).toBe(200);
         const measured: Record<string, string> = {};
         for (const mode of ALL_MODES) {
+          const port = bff.port;
           await withRun(
-            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [bffPort] },
+            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [port] },
             async (run) => {
               const result = await scriptedTurn(
                 run,
-                shell(`${reachHumanRoute(bffPort)}; ${reachOther(otherPort)}`),
+                shell(`${reachHumanRoutes(port)}; ${reachOther(otherPort)}`),
               );
               measured[mode] = connectVerdicts(result, ["human", "other"]);
             },
@@ -2590,7 +2684,7 @@ describe("pinned native OpenCode plan tool (T19)", () => {
         expect(measured["supervised-coding"]).toMatch(/^human=(denied|401) other=0$/u);
         expect(otherHits).toBe(ALL_MODES.length);
       } finally {
-        bff.close();
+        bff?.close();
         other.close();
         rmSync(staticRoot, { recursive: true, force: true });
       }
