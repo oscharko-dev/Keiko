@@ -6,12 +6,33 @@ import { I18nProvider, useTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { LOCAL_SESSION_TIMEOUT_MS } from "@/lib/coding-app-session-client";
 import {
   WORKSPACE_STORAGE_CHANGED_EVENT,
   WorkspaceStorageScopeContext,
 } from "./hooks/workspace-storage";
 import { AppBootPlaceholder, APP_BOOT_RECOVERY_HANDOFF_EVENT } from "./AppBootPlaceholder";
 import styles from "./AppShellBoundary.module.css";
+
+// A chunk that failed to load stays failed for this page, so recovery reloads the page and fetches
+// it again; the surface is never left empty.
+function ConnectionNoticeUnavailable(): ReactNode {
+  const t = useTranslate();
+  return (
+    <div role="alert">
+      <p>{t("workspace.restore.failed")}</p>
+      <button
+        className={styles.action}
+        type="button"
+        onClick={() => {
+          window.location.reload();
+        }}
+      >
+        {t("common.retry")}
+      </button>
+    </div>
+  );
+}
 
 // The connection notice and its optional catalog load only for a browser without a session, so
 // a paired start never fetches them (optional widget locale ownership).
@@ -25,10 +46,18 @@ const BrowserApprovalNotice = dynamic(
           errorKind: "unavailable",
           errorEvidence: clientErrorEvidence(error),
         });
-        return (): null => null;
+        return ConnectionNoticeUnavailable;
       }),
   { ssr: false, loading: () => null },
 );
+
+/** One ownership read: the BFF answers a loopback request well within this bound. */
+const OWNERSHIP_READ_TIMEOUT_MS = 10_000;
+/**
+ * A launcher pairing: its pair and local-session requests are each bounded by
+ * `LOCAL_SESSION_TIMEOUT_MS`; the ownership read that follows has its own bound.
+ */
+const PAIRING_SETTLE_TIMEOUT_MS = 2 * LOCAL_SESSION_TIMEOUT_MS + 5_000;
 
 type RestoreState =
   | { readonly kind: "booting" | "loading" }
@@ -44,31 +73,66 @@ export interface BrowserBoot {
   readonly settled: (signal: AbortSignal) => Promise<unknown>;
 }
 
-function fetchWorkspaceState(signal: AbortSignal): Promise<Response> {
-  return fetch("/api/workspace/state", {
-    cache: "no-store",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
-    signal,
+// Runs `work` under its own deadline that also follows `stop` (unmount, retry); the timer is
+// always released.
+async function withDeadline<T>(
+  stop: AbortSignal,
+  timeoutMs: number,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const abort = (): void => {
+    controller.abort(stop.reason);
+  };
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("The step timed out.", "TimeoutError"));
+  }, timeoutMs);
+  stop.addEventListener("abort", abort, { once: true });
+  if (stop.aborted) abort();
+  try {
+    return await work(controller.signal);
+  } finally {
+    clearTimeout(timer);
+    stop.removeEventListener("abort", abort);
+  }
+}
+
+type OwnershipRead = { readonly status: 401 } | { readonly status: 200; readonly body: unknown };
+
+function readOwnership(stop: AbortSignal): Promise<OwnershipRead> {
+  return withDeadline(stop, OWNERSHIP_READ_TIMEOUT_MS, async (signal) => {
+    const response = await fetch("/api/workspace/state", {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+    if (response.status === 401) return { status: 401 };
+    if (!response.ok) throw new Error("Workspace layout ownership is unavailable.");
+    return { status: 200, body: (await response.json()) as unknown };
   });
 }
 
+function settlePairing(stop: AbortSignal, boot: BrowserBoot): Promise<unknown> {
+  return withDeadline(stop, PAIRING_SETTLE_TIMEOUT_MS, (signal) => boot.settled(signal));
+}
+
 // A paired browser reads at once, so a slow browser inventory never holds the shell. Only a pending
-// launcher pairing, or a refusal that the boot may still repair, waits for the shared boot.
+// launcher pairing, or a refusal that the boot may still repair, waits for the shared boot. The
+// pairing and each ownership read have separate bounds, so a slow but successful pairing still
+// mounts the desktop by itself.
 async function readWorkspaceStorageId(
-  signal: AbortSignal,
+  stop: AbortSignal,
   boot: BrowserBoot | undefined,
 ): Promise<string | undefined> {
-  if (boot?.pairingPending() === true) await boot.settled(signal);
-  let response = await fetchWorkspaceState(signal);
-  if (response.status === 401 && boot !== undefined) {
-    await boot.settled(signal);
-    signal.throwIfAborted();
-    response = await fetchWorkspaceState(signal);
+  if (boot?.pairingPending() === true) await settlePairing(stop, boot);
+  let read = await readOwnership(stop);
+  if (read.status === 401 && boot !== undefined) {
+    await settlePairing(stop, boot);
+    stop.throwIfAborted();
+    read = await readOwnership(stop);
   }
-  if (response.status === 401) return undefined;
-  if (!response.ok) throw new Error("Workspace layout ownership is unavailable.");
-  return workspaceStorageId(await response.json());
+  return read.status === 401 ? undefined : workspaceStorageId(read.body);
 }
 
 function workspaceStorageId(body: unknown): string {
@@ -95,7 +159,6 @@ function useWorkspaceRestoration(boot: BrowserBoot | undefined): {
     setState({ kind: "loading" });
     const controller = new AbortController();
     let stopped = false;
-    const timer = setTimeout(() => controller.abort(), 10_000);
     const correlationId = newClientCorrelationId();
     // Stop the pre-hydration watchdog while the bounded read owns startup.
     window.dispatchEvent(new Event(APP_BOOT_RECOVERY_HANDOFF_EVENT));
@@ -105,12 +168,10 @@ function useWorkspaceRestoration(boot: BrowserBoot | undefined): {
     });
     void readWorkspaceStorageId(controller.signal, boot).then(
       (storageId) => {
-        clearTimeout(timer);
         if (!stopped)
           setState(storageId === undefined ? { kind: "unpaired" } : { kind: "ready", storageId });
       },
       (error: unknown) => {
-        clearTimeout(timer);
         if (stopped) return;
         reportClientDiagnostic("Workspace layout ownership could not be resolved.", {
           correlationId,
@@ -123,7 +184,6 @@ function useWorkspaceRestoration(boot: BrowserBoot | undefined): {
     );
     return (): void => {
       stopped = true;
-      clearTimeout(timer);
       controller.abort();
     };
   }, [attempt, boot]);
