@@ -1097,8 +1097,6 @@ export interface UiHandlerDeps
   readonly codingAppSessionChannel?: CodingAppSessionChannel | undefined;
   /** Content-free native handoff; never returns proof or cookies to its requester. */
   readonly launcherBrowser?: LauncherBrowser | undefined;
-  /** The `keiko task-workspace` CLI's capability for the recovery routes (ADR-0141, #4673). */
-  readonly operatorCapability?: OperatorCapability | undefined;
   // KEIKO-0838 follow-up (#2906 round 3): graph-scoped pairing/rotate denial-window counters for
   // the aggregate diagnostic in codingAppSessionRoutes.ts. One instance per composed deps graph
   // (see assembleUiHandlerDeps), reset on disposal, so two independently composed `UiHandlerDeps`
@@ -1142,6 +1140,8 @@ export interface UiHandlerDeps
   readonly knowledgeChatCatalog?: KnowledgeChatCatalogRuntime;
   /** Hosts the one read tool of a Chat that is connected to exactly one folder. */
   readonly connectedFolderChatCatalog?: ConnectedFolderChatCatalogRuntime;
+  /** The `keiko task-workspace` CLI's capability for the recovery routes (ADR-0141, #4673). */
+  readonly operatorCapability?: OperatorCapability | undefined;
   /** In-memory Jira reports (#4181): the tool resumes them and the export route reads them. */
   readonly jiraReportStore?: JiraReportStore;
   /** In-memory staged backlog drafts (#4178): the staging tool appends, approval and runs read. */
