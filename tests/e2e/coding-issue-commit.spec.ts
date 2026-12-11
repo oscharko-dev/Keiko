@@ -269,6 +269,28 @@ async function startVerified(
   return root;
 }
 
+async function stopRun(page: Page, runId: string | undefined): Promise<void> {
+  const stopped = await page.request.post(
+    `/api/coding-workbench/runtime/runs/${runId ?? ""}/stop`,
+    { headers: CSRF, data: { requestId: runId } },
+  );
+  expect(stopped.ok(), await stopped.text()).toBe(true);
+}
+
+// The terminal outcome a finished journey may settle in. A Full access run whose commit the journey
+// refused never succeeds: ADR-0137 fails it truthfully as `delivery-not-evidenced` when it settles
+// by itself, and the operator stop cancels it otherwise -- in whichever order the two land.
+function settledOutcome(
+  expected: "succeeded" | "undelivered",
+  current: CodingWorkbenchRuntimeSnapshot,
+): string {
+  if (current.state === "cancelled") return "cancelled";
+  if (expected === "succeeded") return current.state === "succeeded" ? "succeeded" : "pending";
+  return current.state === "failed" && current.failureCode === "delivery-not-evidenced"
+    ? "undelivered"
+    : "pending";
+}
+
 async function finish(
   page: Page,
   expected: "succeeded" | "revoked" | "undelivered" = "succeeded",
@@ -279,25 +301,12 @@ async function finish(
     expect(current).toMatchObject({ state: "failed", failureCode: "revoked" });
     return;
   }
-  // A Full access run whose commit the journey refused may settle by itself before the stop lands;
-  // ADR-0137 then fails it truthfully as `delivery-not-evidenced`, never as a success.
-  if (expected === "undelivered" && current.state === "failed") {
-    expect(current).toMatchObject({ state: "failed", failureCode: "delivery-not-evidenced" });
-    return;
-  }
   // Same terminal cleanup as the existing functional harness: a scripted child can settle its
   // stop before the operator request lands. Neither outcome establishes live-model qualification.
-  if (current.state !== "succeeded") {
-    const stopped = await page.request.post(
-      `/api/coding-workbench/runtime/runs/${current.runId ?? ""}/stop`,
-      {
-        headers: CSRF,
-        data: { requestId: current.runId },
-      },
-    );
-    expect(stopped.ok(), await stopped.text()).toBe(true);
-  }
-  await expect.poll(async () => (await snapshot(page)).state).toMatch(/^(?:succeeded|cancelled)$/u);
+  if (current.state !== "succeeded") await stopRun(page, current.runId);
+  const accepted =
+    expected === "succeeded" ? /^(?:succeeded|cancelled)$/u : /^(?:undelivered|cancelled)$/u;
+  await expect.poll(async () => settledOutcome(expected, await snapshot(page))).toMatch(accepted);
 }
 
 for (const mode of ["autonomous-delivery", "supervised-coding", "governed-assist"] as const) {

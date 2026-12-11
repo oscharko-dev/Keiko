@@ -40,6 +40,10 @@ export async function openCodingIssueWorkbench(
     },
     await workspaceStorageArgs(page, { root: repository, windowId: windowId }),
   );
+  // The journey's model starts inactive, as every chat model of a fresh server does; a person
+  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2). Activate
+  // before minting the pairing claim so the activation never spends the claim's validity window.
+  await activateChatModel(page.request, functionalChatModelId());
   const fragment = encodeCodingAppSessionPairingFragment(
     mintLauncherPairingAttestation({
       secret: launcherSecret,
@@ -47,9 +51,6 @@ export async function openCodingIssueWorkbench(
       issuedAtMs: Date.now(),
     }),
   );
-  // The journey's model starts inactive, as every chat model of a fresh server does; a person
-  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
-  await activateChatModel(page.request, functionalChatModelId());
   await page.goto(`/${fragment}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   await expect(page.locator('section[aria-label="Coding Workbench"][data-state]')).toBeVisible();
