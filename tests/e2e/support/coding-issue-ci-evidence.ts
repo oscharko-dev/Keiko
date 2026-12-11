@@ -12,7 +12,7 @@ import { CI_WINDOW_ID, ciControl, ciSnapshot } from "./coding-issue-ci-journey.j
 import {
   ciReadinessProof,
   completeSegmentRecords,
-  terminatedSegmentRecords,
+  settleCiReceiptEvidence,
   type CiReadinessDisplay,
 } from "./coding-issue-ci-proof.js";
 import {
@@ -20,7 +20,6 @@ import {
   activityLogSegmentTextsSince,
   readActivityLogSegments,
   readActivityLogSegmentsSince,
-  type ActivityLogSegmentBytes,
 } from "../../../scripts/lib/activity-log-files.mjs";
 
 function sourceHashes(): Readonly<Record<string, string>> {
@@ -152,41 +151,25 @@ export async function awaitPersistedCiReadinessShown(
     .toBe("persisted");
 }
 
-type ActivityLogSegments = readonly ActivityLogSegmentBytes[];
-
-// The server is still running, so a read can land between a record's bytes and its terminator.
-// Re-read (bounded) until every segment ends on a record boundary; the proof stays strict.
-async function settledActivityLogSegments(stateDir: string): Promise<ActivityLogSegments> {
-  let settled: ActivityLogSegments = [];
-  await expect
-    .poll(
-      () => {
-        const segments = readActivityLogSegments(logsDir(stateDir));
-        const open = activityLogSegmentTextsSince(segments, new Map()).some(
-          (text) => text !== "" && !text.endsWith("\n"),
-        );
-        if (!open) settled = segments;
-        return open ? "record-in-flight" : "settled";
-      },
-      { timeout: 10_000, intervals: [50, 100, 250] },
-    )
-    .toBe("settled");
-  return settled;
-}
-
 export async function writeCiJourneyReceipt(
   stateDir: string,
   cases: readonly string[],
   display: CiReadinessDisplay,
 ): Promise<void> {
-  // One read: the content check and the counted window come from the same bytes.
-  const segments = await settledActivityLogSegments(stateDir);
-  const log = activityLogSegmentTextsSince(segments, new Map()).join("");
-  expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
-  const { observations, displayed } = ciReadinessProof(
-    terminatedSegmentRecords(activityLogSegmentTextsSince(segments, display.logCursor)),
+  // The server is still running: settle on one complete sample that holds the causal pair, then
+  // take the content check and the counts from that same sample.
+  const { log, observations, displayed } = await settleCiReceiptEvidence(
+    () => {
+      const segments = readActivityLogSegments(logsDir(stateDir));
+      return {
+        segments: activityLogSegmentTextsSince(segments, new Map()),
+        window: activityLogSegmentTextsSince(segments, display.logCursor),
+      };
+    },
     display,
+    { timeoutMs: 10_000, intervalMs: 100 },
   );
+  expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
   expect(observations).toBeGreaterThan(0);
   expect(displayed).toBeGreaterThan(0);
   writeFileSync(

@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   ciReadinessProof,
   completeSegmentRecords,
+  settleCiReceiptEvidence,
   terminatedSegmentRecords,
   type ActivityLogLine,
   type CiReadinessDisplay,
+  type CiReceiptSample,
 } from "./coding-issue-ci-proof.js";
 
 const SUBJECT: CiReadinessDisplay = {
@@ -117,5 +119,74 @@ describe("terminatedSegmentRecords", () => {
 
   it("rejects a terminated malformed record", () => {
     expect(() => terminatedSegmentRecords([`{"op":\n`])).toThrow(SyntaxError);
+  });
+});
+
+describe("settleCiReceiptEvidence", () => {
+  const pair = `${JSON.stringify(observation())}\n${JSON.stringify(display())}\n`;
+  function sample(text: string): CiReceiptSample {
+    return { segments: [text], window: [text] };
+  }
+  // A scripted clock: each sleep advances it, so the deadline is reached without wall time.
+  function scripted(samples: readonly CiReceiptSample[]): {
+    readonly read: () => CiReceiptSample;
+    readonly options: Parameters<typeof settleCiReceiptEvidence>[2];
+    readonly reads: () => number;
+  } {
+    let clock = 0;
+    let index = 0;
+    return {
+      read: () => samples[Math.min(index++, samples.length - 1)] ?? sample(""),
+      options: {
+        timeoutMs: 1_000,
+        intervalMs: 100,
+        now: () => clock,
+        sleep: (ms): Promise<void> => {
+          clock += ms;
+          return Promise.resolve();
+        },
+      },
+      reads: () => index,
+    };
+  }
+
+  it("reads again after a short write and settles on the completed record", async () => {
+    const shortWrite = `${pair}${JSON.stringify({ op: "unrelated" })}`;
+    const run = scripted([sample(shortWrite), sample(`${shortWrite}\n`)]);
+    const evidence = await settleCiReceiptEvidence(run.read, SUBJECT, run.options);
+    expect(evidence).toMatchObject({ observations: 1, displayed: 1 });
+    expect(evidence.log).toBe(`${shortWrite}\n`);
+    expect(run.reads()).toBe(2);
+  });
+
+  it("reads again when a sample taken across a segment seal misses the pair", async () => {
+    const run = scripted([{ segments: [], window: [] }, sample(pair)]);
+    await expect(settleCiReceiptEvidence(run.read, SUBJECT, run.options)).resolves.toMatchObject({
+      observations: 1,
+      displayed: 1,
+    });
+    expect(run.reads()).toBe(2);
+  });
+
+  it("fails at the deadline when a tail never completes", async () => {
+    const run = scripted([sample(`${pair}{"op":"unrelated"`)]);
+    await expect(settleCiReceiptEvidence(run.read, SUBJECT, run.options)).rejects.toThrow(
+      "Activity Log receipt did not settle: a record is still being written",
+    );
+  });
+
+  it("fails at the deadline when the pair never appears", async () => {
+    const run = scripted([sample(`${JSON.stringify(observation())}\n`)]);
+    await expect(settleCiReceiptEvidence(run.read, SUBJECT, run.options)).rejects.toThrow(
+      "Activity Log receipt did not settle: the causal pair is missing",
+    );
+  });
+
+  it("fails at once on a malformed newline-terminated record", async () => {
+    const run = scripted([sample(`${pair}{"op":\n`)]);
+    await expect(settleCiReceiptEvidence(run.read, SUBJECT, run.options)).rejects.toThrow(
+      SyntaxError,
+    );
+    expect(run.reads()).toBe(1);
   });
 });

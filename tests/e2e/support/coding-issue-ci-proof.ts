@@ -91,3 +91,60 @@ export function ciReadinessProof(
   }
   return { observations, displayed };
 }
+
+/** One read of the live Activity Log: every segment whole, and the same bytes after the cursor. */
+export interface CiReceiptSample {
+  readonly segments: readonly string[];
+  readonly window: readonly string[];
+}
+export interface CiReceiptEvidence extends CiReadinessProof {
+  readonly log: string;
+}
+export interface CiReceiptSettleOptions {
+  readonly timeoutMs: number;
+  readonly intervalMs: number;
+  readonly now?: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+type SampleVerdict =
+  | { readonly settled: true; readonly proof: CiReadinessProof }
+  | { readonly settled: false; readonly reason: string };
+
+function judgeSample(sample: CiReceiptSample, display: CiReadinessDisplay): SampleVerdict {
+  if (sample.segments.some((text) => text !== "" && !text.endsWith("\n")))
+    return { settled: false, reason: "a record is still being written" };
+  // Strict: a malformed newline-terminated record throws here and is never retried.
+  const proof = ciReadinessProof(terminatedSegmentRecords(sample.window), display);
+  return proof.observations > 0 && proof.displayed > 0
+    ? { settled: true, proof }
+    : { settled: false, reason: "the causal pair is missing" };
+}
+
+/**
+ * Samples the live log until one read is complete and holds the causal pair: an unterminated tail
+ * (a short write) and a sample taken across a segment seal are transient and read again, bounded by
+ * `timeoutMs`. The returned evidence comes from that single accepted sample.
+ */
+export async function settleCiReceiptEvidence(
+  read: () => CiReceiptSample,
+  display: CiReadinessDisplay,
+  options: CiReceiptSettleOptions,
+): Promise<CiReceiptEvidence> {
+  const now = options.now ?? Date.now;
+  const sleep =
+    options.sleep ??
+    ((ms: number): Promise<void> =>
+      new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      }));
+  const deadline = now() + options.timeoutMs;
+  for (;;) {
+    const sample = read();
+    const verdict = judgeSample(sample, display);
+    if (verdict.settled) return { ...verdict.proof, log: sample.segments.join("") };
+    if (now() >= deadline)
+      throw new Error(`Activity Log receipt did not settle: ${verdict.reason}`);
+    await sleep(options.intervalMs);
+  }
+}
