@@ -191,7 +191,11 @@ async function bindPlainWorkspace(page: Page): Promise<void> {
 }
 
 async function snapshot(page: Page): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
 }

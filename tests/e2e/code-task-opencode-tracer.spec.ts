@@ -124,7 +124,11 @@ function findManagedTargetFiles(dir: string, depth: number): readonly string[] {
 
 // The live run id, read from the REAL status route (the same truth the workbench polls).
 async function currentRunId(page: Page): Promise<string> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   const body = (await response.json()) as { readonly runId?: string };
   expect(typeof body.runId).toBe("string");

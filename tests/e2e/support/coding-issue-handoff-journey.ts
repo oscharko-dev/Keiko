@@ -24,6 +24,12 @@ import {
   type DeliveryFixtureOperation,
 } from "./coding-issue-delivery.js";
 import { handoffStateDir } from "./coding-issue-handoff.js";
+import {
+  commitDeliveryCandidate,
+  createDeliveryPullRequest,
+  pushDeliveryCandidate,
+  type DeliveryStepPort,
+} from "./coding-issue-delivery-steps.js";
 
 export const HANDOFF_WINDOW_ID = "issue-handoff-proof";
 const stateDir = handoffStateDir();
@@ -69,23 +75,13 @@ export async function handoffControl(
   return observation().controlResults[String(id)];
 }
 export async function handoffSnapshot(page: Page): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok(), await response.text()).toBe(true);
   return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
-}
-function requireCommitProposalId(result: CodingToolResult | undefined): string {
-  if (result === undefined || !("verifiedCommit" in result))
-    throw new Error("Expected ready handoff commit proposal");
-  return result.verifiedCommit.proposalId;
-}
-function requireDeliveryProposalId(result: CodingToolResult | undefined, intent: string): string {
-  if (
-    result === undefined ||
-    !("draftDelivery" in result) ||
-    result.draftDelivery.status !== "recorded"
-  )
-    throw new Error(`Expected ready handoff ${intent} proposal`);
-  return result.draftDelivery.record.proposalId;
 }
 /**
  * PR #3625 retired the setup card's own "Issue URL or #number" field and its "Preview issue" /
@@ -135,42 +131,11 @@ async function provisionHandoffWorkspace(page: Page, taskId: string): Promise<vo
   expect(activated.ok(), await activated.text()).toBe(true);
   await page.reload();
 }
-async function commitCandidate(page: Page): Promise<void> {
-  const proposal = await handoffControl("propose");
-  expect(proposal).toHaveProperty("verifiedCommit.status", "approval-required");
-  expect(proposal).toHaveProperty("approvalDisposition", "ready");
-  expect(await handoffSnapshot(page)).not.toHaveProperty("pendingPermission");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  const proposalId = requireCommitProposalId(proposal);
-  expect(await handoffControl("execute", proposalId)).toHaveProperty(
-    "verifiedCommit.status",
-    "succeeded",
-  );
-}
-async function pushCandidate(page: Page): Promise<void> {
-  const proposal = await handoffControl("push-propose");
-  expect(proposal).toHaveProperty("draftDelivery.record.phase", "push-proposed");
-  expect(proposal).toHaveProperty("approvalDisposition", "ready");
-  expect(await handoffSnapshot(page)).not.toHaveProperty("pendingPermission");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  const proposalId = requireDeliveryProposalId(proposal, "push");
-  const pushed = await handoffControl("push-execute", proposalId);
-  expect(pushed).toHaveProperty("draftDelivery.status", "recorded");
-  // A recorded outcome includes recovery; report a failed first push at its source.
-  expect(pushed).toHaveProperty("draftDelivery.record.phase", "pushed");
-}
-async function createPullRequestCandidate(page: Page): Promise<void> {
-  const proposal = await handoffControl("pr-propose");
-  expect(proposal).toHaveProperty("draftDelivery.record.phase", "pr-proposed");
-  expect(proposal).toHaveProperty("approvalDisposition", "ready");
-  expect(await handoffSnapshot(page)).not.toHaveProperty("pendingPermission");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  const proposalId = requireDeliveryProposalId(proposal, "pull-request");
-  expect(await handoffControl("pr-execute", proposalId)).toHaveProperty(
-    "draftDelivery.record.phase",
-    "draft-created",
-  );
-}
+const handoffSteps: DeliveryStepPort = {
+  lane: "handoff",
+  control: handoffControl,
+  snapshot: handoffSnapshot,
+};
 /** Reaches a confirmed accepted PR through the real production flow: intake, start, verified
  * commit, push and PR creation — the exact prerequisite the journey route requires. */
 export async function startHandoffDraft(page: Page, issue: number): Promise<StartedHandoffDraft> {
@@ -193,9 +158,9 @@ export async function startHandoffDraft(page: Page, issue: number): Promise<Star
     taskIntent: issueResolutionTaskInstructions(`#${String(issue)}`),
   });
   await expect.poll(() => observation().phase, { timeout: 120_000 }).toBe("verified-turn-ready");
-  await commitCandidate(page);
-  await pushCandidate(page);
-  await createPullRequestCandidate(page);
+  await commitDeliveryCandidate(page, handoffSteps);
+  await pushDeliveryCandidate(page, handoffSteps);
+  await createDeliveryPullRequest(page, handoffSteps);
   const snapshot = await handoffSnapshot(page);
   const runId = snapshot.runId;
   if (runId === undefined) throw new Error("Expected an active run id after PR creation");
