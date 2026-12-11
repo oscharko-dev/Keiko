@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { I18nProvider, useTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -10,28 +11,61 @@ import {
   WorkspaceStorageScopeContext,
 } from "./hooks/workspace-storage";
 import { AppBootPlaceholder, APP_BOOT_RECOVERY_HANDOFF_EVENT } from "./AppBootPlaceholder";
-import { BrowserApprovalNotice } from "./browser/BrowserApprovalNotice";
 import styles from "./AppShellBoundary.module.css";
+
+// The connection notice and its optional catalog load only for a browser without a session, so
+// a paired start never fetches them (optional widget locale ownership).
+const BrowserApprovalNotice = dynamic(
+  () =>
+    import("./browser/BrowserApprovalNotice")
+      .then((module) => module.BrowserApprovalNotice)
+      .catch((error: unknown) => {
+        reportClientDiagnostic("Browser connection notice could not be loaded.", {
+          kind: "other",
+          errorKind: "unavailable",
+          errorEvidence: clientErrorEvidence(error),
+        });
+        return (): null => null;
+      }),
+  { ssr: false, loading: () => null },
+);
 
 type RestoreState =
   | { readonly kind: "booting" | "loading" }
   | { readonly kind: "failed" | "unpaired" }
   | { readonly kind: "ready"; readonly storageId: string };
 
-type WaitForBrowser = (signal: AbortSignal) => Promise<unknown>;
+/**
+ * The desktop's browser boot: whether a launcher pairing is still on its way (a fragment awaits
+ * redemption) and the shared boot that settles it.
+ */
+export interface BrowserBoot {
+  readonly pairingPending: () => boolean;
+  readonly settled: (signal: AbortSignal) => Promise<unknown>;
+}
 
-async function readWorkspaceStorageId(
-  signal: AbortSignal,
-  waitForBrowser: WaitForBrowser | undefined,
-): Promise<string | undefined> {
-  if (waitForBrowser !== undefined) await waitForBrowser(signal);
-  signal.throwIfAborted();
-  const response = await fetch("/api/workspace/state", {
+function fetchWorkspaceState(signal: AbortSignal): Promise<Response> {
+  return fetch("/api/workspace/state", {
     cache: "no-store",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
     signal,
   });
+}
+
+// A paired browser reads at once, so a slow browser inventory never holds the shell. Only a pending
+// launcher pairing, or a refusal that the boot may still repair, waits for the shared boot.
+async function readWorkspaceStorageId(
+  signal: AbortSignal,
+  boot: BrowserBoot | undefined,
+): Promise<string | undefined> {
+  if (boot?.pairingPending() === true) await boot.settled(signal);
+  let response = await fetchWorkspaceState(signal);
+  if (response.status === 401 && boot !== undefined) {
+    await boot.settled(signal);
+    signal.throwIfAborted();
+    response = await fetchWorkspaceState(signal);
+  }
   if (response.status === 401) return undefined;
   if (!response.ok) throw new Error("Workspace layout ownership is unavailable.");
   return workspaceStorageId(await response.json());
@@ -51,7 +85,7 @@ function workspaceStorageId(body: unknown): string {
   return workspace.storageId;
 }
 
-function useWorkspaceRestoration(waitForBrowser: WaitForBrowser | undefined): {
+function useWorkspaceRestoration(boot: BrowserBoot | undefined): {
   readonly state: RestoreState;
   readonly retry: () => void;
 } {
@@ -69,7 +103,7 @@ function useWorkspaceRestoration(waitForBrowser: WaitForBrowser | undefined): {
       correlationId,
       composerActivity: "workspace-ownership-started",
     });
-    void readWorkspaceStorageId(controller.signal, waitForBrowser).then(
+    void readWorkspaceStorageId(controller.signal, boot).then(
       (storageId) => {
         clearTimeout(timer);
         if (!stopped)
@@ -92,7 +126,7 @@ function useWorkspaceRestoration(waitForBrowser: WaitForBrowser | undefined): {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [attempt, waitForBrowser]);
+  }, [attempt, boot]);
   const retry = useCallback((): void => {
     setState({ kind: "loading" });
     setAttempt((current) => current + 1);
@@ -128,12 +162,12 @@ function useWorkspaceStorageChange(state: RestoreState, retry: () => void): void
 
 export function WorkspacePersistenceBoundary({
   children,
-  waitForBrowser,
+  browserBoot,
 }: {
   readonly children: ReactNode;
-  readonly waitForBrowser?: WaitForBrowser | undefined;
+  readonly browserBoot?: BrowserBoot | undefined;
 }): ReactNode {
-  const { state, retry } = useWorkspaceRestoration(waitForBrowser);
+  const { state, retry } = useWorkspaceRestoration(browserBoot);
   // Before hydration, only the inline watchdog can recover a missing client bundle. Keep its
   // existing static target until this boundary mounts; store ownership still gates every child.
   if (state.kind === "booting") return <AppBootPlaceholder />;

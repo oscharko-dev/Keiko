@@ -31,7 +31,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { GitPullRequestCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -646,21 +646,18 @@ export const createHandlePrApprove = (
 
 export const createGitDeliveryPrRouteGroup = (
   options: GitDeliveryPrRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/preview",
     handler: createHandlePrPreview(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/approve",
     handler: createHandlePrApprove(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/execute",
     handler: createHandlePrExecute(options),
@@ -671,5 +668,5 @@ export const createGitDeliveryPrRouteGroup = (
   ...createGitDeliveryPrMarkReadyRouteGroup(options.markReady),
 ];
 
-export const GIT_DELIVERY_PR_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_PR_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryPrRouteGroup();

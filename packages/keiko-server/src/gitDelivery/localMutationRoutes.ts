@@ -16,7 +16,7 @@ import type { IncomingMessage } from "node:http";
 import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import type { GitMutationCommand } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { requiresConfiguredManagedWorkspaceAuthority } from "../task-workspace/workspace-root-access.js";
@@ -428,14 +428,13 @@ export const createHandleLocalMutation = (
 
 export const createGitDeliveryLocalMutationRouteGroup = (
   options: GitDeliveryLocalRouteOptions = {},
-): readonly RouteDefinition[] =>
+): readonly HumanRouteTableEntry[] =>
   [BRANCH_CREATE_SPEC, BRANCH_SWITCH_SPEC, STAGE_SPEC, UNSTAGE_SPEC].map((spec) => ({
-    authority: "human",
     method: "POST",
     pattern: spec.pattern,
     handler: createHandleLocalMutation(spec, options),
   }));
 
 // Mechanically-mergeable route group spread into API_ROUTES by routes.ts.
-export const GIT_DELIVERY_LOCAL_MUTATION_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_LOCAL_MUTATION_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryLocalMutationRouteGroup();

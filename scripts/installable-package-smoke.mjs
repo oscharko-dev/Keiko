@@ -52,6 +52,11 @@ import {
   readActivityLogSince,
 } from "./lib/activity-log-files.mjs";
 import {
+  LAUNCHER_SECRET_CHANNEL_ENV,
+  LAUNCHER_SECRET_STDIN_CHANNEL,
+  writeLauncherSecret,
+} from "./lib/dev-launcher-secret.mjs";
+import {
   PINNED_YARN,
   PINNED_YARN_NAME,
   yarnLocatorParts,
@@ -2715,7 +2720,7 @@ async function stopChild(child) {
   ]);
 }
 
-async function assertQiRouteReachable(baseUrl) {
+async function assertQiRouteReachable(baseUrl, uiFetch) {
   // Issue #284 AC4: prove the Quality Intelligence BFF seam is reachable on the PACKED artifact and
   // that its evidence-directory path resolves cross-platform. This GET drives the QI local store's
   // directory resolution (resolveEvidenceDir -> existingQiBaseDir) without requiring a model, so it
@@ -2729,7 +2734,7 @@ async function assertQiRouteReachable(baseUrl) {
   // property a unit test cannot express: that the route is reachable and the evidence-dir path
   // resolves on the packed artifact, per OS. The `!Array.isArray` check also fails closed on a
   // null / malformed `runs` shape, so the empty and the malformed cases both surface clearly.
-  const res = await globalThis.fetch(`${baseUrl}/api/quality-intelligence/runs`);
+  const res = await uiFetch(`${baseUrl}/api/quality-intelligence/runs`);
   if (!res.ok) {
     fail(`keiko ui GET /api/quality-intelligence/runs exited with HTTP ${String(res.status)}`);
   }
@@ -2789,9 +2794,9 @@ function assertGeneratedRepositorySearchFixture(payload) {
   }
 }
 
-async function assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp) {
+async function assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch) {
   const expectedRepoRoot = seedNestedRepositoryPickerFixture(tmp);
-  const res = await globalThis.fetch(
+  const res = await uiFetch(
     `${baseUrl}/api/files/search?root=${encodeURIComponent(tmp)}&query=range&limit=10`,
   );
   if (!res.ok) {
@@ -2846,9 +2851,9 @@ function samePath(a, b) {
   return [...left].some((candidate) => right.has(candidate));
 }
 
-async function assertUiLaunchProject(baseUrl, tmp) {
+async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
   const expectedProjectPath = realpathSync(tmp);
-  const projectsRes = await globalThis.fetch(`${baseUrl}/api/projects`);
+  const projectsRes = await uiFetch(`${baseUrl}/api/projects`);
   if (!projectsRes.ok) {
     fail(`keiko ui GET /api/projects exited with HTTP ${String(projectsRes.status)}`);
   }
@@ -2860,6 +2865,33 @@ async function assertUiLaunchProject(baseUrl, tmp) {
   if (launchProject.available !== true) {
     fail("keiko ui launch cwd project is not available");
   }
+}
+
+/** Pair like the launcher and return a fetch that presents the paired session. */
+async function pairSmokeBrowser(baseUrl, secret) {
+  const { mintLauncherPairingAttestation } = await import(
+    pathToFileURL(join(repoRoot, "packages", "keiko-server", "dist", "index.js")).href
+  );
+  const paired = await globalThis.fetch(`${baseUrl}/api/coding-workbench/app-session/pair`, {
+    method: "POST",
+    headers: { Origin: baseUrl, "X-Keiko-CSRF": "1", "Content-Type": "application/json" },
+    body: JSON.stringify(
+      mintLauncherPairingAttestation({
+        secret,
+        requestId: `installable-smoke-${randomBytes(8).toString("hex")}`,
+        issuedAtMs: Date.now(),
+      }),
+    ),
+  });
+  const cookie = paired.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0])
+    .find((value) => /^keiko_coding_app_session=.+/u.test(value));
+  if (!paired.ok || cookie === undefined) {
+    fail(`keiko ui did not pair the smoke browser (HTTP ${String(paired.status)})`);
+  }
+  return (input, init = {}) =>
+    globalThis.fetch(input, { ...init, headers: { ...init.headers, Cookie: cookie } });
 }
 
 export async function assertPackagedUi(tmp) {
@@ -2880,18 +2912,27 @@ export async function assertPackagedUi(tmp) {
   const baseUrl = `http://127.0.0.1:${String(port)}`;
   const stdoutChunks = [];
   const stderrChunks = [];
+  // The browser API answers a paired person only (ADR-0141). The smoke pairs the way the launcher
+  // does: it hands the server a one-process pairing secret on stdin and redeems an attestation.
+  const pairingSecret = randomBytes(32).toString("hex");
   const child = spawn(process.execPath, [bin, "ui", "--port", String(port)], {
     cwd: tmp,
-    env: { ...process.env, KEIKO_OS_KEYCHAIN: "off" },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      KEIKO_OS_KEYCHAIN: "off",
+      [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
+    },
+    stdio: ["pipe", "pipe", "pipe"],
   });
+  writeLauncherSecret(child, pairingSecret);
   child.stdout?.on("data", (chunk) => stdoutChunks.push(String(chunk)));
   child.stderr?.on("data", (chunk) => stderrChunks.push(String(chunk)));
   try {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
-    await assertUiLaunchProject(baseUrl, tmp);
-    await assertQiRouteReachable(baseUrl);
-    await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp);
+    const uiFetch = await pairSmokeBrowser(baseUrl, pairingSecret);
+    await assertUiLaunchProject(baseUrl, tmp, uiFetch);
+    await assertQiRouteReachable(baseUrl, uiFetch);
+    await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
     const home = await globalThis.fetch(`${baseUrl}/`);
     if (!home.ok) {
       fail(`keiko ui GET / exited with HTTP ${String(home.status)}`);

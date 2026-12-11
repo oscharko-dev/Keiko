@@ -111,7 +111,10 @@ posture:** without launcher attestation or an existing explicitly remembered bro
 an unauthenticated caller cannot establish authority. The launcher-to-browser attestation is
 single use.
 
-Every API route declares its authority in the BFF route table. The dispatcher checks the matched
+Every API route carries its authority in the BFF route table. A route table is human by
+declaration (`humanRouteTable`): an entry needs a paired session unless it names `runtime` (a run
+capability) or `public` (the health probe and the app-session bootstrap) itself, and the
+dispatcher refuses any route without an authority. The dispatcher checks the matched
 human route before invoking its handler. Both voice upgrades use the same check before accepting
 a WebSocket. The check observes the session without renewing inactivity. An HTTP refusal returns
 a constant `401 BROWSER_SESSION_REQUIRED`, independent of the requested object. The Activity Log

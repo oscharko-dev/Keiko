@@ -127,6 +127,18 @@ export async function functionalPost(
   return response;
 }
 
+/** A read as the paired Workbench sends it: every human route needs the session (ADR-0141 D2). */
+export async function functionalGet(
+  url: string,
+  init: RequestInit = {},
+  check?: FunctionalResponseCheck,
+): Promise<Response> {
+  const cookie = await functionalSessionCookie(new URL(url).origin, check);
+  const headers = new Headers(init.headers);
+  headers.set("Cookie", cookie);
+  return fetch(url, { ...init, headers });
+}
+
 /**
  * A loopback port that was free a moment ago, for a server the pipeline starts next. Another
  * process can take it before that server binds; `listenOnLoopback` then rejects instead of

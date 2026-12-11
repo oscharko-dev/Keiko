@@ -75,7 +75,7 @@ import { GitStagedDraftScopeError } from "@oscharko-dev/keiko-tools/internal/git
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { gatewayRouteDeadlineMs } from "../gateway-route-deadline.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -1925,32 +1925,28 @@ export const createHandleCommitApprove = (
 
 export const createGitDeliveryCommitRouteGroup = (
   options: GitDeliveryCommitRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/preview",
     handler: createHandleCommitPreview(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/draft",
     handler: createHandleCommitDraft(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/approve",
     handler: createHandleCommitApprove(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/commit/execute",
     handler: createHandleCommitExecute(options),
   },
 ];
 
-export const GIT_DELIVERY_COMMIT_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_COMMIT_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryCommitRouteGroup();

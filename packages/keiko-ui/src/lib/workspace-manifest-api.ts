@@ -9,6 +9,7 @@ import type {
 import {
   parseWorkspaceManifestAccess,
   validateWorkspaceManifest,
+  workspaceManifestAccessResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-manifest";
 import { bffFetchJson } from "./http";
 import {
@@ -18,6 +19,7 @@ import {
 } from "./coding-app-session-client";
 
 const WORKSPACES_URL = "/api/workspaces";
+const UNPAIRED_WORKSPACE_ACCESS = workspaceManifestAccessResponse("unpaired", []);
 
 export const WORKSPACE_MANIFEST_CHANGED_EVENT = "keiko:workspace-manifest-changed";
 
@@ -83,6 +85,7 @@ function readWorkspaceManifestAccess(): Promise<WorkspaceManifestAccess> {
   return bffFetchJson(WORKSPACES_URL, undefined, {
     validator: manifestListValidator,
     parseFailureMessage: () => "workspace manifest request rejected",
+    unpairedProjection: () => manifestListValidator(WORKSPACES_URL, UNPAIRED_WORKSPACE_ACCESS),
   });
 }
 

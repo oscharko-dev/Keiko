@@ -17,7 +17,7 @@ import {
 } from "../diagnostics-log.js";
 import { createRequestCancellation } from "../request-cancellation.js";
 import { errorBody } from "../route-error.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import { recordGitHubConnectionActivity } from "./connectionActivity.js";
 import { GitHubPodStorageError } from "./podStore.js";
 import { gitHubStorageFailure } from "./storageFailure.js";
@@ -384,24 +384,9 @@ function mutationHandler(
 }
 
 export const githubConnectionRoutes = [
-  { authority: "human", method: "GET", pattern: BASE, handler: settingsList },
-  { authority: "human", method: "POST", pattern: BASE, handler: mutationHandler("create") },
-  {
-    authority: "human",
-    method: "PATCH",
-    pattern: `${BASE}/:id`,
-    handler: mutationHandler("update"),
-  },
-  {
-    authority: "human",
-    method: "POST",
-    pattern: `${BASE}/:id/verify`,
-    handler: mutationHandler("verify"),
-  },
-  {
-    authority: "human",
-    method: "DELETE",
-    pattern: `${BASE}/:id`,
-    handler: mutationHandler("delete"),
-  },
-] satisfies readonly RouteDefinition[];
+  { method: "GET", pattern: BASE, handler: settingsList },
+  { method: "POST", pattern: BASE, handler: mutationHandler("create") },
+  { method: "PATCH", pattern: `${BASE}/:id`, handler: mutationHandler("update") },
+  { method: "POST", pattern: `${BASE}/:id/verify`, handler: mutationHandler("verify") },
+  { method: "DELETE", pattern: `${BASE}/:id`, handler: mutationHandler("delete") },
+] satisfies readonly HumanRouteTableEntry[];

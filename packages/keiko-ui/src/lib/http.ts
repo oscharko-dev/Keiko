@@ -115,6 +115,13 @@ export interface BffFetchOptions<T> {
    * in. Ignored when the caller names its correlation id or owns the abort signal.
    */
   readonly shareInflight?: boolean;
+  /**
+   * A session channel's constant unpaired projection. The BFF refuses every unpaired browser
+   * request at ingress (ADR-0141), so a window whose session is gone (a restarted Keiko) and could
+   * not be repaired reads this projection, one stated pairing state instead of a per-surface
+   * failure (U-22).
+   */
+  readonly unpairedProjection?: () => T;
 }
 
 function defaultParseFailureMessage(status: number): string {
@@ -423,6 +430,19 @@ export async function bffFetchJson<T>(
   path: string,
   init?: RequestInit,
   opts?: BffFetchOptions<T>,
+): Promise<T> {
+  try {
+    return await repairingBffFetch(path, init, opts);
+  } catch (error) {
+    if (opts?.unpairedProjection === undefined || !isBrowserSessionRequired(error)) throw error;
+    return opts.unpairedProjection();
+  }
+}
+
+async function repairingBffFetch<T>(
+  path: string,
+  init: RequestInit | undefined,
+  opts: BffFetchOptions<T> | undefined,
 ): Promise<T> {
   try {
     return await performBffFetch(path, init, opts);

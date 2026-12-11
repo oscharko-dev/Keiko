@@ -2478,6 +2478,34 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     240_000,
   );
 
+  // A shell names its own output streams by path (`> /dev/stderr`), which resolves to the run's own
+  // descriptor under `/dev/fd`. Reopening a descriptor the run holds grants it nothing new.
+  it.skipIf(skip)(
+    "lets a run's shell write its own descriptors by path, in every mode",
+    async () => {
+      const probe =
+        "( echo o > /dev/stdout ) >/dev/null 2>&1 && echo stdout=yes || echo stdout=no; " +
+        "( echo e > /dev/stderr ) 2>/dev/null && echo stderr=yes || echo stderr=no; " +
+        "exec 3>/dev/null; ( echo f > /dev/fd/3 ) 2>/dev/null && echo fd=yes || echo fd=no";
+      const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+      const measured: Record<string, string> = {};
+      for (const mode of modes) {
+        await withRun({ mode }, async (run) => {
+          const result = await scriptedTurn(run, shell(probe));
+          measured[mode] = ["stdout", "stderr", "fd"]
+            .map((name) => new RegExp(`${name}=(yes|no)`, "u").exec(result)?.[0] ?? "no-verdict")
+            .join(" ");
+        });
+      }
+      expect(measured).toEqual({
+        "governed-assist": "stdout=yes stderr=yes fd=yes",
+        "supervised-coding": "stdout=yes stderr=yes fd=yes",
+        "autonomous-delivery": "stdout=yes stderr=yes fd=yes",
+      });
+    },
+    240_000,
+  );
+
   it.skipIf(skip)(
     "governs a model's bash alias as the shell tool it runs, in every mode",
     async () => {

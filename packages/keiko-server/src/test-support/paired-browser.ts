@@ -1,4 +1,4 @@
-import { UI_HOST } from "../server.js";
+import { UI_HOST } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import {
   createCodingAppSessionChannel,

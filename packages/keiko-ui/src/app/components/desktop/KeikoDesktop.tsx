@@ -10,18 +10,20 @@ import {
 } from "@/lib/coding-app-session-client";
 import { reloadIfServerVersionChanged } from "@/lib/server-version-reload";
 import { AppShell } from "./AppShell";
-import { WorkspacePersistenceBoundary } from "./WorkspacePersistenceBoundary";
+import { WorkspacePersistenceBoundary, type BrowserBoot } from "./WorkspacePersistenceBoundary";
 
 function pairingFragmentPresent(): boolean {
   return window.location.hash.startsWith(CODING_APP_SESSION_PAIRING_FRAGMENT_PREFIX);
 }
 
-function waitForBrowserBoot(signal: AbortSignal): Promise<boolean> {
+const BROWSER_BOOT: BrowserBoot = {
+  pairingPending: pairingFragmentPresent,
   // Let the desktop effect capture the launch fragment before the shared boot consumes it.
-  return Promise.resolve().then(() =>
-    waitForSharedSessionWork(redeemCodingAppSessionPairingOnBoot(), signal),
-  );
-}
+  settled: (signal) =>
+    Promise.resolve().then(() =>
+      waitForSharedSessionWork(redeemCodingAppSessionPairingOnBoot(), signal),
+    ),
+};
 
 export function KeikoDesktop(): ReactNode {
   const router = useRouter();
@@ -62,7 +64,7 @@ export function KeikoDesktop(): ReactNode {
     };
   }, [router]);
   return (
-    <WorkspacePersistenceBoundary waitForBrowser={waitForBrowserBoot}>
+    <WorkspacePersistenceBoundary browserBoot={BROWSER_BOOT}>
       <AppShell />
     </WorkspacePersistenceBoundary>
   );

@@ -50,7 +50,7 @@ import type {
   QualityIntelligenceIngestedAtom,
   QualityIntelligenceModelRoutedTestDesignDeps,
 } from "@oscharko-dev/keiko-workflows";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import { currentRedactionSecrets, type UiHandlerDeps } from "../deps.js";
 import { makeCapsuleResolver } from "./capsuleAdapter.js";
 import { extractQiDocumentText } from "./documentTextExtractor.js";
@@ -1807,15 +1807,13 @@ export async function handleQiRegenerateStale(
   }
 }
 
-export const QI_RECHECK_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_RECHECK_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/re-check",
     handler: handleQiReCheck,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/regenerate-stale",
     handler: handleQiRegenerateStale,

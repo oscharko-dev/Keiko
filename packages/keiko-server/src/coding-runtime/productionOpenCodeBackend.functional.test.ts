@@ -98,6 +98,7 @@ import {
   type FunctionalTaskWorkspaceOwners,
 } from "../test-support/functional-task-workspace.js";
 import {
+  functionalGet,
   functionalPost,
   functionalSessionCookie,
   listenOnLoopback,
@@ -409,7 +410,7 @@ async function bootDiscoveryPipeline(
 }
 
 async function assertLiveReadiness(baseUrl: string): Promise<void> {
-  const response = await fetch(
+  const response = await functionalGet(
     `${baseUrl}/api/coding-workbench/runtime/readiness?requestedMode=autonomous-delivery`,
   );
   expect(response.status).toBe(200);
@@ -625,12 +626,14 @@ async function runProductiveScenario(
   expect(activity).toContain(FUNCTIONAL_PLAN_STEP_READ);
   expect(activity).toContain(FUNCTIONAL_PLAN_STEP_VERIFY);
   expect(activity).not.toContain('"todowrite"');
-  const unpaired = await codingAppSessionSnapshot(pipeline.baseUrl);
-  expect(unpaired).toEqual({ schemaVersion: "1", content: null });
+  // ADR-0141: an unpaired browser meets the BFF's ingress refusal, which carries no activity.
+  const unpaired = await fetch(`${pipeline.baseUrl}/api/coding-workbench/app-session/channel`);
+  expect(unpaired.status).toBe(401);
+  const unpairedText = await unpaired.text();
   const unauthenticatedTimeline = JSON.stringify(pipeline.timeline);
   for (const canary of rawActivityCanaries()) {
     expect(unauthenticatedTimeline).not.toContain(canary);
-    expect(JSON.stringify(unpaired)).not.toContain(canary);
+    expect(unpairedText).not.toContain(canary);
   }
   expect(
     pipeline.timeline.filter(
@@ -659,10 +662,10 @@ async function runProductiveScenario(
 
 async function codingAppSessionSnapshot(
   baseUrl: string,
-  cookie?: string,
+  cookie: string,
 ): Promise<CodingAppSessionChannelSnapshot> {
   const response = await fetch(`${baseUrl}/api/coding-workbench/app-session/channel`, {
-    headers: cookie === undefined ? {} : { Cookie: cookie },
+    headers: { Cookie: cookie },
   });
   assertResponseMetadata(response);
   expect(response.status).toBe(200);
@@ -1095,7 +1098,7 @@ async function stopRun(base: string, runId: string): Promise<void> {
     expect(body).toMatchObject({ runId, state: "cancelled" });
     return;
   }
-  const settled = await fetch(`${base}/api/coding-workbench/runtime/runs/${runId}`);
+  const settled = await functionalGet(`${base}/api/coding-workbench/runtime/runs/${runId}`);
   assertResponseMetadata(settled);
   expect(settled.status).toBe(200);
   const snapshot = (await settled.json()) as {

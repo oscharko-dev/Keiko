@@ -22,7 +22,7 @@ import {
   type QualityIntelligenceTraceabilityExportMode,
 } from "@oscharko-dev/keiko-evidence";
 import { QualityIntelligenceExport } from "@oscharko-dev/keiko-quality-intelligence";
-import type { RouteContext, RouteResult, RouteDefinition } from "../routes.js";
+import type { RouteContext, RouteResult, HumanRouteTableEntry } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import {
   candidateReviewStateOf,
@@ -457,9 +457,8 @@ export async function handleQiTraceabilityExport(
   };
 }
 
-export const QI_TRACEABILITY_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_TRACEABILITY_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/traceability",
     handler: handleQiTraceabilityExport,

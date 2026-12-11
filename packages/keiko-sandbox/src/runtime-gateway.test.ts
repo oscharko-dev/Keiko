@@ -393,6 +393,9 @@ describe("long-lived gateway network confinement", () => {
     });
     expect(rules).toContain('(regex #"^/dev/fd/[0-9]+$")');
     expect(rules).toContain('(literal "/dev/tty")');
+    // A shell's `> /dev/stderr` resolves to `/dev/fd/2`; the run's own descriptors stay writable.
+    const writes = rules.slice(rules.indexOf("(allow file-write*"));
+    expect(writes.slice(0, writes.indexOf("))") + 2)).toContain('(regex #"^/dev/fd/[0-9]+$")');
     expect(rules).not.toMatch(/ttys/u);
     expect(rules).not.toContain('(regex #"^/dev/tty")');
     expect(rules).not.toContain("/dev/ptmx");

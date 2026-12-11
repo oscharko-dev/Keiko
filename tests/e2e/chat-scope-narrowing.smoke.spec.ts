@@ -7,6 +7,7 @@ import type { ChatConnectedScope } from "@oscharko-dev/keiko-contracts/bff-wire"
 import { connectedScopeFingerprint } from "../../packages/keiko-ui/src/app/components/desktop/hooks/workspaceScopeIdentity.js";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
+import { refuseLostSessionReads } from "./support/lost-browser-session.js";
 
 const HEADERS = { "X-Keiko-CSRF": "1" };
 const fixtureRoots: string[] = [];
@@ -267,6 +268,19 @@ test("Files navigation follows each visible selection and discards restored fold
   await page.screenshot({ path: testInfo.outputPath("scope-visible-selection.png") });
 });
 
+// The draft recovery layout is measured in a window that lost its session after it loaded (a
+// restarted Keiko): private draft and skill reads meet the BFF's ingress refusal, and the browser
+// inventory names no connected browser.
+async function loseBrowserSession(page: Page): Promise<void> {
+  await refuseLostSessionReads(page, [
+    /\/api\/chats\/[^/]+\/(?:draft|skill)(?:\?.*)?$/u,
+    /\/api\/skills(?:\?.*)?$/u,
+  ]);
+  await page.route("**/api/coding-workbench/app-session/browser", (route) =>
+    route.fulfill({ json: { state: "unavailable" } }),
+  );
+}
+
 const SKILLS_CONNECTION_NOTICE =
   /^(?:Choose Connect browser to refresh Skills and continue\. Your selection is kept\.|Wähle „Browser verbinden“, um Skills neu zu laden und fortzufahren\. Deine Auswahl bleibt erhalten\.)$/u;
 
@@ -279,7 +293,7 @@ async function retryUnpairedDraft(chat: ReturnType<Page["getByRole"]>): Promise<
         /^\/api\/chats\/[^/]+\/draft$/u.test(new URL(response.url()).pathname),
     );
   await chat.getByRole("button", { name: /Retry draft save|Erneut speichern/u }).click();
-  expect((await response).status()).toBe(404);
+  expect((await response).status()).toBe(401);
 }
 
 async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): Promise<void> {
@@ -287,7 +301,7 @@ async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): P
   await expect(composer).toBeVisible();
   await expect(composer).toBeEditable();
   await expect(composer).toHaveText("");
-  // The unpaired browser already explains its private Skills refusal; no draft is dirty yet.
+  // The window without a session already explains its private Skills refusal; no draft is dirty yet.
   await expect(chat.getByRole("alert")).toHaveText([SKILLS_CONNECTION_NOTICE]);
   // Only a real local edit adds the separate draft recovery warning.
   const draft = "Review this selected scope.";
@@ -374,6 +388,7 @@ for (const locale of ["en", "de"]) {
       },
       await workspaceStorageArgs(page, locale),
     );
+    await loseBrowserSession(page);
     await page.goto("/");
     await openNarrowedPreview(page, request, fixture, locale);
     const { chatWindow } = scopeViews(page);
@@ -401,6 +416,7 @@ test("@smoke file scope exposes a full unbroken path without horizontal overflow
   const relativePath = `docs/${filename}`;
   writeFileSync(join(fixture.root, relativePath), "export const authorized = true;\n");
   await seedConnectedWindows(page, fixture.root, fixture.chat, { width: 480, height: 480 });
+  await loseBrowserSession(page);
   await page.goto("/");
   const { files, chatWindow, pill } = scopeViews(page);
   await expect(pill).toHaveText(/Folder:|Ordner:/u);
@@ -445,6 +461,7 @@ for (const size of [
       },
       await workspaceStorageArgs(page, size.locale),
     );
+    await loseBrowserSession(page);
     await page.goto("/");
     const chat = page.getByRole("region", { name: "Chat — Scope narrowing" });
     await expect(chat.getByTestId("grounding-help")).toHaveCount(0);

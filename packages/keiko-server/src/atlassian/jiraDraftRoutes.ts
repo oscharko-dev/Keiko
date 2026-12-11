@@ -5,7 +5,7 @@ import {
 import type { UiHandlerDeps } from "../deps.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { errorBody } from "../route-error.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import { recordJiraDraftActivity } from "./jiraDraftActivity.js";
 
 const DRAFT_ID = new RegExp(JIRA_DRAFT_ID_PATTERN, "u");
@@ -72,9 +72,8 @@ export function readJiraDraftRoute(ctx: RouteContext, deps: UiHandlerDeps): Rout
   };
 }
 
-export const JIRA_DRAFT_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const JIRA_DRAFT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/atlassian-connectors/jira-drafts/:draftId",
     handler: readJiraDraftRoute,

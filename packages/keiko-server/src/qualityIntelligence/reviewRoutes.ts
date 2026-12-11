@@ -13,7 +13,7 @@ import {
 } from "@oscharko-dev/keiko-evidence";
 import { normaliseCandidateText } from "@oscharko-dev/keiko-quality-intelligence";
 import * as QualityIntelligence from "@oscharko-dev/keiko-contracts/runtime/qualityIntelligence/index";
-import type { RouteContext, RouteResult, RouteDefinition } from "../routes.js";
+import type { RouteContext, RouteResult, HumanRouteTableEntry } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import {
   applyReviewDecision,
@@ -257,11 +257,6 @@ export async function handleQiReview(ctx: RouteContext, deps: UiHandlerDeps): Pr
   }
 }
 
-export const QI_REVIEW_ROUTE_GROUP: readonly RouteDefinition[] = [
-  {
-    authority: "human",
-    method: "POST",
-    pattern: "/api/quality-intelligence/runs/:id/review",
-    handler: handleQiReview,
-  },
+export const QI_REVIEW_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
+  { method: "POST", pattern: "/api/quality-intelligence/runs/:id/review", handler: handleQiReview },
 ];

@@ -30,7 +30,7 @@ import type {
   QualityIntelligenceModelRouting,
   QualityIntelligenceStartRunRequest,
 } from "@oscharko-dev/keiko-contracts";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { currentGateway, currentGatewayConfig } from "../deps.js";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
@@ -619,21 +619,18 @@ export async function handlePreflightQiModelPolicy(
   }
 }
 
-export const QI_MODEL_POLICY_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_MODEL_POLICY_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/quality-intelligence/model-policy",
     handler: handleGetQiModelPolicy,
   },
   {
-    authority: "human",
     method: "PUT",
     pattern: "/api/quality-intelligence/model-policy",
     handler: handlePutQiModelPolicy,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/quality-intelligence/model-policy/preflight",
     handler: handlePreflightQiModelPolicy,

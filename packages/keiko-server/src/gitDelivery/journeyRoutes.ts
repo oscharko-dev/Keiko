@@ -37,7 +37,7 @@ import {
   type IssueBoundDraftDeliveryRecord,
 } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
 import type { GitCiProviderReader } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -996,14 +996,13 @@ const createHandleJourneyRefresh = (
 
 export const createGitDeliveryJourneyRouteGroup = (
   options: GitDeliveryJourneyRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/journey/refresh",
     handler: createHandleJourneyRefresh(options),
   },
 ];
 
-export const GIT_DELIVERY_JOURNEY_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_JOURNEY_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryJourneyRouteGroup();

@@ -52,7 +52,7 @@ import {
   type GitCiFactsResult,
   type GitCiProviderReader,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -964,15 +964,13 @@ export const createHandlePrMarkReadyExecute = (
 
 export const createGitDeliveryPrMarkReadyRouteGroup = (
   options: GitDeliveryPrMarkReadyRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/mark-ready/approve",
     handler: createHandlePrMarkReadyApprove(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr/mark-ready/execute",
     handler: createHandlePrMarkReadyExecute(options),

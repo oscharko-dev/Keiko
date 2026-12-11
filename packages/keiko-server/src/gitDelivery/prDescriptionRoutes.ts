@@ -46,7 +46,7 @@ import { isGitHubIssueReaderAuthorized } from "../coding-context/githubIssueRead
 import type { GitPullRequestBodyAdapter } from "@oscharko-dev/keiko-tools";
 import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -1179,40 +1179,35 @@ export const createHandlePrDescriptionStatus = (
 
 export const createGitDeliveryPrDescriptionRouteGroup = (
   options: PrDescriptionRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/preview",
     handler: createHandlePrDescriptionPreview(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/review",
     handler: createHandlePrDescriptionReview(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/approve",
     handler: createHandlePrDescriptionApprove(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/apply",
     handler: createHandlePrDescriptionApply(options),
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/git-delivery/pr-description/status",
     handler: createHandlePrDescriptionStatus(options),
   },
 ];
 
-export const GIT_DELIVERY_PR_DESCRIPTION_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_PR_DESCRIPTION_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryPrDescriptionRouteGroup();
 
 // Test/diagnostic-only: clears the process-wide service cache between test files so one file's

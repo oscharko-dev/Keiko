@@ -26,9 +26,18 @@ import type {
   CodingWorkbenchRuntimeTakeoverRequest,
   CodingWorkbenchValidationResult,
 } from "@oscharko-dev/keiko-contracts";
-import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
-import { validateCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
+  unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
+  validateCodingWorkbenchRuntimeApprovalReviewChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
+import {
+  unpairedCodingWorkbenchRuntimeQuestionsChannelPayload,
+  validateCodingWorkbenchRuntimeQuestionsChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
+import {
+  unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
+  unpairedCodingWorkbenchRuntimeInboxChannelPayload,
+  unpairedCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeCommandsChannelPayload,
   validateCodingWorkbenchRuntimeInboxChannelPayload,
   validateCodingWorkbenchRuntimeReadiness,
@@ -41,8 +50,14 @@ import {
   type CodingWorkbenchRuntimeRevertChannelPayload,
   type CodingWorkbenchRuntimeRevertRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { validateCodingWorkbenchRuntimeSkillsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
-import { validateCodingWorkbenchRuntimeResearchChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-research";
+import {
+  unpairedCodingWorkbenchRuntimeSkillsChannelPayload,
+  validateCodingWorkbenchRuntimeSkillsChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
+import {
+  unpairedCodingWorkbenchRuntimeResearchChannelPayload,
+  validateCodingWorkbenchRuntimeResearchChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-research";
 import {
   isWorkbenchDescriptionDraftReview,
   type WorkbenchDescriptionDraftReview,
@@ -51,6 +66,7 @@ import {
   parseCodingWorkbenchMcpAuthorizationStart,
   parseCodingWorkbenchMcpAuthorizationStatus,
   parseCodingWorkbenchRuntimeMcpChannelPayload,
+  unpairedCodingWorkbenchRuntimeMcpChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { ClientCodingRuntimeCall } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ApiError } from "./api";
@@ -577,7 +593,11 @@ export function getCodingWorkbenchRuntimeRevertState(
   return bffFetchJson(
     runPath(runId, "/revert"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: revertChannelValidator },
+    {
+      validator: revertChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeRevertChannelPayload()),
+    },
   );
 }
 
@@ -594,7 +614,11 @@ export function fetchCodingWorkbenchRuntimeCommands(
   return bffFetchJson(
     runPath(runId, "/commands"),
     { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
-    { validator: commandsChannelValidator },
+    {
+      validator: commandsChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeCommandsChannelPayload()),
+    },
   );
 }
 
@@ -613,6 +637,7 @@ export function fetchCodingWorkbenchRuntimeMcp(
     {
       validator: (path, value) =>
         parsedOrRefused(path, parseCodingWorkbenchRuntimeMcpChannelPayload(value)),
+      unpairedProjection: () => unpairedObserved(unpairedCodingWorkbenchRuntimeMcpChannelPayload()),
     },
   );
 }
@@ -673,7 +698,11 @@ export function fetchCodingWorkbenchRuntimeInbox(
   return bffFetchJson(
     runPath(runId, "/inbox"),
     { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
-    { validator: inboxChannelValidator },
+    {
+      validator: inboxChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeInboxChannelPayload()),
+    },
   );
 }
 
@@ -699,7 +728,11 @@ export function getCodingWorkbenchRuntimeResearch(
   return bffFetchJson(
     runPath(runId, "/research"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: researchChannelValidator },
+    {
+      validator: researchChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeResearchChannelPayload()),
+    },
   );
 }
 
@@ -715,7 +748,11 @@ export function getCodingWorkbenchRuntimeSkills(
   return bffFetchJson(
     runPath(runId, "/skills"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: skillsChannelValidator },
+    {
+      validator: skillsChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeSkillsChannelPayload()),
+    },
   );
 }
 
@@ -733,7 +770,11 @@ export function getCodingWorkbenchRuntimeApprovalReview(
   return bffFetchJson(
     runPath(runId, "/approval-review"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: approvalReviewChannelValidator },
+    {
+      validator: approvalReviewChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload()),
+    },
   );
 }
 
@@ -773,7 +814,11 @@ export function listCodingWorkbenchRuntimeQuestions(
       body: JSON.stringify(input),
       ...(signal ? { signal } : {}),
     },
-    { validator: questionsValidator },
+    {
+      validator: questionsValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeQuestionsChannelPayload()),
+    },
   );
 }
 

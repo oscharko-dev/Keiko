@@ -402,8 +402,11 @@ export function nativeWorkspaceSeatbeltRules(filesystem: RuntimeGatewayFilesyste
     // Path resolution stats every ancestor of every admitted root (realpath, Git's repository
     // discovery); the ancestors expose their metadata only, never their entries or siblings.
     `(allow file-read-metadata ${pathFilters("literal", [...reads, ...own, "/System/Volumes/Data"].flatMap(ancestors))})` +
+    // `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` reopen a descriptor the run already holds, so
+    // they grant nothing the run could not already write.
     `(allow file-write* ${pathFilters("subpath", own)} ` +
-    '(literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr"))' +
+    '(literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") ' +
+    '(regex #"^/dev/fd/[0-9]+$"))' +
     (denied.length === 0 ? "" : `(deny file-read* file-write* ${pathFilters("subpath", denied)})`) +
     `(deny file-read* file-write* ${pathFilters("subpath", nativeServiceStateRoots(closed))})` +
     // Keiko's managed task workspaces live inside its own state directory, which is a denied

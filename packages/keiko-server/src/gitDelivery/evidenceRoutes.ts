@@ -23,7 +23,7 @@ import {
   isGitDeliveryEvidenceRecord,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-evidence";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { GIT_DELIVERY_EVIDENCE_RUNID_PREFIX } from "./mutationEvidenceLedger.js";
 
@@ -132,9 +132,8 @@ export const handleGitDeliveryEvidenceExport = createHandleGitDeliveryEvidenceEx
 
 // Mechanically-mergeable route group. routes.ts spreads this into API_ROUTES alongside
 // GIT_DELIVERY_ACTION_SHEET_ROUTE_GROUP so concurrent #470 epic merges stay merge-safe.
-export const GIT_DELIVERY_EVIDENCE_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const GIT_DELIVERY_EVIDENCE_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/git-delivery/evidence",
     handler: handleGitDeliveryEvidenceExport,

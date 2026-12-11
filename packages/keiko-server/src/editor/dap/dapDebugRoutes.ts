@@ -52,7 +52,7 @@ import {
   errorBody,
   type HandlerOutcome,
   type RouteContext,
-  type RouteDefinition,
+  type HumanRouteTableEntry,
   type RouteResult,
 } from "../../routes.js";
 import { readyMessage, startSseHeartbeat, openSseResponse } from "../../sse.js";
@@ -2495,101 +2495,49 @@ export async function handleDebugEvents(
   return openDebugStream(ctx, result, controller);
 }
 
-export const DAP_DEBUG_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const DAP_DEBUG_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
+  { method: "POST", pattern: "/api/editor/debug/bootstrap", handler: handleDebugBootstrap },
+  { method: "POST", pattern: "/api/editor/debug/sessions", handler: handleStartDebugSession },
   {
-    authority: "human",
-    method: "POST",
-    pattern: "/api/editor/debug/bootstrap",
-    handler: handleDebugBootstrap,
-  },
-  {
-    authority: "human",
-    method: "POST",
-    pattern: "/api/editor/debug/sessions",
-    handler: handleStartDebugSession,
-  },
-  {
-    authority: "human",
     method: "GET",
     pattern: "/api/editor/debug/sessions/:sessionId",
     handler: handleGetDebugSession,
   },
   {
-    authority: "human",
     method: "DELETE",
     pattern: "/api/editor/debug/sessions/:sessionId",
     handler: handleDeleteDebugSession,
   },
+  { method: "POST", pattern: "/api/editor/debug/control", handler: handleControlDebugSession },
   {
-    authority: "human",
-    method: "POST",
-    pattern: "/api/editor/debug/control",
-    handler: handleControlDebugSession,
-  },
-  {
-    authority: "human",
     method: "GET",
     pattern: "/api/editor/debug/instrumentation",
     handler: handleGetDebugInstrumentation,
   },
   {
-    authority: "human",
     method: "DELETE",
     pattern: "/api/editor/debug/instrumentation",
     handler: handleClearDebugInstrumentation,
   },
+  { method: "PUT", pattern: "/api/editor/debug/breakpoints", handler: handleSetDebugBreakpoints },
   {
-    authority: "human",
-    method: "PUT",
-    pattern: "/api/editor/debug/breakpoints",
-    handler: handleSetDebugBreakpoints,
-  },
-  {
-    authority: "human",
     method: "PUT",
     pattern: "/api/editor/debug/exception-breakpoints",
     handler: handleSetDebugExceptionBreakpoints,
   },
+  { method: "PUT", pattern: "/api/editor/debug/watches", handler: handleSetDebugWatches },
+  { method: "POST", pattern: "/api/editor/debug/stack", handler: handleDebugStackTrace },
+  { method: "POST", pattern: "/api/editor/debug/scopes", handler: handleDebugScopes },
+  { method: "POST", pattern: "/api/editor/debug/variables", handler: handleDebugVariables },
   {
-    authority: "human",
-    method: "PUT",
-    pattern: "/api/editor/debug/watches",
-    handler: handleSetDebugWatches,
-  },
-  {
-    authority: "human",
-    method: "POST",
-    pattern: "/api/editor/debug/stack",
-    handler: handleDebugStackTrace,
-  },
-  {
-    authority: "human",
-    method: "POST",
-    pattern: "/api/editor/debug/scopes",
-    handler: handleDebugScopes,
-  },
-  {
-    authority: "human",
-    method: "POST",
-    pattern: "/api/editor/debug/variables",
-    handler: handleDebugVariables,
-  },
-  {
-    authority: "human",
     method: "POST",
     pattern: "/api/editor/debug/variables/set",
     handler: handleDebugSetVariable,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/editor/debug/watches/evaluate",
     handler: handleEvaluateDebugWatch,
   },
-  {
-    authority: "human",
-    method: "GET",
-    pattern: "/api/editor/debug/events",
-    handler: handleDebugEvents,
-  },
+  { method: "GET", pattern: "/api/editor/debug/events", handler: handleDebugEvents },
 ];
