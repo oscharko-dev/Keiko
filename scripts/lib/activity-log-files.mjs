@@ -113,7 +113,7 @@ export function readActivityLogSegments(logsDir) {
   return segments;
 }
 
-const UTF8 = new TextDecoder("utf-8");
+const UTF8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** The texts of `segments` after `snapshot`, from bytes already read, one per file. */
 export function activityLogSegmentTextsSince(segments, snapshot) {

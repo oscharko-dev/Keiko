@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Buffer } from "node:buffer";
 import { TextEncoder } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -130,6 +131,13 @@ describe("activity-log-files (repository tooling reader)", () => {
   it("decodes segment bytes from any Uint8Array as UTF-8 text", () => {
     const bytes = new TextEncoder().encode(line("é"));
     expect(activityLogSegmentTextsSince([{ key: "k", bytes }], new Map())).toEqual([line("é")]);
+  });
+
+  it("keeps a leading byte-order mark in a decoded segment, as the Buffer reader did", () => {
+    const text = `\uFEFF${line("bom")}`;
+    expect(
+      activityLogSegmentTextsSince([{ key: "k", bytes: Buffer.from(text) }], new Map()),
+    ).toEqual([text]);
   });
 
   it("takes a record snapshot before a record still being written", () => {
