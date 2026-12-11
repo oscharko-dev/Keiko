@@ -20,6 +20,7 @@ import {
   activityLogSegmentTextsSince,
   readActivityLogSegments,
   readActivityLogSegmentsSince,
+  type ActivityLogSegmentBytes,
 } from "../../../scripts/lib/activity-log-files.mjs";
 
 function sourceHashes(): Readonly<Record<string, string>> {
@@ -151,13 +152,35 @@ export async function awaitPersistedCiReadinessShown(
     .toBe("persisted");
 }
 
-export function writeCiJourneyReceipt(
+type ActivityLogSegments = readonly ActivityLogSegmentBytes[];
+
+// The server is still running, so a read can land between a record's bytes and its terminator.
+// Re-read (bounded) until every segment ends on a record boundary; the proof stays strict.
+async function settledActivityLogSegments(stateDir: string): Promise<ActivityLogSegments> {
+  let settled: ActivityLogSegments = [];
+  await expect
+    .poll(
+      () => {
+        const segments = readActivityLogSegments(logsDir(stateDir));
+        const open = activityLogSegmentTextsSince(segments, new Map()).some(
+          (text) => text !== "" && !text.endsWith("\n"),
+        );
+        if (!open) settled = segments;
+        return open ? "record-in-flight" : "settled";
+      },
+      { timeout: 10_000, intervals: [50, 100, 250] },
+    )
+    .toBe("settled");
+  return settled;
+}
+
+export async function writeCiJourneyReceipt(
   stateDir: string,
   cases: readonly string[],
   display: CiReadinessDisplay,
-): void {
+): Promise<void> {
   // One read: the content check and the counted window come from the same bytes.
-  const segments = readActivityLogSegments(logsDir(stateDir));
+  const segments = await settledActivityLogSegments(stateDir);
   const log = activityLogSegmentTextsSince(segments, new Map()).join("");
   expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
   const { observations, displayed } = ciReadinessProof(

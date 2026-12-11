@@ -40,9 +40,9 @@ let technicalReadyDisplay: CiReadinessDisplay | undefined;
 test.afterEach(() => {
   if (test.info().status === "passed") completedCases.push(test.info().title);
 });
-test.afterAll(() => {
+test.afterAll(async () => {
   if (completedCases.length === 2 && technicalReadyDisplay !== undefined) {
-    writeCiJourneyReceipt(stateDir, completedCases, technicalReadyDisplay);
+    await writeCiJourneyReceipt(stateDir, completedCases, technicalReadyDisplay);
   }
 });
 function provider(dir = stateDir): CiProviderState {
