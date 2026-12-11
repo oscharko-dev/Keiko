@@ -328,8 +328,9 @@ A malformed active retention variable disables only the retention step of the pa
 - [ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md): vault encryption.
 - [ADR-0117](../adr/ADR-0117-type-aware-memory-decay-semanticization.md): type-aware decay.
 - [conversation-center-privacy.md](../conversation-center-privacy.md): what chat data is kept.
-- [qa/memoria-viva-lab.md](../qa/memoria-viva-lab.md): how memory is measured.
-- [qa/memoria-viva-measurements.md](../qa/memoria-viva-measurements.md): what was measured.
+- How memory is measured, and what was measured: the MemoriaViva lab and its measurements live
+  in the private `oscharko-dev/keiko-lab` repository (`labs/memory`), which tests against a pinned
+  Keiko commit.
 - [troubleshooting/memoriaviva-m1-capture.md](../troubleshooting/memoriaviva-m1-capture.md): capture
   problems.
 - The plan: GitHub epic #4205.

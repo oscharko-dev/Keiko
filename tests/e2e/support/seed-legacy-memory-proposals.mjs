@@ -1,7 +1,7 @@
 // Open an isolated encrypted vault before the certification server starts. Older installations
 // can contain these proposals even though a current chat cannot create them.
 import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
-import { seedVault } from "../../../scripts/testing/memory-lab/seed-store.mjs";
+import { createMemoryVault } from "@oscharko-dev/keiko-memory-vault";
 import { Buffer } from "node:buffer";
 import { mkdir } from "node:fs/promises";
 
@@ -33,8 +33,13 @@ if (!memoryDir || process.env.KEIKO_OS_KEYCHAIN !== "off" || !process.env.KEIKO_
   throw new Error("The certification seed requires an isolated test vault.");
 // A certification invocation gets a new directory. Never insert into a vault that already exists.
 await mkdir(memoryDir, { mode: 0o700 });
-await seedVault({
+const vault = createMemoryVault({
   memoryDir,
+  env: { KEIKO_MEMORY_DIR: memoryDir },
   vaultKey: Buffer.from(process.env.KEIKO_MEMORY_KEY, "base64"),
-  plan: { records, edges: [], access: [] },
 });
+try {
+  for (const record of records) vault.insertMemory(record);
+} finally {
+  vault.close();
+}
