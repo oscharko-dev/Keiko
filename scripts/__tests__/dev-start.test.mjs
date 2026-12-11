@@ -4,6 +4,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Default seams must never observe or stop the developer's running application.
 const stateDirectory = mkdtempSync(join(tmpdir(), "keiko-dev-start-test-"));
@@ -19,6 +20,7 @@ const {
   DEV_START_LOCK_FILE,
   ensureDevCodingRuntime,
   healthyDevServer,
+  devBrowserHandoffPage,
   maybeOpenPairedBrowser,
   reopenDevBrowser,
   npmCommand,
@@ -573,12 +575,26 @@ describe("dev-start app-session pairing launcher", () => {
     await maybeOpenPairedBrowser("secret", { requested: false, open });
     expect(open).not.toHaveBeenCalled();
 
-    await maybeOpenPairedBrowser("secret", {
-      requested: true,
-      open,
-      buildUrl: () => Promise.resolve("http://localhost:1983/#keiko-app-session=x"),
-    });
-    expect(open).toHaveBeenCalledWith("http://localhost:1983/#keiko-app-session=x");
+    const handoffRoot = mkdtempSync(join(tmpdir(), "keiko-dev-handoff-"));
+    try {
+      await maybeOpenPairedBrowser("secret", {
+        requested: true,
+        open,
+        buildUrl: () => Promise.resolve("http://localhost:1983/#keiko-app-session=x"),
+        handoff: (url) => devBrowserHandoffPage(url, join(handoffRoot, "browser-handoff")),
+      });
+      // The opener gets the one-shot page, never the fragment-bearing pairing URL.
+      const opened = String(open.mock.calls[0]?.[0]);
+      expect(opened.startsWith(pathToFileURL(join(handoffRoot, "browser-handoff")).href)).toBe(
+        true,
+      );
+      expect(opened).not.toContain("#");
+      expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(
+        "http://localhost:1983/#keiko-app-session=x",
+      );
+    } finally {
+      rmSync(handoffRoot, { recursive: true, force: true });
+    }
     expect(log).toHaveBeenCalled();
 
     await maybeOpenPairedBrowser("secret", {

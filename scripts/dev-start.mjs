@@ -137,13 +137,26 @@ function openExternal(url) {
   child.unref();
 }
 
+// A process's argument list is readable by every process of the same user, so the opener never
+// gets the pairing URL: it gets the `file:` URL of a one-shot owner-only page in the dev state,
+// written by the same writer the installed launcher uses (ADR-0141). The dev BFF sweeps it.
+export async function devBrowserHandoffPage(url, directory = join(stateDir, "browser-handoff")) {
+  const security = await import(
+    pathToFileURL(join(repoRoot, "packages", "keiko-security", "dist", "index.js")).href
+  );
+  return security.writeBrowserHandoffPage(directory, url, {
+    securityLogSink: security.unwiredSecurityLogSink(),
+  });
+}
+
 export async function maybeOpenPairedBrowser(pairingSecret, seams = {}) {
   const requested = seams.requested ?? openBrowserRequested;
   const buildUrl = seams.buildUrl ?? pairedDevBrowserUrl;
+  const handoff = seams.handoff ?? devBrowserHandoffPage;
   const open = seams.open ?? openExternal;
   if (!requested) return;
   try {
-    open(await buildUrl(pairingSecret));
+    open(await handoff(await buildUrl(pairingSecret)));
     console.log("[dev:start] opened a paired browser window (single-use app-session pairing).");
   } catch (error) {
     console.error(
