@@ -3029,6 +3029,7 @@
     "keiko-ui/app/components/desktop/MissingEvidenceActions",
     "keiko-ui/app/components/desktop/NumberControlStepper",
     "keiko-ui/app/components/desktop/OwnAssessment",
+    "keiko-ui/app/components/desktop/PairedBrowserBoundary",
     "keiko-ui/app/components/desktop/RightRail",
     "keiko-ui/app/components/desktop/SafeMarkdown",
     "keiko-ui/app/components/desktop/ScopeConnectButton",
