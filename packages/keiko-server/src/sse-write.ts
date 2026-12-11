@@ -288,13 +288,26 @@ export function markSseStreamServerErrored(res: ServerResponse): void {
 // revoked or expired, so no later frame reaches it and the route's own `close` cleanup releases its
 // subscription. A request that ingress did not bind (runtime, public, a test double) is unaffected.
 const streamAuthorities = new WeakMap<IncomingMessage, () => boolean>();
+// The admitted browser session's id, for a long-lived resource that may outlive one socket (a
+// resumable voice negotiation) and must only ever be picked up again by that same session.
+const streamOwners = new WeakMap<IncomingMessage, string>();
 
 /** The interval at which an open stream re-checks its admitted browser session. */
 export const SSE_AUTHORITY_WATCH_INTERVAL_MS = 1_000;
 
 /** Binds a request admitted on a paired browser session to that session's liveness. */
-export function bindRequestStreamAuthority(req: IncomingMessage, live: () => boolean): void {
+export function bindRequestStreamAuthority(
+  req: IncomingMessage,
+  live: () => boolean,
+  owner?: string,
+): void {
   streamAuthorities.set(req, live);
+  if (owner !== undefined) streamOwners.set(req, owner);
+}
+
+/** The browser session ingress admitted `req` on, or `undefined` for a request it did not bind. */
+export function requestStreamOwner(req: IncomingMessage): string | undefined {
+  return streamOwners.get(req);
 }
 
 /** The liveness check ingress bound to `req`, or `undefined` for a request it did not bind. */

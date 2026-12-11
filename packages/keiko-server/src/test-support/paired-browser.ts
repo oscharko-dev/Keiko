@@ -13,6 +13,8 @@ import {
 export function createPairedBrowserFixture(registryDeps?: SessionRegistryDeps): {
   readonly channel: CodingAppSessionChannel;
   readonly cookie: string;
+  /** A second, independent browser session on the same registry. */
+  readonly mintCookie: () => string;
   readonly fetch: (input: string | URL, init?: RequestInit) => Promise<Response>;
 } {
   const registry = createSessionRegistry(registryDeps);
@@ -23,6 +25,8 @@ export function createPairedBrowserFixture(registryDeps?: SessionRegistryDeps): 
   return {
     channel,
     cookie,
+    mintCookie: (): string =>
+      `${APP_SESSION_COOKIE_NAME}=${registry.mint("test-operator").cookieToken}`,
     fetch: (input, init): Promise<Response> => {
       const url = new URL(input);
       if (url.protocol !== "http:" || url.hostname !== UI_HOST)

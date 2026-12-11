@@ -140,6 +140,7 @@ function depsWithChat(overrides: Partial<UiHandlerDeps>): { deps: UiHandlerDeps;
 
 let server: Server | undefined;
 let pairedCookie: string | undefined;
+let pairedFixture: ReturnType<typeof createPairedBrowserFixture> | undefined;
 
 afterEach(async () => {
   resetServerLogger();
@@ -159,7 +160,8 @@ async function boot(
   handlerDeps: UiHandlerDeps,
   liveDictationInitialFrameTimeoutMs?: number,
 ): Promise<number> {
-  const { channel, cookie } = createPairedBrowserFixture();
+  pairedFixture = createPairedBrowserFixture();
+  const { channel, cookie } = pairedFixture;
   pairedCookie = cookie;
   const deps = { ...handlerDeps, codingAppSessionChannel: channel };
   const staticRoot = tmpdir();
@@ -1109,6 +1111,103 @@ describe("WebSocket voice control upgrade — protocol behavior", () => {
     } finally {
       reopened.close();
     }
+  });
+
+  it("resumes a detached negotiation only for the browser session that created it", async () => {
+    const { deps, chat } = depsWithChat({ config: voiceConfig(true), configPresent: true });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws: first, next: nextFirst } = expectOpen(await connect(port));
+    first.send(sessionCreate(chat.id));
+    await nextFirst();
+    await nextFirst();
+    const detached = nextClose(first);
+    first.close();
+    await detached;
+
+    const otherCookie = pairedFixture?.mintCookie() ?? "";
+    const { ws: foreign } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: otherCookie } }),
+    );
+    const refused = nextClose(foreign);
+    foreign.send(sessionCreate(chat.id));
+    expect(await refused).toBe(1008);
+
+    const { ws: resumed, next: nextResumed } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: ownerCookie } }),
+    );
+    try {
+      resumed.send(sessionCreate(chat.id));
+      expect(await nextResumed()).toMatchObject({ kind: "session.created" });
+    } finally {
+      resumed.close();
+    }
+  });
+
+  it("drops the stored negotiation when its browser session is revoked", async () => {
+    const { deps, chat } = depsWithChat({ config: voiceConfig(true), configPresent: true });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws: first, next: nextFirst } = expectOpen(await connect(port));
+    first.send(sessionCreate(chat.id));
+    await nextFirst();
+    await nextFirst();
+    const ended = nextClose(first);
+    pairedFixture?.channel.signOut(ownerCookie.slice(ownerCookie.indexOf("=") + 1));
+    expect(await ended).toBe(1008);
+
+    // Nothing of the revoked session is resumable: the same identity starts a fresh negotiation
+    // for the next browser session instead of meeting the old one's binding.
+    const successor = pairedFixture?.mintCookie() ?? "";
+    const { ws: fresh, next: nextFresh } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: successor } }),
+    );
+    try {
+      fresh.send(sessionCreate(chat.id));
+      expect(await nextFresh()).toMatchObject({ kind: "session.created", seq: 0 });
+    } finally {
+      fresh.close();
+    }
+  });
+
+  it("delivers no provider answer that arrives after the browser session ended", async () => {
+    let answer: ((value: { ok: true; value: { answerSdp: string } }) => void) | undefined;
+    const { deps, chat } = depsWithChat({
+      config: voiceConfig(true),
+      configPresent: true,
+      voiceRealtimeNegotiationRequest: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws, next } = expectOpen(await connect(port));
+    const received: string[] = [];
+    ws.on("message", (data: Buffer) => {
+      received.push(String((JSON.parse(data.toString("utf8")) as { kind?: unknown }).kind));
+    });
+    ws.send(sessionCreate(chat.id));
+    await next();
+    await next();
+    const closed = nextClose(ws);
+    ws.send(
+      JSON.stringify({
+        protocolVersion: "1",
+        sessionId: "sess-int-1",
+        seq: 1,
+        direction: "client-to-host",
+        kind: "signal.sdp.offer",
+        sdp: OFFER_SDP,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(answer).toBeDefined();
+    });
+    pairedFixture?.channel.signOut(ownerCookie.slice(ownerCookie.indexOf("=") + 1));
+    answer?.({ ok: true, value: { answerSdp: ANSWER_SDP } });
+    expect(await closed).toBe(1008);
+    expect(received).not.toContain("signal.sdp.answer");
   });
 
   it.each(["session", "chat"] as const)(

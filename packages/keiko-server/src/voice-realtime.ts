@@ -3,6 +3,7 @@ import {
   rawDataByteLength,
   closeRejectedSocket,
   isRejectedVoiceSocket,
+  voiceSocketOwner,
   createVoiceSocketPlane,
   type VoiceSocketPlane,
   type VoiceSocketPlaneSpec,
@@ -249,6 +250,8 @@ interface SessionState {
   readonly capabilities: VoiceCapabilityResolution["capabilities"];
   readonly providerLocality: VoiceProviderLocality | undefined;
   readonly chatContext: VoiceSessionChatContext | undefined;
+  // The browser session that created it; only that session may resume it (ADR-0141).
+  readonly owner: string | undefined;
   hostSeq: number;
   lastClientSeq: number;
   readonly replay: VoiceControlMessage[];
@@ -842,6 +845,7 @@ function newSessionState(
   sessionId: string,
   idempotencyKey: string,
   chatContext: VoiceSessionChatContext | undefined,
+  owner: string | undefined,
 ): SessionState {
   return {
     sessionId,
@@ -850,6 +854,7 @@ function newSessionState(
     capabilities: { ...voice.capabilities },
     providerLocality: voice.providerLocality,
     chatContext,
+    owner,
     hostSeq: 0,
     lastClientSeq: 0,
     replay: [],
@@ -982,7 +987,8 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       const sameBinding =
         resumed.sessionId === sessionId &&
         resumed.profile === voice.profile &&
-        resumed.chatContext?.chatId === chatContext?.chatId;
+        resumed.chatContext?.chatId === chatContext?.chatId &&
+        resumed.owner === voiceSocketOwner(ws);
       if (!sameBinding) {
         emitStandaloneError(ws, sessionId, "invalid-message", redact);
         refusal.refuse("idempotency-mismatch");
@@ -1006,7 +1012,13 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       );
       return undefined;
     }
-    const state = newSessionState(voice, sessionId, idempotencyKey, chatContext);
+    const state = newSessionState(
+      voice,
+      sessionId,
+      idempotencyKey,
+      chatContext,
+      voiceSocketOwner(ws),
+    );
     this.sessions.set(idempotencyKey, state);
     return { state, resume: false };
   }
@@ -1094,6 +1106,9 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     ws.on("close", () => {
       clearTimeout(initialFrameDeadline);
       connection?.dispose();
+      // A socket the server closed (its browser session ended, a refused frame) leaves nothing
+      // resumable behind: the stored negotiation goes with it.
+      if (activeSession !== undefined && isRejectedVoiceSocket(ws)) activeSession.terminal = true;
       if (activeSession?.terminal === true) {
         if (this.sessions.get(activeSession.idempotencyKey) === activeSession) {
           this.sessions.delete(activeSession.idempotencyKey);

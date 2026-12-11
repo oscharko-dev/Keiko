@@ -141,7 +141,11 @@ function admitHumanSession(deps: AuthorityDeps, req: IncomingMessage): Admission
   if (session === undefined) return "missing-human-authority";
   const isSessionLive = deps.codingAppSessionChannel?.isSessionLive;
   if (isSessionLive !== undefined) {
-    bindRequestStreamAuthority(req, () => isSessionLive(session.sessionId, session.rotationCount));
+    bindRequestStreamAuthority(
+      req,
+      () => isSessionLive(session.sessionId, session.rotationCount),
+      session.sessionId,
+    );
   }
   return "admitted";
 }

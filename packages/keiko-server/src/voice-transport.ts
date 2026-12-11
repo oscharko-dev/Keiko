@@ -17,7 +17,11 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { getServerLogger } from "./observability/index.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
-import { requestStreamAuthority, SSE_AUTHORITY_WATCH_INTERVAL_MS } from "./sse-write.js";
+import {
+  requestStreamAuthority,
+  requestStreamOwner,
+  SSE_AUTHORITY_WATCH_INTERVAL_MS,
+} from "./sse-write.js";
 
 export function rawDataToString(data: RawData, isBinary: boolean): string | undefined {
   if (isBinary) {
@@ -115,6 +119,13 @@ export function acceptVoiceUpgrade(
   return true;
 }
 
+const voiceSocketOwners = new WeakMap<WebSocket, string>();
+
+/** The browser session a voice socket was admitted on; a resumed voice session must match it. */
+export function voiceSocketOwner(ws: WebSocket): string | undefined {
+  return voiceSocketOwners.get(ws);
+}
+
 /** The close code a voice socket ends with once the browser session that opened it has ended. */
 export const VOICE_SESSION_ENDED_CLOSE_CODE = 1008;
 
@@ -131,6 +142,8 @@ function bindVoiceSocketToSession(
 ): void {
   const live = requestStreamAuthority(req);
   if (live === undefined) return;
+  const owner = requestStreamOwner(req);
+  if (owner !== undefined) voiceSocketOwners.set(ws, owner);
   const end = (): void => {
     clearInterval(timer);
     if (isRejectedVoiceSocket(ws)) return;
@@ -158,6 +171,16 @@ function bindVoiceSocketToSession(
     }
     return emit(event, ...args);
   };
+  // Asynchronous provider output (a negotiation answer, a transcript) goes through the same gate:
+  // nothing reaches a socket whose browser session has ended, even between two watch ticks.
+  const send = ws.send.bind(ws) as (...args: unknown[]) => void;
+  ws.send = ((...args: unknown[]): void => {
+    if (!live()) {
+      end();
+      return;
+    }
+    send(...args);
+  }) as WebSocket["send"];
 }
 
 export type VoiceUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
