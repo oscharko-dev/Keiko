@@ -189,13 +189,29 @@ describe("redeemCodingAppSessionPairingFragment (#2478)", () => {
         }),
       ).resolves.toBe(false);
       expect(reported).toHaveBeenCalledTimes(1);
-      expect(diagnostic).toHaveBeenCalledWith(
-        "[keiko] local app session pairing failure report not delivered",
-        expect.objectContaining({ errorKind: "unavailable" }),
+      await vi.waitFor(() =>
+        expect(diagnostic).toHaveBeenCalledWith(
+          "[keiko] local app session pairing failure report not delivered",
+          expect.objectContaining({ errorKind: "unavailable" }),
+        ),
       );
     } finally {
       resetClientDiagnosticWriter();
     }
+  });
+
+  it("settles a failed pairing without waiting for its stalled failure report", async () => {
+    const fragment = encodeCodingAppSessionPairingFragment(attestation);
+    const reported = vi.fn(() => new Promise<unknown>(() => undefined));
+    await expect(
+      redeemCodingAppSessionPairingFragment({
+        readFragment: () => fragment,
+        stripFragment: vi.fn(),
+        postPairing: () => Promise.reject(new TypeError("offline")),
+        postPairingFailure: reported,
+      }),
+    ).resolves.toBe(false);
+    expect(reported).toHaveBeenCalledTimes(1);
   });
 
   it("is a no-op outside a browser context", async () => {

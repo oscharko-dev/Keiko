@@ -58,6 +58,8 @@ describe("failed first pairing evidence (ADR-0141)", () => {
     });
     const origin = `http://${UI_HOST}:${String(port)}`;
     const post = (path: string, body: unknown): Promise<Response> =>
+      send(path, JSON.stringify(body));
+    const send = (path: string, body: string): Promise<Response> =>
       fetch(`${origin}${path}`, {
         method: "POST",
         headers: {
@@ -66,7 +68,7 @@ describe("failed first pairing evidence (ADR-0141)", () => {
           "X-Keiko-Correlation-Id": CORRELATION_ID,
           Origin: origin,
         },
-        body: JSON.stringify(body),
+        body,
       });
     try {
       // The protected ingest still refuses an unpaired browser.
@@ -90,6 +92,12 @@ describe("failed first pairing evidence (ADR-0141)", () => {
       for (const body of [{}, { errorKind: "free text" }, { errorKind: "timeout", detail: "x" }]) {
         expect((await post(CODING_APP_SESSION_PAIRING_FAILURE_PATH, body)).status).toBe(400);
       }
+      // The bounded parser's own refusals stay distinct: malformed JSON 400, a body over the cap 413.
+      expect((await send(CODING_APP_SESSION_PAIRING_FAILURE_PATH, "{errorKind")).status).toBe(400);
+      expect(
+        (await send(CODING_APP_SESSION_PAIRING_FAILURE_PATH, `{"errorKind":"${"x".repeat(512)}"}`))
+          .status,
+      ).toBe(413);
       for (let sent = 1; sent < PAIRING_FAILURE_REPORTS_PER_WINDOW; sent += 1) {
         expect(
           (await post(CODING_APP_SESSION_PAIRING_FAILURE_PATH, { errorKind: "unavailable" }))

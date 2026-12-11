@@ -32,6 +32,8 @@ it("bounds one shared boot pairing request and settles all waiting readers after
   setClientDiagnosticWriter(diagnostic);
   let release: ((error: unknown) => void) | undefined;
   const fetchMock = vi.fn((path: string, init: RequestInit) => {
+    // The failure report stalls: the boot attempt and its readers must not wait for it.
+    if (path.endsWith("/pairing-failure")) return new Promise<Response>(() => undefined);
     if (!path.endsWith("/pair")) return Promise.resolve(new Response('{"schemaVersion":"1"}'));
     return new Promise<Response>((_resolve, reject) => {
       release = reject;
@@ -62,9 +64,12 @@ it("bounds one shared boot pairing request and settles all waiting readers after
         errorEvidence: { errorClass: "TimeoutError", frames: [], causeChain: [] },
       },
     );
-    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
-      "/api/coding-workbench/app-session/pair",
+    await expect(reader).resolves.toBe(true);
+    const paths = fetchMock.mock.calls.map(([path]) => path);
+    expect(paths[0]).toBe("/api/coding-workbench/app-session/pair");
+    expect([...paths.slice(1)].sort()).toEqual([
       "/api/coding-workbench/app-session/local-session",
+      "/api/coding-workbench/app-session/pairing-failure",
     ]);
     expect(JSON.stringify(diagnostic.mock.calls)).not.toMatch(/private|c{64}/u);
   } finally {

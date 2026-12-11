@@ -72,16 +72,19 @@ export async function handleCodingAppSessionPairingFailure(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  // An oversized, malformed or wider body is one plain refusal; nothing of it is echoed or logged.
+  // A body above the cap keeps the bounded parser's 413; a malformed or wider body is one plain 400.
+  // Nothing of either is echoed or logged.
   const body = await readJsonObject(ctx.req, MAX_PAIRING_FAILURE_BODY_BYTES);
   const fields = Object.entries(body);
   const errorKind: unknown =
     fields.length === 1 && fields[0]?.[0] === "errorKind" ? fields[0][1] : undefined;
   if (!isErrorKind(errorKind)) {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "Exactly one known errorKind is required."),
-    };
+    return body.status === 413
+      ? {
+          status: 413,
+          body: errorBody("PAYLOAD_TOO_LARGE", "Request body exceeds the size limit."),
+        }
+      : { status: 400, body: errorBody("BAD_REQUEST", "Exactly one known errorKind is required.") };
   }
   if (!admitReport(deps, Date.now())) {
     return { status: 429, body: errorBody("RATE_LIMITED", "Too many pairing failure reports.") };

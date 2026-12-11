@@ -170,7 +170,8 @@ export async function redeemCodingAppSessionPairingFragment(
       `[keiko] local app session pairing failed: ${clientErrorSummary(error)}`,
       { correlationId: failedCorrelationId, errorKind, errorEvidence: clientErrorEvidence(error) },
     );
-    await reportPairingFailure(seams, errorKind, failedCorrelationId);
+    // Best-effort and independently bounded: no reader of the boot attempt waits for the report.
+    void reportPairingFailure(seams, errorKind, failedCorrelationId);
     return false;
   }
 }
